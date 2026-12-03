@@ -3,11 +3,16 @@ import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection }
 import { Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, Maximize2, Minimize2, X } from 'lucide-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { copyImage } from '../features/composer/imageClipboard'
+import { ResizeHandle } from './ResizeHandle'
 import { IconButton } from './ui'
 import { ZoomableImage } from './ZoomableImage'
 
 type PreviewImage = { src: string; alt: string; label: string }
 type ImageButtonRef = (button: HTMLButtonElement | null) => void
+type Size = { width: number; height: number }
+
+const MIN_PANEL_WIDTH = 384
+const MIN_PANEL_HEIGHT = 160
 
 const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
 
@@ -40,6 +45,7 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
   onStep: (direction: -1 | 1) => void
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const navigation = useRef<HTMLDivElement>(null)
   const previousButton = useRef<HTMLButtonElement>(null)
@@ -48,20 +54,40 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
   const image = images[index]!
   const multiple = images.length > 1
   const [expanded, setExpanded] = useState(false)
+  const [panelSize, setPanelSize] = useState<Partial<Size>>({})
+  const [panelBounds, setPanelBounds] = useState<{ current: Size; available: Size }>()
   const resizeLabel = expanded ? t('还原图片预览窗口') : t('最大化图片预览窗口')
-  const [measurements, setMeasurements] = useState<Partial<Record<number, { width: number; height: number }>>>({})
+  const [measurements, setMeasurements] = useState<Partial<Record<number, Size>>>({})
   const size = measurements[index]
-  const imageStyle = size && ({
-    '--qn-preview-image-width': `${size.width}px`,
-    '--qn-preview-image-height': `${size.height}px`,
-    '--qn-preview-image-ratio': size.width / size.height,
-  } as CSSProperties)
+  const panelStyle = {
+    '--qn-preview-image-width': size && `${size.width}px`,
+    '--qn-preview-image-height': size && `${size.height}px`,
+    '--qn-preview-image-ratio': size && size.width / size.height,
+    '--qn-preview-panel-width': panelSize.width == null ? undefined : `${panelSize.width}px`,
+    '--qn-preview-panel-height': panelSize.height == null ? undefined : `${panelSize.height}px`,
+  } as CSSProperties
   useLayoutEffect(() => {
     const dialog = dialogRef.current!
     dialog.showModal()
     // 预览打开时先聚焦弹窗本身，按 Tab 再进入工具按钮。
     dialog.focus({ preventScroll: true })
     return () => { if (dialog.open) dialog.close() }
+  }, [])
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const dialog = dialogRef.current!
+    const panel = panelRef.current!
+    let available: Size | undefined
+    const observer = new ResizeObserver((entries) => {
+      // 弹窗内容区已扣除内边距。拖动从当前可见尺寸开始，应用窗口变窄后也不会跳动。
+      available = entries.find((entry) => entry.target === dialog)?.contentRect ?? available
+      if (!available) return
+      const { width, height } = panel.getBoundingClientRect()
+      setPanelBounds({ current: { width, height }, available })
+    })
+    observer.observe(dialog)
+    observer.observe(panel, { box: 'border-box' })
+    return () => observer.disconnect()
   }, [])
   useLayoutEffect(() => {
     restoreFocus.current?.current?.focus({ preventScroll: true })
@@ -83,14 +109,14 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
       onCancel={(event) => { event.preventDefault(); onClose() }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
       onKeyDown={(event) => {
-        if (!multiple || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        if (event.defaultPrevented || !multiple || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
             (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
         event.preventDefault()
         event.stopPropagation()
         step(event.key === 'ArrowLeft' ? -1 : 1)
       }}>
-      <div className="qn-image-preview-panel flex max-h-full flex-col rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] forced-colors:border"
-        data-expanded={expanded ? '' : undefined} style={imageStyle}>
+      <div ref={panelRef} className="qn-image-preview-panel relative flex max-h-full max-w-full flex-col rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] forced-colors:border"
+        data-expanded={expanded ? '' : undefined} style={panelStyle}>
         <header className="flex shrink-0 items-center gap-2.5 border-b border-qn-border px-3 py-1.5">
           <span className="grid size-7 shrink-0 place-items-center rounded-md bg-qn-segment-track text-qn-muted">
             <ImageIcon size={14} aria-hidden />
@@ -125,6 +151,20 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
               </IconButton>
             </div>
           )} />
+        {!expanded && panelBounds && (
+          <>
+            <ResizeHandle centered orientation="vertical" value={panelBounds.current.width}
+              min={Math.min(MIN_PANEL_WIDTH, panelBounds.available.width)} max={panelBounds.available.width}
+              label={t('调整图片预览窗口宽度')} className="absolute inset-y-2 -right-1"
+              onChange={(width) => setPanelSize((current) => ({ ...current, width }))}
+              onReset={() => setPanelSize((current) => ({ ...current, width: undefined }))} />
+            <ResizeHandle centered orientation="horizontal" value={panelBounds.current.height}
+              min={Math.min(MIN_PANEL_HEIGHT, panelBounds.available.height)} max={panelBounds.available.height}
+              label={t('调整图片预览窗口高度')} className="absolute inset-x-2 -bottom-1"
+              onChange={(height) => setPanelSize((current) => ({ ...current, height }))}
+              onReset={() => setPanelSize((current) => ({ ...current, height: undefined }))} />
+          </>
+        )}
       </div>
     </dialog>
   )

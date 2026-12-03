@@ -145,7 +145,7 @@ describe('界面元数据与合规文案', () => {
     expect(SETTINGS_AGENT_INFO[1]?.loginSuffix).toContain('/login')
     expect(SETTINGS_AGENT_INFO[1]?.configEnv).toBe('CLAUDE_CONFIG_DIR')
     expect(SETTINGS_AGENT_INFO[2]?.loginCommand).toBe('pi')
-    expect(SETTINGS_AGENT_INFO[2]?.notes.join(' ')).toContain('pi 不经审批直接执行工具')
+    expect(SETTINGS_AGENT_INFO[2]?.notes.join(' ')).toContain('Pi 不经审批直接执行工具')
     expect(SETTINGS_AGENT_INFO.every((item) => item.notes.join(' ').includes('不保存任何凭据') || item.id === 'pi')).toBe(true)
   })
 

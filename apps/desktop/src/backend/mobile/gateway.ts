@@ -1,5 +1,6 @@
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
+import { isIP } from 'node:net'
 import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
 import type { MobileCertificate } from './cert'
 import { MobileWebDownloads, WEB_DOWNLOAD_TICKET_PATH } from './gatewayDownload'
@@ -10,7 +11,9 @@ import { isRecord, mobileEventFromRouter, parseBearerToken } from './gatewayPoli
 import { MobileWebPush } from './gatewayPush'
 import { MobileRpc, type RouterGateway } from './gatewayRpc'
 import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
+import { sendMobileWebPage } from './gatewayWebPage'
 import { formatAddress, normalizeFingerprint } from './link'
+import { MobileOperationReceipts } from './operationReceipts'
 import type { DeviceStore, MobileDevice, PairFailureState } from './pairing'
 import { constantTimeEqual, normalizePairFailure, PAIR_FAILURE_WINDOW_MS, PAIR_LOCK_MS, recordPairFailure } from './pairing'
 import { MobileTerminals } from './terminals'
@@ -30,6 +33,7 @@ export type MobileGatewayOptions = {
   maxBodyBytes?: number
   webRoot?: string
   webPushDirectory?: string
+  operationDirectory?: string
 }
 
 export class MobileGateway {
@@ -59,7 +63,8 @@ export class MobileGateway {
     this.events = new MobileEventStreams(options.devices, this.now, options.heartbeatMs ?? EVENT_HEARTBEAT_MS,
       (deviceId) => this.terminals.disconnectDevice(deviceId))
     this.rpc = new MobileRpc({ router: options.router, devices: options.devices, events: this.events,
-      terminals: this.terminals, maxBodyBytes: this.maxBodyBytes })
+      terminals: this.terminals, maxBodyBytes: this.maxBodyBytes,
+      ...(options.operationDirectory ? { operations: new MobileOperationReceipts(options.operationDirectory, this.now) } : {}) })
     this.downloads = new MobileWebDownloads(options.router, (id) => options.devices.isPaired(id), this.now)
     this.webPush = new MobileWebPush({
       ...(options.webPushDirectory ? { directory: options.webPushDirectory } : {}),
@@ -176,6 +181,9 @@ export class MobileGateway {
       if (path === '/web' || path.startsWith('/web/')) {
         const origin = this.webRequestOrigin(req, httpListener)
         if (origin) return await this.handleWeb(req, res, path, origin, httpListener)
+        if ((path === '/web' || path === '/web/') && (req.method === 'GET' || req.method === 'HEAD')) {
+          return sendMobileWebPage(req, res, 404)
+        }
         return sendError(res, 404, 'not_found', '手机网关路由不存在')
       }
       if (httpListener) return sendError(res, 404, 'not_found', '手机网关路由不存在')
@@ -221,15 +229,22 @@ export class MobileGateway {
     const port = this.boundPort
     const address = req.socket.localAddress
     if (!this.webHttpEnabled || !address || !port || req.socket.localPort !== port) return null
-    if (this.webOrigin.startsWith('http:') && webHostMatches(req, this.webOrigin)) return this.webOrigin
     const host = req.headers.host
-    const advertisedOrigin = host && normalizeMobileWebOrigin(`http://${host}`)
-    if (advertisedOrigin && this.publicWebOrigins.has(advertisedOrigin)) return advertisedOrigin
-    // 直连只接受本次命中的网卡地址或用户保存的对外地址，避免任意域名借用内网会话。
+    const requestOrigin = host && normalizeMobileWebOrigin(`http://${host}`)
+    if (!requestOrigin) return null
+    if (requestOrigin === this.webOrigin || this.publicWebOrigins.has(requestOrigin)) return requestOrigin
     const direct = new URL(`http://${formatAddress(address, port)}`).origin
-    if (webHostMatches(req, direct)) return direct
+    if (requestOrigin === direct) return direct
     const loopback = new URL(`http://localhost:${port}`).origin
-    return address === '127.0.0.1' && webHostMatches(req, loopback) ? loopback : null
+    if (address === '127.0.0.1' && requestOrigin === loopback) return loopback
+
+    // 同机 TCP 转发保留外部 Host 和端口。只自动接受 IP 字面量，域名仍需配置以防 DNS 重绑定。
+    const fromLoopback = req.socket.remoteAddress === address &&
+      (address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1')
+    if (!fromLoopback) return null
+    const { hostname } = new URL(requestOrigin)
+    const ip = hostname.startsWith('[') ? hostname.slice(1, -1) : hostname
+    return isIP(ip) ? requestOrigin : null
   }
 
   private async handleWeb(req: IncomingMessage, res: ServerResponse, path: string, origin: string, httpListener: boolean): Promise<void> {

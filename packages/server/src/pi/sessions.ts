@@ -16,6 +16,7 @@ export interface PiSessionInfo {
 export interface ParsedSessionHeader {
   id: string
   cwd: string
+  forkedFromId?: string
   createdAt?: number
   preview?: string
   name?: string
@@ -100,9 +101,13 @@ export function parseSessionLines(lines: string[]): ParsedSessionHeader | null {
   if (!id) return null
   const cwd = scalarText(header.cwd)
   const timestamp = Date.parse(scalarText(header.timestamp))
+  // 只从官方命名格式取父会话 ID，不打开会话头指定的路径。
+  const parent = scalarText(header.parentSession).split(/[/\\]/).at(-1)
+  const forkedFromId = parent?.match(/^\d{4}-\d{2}-\d{2}T\d{2}[\-:]\d{2}[\-:]\d{2}[.\-]\d{3}Z_(.+)\.jsonl$/)?.[1]
   return {
     id,
     cwd,
+    ...(forkedFromId && forkedFromId !== id ? { forkedFromId } : {}),
     ...(Number.isFinite(timestamp) ? { createdAt: Math.floor(timestamp / 1000) } : {}),
     ...(preview ? { preview: preview.slice(0, 200) } : {}),
     ...(name ? { name } : {}),
@@ -237,6 +242,7 @@ export function listPiSessions(
       const meta: SessionMeta = {
         id: parsed.id,
         cwd: sessionCwd,
+        ...(parsed.forkedFromId ? { forkedFromId: parsed.forkedFromId } : {}),
         preview: parsed.preview ?? '',
         ...(name ? { name } : {}),
         ...(parsed.createdAt !== undefined ? { createdAt: parsed.createdAt } : {}),

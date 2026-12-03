@@ -193,22 +193,23 @@ export function ProjectHostPicker({
         className="flex max-h-[min(var(--radix-popover-content-available-height),360px)] w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
         aria-label={t('选择主机')}
       >
-        <SearchField
-          autoFocus
-          boxed
-          label={t('搜索目标')}
-          className="border-b border-qn-border px-3 py-2.5"
-          placeholder={t('搜索 {count} 个目标（名称 / 主机 / 用户）', { count: targets.length })}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            const first = visible[0]
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && first) {
-              event.preventDefault()
-              run(() => onChange(first.id))
-            }
-          }}
-        />
+        <div className="shrink-0 border-b border-qn-border px-3 py-2.5">
+          <SearchField
+            autoFocus
+            boxed
+            label={t('搜索目标')}
+            placeholder={t('搜索 {count} 个目标（名称 / 主机 / 用户）', { count: targets.length })}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              const first = visible[0]
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && first) {
+                event.preventDefault()
+                run(() => onChange(first.id))
+              }
+            }}
+          />
+        </div>
 
         <ul className="qn-scroll min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5">
           {visible.length === 0 && <li><EmptyState className="py-4 leading-5">{t('没有匹配的目标')}</EmptyState></li>}

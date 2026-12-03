@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowUp, ChevronLeft, ChevronRight, Folder, FolderPlus, Pencil } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { describeWorkspaceError, detectPathStyle, joinPath, validateEntryName } from '../features/explorer/treeModel'
 import { serverCall } from '../features/workspace/serverCall'
-import { call } from '../lib/backend'
+import { BackendCallError, call } from '../lib/backend'
 import {
   canGoBack,
   canGoForward,
@@ -19,12 +19,34 @@ import {
   type PathHistory,
 } from '../lib/directory'
 import { friendlyError } from '../lib/errors'
+import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 type DirectoryDraft = { name: string; original?: string }
 
 // 文件写入接口要求已加载的路径含盘符、UNC 根或 POSIX 根。
 const absolutePath = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/
+const driveRelativePath = /^([A-Za-z]):(?![\\/])/
+
+function describeDirectoryReadError(error: unknown): string {
+  // 目标服务会把部分文件系统错误包装成 internal，原始错误码保留在消息开头。
+  const code = error instanceof BackendCallError && error.code !== 'internal'
+    ? error.code
+    : error instanceof Error ? /^([A-Z]+):/.exec(error.message)?.[1] : undefined
+  switch (code) {
+    case 'ENOENT':
+    case 'not_found':
+      return t('找不到该目录，请检查路径是否正确。')
+    case 'ENOTDIR':
+      return t('路径中包含文件，请检查各级目录。')
+    case 'EACCES':
+    case 'EPERM':
+    case 'permission':
+      return t('无法读取该目录，请检查访问权限。')
+    default:
+      return friendlyError(error, t('读取目录失败'))
+  }
+}
 
 export function DirectoryPicker({
   targetId,
@@ -39,6 +61,7 @@ export function DirectoryPicker({
 }) {
   const [history, setHistory] = useState<PathHistory>({ entries: [], index: -1 })
   const [input, setInput] = useState('')
+  const [search, setSearch] = useState('')
   const [entries, setEntries] = useState<FsEntry[]>([])
   const [listedPath, setListedPath] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
@@ -46,6 +69,8 @@ export function DirectoryPicker({
   const [draft, setDraft] = useState<DirectoryDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
 
   const loadDir = useCallback(
     async (path: string, selectName?: string) => {
@@ -53,6 +78,7 @@ export function DirectoryPicker({
       setListedPath('')
       setError(null)
       setSelected(null)
+      setSearch('')
       try {
         const result = await call('server.req', {
           targetId,
@@ -70,7 +96,7 @@ export function DirectoryPicker({
         }
       } catch (err) {
         setEntries([])
-        setError(t('{error}；可直接输入完整路径', { error: translateMessage(friendlyError(err, t('读取目录失败'))) }))
+        setError(describeDirectoryReadError(err))
       } finally {
         setLoading(false)
       }
@@ -107,15 +133,30 @@ export function DirectoryPicker({
     }
   }, [targetId, loadDir])
 
-  const goTo = (raw: string) => {
-    const path = normalizePath(raw)
+  const validateInputPath = (path: string) => {
     if (!path) {
       setError(t('请输入目录路径'))
-      return
+      return null
     }
+    const drive = driveRelativePath.exec(path)?.[1]
+    if (drive) {
+      setError(t('请在盘符后加斜杠，例如 {example}。', { example: `${drive.toUpperCase()}:\\code` }))
+      return null
+    }
+    return path
+  }
+
+  const goTo = (raw: string) => {
+    const path = validateInputPath(normalizePath(raw))
+    if (!path) return
     setHistory((value) => navigateTo(value, path))
     setInput(path)
     void loadDir(path)
+  }
+
+  const confirmDirectory = () => {
+    const path = validateInputPath(input.trim() || currentPath(history))
+    if (path) onConfirm(path)
   }
 
   const move = (next: PathHistory) => {
@@ -180,7 +221,18 @@ export function DirectoryPicker({
     }
   }
 
-  const directories = entries.filter((entry) => entry.kind === 'dir' || entry.kind === 'symlink')
+  const updateSearch = (value: string) => {
+    setSearch(value)
+    if (list.current) list.current.scrollTop = 0
+  }
+
+  const searchTerm = search.trim().toLowerCase()
+  const directories = entries.filter((entry) => {
+    if (!searchTerm) return entry.kind === 'dir' || entry.kind === 'symlink'
+    // 列表中的链接未区分目标类型，搜索只匹配已确认的子目录。
+    return entry.kind === 'dir' && entry.name.toLowerCase().includes(searchTerm)
+  })
+  const selectedDirectory = directories.find((entry) => entry.name === selected)
   const navigationDisabled = loading || saving || draft !== null
   const canEdit = !navigationDisabled && absolutePath.test(listedPath)
   const renaming = draft?.original !== undefined
@@ -204,7 +256,7 @@ export function DirectoryPicker({
               className="qn-button"
               type="button"
               disabled={draft !== null || saving || (!input.trim() && !currentPath(history))}
-              onClick={() => onConfirm(input.trim() || currentPath(history))}
+              onClick={confirmDirectory}
             >
               {t('选择当前目录')}
             </button>
@@ -219,7 +271,10 @@ export function DirectoryPicker({
             value={input}
             disabled={navigationDisabled}
             placeholder={t('目录绝对路径，例如 /home/user/repo')}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setInput(event.target.value)
+              setError(null)
+            }}
             onKeyDown={onPathKeyDown}
           />
           <button
@@ -231,29 +286,46 @@ export function DirectoryPicker({
             {t('转到')}
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <IconButton
-            label={t('后退')}
-            disabled={navigationDisabled || !canGoBack(history)}
-            onClick={() => move(goBack(history))}
-          >
-            <ChevronLeft size={15} />
-          </IconButton>
-          <IconButton
-            label={t('前进')}
-            disabled={navigationDisabled || !canGoForward(history)}
-            onClick={() => move(goForward(history))}
-          >
-            <ChevronRight size={15} />
-          </IconButton>
-          <IconButton
-            label={t('上级目录')}
-            disabled={navigationDisabled || !currentPath(history)}
-            onClick={() => move(goUp(history))}
-          >
-            <ArrowUp size={15} />
-          </IconButton>
-          {loading && <Spinner label={t('读取目录…')} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton
+              label={t('后退')}
+              disabled={navigationDisabled || !canGoBack(history)}
+              onClick={() => move(goBack(history))}
+            >
+              <ChevronLeft size={15} />
+            </IconButton>
+            <IconButton
+              label={t('前进')}
+              disabled={navigationDisabled || !canGoForward(history)}
+              onClick={() => move(goForward(history))}
+            >
+              <ChevronRight size={15} />
+            </IconButton>
+            <IconButton
+              label={t('上级目录')}
+              disabled={navigationDisabled || !currentPath(history)}
+              onClick={() => move(goUp(history))}
+            >
+              <ArrowUp size={15} />
+            </IconButton>
+            {loading && <Spinner label={t('读取目录…')} />}
+          </div>
+          <SearchField
+            boxed
+            ref={searchInput}
+            className="ml-auto grow basis-44 sm:max-w-64"
+            role="searchbox"
+            label={t('搜索当前目录的子目录')}
+            placeholder={t('搜索子目录')}
+            value={search}
+            disabled={navigationDisabled || !listedPath}
+            onChange={(event) => updateSearch(event.target.value)}
+            onClear={search && !navigationDisabled ? () => {
+              updateSearch('')
+              searchInput.current?.focus()
+            } : undefined}
+          />
           <div className="ml-auto flex flex-wrap gap-2">
             <button
               className="qn-button-subtle inline-flex items-center gap-1.5"
@@ -267,9 +339,9 @@ export function DirectoryPicker({
             <button
               className="qn-button-subtle inline-flex items-center gap-1.5"
               type="button"
-              disabled={!canEdit || selected === null}
+              disabled={!canEdit || !selectedDirectory}
               onClick={() => {
-                if (selected !== null) startEdit(selected)
+                if (selectedDirectory) startEdit(selectedDirectory.name)
               }}
             >
               <Pencil size={15} aria-hidden />
@@ -318,9 +390,9 @@ export function DirectoryPicker({
           </form>
         )}
         <ErrorNote message={error} onClose={() => setError(null)} />
-        <div className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
-          {directories.length === 0 && !loading && (
-            <EmptyState>{t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
+        <div ref={list} className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
+          {directories.length === 0 && !loading && listedPath && (
+            <EmptyState>{searchTerm ? t('没有匹配的子目录') : t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
           )}
           {directories.map((entry) => (
             <button

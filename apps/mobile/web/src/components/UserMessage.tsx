@@ -1,9 +1,10 @@
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
+import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes,
-  sentMessageParts, splitComposerTokens, splitDraftQuotes, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
-  type DraftQuote, type ItemView, type UserInput } from '@qn/codex-client'
+  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
+  type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ImagePreviewGroup } from './ImageThumbnail'
@@ -19,20 +20,20 @@ export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, resendNote, continueAction }: {
+export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope, submission, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
   resendNote?: string
+  revisionScope?: string
+  submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [edit, setEdit] = useState<string | null>(null)
-  // 与电脑版一致：编辑时引用以卡片展示，编辑器里只有正文，发送前再按原格式拼回
-  const [quotes, setQuotes] = useState<DraftQuote[]>([])
+  const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
+  const edit = onResend || revisionDraft?.saving ? revisionDraft : null
+  const saving = edit?.saving === true
   const [menu, setMenu] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
   const [copied, setCopied] = useState(false)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
@@ -68,15 +69,10 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
   const localImage = attachments.some((item) => item.type === 'localImage')
-  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(quotes, edit, parsed.skills))
+  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(edit.quotes, edit.body, parsed.skills))
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
   const canSave = Boolean(onResend && revision && !localImage && (revision.text.trim() || revision.attachments.length))
-  const startEdit = onResend ? () => {
-    setFailed(false)
-    const split = splitDraftQuotes(parsed.text, parsed.skills)
-    setQuotes(split.quotes)
-    setEdit(split.body)
-  } : undefined
+  const startEdit = onResend ? () => begin(parsed.text, parsed.skills) : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = parsed.skills.map((name) => ({ name }))
@@ -106,16 +102,9 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
       : text
   })
 
-  async function submit() {
-    if (!onResend || !revision || !canSave || saving) return
-    setSaving(true)
-    setFailed(false)
-    try {
-      if (await onResend(revision.text, revision.attachments)) setEdit(null)
-      else setFailed(true)
-    } finally {
-      setSaving(false)
-    }
+  async function resend() {
+    if (!onResend || !revision || !canSave) return
+    await submit(() => onResend(revision.text, revision.attachments))
   }
 
   return (
@@ -184,8 +173,11 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
         </span>
       )}
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(timestamp || parsed.text.trim() || startEdit || continueAction) && (
+      {(submission || timestamp || parsed.text.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">
+          {submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
+            <LoadingIcon size={12} />
+          </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
           {parsed.text.trim() && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={copied ? t('已复制') : t('复制消息')}
@@ -198,6 +190,9 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
               <Pencil size={15} aria-hidden />
             </Button>
           )}
+          {submission?.onCancel && (
+            <Button variant="ghost" className="qn-user-action" onClick={submission.onCancel}>{t('取消发送')}</Button>
+          )}
           {continueAction && (
             <Button variant="ghost" className="qn-user-action qn-turn-continue" {...continueAction}>
               <Play size={15} aria-hidden />{t('继续')}
@@ -207,9 +202,9 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
       )}
       <MessageActions text={item.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
       {edit !== null && (
-        <Dialog title={t('编辑并重发')} onClose={() => { if (!saving) setEdit(null) }}>
-          <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
-            {quotes.map((quote, index) => (
+        <Dialog title={t('编辑并重发')} onClose={cancel}>
+          <form onSubmit={(event) => { event.preventDefault(); void resend() }}>
+            {edit.quotes.map((quote, index) => (
               <div key={index} className="qn-sent-annotation mb-2 text-compact">
                 <figure className="qn-sent-source relative pr-9">
                   <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
@@ -230,11 +225,11 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
                 </label>
               </div>
             ))}
-            <RevisionEditor className="qn-input" label={t('修改消息')} value={edit} skills={skillTokens}
-              disabled={saving} onChange={setEdit} />
+            <RevisionEditor className="qn-input" label={t('修改消息')} value={edit.body} skills={skillTokens}
+              disabled={saving} onChange={setBody} />
             {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
-            {failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}
+            {edit.failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}
             <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!canSave || saving}>
               {saving ? t('提交中…') : t('重新发送')}
             </Button>

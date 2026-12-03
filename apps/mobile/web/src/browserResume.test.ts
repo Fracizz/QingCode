@@ -18,6 +18,7 @@ it('手机网页版在网络恢复后读取会话，从往返缓存或长时间�
   const opened = vi.spyOn(gateway, 'openEvents')
   const window = new EventTarget()
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const navigator = { onLine: true }
   const visibility = (value: 'hidden' | 'visible') => {
     document.visibilityState = value
     document.dispatchEvent(new Event('visibilitychange'))
@@ -26,6 +27,7 @@ it('手机网页版在网络恢复后读取会话，从往返缓存或长时间�
   vi.useFakeTimers()
   vi.stubGlobal('window', window)
   vi.stubGlobal('document', document)
+  vi.stubGlobal('navigator', navigator)
   setGateway(gateway)
   try {
     useApp.getState().init()
@@ -42,8 +44,10 @@ it('手机网页版在网络恢复后读取会话，从往返缓存或长时间�
     expect(useApp.getState()).toMatchObject({ activeId: conn.id, eventsConnected: true, error: null })
     expect(opened).toHaveBeenCalledTimes(1)
 
+    navigator.onLine = false
     window.dispatchEvent(new Event('offline'))
     expect(useApp.getState().eventsConnected).toBe(false)
+    navigator.onLine = true
     window.dispatchEvent(new Event('online'))
     await vi.advanceTimersByTimeAsync(300)
     expect(useApp.getState().eventsConnected).toBe(true)
@@ -67,6 +71,19 @@ it('手机网页版在网络恢复后读取会话，从往返缓存或长时间�
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(4)
     expect(useApp.getState().eventsConnected).toBe(true)
+
+    navigator.onLine = false
+    window.dispatchEvent(new Event('offline'))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(useApp.getState().eventsConnected).toBe(false)
+    expect(opened).toHaveBeenCalledTimes(4)
+
+    // 快速恢复时 JS 可能收不到 online，或晚到的 offline 在恢复后才执行。
+    navigator.onLine = true
+    window.dispatchEvent(new Event('offline'))
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(useApp.getState()).toMatchObject({ eventsConnected: true, eventsError: null })
+    expect(opened).toHaveBeenCalledTimes(5)
   } finally {
     rejectPendingSession?.(offline)
     releaseEventStream()

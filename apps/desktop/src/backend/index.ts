@@ -1,6 +1,10 @@
 import type { ProjectFileChunk } from '@qn/protocol'
 import { downloadFile } from './download'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { DESKTOP_LOG_MAX_BYTES, Logger } from '../../../../packages/server/src/log'
+import { resolvePaths } from '../../../../packages/server/src/paths'
+import { BackendDiagnostics } from './diagnostics'
 import type { BackendMethod } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { BackendRouter, RouterError, type WirePort } from './router'
@@ -20,7 +24,12 @@ import { registerSettingsMethods } from './registerSettings'
 import { registerTargetMethods } from './registerTargets'
 import { clearImportedUsageReports } from './registerUsageReports'
 
-export const router = new BackendRouter()
+const parent = process.parentPort
+const logger = parent ? new Logger(join(resolvePaths().runDir, 'desktop.log'), DESKTOP_LOG_MAX_BYTES) : undefined
+logger?.startMaintenance()
+logger?.info('backend.start')
+const diagnostics = logger ? new BackendDiagnostics(logger) : undefined
+export const router = new BackendRouter(diagnostics)
 
 router.register('targets.save', (params) => withTargetMutation(backendConfig.userData, async (current, write) => {
   if (isDirectInput(params)) {
@@ -72,7 +81,7 @@ const notImplemented: BackendMethod[] = [
   'codex.send',
 ]
 // 各模块在自己的文件里注册，避免并行开发时同时改本文件。
-registerTargetMethods(router)
+registerTargetMethods(router, diagnostics)
 registerDataMethods(router)
 registerMobileMethods(router)
 registerSettingsMethods(router)
@@ -89,7 +98,6 @@ function adaptPort(port: Electron.MessagePortMain): WirePort {
 }
 
 // main 每次建通道都会发一个 port；多次重建时由 router 替换旧 port。
-const parent = process.parentPort
 if (parent) {
   parent.on('message', (event) => {
     const data: unknown = event.data

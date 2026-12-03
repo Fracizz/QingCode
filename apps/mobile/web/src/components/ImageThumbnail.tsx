@@ -48,18 +48,20 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
   )
 }
 
-export function ImageThumbnail({ src, alt, className, loading, externalHref, buttonRef, onImageError }: PreviewImage & {
-  className: string
+export function ImageThumbnail({ src, alt, className, loading, externalHref, buttonRef, onImageError, children }: PreviewImage & {
+  className?: string
   loading?: 'lazy'
   buttonRef?: (button: HTMLButtonElement | null) => void
   onImageError?: () => void
+  children?: ReactNode
 }) {
   const group = useContext(PreviewGroup)
   if (!group) throw new Error('ImageThumbnail requires an ImagePreviewGroup')
   return (
-    <button type="button" className="qn-image-thumbnail" aria-label={t('查看图片：{alt}', { alt })} aria-haspopup="dialog"
+    <button type="button" className={children == null ? 'qn-image-thumbnail' : 'qn-path-link qn-message-link'}
+      aria-label={children == null ? t('查看图片：{alt}', { alt }) : undefined} aria-haspopup="dialog"
       ref={group.register({ src, alt, externalHref }, buttonRef)} onClick={(event) => group.open(event.currentTarget)}>
-      <img src={src} alt={alt} className={className} loading={loading} decoding="async" onError={onImageError} />
+      {children ?? <img src={src} alt={alt} className={className} loading={loading} decoding="async" onError={onImageError} />}
     </button>
   )
 }

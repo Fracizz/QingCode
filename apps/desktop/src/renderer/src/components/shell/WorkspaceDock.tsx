@@ -1,16 +1,19 @@
-import { CalendarClock, FolderTree, GitBranch, Play, Search, X } from 'lucide-react'
-import { lazy, Suspense, useSyncExternalStore, type ReactNode } from 'react'
+import { CalendarClock, FileText, FolderTree, GitBranch, Globe, PanelRightOpen, Play, Search, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { FileExplorer, SearchPanel, toWorkspaceRoot } from '../../features/explorer'
 import { isWithinPath } from '../../features/explorer/treeModel'
 import { useFiles } from '../../features/files'
-import { useCodex } from '../../store/codex'
+import { useWorkspaceWidth } from '../../hooks/useWorkspaceWidth'
+import { transitionLayout } from '../../lib/viewTransition'
+import { openBrowserPreview } from '../../store/browserPreview'
+import { currentSideChat, useCodex } from '../../store/codex'
 import { FILES_MAX, FILES_MIN, TOOL_MIN, toolPanelLayout, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
-import { useUi } from '../../store/ui'
-import { Tip } from '../primitives'
+import { MenuItemContent, Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
 import { IconButton, Spinner } from '../ui'
+import { showChat } from './rightPanelActions'
 
 const FilePane = lazy(() => import('../../features/files/FilePane').then(({ FilePane }) => ({ default: FilePane })))
 const GitPanel = lazy(() => import('../../features/git/GitPanel').then(({ GitPanel }) => ({ default: GitPanel })))
@@ -19,17 +22,6 @@ const SchedulePanel = lazy(() => import('../../features/schedule/SchedulePanel')
 
 function PaneLoading() {
   return <div className="m-auto"><Spinner label={t('正在加载…')} /></div>
-}
-
-function subscribeWindowResize(onResize: () => void) {
-  window.addEventListener('resize', onResize)
-  return () => window.removeEventListener('resize', onResize)
-}
-
-function useWorkspaceWidth() {
-  const windowWidth = useSyncExternalStore(subscribeWindowResize, () => window.innerWidth)
-  const sidebarWidth = useUi((s) => s.sidebarCollapsed ? 0 : s.sidebarWidth)
-  return windowWidth - sidebarWidth
 }
 
 export const DOCK_TOOLS: Array<{ id: DockTool; label: string; hint: string; icon: ReactNode }> = [
@@ -72,18 +64,97 @@ function ToolBody({ tool, primary = false }: { tool: DockTool; primary?: boolean
   return <GitPanel key={key} targetId={scope.targetId} cwd={scope.cwd} />
 }
 
+const pickerItemClass = 'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1 text-left text-qn-text outline-none hover:bg-qn-hover focus-visible:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover disabled:opacity-40 disabled:hover:bg-transparent'
+
+/** 收起选择页后把焦点还给标题栏的右侧面板按钮，键盘用户不会落到页面开头。 */
+function focusPanelToggle() {
+  document.getElementById('qn-right-panel-toggle')?.focus()
+}
+
+/**
+ * 工具列的「选择面板」页：标题栏右侧面板按钮在没有可恢复布局时打开它。
+ * 条目与标题栏箭头菜单一致；工具在原位替换，网页预览与侧边对话按各自宽度展开。
+ */
+function PanelPicker() {
+  const scope = useWorkspaceScope()
+  const targetId = useCodex((s) => s.currentTargetId)
+  const cwd = useCodex((s) => s.currentCwd)
+  const threadId = useCodex((s) => s.currentThreadId)
+  const hasFiles = useFiles((s) => s.tabs.length > 0)
+  const listRef = useRef<HTMLDivElement>(null)
+  const canPreview = !!window.qn?.browserPreview
+  const projectReason = 'reason' in scope ? scope.reason : null
+
+  useEffect(() => {
+    // 打开即把焦点放到第一个可用条目，键盘可直接上下选择。
+    listRef.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+  }, [])
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      useDock.getState().hideTool()
+      focusPanelToggle()
+      return
+    }
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (!step) return
+    const buttons = [...(listRef.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])]
+    if (!buttons.length) return
+    event.preventDefault()
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    buttons[(index + step + buttons.length) % buttons.length]?.focus()
+  }
+
+  const openPreview = () => transitionLayout('view', () => {
+    showChat()
+    openBrowserPreview(targetId, cwd)
+  })
+  const openFiles = () => transitionLayout('dock', () => {
+    useDock.getState().hidePicker()
+    useFiles.getState().setOpen(true)
+  })
+  const openSideChat = () => transitionLayout('view', () => {
+    useDock.getState().hidePicker()
+    const state = useCodex.getState()
+    if (!currentSideChat(state)?.open) state.toggleSideChat()
+  })
+
+  const item = (key: string, label: string, icon: ReactNode, onClick: () => void, options: { hint?: string; disabled?: boolean } = {}) => (
+    <button key={key} type="button" className={pickerItemClass} disabled={options.disabled} onClick={onClick}>
+      <MenuItemContent icon={icon} hint={options.hint}>{label}</MenuItemContent>
+    </button>
+  )
+
+  return (
+    <div ref={listRef} role="group" aria-label={t('选择面板')} className="qn-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5 text-ui"
+      onKeyDown={onKeyDown}>
+      {projectReason && <p className="px-2.5 pb-1 pt-0.5 text-ui-sm text-qn-muted">{projectReason}</p>}
+      {canPreview && item('preview', t('网页预览'), <Globe size={15} aria-hidden />, openPreview, { disabled: !targetId || !cwd })}
+      {DOCK_TOOLS.map(({ id, label, icon, hint }) => item(id, label, icon, () => useDock.getState().showTool(id),
+        { hint, disabled: id !== 'schedule' && !!projectReason }))}
+      {(hasFiles || threadId) && <div className="mx-1 my-1 h-px shrink-0 bg-qn-border" />}
+      {hasFiles && item('files', t('已打开的文件'), <FileText size={15} aria-hidden />, openFiles)}
+      {threadId && item('sideChat', t('侧边对话'), <PanelRightOpen size={15} aria-hidden />, openSideChat)}
+    </div>
+  )
+}
+
 /** 右侧停靠栏的工具列与文件查看面板各自可拖动宽度。 */
 export function WorkspaceDock() {
   const scope = useWorkspaceScope()
   const tool = useDock((s) => s.tool)
+  const picker = useDock((s) => s.picker)
   const preferredFilesWidth = useDock((s) => s.filesWidth)
   const preferredToolWidth = useDock((s) => s.toolWidth)
   const filesOpen = useFiles((s) => s.open)
   const workspaceWidth = useWorkspaceWidth()
-  if (!tool && !filesOpen) return null
+  if (!tool && !filesOpen && !picker) return null
   const meta = DOCK_TOOLS.find((item) => item.id === tool)
+  const showPicker = picker && !meta
+  const toolColumn = !!meta || showPicker
   // 文件面板与工具同时打开时，先给工具的最小宽度和余下的主区留出空间。
-  const filesMax = tool ? Math.max(0, Math.min(FILES_MAX, workspaceWidth - Math.ceil(TOOL_MIN * 3 / 2))) : FILES_MAX
+  const filesMax = toolColumn ? Math.max(0, Math.min(FILES_MAX, workspaceWidth - Math.ceil(TOOL_MIN * 3 / 2))) : FILES_MAX
   const filesWidth = filesOpen ? Math.min(preferredFilesWidth, filesMax) : 0
   const toolLayout = toolPanelLayout(preferredToolWidth, workspaceWidth - filesWidth)
 
@@ -106,7 +177,7 @@ export function WorkspaceDock() {
           </Suspense>
         </div>
       )}
-      {tool && meta && (
+      {toolColumn && (
         <div
           className="qn-vt-dock-tool relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-sidebar"
           style={{ width: toolLayout.width }}
@@ -126,21 +197,23 @@ export function WorkspaceDock() {
               <IconButton
                 key={item.id}
                 label={t('{label}（{hint}）', { label: item.label, hint: item.hint })}
-                aria-pressed={item.id === tool}
+                aria-pressed={!showPicker && item.id === tool}
                 onClick={() => useDock.getState().toggleTool(item.id)}
               >
                 {item.icon}
               </IconButton>
             ))}
-            <span className="ml-1 min-w-0 flex-1 truncate text-ui-sm text-qn-muted">{meta.label}</span>
+            <span className="ml-1 min-w-0 flex-1 truncate text-ui-sm text-qn-muted">{meta ? meta.label : t('选择面板')}</span>
             <IconButton label={t('收起')} onClick={() => useDock.getState().hideTool()}>
               <X size={14} />
             </IconButton>
           </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <Suspense fallback={<PaneLoading />}>
-              <ToolBody tool={tool} />
-            </Suspense>
+            {meta ? (
+              <Suspense fallback={<PaneLoading />}>
+                <ToolBody tool={meta.id} />
+              </Suspense>
+            ) : <PanelPicker />}
           </div>
         </div>
       )}

@@ -1,7 +1,7 @@
 import { ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
 import type { SessionAccessMode } from '@qn/codex-client'
 
-/** 访问模式图标：输入区的访问模式按钮与定时任务的权限下拉共用，保证同一档位在两处是同一个图标。 */
+/** 输入区、权限总控和定时任务按档位共用访问模式图标。 */
 export const ACCESS_MODE_ICONS: Record<SessionAccessMode, LucideIcon> = {
   default: Shield, auto: ShieldCheck, fullAccess: ShieldOff, plan: ListTodo,
 }

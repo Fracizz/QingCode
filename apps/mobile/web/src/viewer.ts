@@ -184,8 +184,13 @@ export function viewerError(err: unknown, fallback: string): string {
       return t('该目录不在 Git 仓库中')
     case 'git_missing':
       return t('目标机上未安装 git')
-    case 'forbidden':
-      return t('电脑端版本过旧，暂不支持在手机上查看文件')
+    case 'forbidden': {
+      const message = friendlyError(err, t('没有权限读取该文件'))
+      // 旧网关用 forbidden 拒绝整个读文件方法，新网关也用它拒绝项目外路径。
+      // i18n-ignore: 比对旧网关的原始协议消息
+      return message === '该 server.req 方法不在手机网关白名单内'
+        ? t('电脑端版本过旧，暂不支持在手机上查看文件') : message
+    }
     default:
       return friendlyError(err, fallback)
   }

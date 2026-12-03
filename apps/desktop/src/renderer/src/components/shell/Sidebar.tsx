@@ -263,10 +263,14 @@ export function Sidebar({
     setQuery('')
   }, [revealTargetId, grouped])
 
-  const closeSearch = () => {
+  const resetSearch = () => {
     setSearchOpen(false)
     setSearchScope('projects')
     setQuery('')
+  }
+
+  const closeSearch = () => {
+    resetSearch()
     searchButton.current?.focus()
   }
 
@@ -281,7 +285,7 @@ export function Sidebar({
     const inProject = state.currentTargetId === targetId && state.currentCwd === project.path && projects.selectedId === project.id
     if (inProject) projects.setExpanded(project, true)
     else void projects.select(project)
-    closeSearch()
+    resetSearch()
     if (thread && !(inProject && state.currentAgent === thread.agent && state.currentThreadId === thread.id)) {
       void state.openThread(thread.id, thread.agent)
     }
@@ -478,7 +482,7 @@ export function Sidebar({
         {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
           onOpen={openSearchResult} onClose={closeSearch} />}
 
-        <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1">
+        <div ref={listRef} hidden={!!keyword} className="qn-workspace-project-list qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1">
           {!loaded && !loadError && (
             <div className="space-y-1.5 px-2 py-2">
               {[0, 1, 2].map((key) => (

@@ -1,24 +1,52 @@
+import type { AgentKind, ServerResult } from '@qn/protocol'
 import { ServerClientError } from './serverClient'
 import type { TargetLink } from './types'
 
+const UPGRADE_CHECK_MS = 60_000
+const STATUS_TIMEOUT_MS = 3_000
 const IDLE_WAIT_MS = 60 * 60_000
-const UPGRADE_RETRY_MS = 60_000
-const LEGACY_PROBE_TIMEOUT_MS = 3_000
 
-async function legacyMayBeIdle(link: TargetLink): Promise<boolean> {
-  const statuses = await Promise.all(['codex', 'claude', 'pi'].map(async (agent) =>
-    await link.request('codex.status', { agent }, LEGACY_PROBE_TIMEOUT_MS).catch(() => null) as { activeTurns?: number } | null,
-  ))
-  if (statuses.some((status) => (status?.activeTurns ?? 0) > 0)) return false
-  const terms = await link.request('term.list', undefined, LEGACY_PROBE_TIMEOUT_MS).catch(() => null) as
-    { terminals?: Array<{ alive?: boolean }> } | null
-  return !Array.isArray(terms?.terminals) || !terms.terminals.some((term) => term?.alive)
+async function optionalStatus<T>(link: TargetLink, method: string, fallback: T): Promise<T> {
+  try {
+    return await link.request(method, undefined, STATUS_TIMEOUT_MS) as T
+  } catch (error) {
+    if (error instanceof ServerClientError && error.code === 'method') return fallback
+    throw error
+  }
+}
+
+async function legacyAgentBusy(link: TargetLink, agent: AgentKind): Promise<boolean> {
+  try {
+    const status = await link.request('codex.status', agent === 'codex' ? undefined : { agent }, STATUS_TIMEOUT_MS) as
+      ServerResult<'codex.status'>
+    return status.activeTurns !== 0
+  } catch (error) {
+    // 仅有 Codex 的版本允许省略 agent；较早的多 Agent 版本可能还不识别 pi。
+    if (agent !== 'codex' && error instanceof ServerClientError && (error.code === 'params' || error.code === 'method')) {
+      return false
+    }
+    throw error
+  }
+}
+
+async function legacyIsIdle(link: TargetLink): Promise<boolean> {
+  const [codex, claude, pi, { terminals }, { runs }, schedules] = await Promise.all([
+    legacyAgentBusy(link, 'codex'),
+    legacyAgentBusy(link, 'claude'),
+    legacyAgentBusy(link, 'pi'),
+    optionalStatus<ServerResult<'term.list'>>(link, 'term.list', { terminals: [] }),
+    optionalStatus<Pick<ServerResult<'run.list'>, 'runs'>>(link, 'run.list', { runs: [] }),
+    optionalStatus<ServerResult<'schedule.list'>>(link, 'schedule.list', []),
+  ])
+  return !codex && !claude && !pi &&
+    terminals.every((terminal) => terminal.alive === false) &&
+    runs.every((run) => typeof run.endedAt === 'number') && schedules.every((schedule) => !schedule.activeRun)
 }
 
 function waitToRetry(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve()
   return new Promise((resolve) => {
-    const timer = setTimeout(wake, UPGRADE_RETRY_MS)
+    const timer = setTimeout(wake, UPGRADE_CHECK_MS)
     timer.unref()
     function wake() {
       clearTimeout(timer)
@@ -34,22 +62,23 @@ export async function upgradeWhenIdle(
 ): Promise<void> {
   let legacy = false
   while (!signal.aborted) {
-    if (legacy) {
-      await waitToRetry(signal)
-      if (signal.aborted || !(await legacyMayBeIdle(link))) continue
-    } else {
-      try {
+    let idle = false
+    try {
+      if (legacy) idle = await legacyIsIdle(link)
+      else {
         await link.request('server.awaitIdle', undefined, IDLE_WAIT_MS)
-      } catch (error) {
-        if (signal.aborted) return
-        if (error instanceof ServerClientError && error.code === 'method') legacy = true
-        else await waitToRetry(signal)
+        idle = true
+      }
+    } catch (error) {
+      if (!legacy && error instanceof ServerClientError && error.code === 'method') {
+        legacy = true
         continue
       }
+      // 长请求到期就续挂，避免服务器空闲后还要再等一个周期。
+      if (!legacy && error instanceof ServerClientError && error.code === 'timeout') continue
     }
-    if (signal.aborted) return
-    // 空闲通知可能与新任务交错，仍由 ensure --replace 在目标机校验后决定。
-    if (await retryUpgrade(signal).catch(() => false)) return
-    if (!legacy) await waitToRetry(signal)
+    // 替换前仍由目标机校验，避免通知后新任务开始。
+    if (idle && !signal.aborted && await retryUpgrade(signal).catch(() => false)) return
+    await waitToRetry(signal)
   }
 }

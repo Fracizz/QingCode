@@ -1,7 +1,8 @@
 import { t } from '@qn/codex-client'
 import { ArrowDown } from 'lucide-react'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { LoadingIcon } from './ui'
+import { useApp } from '../store'
 import { toast } from '../toast'
 
 const TOUCH_SLOP = 8
@@ -14,35 +15,25 @@ function pullDistance(delta: number): number {
   return Math.max(0, Math.min(MAX_DISTANCE, (delta - TOUCH_SLOP) * 0.65))
 }
 
-export function PullToRefresh({
-  label, className, disabled, onRefresh, scrollKey, children,
-}: {
-  label: string
-  className: string
+type RefreshOptions = {
   disabled?: boolean
-  onRefresh: () => Promise<void>
-  /** 给出时记住滚动位置，重新挂载后恢复。 */
-  scrollKey?: string
-  children: ReactNode
-}) {
-  const main = useRef<HTMLElement>(null)
+  connection?: 'reuse' | 'reconnect'
+  onRefresh?: () => Promise<void>
+}
+
+export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabled, connection, onRefresh }: RefreshOptions) {
   const [distance, setDistance] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const isDisabled = useEffectEvent(() => disabled)
-  const refresh = useEffectEvent(() => onRefresh())
-
-  useLayoutEffect(() => {
-    const node = main.current
-    if (!node || !scrollKey) return
-    const saved = scrollPositions.get(scrollKey)
-    if (saved) node.scrollTop = saved
-    const save = () => { scrollPositions.set(scrollKey, node.scrollTop) }
-    node.addEventListener('scroll', save, { passive: true })
-    return () => node.removeEventListener('scroll', save)
-  }, [scrollKey])
+  const refresh = useEffectEvent(() => onRefresh?.())
+  const recover = useEffectEvent(() => {
+    const { activeId, needsRepair, retryRecovery } = useApp.getState()
+    if (!connection || !activeId || needsRepair[activeId]) return true
+    return retryRecovery(connection === 'reconnect')
+  })
 
   useEffect(() => {
-    const node = main.current
+    const node = scroll.current
     if (!node) return
     const atTop = () => node.scrollTop <= 0
     let gesture: { id: number; x: number; y: number; pulling: boolean } | null = null
@@ -96,7 +87,7 @@ export function PullToRefresh({
       pending = true
       setRefreshing(true)
       try {
-        await refresh()
+        if (await recover() && mounted) await refresh()
       } catch {
         if (mounted) toast(t('刷新失败，请重试。'), { tone: 'error' })
       } finally {
@@ -117,20 +108,44 @@ export function PullToRefresh({
       node.removeEventListener('touchend', finish)
       node.removeEventListener('touchcancel', cancel)
     }
-  }, [])
+  }, [scroll])
+
+  const indicator = (distance > 0 || refreshing) && (
+    <div className="qn-pull-indicator" role="status"
+      style={{ transform: `translate(-50%, ${refreshing ? REFRESH_DISTANCE : distance}px)` }}>
+      {refreshing ? <LoadingIcon /> : <ArrowDown size={14} aria-hidden />}
+      {refreshing ? t('正在刷新…') : distance >= REFRESH_DISTANCE ? t('松手刷新') : t('下拉刷新')}
+    </div>
+  )
+  return { refreshing, indicator }
+}
+
+export function PullToRefresh({ label, className, scrollKey, children, ...options }: RefreshOptions & {
+  label: string
+  className: string
+  /** 给出时记住滚动位置，重新挂载后恢复。 */
+  scrollKey?: string
+  children: ReactNode
+}) {
+  const main = useRef<HTMLElement>(null)
+  const { refreshing, indicator } = usePullToRefresh(main, options)
+
+  useLayoutEffect(() => {
+    const node = main.current
+    if (!node || !scrollKey) return
+    const saved = scrollPositions.get(scrollKey)
+    if (saved) node.scrollTop = saved
+    const save = () => { scrollPositions.set(scrollKey, node.scrollTop) }
+    node.addEventListener('scroll', save, { passive: true })
+    return () => node.removeEventListener('scroll', save)
+  }, [scrollKey])
 
   return (
     <div className="qn-pull-refresh">
       <main ref={main} className={`${className} qn-pull-scroll`} aria-label={label} aria-busy={refreshing}>
         {children}
       </main>
-      {(distance > 0 || refreshing) && (
-        <div className="qn-pull-indicator" role="status"
-          style={{ transform: `translate(-50%, ${refreshing ? REFRESH_DISTANCE : distance}px)` }}>
-          {refreshing ? <LoadingIcon /> : <ArrowDown size={14} aria-hidden />}
-          {refreshing ? t('正在刷新…') : distance >= REFRESH_DISTANCE ? t('松手刷新') : t('下拉刷新')}
-        </div>
-      )}
+      {indicator}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import {
   Info,
   Network,
   Palette,
+  Plus,
   Puzzle,
   SlidersHorizontal,
   Smartphone,
@@ -34,6 +35,8 @@ import {
 import { useSettings } from './settingsStore'
 
 export type SettingsPageProps = {
+  /** 复用宿主的新增连接表单。 */
+  onAddTarget?: (trigger: HTMLButtonElement) => void
   /** 复用宿主的 SSH 凭据和主机指纹确认流程。 */
   onConnectTarget?: (id: string) => void
   /** 编辑连接表单由宿主提供；不传时只隐藏编辑按钮。 */
@@ -64,6 +67,7 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
 }
 
 export function SettingsPage({
+  onAddTarget,
   onConnectTarget,
   onEditTarget,
   onRemoveTarget,
@@ -214,7 +218,21 @@ export function SettingsPage({
                 const content = renderSection(id, (itemId) => itemIds.includes(itemId))
                 return (
                   <section key={id} className="mb-8 last:mb-0">
-                    <SectionHeading title={section?.label ?? id} description={section?.description} />
+                    <SectionHeading
+                      title={section?.label ?? id}
+                      description={section?.description}
+                      action={id === 'connections' && onAddTarget && (
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          className="qn-button-subtle ml-auto flex shrink-0 items-center gap-1.5"
+                          onClick={(event) => onAddTarget(event.currentTarget)}
+                        >
+                          <Plus size={15} aria-hidden />
+                          {t('新增连接')}
+                        </button>
+                      )}
+                    />
                     {id === 'plugins' ? content : (
                       <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">{content}</div>
                     )}

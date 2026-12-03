@@ -34,6 +34,8 @@ type Draft = {
   password: string
   passphrase: string
   remember: boolean
+  agentProjects: boolean
+  projectTrustRoot: string
 }
 
 const emptyDraft: Draft = {
@@ -47,6 +49,8 @@ const emptyDraft: Draft = {
   passphrase: '',
   // 默认记住：多数用户期望下次连接不再输入；可取消勾选。
   remember: true,
+  agentProjects: false,
+  projectTrustRoot: '',
 }
 
 function draftFrom(target: SshTarget): Draft {
@@ -58,6 +62,8 @@ function draftFrom(target: SshTarget): Draft {
     username: target.username,
     authKind: target.auth.kind,
     keyPath: target.auth.kind === 'key' ? target.auth.keyPath : '',
+    agentProjects: target.agentProjects?.enabled === true,
+    projectTrustRoot: target.agentProjects?.trustRoot ?? '',
   }
 }
 
@@ -113,10 +119,12 @@ export function extractDirectInfo(text: string): DirectInfo | null {
 
 export function TargetForm({
   initial,
+  returnFocusTo,
   onClose,
   onSaved,
 }: {
   initial?: SshTarget | DirectTarget
+  returnFocusTo?: HTMLElement
   onClose: () => void
   onSaved: (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => void
 }) {
@@ -199,6 +207,10 @@ export function TargetForm({
       port,
       username: draft.username.trim() || 'root',
       auth,
+      agentProjects: {
+        enabled: draft.agentProjects,
+        ...(draft.projectTrustRoot.trim() ? { trustRoot: draft.projectTrustRoot.trim() } : {}),
+      },
     }
   }
 
@@ -448,6 +460,11 @@ export function TargetForm({
         event.preventDefault()
         hostInput.current?.focus()
       } : undefined}
+      onCloseAutoFocus={(event) => {
+        if (!returnFocusTo?.isConnected) return
+        event.preventDefault()
+        returnFocusTo.focus()
+      }}
       footer={
         <div className="flex justify-end gap-2">
           {!directMode && (
@@ -564,6 +581,22 @@ export function TargetForm({
               </p>
             </>
           )}
+          <div className="space-y-1 rounded-lg bg-qn-inset px-3 py-2.5">
+            <Checkbox checked={draft.agentProjects} onChange={(value) => patch({ agentProjects: value })} disabled={busy !== null}>
+              {t('允许此连接中的 AI 管理项目列表')}
+            </Checkbox>
+            {draft.agentProjects && (
+              <FormField label={t('自动信任目录（可选）')}>
+                {(control) => (
+                  <input {...control} className="qn-input" value={draft.projectTrustRoot}
+                    onChange={(event) => patch({ projectTrustRoot: event.target.value })} />
+                )}
+              </FormField>
+            )}
+            <p className="text-ui-sm leading-5 text-qn-muted">
+              {t('开启后，AI 可以查询、添加和移除这台电脑上的项目记录。填写远端目录的绝对路径，可自动信任该范围内的新项目。')}
+            </p>
+          </div>
           {!initial && (
             <div className="space-y-1 rounded-lg bg-qn-inset px-3 py-2.5">
               <Checkbox checked={autoDirect} onChange={setAutoDirect} disabled={busy !== null}>

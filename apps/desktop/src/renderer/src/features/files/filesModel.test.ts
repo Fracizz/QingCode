@@ -67,8 +67,8 @@ describe('标签工厂与去重', () => {
     expect(text.title).toContain('本轮改动')
   })
 
-  it('Markdown 默认预览，搜索行号进入源码，重复打开保留用户选的模式', () => {
-    const doc = { kind: 'file', targetId: 'ssh', path: '/repo/README.MD' } as const
+  it.each(['/repo/README.MD', '/repo/index.HTML', '/repo/index.htm'])('%s 默认预览，跳转行号进入源码，重复打开保留视图', (path) => {
+    const doc = { kind: 'file', targetId: 'ssh', path } as const
     const preview = createTab(doc, '1')
     expect(preview.view).toBe('preview')
     const source = createTab({ ...doc, line: 8 }, '2')

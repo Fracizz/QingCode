@@ -393,9 +393,11 @@ describe('result / rate_limit_event / turn 收尾', () => {
   })
 
   it('把公开的 API 重试通知及其状态码和错误类型转成轮次错误', () => {
-    const [retry] = notes({ type: 'system', subtype: 'api_retry', error_status: 429, error: 'rate_limit' })
+    const [retry] = notes({ type: 'system', subtype: 'api_retry', error_status: 429, error: 'rate_limit',
+      attempt: 2, max_retries: 5, retry_delay_ms: 6100 })
     expect(retry).toMatchObject({ method: 'error', params: {
       threadId: ctx.threadId, turnId: ctx.turnId, willRetry: true, error: { message: '429: rate_limit' },
+      retry: { attempt: 2, maxAttempts: 5, delayMs: 6100 },
     } })
   })
 

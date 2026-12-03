@@ -28,11 +28,11 @@ import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
-import { call } from './lib/backend'
+import { call, on } from './lib/backend'
 import { friendlyError } from './lib/errors'
 import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
-import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
+import { closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
@@ -65,7 +65,7 @@ function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect
 
 /**
  * 外壳布局（docs/design/ui-shell.md，优先参考 Codex 桌面版）：
- * ┌ TitleBar：侧栏开关 + 品牌 + 对话 / 文件 + 终端 │ Agent 额度 │ 系统窗口按钮 ┐
+ * ┌ TitleBar：侧栏开关 + 品牌 + 对话 / 文件 + 终端 │ Agent 额度 │ 右侧面板 │ 系统窗口按钮 ┐
  * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口 │ Main：会话顶栏 + 消息流 + 输入框 ┤
  */
 export default function App() {
@@ -121,6 +121,7 @@ export default function App() {
     editing: SshTarget | DirectTarget | null
     forProject?: boolean
     browseAfterSave?: boolean
+    trigger?: HTMLButtonElement
   }>({
     open: false,
     editing: null,
@@ -132,8 +133,7 @@ export default function App() {
   const view = useDock((s) => s.view)
   const terminalExpanded = useTerminalDockExpanded()
   const previewRequest = useBrowserPreview((s) => s.request)
-  const previewScope = useCodex((s) => browserPreviewScope(s.currentTargetId, s.currentCwd))
-  const preview = view === 'preview' && previewRequest?.scope === previewScope ? previewRequest : null
+  const preview = view === 'preview' ? previewRequest : null
   const chatVisible = (view === 'chat' || view === 'preview') && !terminalExpanded
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
@@ -164,6 +164,9 @@ export default function App() {
   )
 
   useEffect(() => useRateLimits.getState().init(), [])
+  useEffect(() => on('projects.changed', ({ targetId }) => {
+    void useProjects.getState().load(targetId)
+  }), [])
 
   useEffect(() => {
     // 自动连接后会立即读取模型和额度，先取目标配置里的 Agent 路径与配置目录。
@@ -187,7 +190,6 @@ export default function App() {
     if (useCodex.getState().currentTargetId !== selectedId) useCodex.getState().setContext(selectedId, null)
     useProjects.getState().setActiveTarget(selectedId)
     useRateLimits.getState().setActiveTarget(selectedId)
-    void useProjects.getState().load(selectedId)
   }, [selectedId])
 
   // 全局快捷键：Ctrl+B 侧栏、Ctrl+N 新会话（草稿态，发第一条消息时才创建）、Ctrl+P 快速打开文件；
@@ -322,7 +324,7 @@ export default function App() {
     })()
   }
 
-  const openAddTarget = () => setTargetForm({ open: true, editing: null })
+  const openAddTarget = (trigger?: HTMLButtonElement) => setTargetForm({ open: true, editing: null, trigger })
   const openWelcomeTarget = () => setTargetForm({ open: true, editing: null, browseAfterSave: true })
   const targetActions = {
     onAdd: openAddTarget,
@@ -395,7 +397,7 @@ export default function App() {
       className="qn-shell flex h-screen w-screen flex-col overflow-hidden bg-qn-bg text-qn-text"
       data-entered={entranceDone ? 'done' : entered}
     >
-      <TitleBar showWorkspace={!settingsOpen} />
+      <TitleBar showWorkspace={!settingsOpen} preview={preview} />
       {/* 隐藏工作区时保留编辑器、终端和对话的组件状态。 */}
       <div className={`qn-vt-workspace min-h-0 flex-1 ${settingsOpen ? 'hidden' : 'flex'}`}>
         {!sidebarCollapsed && (
@@ -430,9 +432,7 @@ export default function App() {
                 />
               ) : undefined}
             />
-            <div className={preview ? 'hidden' : 'contents'}>
-              <WorkspaceSideChat visible={chatVisible && !settingsOpen && !preview} onConnect={requestConnect} />
-            </div>
+            <WorkspaceSideChat visible={chatVisible && !settingsOpen && !preview} onConnect={requestConnect} />
           </div>
           {view === 'schedules' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
@@ -453,6 +453,7 @@ export default function App() {
       {settingsOpen && (
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <SettingsPage
+            onAddTarget={openAddTarget}
             onConnectTarget={requestConnect}
             onEditTarget={(target) => setTargetForm({ open: true, editing: target })}
             onRemoveTarget={(id) => void useTargets.getState().remove(id)}
@@ -503,6 +504,7 @@ export default function App() {
       {targetForm.open && (
         <TargetForm
           initial={targetForm.editing ?? undefined}
+          returnFocusTo={targetForm.trigger}
           onClose={() => setTargetForm({ open: false, editing: null })}
           onSaved={onSaved}
         />

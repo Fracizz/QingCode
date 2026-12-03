@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
@@ -96,8 +96,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
   const setSkills = (skills: SkillRef[]) =>
     updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
-  const [dragging, setDragging] = useState(false)
-  const dragDepth = useRef(0)
   const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId, currentThreadId, sideDraft?.model)
 
   const knownSkills = useMemo(() => [...skills, ...(skillList?.items ?? [])], [skills, skillList?.items])
@@ -330,28 +328,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     }
   })
 
-  // 拖入文件：dragenter/leave 在子元素间会成对触发，用计数判断是否真正离开主区。
-  const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
-  const onDragEnter = (event: DragEvent) => {
-    if (!hasFiles(event) || !currentTargetId) return
-    event.preventDefault()
-    dragDepth.current += 1
-    setDragging(true)
-  }
-  const onDragLeave = (event: DragEvent) => {
-    if (!hasFiles(event)) return
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (dragDepth.current === 0) setDragging(false)
-  }
-  const onDrop = (event: DragEvent) => {
-    if (!hasFiles(event)) return
-    dragDepth.current = 0
-    setDragging(false)
-    if (event.defaultPrevented) return
-    event.preventDefault()
-    appendFiles([...event.dataTransfer.files])
-  }
-
   // 切换草稿后只跟踪当前输入框的读图进度。
   useLayoutEffect(() => {
     setReadingImages(attachmentReads.current.get(attachmentKey)?.size ?? 0)
@@ -364,6 +340,5 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       clipboard: { getAttachments: clipboardAttachments, paste: addAttachments },
       blockedReason: readingImages > 0 ? t('正在读取图片…') : attachmentsBlocking(attachments),
     },
-    dragging, hasFiles, onDragEnter, onDragLeave, onDrop,
   }
 }

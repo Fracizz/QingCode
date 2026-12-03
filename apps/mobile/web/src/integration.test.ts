@@ -443,11 +443,31 @@ describe('模拟网关全链路', () => {
     expect(state().sessions['claude:local']?.opened).toBe(true)
     // pi 打开失败只记在 pi 名下，Codex / Claude 的会话照常合并显示。
     expect(state().sessions['pi:local']?.opened).toBe(false)
-    expect(state().agentErrors.pi).toContain('pi')
+    expect(state().agentErrors.pi).toContain('Pi')
     expect(state().threadsError).toBeNull()
     expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
 
     const gatewayRpc = gateway.rpc.bind(gateway)
+    const listTimeout = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string } }
+      if (method !== 'codex.send' || request.agent !== 'codex' || request.msg?.method !== 'thread/list') return gatewayRpc(...args)
+      state().handleGatewayEvent({ name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: request.msg.id, error: { code: -32000, message: 'Codex request timed out: thread/list' } },
+      } })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await state().refreshThreads()
+      expect(state().agentErrors.codex).toBe('加载对话列表超时')
+      expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
+    } finally {
+      listTimeout.mockRestore()
+    }
+    await state().refreshThreads()
+    expect(state().agentErrors.codex).toBeUndefined()
+
     const cursors: (string | null)[] = []
     // 打开 Claude 会话后会另外按轮次摘要到更早的页里补读计划清单。
     const planCursors: (string | null)[] = []
@@ -589,7 +609,7 @@ describe('模拟网关全链路', () => {
       input: [{ type: 'text', text: '你好', text_elements: [] }],
     })
     // turn 完成后的后台刷新不重试打不开的 pi，但保留它的提示。
-    expect(state().agentErrors.pi).toContain('pi')
+    expect(state().agentErrors.pi).toContain('Pi')
     state().setAccessMode('auto')
     expect(selectedAccessMode(state())).toBe('auto')
     const callAccessRpc = gateway.rpc.bind(gateway)
@@ -831,6 +851,7 @@ describe('模拟网关全链路', () => {
     await state().selectTarget('local')
     await state().selectProject('p-local')
     await state().openThread(claudeThread!, 'claude')
+    await vi.waitFor(() => expect(state().cachedConversation).toBeNull())
     expect(state().draftText).toBe(photoDraft)
     expect(state().draftImages).toEqual([photo])
     expect(state().annotations).toMatchObject([{ quote: '引用', comment: '备注' }])
@@ -1027,6 +1048,7 @@ describe('模拟网关全链路', () => {
       vi.useFakeTimers()
       try {
         const opening = state().openThread('t-demo', 'codex')
+        await vi.advanceTimersByTimeAsync(100)
         expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open'])
         await expect(opening).resolves.toBe(true)
         expect(state().eventsConnected).toBe(false)
@@ -1044,10 +1066,11 @@ describe('模拟网关全链路', () => {
       rpc.mockClear()
       useApp.setState({ eventsConnected: false })
       const fallback = state().openThread('t-demo', 'codex')
-      for (let i = 0; i < 8; i++) await Promise.resolve()
-      expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open'])
-      useApp.setState({ eventsConnected: true })
       await expect(fallback).resolves.toBe(true)
+      expect(state().cachedConversation?.threadId).toBe('t-demo')
+      await vi.waitFor(() => expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open']))
+      useApp.setState({ eventsConnected: true })
+      await vi.waitFor(() => expect(state().cachedConversation).toBeNull())
       expect(rpc.mock.calls.map(([, method, params]) => method === 'codex.send'
         ? (params as { msg: { method: string } }).msg.method : method)).toEqual([
         'mobile.history.open', 'thread/resume', 'thread/turns/list',
@@ -1143,7 +1166,7 @@ describe('模拟网关全链路', () => {
         await vi.advanceTimersByTimeAsync(30_000)
         await expect(timedOut).resolves.toBe(false)
         expect(state()).toMatchObject({
-          selectedThreadId: 'c-demo', openingThread: null, error: expect.stringContaining('打开对话超时'),
+          selectedThreadId: 'c-demo', openingThread: null, error: '正在恢复对话，连接后将自动打开',
         })
         expect(delayed.mock.calls.some(([, method, params]) =>
           method === 'codex.send' && (params as { msg?: { method?: string } }).msg?.method === 'thread/read',

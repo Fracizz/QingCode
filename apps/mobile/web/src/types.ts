@@ -60,6 +60,7 @@ export type Connection = {
   token?: string
   desktopName: string
   createdAt: number
+  pairingId?: string
 }
 
 export type ConnectionStatus = 'unknown' | 'checking' | 'online' | 'offline' | 'mismatch'

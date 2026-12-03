@@ -140,13 +140,12 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
 
       receive?.({ stream: String(closedStream), closed: true, error: null })
       await vi.advanceTimersByTimeAsync(0)
-      expect(app()).toMatchObject({ eventsConnected: false, openingThread: null, error: '事件连接已断开' })
+      expect(app()).toMatchObject({ eventsConnected: false, openingThread: null, error: '正在恢复对话，连接后将自动打开' })
       await expect(first).resolves.toBe(false)
       await vi.advanceTimersByTimeAsync(1_500)
       expect(app().eventsConnected).toBe(true)
 
-      const retry = open()
-      await vi.advanceTimersByTimeAsync(500)
+      await vi.advanceTimersByTimeAsync(1_000)
       expect(attachCount).toBe(2)
       complete(closedStream, agent)
       releaseAttach?.()
@@ -156,7 +155,7 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
       complete(stream, agent)
       await vi.advanceTimersByTimeAsync(500)
       expect(app()).toMatchObject({ page: 'chat', selectedThreadId: threadId, openingThread: null, error: null })
-      await expect(retry).resolves.toBe(true)
+      app().goBack()
       const activation = app().activate(conn.id)
       await vi.advanceTimersByTimeAsync(500)
       await activation
@@ -178,6 +177,7 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
     // 锁屏期间换网，解锁后必须换新事件流。
     window.__qnPause?.()
     window.__qnNetworkLost?.()
+    window.__qnNetworkAvailable?.()
     window.__qnResume?.(30_000)
     expect(app().eventsConnected).toBe(false)
 

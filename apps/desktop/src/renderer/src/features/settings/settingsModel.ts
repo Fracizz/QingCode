@@ -1,4 +1,4 @@
-import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
+import { AGENT_LABELS, DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
 import { isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
@@ -254,7 +254,7 @@ export type SettingsAgentInfo = {
 export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
   {
     id: 'codex',
-    label: 'Codex',
+    label: AGENT_LABELS.codex,
     configEnv: 'CODEX_HOME',
     loginPrefix: t('在终端运行'),
     loginCommand: 'codex login',
@@ -263,7 +263,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
   },
   {
     id: 'claude',
-    label: 'Claude',
+    label: AGENT_LABELS.claude,
     configEnv: 'CLAUDE_CONFIG_DIR',
     loginPrefix: t('在目标机的终端运行'),
     loginCommand: 'claude',
@@ -272,11 +272,11 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
   },
   {
     id: 'pi',
-    label: 'pi',
+    label: AGENT_LABELS.pi,
     loginPrefix: t('在终端运行'),
     loginCommand: 'pi',
     loginSuffix: t('完成提供方配置。'),
-    notes: [t('pi 不经审批直接执行工具。')],
+    notes: [t('Pi 不经审批直接执行工具。')],
   },
 ]
 
@@ -326,9 +326,7 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string 
 
 export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | 'auto'; label: string }> = [
   { value: 'auto', label: t('自动选择可用 Agent') },
-  { value: 'codex', label: 'Codex' },
-  { value: 'claude', label: 'Claude' },
-  { value: 'pi', label: 'pi' },
+  ...SETTINGS_AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] })),
 ]
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
@@ -407,7 +405,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showTurnDelivery',
     section: 'general',
     title: t('本轮交付卡片'),
-    keywords: ['本轮', '交付', '待处理', '文件改动', '验证', 'turn', 'delivery', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', 'turn', 'delivery', 'background tasks', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'autoArchiveDays',
@@ -473,7 +471,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'connections',
     section: 'connections',
     title: t('已保存的连接'),
-    keywords: ['连接', '目标', 'ssh', '主机', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['连接', '目标', 'ssh', '主机', '新增连接', '添加 SSH 连接', 'add connection', 'add ssh connection', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'agent-plugins',

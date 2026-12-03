@@ -1,6 +1,6 @@
-import { memo, useSyncExternalStore } from 'react'
+import { memo, useCallback, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -10,6 +10,8 @@ import { LoadingIcon } from './LoadingIcon'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { TerminalIcon } from './TerminalIcon'
 import { MessageActions } from './MessageActions'
+import { ImagePreviewGroup } from './ImagePreview'
+import { MessageImage } from './MessageImage'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
@@ -39,8 +41,10 @@ function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, o
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel }: { activity?: ThreadActivity; backgroundLabel?: string }) {
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : backgroundLabel ?? t('正在处理…')
+export function TurnProgress({ activity, backgroundLabel, waitDeadline }: { activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number }) {
+  const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
+  const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : waiting ?? backgroundLabel ?? t('正在处理…')
   return (
     <FeedbackRow
       message={message}
@@ -72,6 +76,7 @@ type MessageItemProps = {
   replyTimeInSummary?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
+  revisionScope?: string
   continueAction?: ContinueAction
   /** 重发会分出新会话时的说明；有值时编辑框里常驻显示。 */
   editNote?: string
@@ -84,11 +89,11 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind, continueAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, revisionScope, onRewind, continueAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
-        onEdit={onEdit} editNote={editNote} continueAction={continueAction}
+        onEdit={onEdit} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
         onRewind={item.pending ? undefined : onRewind} />
     case 'agent':
       return item.text.trim()
@@ -114,7 +119,12 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       return <FileChangeItem item={item} />
     case 'notice':
       if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel px-3 py-2 text-ui-sm ${
-        item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>{item.text}</div>
+        item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
+        {item.text}
+        {!!item.images?.length && <div className="mt-1 flex flex-wrap gap-2"><ImagePreviewGroup>
+          {item.images.map((src, index) => <MessageImage key={index} src={src} label={t('图片')} />)}
+        </ImagePreviewGroup></div>}
+      </div>
       // 本机提示（如中途切换模型）：居中细线分隔，不当作消息或工具步骤。
       return (
         <div role="status" className="flex items-center gap-3 text-ui text-qn-muted">
@@ -174,12 +184,15 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
 // 展开状态交给原生 details，避免步骤状态变化时打断用户查看。
 export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] }) {
   const running = isGroupRunning(items)
-  // 摘要以「已运行 N 条命令」开头时用终端图标，运行中由图标自身的缓慢动效表示。
-  const hasCommands = items.some((item) => item.kind === 'command')
+  const commands = items.filter((item) => item.kind === 'command')
+  // 分组中已结束的命令不会盖住当前思考，终端光标只表示命令正在运行。
+  const thinking = items.some((item) => item.kind === 'reasoning' && item.streaming)
+  const RunningIcon = items.some((item) => item.kind === 'reasoning') ? ThinkingIndicator : LoadingIcon
   return (
     <ActivityDetails summary={
       <>
-        {hasCommands ? <TerminalIcon running={running} /> : running ? <LoadingIcon size={14} /> : <ListChecks size={14} />}
+        {thinking ? <ThinkingIndicator /> : commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
+          : running ? <RunningIcon size={14} /> : <ListChecks size={14} />}
         <span className="min-w-0 truncate">{summarizeTools(items)}</span>
       </>
     }>

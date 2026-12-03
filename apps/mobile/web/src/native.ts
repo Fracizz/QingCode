@@ -6,6 +6,7 @@ export interface QnNativeLike {
   request(json: string): string
   /** 旧版 APK 没有该方法。 */
   setLocale?(preference: string): void
+  networkState?(): string
 }
 
 export type NativePort = QnNativeLike

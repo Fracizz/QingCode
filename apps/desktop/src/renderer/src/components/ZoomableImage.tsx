@@ -12,6 +12,8 @@ const WHEEL_ZOOM_SPEED = 0.002
 const WHEEL_DELTA_LIMIT = 120
 const PAN_THRESHOLD = 4
 const ZOOM_MODE_CLASS = 'qn-press h-6 whitespace-nowrap rounded-md px-2 text-ui-xs text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover aria-pressed:bg-qn-segment-thumb aria-pressed:font-semibold aria-pressed:text-qn-segment-text'
+const FIT_WIDTH = 'calc(100cqw - 2 * var(--qn-image-gutter))'
+const FIT_HEIGHT = 'calc(100cqh - 2 * var(--qn-image-gutter))'
 
 function clampZoom(zoom: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom))
@@ -43,6 +45,7 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
 }) {
   const [zoom, setZoom] = useState(1)
   const [originalSize, setOriginalSize] = useState(false)
+  const [svgSize, setSvgSize] = useState<{ src: string; width: number; height: number }>()
   const viewportRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const zoomRef = useRef(1)
@@ -136,6 +139,18 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
   }
 
   const isFit = Math.abs(zoom - 1) < 0.001
+  let svgWidth: string | number | undefined
+  if (svgSize?.src === src) {
+    const { width, height } = svgSize
+    svgWidth = originalSize ? width : `min(${width}px, ${FIT_WIDTH}, calc(${FIT_HEIGHT} * ${width / height}))`
+  }
+
+  const handleImageLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth: width, naturalHeight: height } = event.currentTarget
+    // 只有 viewBox 的 SVG 在自动宽度的容器中会缩成 0，用浏览器算出的尺寸作为预览基准。
+    if (/^data:image\/svg\+xml[;,]/i.test(src) && width > 0 && height > 0) setSvgSize({ src, width, height })
+    onImageLoad?.(event)
+  }
 
   const blankClick = (event: MouseEvent<HTMLElement>) => {
     if (event.target === event.currentTarget) onBlankClick?.()
@@ -147,14 +162,14 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
         tabIndex={0} aria-label={t('图片查看区域')} role="region" onClick={blankClick}>
         <div className="m-auto shrink-0 p-(--qn-image-gutter)" onClick={blankClick}>
           {/* CSS zoom 参与布局，放大后可以滚到图片的四条边。适应窗口时给描边留出空间。 */}
-          <img ref={setImageRef} src={src} alt={alt} loading="lazy" draggable={false} onLoad={onImageLoad}
+          <img ref={setImageRef} src={src} alt={alt} loading="lazy" draggable={false} onLoad={handleImageLoad}
             className={cn(
               'block h-auto w-auto select-none rounded-sm shadow-[var(--qn-card-shadow)] outline outline-qn-border-strong',
               originalSize ? 'max-h-none max-w-none'
                 : 'max-h-[calc(100cqh-2*var(--qn-image-gutter))] max-w-[calc(100cqw-2*var(--qn-image-gutter))]',
               allowOriginalSize && 'cursor-default hover:outline-qn-outline-hover',
             )}
-            style={{ zoom }}
+            style={{ zoom, width: svgWidth }}
             onPointerDown={startPan} onPointerMove={movePan}
             onLostPointerCapture={(event) => { if (pan.current?.pointerId === event.pointerId) pan.current = null }}
             onClick={allowOriginalSize ? () => { if (!didPan.current) reset(!originalSize) } : undefined} />

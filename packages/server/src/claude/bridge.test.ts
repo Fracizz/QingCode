@@ -140,6 +140,7 @@ interface Harness {
 
 function harness(options: {
   failResolve?: boolean
+  version?: string
   loadSdk?: boolean
   accountInfo?: QueryLike['accountInfo']
   listSessions?: ClaudeDeps['listSessions']
@@ -191,7 +192,7 @@ function harness(options: {
       if (options.failResolve) {
         throw new AgentHostError('agent_unavailable', `未找到 claude (${claudePath ?? ''})`)
       }
-      return { path: 'C:/fake/claude.exe', version: '2.1.331' }
+      return { path: 'C:/fake/claude.exe', version: options.version ?? '2.1.331' }
     },
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
     usageProbe: options.usageProbe ?? false,
@@ -531,11 +532,13 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       request(h, 'stale-steer', 'turn/steer', { threadId, expectedTurnId: 'old-turn', input: input('已过期') })
       expect((await response(h, 'stale-steer')).error).toMatchObject({ code: -32602 })
 
-      for (const [id, text] of [[same, '补充到当前轮'], [next, '补充到下一轮']] as const) {
+      for (const [id, text] of [[same, '/project-check 补充到当前轮'], [next, '补充到下一轮']] as const) {
         request(h, id, 'turn/steer', { threadId, expectedTurnId: turnId, input: input(text), clientUserMessageId: id })
         expect((await response(h, id)).result).toEqual({ turnId })
         const { value } = await prompt.next()
-        expect(value).toMatchObject({ priority: 'next', origin: { kind: 'human' }, uuid: id })
+        expect(value).toMatchObject({ priority: 'next', origin: { kind: 'human' }, uuid: id,
+          message: { content: [{ type: 'text', text }] },
+        })
         transcript.push({ uuid: id, message: value.message })
       }
       expect(notifications('item/completed')).toEqual([])
@@ -666,10 +669,14 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(h.bridge.activeTurns).toBe(1)
       query.emit({ type: 'result', subtype: 'success' })
       await until(() => hasNote(h, 'turn/completed'))
-      request(h, 'live-fork', 'thread/fork', { threadId, lastTurnId: liveTurnId })
-      expect(await response(h, 'live-fork')).toHaveProperty('result')
+      request(h, 'live-fork', 'thread/fork', { threadId, lastTurnId: liveTurnId, excludeTurns: true })
+      expect(await response(h, 'live-fork')).toMatchObject({ result: { thread: { id: 'branch', ephemeral: false, turns: [] } } })
       expect(forkSession).toHaveBeenLastCalledWith(threadId, { dir: '/work', upToMessageId: 'live-reply' })
       expect(h.queries).toHaveLength(1)
+      request(h, 'branch-send', 'turn/start', { threadId: 'branch', input: [{ type: 'text', text: '侧聊追问' }] })
+      expect(await response(h, 'branch-send')).toHaveProperty('result')
+      expect(h.queries[1]?.options).toMatchObject({ resume: 'branch', persistSession: true })
+      expect(h.queries[1]?.options?.forkSession).toBeUndefined()
     } finally {
       h.bridge.shutdown()
     }
@@ -1394,6 +1401,64 @@ it('临时 Claude 查询在收起后可追问，显式结束才释放', async ()
   h.bridge.shutdown()
 })
 
+it('Claude 临时分支从已保存的回复继承上下文，后续在同一个不落盘的查询里发送', async () => {
+  const forkSession = vi.fn()
+  const h = harness({
+    forkSession,
+    getSessionMessages: async () => [
+      { uuid: 'm1', message: { role: 'user', content: [{ type: 'text', text: '历史问题' }] } },
+      { uuid: 'm2', message: { role: 'assistant', content: [{ type: 'text', text: '历史回答' }] } },
+    ],
+  })
+  try {
+    await h.bridge.open({})
+    expect(h.bridge.ephemeralForkAvailable).toBe(true)
+    request(h, 'fork', 'thread/fork', { threadId: 'old-1', lastTurnId: 'turn-old-1-0', ephemeral: true, excludeTurns: true })
+    const result = await response(h, 'fork')
+    expect(result).toMatchObject({ result: { thread: { ephemeral: true, turns: [] } } })
+    const threadId = ((result.result as Json).thread as Json).id as string
+    expect(threadId).not.toBe('old-1')
+    expect(h.queries).toHaveLength(0)
+    expect(forkSession).not.toHaveBeenCalled()
+    request(h, 'list', 'thread/list', { cwd: '/work' })
+    expect((await response(h, 'list')).result).toMatchObject({ data: [{ id: 'old-1' }] })
+
+    request(h, 'send', 'turn/start', { threadId, input: [{ type: 'text', text: '第一次追问' }] })
+    expect(await response(h, 'send')).toHaveProperty('result')
+    const query = h.queries[0]!
+    expect(query.options).toMatchObject({
+      sessionId: threadId, resume: 'old-1', resumeSessionAt: 'm2', forkSession: true, persistSession: false,
+    })
+    query.emit({ type: 'result', subtype: 'success', usage: {} })
+    await until(() => h.bridge.activeTurns === 0)
+    request(h, 'next', 'turn/start', { threadId, input: [{ type: 'text', text: '继续追问' }] })
+    expect(await response(h, 'next')).toHaveProperty('result')
+    expect(h.queries).toEqual([query])
+    query.emit({ type: 'result', subtype: 'success', usage: {} })
+    await until(() => h.bridge.activeTurns === 0)
+    request(h, 'end', 'thread/unsubscribe', { threadId })
+    expect(await response(h, 'end')).toMatchObject({ result: { status: 'unsubscribed' } })
+    expect(query.closed).toBe(true)
+    expect(note(h, 'thread/closed').params).toEqual({ threadId })
+  } finally {
+    h.bridge.shutdown()
+  }
+})
+
+it('未经验证的旧 Claude 拒绝临时分支，避免调用会落盘的分支接口', async () => {
+  const forkSession = vi.fn()
+  const h = harness({ forkSession, version: '2.1.318' })
+  try {
+    await h.bridge.open({})
+    expect(h.bridge.ephemeralForkAvailable).toBe(false)
+    request(h, 'fork', 'thread/fork', { threadId: 'old-1', lastTurnId: 'turn-old-1-0', ephemeral: true })
+    expect(await response(h, 'fork')).toMatchObject({ error: { code: -32601 } })
+    expect(forkSession).not.toHaveBeenCalled()
+  } finally {
+    h.bridge.shutdown()
+  }
+})
+
 /** 开一轮对话，返回轮次 id、假 query 和读取通知的辅助函数。 */
 async function startedTurn(h: Harness) {
   const threadId = 'old-1'
@@ -1958,20 +2023,27 @@ describe('Claude 的 qingcode 方法', () => {
     }
   })
 
-  it('命令列表只读运行中的会话进程', async () => {
+  it('命令列表只读运行中的会话进程，认证命令由目标机处理', async () => {
     const h = harness()
     try {
       await h.bridge.open({})
       expect((await call(h, 'cold', 'qingcode/commands/list', { threadId: 'old-1' })).result).toEqual({ commands: [] })
       expect(h.queries).toHaveLength(0)
-      const { threadId, query } = await startedTurn(h)
+      const { threadId, turnId, query } = await startedTurn(h)
       query.supportedCommands = async () => [
         { name: '/compact', description: '压缩', argumentHint: '' },
         { name: 'review', description: '审查', argumentHint: '<pr>' },
+        { name: '/login' },
+        { name: 'logout' },
       ]
       expect((await call(h, 'warm', 'qingcode/commands/list', { threadId })).result).toEqual({ commands: [
         { name: 'compact', description: '压缩' }, { name: 'review', description: '审查', argumentHint: '<pr>' },
       ] })
+      const authError = '请在目标机的 Claude Code 中管理登录和认证'
+      expect((await call(h, 'login', 'turn/start', { threadId, input: [{ type: 'text', text: '/login' }] })).error?.message).toBe(authError)
+      expect((await call(h, 'logout', 'turn/steer', { threadId, expectedTurnId: turnId,
+        input: [{ type: 'skill', name: 'logout' }],
+      })).error?.message).toBe(authError)
     } finally {
       h.bridge.shutdown()
     }

@@ -27,6 +27,22 @@ function requireId(params: unknown): string {
   return id
 }
 
+export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>) {
+  return withProjectMutation(async () => {
+    await authorized?.()
+    const current = await readProjects(backendConfig.userData)
+    const project = current.find((item) => item.id === id && (targetId === undefined || item.targetId === targetId))
+    if (!project) return false
+    if (project.trusted || project.hasSchedules) await pauseProjectSchedules(router, project)
+    await authorized?.()
+    // 旧数据可能有重复 id，代理移除只影响发起连接里的记录。
+    await writeProjects(backendConfig.userData, targetId === undefined
+      ? removeProject(current, id)
+      : current.filter((item) => item !== project))
+    return true
+  })
+}
+
 export function registerDataMethods(router: BackendRouter): void {
   router.register('projects.list', async (params) => {
     const targetId = typeof params?.targetId === 'string' ? params.targetId : undefined
@@ -57,14 +73,9 @@ export function registerDataMethods(router: BackendRouter): void {
     return project
   }))
 
-  router.register('projects.remove', (params) => withProjectMutation(async () => {
-    const id = requireId(params)
-    const current = await readProjects(backendConfig.userData)
-    const project = current.find((item) => item.id === id)
-    if (project?.trusted || project?.hasSchedules) await pauseProjectSchedules(router, project)
-    // 信任随项目记录一起移除，重新添加同一路径时按新项目处理。
-    await writeProjects(backendConfig.userData, removeProject(current, id))
-  }))
+  router.register('projects.remove', async (params) => {
+    await removeRegisteredProject(router, requireId(params))
+  })
 
   router.register('legacy.detect', (params) => {
     const path = typeof params?.path === 'string' ? params.path : undefined

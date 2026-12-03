@@ -2,6 +2,7 @@
  * pi RPC 会话事件 → codex app-server v2 通知的纯函数映射。
  * 不修改传入的 state；bridge 每轮持有一份 state。
  */
+import { createHash } from 'node:crypto'
 import {
   agentMessageItem,
   asRecord,
@@ -25,6 +26,7 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { unifiedDiff } from '../agentToolDiff'
+import { piErrorText, piNoticeText } from './extensionUi'
 
 export type JsonRecord = Json
 
@@ -54,6 +56,8 @@ export interface MapState {
   items: Record<string, V2Item>
   order: string[]
   error: string | null
+  assistantError: string | null
+  assistantAborted: boolean
   totalUsage: PiUsage | null
 }
 
@@ -76,6 +80,8 @@ export function emptyMapState(): MapState {
     items: {},
     order: [],
     error: null,
+    assistantError: null,
+    assistantAborted: false,
     totalUsage: null,
   }
 }
@@ -91,6 +97,8 @@ function cloneState(state: MapState): MapState {
     items: { ...state.items },
     order: [...state.order],
     error: state.error,
+    assistantError: state.assistantError,
+    assistantAborted: state.assistantAborted,
     totalUsage: state.totalUsage ? { ...state.totalUsage } : null,
   }
 }
@@ -227,25 +235,63 @@ function completeToolItem(
   ctx: MapContext,
   state: MapState,
   toolCallId: string,
-  output: string,
+  result: unknown,
   isError: boolean,
+  durationMs: unknown,
   out: V2Notification[],
 ): void {
   const existing = state.toolItems[toolCallId]
   if (!existing) return
   if (existing.status === 'completed' || existing.status === 'failed') return
-  const item: V2Item = { ...existing }
+  const item = piToolResult(existing, result, isError, durationMs)
+  state.toolItems[toolCallId] = item
+  recordItem(state, item)
+  out.push(itemCompleted(ctx, item))
+}
+
+/** 实时和历史共用工具结果，旧版缺字段时保留已知内容。 */
+export function piToolResult(existing: V2Item, result: unknown, isError: boolean, durationMs?: unknown): V2Item {
+  const data = asRecord(result)
+  const output = contentText(data?.content)
+  const duration = finite(durationMs ?? data?.durationMs)
+  const item: V2Item = { ...existing, status: isError ? 'failed' : 'completed' }
+  if (duration !== null && duration >= 0) item.durationMs = duration
   if (item.type === 'commandExecution') {
-    item.aggregatedOutput = output
-    item.exitCode = isError ? 1 : 0
+    if (output) {
+      item.aggregatedOutput = output
+      item.outputSnapshot = true
+    }
+    const exitCode = finite(asRecord(data?.structuredContent)?.exit_code)
+    // 历史工具消息只保存正文与 details。内置 shell 将真实失败退出码附在末行。
+    const recordedExit = isError ? output.trimEnd().match(/(?:^|\n)Command exited with code (\d+)$/)?.[1] : undefined
+    item.exitCode = exitCode !== null && Number.isInteger(exitCode) ? exitCode
+      : recordedExit && Number.isSafeInteger(Number(recordedExit)) ? Number(recordedExit) : isError ? null : 0
+  } else if (item.type === 'fileChange' && !isError) {
+    const patch = asRecord(data?.details)?.patch
+    if (typeof patch === 'string' && patch.startsWith('--- ') && Array.isArray(item.changes) && item.changes.length === 1) {
+      item.changes = [{ ...asRecord(item.changes[0]), diff: patch, authoritativeDiff: true }]
+    }
   } else if (item.type === 'dynamicToolCall' || item.type === 'mcpToolCall') {
     item.contentItems = [{ type: 'text', text: output }]
     item.success = !isError
   }
-  item.status = isError ? 'failed' : 'completed'
+  return item
+}
+
+function streamCommandOutput(ctx: MapContext, state: MapState, msg: Json, out: V2Notification[]): void {
+  const toolCallId = scalarText(msg.toolCallId)
+  const existing = state.toolItems[toolCallId]
+  if (existing?.type !== 'commandExecution' || existing.status !== 'inProgress') return
+  const output = contentText(asRecord(msg.partialResult)?.content)
+  const previous = scalarText(existing.aggregatedOutput)
+  if (!output || output === previous) return
+  const item: V2Item = { ...existing, aggregatedOutput: output }
   state.toolItems[toolCallId] = item
   recordItem(state, item)
-  out.push(itemCompleted(ctx, item))
+  // 内置 shell 上报累积快照。滚动截断后快照不再包含旧前缀，替换整段输出。
+  out.push(output.startsWith(previous)
+    ? deltaNotification('item/commandExecution/outputDelta', ctx, scalarText(item.id), output.slice(previous.length))
+    : itemStarted(ctx, item))
 }
 
 /** tool_execution_end.result / toolResult 消息的 content → 纯文本。 */
@@ -259,11 +305,6 @@ export function contentText(content: unknown): string {
     })
     .filter(Boolean)
     .join('\n')
-}
-
-function resultContent(result: unknown): unknown {
-  const record = asRecord(result)
-  return record ? record.content : undefined
 }
 
 export function addUsage(total: PiUsage | null, raw: unknown): PiUsage | null {
@@ -442,7 +483,7 @@ function mapMessageUpdate(
     }
     case 'error': {
       const info = asRecord(event.error)
-      state.error = scalarText(info?.errorMessage) || scalarText(event.reason) || 'pi provider 流错误'
+      state.assistantError = piErrorText(info?.errorMessage) || piErrorText(event.reason) || 'pi provider 流错误'
       return
     }
     default:
@@ -450,10 +491,38 @@ function mapMessageUpdate(
   }
 }
 
+/** 只显示扩展明确标为可见的内容，隐藏的上下文不进入界面。 */
+export function piCustomMessage(message: Json | null): V2Item | undefined {
+  if (message?.role !== 'custom' || message.display !== true) return
+  const text = piNoticeText(contentText(message.content))
+  const images: string[] = []
+  let remaining = 4 * 1024 * 1024
+  if (Array.isArray(message.content)) for (const value of message.content) {
+    const image = asRecord(value)
+    const data = image?.data
+    const mime = scalarText(image?.mimeType)
+    if (image?.type !== 'image' || typeof data !== 'string' || !data || data.length > remaining
+      || !/^image\/(?:png|jpeg|webp|gif)$/i.test(mime) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) continue
+    images.push(`data:${mime};base64,${data}`)
+    remaining -= data.length
+  }
+  if (!text && !images.length) return
+  const digest = createHash('sha256').update(JSON.stringify([message.timestamp, message.customType, text, images])).digest('hex').slice(0, 24)
+  return { type: 'piCustomMessage', id: `pi-custom-${digest}`, text, images }
+}
+
 function mapMessageEnd(msg: Json, ctx: MapContext, state: MapState, out: V2Notification[]): void {
   const message = asRecord(msg.message)
   if (!message) return
   const role = scalarText(message.role)
+  if (role === 'custom') {
+    const item = piCustomMessage(message)
+    if (item && !Object.hasOwn(state.items, scalarText(item.id))) {
+      recordItem(state, item)
+      out.push(itemCompleted(ctx, item))
+    }
+    return
+  }
   if (role === 'assistant') {
     const blocks = Array.isArray(message.content) ? message.content : []
     for (let index = 0; index < blocks.length; index++) {
@@ -470,9 +539,9 @@ function mapMessageEnd(msg: Json, ctx: MapContext, state: MapState, out: V2Notif
       }
     }
     state.totalUsage = addUsage(state.totalUsage, message.usage)
-    if (message.stopReason === 'error' || message.errorMessage) {
-      state.error = scalarText(message.errorMessage) || 'pi assistant 消息出错'
-    }
+    state.assistantAborted = message.stopReason === 'aborted'
+    state.assistantError = !state.assistantAborted && (message.stopReason === 'error' || message.errorMessage)
+      ? piErrorText(message.errorMessage) || 'pi assistant 消息出错' : null
     return
   }
   if (role === 'toolResult') {
@@ -480,8 +549,9 @@ function mapMessageEnd(msg: Json, ctx: MapContext, state: MapState, out: V2Notif
       ctx,
       state,
       scalarText(message.toolCallId),
-      contentText(message.content),
+      message,
       message.isError === true,
+      message.durationMs,
       out,
     )
   }
@@ -508,13 +578,17 @@ export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState
       ensureToolItem(ctx, state, scalarText(msg.toolCallId), scalarText(msg.toolName), args, out)
       break
     }
+    case 'tool_execution_update':
+      streamCommandOutput(ctx, state, msg, out)
+      break
     case 'tool_execution_end': {
       completeToolItem(
         ctx,
         state,
         scalarText(msg.toolCallId),
-        contentText(resultContent(msg.result)),
+        msg.result,
         msg.isError === true,
+        msg.durationMs,
         out,
       )
       break
@@ -529,21 +603,24 @@ export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState
           ctx,
           state,
           scalarText(toolResult.toolCallId),
-          contentText(toolResult.content),
+          toolResult,
           toolResult.isError === true,
+          toolResult.durationMs,
           out,
         )
       }
       break
     }
     case 'agent_settled': {
-      const aborted = msg.aborted === true
-      const status = aborted ? 'interrupted' : state.error ? 'failed' : 'completed'
-      out.push(...finishTurnNotifications(ctx, state, status, aborted ? null : state.error))
-      return { notifications: out, state, turnEnd: { status, error: aborted ? null : state.error } }
+      const aborted = msg.aborted === true || state.assistantAborted
+      const error = aborted ? null : state.error ?? state.assistantError
+      const status = aborted ? 'interrupted' : error ? 'failed' : 'completed'
+      out.push(...finishTurnNotifications(ctx, state, status, error))
+      return { notifications: out, state, turnEnd: { status, error } }
     }
     case 'auto_retry_end':
-      if (msg.success === false) state.error = scalarText(msg.finalError) || 'pi 重试失败'
+      if (msg.success === true) state.assistantError = null
+      if (msg.success === false) state.assistantError = piErrorText(msg.finalError) || 'pi 重试失败'
       break
     case 'extension_error':
       state.error = scalarText(msg.error) || 'pi 扩展异常'

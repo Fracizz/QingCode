@@ -1,5 +1,5 @@
 import {
-  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
+  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
@@ -16,6 +16,7 @@ import { useSettings } from '../features/settings/settingsStore'
 import { useRateLimits } from './rateLimits'
 import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
+import { quoteBlock, sideChatThreadExcerpt } from '../lib/annotations'
 import {
   getAccessSelection, inheritBranchAccess, planReturnSelection, rememberAccessMode, resetDraftAccess,
 } from '../features/access/accessModel'
@@ -27,7 +28,7 @@ import {
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 import type { createCodexThreads } from './codexThreads'
-import type { createCodexSideChats } from './codexSideChats'
+import { openSideThread, type createCodexSideChats } from './codexSideChats'
 import { createCodexTurns } from './codexTurns'
 import { createCodexRevision } from './codexRevisions'
 
@@ -273,7 +274,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       const compactionStarting = !!(chatKey && context.compacting[chatKey])
-      // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、斜杠命令等转入排队。
+      // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、会话操作等转入排队。
       const plan = mode === 'steer' && chat ? planSteer({ agent, view: initialView, input, compactionStarting }) : null
       report(null)
 
@@ -287,8 +288,9 @@ export function createCodexSending({ get, set }: CodexStore, {
 
       if (chat && chatKey && context.sessions[key]?.openedConfig?.directory === configDirFor(targetId, agent)) {
         const busy = submitting.has(chatKey)
+        const head = context.pendingSends[chatKey]?.[0]
         const waiting = busy || initialView?.status === 'running' ||
-          !!context.pendingSends[chatKey]?.length || initialView?.items.some((item) => item.kind === 'user' && item.pendingSteer)
+          (!!head && !canSendAfterInterruption(initialView, head)) || initialView?.items.some((item) => item.kind === 'user' && item.pendingSteer)
         if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && busy) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) return enqueue(chat)
       }
@@ -530,7 +532,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
       if (!session?.opened || !item || item.compact || item.sending ||
         submitting.has(key) || holdingPending.has(id)) return false
-      const plan = planSteer({ agent: chat.agent, view, input: item.input })
+      const plan = planSteer({ agent: chat.agent, view, input: item.input, compactionStarting: !!state.compacting[key] })
       if (plan.route !== 'steer') {
         if (plan.route === 'queue') set({ notice: t('当前无法引导，消息继续排队') })
         return false
@@ -649,6 +651,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       let created: string | null = null
+      let forked: true | undefined
       let pendingUser: PendingUser | null = null
       submitting.add(key)
       updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
@@ -658,7 +661,17 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
       try {
         let thread
-        if (branching) {
+        let inheritedContext = false
+        let input = item.input
+        if (sideKey) {
+          const source = get().sessions[session.key]?.state.threads[chat.threadId]
+          ;({ thread, inheritedContext, forked } = await openSideThread(session, chat.threadId, cwd))
+          const excerpt = inheritedContext ? '' : sideChatThreadExcerpt(source)
+          if (excerpt) {
+            const withExcerpt: UserInput[] = [{ type: 'text', text: `${quoteBlock(excerpt)}\n`, text_elements: [] }, ...input]
+            if (!turnInputSizeProblem(adaptTurnInput(chat.agent, withExcerpt))) input = withExcerpt
+          }
+        } else if (branching) {
           // 首轮尚未结束时省略轮次边界，由 Agent 复制已保存的历史。
           const source = get().sessions[session.key]?.state.threads[chat.threadId]
           const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
@@ -666,12 +679,11 @@ export function createCodexSending({ get, set }: CodexStore, {
           ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
           if (thread?.id && thread.id !== chat.threadId) {
             useThreadPrefs.getState().setForkedFrom(chat.targetId, threadKey(chat.agent, thread.id), chat.threadId)
-          }
-          // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
-          const title = thread?.id ? forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId) : null
-          if (title) {
-            const renamed = await setThreadName(session.rpc, thread.id, title).then(() => true, () => false)
-            if (renamed) thread = { ...thread, name: title }
+            // 持久分支沿用原标题并加 (n) 后缀，改名失败不影响发送。
+            const title = forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId)
+            if (title && await setThreadName(session.rpc, thread.id, title).then(() => true, () => false)) {
+              thread = { ...thread, name: title }
+            }
           }
         } else {
           ;({ thread } = await startThread(session.rpc, cwd ? { cwd } : {}))
@@ -682,10 +694,10 @@ export function createCodexSending({ get, set }: CodexStore, {
         submitting.add(pendingSendKey({ ...chat, threadId }))
         patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
         inheritThreadPrefs(chat, threadId, item.overrides)
-        pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), item.input)
+        pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
         addPendingUser(session.key, threadId, pendingUser)
         // 侧栏先显示新会话，不等首轮落盘后 thread/list 才列出。
-        if (!sideKey) {
+        if (!sideKey || forked) {
           rememberLocalThread(pendingSendKey({ ...chat, threadId }), chat.targetId, {
             id: threadId,
             title: thread.name || pendingUser.text.split('\n')[0]?.trim() || t('未命名对话'),
@@ -698,13 +710,17 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         if (sideKey) {
           patchSide(sideKey, {
-            threadId, forked: true, open: true, expired: false, error: null, firstMessage: '',
+            threadId, inheritedContext, forked, title: undefined,
+            open: true, expired: false, error: null, firstMessage: '',
           })
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
           set({ currentThreadId: threadId, error: null })
         }
-        set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
-        await startTurn(session, threadId, item.input, item.overrides, pendingUser)
+        if (!sideKey || inheritedContext) {
+          set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
+        }
+        await startTurn(session, threadId, input, item.overrides, pendingUser)
+        if (sideKey) patchSide(sideKey, { firstMessage: item.text })
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true
       } catch (err) {
@@ -728,7 +744,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           const destination = { ...chat, threadId: created }
           submitting.delete(pendingSendKey(destination))
           void flushPending(destination)
-          void get().refreshThreads({ targetId: chat.targetId, cwd })
+          if (!sideKey || forked) void get().refreshThreads({ targetId: chat.targetId, cwd })
         }
         void flushPending(chat)
       }

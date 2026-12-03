@@ -32,11 +32,17 @@ it('前台提前交接，后台换网后续交，重复收回拿到同一份回�
   let loseFirstPut = false
   let loseNextTake = false
   let finishFirstPut: (() => void) | undefined
+  let holdSettings: Promise<void> | undefined
+  let releaseSettings: (() => void) | undefined
   const disconnected = () => Object.assign(new Error('连接已断开'), { code: 'network' })
   vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
-    if (method === 'mobile.agents') return { ...await actualRpc(...args) as object,
-      backgroundQueue: true, queueSession: desktop.sessionFor(device) } as never
+    if (method === 'mobile.agents') {
+      const queueSession = desktop.sessionFor(device)
+      const settings = { ...await actualRpc(...args) as object, backgroundQueue: true, queueSession }
+      await holdSettings
+      return settings as never
+    }
     if (method === 'mobile.queue.put') {
       const { session, id, request, running, activeTurnId } = params as {
         session: string; id: string; request: RelayRequest; running: boolean; activeTurnId: string
@@ -129,6 +135,11 @@ it('前台提前交接，后台换网后续交，重复收回拿到同一份回�
     window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(350)
     await expect(advance(state().send('下一轮'), 30)).resolves.toBe(true)
+    const waitingTurn = state().sessions['codex:local']?.state.threads['t-demo']?.activeTurnId
+    expect(waitingTurn).toBeTruthy()
+    desktop.onNotification(address.targetId, address.agent, { method: 'turn/started', params: {
+      threadId: address.threadId, turn: { id: waitingTurn },
+    } })
     await expect(advance(state().send('修改前'), 30)).resolves.toBe(true)
     const edited = queue()[0]!
     expect(edited.relayAccepted).toBe(true)
@@ -140,8 +151,31 @@ it('前台提前交接，后台换网后续交，重复收回拿到同一份回�
     await vi.advanceTimersByTimeAsync(90)
     expect(queue()[0]).toMatchObject({ text: '修改后', relayAccepted: true })
     expect(queue()[0]?.relaySession).not.toBe(edited.relaySession)
+
+    const accepted = queue()[0]!
+    expect(sends).toEqual(['队列一', '队列二'])
+    window.__qnPause?.()
+    desktop.onNotification(address.targetId, address.agent, { method: 'turn/completed', params: {
+      threadId: address.threadId, turn: { id: waitingTurn, status: 'completed' },
+    } })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(sends).toEqual(['队列一', '队列二', '修改后'])
+
+    // 锁屏时错过进度通知，解锁后回执早于携带旧代发会话的设置回包。
+    holdSettings = new Promise<void>((resolve) => { releaseSettings = resolve })
+    window.__qnResume?.()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(queue()).toEqual([])
+    expect(acknowledged).toContain(accepted.relaySession)
+    const nextSession = desktop.sessionFor(device)
+    expect(nextSession).not.toBe(accepted.relaySession)
+    expect(state().agentSettings?.queueSession).toBe(nextSession)
+    releaseSettings?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().agentSettings?.queueSession).toBe(nextSession)
   } finally {
     finishFirstPut?.()
+    releaseSettings?.()
     await advance(state().removeConnection(conn.id))
     vi.unstubAllGlobals()
     vi.useRealTimers()

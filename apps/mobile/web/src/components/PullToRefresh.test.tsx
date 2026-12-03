@@ -6,6 +6,7 @@ import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
 import { useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
+import { ChatPage } from './ChatPage'
 import { ConnectionsPage } from './ConnectionPages'
 import { PullToRefresh } from './PullToRefresh'
 import { ThreadsPage } from './ThreadsPage'
@@ -103,21 +104,29 @@ it.each([
   ['sessions', '对话'],
   ['projects', '项目'],
   ['connections', '连接'],
-] as const)('%s Tab 下拉后刷新对应数据', async (tab, label) => {
+  ['threads', '项目对话'],
+] as const)('%s 页面下拉后刷新对应数据', async (page, label) => {
   const connection: Connection = {
     id: 'desktop', host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: '', createdAt: 0,
   }
   const loadProjects = vi.fn().mockResolvedValue(undefined)
   const loadTargets = vi.fn().mockResolvedValue(undefined)
   const refreshStatuses = vi.fn().mockResolvedValue(undefined)
+  const refreshThreads = vi.fn().mockResolvedValue(undefined)
+  const tab = page === 'threads' ? 'sessions' : page
   useWorkspace.setState({ tab, loadProjects })
-  useApp.setState({ activeId: connection.id, connections: [connection], booting: false, loadTargets, refreshStatuses })
-  await act(() => root.render(tab === 'connections' ? <ConnectionsPage /> : <WorkspaceHome />))
+  useApp.setState({ activeId: connection.id, connections: [connection], eventsConnected: true, booting: false,
+    loadTargets, refreshStatuses, refreshThreads })
+  await act(() => root.render(page === 'threads' ? <ThreadsPage /> : page === 'connections' ? <ConnectionsPage /> : <WorkspaceHome />))
   loadTargets.mockClear()
   loadProjects.mockClear()
   refreshStatuses.mockClear()
+  refreshThreads.mockClear()
   await act(() => pull(host.querySelector(`main[aria-label="${label}"]`)!))
-  if (tab === 'connections') {
+  if (page === 'threads') {
+    expect(refreshThreads).toHaveBeenCalledOnce()
+    expect(loadProjects).not.toHaveBeenCalled()
+  } else if (page === 'connections') {
     expect(host.querySelector('.qn-connection-card > .qn-dot:last-child')).not.toBeNull()
     expect(host.querySelector('.qn-connection-icon .qn-dot')).toBeNull()
     expect(refreshStatuses).toHaveBeenCalledTimes(1)
@@ -128,6 +137,59 @@ it.each([
     expect(refreshStatuses).not.toHaveBeenCalled()
   }
   expect(useWorkspace.getState().tab).toBe(tab)
+})
+
+it('断线时项目列表仍能下拉，连上后才刷新已保存的列表', async () => {
+  const desktopId = 'pull-workspace'
+  const project = { id: 'project', targetId: 'local', name: '已保存项目', path: '/project', lastOpenedAt: 0 }
+  let complete!: (connected: boolean) => void
+  const retryRecovery = vi.fn(() => new Promise<boolean>((resolve) => { complete = resolve }))
+  const loadProjects = vi.fn().mockResolvedValue(undefined)
+  const loadTargets = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({ activeId: desktopId, eventsConnected: false, loadTargets, retryRecovery })
+  useWorkspace.setState({ tab: 'projects', loadProjects, projects: {
+    [desktopId]: { items: [project], loading: true, loaded: true, error: false },
+  } })
+  await act(() => root.render(<WorkspaceHome />))
+  const main = host.querySelector('main')!
+
+  await act(() => pull(main))
+  expect(main.textContent).toContain(project.name)
+  expect(main.getAttribute('aria-busy')).toBe('true')
+  await act(() => pull(main))
+  expect(retryRecovery).toHaveBeenCalledExactlyOnceWith(false)
+  expect(loadProjects).not.toHaveBeenCalled()
+  expect(loadTargets).not.toHaveBeenCalled()
+  await act(() => complete(false))
+  expect(loadProjects).not.toHaveBeenCalled()
+  expect(main.getAttribute('aria-busy')).toBe('false')
+
+  await act(() => pull(main))
+  await act(() => complete(true))
+  expect(loadProjects).toHaveBeenCalledExactlyOnceWith(desktopId, { reuse: false, refreshSettings: false })
+  expect(main.textContent).toContain(project.name)
+})
+
+it('对话内下拉接回原会话，普通滚动保留当前阅读位置和草稿', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const retryRecovery = vi.fn().mockResolvedValue(true)
+  useApp.setState({ activeId: 'pull-chat', page: 'chat', selectedThreadId: 'current', selectedTargetId: 'local',
+    eventsConnected: false, draftText: '保留草稿', retryRecovery })
+  await act(() => root.render(<ChatPage />))
+  const transcript = host.querySelector<HTMLElement>('.qn-chat-surface .qn-body')!
+  await act(() => {
+    transcript.scrollTop = 80
+    pull(transcript)
+  })
+  expect(retryRecovery).not.toHaveBeenCalled()
+  expect(transcript.scrollTop).toBe(80)
+  await act(() => {
+    transcript.scrollTop = 0
+    pull(transcript)
+  })
+  expect(retryRecovery).toHaveBeenCalledExactlyOnceWith(true)
+  expect(host.querySelector('.qn-chat-surface .qn-body')).toBe(transcript)
+  expect(useApp.getState()).toMatchObject({ selectedThreadId: 'current', draftText: '保留草稿' })
 })
 
 it('连接页的绿点来自手机的配对事件流，HTTPS 可达时显示待连接', async () => {
@@ -271,7 +333,7 @@ it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只�
   const groupOrder = items.map(workspaceProjectKey)
   const preferences = { fp: connection.fp, groupOrder, pinnedProjects: [groupOrder[3]!], threads: {}, projectOrders: {} }
   useApp.setState({
-    page: 'workspace', activeId: desktopId, connections: [connection],
+    page: 'workspace', activeId: desktopId, connections: [connection], eventsConnected: true,
     targets: [{ id: 'local', name: '本机', kind: 'local' }], loadTargets: vi.fn().mockResolvedValue(undefined),
   })
   useWorkspace.setState({

@@ -23,7 +23,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralNoTools?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
+  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -82,8 +82,12 @@ export type SideChatState = {
   cwd: string | null
   parentThreadId: string
   threadId: string | null
-  /** 排队消息创建的分支是持久会话，侧栏只是它的打开位置。 */
+  /** 持久分支保留在会话列表，侧栏只是它的打开位置。 */
   forked?: true
+  /** 侧聊实际继承了主聊上下文。 */
+  inheritedContext?: boolean
+  /** 会话列表刷新前，先显示创建分支时的标题。 */
+  title?: string
   draft: string
   draftId: symbol
   attachments?: Attachment[]
@@ -93,7 +97,7 @@ export type SideChatState = {
   annotations: Annotation[]
   open: boolean
   busy: boolean
-  /** 临时会话尚未建立时，先在侧聊显示首条消息。 */
+  /** 会话尚未建立时，先在侧聊显示首条消息。 */
   initialSend?: PendingUser
   ending?: boolean
   firstMessage: string
@@ -237,10 +241,12 @@ export type CodexState = {
   probeAgents: (targetId: string, force?: boolean) => Promise<void>
   refreshThreads: (scope?: ThreadListScope) => Promise<void>
   listArchivedThreads: (targetId: string, options?: {
+    cwd?: string
     signal?: AbortSignal
     onProgress?: (threads: ThreadSummary[]) => void
   }) => Promise<{ threads: ThreadSummary[]; error: string | null }>
   restoreThread: (targetId: string, thread: ThreadSummary) => Promise<void>
+  restoreProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
   /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
   startDraft: (agent?: AgentKind) => void
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
@@ -279,6 +285,7 @@ export type CodexState = {
   /** 把排队消息移到新会话发送，并切换到新会话。 */
   sendPendingInNewThread: (chat: ChatAddress, id: number, mode: PendingThreadMode) => Promise<boolean>
   openSideChat: (quote?: string) => void
+  toggleSideChat: () => void
   addSideAnnotation: (quote: string, comment: string) => void
   editSideAnnotation: (id: string, quote: string) => void
   removeSideAnnotation: (id: string) => void

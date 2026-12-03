@@ -324,7 +324,7 @@ export function WorkspaceThreadRow({
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
-            <SheetAction icon={Archive} className="qn-archive-action" disabled={archiving} onClick={() => { setMenu(null); void archive() }}>
+            <SheetAction icon={Archive} className="qn-sheet-action-archive" disabled={archiving} onClick={() => { setMenu(null); void archive() }}>
               {t('归档')}
             </SheetAction>
           </div> : <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void rename() }}>

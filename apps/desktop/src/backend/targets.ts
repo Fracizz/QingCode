@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
-import { AGENT_INSTALL_TIMEOUT_MS, type PluginManagementMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -19,6 +19,7 @@ import { installSshNode } from './sshNodeInstall'
 import { connectSshPreview } from './sshPreview'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
+import { authorizedProjectTarget, projectToolTurn, withProjectToolContext } from './agentProjects'
 import type {
   BackendEmit,
   DirectLinkContext,
@@ -45,6 +46,8 @@ export interface TargetManagerOptions {
   electronPath: string
   appVersion: string
   emit: BackendEmit
+  onRetry?: (id: string, attempt: number, delayMs: number) => void
+  onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   autoAcceptHostKey?: boolean
   loadSecret?: (id: string, userData?: string) => Promise<TargetCredentials | null>
   saveSecret?: (id: string, credentials: TargetCredentials, userData?: string) => Promise<void>
@@ -121,6 +124,8 @@ function describe(err: unknown): string {
 
 /** id → TargetConnection：统一连接、重连、透传与事件加 targetId。 */
 export class TargetManager {
+  private readonly projectTools = new WeakMap<TargetLink, Promise<unknown>>()
+  private readonly projectSkills = new WeakMap<TargetLink, Map<AgentKind, Promise<string | undefined>>>()
   private readonly authReadings = new WeakMap<TargetLink, Map<AgentKind, AuthProbeEntry>>()
   private readonly sessions = new Map<string, Session>()
   private readonly connecting = new Map<string, ConnectionAttempt>()
@@ -446,10 +451,17 @@ export class TargetManager {
   async request(id: string, method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
+    const { link, target } = session
     // 只有渲染进程用过 codex 的目标，重连后才需要自动补一次 attach。
     if (method === 'codex.open' || method === 'codex.attach' || method === 'codex.replay') session.codexOpened.add(agentOf(params))
+    if (method === 'codex.open' && target.kind === 'ssh' && target.agentProjects?.enabled &&
+        await authorizedProjectTarget(this.options.userData, target).catch(() => undefined) && session.link === link) {
+      // 先安装入口，再让 Agent 启动并扫描官方 Skill 目录。
+      await this.ensureProjectSkill(id, link, agentOf(params))
+    }
+    if (session.link !== link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
     try {
-      return await session.link.request(method, params, timeoutMs)
+      return await link.request(method, params, timeoutMs)
     } catch (err) {
       if (err instanceof ServerClientError) throw new RouterError(err.code, err.message)
       throw err
@@ -543,12 +555,57 @@ export class TargetManager {
     }
   }
 
-  codexSend(id: string, msg: unknown, agent: AgentKind = 'codex'): void {
+  codexSend(id: string, msg: unknown, agent: AgentKind = 'codex'): void | Promise<void> {
     if (!isRecord(msg)) throw new RouterError('invalid_params', 'codex.send 需要 JSON-RPC 对象')
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
+    const { link, target } = session
+    if (this.options.onAgentProjectRequest && target.kind === 'ssh' && target.agentProjects?.enabled && projectToolTurn(msg)) {
+      return this.sendWithProjectTool(session, target, link, msg, agent)
+    }
+    this.sendAgentMessage(link, msg, agent)
+  }
+
+  private async sendWithProjectTool(session: Session, target: SshTarget, link: TargetLink, msg: Record<string, unknown>, agent: AgentKind): Promise<void> {
+    if (await authorizedProjectTarget(this.options.userData, target).catch(() => undefined)) {
+      const skill = session.link === link ? await this.ensureProjectSkill(target.id, link, agent) : undefined
+      if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
+      let tool = this.projectTools.get(link)
+      if (skill && !tool) {
+        tool = link.request(PROJECT_BRIDGE.open, {}, 2000).catch(() => {
+          this.projectTools.delete(link)
+          return undefined
+        })
+        this.projectTools.set(link, tool)
+      }
+      msg = withProjectToolContext(msg, await tool, skill)
+    }
+    if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
+    this.sendAgentMessage(link, msg, agent)
+  }
+
+  private ensureProjectSkill(id: string, link: TargetLink, agent: AgentKind): Promise<string | undefined> {
+    if (!AGENT_CAPABILITIES[agent].skills) return Promise.resolve(undefined)
+    let skills = this.projectSkills.get(link)
+    if (!skills) {
+      skills = new Map()
+      this.projectSkills.set(link, skills)
+    }
+    const existing = skills.get(agent)
+    if (existing) return existing
+    const installation = this.requestManagement(id, PROJECT_BRIDGE.installSkill, { agent }, '请通过 SSH 安装项目 Skill。', 5000)
+      .then((result) => isRecord(result) && typeof result.path === 'string' ? result.path : undefined)
+      .catch(() => {
+        skills.delete(agent)
+        return undefined
+      })
+    skills.set(agent, installation)
+    return installation
+  }
+
+  private sendAgentMessage(link: TargetLink, msg: unknown, agent: AgentKind): void {
     try {
-      session.link.codexSend(msg, agent)
+      link.codexSend(msg, agent)
     } catch (err) {
       if (err instanceof ServerClientError) throw new RouterError(err.code, err.message)
       throw err
@@ -592,11 +649,21 @@ export class TargetManager {
   private async open(session: Session, generation: number, signal?: AbortSignal, forceReplace = false): Promise<void> {
     const isCurrent = () => generation === session.generation && session.desired && !signal?.aborted
     let opened = false
+    const connectedTarget = session.target
+    let connectedLink: TargetLink | undefined
     const hooks: LinkHooks = {
       onState: (state, detail) => {
         if (isCurrent()) this.setState(session, state, detail)
       },
       onEvent: (name, payload) => {
+        if (name === PROJECT_BRIDGE.event) {
+          const link = connectedLink
+          const connected = () => isCurrent() && opened && session.link === link
+          if (connectedTarget.kind === 'ssh' && link && connected()) {
+            void this.options.onAgentProjectRequest?.(connectedTarget, link, payload, connected)
+          }
+          return
+        }
         if (isCurrent()) {
           this.options.emit('server.evt', { targetId: session.id, name, payload })
         }
@@ -609,6 +676,7 @@ export class TargetManager {
       onClose: (err) => {
         if (!isCurrent() || !opened) return
         opened = false
+        this.cancelStartupUpgrade(session.id)
         this.cancelIdleUpgrade(session)
         session.link = null
         this.closeBrowserPreviews(session.id)
@@ -662,6 +730,7 @@ export class TargetManager {
         throw new Error('无法确认更新后的 Server 版本')
       }
       opened = true
+      connectedLink = link
       session.link = link
       if (link.server) {
         if (session.server && (session.server.pid !== link.server.pid || session.server.version !== link.server.version)) {
@@ -690,7 +759,7 @@ export class TargetManager {
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
-      if (signal && !forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
+      if (!forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
           runningVersion && expectedVersion && runningVersion !== expectedVersion) {
         void this.upgradeRestoredSsh(session, session.target, link)
       }
@@ -718,7 +787,7 @@ export class TargetManager {
         this.setState(session, 'ready', detail)
       }
     }
-    const deploy = (signal: AbortSignal) => this.createSsh({
+    const deploy = (signal: AbortSignal, replaceWhenIdle = false) => this.createSsh({
       target,
       credentials: session.credentials,
       resourcesPath: this.options.resourcesPath,
@@ -727,24 +796,27 @@ export class TargetManager {
       gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
       hooks: { onState() {}, onEvent() {}, onCodexRecv() {}, onClose() {} },
       signal: AbortSignal.any([signal, AbortSignal.timeout(STARTUP_CONNECT_TIMEOUT_MS)]),
+      replaceWhenIdle,
     })
+    let pending = false
     try {
-      // 普通部署只会替换空闲 daemon。SSH 通道不接管已恢复的直连，替换后走既有重连逻辑。
+      // SSH 先准备新版，当前直连继续可用；替换后走既有重连逻辑。
       const link = await deploy(controller.signal)
       link.close()
       if (link.notice) report(link.notice)
-      if (!controller.signal.aborted && link.retryUpgrade && link.server?.version === restored.server?.version) {
-        this.queueIdleUpgrade(session, restored, async (signal) => {
-          const pending = await deploy(signal)
-          pending.close()
-          return !!pending.server && pending.server.version !== restored.server?.version && !pending.retryUpgrade
-        })
-      }
+      pending = !!link.retryUpgrade && link.server?.version === restored.server?.version
     } catch (err) {
       report(`远端 Server 更新未完成（${describe(err)}）`)
+      pending = true
     } finally {
       if (this.startupUpgrades.get(session.id) === controller) this.startupUpgrades.delete(session.id)
     }
+    if (!pending || controller.signal.aborted) return
+    this.queueIdleUpgrade(session, restored, async (signal) => {
+      const link = await deploy(signal, true)
+      link.close()
+      return !!link.server && link.server.version === this.bundledServerVersion && !link.retryUpgrade
+    })
   }
 
   private cancelStartupUpgrade(id: string): void {
@@ -778,6 +850,7 @@ export class TargetManager {
   private scheduleRetry(session: Session): void {
     if (!session.desired || !session.everReady || session.retryTimer) return
     const delay = retryDelay(session.attempt++)
+    this.options.onRetry?.(session.id, session.attempt, delay)
     const timer = setTimeout(() => {
       session.retryTimer = null
       if (!session.desired) return

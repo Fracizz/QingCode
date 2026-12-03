@@ -1,7 +1,9 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
-import { readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, type AgentPresets, type GlobalAccessModes, type HiddenModels, t } from '@qn/codex-client'
+import { readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
 import { byCreatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
+
+export { agentLabel, agentPlaceholder } from '@qn/codex-client'
 
 type JsonRecord = Record<string, unknown>
 const isRecord = (value: unknown): value is JsonRecord =>
@@ -17,16 +19,6 @@ export function isAgentKind(value: unknown): value is AgentKind {
 /** 与桌面一致：agent 在前，目标 id 本身允许包含冒号。 */
 export function sessionKey(targetId: string, agent: AgentKind): string {
   return `${agent}:${targetId}`
-}
-
-export function agentLabel(agent: AgentKind): string {
-  if (agent === 'claude') return 'Claude'
-  if (agent === 'pi') return 'pi'
-  return 'Codex'
-}
-
-export function agentPlaceholder(agent: AgentKind): string {
-  return t('和 {agent} 一起工作', { agent: agentLabel(agent) })
 }
 
 /** 旧 server / 旧桌面的 codex.recv 不带 agent，按 Codex 处理。 */
@@ -54,8 +46,11 @@ export type MobileAgentSettings = {
   agentPresets?: AgentPresets
   agentAuthRuntimeIds?: true
   fastHistoryOpen?: true
+  operationReceipts?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
+  /** 当前网关支持查询队列状态，查询时继续代发。 */
+  queueStatus?: true
   /** 新网关分配、收回后轮换的代发会话标识。 */
   queueSession?: string
   globalAccessModes?: GlobalAccessModes
@@ -94,7 +89,9 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(agentPresets ? { agentPresets } : {}),
     ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
+    ...(value.operationReceipts === true ? { operationReceipts: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
+    ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),

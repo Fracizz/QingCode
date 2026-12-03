@@ -1,10 +1,10 @@
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
+import { Folder, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
-  interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+  currentTurnErrorEntryKey, interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t, translateMessage,
+  canReviseMessage, canSendAfterInterruption, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -17,10 +17,12 @@ import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useBrowserPreviewObscured } from '../hooks/useBrowserPreviewObscured'
+import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
-import { closeBrowserPreview, openBrowserPreview, type BrowserPreviewRequest } from '../store/browserPreview'
+import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
+import { toolPanelLayout, useDock } from '../store/dock'
 import { useProjects } from '../store/projects'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
@@ -30,7 +32,7 @@ import { AnnotationBar } from './AnnotationBar'
 import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { BackgroundTasksPanel } from './BackgroundTasksPanel'
+import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
@@ -38,6 +40,7 @@ import { MissingThreadNote } from './MissingThreadNote'
 import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
+import { ResizeHandle } from './ResizeHandle'
 import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
 import { StatusDot } from './StatusDot'
@@ -57,6 +60,21 @@ const noItems: ItemView[] = []
 const noFlow: TurnEntry[] = []
 const noTurnOpeners = new Map<string, string>()
 const BrowserPreviewPanel = lazy(() => import('../features/browserPreview').then(({ BrowserPreviewPanel }) => ({ default: BrowserPreviewPanel })))
+
+function BrowserPreviewDock({ children }: { children: ReactNode }) {
+  const workspaceWidth = useWorkspaceWidth()
+  const preferredWidth = useDock((s) => s.previewWidth)
+  const { width, min, max } = toolPanelLayout(preferredWidth ?? Math.round(workspaceWidth / 2), workspaceWidth)
+  const { setPreviewWidth } = useDock.getState()
+  return (
+    <aside className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-panel" style={{ width }}>
+      <ResizeHandle orientation="vertical" direction={-1} value={width} min={min} max={max}
+        onChange={setPreviewWidth} onReset={() => setPreviewWidth(null)}
+        label={t('调整网页预览宽度')} className="absolute inset-y-0 -left-1 z-10" />
+      {children}
+    </aside>
+  )
+}
 
 const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc, renderInDelivery, visible }: {
   sessionId: string
@@ -145,6 +163,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
   const draftKey = useCodex(composerDraftKey)
   const previewObscured = useBrowserPreviewObscured(visible && !!browserPreview)
+  const previewCanAnnotate = browserPreview?.canAnnotate === true && browserPreview.scope === browserPreviewScope(currentTargetId, currentCwd)
   const previewTargetId = browserPreview?.targetId
   const previewUsesSsh = targets.some((target) => target.id === previewTargetId && target.kind === 'ssh')
   const resolvePreviewUrl = useCallback((url: string) => resolveSshPreviewUrl(previewTargetId ?? '', url), [previewTargetId])
@@ -163,8 +182,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const visibleThreadId = currentThreadId ?? DRAFT_THREAD_ID
   const chatKey = currentTargetId ? pendingSendKey({ targetId: currentTargetId, agent: currentAgent, threadId: visibleThreadId }) : null
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
-  const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
-  const queued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.length))
+  const queueHead = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.[0] : undefined)
+  const sendingQueued = !!queueHead?.sending
+  const queued = !!queueHead
   const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
   const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
   const view = useVisibleChatState(chatKey, visible, (s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
@@ -176,6 +196,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const { rewindFiles } = revisionCaps
   const messageChat = useMemo(() => currentTargetId && currentThreadId
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
+  // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
+  const backgroundTasks = useBackgroundTasks(messageChat, view?.backgroundTasks)
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
@@ -196,6 +218,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
   const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
   const flow = useChatTimeline(flowItems, view?.turns, running)
+  const errorEntryKey = currentTurnErrorEntryKey(view)
+  const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
+  const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
     jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
@@ -204,22 +229,24 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
-  const showProgress = approvals.length === 0 && !openError && !(running && turnError)
-    && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+  const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
+    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+      : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
   const sendAndFollow = useCallback<typeof send>((text, options) => {
     scrollToBottom()
     return send(text, options)
   }, [scrollToBottom, send])
+  const canContinue = canSendAfterInterruption(view, queueHead)
   const continueAction = useMemo(() => interrupted && messageChat ? {
-    disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
+    disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || !canContinue || compacting || approvals.length > 0,
     onClick: () => void sendAndFollow(t('继续'), messageChat),
-  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, queued, compacting, approvals.length, sendAndFollow])
+  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
-    submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
+    submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
@@ -250,6 +277,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       availableSkills: skillList?.items,
       continueAction: item.id === continueUserId ? continueAction : undefined,
       onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
+      revisionScope: messageChat ? pendingSendKey(messageChat) : undefined,
       editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
       onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
         ? () => setRewinding({ key: chatKey, turnId })
@@ -269,7 +297,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   } : null
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
     <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} approvals={approvals}
-      cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry} subagents={launcher} />
+      cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
+      subagents={launcher} backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   )
   const commands = useChatCommands({
     draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
@@ -297,21 +326,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     <main
       className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
-      onDragEnter={editing ? undefined : onDragEnter}
-      onDragOver={(event) => {
-        if (hasFiles(event)) event.preventDefault()
-      }}
-      onDragLeave={onDragLeave}
-      onDrop={(event) => {
-        if (editing && hasFiles(event)) event.preventDefault()
-        onDrop(event)
-      }}
     >
       <MainHeader previewOpen={!!browserPreview}
-        onTogglePreview={currentTargetId && currentCwd && window.qn?.browserPreview ? () => {
-          if (browserPreview) closeBrowserPreview()
-          else openBrowserPreview(currentTargetId, currentCwd)
-        } : undefined}
         subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />
 
       {openingThread && targetState === 'ready' && (
@@ -324,12 +340,15 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <SelectionLayer
           containerRef={scrollRef}
           layoutKey={JSON.stringify([chatWidth, draftKey])}
-          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
+          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [container-type:size] [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
           onScroll={onScroll}
           highlights={highlightRanges}
           onAdd={addAnnotation}
           showSideAction={!!currentThreadId && !confirmingCurrentThread}
-          onSide={(text, itemId) => openSideChat(sideChatExcerpt(items, { text, itemId }))}
+          onSide={(text, itemId) => {
+            if (browserPreview) closeBrowserPreview()
+            openSideChat(sideChatExcerpt(items, { text, itemId }))
+          }}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
             {currentTargetId && showTargetNote && <ChatTargetNote targetId={currentTargetId} onConnect={onConnect} />}
@@ -365,18 +384,18 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
                 <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
                   replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
-                  messageOptions={messageOptions} />
+                  messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
                 {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
                 {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
                 {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
-                  backgroundLabel={running ? undefined : backgroundLabel} />}
+                  backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
                 {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
                   submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
               </div>
             )}
-            {turnError && (
+            {showCurrentError && (
               <div className="mt-4" data-chat-attention="turn-error" tabIndex={-1}>
-                <TurnErrorNote error={turnError} retrying={running} />
+                <TurnErrorNote error={turnError} retrying={running} retry={view?.retry} />
               </div>
             )}
           </div>
@@ -393,9 +412,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
       <div className="qn-scroll min-h-0 overflow-y-auto" inert={confirmingCurrentThread}>
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
-        {currentTargetId && currentThreadId && (
-          <BackgroundTasksPanel key={`tasks:${chatKey}`} targetId={currentTargetId} agent={currentAgent}
-            threadId={currentThreadId} contentWidthClassName={contentWidthClassName} />
+        {!showDeliveryCard && backgroundTasks && (
+          <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
         )}
         <SendQueue
           key={chatKey}
@@ -417,6 +435,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       <Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
+        piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
@@ -492,35 +511,25 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       {rewinding && rewinding.key === chatKey && messageChat && (
         <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />
       )}
-      {dragging && !editing && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 text-ui-md text-qn-text">
-          <ImagePlus size={28} className="text-qn-accent" />
-          {t('松开以添加图片或文件')}
-          <span className="text-ui-sm text-qn-muted">
-            {target && target.kind !== 'local'
-              ? t('图片随消息发送；其他文件会先上传到目标机')
-              : t('图片随消息发送；其他文件按本机路径引用')}
-          </span>
-        </div>
-      )}
     </main>
     {browserPreview && (
-      <aside className="flex min-h-0 min-w-0 shrink-0 basis-[min(50%,720px)] flex-col border-l border-qn-border bg-qn-panel">
+      <BrowserPreviewDock>
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <BrowserPreviewPanel key={browserPreview.id}
             scopeKey={browserPreview.scope} initialUrl={browserPreview.initialUrl}
             suspended={!visible || previewObscured}
-            draftKey={browserPreview.canAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
+            draftKey={previewCanAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
             canAttachScreenshot={attach.imageSupport.allowed}
             resolveUrl={previewUsesSsh ? resolvePreviewUrl : undefined}
-            onAddAnnotation={(annotation) => browserPreview.canAnnotate && !editing && !confirmingCurrentThread && annotation.draftKey === draftKey &&
+            onNavigate={(url) => rememberBrowserPreviewUrl(browserPreview.id, url)}
+            onAddAnnotation={(annotation) => previewCanAnnotate && !editing && !confirmingCurrentThread && annotation.draftKey === draftKey &&
               addBrowserAnnotation(annotation.context, annotation.comment, annotation.screenshot)}
             onClose={() => {
               closeBrowserPreview()
-              requestAnimationFrame(() => document.getElementById('qn-browser-preview-toggle')?.focus())
+              requestAnimationFrame(() => document.getElementById('qn-right-panel-toggle')?.focus())
             }} />
         </Suspense>
-      </aside>
+      </BrowserPreviewDock>
     )}
   </>
 }

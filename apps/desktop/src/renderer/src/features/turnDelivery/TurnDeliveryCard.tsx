@@ -19,7 +19,7 @@ function DeliverySection({ label, children }: { label: string; children: ReactNo
   </section>
 }
 
-export function TurnDeliveryCard({ chat, view, approvals, cwd, turnError, onAttention, onQuestion, subagents }: {
+export function TurnDeliveryCard({ chat, view, approvals, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks }: {
   chat: ChatAddress
   view?: ThreadView
   approvals: readonly ApprovalView[]
@@ -28,6 +28,7 @@ export function TurnDeliveryCard({ chat, view, approvals, cwd, turnError, onAtte
   onAttention: (key: string) => void
   onQuestion: (itemId: string) => void
   subagents?: ReactNode
+  backgroundTasks?: ReactNode
 }) {
   const asyncQuestions = AGENT_CAPABILITIES[chat.agent].asyncQuestions
   const queue = useCodex((state) => asyncQuestions ? state.pendingSends[pendingSendKey(chat)] : undefined)
@@ -35,7 +36,7 @@ export function TurnDeliveryCard({ chat, view, approvals, cwd, turnError, onAtte
     [asyncQuestions, view?.items, queue])
   const { files, checks } = useMemo(() => turnDelivery(view, cwd), [view, cwd])
   const hasAttention = approvals.length > 0 || questions.length > 0 || !!turnError
-  if (!hasAttention && files.length === 0 && checks.length === 0 && !subagents) return null
+  if (!hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks) return null
 
   function renderFile({ path, diff }: (typeof files)[number]) {
     const label = basename(path) || path
@@ -82,6 +83,7 @@ export function TurnDeliveryCard({ chat, view, approvals, cwd, turnError, onAtte
         </button>}
       </DeliverySection>}
       {subagents}
+      {backgroundTasks}
       {files.length > 0 && <DeliverySection label={t('文件改动 · {count}', { count: files.length })}>
         <ul>{files.slice(0, 3).map(renderFile)}</ul>
         {files.length > 3 && <details className="qn-details">

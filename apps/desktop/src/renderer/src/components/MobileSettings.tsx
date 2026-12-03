@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { Copy, Eye, EyeOff, Plus, QrCode, RotateCw, ShieldCheck, Smartphone, Trash2, Wifi } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, Plus, QrCode, RotateCw, ShieldCheck, Smartphone, Trash2, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
@@ -68,7 +68,7 @@ export function MobileSettings() {
   const [tab, setTab] = useState('settings')
   const [pairQr, setPairQr] = useState<{ address: string; rows: string[] } | null>(null)
   const [loadingQr, setLoadingQr] = useState(false)
-  const [copiedWebLink, setCopiedWebLink] = useState('')
+  const [copiedWebLink, setCopiedWebLink] = useState<{ link: string } | null>(null)
   const [webQr, setWebQr] = useState<{ link: string; rows: string[] } | null>(null)
   const [loadingWebQr, setLoadingWebQr] = useState(false)
 
@@ -77,6 +77,12 @@ export function MobileSettings() {
   }, [load])
 
   useEffect(() => setPairQr(null), [settings?.fingerprint])
+
+  useEffect(() => {
+    if (!copiedWebLink) return
+    const timer = window.setTimeout(() => setCopiedWebLink(null), 1600)
+    return () => window.clearTimeout(timer)
+  }, [copiedWebLink])
 
   // 离开设置分类时清理含配对密码的连接信息。
   useEffect(() => () => useMobile.getState().clearManualCopy(), [])
@@ -258,31 +264,41 @@ export function MobileSettings() {
               <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
                 {t('启用网页 HTTP，与 Android 共用监听端口')}
               </Checkbox>
-              <FormField label={t('网页版外部地址')} hint={t('可填写 HTTP 或 HTTPS 网站地址，也可粘贴以 /web/ 结尾的完整链接。')}>
+              <FormField label={t('网页版外部地址')} hint={t('同机 TCP 转发使用 IP 地址时可留空。使用反向代理时可粘贴完整网页链接。')}>
                 {(control) => <input {...control} className="qn-input" type="url" autoComplete="off"
                   placeholder="https://qingcode.example.com/web/" value={draft?.webOrigin ?? ''}
                   onChange={(event) => patch({ webOrigin: event.target.value })} />}
               </FormField>
-              {[...webLinks].map((webLink) => (
-                <div key={webLink} className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{webLink}</span>
-                    <button type="button" className="qn-button flex shrink-0 items-center gap-1.5" onClick={() => {
-                      void copyText(webLink).then((ok) => {
-                        if (ok) setCopiedWebLink(webLink)
-                        else setFormError(t('复制网页版链接失败'))
-                      })
-                    }}>
-                      <Copy size={14} /> {copiedWebLink === webLink ? t('已复制') : t('复制网页版链接')}
-                    </button>
-                    <IconButton label={t('显示网页二维码')} disabled={loadingWebQr || busy !== null}
-                      onClick={() => void toggleWebQr(webLink)}>
-                      <QrCode size={16} />
-                    </IconButton>
+              {[...webLinks].map((webLink) => {
+                const copied = copiedWebLink?.link === webLink
+                const CopyIcon = copied ? Check : Copy
+                return (
+                  <div key={webLink} className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{webLink}</span>
+                      <button type="button" className="qn-button flex shrink-0 items-center gap-1.5" onClick={() => {
+                        void copyText(webLink).then((ok) => {
+                          setCopiedWebLink(ok ? { link: webLink } : null)
+                          if (!ok) setFormError(t('复制网页版链接失败'))
+                        })
+                      }}>
+                        <CopyIcon size={14} aria-hidden />
+                        <span className="grid">
+                          <span className={`col-start-1 row-start-1 ${copied ? 'invisible' : ''}`} aria-hidden={copied || undefined}>
+                            {t('复制网页版链接')}
+                          </span>
+                          {copied && <span className="col-start-1 row-start-1">{t('已复制')}</span>}
+                        </span>
+                      </button>
+                      <IconButton label={t('显示网页二维码')} disabled={loadingWebQr || busy !== null}
+                        onClick={() => void toggleWebQr(webLink)}>
+                        <QrCode size={16} />
+                      </IconButton>
+                    </div>
+                    {webQr?.link === webLink && <ConnectionQr label={t('手机网页二维码')} rows={webQr.rows} />}
                   </div>
-                  {webQr?.link === webLink && <ConnectionQr label={t('手机网页二维码')} rows={webQr.rows} />}
-                </div>
-              ))}
+                )
+              })}
             </Section>
             <Section title={t('导入到手机')} action={
               <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={() => setTab('addresses')}>

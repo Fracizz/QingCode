@@ -30,12 +30,17 @@ it('刷新读到 ccusage 报表后只显示目标机历史用量并以分割线�
   useCodex.setState({ ensureOpen: vi.fn().mockResolvedValue(false) })
   useRateLimits.setState({ byTarget: { local: {
     snapshot: null, account: null, updatedAt: null, loading: false, error: null, costByThread: {},
-    usage: pickAccountUsage({ summary: { lifetimeTokens: 100 }, dailyUsageBuckets: [{ startDate: '2026-12-01', tokens: 100 }] }),
+    usage: pickAccountUsage({
+      summary: { lifetimeTokens: 100, currentStreakDays: 19, longestStreakDays: 19 },
+      dailyUsageBuckets: [{ startDate: '2026-12-01', tokens: 100 }],
+    }),
   } } })
   try {
     await act(() => root.render(<RateLimitDetails agent="codex" targetId="local" />))
     const usage = host.querySelector('section[aria-label="总用量"]')!
     expect(usage.textContent).toContain('今日用量—')
+    const streak = [...usage.querySelectorAll('dt')].find((label) => label.textContent === '连续使用')
+    expect(streak?.nextElementSibling?.textContent).toBe('19天')
     const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === '刷新')!
     await act(() => button.click())
     expect(request).toHaveBeenLastCalledWith('usageReports.list', { targetId: 'local', agent: 'codex', preferLive: true, refresh: true, timeZone: expect.any(String) })

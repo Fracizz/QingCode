@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Zap } from 'lucide-react'
-import { modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { hiddenCurrentModelLabel, modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
@@ -23,13 +23,16 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const list = useApp((s) => s.models[key])
   // 手动改选只写入当前会话，发送确认后才更新新会话默认值。
   const threadId = useApp((s) => s.selectedThreadId)
+  const draft = useApp((s) => s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined)
   const table = useApp((s) => s.modelPrefs)
   const saved = useApp((s) => {
     const thread = threadId ? s.sessions[key]?.state.threads[threadId] : undefined
     return thread?.lastTurnConfig ?? thread?.savedConfig
   })
-  const prefs = useMemo(() => prefsFor(table, agent, key, threadId, list?.models, saved),
-    [table, agent, key, threadId, list?.models, saved])
+  const prefs = useMemo(() => draft?.prefs ?? (draft?.preset
+    ? { model: draft.preset.model, effort: draft.preset.effort, serviceTier: null }
+    : prefsFor(table, agent, key, threadId, list?.models, saved)),
+  [draft?.prefs, draft?.preset, table, agent, key, threadId, list?.models, saved])
   const load = useApp((s) => s.loadModels)
   const setModelPrefs = useApp((s) => s.setModelPrefs)
   const setPrefs = (target: string, kind: AgentKind, next: ModelPrefs) => setModelPrefs(target, kind, next, threadId)
@@ -66,6 +69,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
+  const hiddenCurrent = !query.trim() ? hiddenCurrentModelLabel(selection.model, hidden) : undefined
   const options = useMemo(
     () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden),
     [models, selection.model?.model, query, hidden],
@@ -117,6 +121,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               {searchable && (
                 <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
               )}
+              {hiddenCurrent && <p className="mb-2 px-3 py-2 wrap-anywhere text-sm text-qn-muted">{hiddenCurrent}</p>}
               {list?.loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
               {!list?.loading && !list?.error && options.length === 0 && (
                 <p className="py-3 text-center text-sm text-qn-muted">{query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}</p>

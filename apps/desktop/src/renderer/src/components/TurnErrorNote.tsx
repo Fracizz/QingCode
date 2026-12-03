@@ -1,12 +1,14 @@
 import { useId, useMemo, useState } from 'react'
 import { Check, CircleAlert, Copy } from 'lucide-react'
-import { t, turnErrorPreview } from '@qn/codex-client'
+import { t, turnErrorPreview, turnRetryLabel, type TurnRetry } from '@qn/codex-client'
 import { WebLink } from '../features/files/LinkMenu'
 import { copyText } from '../lib/clipboard'
 import { describeTurnError, splitLinks } from '../lib/turnError'
 
-export function TurnErrorNote({ error, retrying = false }: { error: string; retrying?: boolean }) {
-  const view = useMemo(() => describeTurnError(error), [error])
+export function TurnErrorNote({ error, retrying = false, retry, interrupted }: {
+  error?: string; retrying?: boolean; retry?: TurnRetry; interrupted?: boolean
+}) {
+  const view = useMemo(() => describeTurnError(error ?? ''), [error])
   const [copied, setCopied] = useState(false)
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
@@ -30,7 +32,7 @@ export function TurnErrorNote({ error, retrying = false }: { error: string; retr
         <CircleAlert size={15} className={`mt-0.5 shrink-0 ${tone}`} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className={`font-medium ${tone}`}>{retrying ? t('正在自动重试') : view.title}</span>
+            <span className={`font-medium ${tone}`}>{retrying ? turnRetryLabel(retry) : interrupted ? t('中断前的错误') : view.title}</span>
             {view.status !== undefined && (
               <span className={`rounded bg-current/10 px-1.5 font-mono text-ui-xs leading-5 ${tone}`}>
                 {view.status}
@@ -70,10 +72,10 @@ export function TurnErrorNote({ error, retrying = false }: { error: string; retr
                 {expanded ? t('收起') : t('展开全文')}
               </button>
             )}
-            <button type="button" className="inline-flex items-center gap-1 hover:text-qn-text" onClick={() => void copy()}>
+            {error && <button type="button" className="inline-flex items-center gap-1 hover:text-qn-text" onClick={() => void copy()}>
               {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
               {copied ? t('已复制') : t('复制错误')}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

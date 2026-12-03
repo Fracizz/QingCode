@@ -8,13 +8,14 @@ import { backendTransportIo } from '../../lib/codexTransport'
 import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
+import piLogo from '../pi-logo.svg'
 import { TooltipProvider } from '../primitives'
 import { ThreadRow } from './ThreadRow'
 
 it.each([
   { agent: 'codex', label: 'Codex' },
   { agent: 'claude', label: 'Claude' },
-  { agent: 'pi', label: 'pi' },
+  { agent: 'pi', label: 'Pi' },
 ] as const)('对话行显示 $label 的图标，提示卡显示精确到秒的创建与更新时间', async ({ agent, label }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const createdAt = new Date(2026, 10, 30, 11, 23, 14).getTime()
@@ -28,7 +29,9 @@ it.each([
 
   try {
     await act(() => render(thread!, true))
-    expect(host.querySelector(`[data-qn-tip="${label}"] > svg`)).toBeTruthy()
+    const mark = host.querySelector(`[data-qn-tip="${label}"] > ${agent === 'pi' ? 'img' : 'svg'}`)
+    expect(mark).toBeTruthy()
+    if (agent === 'pi') expect(mark?.getAttribute('src')).toBe(piLogo)
     await act(() => host.querySelector('button')!.focus())
     const preview = () => document.querySelector('[role="tooltip"]')?.textContent
     expect(preview()).toMatch(/创建时间\s*2026.*11:23:14/)
@@ -137,7 +140,7 @@ it.each([
   { agent: 'codex', activity: 'pending', warning: '归档会结束 Codex 正在执行的工作' },
   { agent: 'claude', activity: 'running', warning: 'Claude 会继续执行当前工作' },
   { agent: 'claude', activity: 'input', warning: 'Claude 仍会等待你的回应' },
-  { agent: 'pi', activity: 'running', warning: 'pi 会继续执行当前工作' },
+  { agent: 'pi', activity: 'running', warning: 'Pi 会继续执行当前工作' },
   { agent: 'claude', activity: 'idle', warning: null },
 ] as const)('$agent 对话处于 $activity 时从侧栏归档', async ({ agent, activity, warning }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -181,6 +184,35 @@ it.each([
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({ archiveThread: before.archiveThread })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 对话的复制子菜单只显示可用的复制入口', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = {
+    id: 'copy-thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: 0, agent,
+    storagePath: '/sessions/copy-thread.jsonl',
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector('button')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const copy = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === '复制')!
+    await act(() => copy.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+    const submenu = document.getElementById(copy.getAttribute('aria-controls') ?? '')
+    expect(submenu).toBeTruthy()
+    expect([...submenu!.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
+      '复制标题', '复制对话 ID', ...(agent === 'codex' ? ['复制对话存储路径'] : []), '复制 CLI 续聊命令',
+    ])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

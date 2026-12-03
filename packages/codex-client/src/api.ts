@@ -1,4 +1,4 @@
-import { t } from '../../protocol/src/i18n'
+import { t, translateMessage } from '../../protocol/src/i18n'
 import type {
   Model,
   ModelListResponse,
@@ -77,6 +77,10 @@ export function isOversizeHistoryResponse(error: unknown): boolean {
 }
 
 const missingHistoryPattern = /^(?:no rollout found for thread id |thread not loaded: )\S+$/
+const archivedThreadPattern = /^session (\S+) is archived\.(?: Run `codex unarchive \1` to unarchive it first\.)?$/
+
+// i18n-ignore: 随手机发送队列持久化，展示时翻译。
+export const ARCHIVED_THREAD_ERROR = '对话已归档，请先恢复。'
 
 /** Codex 在当前配置目录里找不到这条对话的 rollout，重试同一目标也无法恢复。 */
 export function isCodexHistoryMissing(error: unknown): boolean {
@@ -84,7 +88,19 @@ export function isCodexHistoryMissing(error: unknown): boolean {
   return missingHistoryPattern.test(message)
 }
 
-export function describeCodexHistoryError(message: string): string {
+export function isArchivedThreadError(error: unknown): boolean {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return message === ARCHIVED_THREAD_ERROR || archivedThreadPattern.test(message.trim())
+}
+
+export function isThreadListTimeout(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : error
+  return message === 'Codex request timed out: thread/list'
+}
+
+export function describeThreadError(message: string): string {
+  if (isThreadListTimeout(message)) return t('加载对话列表超时')
+  if (isArchivedThreadError(message)) return translateMessage(ARCHIVED_THREAD_ERROR)
   if (isCodexHistoryMissing(message)) {
     return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')
   }
@@ -403,8 +419,15 @@ export function deleteThread(rpc: CodexRpcLike, threadId: string): Promise<unkno
 }
 
 /** 从会话历史分叉出一个新会话（Codex 的 thread/fork）；给出 lastTurnId 时只保留到该轮（含）。 */
-export function forkThread(rpc: CodexRpcLike, threadId: string, lastTurnId?: string): Promise<ThreadForkResponse> {
-  return rpc.request('thread/fork', lastTurnId ? { threadId, lastTurnId } : { threadId })
+export function forkThread(
+  rpc: CodexRpcLike, threadId: string, lastTurnId?: string, options?: { ephemeral?: true; excludeTurns?: true },
+): Promise<ThreadForkResponse> {
+  return rpc.request('thread/fork', {
+    threadId, ...(lastTurnId ? { lastTurnId } : {}),
+    // Codex 的分页会话要求临时分支省略回包里的轮次，分支仍会继承模型上下文。
+    ...(options?.ephemeral ? { ephemeral: true } : {}),
+    ...(options?.ephemeral || options?.excludeTurns ? { excludeTurns: true } : {}),
+  })
 }
 
 /** turn/start 的覆盖项：对本次及之后的 turn 生效；未设置的字段不发送，沿用会话当前配置。 */

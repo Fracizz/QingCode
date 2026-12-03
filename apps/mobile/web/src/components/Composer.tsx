@@ -2,12 +2,12 @@ import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
-  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
-  takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
+  insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
+  takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, History, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, CornerDownLeft, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -35,6 +35,7 @@ export type ComposerProps = ({
 }) & {
   draftKey: string
   historyScope?: string | null
+  historyDialog?: { onClose: () => void }
   text: string
   images?: readonly DraftImage[]
   onChangeText: (text: string, images?: readonly DraftImage[]) => void
@@ -57,6 +58,7 @@ export type ComposerProps = ({
   onCancelQuote: () => void
   placeholder?: string
   promptSuggestion?: string
+  piExtensionUi?: PiExtensionUi
   /** 左侧低频设置（访问模式、模型与推理强度）。 */
   toolbar?: ReactNode
   /** 右侧紧挨添加图片和发送键的常看信息（如上下文占用环）。 */
@@ -105,7 +107,7 @@ export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
-  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, queuedEdit, historyScope = null,
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog,
 }: ComposerProps) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -115,7 +117,6 @@ export function Composer({
   const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
   const [caret, setCaret] = useState<number | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [dismissedHistoryText, setDismissedHistoryText] = useState<string | null>(null)
   const historyPosition = useRef<InputHistoryPosition | null>(null)
   const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope))
@@ -320,9 +321,9 @@ export function Composer({
     !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
   // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
   const draft = useMemo(() => takeSkillTokens(text, knownSkills), [text, knownSkills])
-  const slashDraft = isSlashDraft(agent, draft.text, draft.skills.length)
+  const commandDraft = isChatCommandDraft(agent, draft.text)
   // 压缩刚发起、轮次事件还没到时（compacting 但未运行），任何方式都只能排队。
-  const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || slashDraft))
+  const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || commandDraft))
     ? 'queue' : defaultMode
 
   async function submit(mode: SendMode = running ? defaultMode : 'queue') {
@@ -563,6 +564,7 @@ export function Composer({
       )}
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
+      {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
       <div className="qn-composer">
         {planMode && (
           <div className="qn-plan-mode" role="status">
@@ -678,12 +680,6 @@ export function Composer({
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
-            {historyEntries.length > 0 && (
-              <Button variant="ghost" className="qn-icon-button" aria-label={t('输入历史')} aria-haspopup="dialog"
-                disabled={disabled || sending || picking || imeActive} onClick={() => setHistoryOpen(true)}>
-                <History size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-              </Button>
-            )}
             {trailing}
             {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
               onChange={(event) => {
@@ -709,27 +705,30 @@ export function Composer({
             {(!running || canSend || sending) && (
               <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
                 disabled={continuing ? continueAction!.disabled : !canSend}
-                canSteer={canSteer && !compacting && !slashDraft} steerHint={steerHint}
+                canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint}
                 onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
         </div>}
         {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">{t('选图中…')}</div>}
       </div>
-      {historyOpen && historyEntries.length > 0 && !queuedEdit && (
-        <Dialog title={t('输入历史')} onClose={() => setHistoryOpen(false)}>
-          <ul className="space-y-1">
+      {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
+      {historyDialog && historyEntries.length > 0 && !queuedEdit && (
+        <Dialog title={t('输入历史')} className="qn-input-history" onClose={historyDialog.onClose}>
+          <p className="-mt-2 mb-3 text-sm text-qn-muted">{t('点按记录填入输入框')}</p>
+          <ul className="qn-list-group divide-y divide-qn-divider" role="list">
             {historyEntries.map((entry) => (
               <li key={entry}>
-                <Button variant="ghost" className="w-full justify-start px-3 py-2 text-left"
-                  disabled={disabled || sending || picking} onClick={() => {
-                    setHistoryOpen(false)
+                <button type="button" className="qn-row qn-row-trigger qn-input-history-row px-3 py-3 text-sm leading-5 focus-visible:outline-offset-[-2px] disabled:opacity-50"
+                  disabled={disabled || sending || picking || imeActive} onClick={() => {
+                    historyDialog.onClose()
                     historyPosition.current = null
                     // 触屏主动选择历史时允许已有草稿，原正文及附件都留在原位。
                     fillFromHistory(text ? `${text}\n\n${entry}` : entry)
                   }}>
-                  <span className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{entry}</span>
-                </Button>
+                  <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">{entry}</span>
+                  <CornerDownLeft size={16} className="shrink-0 text-qn-muted" aria-hidden />
+                </button>
               </li>
             ))}
           </ul>
@@ -737,6 +736,13 @@ export function Composer({
       )}
     </div>
   )
+}
+
+function PiWidgetLines({ lines }: { lines?: readonly string[] }) {
+  if (!lines?.length) return null
+  return <div className="qn-scroll my-1 max-h-16 overflow-y-auto whitespace-pre-wrap wrap-anywhere px-3 text-xs text-qn-muted">
+    {lines.join('\n')}
+  </div>
 }
 
 const LONG_PRESS_MS = 450

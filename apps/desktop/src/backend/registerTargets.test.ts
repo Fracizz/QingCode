@@ -1,16 +1,18 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { encodeDirectCode } from '@qn/protocol'
+import { encodeDirectCode, PROJECT_BRIDGE } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { SavedSecret, SshTarget } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { connectDirectTarget } from './directTarget'
+import { registerDataMethods } from './registerData'
 import { registerTargetMethods } from './registerTargets'
 import { BackendRouter, type WirePort } from './router'
 import { loadSecret, updateSecret } from './secretStore'
 import { connectSshTarget, runRemoteServerCommands } from './sshTarget'
 import { readTargets, writeTargets } from './targetStore'
+import type { LinkHooks } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
 vi.mock('./directTarget', () => ({ connectDirectTarget: vi.fn() }))
@@ -34,6 +36,87 @@ async function call(router: BackendRouter, port: FakePort, method: string, param
 }
 
 describe('registerTargetMethods', () => {
+  it('三种 Agent 共用项目 CLI，电脑项目登记和移除仅作用于授权的连接', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-agent-projects-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const target: SshTarget = { id: 'ssh-a', name: 'A', kind: 'ssh', host: 'host', port: 22,
+      username: 'user', auth: { kind: 'agent' }, agentProjects: { enabled: true, trustRoot: '/work' } }
+    const ssh = vi.mocked(connectSshTarget)
+    const codexSend = vi.fn()
+    const request = vi.fn(async (method: string, params?: unknown) => {
+      if (method === PROJECT_BRIDGE.installSkill) return { status: 'ready', path: '/skills/qingcode-projects/SKILL.md' }
+      if (method === PROJECT_BRIDGE.open) return { argv: ['node', '/bin/qn-server.cjs', 'projects', '--state-dir', '/state', '--route', 'route'], shell: 'posix' }
+      if (method === PROJECT_BRIDGE.directory) {
+        const { path } = params as { path: string }
+        return { path, windows: false, withinTrustRoot: path.startsWith('/work/') }
+      }
+      return {}
+    })
+    let hooks!: LinkHooks
+    ssh.mockImplementation(async (context) => {
+      hooks = context.hooks
+      return { request, codexSend, close: vi.fn() }
+    })
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    registerDataMethods(router)
+    let next = 0
+    const projectCall = async (action: unknown) => {
+      const id = String(++next)
+      hooks.onEvent(PROJECT_BRIDGE.event, { id, action })
+      return await vi.waitFor(() => {
+        const reply = request.mock.calls.find(([method, params]) =>
+          method === PROJECT_BRIDGE.reply && (params as { id: string }).id === id)
+        expect(reply).toBeDefined()
+        return reply![1]
+      })
+    }
+    try {
+      await writeTargets(userData, [target])
+      await router.invoke('target.connect', { id: target.id })
+      for (const agent of ['codex', 'claude', 'pi']) {
+        const before = request.mock.calls.length
+        await router.invoke('server.req', { targetId: target.id, method: 'codex.open', params: { agent } })
+        expect(request.mock.calls.slice(before).map(([method]) => method)).toEqual([PROJECT_BRIDGE.installSkill, 'codex.open'])
+        const msg = { id: agent, method: 'turn/start', params: { input: [{ type: 'text', text: '把当前目录加到 QingCode' }] } }
+        await router.invoke('codex.send', { targetId: target.id, agent, msg })
+        expect(codexSend).toHaveBeenLastCalledWith(expect.objectContaining({
+          params: { input: [msg.params.input[0], expect.objectContaining({ text: expect.stringContaining('/skills/qingcode-projects/SKILL.md') })] },
+        }), agent)
+      }
+      expect(request.mock.calls.filter(([method]) => method === PROJECT_BRIDGE.installSkill)).toHaveLength(3)
+      expect(request.mock.calls.filter(([method]) => method === PROJECT_BRIDGE.open)).toHaveLength(1)
+      await expect(router.invoke('server.req', { targetId: target.id, method: PROJECT_BRIDGE.call }))
+        .rejects.toMatchObject({ code: 'forbidden' })
+      await expect(router.invoke('server.req', { targetId: target.id, method: PROJECT_BRIDGE.installSkill }))
+        .rejects.toMatchObject({ code: 'forbidden' })
+      const added = await projectCall({ operation: 'add', path: '/work/demo', targetId: 'ssh-b' }) as { data: { id: string } }
+      expect(added).toMatchObject({ ok: true, data: { targetId: target.id, path: '/work/demo', trusted: true } })
+      const id = added.data.id
+      await router.invoke('projects.save', { targetId: target.id, path: '/work/demo', id, trusted: false })
+      expect(await projectCall({ operation: 'add', path: '/work/demo' }))
+        .toMatchObject({ ok: true, data: { id, trusted: false } })
+      expect(await projectCall({ operation: 'add', path: '/work-outside/demo', trusted: true }))
+        .toMatchObject({ ok: true, data: { trusted: false } })
+      const another = await router.invoke('projects.save', { targetId: 'ssh-b', path: '/work/b' }) as { id: string }
+      expect(await projectCall({ operation: 'remove', id: another.id })).toMatchObject({ ok: true, data: { removed: false } })
+      expect(await projectCall({ operation: 'remove', id })).toMatchObject({ ok: true, data: { removed: true } })
+      expect(await router.invoke('projects.list', {})).toEqual(expect.arrayContaining([
+        expect.objectContaining({ targetId: target.id, path: '/work-outside/demo' }),
+        expect.objectContaining({ id: another.id }),
+      ]))
+      expect(await router.invoke('projects.list', { targetId: target.id })).toHaveLength(1)
+      await writeTargets(userData, [{ ...target, agentProjects: { enabled: false } }])
+      expect(await projectCall({ operation: 'list' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+    } finally {
+      await router.invoke('target.disconnect', { id: target.id })
+      ssh.mockReset()
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   it('注册了 T5 的全部方法（不再返回 not_implemented）', async () => {
     const router = new BackendRouter()
     const port = new FakePort()

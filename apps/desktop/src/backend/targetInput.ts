@@ -1,4 +1,4 @@
-import type { SshAuth, SshTargetInput } from '../shared/backendApi'
+import type { AgentProjectAccess, SshAuth, SshTargetInput } from '../shared/backendApi'
 import { RouterError } from './router'
 
 // 保存与连接测试共用同一套参数校验。
@@ -12,6 +12,17 @@ function parseAuth(auth: SshAuth): SshAuth {
     return { kind: 'key', keyPath: auth.keyPath }
   }
   throw new RouterError('invalid_params', '认证方式无效')
+}
+
+export function parseAgentProjectAccess(value: unknown): AgentProjectAccess | undefined {
+  if (!value || typeof value !== 'object') return
+  const { enabled, trustRoot } = value as Record<string, unknown>
+  if (typeof enabled !== 'boolean') return
+  if (trustRoot === undefined) return { enabled }
+  if (typeof trustRoot !== 'string' || trustRoot.length > 4096 || /[\u0000-\u001f]/.test(trustRoot)) return
+  const path = trustRoot.trim()
+  if (path && !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)) return
+  return { enabled, ...(path ? { trustRoot: path } : {}) }
 }
 
 export function validateTargetInput(params: SshTargetInput): SshTargetInput {
@@ -31,6 +42,10 @@ export function validateTargetInput(params: SshTargetInput): SshTargetInput {
   if (typeof username !== 'string' || username.trim() === '') {
     throw new RouterError('invalid_params', '用户名不能为空')
   }
+  const agentProjects = parseAgentProjectAccess(params.agentProjects)
+  if (params.agentProjects !== undefined && !agentProjects) {
+    throw new RouterError('invalid_params', '自动信任目录必须是目标机上的绝对路径。')
+  }
   return {
     ...(typeof params.id === 'string' && params.id !== 'local' ? { id: params.id } : {}),
     name: name.trim(),
@@ -38,5 +53,6 @@ export function validateTargetInput(params: SshTargetInput): SshTargetInput {
     port,
     username: username.trim(),
     auth: parseAuth(params.auth),
+    ...(agentProjects ? { agentProjects } : {}),
   }
 }

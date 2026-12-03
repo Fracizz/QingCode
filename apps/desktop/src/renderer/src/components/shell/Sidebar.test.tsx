@@ -185,7 +185,11 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
   const layoutKey = 'qn-sidebar-workspace-layout'
   const originalLayout = localStorage.getItem(layoutKey)
   const originalTargets = useTargets.getState()
-  useTargets.setState({ targets: [], loaded: true })
+  const originalProjects = useProjects.getState()
+  const target: SshTarget = { id: 'toolbar-remote', kind: 'ssh', name: '空项目主机', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  const empty = { projects: [], loading: false, error: null }
+  useTargets.setState({ targets: [LOCAL_TARGET, target], sidebarIds: [target.id], loaded: true })
+  useProjects.setState({ byTarget: { [LOCAL_TARGET.id]: empty, [target.id]: empty }, load: vi.fn(async () => undefined) })
   localStorage.setItem(layoutKey, 'mixed')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -200,6 +204,8 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     const header = search.parentElement!
     const title = header.querySelector('span[aria-hidden="true"]')!
     const add = button('新增项目')
+    expect(host.querySelector('section[aria-label="空项目主机"]')?.childElementCount).toBe(0)
+    expect(host.querySelector('section[aria-label="本机"]')?.childElementCount).toBe(0)
     const labels = () => [...header.querySelectorAll('button')].map((element) => element.getAttribute('aria-label'))
     let width = 260
     let titleWidth = 50
@@ -249,6 +255,7 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     if (originalLayout === null) localStorage.removeItem(layoutKey)
     else localStorage.setItem(layoutKey, originalLayout)
     useTargets.setState(originalTargets, true)
+    useProjects.setState(originalProjects, true)
     vi.unstubAllGlobals()
   }
 })
@@ -619,9 +626,14 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   const noop = () => {}
   const onSelect = vi.fn((id: string) => useTargets.setState({ selectedId: id }))
   const scrolled: HTMLElement[] = []
+  const scrollOptions: ScrollIntoViewOptions[] = []
   const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
-    configurable: true, value(this: HTMLElement) { scrolled.push(this) },
+    configurable: true,
+    value(this: HTMLElement, options: ScrollIntoViewOptions) {
+      scrolled.push(this)
+      scrollOptions.push(options)
+    },
   })
 
   try {
@@ -704,12 +716,16 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     await act(() => host.querySelector<HTMLButtonElement>('button[data-search-result]')!.click())
     const projectRow = host.querySelector<HTMLButtonElement>('button[data-qn-tip="Alpha"]')!
     expect(document.activeElement).toBe(projectRow)
+    expect(projectRow.hasAttribute('data-project-revealed')).toBe(true)
     expect(scrolled).toEqual([threadRow, projectRow])
+    expect(scrollOptions.at(-1)?.block).toBe('center')
+    expect(projectRow.getAttribute('aria-current')).toBe('location')
     expect(open).toHaveBeenCalledOnce()
     expect(useCodex.getState().currentThreadId).toBe(older.id)
 
     // 搜索框为空时仍展示项目树，点击项目也应退出搜索并定位。
     await act(() => button.click())
+    expect(projectRow.hasAttribute('data-project-revealed')).toBe(false)
     expect(host.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')?.value).toBe('')
     expect(host.querySelector('button[data-search-result]')).toBeNull()
     await act(() => projectRow.click())
@@ -727,6 +743,32 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
       mixedOrder: [other.id, project.id],
     })))
     expect(scrolled).toEqual([threadRow, projectRow, projectRow, projectRow])
+    expect(scrollOptions.at(-1)?.block).toBe('center')
+
+    // 同名项目跨主机时定位点击的那行，而不是保留在当前项目上。
+    const localAlpha = { ...project, id: 'alpha-local', targetId: LOCAL_TARGET.id, path: '/local/Alpha' }
+    await act(() => useProjects.setState(({ byTarget }) => ({
+      byTarget: { ...byTarget, [LOCAL_TARGET.id]: { ...byTarget[LOCAL_TARGET.id]!, projects: [localAlpha] } },
+    })))
+    await act(() => button.click())
+    const nextQuery = host.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nextQuery, 'Alpha')
+      nextQuery.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    const localResult = [...host.querySelectorAll<HTMLButtonElement>('button[data-search-result]')]
+      .find((row) => row.textContent?.includes(localAlpha.path))!
+    expect(results()).toHaveLength(2)
+    await act(() => localResult.click())
+    const localRow = host.querySelector<HTMLButtonElement>('[data-sort-row="alpha-local"] button[aria-current="location"]')!
+    expect(localRow).not.toBeNull()
+    expect(projectRow.hasAttribute('aria-current')).toBe(false)
+    expect(document.activeElement).toBe(localRow)
+    expect(scrolled.at(-1)).toBe(localRow)
+    expect(scrollOptions.at(-1)?.block).toBe('center')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(select).toHaveBeenLastCalledWith(localAlpha)
+    expect(useCodex.getState().currentCwd).toBe(localAlpha.path)
   } finally {
     await act(() => root.unmount())
     host.remove()

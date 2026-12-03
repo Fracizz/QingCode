@@ -15,7 +15,7 @@ export interface AgentHostHub {
   send(clientId: number, msg: ServerMessage): void
   broadcastRecv(seq: number, msg: Record<string, unknown>): void
   broadcastEvt(name: string, payload: Record<string, unknown>): void
-  log(message: string): void
+  log(message: string, level?: 'warn'): void
 }
 
 export interface AgentOpenResult {
@@ -381,10 +381,6 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       ...(restarting ? { restarting: true } : {}),
       ...(info.message ? { message: redact(info.message) } : {}),
     })
-    this.hub.log(
-      // i18n-ignore: 仅进日志
-      `${this.agentLabel} 退出 (code=${String(info.code)} signal=${String(info.signal)})`,
-    )
   }
 
   protected clearReplay(): void {

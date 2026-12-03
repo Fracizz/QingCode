@@ -17,14 +17,16 @@ it('冷启动的会话恢复可跨事件流重连，并保留从待处理列表�
   let projectReads = 0
   const rpc = gateway.rpc.bind(gateway)
   vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
-    if (args[1] === 'projects.list' && ++projectReads === 1) {
-      await new Promise<never>((_, reject) => { rejectOldProjects = reject })
+    if (args[1] === 'projects.list') {
+      if (++projectReads === 1) await new Promise<never>((_, reject) => { rejectOldProjects = reject })
+      if (projectReads === 2) throw Object.assign(new Error('暂时无法读取项目'), { code: 'timeout' })
     }
     return rpc(...args)
   })
 
   vi.useFakeTimers()
-  vi.stubGlobal('window', new EventTarget())
+  let network = { available: true, revision: 1 }
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { QnNative: { networkState: () => JSON.stringify(network) } }))
   setGateway(gateway)
   const advance = async <T>(task: Promise<T>): Promise<T> => {
     await vi.advanceTimersByTimeAsync(500)
@@ -41,12 +43,16 @@ it('冷启动的会话恢复可跨事件流重连，并保留从待处理列表�
     expect(app()).toMatchObject({ page: 'workspace', eventsConnected: true, selectedThreadId: null })
     expect(projectReads).toBe(1)
 
-    // 锁屏期间换网：旧事件流作废，解锁后在新流上重试恢复。
+    // 锁屏换网时漏收 online 通知；原生快照仍能唤醒并重试读取项目。
     window.__qnPause?.()
-    window.__qnNetworkLost?.()
+    window.__qnNetworkLost?.(2)
+    network = { available: true, revision: 3 }
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(500)
     expect(projectReads).toBe(2)
+    expect(app()).toMatchObject({ page: 'workspace', eventsConnected: true })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(projectReads).toBe(3)
     expect(app()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', selectedProjectId: 'p-local' })
     rejectOldProjects?.(Object.assign(new Error('旧连接已断开'), { code: 'network' }))
     await vi.advanceTimersByTimeAsync(0)
@@ -57,7 +63,7 @@ it('冷启动的会话恢复可跨事件流重连，并保留从待处理列表�
     expect(JSON.parse(stored ?? '{}')[conn.id]).toEqual({ ...savedChat, projectId: null })
     await advance(app().activate(conn.id, 'workspace', { startup: true }))
     expect(app()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', selectedProjectId: null })
-    expect(projectReads).toBe(2)
+    expect(projectReads).toBe(3)
   } finally {
     rejectOldProjects?.(new Error('测试结束'))
     releaseEventStream()

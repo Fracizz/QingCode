@@ -80,6 +80,36 @@
   text-align: left;
 }
 
+/* 列表沿用弹层滚动和下拉手势，翻到旧记录时仍能关闭。 */
+.qn-input-history > .qn-dialog-panel {
+  max-height: 72%;
+  scroll-padding-top: 56px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-qn-outline) transparent;
+}
+
+.qn-dialog.qn-input-history[data-placement="bottom"] > .qn-dialog-panel::before {
+  margin-bottom: 12px;
+}
+
+.qn-input-history > .qn-dialog-panel > :first-child {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--color-qn-panel);
+  /* 遮住滚过标题上方的列表文字。 */
+  box-shadow: 0 -12px var(--color-qn-panel);
+}
+
+.qn-input-history .qn-header-icon {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (hover: hover) {
+  .qn-input-history-row:enabled:hover::after { opacity: 1; }
+}
+
 :where(:root:not([data-qn-pointer-focus])) .qn-composer:has(.qn-textarea:focus-visible) {
   box-shadow: 0 8px 30px var(--qn-composer-shadow-focus);
 }

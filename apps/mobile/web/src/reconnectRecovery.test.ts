@@ -48,10 +48,92 @@ it('打开对话时电脑连接迟迟未恢复会提示，事件流恢复后自�
     await vi.advanceTimersByTimeAsync(15_500)
     await expect(opening).resolves.toBe(false)
     expect(state()).toMatchObject({ page: 'workspace', error: '电脑连接尚未恢复，连上后会自动打开这条对话' })
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(openEvents).not.toHaveBeenCalled()
 
     openEvents.mockImplementation(actualOpen)
-    await vi.advanceTimersByTimeAsync(40_000)
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(500)
     expect(state()).toMatchObject({ eventsConnected: true, page: 'chat', selectedThreadId: 't-demo', error: null })
+  } finally {
+    await teardown()
+  }
+})
+
+it.each(['codex.open', 'thread/resume'])('打开对话时 %s 遇到事件流断开，重连后自动补齐', async (interruptedMethod) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  let interrupted = false
+  const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; msg?: { method?: string } } | undefined
+    const agentMethod = method === 'server.req' ? request?.method : method === 'codex.send' ? request?.msg?.method : undefined
+    if (!interrupted && agentMethod === interruptedMethod) {
+      interrupted = true
+      return new Promise<never>(() => {})
+    }
+    return actualRpc(...args)
+  })
+  try {
+    const opening = state().openThread('c-demo', 'claude', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(interrupted).toBe(true)
+    window.__qnNetworkLost?.()
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(opening).resolves.toBe(false)
+    expect(state()).toMatchObject({ eventsConnected: false, error: '正在恢复对话，连接后将自动打开' })
+
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(state()).toMatchObject({ eventsConnected: true, page: 'chat', selectedThreadId: 'c-demo', error: null })
+    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items.length).toBeGreaterThan(0)
+  } finally {
+    rpc.mockRestore()
+    await teardown()
+  }
+})
+
+it('手动刷新读取最新路由、跳过退避，并接回正在看的对话', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const openEvents = vi.spyOn(gateway, 'openEvents')
+  let network = { available: false, revision: 1 }
+  Object.assign(window, { QnNative: { networkState: () => JSON.stringify(network) } })
+  try {
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    state().setDraftText('断线前的草稿')
+    window.__qnNetworkLost?.(1)
+
+    await expect(state().retryRecovery(false)).resolves.toBe(false)
+    expect(openEvents).not.toHaveBeenCalled()
+    expect(state().eventsError).toBe('手机网络已断开，联网后将自动重连。')
+
+    // 系统已恢复网络，WebView 漏收了恢复通知。第一次手动拨号时电脑仍不可达。
+    network = { available: true, revision: 2 }
+    openEvents.mockRejectedValueOnce(new Error('电脑暂时不可达'))
+    await expect(state().retryRecovery(false)).resolves.toBe(false)
+    expect(state().eventsError).toBe('暂时无法连接电脑，正在自动重试。')
+
+    const first = state().retryRecovery(false)
+    const second = state().retryRecovery(true)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true])
+    expect(state()).toMatchObject({ page: 'chat', eventsConnected: true, eventsError: null,
+      selectedThreadId: 't-demo', draftText: '断线前的草稿' })
+    expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+
+    // 换网时漏收两条通知，手动刷新应换掉仍显示已连接的旧流。
+    network = { available: true, revision: 3 }
+    const switched = state().retryRecovery(false)
+    expect(openEvents).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(switched).resolves.toBe(true)
   } finally {
     await teardown()
   }
@@ -93,6 +175,75 @@ it('正在看的对话恢复遇到非网络错误时按退避继续接回', asyn
     expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false, openError: null })
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo' })
   } finally {
+    await teardown()
+  }
+})
+
+it.each([
+  { agent: 'codex', targetReconnected: false, cancelled: false },
+  { agent: 'claude', targetReconnected: true, cancelled: false },
+  { agent: 'pi', targetReconnected: false, cancelled: false },
+  { agent: 'codex', targetReconnected: false, cancelled: true },
+] as const)('解锁后首次回放失败时新建 $agent（目标重连 $targetReconnected，取消 $cancelled）', async ({ agent, targetReconnected, cancelled }) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  let failRecovery = false
+  let rejectRecovery: ((error: Error) => void) | undefined
+  const starts = vi.fn()
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; params?: { agent?: string }; msg?: { method: string }; agent?: string }
+    if (method === 'server.req' && request.method === 'codex.open' && request.params?.agent === 'pi') return { lastSeq: 0 }
+    if (method === 'server.req' && request.method === 'codex.attach' && request.params?.agent === agent && failRecovery) {
+      failRecovery = false
+      return new Promise<never>((_, reject) => { rejectRecovery = reject })
+    }
+    if (method === 'codex.send' && request.msg?.method === 'thread/start') starts(request.agent)
+    return actualRpc(...args)
+  })
+  try {
+    const project = { id: 'p-local', targetId: 'local', path: '/project', name: '项目', lastOpenedAt: 0 }
+    const workspace = { project, projects: [project], threads: [] }
+    const setupChat = state().newThread(agent, workspace)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(setupChat).resolves.toBe(true)
+    const threadId = state().selectedThreadId
+    starts.mockClear()
+    state().goBack()
+    expect(state().page).toBe('workspace')
+
+    failRecovery = true
+    window.__qnPause?.()
+    window.__qnResume?.(30_000)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(rejectRecovery).toBeTypeOf('function')
+    const cancellation = new AbortController()
+    const creating = state().newThread(agent, workspace, undefined, cancellation.signal)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(starts).not.toHaveBeenCalled()
+    if (targetReconnected) {
+      state().handleGatewayEvent({ name: 'target.state', payload: { id: 'local', state: 'connecting' } })
+      state().handleGatewayEvent({ name: 'target.state', payload: { id: 'local', state: 'ready' } })
+    }
+    rejectRecovery?.(Object.assign(new Error('接入超时'), { code: 'timeout' }))
+    if (cancelled) {
+      await vi.advanceTimersByTimeAsync(200)
+      cancellation.abort()
+    }
+    await vi.advanceTimersByTimeAsync(2_500)
+    if (cancelled) {
+      await expect(creating).resolves.toBe(false)
+      expect(starts).not.toHaveBeenCalled()
+      expect(state()).toMatchObject({ page: 'workspace', error: null })
+      return
+    }
+    await expect(creating).resolves.toBe(true)
+    expect(state()).toMatchObject({ page: 'chat', selectedTargetId: 'local', error: null })
+    expect(state().selectedThreadId).not.toBe(threadId)
+    expect(starts).toHaveBeenCalledExactlyOnceWith(agent)
+  } finally {
+    rejectRecovery?.(new Error('测试结束'))
     await teardown()
   }
 })

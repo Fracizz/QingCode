@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
+import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickAccountUsage, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -44,6 +44,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     agentSettings: { defaultAgent: 'codex', agents: {} },
     loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
     ensureOpen: vi.fn().mockResolvedValue(false),
+    rateLimits: { [target.id]: {
+      snapshot: null, account: null, loading: false, error: null, updatedAt: null,
+      usage: pickAccountUsage({ summary: { currentStreakDays: 19, longestStreakDays: 19 } }),
+    } },
   })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -55,6 +59,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
       .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
     expect(today?.textContent).toContain('27tokens')
     expect(today?.textContent).toContain('来源 ccusage 导入报表')
+    const streak = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
+      .find((tile) => tile.querySelector('dt')?.textContent === '连续使用')
+    expect(streak?.querySelector('strong')?.textContent).toBe('19')
+    expect(streak?.querySelector('dd span')?.textContent).toBe('天')
     const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
     const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
     await act(() => range.click())
@@ -63,17 +71,17 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     expect(codex.textContent).toContain('输入 token32')
     expect(codex.querySelector('button[aria-label="11/15 35 tokens"]')).not.toBeNull()
     expect(rpc.mock.calls.filter(([, method]) => method === 'usageReports.list')).toHaveLength(1)
-    for (const agent of ['Codex', 'Claude', 'pi']) {
+    for (const agent of ['Codex', 'Claude', 'Pi']) {
       const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)
       expect(card?.textContent).toContain('目标机历史用量')
-      if (!missing || agent !== 'pi') expect(card?.textContent).toContain('27tokens')
+      if (!missing || agent !== 'Pi') expect(card?.textContent).toContain('27tokens')
       if (missing && agent !== 'Codex') expect(card?.textContent).toContain(`建议优先安装 ccusage，查看 ${agent} 的历史用量`)
       else expect(card?.textContent).not.toContain('建议优先安装 ccusage')
     }
     expect(host.querySelector('.qn-usage-card[aria-label="Claude"]')?.textContent).toContain('来源 ccusage 导入报表')
     if (!missing) {
-      expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('来源 ccusage')
-      expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('读取时间')
+      expect(host.querySelector('.qn-usage-card[aria-label="Pi"]')?.textContent).toContain('来源 ccusage')
+      expect(host.querySelector('.qn-usage-card[aria-label="Pi"]')?.textContent).toContain('读取时间')
     }
     if (missing) {
       rpc.mockResolvedValue({ codex: { source: 'ccusage', readAt: Date.now(), daily: [{ ...day, totalTokens: 50 }] } })
@@ -138,12 +146,12 @@ it.each([
   const root = createRoot(host)
   try {
     await act(() => root.render(<UsageHome />))
-    expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'pi'])
+    expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'Pi'])
     expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('不提供额度数据'))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
     const cards = [...host.querySelectorAll('.qn-usage-card')]
-    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'pi'])
-    expect(cards.map((card) => [...card.querySelectorAll('.qn-agent-tag')].map((node) => node.textContent))).toEqual([['Codex'], ['Claude'], ['pi']])
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'Pi'])
+    expect(cards.map((card) => [...card.querySelectorAll('.qn-agent-tag')].map((node) => node.textContent))).toEqual([['Codex'], ['Claude'], ['Pi']])
     const codexCard = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
     expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('总用量'), t('账号')])
     expect([...codexCard.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
@@ -157,7 +165,7 @@ it.each([
       agentSettings: { defaultAgent: 'pi', agents: { local: { codex: { enabled: false }, claude: { enabled: false } } } },
     }))
     expect(host.querySelectorAll('.qn-usage-card')).toHaveLength(1)
-    const piCard = host.querySelector('.qn-usage-card[aria-label="pi"]')!
+    const piCard = host.querySelector('.qn-usage-card[aria-label="Pi"]')!
     expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('不提供账号额度数据。会话用量可在对话中查看。'))
     expect(piCard.querySelector('[role="meter"]')).toBeNull()
   } finally {
