@@ -1928,6 +1928,79 @@ describe('Claude 会话空闲状态', () => {
       h.bridge.shutdown()
     }
   })
+
+  it('后台任务通知触发续跑时，收到运行状态即开轮次，重试提示归入该轮，空闲时收尾', async () => {
+    const h = harness()
+    try {
+      const { query, notes } = await startedTurn(h)
+      query.emit({ type: 'result', subtype: 'success' })
+      query.emit(idle)
+      await until(() => h.bridge.activeTurns === 0)
+
+      query.emit({ type: 'system', subtype: 'task_notification', task_id: 'build', status: 'completed', summary: '编译完成' })
+      query.emit(running)
+      await until(() => notes('turn/started').length === 2)
+      const autoId = (notes('turn/started')[1]!.turn as Json).id
+      expect(h.bridge.activeTurns).toBe(1)
+
+      // 首个输出前的重试提示也要带上轮次，客户端才能显示“正在重试”。
+      query.emit({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: 529, error: 'overloaded' })
+      await until(() => notes('error').length === 1)
+      expect(notes('error')[0]).toMatchObject({ turnId: autoId, willRetry: true })
+
+      query.emit(messageStart())
+      query.emit({ type: 'assistant', message: { id: 'auto-msg', content: [{ type: 'text', text: '编译通过' }] } })
+      await until(() => notes('item/completed').some((params) => params.turnId === autoId))
+      expect(notes('turn/started')).toHaveLength(2)
+
+      query.emit(idle)
+      await until(() => h.bridge.activeTurns === 0)
+      expect(notes('turn/completed')[1]).toMatchObject({ turn: { id: autoId, status: 'completed' } })
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('运行状态开出的轮次中用户发送并入该轮，等实际结果收尾', async () => {
+    const h = harness()
+    try {
+      const { threadId, query, notes } = await startedTurn(h)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => h.bridge.activeTurns === 0)
+      query.emit(running)
+      await until(() => notes('turn/started').length === 2)
+      const autoId = (notes('turn/started')[1]!.turn as Json).id
+
+      request(h, 'append', 'turn/start', { threadId, input: [{ type: 'text', text: '全部做完了？' }] })
+      const appended = (await response(h, 'append')).result as { turn: Json }
+      expect(appended.turn.id).toBe(autoId)
+      expect(notes('turn/started')).toHaveLength(2)
+
+      query.emit(idle)
+      await sleep(30)
+      expect(h.bridge.activeTurns).toBe(1)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => h.bridge.activeTurns === 0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('用户轮次进行中的运行状态不另开轮次', async () => {
+    const h = harness()
+    try {
+      const { query, notes } = await startedTurn(h)
+      query.emit(running)
+      await sleep(30)
+      expect(notes('turn/started')).toHaveLength(1)
+      query.emit({ type: 'result', subtype: 'success' })
+      query.emit(idle)
+      await until(() => h.bridge.activeTurns === 0)
+      expect(notes('turn/started')).toHaveLength(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
 })
 
 describe('Claude 的 qingcode 方法', () => {

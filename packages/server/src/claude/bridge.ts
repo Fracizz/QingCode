@@ -1174,6 +1174,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       } else if (session.queuedTurn) {
         clearTimeout(session.queuedTurn.idleTimer)
         delete session.queuedTurn.idleTimer
+      } else if (!session.turnId) {
+        // 后台任务通知等让 Claude 自行续跑时，首个输出可能因排队或重试迟迟不来，先开轮次显示运行中，空闲时收尾。
+        session.agentTurnId = this.startAgentTurn(session)
       }
       return
     }
