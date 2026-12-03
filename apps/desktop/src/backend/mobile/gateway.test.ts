@@ -778,7 +778,7 @@ describe('手机网关 HTTPS 集成', () => {
 
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
-    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true,
+    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true,
       queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true })
     expect(agents.text).not.toContain('claude.exe')
 
@@ -1605,12 +1605,14 @@ describe('手机网关 HTTPS 集成', () => {
     const { token } = await deviceStore.add({ name: '历史测试手机', ip: '127.0.0.1', now })
     const params = { targetId: 'local', agent: 'codex', threadId: 'history-thread' }
     const calls: unknown[] = []
+    const recoveryLog = vi.spyOn(router, 'logMobileRecovery')
     handleCodexRequest = ({ targetId, agent, msg }) => {
       const request = msg as { id: string; method: string; params: unknown }
       calls.push({ targetId, agent, method: request.method, params: request.params })
-      const result = request.method === 'thread/resume'
-        ? { thread: { id: params.threadId, status: { type: 'idle' }, turns: [] }, turnsBackwardsCursor: 'newest' }
-        : { data: [{ id: 'recent', items: [] }], nextCursor: 'older' }
+      const thread = { id: params.threadId, status: { type: 'idle' }, turns: [] }
+      const result = request.method === 'thread/turns/list'
+        ? { data: [{ id: 'recent', items: [] }], nextCursor: 'older' }
+        : { thread, ...(request.method === 'thread/resume' ? { turnsBackwardsCursor: 'newest' } : {}) }
       router.emit('codex.recv', { targetId, agent, seq: null, msg: { id: request.id, result } })
     }
     try {
@@ -1627,7 +1629,26 @@ describe('手机网关 HTTPS 集成', () => {
           threadId: params.threadId, cursor: 'newest', limit: 8, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
+      calls.length = 0
+      const read = await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params }, token)
+      expect(read.status).toBe(200)
+      expect(read.json()).toMatchObject({ resumed: false,
+        thread: { id: params.threadId, turns: [{ id: 'recent' }] }, earlier: { turns: 'older' },
+      })
+      expect(calls).toEqual([
+        { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false } },
+        { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
+          threadId: params.threadId, cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
+        } },
+      ])
+      expect((await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: {} }, token)).status).toBe(400)
+      expect(recoveryLog.mock.calls).toEqual([
+        ['mobile.history.open', expect.any(Number), undefined],
+        ['mobile.history.read', expect.any(Number), undefined],
+        ['mobile.history.read', expect.any(Number), 'invalid_params'],
+      ])
     } finally {
+      recoveryLog.mockRestore()
       handleCodexRequest = undefined
     }
   })

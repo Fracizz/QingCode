@@ -4,7 +4,7 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, setWorkspaceActivityPriority, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -129,51 +129,41 @@ describe('移动工作台', () => {
     }
   })
 
-  it('重开时按配对电脑恢复排序，保留活动快照和新选择的固定顺序', async () => {
+  it('按配对电脑迁移旧的活动优先选择，并保存最近更新或固定顺序', async () => {
     const gateway = createGateway()
     const app = useApp.getState()
     const workspace = useWorkspace.getState()
     const first: Connection = { id: 'first', name: '电脑', host: 'localhost', port: 38500,
       fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
     const second = { ...first, id: 'second', host: 'other.test' }
-    const snapshot = new Map([[workspaceProjectKey(laptop), 4], [workspaceProjectKey(remote), 3]])
+    await gateway.storageSet('workspace.sessions', JSON.stringify({
+      [first.id]: { fingerprint: first.fp, activityPriority: [[workspaceProjectKey(laptop), 4]] },
+      [second.id]: { fingerprint: second.fp, activityPriority: [] },
+    }))
     setGateway(gateway)
     useApp.setState({ connections: [first, second], activeId: first.id, eventsConnected: false })
-    useWorkspace.setState({ activityPriority: {}, threads: { [first.id]: [
-      thread(laptop, { updatedAt: 4_500, agent: 'claude', activity: 'running' }),
-      thread(remote, { updatedAt: 3_000, agent: 'pi', unread: true }),
-    ] } })
+    useWorkspace.setState({ sortByRecentUpdate: {} })
     let stop = startWorkspaceObserver()
-    const priority = () => useWorkspace.getState().activityPriority
+    const sortOptions = () => useWorkspace.getState().sortByRecentUpdate
     const reopen = () => {
       stop()
-      useWorkspace.setState({ activityPriority: {}, threads: {}, projects: {} })
+      useWorkspace.setState({ sortByRecentUpdate: {} })
       stop = startWorkspaceObserver()
     }
     try {
-      setWorkspaceActivityPriority(first.id, true)
-      useApp.setState({ activeId: second.id })
-      setWorkspaceActivityPriority(second.id, true)
-      const readSaved = async () => JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
-      await vi.waitFor(async () => expect((await readSaved())[second.id]?.activityPriority).toEqual([]))
-
-      reopen()
-      await vi.waitFor(() => expect(priority()[first.id]).toEqual(snapshot))
-      expect(priority()[second.id]).toEqual(new Map())
+      await vi.waitFor(() => expect(sortOptions()).toEqual({ [first.id]: true, [second.id]: true }))
 
       // 启动时旧快照还在读取，用户此时切回固定顺序应以新选择为准。
-      useApp.setState({ activeId: first.id })
       reopen()
-      setWorkspaceActivityPriority(first.id, false)
+      setWorkspaceSortByRecentUpdate(first.id, false)
       await vi.waitFor(async () => {
-        const saved = await readSaved()
-        expect(saved[first.id]).toBeDefined()
+        const saved = JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
+        expect(saved[first.id]?.sortByRecentUpdate).toBe(false)
+        expect(saved[second.id]?.sortByRecentUpdate).toBe(true)
         expect(saved[first.id].activityPriority).toBeUndefined()
       })
-      expect(priority()[first.id]).toBeNull()
       reopen()
-      await vi.waitFor(() => expect(priority()[second.id]).toEqual(new Map()))
-      expect(priority()[first.id]).toBeUndefined()
+      await vi.waitFor(() => expect(sortOptions()).toEqual({ [first.id]: false, [second.id]: true }))
     } finally {
       stop()
       useApp.setState(app)

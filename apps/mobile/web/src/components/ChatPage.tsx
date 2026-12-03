@@ -505,9 +505,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         else void compactConversation()
         return
       case 'context': setContextPanel({ key: chatKey, panel: 'usage' }); return
-      case 'model':
-        if (selectedTargetId) void state.loadModels(selectedTargetId, selectedAgent)
-        break
       case 'rename': setCommandName(threadTitle); break
       case 'copy':
         if (latestReply?.kind === 'agent') {

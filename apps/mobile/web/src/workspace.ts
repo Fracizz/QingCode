@@ -1,15 +1,15 @@
-import { attentionStatus, isActiveThread, isThreadOutcome, projectPathKey, type MobileServerCall } from '@qn/codex-client'
+import { isActiveThread, isThreadOutcome, projectPathKey, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadArchived, onThreadForked, useApp } from './store'
-import { observedFailureAt, startThreadAttention, threadAttentionFor } from './threadAttention'
+import { observedFailureAt, startThreadAttention } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
 import type { AgentKind, Connection, Project } from './types'
 import {
-  parsePreferences, preferenceKey, recentThreadStatus, visibleWorkspaceThreads, workspaceProjectKey,
+  parsePreferences, preferenceKey, visibleWorkspaceThreads, workspaceProjectKey,
   workspaceThreadKey, type ThreadPreference, type WorkspacePreferences, type WorkspaceTab, type WorkspaceThread,
 } from './workspaceModel'
 
@@ -26,6 +26,7 @@ type SavedWorkspace = {
   threads?: unknown
   projects?: unknown
   preferences?: unknown
+  sortByRecentUpdate?: unknown
   activityPriority?: unknown
 }
 
@@ -49,8 +50,8 @@ type WorkspaceState = {
   threads: Record<string, WorkspaceThread[]>
   projects: Record<string, ProjectList>
   preferences: Record<string, WorkspacePreferences>
-  /** 最近活动时间快照（秒）。null 表示已选固定顺序，启动时读取的旧缓存不能覆盖这次选择。 */
-  activityPriority: Partial<Record<string, ReadonlyMap<string, number> | null>>
+  /** false 表示已选固定顺序，启动时读取的旧缓存不能覆盖这次选择。 */
+  sortByRecentUpdate: Partial<Record<string, boolean>>
   loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean }) => Promise<void>
 }
 
@@ -104,18 +105,17 @@ function persistWorkspace() {
   // 先合并旧缓存，避免启动阶段的第一次刷新覆盖其他电脑的历史。
   storageWrites = storageWrites.then(async () => {
     await read
-    const { projects, threads, preferences, activityPriority } = useWorkspace.getState()
+    const { projects, threads, preferences, sortByRecentUpdate } = useWorkspace.getState()
     const fingerprints = new Map(useApp.getState().connections.map(({ id, fp }) => [id, fp]))
-    const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences), ...Object.keys(activityPriority)])
+    const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences), ...Object.keys(sortByRecentUpdate)])
     const stored = Object.fromEntries([...desktops].map((id) => {
       const rows = threads[id] ?? []
-      const priority = activityPriority[id]
       return [id, {
         fingerprint: fingerprints.get(id),
         projects: projects[id]?.items ?? projectsFromThreads(rows),
         threads: rows.map(({ activity: _activity, ...thread }) => ({ ...thread, preview: '' })),
         preferences: preferences[id],
-        activityPriority: priority ? [...priority] : undefined,
+        sortByRecentUpdate: sortByRecentUpdate[id],
       }]
     }))
     await gateway.storageSet(STORE_KEY, JSON.stringify(stored))
@@ -133,7 +133,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   threads: {},
   projects: {},
   preferences: {},
-  activityPriority: {},
+  sortByRecentUpdate: {},
   loadProjects: async (desktopId, { refreshSettings = false, reuse = false } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || get().projects[desktopId]?.loading) return
@@ -180,30 +180,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 }))
 
-export function setWorkspaceActivityPriority(desktopId: string, enabled: boolean): void {
-  const { activeId, sessions, archivedThreads } = useApp.getState()
-  if (activeId !== desktopId) return
-  useWorkspace.setState(({ activityPriority, threads }) => {
-    const next = { ...activityPriority }
-    if (enabled) {
-      const times = new Map<string, number>()
-      for (const thread of visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads)) {
-        const sessionThreads = sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
-        const view = sessionThreads?.[thread.id]
-        const attention = threadAttentionFor(desktopId, thread.targetId, thread.agent, thread.id)
-        if (!thread.unread && !attention?.failed && !isActiveThread(attentionStatus(attention, recentThreadStatus(thread, sessionThreads)))) continue
-        const startedAt = view?.turns?.findLast((turn) => turn.id === view.activeTurnId)?.startedAtMs
-        // 同一秒开始的项目按固定顺序排，避免不同 Agent 的时间精度影响先后。
-        const seconds = Math.floor(Math.max(startedAt ?? thread.updatedAt, attention?.at ?? 0) / 1000)
-        const key = workspaceProjectKey({ targetId: thread.targetId, id: thread.projectId })
-        times.set(key, Math.max(times.get(key) ?? 0, seconds))
-      }
-      next[desktopId] = times
-    } else {
-      next[desktopId] = null
-    }
-    return { activityPriority: next }
-  })
+export function setWorkspaceSortByRecentUpdate(desktopId: string, enabled: boolean): void {
+  if (useApp.getState().activeId !== desktopId) return
+  useWorkspace.setState(({ sortByRecentUpdate }) => ({ sortByRecentUpdate: { ...sortByRecentUpdate, [desktopId]: enabled } }))
   persistWorkspace()
 }
 
@@ -313,7 +292,7 @@ export function startWorkspaceObserver(): () => void {
       const threads = { ...state.threads }
       const projects = { ...state.projects }
       const preferences = { ...state.preferences }
-      const activityPriority = { ...state.activityPriority }
+      const sortByRecentUpdate = { ...state.sortByRecentUpdate }
       for (const [id, entry] of Object.entries(parseStoredRecord(raw))) {
         if (removedDesktops.has(id)) continue
         const snapshot = entry as SavedWorkspace | null
@@ -324,9 +303,10 @@ export function startWorkspaceObserver(): () => void {
         }
         const prefs = parsePreferences(snapshot?.preferences)
         if (prefs && !preferences[id]) preferences[id] = prefs
-        if (activityPriority[id] === undefined && Array.isArray(snapshot?.activityPriority)) {
-          activityPriority[id] = new Map(snapshot.activityPriority.filter((entry): entry is [string, number] =>
-            Array.isArray(entry) && typeof entry[0] === 'string' && Number.isSafeInteger(entry[1]) && entry[1] >= 0))
+        if (sortByRecentUpdate[id] === undefined) {
+          if (typeof snapshot?.sortByRecentUpdate === 'boolean') sortByRecentUpdate[id] = snapshot.sortByRecentUpdate
+          // 旧版保存的是活动快照，迁移选项后直接以会话更新时间排序。
+          else if (Array.isArray(snapshot?.activityPriority)) sortByRecentUpdate[id] = true
         }
         const rows = Array.isArray(entry) ? entry : snapshot?.threads
         if (!Array.isArray(rows)) continue
@@ -339,7 +319,7 @@ export function startWorkspaceObserver(): () => void {
           projects[id] = { ...(projects[id] ?? defaultProjects), items: [...items.values()] }
         }
       }
-      return { threads, projects, preferences, activityPriority }
+      return { threads, projects, preferences, sortByRecentUpdate }
     })
   }).catch(() => undefined)
 
@@ -497,16 +477,16 @@ export function startWorkspaceObserver(): () => void {
           const threads = { ...state.threads }
           const projects = { ...state.projects }
           const preferences = { ...state.preferences }
-          const activityPriority = { ...state.activityPriority }
+          const sortByRecentUpdate = { ...state.sortByRecentUpdate }
           for (const item of [...removed, ...stale]) {
             removedDesktops.add(item.id)
             cachedFingerprints.delete(item.id)
             delete threads[item.id]
             delete projects[item.id]
             delete preferences[item.id]
-            delete activityPriority[item.id]
+            delete sortByRecentUpdate[item.id]
           }
-          return { threads, projects, preferences, activityPriority }
+          return { threads, projects, preferences, sortByRecentUpdate }
         })
         persistWorkspace()
       }

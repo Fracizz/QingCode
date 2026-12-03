@@ -109,7 +109,6 @@ function connectionParams(conn: Connection): JsonRecord {
 }
 
 const SUPPORTED_GATEWAY_PROTOCOL = 1
-const PROTOCOL_CHECK_MAX_AGE_MS = 30_000
 
 export function connectionVersionDetails(probe: ProbeResult): string | null {
   if (!probe.androidVersion || !probe.version || probe.androidVersion === probe.version) return null
@@ -119,7 +118,7 @@ export function connectionVersionDetails(probe: ProbeResult): string | null {
 export class GatewayClient implements Gateway {
   private androidVersion: Promise<string | null> | undefined
   private readonly protocolChecks = new WeakMap<Connection, Promise<void>>()
-  private readonly protocolCheckedAt = new WeakMap<Connection, number>()
+  private readonly checkedProtocols = new WeakSet<Connection>()
 
   constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
@@ -171,10 +170,11 @@ export class GatewayClient implements Gateway {
   private async verifyConnection(conn: Connection, refresh = false): Promise<void> {
     const pending = this.protocolChecks.get(conn)
     if (pending) return pending
-    if (!refresh && Date.now() - (this.protocolCheckedAt.get(conn) ?? -Infinity) < PROTOCOL_CHECK_MAX_AGE_MS) return
-    this.protocolCheckedAt.delete(conn)
+    // 事件流重连会重新探测。每个原生请求仍校验证书指纹，在线 RPC 无须定期等待额外探测。
+    if (!refresh && this.checkedProtocols.has(conn)) return
+    this.checkedProtocols.delete(conn)
     const check = this.verifyEndpoint(conn).then(() => {
-      this.protocolCheckedAt.set(conn, Date.now())
+      this.checkedProtocols.add(conn)
     }).finally(() => { this.protocolChecks.delete(conn) })
     this.protocolChecks.set(conn, check)
     return check

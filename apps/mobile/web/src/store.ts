@@ -2433,8 +2433,9 @@ export const useApp = create<AppState>((set, get, api) => {
       const archived = () => isArchived(conn.id, targetId, { id, agent: picked })
       if (archived()) return false
       const cached = source.sessions[key]
+      // 当前对话已补读成功时，可以复用本次连接的历史。
       const hasFreshHistory = !refreshing && cached?.opened && cached.loadedThreads.has(id) && cached.state.threads[id]
-        && source.eventsConnected && !cached.linkInterrupted && !agentSessions.isRecovering(key)
+        && source.eventsConnected && !cached.linkInterrupted && !cached.queueHistoryPending.has(id)
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
       const refreshingCache = refreshing && isCachedAddress(source, openingThread)
       const needsHistory = () => !refreshingCache || isCachedAddress(get(), openingThread)
@@ -2484,16 +2485,7 @@ export const useApp = create<AppState>((set, get, api) => {
       }
       set({ error: null })
       type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
-      const readFastHistory = async (): Promise<OpenedHistory | undefined> => {
-        if (!get().agentSettings?.fastHistoryOpen) return undefined
-        try {
-          return await getGateway().rpc<OpenedHistory>(conn, 'mobile.history.open', { targetId, agent: picked, threadId: id })
-        } catch (err) {
-          // 老网关与超过 HTTP 上限的历史继续走原来的事件流，保留分页兼容性。
-          if (!['forbidden', 'unknown_method', 'method_not_found', 'response_too_large'].includes(errorCode(err))) throw err
-          return undefined
-        }
-      }
+      const readFastHistory = () => agentSessions.readGatewayHistory(conn, targetId, picked, id, 'resume')
       // 等事件流超时说明电脑暂时连不上，交给外层提示并在恢复后重开。
       let eventsTimedOut = false
       const awaitEvents = async (alive: () => boolean = shouldLoad): Promise<boolean> => {
@@ -2513,13 +2505,8 @@ export const useApp = create<AppState>((set, get, api) => {
         if (session?.opened && get().agentSettings?.fastHistoryOpen && !hasRelayedSends() &&
             (!get().eventsConnected || agentSessions.isRecovering(key))) {
           // 解锁后 HTTP 可能已可用，会话历史可以在当前事件流和 Agent 回放就绪之前读取。
-          try {
-            result = await readFastHistory()
-            tryFastHistory = false
-          } catch (err) {
-            if (!shouldLoad()) return false
-            if (!(err instanceof TypeError) && !['network', 'timeout', 'disconnected'].includes(errorCode(err))) throw err
-          }
+          result = await readFastHistory()
+          tryFastHistory = false
         }
         if (!result || !session) {
           if (!(await awaitEvents())) return false
@@ -3006,7 +2993,6 @@ export const useApp = create<AppState>((set, get, api) => {
           }))
         } catch (err) {
           if (!isCurrent()) return
-          // 不支持 model/list 的 Agent 视为没有可选模型，界面不显示选择器。
           set((state) => ({
             models: {
               ...state.models,

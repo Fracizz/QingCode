@@ -326,6 +326,7 @@ it('手机 /model 复用模型列表，模型按钮随速度档位显示对应�
     await act(() => {
       useApp.setState({
         activeId: 'speed-test-desktop', selectedAgent: 'codex', selectedTargetId: 'local', selectedThreadId: 'speed-test',
+        eventsConnected: true,
         draftText: '', setDraftText: (draftText) => useApp.setState({ draftText }),
         modelPrefs: {}, sessions: { [session.key]: session }, loadModels,
         models: { [session.key]: { models, loading: false, error: null } },

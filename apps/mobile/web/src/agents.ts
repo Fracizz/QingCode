@@ -46,6 +46,7 @@ export type MobileAgentSettings = {
   agentPresets?: AgentPresets
   agentAuthRuntimeIds?: true
   fastHistoryOpen?: true
+  fastHistoryRead?: true
   operationReceipts?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
@@ -89,6 +90,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(agentPresets ? { agentPresets } : {}),
     ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
+    ...(value.fastHistoryRead === true ? { fastHistoryRead: true } : {}),
     ...(value.operationReceipts === true ? { operationReceipts: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
     ...(value.queueStatus === true ? { queueStatus: true } : {}),

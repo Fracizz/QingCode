@@ -20,6 +20,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 }) {
   const key = sessionKey(targetId, agent)
   const opened = useApp((s) => s.sessions[key]?.opened === true)
+  const opening = useApp((s) => s.sessions[key]?.opening === true)
+  const openError = useApp((s) => s.sessions[key]?.openError)
+  const eventsConnected = useApp((s) => s.eventsConnected)
   const list = useApp((s) => s.models[key])
   // 手动改选只写入当前会话，发送确认后才更新新会话默认值。
   const threadId = useApp((s) => s.selectedThreadId)
@@ -34,6 +37,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     : prefsFor(table, agent, key, threadId, list?.models, saved)),
   [draft?.prefs, draft?.preset, table, agent, key, threadId, list?.models, saved])
   const load = useApp((s) => s.loadModels)
+  const ensureOpen = useApp((s) => s.ensureOpen)
   const setModelPrefs = useApp((s) => s.setModelPrefs)
   const setPrefs = (target: string, kind: AgentKind, next: ModelPrefs) => setModelPrefs(target, kind, next, threadId)
   const [ownOpen, setOwnOpen] = useState(false)
@@ -47,8 +51,15 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const hidden = useApp((s) => s.agentSettings?.hiddenModels?.[agent])
 
   useEffect(() => {
+    if (!eventsConnected) return
     if (opened) void load(targetId, agent)
-  }, [opened, load, targetId, agent])
+    else if (open) void ensureOpen(targetId, agent, { waitFor: 'agent' })
+  }, [opened, open, eventsConnected, load, ensureOpen, targetId, agent])
+
+  function retryModels() {
+    if (opened) void load(targetId, agent, true)
+    else void ensureOpen(targetId, agent, { waitFor: 'agent' })
+  }
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current
@@ -76,7 +87,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   // 模型不多时不显示搜索框，省出一行。
   const searchable = withoutHiddenModels(models, hidden).length > SEARCH_THRESHOLD || query !== ''
 
-  if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
+  const loading = eventsConnected && (opening || list?.loading)
+  const error = opened ? list?.error : openError
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const effort = selection.model ? effortLabel(selection.effort) : ''
@@ -88,10 +100,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   return (
     <div className="qn-composer-model">
-      {/* 空列表过期后，打开选择器可重新读取。 */}
-      <Button variant="ghost" onClick={() => { setOpen(true); void load(targetId, agent) }}
+      <Button variant="ghost" onClick={() => setOpen(true)}
         aria-label={t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={tooltip}>
-        {list?.loading && models.length === 0 && <LoadingIcon size={13} />}
+        {loading && models.length === 0 && <LoadingIcon size={13} />}
         {selectedSpeed && selectedSpeed.boltCount > 0 && (
           <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
             {selectedSpeed.boltCount === 2 ? (
@@ -113,13 +124,15 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
           <div ref={scrollRef} className="qn-model-sheet-body" role="region" aria-label={t('模型与推理强度')} tabIndex={0}
             onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
             <div ref={contentRef}>
-              {list?.error && <Note tone="error" message={list.error} actionLabel={t('重试')} onAction={() => void load(targetId, agent, true)} />}
+              {eventsConnected && !loading && error && <Note tone="error" message={error} actionLabel={t('重试')} onAction={retryModels} />}
               {searchable && (
                 <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
               )}
-              {list?.loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
-              {!list?.loading && !list?.error && options.length === 0 && (
-                <p className="py-3 text-center text-sm text-qn-muted">{query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}</p>
+              {loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
+              {!eventsConnected && models.length === 0 && <Note message={t('请先连接当前 Agent')} />}
+              {eventsConnected && !loading && !error && options.length === 0 && (
+                <Note message={query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}
+                  {...(models.length === 0 ? { actionLabel: t('重试'), onAction: retryModels } : {})} />
               )}
               {/* 紧凑单行列表：只显示模型名。描述由关键词粗略翻译，常与模型不符，手机上不再展示。 */}
               {options.length > 0 && (
