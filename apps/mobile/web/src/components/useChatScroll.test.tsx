@@ -93,29 +93,30 @@ it('切回对话时保留正在阅读的历史，即使期间又收到消息和�
   }
 })
 
-it('展开长历史时限制挂载范围，可继续前后翻页并回到最新', async () => {
+it('展开长历史时限制挂载范围，回到末尾后继续跟随新消息', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
   })
-  const timeline = chatTimeline(Array.from({ length: 600 }, (_, index) => ({
+  const entries = (count: number) => chatTimeline(Array.from({ length: count }, (_, index) => ({
     kind: 'user' as const, id: String(index), text: '消息',
   })), undefined, false)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   let actions!: ReturnType<typeof useChatScroll>
-  function History() {
+  function History({ count }: { count: number }) {
+    const timeline = entries(count)
     actions = useChatScroll({
       chatKey: 'long', timeline, historyCursor: null, approvalCount: 0,
       progress: null, interrupted: false, turnError: undefined, pendingSteerCount: 0, loadEarlierHistory: async () => {},
     })
-    return <div ref={actions.scrollRef}><div ref={actions.contentRef}>
+    return <div ref={actions.scrollRef} onScroll={actions.updateScroll}><div ref={actions.contentRef}>
       {timeline.slice(actions.firstVisible, actions.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
     </div></div>
   }
   try {
-    await act(() => root.render(<History />))
+    await act(() => root.render(<History count={600} />))
     expect(actions.firstVisible).toBe(540)
     for (let n = 0; n < 6; n++) await act(() => actions.showEarlier())
     expect(actions.firstVisible).toBe(180)
@@ -123,9 +124,19 @@ it('展开长历史时限制挂载范围，可继续前后翻页并回到最新'
     expect(host.querySelectorAll('[data-chat-entry]')).toHaveLength(180)
     await act(() => actions.showNewer())
     expect(actions.firstVisible).toBe(240)
-    await act(() => actions.jumpToLatest())
-    expect(actions.firstVisible).toBe(540)
+    for (let n = 0; n < 3; n++) await act(() => actions.showNewer())
     expect(actions.lastVisible).toBe(600)
+    const scroller = host.firstElementChild as HTMLDivElement
+    Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, clientHeight: { value: 600 } })
+    await act(() => {
+      scroller.scrollTop = 3400
+      scroller.dispatchEvent(new Event('scroll'))
+    })
+    await act(() => root.render(<History count={620} />))
+    expect(actions.lastVisible).toBe(620)
+    await act(() => actions.jumpToLatest())
+    expect(actions.firstVisible).toBe(560)
+    expect(actions.lastVisible).toBe(620)
   } finally {
     await act(() => root.unmount())
     host.remove()

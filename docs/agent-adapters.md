@@ -87,7 +87,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 
 - 引导从桌面或手机对活动轮次发 `turn/steer`。pi 使用官方 `steer` RPC（安装包 `docs/rpc-commands.md`），收到原生用户消息事件后回显。Claude 使用 [Agent SDK 流式输入](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusermessage) 的 `priority: 'next'`，根据 SDK 回显的用户消息 UUID 确认归属。本轮先结束时，Claude 可以在下一轮处理这条补充。
 - 持久会话的引导归属保存在 QingCode daemon 状态目录的 `steering/`，只记录消息标识及轮次归属。临时会话只在内存记录。
-- 运行中发送默认引导，桌面与手机各自保存设置，可改为排队或打断后发送。轮次已结束时按普通消息发送；压缩、审查轮次、斜杠命令、能力不支持或 Agent 拒绝时排队；送达结果未确认时保留草稿，不自动重发；打断失败时消息留在队首并暂停。引导不代答任何审批。
+- 运行中发送默认排队，桌面与手机各自保存设置，可改为引导或打断后发送。普通正文和技能可引导，Agent 自行判断是否接受其斜杠输入。压缩、审查轮次、QingCode 会话操作、能力不支持或 Agent 明确拒绝时保留队列。轮次已结束时，输入框的新消息按普通消息发送。送达结果未确认时保留草稿，不自动重发。打断失败时消息留在队首并暂停。引导不代答任何审批。
 - 停止要撤掉尚未处理的排队消息。Claude 见 §2 的存量实现。持久会话声明 SDK `perTaskStopAffordance`，停止只中断当前轮，后台任务由用户逐个停止（`stopTask`）。pi 按官方 `docs/rpc-commands.md` 先 `clear_queue` 再 `abort`；旧版清不掉队列且有未送达引导时结束该持久会话进程。撤回而未回显的引导，客户端按未送达处理，不自动重发。
 - 不由用户输入发起的运行要建立轮次：Claude 主代理的轮次外输出（`idle` 兜底见下条），pi 的 `agent_start` / `turn_start`（以 `agent_settled` 结束，见 pi 包内 `docs/json.md`）。
 - Claude 设置官方环境变量 [`CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS`](https://code.claude.com/docs/en/env-vars)，`session_state_changed` 的 `idle` 只结束 Claude 自行开始且未并入用户输入的轮次。

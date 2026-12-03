@@ -274,7 +274,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       const compactionStarting = !!(chatKey && context.compacting[chatKey])
-      // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、斜杠命令等转入排队。
+      // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、会话操作等转入排队。
       const plan = mode === 'steer' && chat ? planSteer({ agent, view: initialView, input, compactionStarting }) : null
       report(null)
 
@@ -532,7 +532,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
       if (!session?.opened || !item || item.compact || item.sending ||
         submitting.has(key) || holdingPending.has(id)) return false
-      const plan = planSteer({ agent: chat.agent, view, input: item.input })
+      const plan = planSteer({ agent: chat.agent, view, input: item.input, compactionStarting: !!state.compacting[key] })
       if (plan.route !== 'steer') {
         if (plan.route === 'queue') set({ notice: t('当前无法引导，消息继续排队') })
         return false

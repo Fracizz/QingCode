@@ -86,8 +86,12 @@ export function useChatScroll({
   const savedAnchor = saved?.anchor ? timeline.findIndex((entry) => entry.key === saved.anchor?.key) : -1
   const savedStart = savedFirst >= 0 ? savedFirst : savedAnchor >= 0 ? Math.max(0, savedAnchor - HISTORY_BATCH_SIZE / 2) : -1
   const revealedStart = historyStart?.key === chatKey ? historyStart.index : defaultStart
-  const firstVisible = includeWorkSummary(timeline, Math.min(defaultStart, revealedStart, savedStart < 0 ? defaultStart : savedStart))
-  const end = Math.min(timeline.length, firstVisible + MAX_MOUNTED_HISTORY)
+  const requestedStart = Math.min(defaultStart, revealedStart, savedStart < 0 ? defaultStart : savedStart)
+  // 翻阅过旧页再回到末尾后，实时增长的时间线仍必须把最新消息留在挂载范围里。
+  const followingTail = following.current && previousChat.current === chatKey && savedStart < 0
+  const firstVisible = includeWorkSummary(timeline, followingTail
+    ? Math.max(requestedStart, timeline.length - MAX_MOUNTED_HISTORY) : requestedStart)
+  const end = followingTail ? timeline.length : Math.min(timeline.length, firstVisible + MAX_MOUNTED_HISTORY)
   const lastVisible = includeWorkSummary(timeline, end) < end ? end + 1 : end
   const hasNewer = lastVisible < timeline.length
   const historyLoading = historyLoad?.key === chatKey && historyLoad.error === undefined
@@ -123,8 +127,8 @@ export function useChatScroll({
       alignPosition(node, saved?.anchor)
     }
     if (node && following.current && !hasNewer) node.scrollTop = node.scrollHeight
-    if (hasNewer && !following.current) setAwayFromBottom(true)
-  }, [chatKey, timeline, approvalCount, progress, interrupted, turnError, pendingSteerCount, storedPosition])
+    if (node && !following.current) setAwayFromBottom(hasNewer || isAwayFromBottom(node))
+  }, [chatKey, timeline, firstVisible, lastVisible, approvalCount, progress, interrupted, turnError, pendingSteerCount, storedPosition])
 
   useLayoutEffect(() => {
     const previous = historyScroll.current
@@ -223,6 +227,7 @@ export function useChatScroll({
     const node = scrollRef.current
     if (!node || previousChat.current !== chatKey) return
     following.current = true
+    historyScroll.current = null
     readingPositions.current.delete(chatKey)
     rememberPosition(undefined)
     setHistoryStart(null)

@@ -24,7 +24,7 @@ import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
 import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
-import { updateBackgroundTasks, rewindResponse, slashCommandList, type RewindResponse } from './controls'
+import { isClaudeAuthCommand, updateBackgroundTasks, rewindResponse, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState } from './items'
@@ -65,6 +65,14 @@ import { CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS, readClaudeUsage } from './usageCli'
 import { ClaudeServerRequests } from './serverRequests'
 import { buildClaudeThread } from './thread'
 import { ClaudeHistoryCutStore, type ClaudeHistoryCut } from './historyCut'
+
+async function resolveClaudeInput(input: unknown): Promise<TurnContent> {
+  const content = await resolveTurnInput(input)
+  if (isClaudeAuthCommand(content.text)) {
+    throw new AgentRpcError(-32602, '请在目标机的 Claude Code 中管理登录和认证')
+  }
+  return content
+}
 
 export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>
@@ -539,7 +547,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const threadId = scalarText(params.threadId)
         if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const permissionMode = parsePermissionMode(params.claudePermissionMode)
-        const content = await resolveTurnInput(params.input)
+        const content = await resolveClaudeInput(params.input)
         const session = await this.sessionFor(scope, threadId, cwd)
         // SDK 将输入 UUID 持久化到 SessionMessage.uuid，历史与实时回显因此可以共用同一个条目 ID。
         return this.startTurn(session, content, parseOverrides(params, session.settings), permissionMode,
@@ -551,7 +559,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         if (!session?.turnId || session.turnId !== turnId || session.compaction) {
           throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
         }
-        const content = await resolveTurnInput(params.input)
+        const content = await resolveClaudeInput(params.input)
         if (session.turnId !== turnId || !session.input) {
           throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
         }
@@ -672,7 +680,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (!query?.supportedCommands) return []
     const pending = this.pendingCommandLists.get(query)
     if (pending) return pending
-    const result = query.supportedCommands().finally(() => { this.pendingCommandLists.delete(query) })
+    const result = query.supportedCommands().then((commands) => commands.filter((command) => {
+      const name = scalarText(asRecord(command)?.name).replace(/^\//, '')
+      return !isClaudeAuthCommand(`/${name}`)
+    })).finally(() => { this.pendingCommandLists.delete(query) })
     this.pendingCommandLists.set(query, result)
     return result
   }

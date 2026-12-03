@@ -33,6 +33,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   }
   const skillOnly = { ...message, id: 'skill-only', text: '' }
   const plain = { ...message, id: 'plain', text: '/compact', attachments: [] }
+  const slashMessage = { ...plain, id: 'slash-message', text: '/project-check 补充说明', relayAccepted: true, relaySession: 'relay', relayPending: true } as const
   const compact = { ...plain, id: 'compact', compact: true }
   const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
   const imageMessage = { ...plain, id: 'with-image', text: appendImageNote('看 [shot.png]', ['shot.png']), attachments: [image] }
@@ -43,7 +44,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => {
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
-        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message] },
+        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message, slashMessage] },
         beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, retryQueuedSend: retry, steerQueuedSend: steer,
       })
       root.render(<QueuedMessages running canSteer />)
@@ -56,6 +57,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(compactPreview!.parentElement!.querySelectorAll('button')).toHaveLength(1)
     expect(plainPreview?.textContent).toBe('/compact')
     expect(plainPreview!.querySelector('code')).toBeNull()
+    expect(plainPreview?.parentElement?.querySelector<HTMLButtonElement>('.qn-queue-steer')?.disabled).toBe(true)
     expect([...host.querySelectorAll('li button')].slice(0, 3)
       .map((item) => item.getAttribute('aria-label') ?? item.textContent))
       .toEqual(['引导', '更多操作', '移除排队消息 1'])
@@ -85,11 +87,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(send).toHaveBeenCalledExactlyOnceWith('message', 'continue')
 
     await act(() => useApp.setState({ selectedAgent: 'claude' }))
-    expect(button('引导').disabled).toBe(true)
+    const claudeSteerButtons = [...host.querySelectorAll<HTMLButtonElement>('li .qn-queue-steer')]
+    expect(claudeSteerButtons).toHaveLength(2)
+    expect(claudeSteerButtons.every((item) => !item.disabled)).toBe(true)
+    await act(() => claudeSteerButtons[1]!.click())
+    expect(steer).toHaveBeenLastCalledWith(slashMessage.id)
+    await act(() => finishSteer(false))
     await act(() => button('更多操作').click())
     const actionSheet = host.querySelector('dialog')!
-    expect(actionSheet.textContent).toContain('技能或斜杠命令需在新一轮发送')
-    expect(Array.from(actionSheet.querySelectorAll('button')).find((item) => item.textContent === '引导')?.disabled).toBe(true)
+    expect(Array.from(actionSheet.querySelectorAll('button')).find((item) => item.textContent === '引导')?.disabled).toBe(false)
     await act(() => button('新对话继续').click())
     expect(host.querySelector('dialog')?.textContent).toContain('首轮仍在运行时使用已保存的内容')
     expect(button('在新对话发送').disabled).toBe(false)
@@ -98,6 +104,19 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(host.querySelector('dialog')).toBeNull()
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenLastCalledWith('message', 'continue')
+
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(button('移除排队消息 1').disabled).toBe(true)
+    expect(button('移除排队消息 2').disabled).toBe(true)
+    const relayMenu = host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')[1]!
+    expect(relayMenu.disabled).toBe(false)
+    await act(() => relayMenu.click())
+    expect(host.querySelector('dialog blockquote')?.textContent).toBe(slashMessage.text)
+    expect(host.querySelector('dialog')?.textContent).toContain('电脑仍在代发，重连后可修改队列。')
+    expect(button('重新编辑').disabled).toBe(true)
+    expect(button('新对话开始').disabled).toBe(true)
+    await act(() => button('关闭').click())
+    await act(() => useApp.setState({ eventsConnected: true }))
 
     await act(() => useApp.setState({ selectedAgent: 'codex' }))
     const skillOnlyMenu = host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')[1]!

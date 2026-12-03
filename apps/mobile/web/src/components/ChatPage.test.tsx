@@ -1035,10 +1035,12 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(continueButton()?.textContent).toBe('继续')
     expect(continueButton()?.matches('.qn-user-action.qn-button-ghost')).toBe(true)
     await act(() => useApp.setState({ eventsConnected: false }))
+    expect(host.querySelector('.qn-chat-header')?.textContent).toContain('等待重连')
     expect(continueButton()?.disabled).toBe(true)
     await act(() => continueButton()?.click())
     expect(send).not.toHaveBeenCalled()
     await act(() => useApp.setState({ eventsConnected: true, draftText: '未发送的草稿' }))
+    expect(host.querySelector('.qn-chat-header')?.textContent).not.toContain('等待重连')
 
     const stopped = { startedAtMs: null, durationMs: null, outcome: 'interrupted' as const }
     await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,

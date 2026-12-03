@@ -2,7 +2,7 @@ import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
-  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
+  insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
@@ -321,9 +321,9 @@ export function Composer({
     !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
   // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
   const draft = useMemo(() => takeSkillTokens(text, knownSkills), [text, knownSkills])
-  const slashDraft = isSlashDraft(agent, draft.text, draft.skills.length)
+  const commandDraft = isChatCommandDraft(agent, draft.text)
   // 压缩刚发起、轮次事件还没到时（compacting 但未运行），任何方式都只能排队。
-  const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || slashDraft))
+  const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || commandDraft))
     ? 'queue' : defaultMode
 
   async function submit(mode: SendMode = running ? defaultMode : 'queue') {
@@ -705,7 +705,7 @@ export function Composer({
             {(!running || canSend || sending) && (
               <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
                 disabled={continuing ? continueAction!.disabled : !canSend}
-                canSteer={canSteer && !compacting && !slashDraft} steerHint={steerHint}
+                canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint}
                 onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>

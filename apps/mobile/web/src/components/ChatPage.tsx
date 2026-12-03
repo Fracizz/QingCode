@@ -246,7 +246,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   // 轮次开始事件可能先于用户消息，等本地气泡或轮次条目到达再显示进度。
   const waitingForTurnItems = running && (!view.activeTurnId || activeItemIds?.length === 0)
     && !pendingUser && !(preview && firstSendConfirmed)
-  const progress = approvals.length > 0 || (running && (turnError || retry)) ? null
+  const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
+  const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
         : waiting ?? (waitingForTurnItems ? null : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) }))
@@ -316,7 +317,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ? preferences?.threads[threadPreferenceKey(selectedTargetId, selectedAgent, selectedThreadId)]?.title : undefined) || thread?.title
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
   const subtitleProject = threadTitle ? project?.name : undefined
-  const statusLabel = selectedThreadId ? sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)] : null
+  const statusLabel = !selectedThreadId ? null : !eventsConnected ? t('等待重连') : syncing ? t('正在同步对话…')
+    : sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
   const skillKey = connection && selectedTargetId ? skillsKey(connection.id, connection.fp, selectedTargetId, selectedAgent, cwd || null) : null

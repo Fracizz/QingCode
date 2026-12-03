@@ -324,6 +324,8 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     await act(() => send().click())
     await render('补充', false)
     expect(send().getAttribute('aria-label')).toBe('排队')
+    await render('/project-check 补充')
+    expect(send().getAttribute('aria-label')).toBe('引导')
     await render('/review')
     expect(send().getAttribute('aria-label')).toBe('排队')
     await act(() => useMobilePreferences.setState({ runningSend: 'interrupt' }))
