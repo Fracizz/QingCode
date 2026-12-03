@@ -33,7 +33,7 @@ type ChatTranscriptProps = {
   onCancelSubmit?: () => void
   turnError: string | undefined
   retry?: TurnRetry
-  eventsConnected: boolean
+  requestsOffline: boolean
   replyOffline: boolean
   approvalsRef: RefObject<HTMLDivElement | null>
   onQuote: (text: string) => void
@@ -43,7 +43,7 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, retry, eventsConnected,
+  currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, retry, requestsOffline,
   replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
@@ -120,13 +120,13 @@ export function ChatTranscript({
         {approvals.map((approval) => approval.questions?.length ? (
           <UserInputCard key={String(approval.requestId)} approval={approval}
             submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
-            offline={!eventsConnected}
+            offline={requestsOffline}
             onSubmit={(answers) => void respondUserInput(approval.requestId, answers)} />
         ) : (
           <ApprovalCard key={String(approval.requestId)} approval={approval}
             agent={selectedAgent} plan={planApproval(view, approval)?.plan}
             submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
-            offline={!eventsConnected}
+            offline={requestsOffline}
             onDecide={(decision) => void respondApproval(approval.requestId, decision)} />
         ))}
       </div>

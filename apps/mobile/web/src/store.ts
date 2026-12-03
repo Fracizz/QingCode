@@ -219,6 +219,7 @@ export type AgentSession = {
   state: ConversationState
   opened: boolean
   linkInterrupted?: boolean
+  recoveryError?: string
   restartEpoch?: number
   accessSupported?: boolean
   backgroundTasksSupported?: boolean
@@ -1546,6 +1547,15 @@ export const useApp = create<AppState>((set, get, api) => {
     patchSession,
     clearPendingApprovals,
     readClaudeQuota: quota.readClaude,
+    conversationRecovered: (address) => {
+      const state = get()
+      if (isCachedAddress(state, address)) {
+        const opening = state.openingThread
+        if (opening && sendKey(opening) === sendKey(address)) set({ cachedConversation: null, openingThread: null, error: null })
+        else set({ cachedConversation: null })
+      }
+      saveConversationCache(address)
+    },
     reconcilePlanExit,
     scheduleSteerCheck: sendQueue.scheduleSteerCheck,
     pendingQueueAddresses: sendQueue.pendingQueueAddresses,
@@ -2379,9 +2389,11 @@ export const useApp = create<AppState>((set, get, api) => {
       const hasFreshHistory = !refreshing && cached?.opened && cached.loadedThreads.has(id) && cached.state.threads[id]
         && source.eventsConnected && !cached.linkInterrupted && !agentSessions.isRecovering(key)
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
+      const refreshingCache = refreshing && isCachedAddress(source, openingThread)
+      const needsHistory = () => !refreshingCache || isCachedAddress(get(), openingThread)
       const navigation = beginNavigation(hasFreshHistory ? null : openingThread)
       if (!restoring) desktopConnection.clearRestore()
-      const isCurrent = () => navigation === navigationEpoch
+      const isCurrent = () => navigation === navigationEpoch && needsHistory()
         && get().openingThread === openingThread && get().page === source.page
       const shouldLoad = () => isCurrent() && !get().needsRepair[conn.id] && !archived()
       const showConversation = () => {
@@ -2553,7 +2565,7 @@ export const useApp = create<AppState>((set, get, api) => {
           if (cancelHistoryRetry === stop) cancelHistoryRetry = undefined
         }
         const wake = (state: AppState) => {
-          if (navigation !== navigationEpoch || state.page !== page || state.activeId !== conn.id || state.needsRepair[conn.id]) stop()
+          if (navigation !== navigationEpoch || !needsHistory() || state.page !== page || state.activeId !== conn.id || state.needsRepair[conn.id]) stop()
           else if (state.eventsConnected && retry === undefined) {
             retry = setTimeout(() => {
               retry = undefined

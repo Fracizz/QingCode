@@ -168,11 +168,14 @@ it('正在看的对话恢复遇到非网络错误时按退避继续接回', asyn
     window.__qnNetworkAvailable?.()
     await vi.advanceTimersByTimeAsync(500)
     expect(attaches).toBe(before + 1)
-    expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: true })
+    expect(state().sessions['codex:local']).toMatchObject({
+      opened: true, linkInterrupted: true, recoveryError: '目标服务内部错误',
+    })
 
     await vi.advanceTimersByTimeAsync(5_000)
     expect(attaches).toBe(before + 3)
     expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false, openError: null })
+    expect(state().sessions['codex:local']?.recoveryError).toBeUndefined()
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo' })
   } finally {
     await teardown()
