@@ -54,6 +54,7 @@ export type BackgroundTask = {
   id: string
   type: string
   description: string
+  itemId?: string
   runId?: string
   parentTaskId?: string
   progress?: { summary?: string; lastTool?: string; toolCalls?: number }

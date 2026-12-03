@@ -152,11 +152,11 @@ it.each([undefined, '0.171.0'])('默认关闭或 CLI 版本 %s 太旧时不采�
   }
 })
 
-it('协商后台终端后按会话同步分页快照，并用官方进程 ID 逐项停止', async () => {
+it('协商后台终端后按会话同步分页快照与原始条目，并用官方进程 ID 逐项停止', async () => {
   const { host, request, broadcasts } = harness()
-  const terminal = (threadId: string, processId: string, command: string) => ({ threadId, processId, command })
+  const terminal = (threadId: string, processId: string, command: string, itemId?: string) => ({ threadId, processId, command, itemId })
   const task = (id: string, description: string) => ({ id, type: 'local_bash', description })
-  const tasks = [task('1', 'pnpm test'), task('2', 'pnpm build')]
+  const tasks = [{ ...task('1', 'pnpm test'), itemId: 'test-item' }, { ...task('2', 'pnpm build'), itemId: 'build-item' }]
   const snapshot = (threads: unknown[]) => ({
     method: 'qingcode/backgroundTasks/snapshot', params: { threads },
   })
@@ -166,7 +166,7 @@ it('协商后台终端后按会话同步分页快照，并用官方进程 ID 逐
     expect(host.backgroundTasksAvailable).toBe(true)
     expect(host.promptSuggestionsAvailable).toBe(false)
     await request('seed', 'test/terminals', { terminals: [
-      terminal('thread', '1', 'pnpm test'), terminal('thread', '2', 'pnpm build'), terminal('other', '1', 'git status'),
+      terminal('thread', '1', 'pnpm test', 'test-item'), terminal('thread', '2', 'pnpm build', 'build-item'), terminal('other', '1', 'git status'),
     ] })
     await request('turn', 'turn/start', { threadId: 'thread', testTurnId: 't1' })
     await vi.waitFor(() => expect(broadcasts).toContainEqual({

@@ -95,7 +95,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null, [sideTargetId, sideAgent, sideThreadId])
   const chatKey = chat && pendingSendKey(chat)
   const view = useVisibleChatState(chatKey, visible, (s) => sessionId && sideThreadId ? s.sessions[sessionId]?.state.threads[sideThreadId] : undefined)
-  const backgroundTasks = useBackgroundTasks(sideOpen && side?.forked && !side.expired ? chat : null, view?.backgroundTasks)
+  const backgroundTasks = useBackgroundTasks(sideOpen && side?.forked && !side.expired ? chat : null, view)
   const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
     side?.expired ? undefined : backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, sideThreadId))
   const skillKey = sideTargetId && sideAgent ? skillsKey(sideTargetId, sideAgent, sideCwd || null, directory) : null

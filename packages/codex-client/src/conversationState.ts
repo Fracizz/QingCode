@@ -99,7 +99,7 @@ export type ItemView =
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string }
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
   | SubagentItemView
-  | { kind: 'backgroundTask'; id: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
+  | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
     toolDetails?: { name: string; result: string } }

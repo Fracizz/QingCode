@@ -259,7 +259,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
   }
 })
 
-it.each(['claude', 'codex'] as const)('%s 后台任务独立显示在本轮交付，布局切换时保留停止状态', async (agent) => {
+it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，确认后才停止，结束后保留结果', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const observers = new Map<Element, () => void>()
   vi.stubGlobal('ResizeObserver', class {
@@ -285,14 +285,17 @@ it.each(['claude', 'codex'] as const)('%s 后台任务独立显示在本轮交�
   const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
   const rpc = new CodexRpc(transport)
   const view: ThreadView = {
-    id: threadId, status: 'idle', activeTurnId: null, items: [], pendingApprovals: [],
-    backgroundTasks: [{ id: 'task', type: 'local_bash', description: '运行验证' }],
+    id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'command', id: 'command', command: '运行验证', output: '进程原始输出', status: 'inProgress' }],
+    backgroundTasks: [{ id: 'task', ...(agent === 'codex' ? { itemId: 'command' } : { runId: 'run' }),
+      type: 'local_bash', description: '运行验证', progress: { summary: '正在检查' } }],
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const card = () => host.querySelector('aside[aria-label="本轮交付"]')
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
-  const stop = () => host.querySelector<HTMLButtonElement>('button[aria-label="停止任务 运行验证"]')!
+  const detail = () => document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')
+  const detailButton = (label: string) => [...detail()!.querySelectorAll('button')].find((button) => button.textContent === label)!
   const setEnabled = (value: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showTurnDelivery: value } } })
   try {
     await act(() => {
@@ -319,20 +322,28 @@ it.each(['claude', 'codex'] as const)('%s 后台任务独立显示在本轮交�
       observers.get(area)?.()
     })
 
-    await act(() => stop().click())
+    expect(detail()).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
+    expect(detail()?.textContent).toContain('正在检查')
+    expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
+    await act(() => detailButton('停止任务').click())
+    expect(stopBackgroundTask).not.toHaveBeenCalled()
+    await act(() => detailButton('取消').click())
+    await act(() => detailButton('停止任务').click())
+    await act(() => detailButton('确认停止').click())
     expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith(chat, 'task')
-    expect(stop().disabled).toBe(true)
+    expect(detailButton('正在停止…').disabled).toBe(true)
     await resize(1200)
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
-    expect(stop().disabled).toBe(true)
+    expect(detailButton('正在停止…').disabled).toBe(true)
     await resize(1600)
     expect(card()?.contains(tasks()[0]!)).toBe(true)
     await act(() => setEnabled(false))
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
     await act(() => finishStop(true))
-    expect(stop().disabled).toBe(false)
+    expect(detailButton('停止任务').disabled).toBe(false)
     expect(refreshBackgroundTasks).toHaveBeenCalledExactlyOnceWith(chat)
 
     await act(() => setEnabled(true))
@@ -342,6 +353,10 @@ it.each(['claude', 'codex'] as const)('%s 后台任务独立显示在本轮交�
       const state = applyBackgroundTaskList(session.state, threadId, [], view.backgroundTasks)
       useCodex.setState({ sessions: { [key]: { ...session, state } } })
     })
+    expect(detail()?.textContent).toContain('已结束')
+    expect(detail()?.textContent).toContain('正在检查')
+    expect(detailButton('停止任务')).toBeUndefined()
+    await act(() => detail()?.querySelector<HTMLButtonElement>('[aria-label="关闭"]')?.click())
     expect(tasks()).toHaveLength(0)
     expect(card()).toBeNull()
   } finally {

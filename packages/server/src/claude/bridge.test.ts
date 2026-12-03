@@ -698,7 +698,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       for (const index of [0, 1]) {
         query.emit({
           type: 'system', subtype: 'task_notification', uuid: `event-${index}`, task_id: 'task1',
-          status: 'completed', summary: '后台检查',
+          status: 'completed', summary: '后台检查', ...(index === 0 ? { run_id: 'run-0' } : {}),
         })
       }
       for (const index of [0, 1]) {
@@ -709,7 +709,10 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
           '<output-file>C:\\Temp\\task1.output</output-file>', '<status>completed</status>',
           `<summary>${summary}</summary>`, '<note>可继续运行</note>', `<result>${result}</result>`, '</task-notification>',
         ].join('\n')
-        const delivery = { type: 'user', uuid: `delivery-${index}`, message: { role: 'user', content: [{ type: 'text', text: content }] } }
+        const delivery = {
+          type: 'user', uuid: `delivery-${index}`, message: { role: 'user', content: [{ type: 'text', text: content }] },
+          ...(index === 0 ? { origin: { kind: 'task-notification', runId: 'run-0' } } : {}),
+        }
         query.emit(delivery)
         transcript.push(delivery)
       }
@@ -719,8 +722,8 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(updates[0]?.id).toBe(updates[2]?.id)
       expect(updates[1]?.id).toBe(updates[3]?.id)
       expect(updates[2]?.id).not.toBe(updates[3]?.id)
-      expect(updates[2]).toMatchObject({ type: 'backgroundTaskNotification', status: 'completed', result: '**结果 1**' })
-      expect(updates[3]).toMatchObject({ type: 'backgroundTaskNotification', status: 'completed', result: '**结果 2**' })
+      expect(updates[2]).toMatchObject({ type: 'backgroundTaskNotification', taskId: 'task1', runId: 'run-0', status: 'completed', result: '**结果 1**' })
+      expect(updates[3]).toMatchObject({ type: 'backgroundTaskNotification', taskId: 'task1', status: 'completed', result: '**结果 2**' })
       expect(h.recv.filter(({ msg }) => msg.method === 'turn/started')).toHaveLength(1)
 
       request(h, 'read', 'thread/read', { threadId })

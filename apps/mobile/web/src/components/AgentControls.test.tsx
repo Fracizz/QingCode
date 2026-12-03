@@ -121,7 +121,7 @@ it('计划审批显示完整计划，只提供批准与继续规划', async () =
   }
 })
 
-it('状态胶囊显示清单与后台任务，停止失败后可再次点击，用完收回', async () => {
+it('状态胶囊提供后台任务详情，确认后才停止，任务结束时保留已打开的详情', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const methods = {
     showModal(this: HTMLDialogElement) { this.open = true },
@@ -145,7 +145,7 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
   const rpc = new CodexRpc(transport)
   const thread: ThreadView = {
     id: 'bg', status: 'idle', activeTurnId: null, items: [], pendingApprovals: [],
-    backgroundTasks: [{ id: 'build', type: 'local_bash', description: '构建' }],
+    backgroundTasks: [{ id: 'build', runId: 'r1', type: 'local_bash', description: '构建', progress: { summary: '正在编译' } }],
   }
   const session: AgentSession = {
     key: 'claude:local', agent: 'claude', targetId: 'local', rpc, transport,
@@ -177,14 +177,25 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
     await open('对话状态')
     expect(dock()?.querySelectorAll('button')).toHaveLength(2)
     await open('后台任务（1）')
-    const button = () => host.querySelector<HTMLButtonElement>('[aria-label="停止任务 构建"]')!
-    await act(async () => { button().click() })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 构建"]')!.click())
+    const detail = () => host.querySelector('dialog[open]')
+    const button = (label: string) => [...detail()!.querySelectorAll('button')].find((item) => item.textContent === label)!
+    expect(detail()?.textContent).toContain('正在编译')
+    await act(() => button('停止任务').click())
+    expect(stop).not.toHaveBeenCalled()
+    await act(() => button('确认停止').click())
     expect(stop).toHaveBeenCalledExactlyOnceWith('build')
-    expect(button().disabled).toBe(false)
-    // 最后一个任务结束时弹层自动收起；清单完成后胶囊整体收回。
+    expect(button('停止任务').disabled).toBe(false)
+    // 即使是最后一个任务，详情也保留，后到的结果可继续展示。
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session,
-      state: { threads: { bg: { ...thread, backgroundTasks: [] } } } } } }))
-    expect(host.querySelector('dialog[open]')).toBeNull()
+      state: { threads: { bg: { ...thread, backgroundTasks: [], items: [{
+        kind: 'backgroundTask', id: 'notification', taskId: 'build', runId: 'r1', summary: '编译结束', result: '原始构建结果', status: 'completed',
+      }] } } } } } }))
+    expect(detail()?.textContent).toContain('已完成')
+    expect(detail()?.textContent).toContain('查看原始输出')
+    expect(detail()?.textContent).toContain('原始构建结果')
+    await act(() => { closeTopSheet() })
+    expect(detail()).toBeNull()
     await act(() => root.render(<Dock done />))
     expect(dock()?.getAttribute('data-state')).toBe('closed')
     // 没有后台任务能力的 Agent 不显示入口。

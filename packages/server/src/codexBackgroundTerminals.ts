@@ -122,7 +122,8 @@ export class CodexBackgroundTerminals {
         const terminal = asRecord(entry)
         const id = terminal?.processId
         if (typeof id !== 'string' || !id || typeof terminal.command !== 'string') continue
-        tasks.set(id, { id, type: 'local_bash', description: terminal.command })
+        const itemId = typeof terminal.itemId === 'string' && terminal.itemId ? terminal.itemId : undefined
+        tasks.set(id, { id, type: 'local_bash', description: terminal.command, ...(itemId ? { itemId } : {}) })
       }
       const next = result.nextCursor
       if (typeof next !== 'string' || !next) break
@@ -135,7 +136,8 @@ export class CodexBackgroundTerminals {
 
   private setTasks(threadId: string, session: TerminalSession, tasks: BackgroundTask[]): void {
     if (session.tasks.length === tasks.length && tasks.every((task, index) =>
-      task.id === session.tasks[index]?.id && task.description === session.tasks[index]?.description)) return
+      task.id === session.tasks[index]?.id && task.itemId === session.tasks[index]?.itemId &&
+      task.description === session.tasks[index]?.description)) return
     session.tasks = tasks
     this.notify({ method: 'qingcode/backgroundTasks/updated', params: { threadId, tasks } })
   }
