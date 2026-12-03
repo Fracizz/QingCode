@@ -16,9 +16,13 @@ const browserPreview: BrowserPreviewApi = {
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
-  setSelecting: (owner, selecting) => {
+  setSelecting: (owner, selecting, hint) => {
     const accent = selecting ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
-    return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent)
+    return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent, selecting ? hint ?? '' : '')
+  },
+  setMarkers: (owner, markers) => {
+    const accent = markers.length ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
+    return ipcRenderer.invoke('browser-preview:markers', owner, markers, accent)
   },
   close: (owner) => ipcRenderer.invoke('browser-preview:close', owner),
   onEvent: (listener) => {

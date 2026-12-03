@@ -17,6 +17,7 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
     goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
     reload: vi.fn<BrowserPreviewApi['reload']>().mockResolvedValue(undefined),
+    setMarkers: vi.fn<BrowserPreviewApi['setMarkers']>().mockResolvedValue(undefined),
     close: vi.fn<BrowserPreviewApi['close']>().mockResolvedValue(undefined),
     onEvent: (listener) => { handleEvent = listener; return () => { handleEvent = undefined } },
   } satisfies BrowserPreviewApi
@@ -40,6 +41,8 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(resolve).toHaveBeenCalledWith('http://localhost:5173/')
     expect(api.open).toHaveBeenCalledWith(owner, 'http://127.0.0.1:45678/', { lockOrigin: true })
     const back = control('返回上一页')
+    // 没有成功提示时不能渲染出数字 0。
+    expect(host.querySelector('section')!.lastChild?.textContent).not.toBe('0')
     const input = host.querySelector('input')!
     expect(back.disabled).toBe(true)
     await act(() => {
@@ -70,21 +73,66 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(input.value).toBe('http://localhost:5173/settings?token=private')
     expect(api.setBounds).toHaveBeenLastCalledWith(owner, { x: 480, y: 90, width: 420, height: 400 })
     await act(() => control('标注元素').click())
-    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true)
-    await act(() => handleEvent?.({ owner, type: 'selection', selection: {
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.stringContaining('Esc'))
+    // 选取提示浮在网页里，界面只留读屏状态，网页区域不会被提示条挤压。
+    expect(host.querySelector('[role="status"].sr-only')?.textContent).toContain('Esc')
+    const selection = {
       url: 'http://127.0.0.1:45678/settings?token=private', selector: '#save', tag: 'button', text: '保存',
       width: 60, height: 32, styles: { display: 'flex' }, screenshot: 'data:image/png;base64,aW1hZ2U=',
-    } }))
-    const area = host.querySelector('textarea')!
-    const annotationForm = host.querySelector('form[aria-label="元素批注"]')
-    expect(annotationForm?.textContent).toContain('保存')
-    expect(annotationForm?.textContent).not.toContain('#save')
-    expect(annotationForm?.querySelector('img[alt="元素截图"]')).toBeTruthy()
-    expect(document.activeElement).toBe(area)
-    await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '按钮再宽一点')
+    }
+    const annotationForm = () => host.querySelector('form[aria-label="元素批注"]')
+    const items = () => [...host.querySelectorAll<HTMLLIElement>('li[data-note-id]')]
+    const type = (area: HTMLTextAreaElement, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
       area.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    const textButton = (text: string) => [...host.querySelectorAll('button')].find((button) => button.textContent?.includes(text))!
+    await act(() => handleEvent?.({ owner, type: 'selection', selection }))
+    expect(annotationForm()?.textContent).toContain('保存')
+    expect(annotationForm()?.textContent).toContain('60 × 32')
+    expect(annotationForm()?.textContent).not.toContain('#save')
+    expect(annotationForm()?.querySelector('img[alt="元素截图"]')).toBeTruthy()
+    // 截图开关在标题行，关掉后缩略图随之隐藏。
+    const shotToggle = items()[0]!.querySelector<HTMLButtonElement>('button[aria-label="附上截图"]')!
+    await act(() => shotToggle.click())
+    expect(shotToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(annotationForm()?.querySelector('img[alt="元素截图"]')).toBeNull()
+    await act(() => shotToggle.click())
+    expect(document.activeElement).toBe(items()[0]!.querySelector('textarea'))
+    await type(items()[0]!.querySelector('textarea')!, '按钮再宽一点')
+    // 网页里按序号标出当前页面上的批注，不带查询参数也能对上页面。
+    expect(api.setMarkers).toHaveBeenLastCalledWith(owner, [{ selector: '#save', label: '1' }])
+
+    // 继续标第二处，列表追加并聚焦新的一处；未填写时不能提交。
+    await act(() => textButton('再标一处').click())
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.any(String))
+    await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...selection, selector: '#title', tag: 'h1', text: '设置' } }))
+    expect(items()).toHaveLength(2)
+    expect(document.activeElement).toBe(items()[1]!.querySelector('textarea'))
+    expect(annotationForm()?.textContent).toContain('1 处未填写')
+    expect(confirm().disabled).toBe(true)
+    expect(api.setMarkers).toHaveBeenLastCalledWith(owner, [{ selector: '#save', label: '1' }, { selector: '#title', label: '2' }])
+
+    // 再次选中同一元素时不重复添加，直接定位到已有的那一处。
+    await act(() => control('标注元素').click())
+    await act(() => handleEvent?.({ owner, type: 'selection', selection }))
+    expect(items()).toHaveLength(2)
+    expect(document.activeElement).toBe(items()[0]!.querySelector('textarea'))
+
+    // 重选第二处：替换元素并保留意见。
+    await type(items()[1]!.querySelector('textarea')!, '标题改小')
+    await act(() => items()[1]!.querySelector<HTMLButtonElement>('button[aria-label="重新选取"]')!.click())
+    await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...selection, selector: '#subtitle', tag: 'h2', text: '副标题', width: 80 } }))
+    expect(items()).toHaveLength(2)
+    expect(items()[1]!.textContent).toContain('80 × 32')
+    expect(items()[1]!.querySelector('textarea')!.value).toBe('标题改小')
+
+    // 移除后编号重排。
+    await act(() => control('标注元素').click())
+    await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...selection, selector: '#extra', tag: 'p', text: '多余' } }))
+    await act(() => items()[2]!.querySelector<HTMLButtonElement>('button[aria-label="移除这处批注"]')!.click())
+    expect(items()).toHaveLength(2)
+
     await render('second', true)
     expect(api.setBounds).toHaveBeenLastCalledWith(owner, null)
     expect(confirm().disabled).toBe(true)
@@ -92,15 +140,23 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(add).not.toHaveBeenCalled()
     await render('first')
     await act(() => confirm().click())
-    expect(add).toHaveBeenCalledOnce()
+    expect(add).toHaveBeenCalledTimes(2)
     const [annotation] = add.mock.calls[0]!
     expect(annotation).toMatchObject({ draftKey: 'first', comment: '按钮再宽一点', screenshot: { name: 'element.png' } })
     expect(annotation.context).toContain('http://localhost:5173/settings')
     expect(annotation.context).toContain('#save')
     expect(annotation.context).not.toContain('private')
     expect(annotation.context).not.toContain('45678')
+    expect(add.mock.calls[1]![0]).toMatchObject({ comment: '标题改小' })
+    expect(add.mock.calls[1]![0].context).toContain('#subtitle')
     expect(host.querySelector('textarea')).toBeNull()
+    expect(host.textContent).toContain('已将 2 处批注添加到对话草稿')
+    expect(api.setMarkers).toHaveBeenLastCalledWith(owner, [])
     expect(document.activeElement).toBe(control('标注元素'))
+    const again = [...host.querySelectorAll('button')].find((button) => button.textContent === '继续标注')!
+    await act(() => again.click())
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.any(String))
+    await act(() => handleEvent?.({ owner, type: 'selection-cancelled' }))
     await act(() => handleEvent?.({ owner, type: 'window-hidden' }))
     expect(api.close).toHaveBeenCalledWith(owner)
     expect(input.value).toBe('')

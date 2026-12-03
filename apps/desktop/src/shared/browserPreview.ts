@@ -11,6 +11,9 @@ export type BrowserPreviewSelection = {
   screenshot?: string
 }
 
+// 已批注元素在网页里的编号标记。
+export type BrowserPreviewMarker = { selector: string; label: string }
+
 export type BrowserPreviewError = 'invalid-url' | 'navigation-blocked' | 'outside-forwarded-origin' | 'load-failed' | 'renderer-gone'
 
 export type BrowserPreviewEventPayload =
@@ -29,7 +32,9 @@ export interface BrowserPreviewApi {
   setBounds(owner: string, bounds: BrowserPreviewBounds | null): Promise<void>
   goBack(owner: string): Promise<void>
   reload(owner: string): Promise<void>
-  setSelecting(owner: string, selecting: boolean): Promise<boolean>
+  // hint 是选取时浮在网页底部的操作提示，由界面按当前语言传入。
+  setSelecting(owner: string, selecting: boolean, hint?: string): Promise<boolean>
+  setMarkers(owner: string, markers: BrowserPreviewMarker[]): Promise<void>
   close(owner: string): Promise<void>
   onEvent(listener: (event: BrowserPreviewEvent) => void): () => void
 }
