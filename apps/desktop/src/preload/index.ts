@@ -24,6 +24,7 @@ const browserPreview: BrowserPreviewApi = {
       ? ipcRenderer.invoke('browser-preview:credentials-fill', owner, id)
       : Promise.resolve(false),
   },
+  openDocument: (owner, html) => ipcRenderer.invoke('browser-preview:open-document', owner, html),
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),

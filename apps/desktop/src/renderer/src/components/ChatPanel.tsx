@@ -507,7 +507,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       <BrowserPreviewDock>
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <BrowserPreviewPanel key={browserPreview.id}
-            scopeKey={browserPreview.scope} targetId={browserPreview.targetId} initialUrl={browserPreview.initialUrl}
+            scopeKey={browserPreview.scope} targetId={browserPreview.targetId} initialUrl={browserPreview.initialUrl} document={browserPreview.document}
             suspended={!visible || previewObscured}
             draftKey={previewCanAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
             canAttachScreenshot={attach.imageSupport.allowed}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { ArrowLeft, ArrowRight, Check, Globe, KeyRound, MousePointer2, RotateCw, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { BrowserPreviewEvent } from '../../../../shared/browserPreview'
+import type { BrowserPreviewDocument } from '../../store/browserPreview'
 import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
@@ -32,6 +33,7 @@ export type BrowserPreviewPanelProps = {
   targetId?: string | null
   draftKey: string | null
   initialUrl?: string
+  document?: BrowserPreviewDocument
   suspended?: boolean
   canAttachScreenshot?: boolean
   resolveUrl?: (url: string) => Promise<BrowserPreviewResolution>
@@ -62,13 +64,13 @@ export function BrowserPreviewPanel(props: BrowserPreviewPanelProps) {
 }
 
 function BrowserPreviewSurface({
-  targetId, draftKey, initialUrl, suspended, canAttachScreenshot = true, resolveUrl, onNavigate, onAddAnnotation, onClose,
+  targetId, draftKey, initialUrl, document: previewDocument, suspended, canAttachScreenshot = true, resolveUrl, onNavigate, onAddAnnotation, onClose,
 }: BrowserPreviewPanelProps) {
   const browser = window.qn?.browserPreview
   const target = targetId ?? 'local'
   const addressHistory = useBrowserAddressHistory(target)
   const sendKey = useSetting((settings) => settings.general.sendKey)
-  const [input, setInput] = useState(initialUrl ?? '')
+  const [input, setInput] = useState(previewDocument?.name ?? initialUrl ?? '')
   const [historyQuery, setHistoryQuery] = useState<string | null>(null)
   const [accountsOpen, setAccountsOpen] = useState(false)
   const [owner, setOwner] = useState<string | null>(null)
@@ -201,6 +203,34 @@ function BrowserPreviewSurface({
     }
   }
 
+  // 文档模式只加载文件内容：不解析地址、不转发端口，也不提供批注。
+  const openDocument = async (doc: BrowserPreviewDocument) => {
+    if (!browser) return
+    const request = ++generation.current
+    resolvingRoute.current = false
+    resolvingAddress.current = false
+    cancelPicking()
+    closePage()
+    setOwner(null)
+    setCanGoBack(false)
+    setInput(doc.name)
+    setStatus('opening')
+    setError(null)
+    setSuccess(0)
+    const placeholder = new URL('about:blank')
+    const live: LivePage = { owner: crypto.randomUUID(), original: placeholder, resolved: placeholder, lockOrigin: true }
+    page.current = live
+    const opened = await browser.openDocument(live.owner, doc.html).catch(() => false)
+    if (request !== generation.current || page.current !== live) return
+    if (opened) {
+      setOwner(live.owner)
+      return
+    }
+    closePage()
+    setStatus('failed')
+    setError(t('无法在网页预览中打开此文件。'))
+  }
+
   const handleEvent = useEffectEvent((event: BrowserPreviewEvent) => {
     const live = page.current
     if (!live || event.owner !== live.owner) return
@@ -226,12 +256,13 @@ function BrowserPreviewSurface({
       }
       case 'error':
         if (event.code === 'outside-forwarded-origin' || event.code === 'navigation-blocked') {
-          setError(event.code === 'outside-forwarded-origin' ? t('只能在当前转发的站点内跳转。') : t('只允许打开 HTTP(S) 网页。'))
+          setError(event.code === 'outside-forwarded-origin' ? t('只能在当前转发的站点内跳转。')
+            : previewDocument ? t('文件预览不能跳转到其他页面。') : t('只允许打开 HTTP(S) 网页。'))
           if (!live.navigated) setStatus('failed')
           return
         }
         if (event.code === 'renderer-gone') setCanGoBack(false)
-        setError(t('无法打开网页。请检查网址或服务器。'))
+        setError(previewDocument ? t('无法在网页预览中打开此文件。') : t('无法打开网页。请检查网址或服务器。'))
         setStatus('failed')
         return
       case 'selection-cancelled':
@@ -281,6 +312,7 @@ function BrowserPreviewSurface({
     }
   })
   const openInitialUrl = useEffectEvent((url: string) => { void open(url) })
+  const openInitialDocument = useEffectEvent((doc: BrowserPreviewDocument) => { void openDocument(doc) })
   useEffect(() => {
     const unsubscribe = browser?.onEvent(handleEvent)
     return () => {
@@ -291,8 +323,9 @@ function BrowserPreviewSurface({
     }
   }, [browser, closePage])
   useEffect(() => {
-    if (initialUrl) openInitialUrl(initialUrl)
-  }, [initialUrl])
+    if (previewDocument) openInitialDocument(previewDocument)
+    else if (initialUrl) openInitialUrl(initialUrl)
+  }, [previewDocument, initialUrl])
 
   const showPage = status === 'ready' || (status === 'loading' && !!page.current?.navigated)
   const historyOpen = historyQuery !== null && !suspended
@@ -376,7 +409,11 @@ function BrowserPreviewSurface({
 
   const refresh = () => {
     const live = page.current
-    if (!browser || !lastAddress.current) return
+    if (previewDocument && (!live || status === 'failed')) {
+      void openDocument(previewDocument)
+      return
+    }
+    if (!browser || (!previewDocument && !lastAddress.current)) return
     if (!live || status === 'failed') {
       void open(lastAddress.current)
       return
@@ -449,7 +486,7 @@ function BrowserPreviewSurface({
   const loading = status === 'opening' || status === 'loading'
   const selectLabel = selecting ? t('取消选取元素') : t('标注元素')
   const draftMismatch = notes.length > 0 && draftKey !== notesDraft
-  const canPick = status === 'ready' && !!draftKey && !draftMismatch
+  const canPick = !previewDocument && status === 'ready' && !!draftKey && !draftMismatch
   const annotationNotice = draftMismatch
     ? (draftKey ? t('对话已切换，请返回原对话后添加批注') : t('请先结束当前草稿操作，再添加批注。'))
     : annotationError
@@ -475,27 +512,27 @@ function BrowserPreviewSurface({
             setHistoryQuery(null)
           }
         }}
-        onSubmit={(event) => { event.preventDefault(); submitAddress(input) }}>
+        onSubmit={(event) => { event.preventDefault(); if (!previewDocument) submitAddress(input) }}>
         <IconButton size="sm" label={t('返回上一页')} disabled={!canGoBack || loading} onClick={goBack}>
           <ArrowLeft size={14} />
         </IconButton>
-        <input ref={address} autoFocus={!initialUrl && !suspended} aria-label={t('网页地址')}
+        <input ref={address} autoFocus={!initialUrl && !previewDocument && !suspended} aria-label={t('网页地址')}
           className="qn-input h-7 min-w-0 flex-1 px-2 py-0 text-ui-sm placeholder:text-qn-muted"
-          placeholder="http://localhost:5173" value={input} disabled={!browser} spellCheck={false} autoComplete="off"
+          placeholder="http://localhost:5173" value={input} disabled={!browser} readOnly={!!previewDocument} spellCheck={false} autoComplete="off"
           onChange={(event) => {
             dirtyInput.current = true
             setInput(event.target.value)
             if (historyOpen || addressHistory.urls.length) setHistoryQuery(event.target.value)
           }} />
-        <BrowserAddressHistory open={historyOpen} disabled={!browser} history={addressHistory} query={historyQuery ?? ''}
+        <BrowserAddressHistory open={historyOpen} disabled={!browser || !!previewDocument} history={addressHistory} query={historyQuery ?? ''}
           onToggle={(shown) => setHistoryQuery(shown ? '' : null)} onChoose={submitAddress} />
-        <IconButton size="sm" type="submit" label={t('打开网页')} disabled={!browser || !input.trim()}>
+        <IconButton size="sm" type="submit" label={t('打开网页')} disabled={!browser || !input.trim() || !!previewDocument}>
           <ArrowRight size={14} />
         </IconButton>
         <IconButton size="sm" label={t('刷新')} disabled={status === 'empty' || loading} onClick={refresh}>
           <RotateCw size={14} className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
         </IconButton>
-        {browser?.credentials && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
+        {browser?.credentials && !previewDocument && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
           onClick={() => { cancelPicking(); setHistoryQuery(null); setAccountsOpen(true) }}><KeyRound size={14} /></IconButton>}
         <IconButton size="sm" ref={selectButton} label={selectLabel}
           aria-pressed={selecting} className={cn('@md:w-auto @md:gap-1.5 @md:px-2', selecting && 'bg-qn-active text-qn-text')}

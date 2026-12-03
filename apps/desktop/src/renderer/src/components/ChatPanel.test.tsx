@@ -40,7 +40,7 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
   let notify!: (event: BrowserPreviewEvent) => void
   const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
   const browserPreview: BrowserPreviewApi = {
-    open, setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    open, openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
     setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }

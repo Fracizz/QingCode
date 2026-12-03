@@ -13,6 +13,7 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
   let handleEvent: ((event: BrowserPreviewEvent) => void) | undefined
   const api = {
     open: vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true),
+    openDocument: vi.fn<BrowserPreviewApi['openDocument']>().mockResolvedValue(true),
     setBounds: vi.fn<BrowserPreviewApi['setBounds']>().mockResolvedValue(undefined),
     setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
     goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
@@ -178,4 +179,48 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     vi.unstubAllGlobals()
   }
   expect(release).toHaveBeenCalledOnce()
+})
+
+it('文件文档在网页预览中运行，地址栏只读且不提供批注', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  let handleEvent: ((event: BrowserPreviewEvent) => void) | undefined
+  const api = {
+    open: vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true),
+    openDocument: vi.fn<BrowserPreviewApi['openDocument']>().mockResolvedValue(true),
+    setBounds: vi.fn<BrowserPreviewApi['setBounds']>().mockResolvedValue(undefined),
+    setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
+    goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
+    reload: vi.fn<BrowserPreviewApi['reload']>().mockResolvedValue(undefined),
+    setMarkers: vi.fn<BrowserPreviewApi['setMarkers']>().mockResolvedValue(undefined),
+    close: vi.fn<BrowserPreviewApi['close']>().mockResolvedValue(undefined),
+    onEvent: (listener) => { handleEvent = listener; return () => { handleEvent = undefined } },
+  } satisfies BrowserPreviewApi
+  vi.stubGlobal('qn', { browserPreview: api, requestPort: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const html = '<script>document.body.textContent = 1</script>'
+  const control = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <BrowserPreviewPanel scopeKey="project" draftKey="draft" document={{ name: 'demo.html', html }} onAddAnnotation={vi.fn()} />
+    </TooltipProvider>))
+    const [owner] = api.openDocument.mock.calls[0]!
+    expect(api.openDocument).toHaveBeenCalledExactlyOnceWith(owner, html)
+    expect(api.open).not.toHaveBeenCalled()
+    const input = host.querySelector('input')!
+    expect(input.value).toBe('demo.html')
+    expect(input.readOnly).toBe(true)
+    await act(() => handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: false }))
+    expect(control('标注元素').disabled).toBe(true)
+    expect(control('打开网页').disabled).toBe(true)
+    await act(() => control('刷新').click())
+    expect(api.reload).toHaveBeenCalledExactlyOnceWith(owner)
+    await act(() => handleEvent?.({ owner, type: 'error', code: 'navigation-blocked' }))
+    expect(host.textContent).toContain('文件预览不能跳转到其他页面。')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
 })
