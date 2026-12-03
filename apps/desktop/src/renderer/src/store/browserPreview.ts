@@ -9,7 +9,11 @@ export type BrowserPreviewRequest = {
   canAnnotate: boolean
   initialUrl?: string
   lastUrl?: string
+  // 从文件面板打开的 HTML 文件，存在时预览加载这份内容而不是网址。
+  document?: BrowserPreviewDocument
 }
+
+export type BrowserPreviewDocument = { name: string; html: string }
 
 export type BrowserPreviewContext = { targetId: string; cwd: string }
 
@@ -22,14 +26,17 @@ export function browserPreviewScope(targetId: string | null, cwd: string | null)
 
 export function openBrowserPreview(
   targetId: string | null, cwd: string | null, initialUrl?: string, source?: BrowserPreviewContext | null,
+  document?: BrowserPreviewDocument,
 ): void {
   const scope = browserPreviewScope(targetId, cwd)
   useBrowserPreview.setState({ request: {
     id: ++nextPreviewId,
     scope,
     initialUrl,
+    document,
     targetId: source?.targetId ?? targetId,
-    canAnnotate: !!cwd && (!source || browserPreviewScope(source.targetId, source.cwd) === scope),
+    // 文档是 data: 页面，没有可写进批注的网址。
+    canAnnotate: !document && !!cwd && (!source || browserPreviewScope(source.targetId, source.cwd) === scope),
   } })
   useDock.getState().setView('preview')
 }

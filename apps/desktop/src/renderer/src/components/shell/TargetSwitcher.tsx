@@ -308,8 +308,9 @@ export function TargetSectionHeader({
           data-qn-tip-align="start"
           onClick={onToggle}
         >
-          <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center rounded-md bg-qn-sidebar-host-fill text-qn-text" aria-hidden>
-            <TargetGlyph target={target} className="size-3.75" />
+          {/* 主机图标用无底块线框，层级靠加粗标题区分，避免灰块与图形叠成重块。 */}
+          <span className={`flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center ${current ? 'text-qn-text' : 'text-qn-muted'}`} aria-hidden>
+            <TargetGlyph target={target} className="size-3.75 stroke-[1.75]" />
           </span>
           <span
             className={`min-w-0 flex-1 truncate font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}

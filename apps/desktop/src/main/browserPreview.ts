@@ -13,6 +13,8 @@ const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 const MAX_SCREENSHOT_EDGE = 1600
 const SCREENSHOT_TIMEOUT_MS = 1500
 const MAX_MARKERS = 50
+// 与文件面板的 HTML 预览上限一致；base64 后仍低于 Chromium 2 MiB 的 URL 长度上限。
+const MAX_DOCUMENT_BYTES = 1024 * 1024
 
 function isCredentialId(value: unknown): value is string {
   return typeof value === 'string' && value.length === 36
@@ -74,6 +76,8 @@ class DesktopBrowserPreview {
   private lockedOrigin: string | null = null
   private credentialScope: { target: string; forwardedOrigin: string | null } | null = null
   private navigation = 0
+  // 打开 HTML 文件时的 data: 地址；为空表示普通网页模式。
+  private documentUrl: string | null = null
   private selection: symbol | null = null
   private closed = false
 
@@ -123,6 +127,7 @@ class DesktopBrowserPreview {
 
   open(url: URL, lockOrigin: boolean, credentialsTarget: string | null, originalOrigin: string | null): void {
     this.cancelSelection()
+    this.documentUrl = null
     this.lockedOrigin = lockOrigin ? url.origin : null
     this.credentialScope = credentialsTarget && (!lockOrigin || originalOrigin)
       ? { target: credentialsTarget, forwardedOrigin: lockOrigin ? originalOrigin : null }
@@ -146,6 +151,18 @@ class DesktopBrowserPreview {
     return await this.contents.executeJavaScriptInIsolatedWorld(CREDENTIAL_WORLD, [
       { code: `(${fillBrowserCredential.toString()})(${args})` },
     ]).then((result) => result === true, () => false)
+  }
+
+  openDocument(html: string): void {
+    this.cancelSelection()
+    this.lockedOrigin = null
+    // 文件文档不属于任何站点，不能填充网站账号。
+    this.credentialScope = null
+    // data: 文档是不透明源，读不到应用和其他站点的存储；会话分区、权限和下载限制与网页模式相同。
+    this.documentUrl = `data:text/html;charset=utf-8;base64,${Buffer.from(html, 'utf8').toString('base64')}`
+    void this.contents.loadURL(this.documentUrl).catch(() => {
+      // 主页面加载失败由 did-fail-load 上报。
+    })
   }
 
   reload(): void {
@@ -218,6 +235,13 @@ class DesktopBrowserPreview {
   private checkNavigation = (event: Electron.Event<{ url: string; isMainFrame: boolean }>): void => {
     const url = parseUrl(event.url)
     if (!event.isMainFrame && (event.url === 'about:blank' || event.url === 'about:srcdoc')) return
+    if (this.documentUrl && event.isMainFrame) {
+      // 文档只允许页内锚点跳转，链接和脚本跳转都会离开文件内容。
+      if (event.url.split('#')[0] === this.documentUrl) return
+      event.preventDefault()
+      this.report({ type: 'error', code: 'navigation-blocked' })
+      return
+    }
     if (url && (!event.isMainFrame || !this.lockedOrigin || url.origin === this.lockedOrigin)) return
     event.preventDefault()
     if (event.isMainFrame) this.report({ type: 'error', code: url ? 'outside-forwarded-origin' : 'navigation-blocked' })
@@ -326,6 +350,20 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
     }
     const config = options && typeof options === 'object' ? options as Record<string, unknown> : {}
     preview.open(url, config.lockOrigin === true, browserCredentialTarget(config.credentialsTarget), browserCredentialOrigin(config.originalOrigin))
+    return true
+  })
+  ipcMain.handle('browser-preview:open-document', (event, owner: unknown, html: unknown) => {
+    const window = senderWindow(event)
+    if (!window?.isVisible() || typeof owner !== 'string' || !owner || owner.length > 128) return false
+    if (typeof html !== 'string' || Buffer.byteLength(html, 'utf8') > MAX_DOCUMENT_BYTES) {
+      event.sender.send('browser-preview:event', { owner, type: 'error', code: 'invalid-url' } satisfies BrowserPreviewEvent)
+      return false
+    }
+    if (preview?.owner !== owner) {
+      preview?.close()
+      preview = new DesktopBrowserPreview(window, owner, () => { preview = null })
+    }
+    preview.openDocument(html)
     return true
   })
   ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))

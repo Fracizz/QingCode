@@ -55,6 +55,8 @@ export interface BrowserCredentialsApi {
 
 export interface BrowserPreviewApi {
   open(owner: string, url: string, options?: { lockOrigin?: boolean; credentialsTarget?: string; originalOrigin?: string }): Promise<boolean>
+  // 在隔离的网页视图里打开 HTML 文件内容，脚本可运行；文档内不能跳转到其他页面。
+  openDocument(owner: string, html: string): Promise<boolean>
   setBounds(owner: string, bounds: BrowserPreviewBounds | null): Promise<void>
   goBack(owner: string): Promise<void>
   reload(owner: string): Promise<void>

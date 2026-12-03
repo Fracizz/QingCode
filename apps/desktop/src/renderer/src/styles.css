@@ -24,7 +24,6 @@
   --color-qn-float: #29292b;
   --color-qn-hover: #262626;
   --color-qn-active: #2c2c2c;
-  --color-qn-sidebar-host-fill: color-mix(in srgb, var(--color-qn-text) 18%, var(--color-qn-sidebar));
   --color-qn-nav-selected: #353535;
   --color-qn-segment-track: #2c2c2c;
   --color-qn-segment-thumb: #424242;
@@ -744,14 +743,21 @@ button:disabled {
   --qn-tree-row-inset: calc(var(--spacing) * 2);
   --qn-tree-status-inset: calc(var(--spacing) * 2.5);
   --qn-tree-icon-size: 18px;
-  --qn-tree-title-start: calc(var(--qn-tree-icon-size) + var(--qn-tree-row-inset) * 2);
+  /* 行左内边距单独成变量：按主机分组时缩小它，把行底色外移而图标位置不变。 */
+  --qn-tree-row-start: var(--qn-tree-row-inset);
+  --qn-tree-title-start: calc(var(--qn-tree-row-start) + var(--qn-tree-icon-size) + var(--qn-tree-row-inset));
 }
 
 /* 按主机分组：项目整体缩进，参考线从主机图标中心正下方垂到分组末尾，表达从属关系。 */
 .qn-project-tree[data-host-guide] {
-  /* 让项目图标离参考线约 4px，避免首字母方块贴线。 */
-  --qn-tree-guide-indent: 14px;
+  /* 行底色左缘在参考线右侧约 3.5px，悬停或选中时线不压在圆角上。 */
+  --qn-tree-guide-indent: 20px;
   position: relative;
+}
+
+/* 缩进加了 6px，行内左边距同步减 6px，项目图标和会话标题仍离参考线约 5.5px。 */
+.qn-project-tree[data-host-guide] > [data-sort-row] {
+  --qn-tree-row-start: calc(var(--qn-tree-row-inset) - 6px);
 }
 
 .qn-project-tree[data-host-guide] > [data-sort-row] {

@@ -340,7 +340,7 @@ function ProjectRow({
 
   if (editing) {
     return (
-      <div className="flex min-h-8 items-center gap-(--qn-tree-row-inset) pl-(--qn-tree-row-inset) pr-1">
+      <div className="flex min-h-8 items-center gap-(--qn-tree-row-inset) pl-(--qn-tree-row-start) pr-1">
         <ProjectInitial name={project.name} />
         <input
           ref={inputRef}
@@ -376,7 +376,7 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
+      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-start) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
         active ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1 pr-2' : 'gap-(--qn-tree-row-inset) pr-(--qn-tree-status-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >

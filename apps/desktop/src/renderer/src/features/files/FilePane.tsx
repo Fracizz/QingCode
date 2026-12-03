@@ -7,6 +7,7 @@ import {
   Eye,
   Download,
   FileText,
+  Globe,
   LockKeyhole,
   MessageSquarePlus,
   PanelRightClose,
@@ -20,7 +21,9 @@ import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
+import { basename } from '../../lib/attachments'
 import { copyText } from '../../lib/clipboard'
+import { openBrowserPreview } from '../../store/browserPreview'
 import { composerDraftKey, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotation } from '../composer/projectMention'
@@ -296,6 +299,14 @@ export function FilePane({ className, scope, primary = false }: {
               {t('查看源码')}
             </button>
           </div>
+          {/* 内嵌预览停用脚本；需要交互时交给隔离的网页预览运行，内容取编辑器当前文本。 */}
+          {window.qn?.browserPreview && active.kind === 'file' && (
+            <IconButton label={t('在网页预览中运行')} size="sm" className="ml-auto"
+              onClick={() => openBrowserPreview(scope?.targetId ?? active.targetId, scope?.cwd ?? null, undefined, null,
+                { name: basename(active.path), html: active.content })}>
+              <Globe size={13} />
+            </IconButton>
+          )}
         </div>
       )}
 
