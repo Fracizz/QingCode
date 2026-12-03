@@ -86,7 +86,7 @@ export function updateChecksum(manifest: string, name: string): string | undefin
 export function isUpdateDownloadHost(host: string, source: UpdateSource): boolean {
   if (source === 'GitHub') return host === 'github.com' || host === 'release-assets.githubusercontent.com'
     || host === 'objects.githubusercontent.com'
-  return host === 'gitee.com' || host === 'giteeusercontent.com' || host.endsWith('.giteeusercontent.com')
+  return host === 'gitee.com' || host === 'foruda.gitee.com' || host === 'giteeusercontent.com' || host.endsWith('.giteeusercontent.com')
     || host === 'gitee-objects.oschina.net'
 }
 
