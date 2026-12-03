@@ -3,7 +3,8 @@ declare const __QN_GITEE_RELEASE_REPOSITORY__: string | undefined
 const repositoryPattern = /^\w[\w.-]*\/\w[\w.-]*$/
 const configuredRepository = typeof __QN_GITEE_RELEASE_REPOSITORY__ === 'string'
   ? __QN_GITEE_RELEASE_REPOSITORY__.trim() : ''
-export const giteeReleaseRepository = repositoryPattern.test(configuredRepository) ? configuredRepository : undefined
+export const giteeReleaseRepository = repositoryPattern.test(configuredRepository)
+  ? configuredRepository : 'FrancizTest_admin/qing-code'
 
 export type UpdateSource = 'GitHub' | 'Gitee'
 export type UpdatePlatform = 'windows' | 'android'

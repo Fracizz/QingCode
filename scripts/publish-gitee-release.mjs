@@ -21,17 +21,19 @@ const maxInstallerBytes = 512 * 1024 * 1024
 const notes = await readFile(new URL(`../docs/release-notes/${tag}.md`, import.meta.url), 'utf8')
 
 async function request(path, { json, file, allowMissing = false } = {}) {
-  const headers = { Accept: 'application/json', Authorization: `Bearer ${token}` }
+  const url = new URL(api + path)
+  const headers = { Accept: 'application/json' }
   let body
   if (file) {
     body = new FormData()
     body.set('access_token', token)
     body.set('file', await openAsBlob(file), basename(file))
-  } else if (json) {
-    headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(json)
+  } else {
+    // 沿用归档发行流程使用的 Gitee v5 认证和表单格式，错误仅报告不含令牌的路径。
+    url.searchParams.set('access_token', token)
+    if (json) body = new URLSearchParams(Object.entries(json))
   }
-  const response = await fetch(api + path, {
+  const response = await fetch(url, {
     method: body ? 'POST' : 'GET', headers, body,
     redirect: 'error', signal: AbortSignal.timeout(file ? 600_000 : 30_000),
   })
@@ -88,7 +90,7 @@ async function main() {
     }
     const release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true }) ??
       await request('/releases', { json: {
-        access_token: token, tag_name: tag, name: `QingCode Next ${version}`, body: notes,
+        tag_name: tag, name: `QingCode Next ${version}`, body: notes,
         prerelease: version.includes('-beta.'), target_commitish: revision,
       } })
     if (release.tag_name !== tag || !Number.isSafeInteger(release.id) || release.id <= 0) throw new Error('Invalid Gitee release response')
@@ -102,6 +104,7 @@ async function main() {
       const prior = existing.find((attachment) => attachment.name === name)
       if (prior && prior.size !== size) throw new Error(`Gitee already holds a different attachment named ${name}`)
       if (!prior) {
+        console.log(`Uploading ${name} to Gitee`)
         const uploaded = await request(endpoint, { file })
         if (uploaded.name !== name || uploaded.size !== size) throw new Error(`Gitee did not confirm upload of ${name}`)
       }
