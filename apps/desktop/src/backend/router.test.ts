@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { logId } from '../../../../packages/server/src/log'
+import { BackendDiagnostics } from './diagnostics'
 import { BackendRouter, RouterError, toWireError, type WirePort } from './router'
 
 class FakePort implements WirePort {
@@ -196,4 +198,59 @@ describe('toWireError', () => {
     expect(toWireError(new Error('boom'))).toEqual({ code: 'internal', message: 'boom' })
     expect(toWireError('boom')).toEqual({ code: 'internal', message: 'boom' })
   })
+})
+
+it('记录桌面与手机发送的确认或超时，并用转发请求 ID 关联且省略正文', async () => {
+  vi.useFakeTimers()
+  try {
+    const logger = { info: vi.fn(), warn: vi.fn() }
+    const router = new BackendRouter(new BackendDiagnostics(logger))
+    const send = vi.fn()
+    router.register('codex.send', send)
+    const targetId = 'target'
+    const msg = { id: 'c1', method: 'turn/start', params: { input: ['private prompt'] } }
+    await router.invoke('codex.send', { targetId, agent: 'claude', msg })
+    router.emit('codex.recv', { targetId, agent: 'claude', seq: null, msg: { id: msg.id, result: {} } })
+    expect(logger.info.mock.calls.flat()).toEqual(expect.arrayContaining([
+      expect.stringContaining(`agent=claude method=turn/start request=${logId(msg.id)} outcome=acknowledged`),
+    ]))
+
+    const mobile = new AbortController()
+    await router.invoke('codex.send', { targetId, agent: 'pi', msg }, {
+      signal: mobile.signal,
+      receive: vi.fn(),
+    })
+    const forwardedId = send.mock.lastCall?.[0].msg.id
+    expect(forwardedId).not.toBe(msg.id)
+    mobile.abort(new DOMException('private timeout text', 'TimeoutError'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`agent=pi method=turn/start request=${logId(forwardedId)} outcome=timeout`),
+    )
+    const logged = [...logger.info.mock.calls, ...logger.warn.mock.calls].flat().join(' ')
+    expect(logged).not.toContain('private')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('等待桌面发送回包超过 30 秒时记录超时', async () => {
+  vi.useFakeTimers()
+  try {
+    const logger = { info: vi.fn(), warn: vi.fn() }
+    const router = new BackendRouter(new BackendDiagnostics(logger))
+    router.register('codex.send', vi.fn())
+    await router.invoke('codex.send', { targetId: 'local', msg: { id: 'c1', method: 'turn/steer' } })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(logger.warn).toHaveBeenCalledOnce()
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('source=desktop target='),
+    )
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`agent=codex method=turn/steer request=${logId('c1')} outcome=timeout`),
+    )
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -716,6 +716,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     await act(() => host.querySelector<HTMLButtonElement>('button[data-search-result]')!.click())
     const projectRow = host.querySelector<HTMLButtonElement>('button[data-qn-tip="Alpha"]')!
     expect(document.activeElement).toBe(projectRow)
+    expect(projectRow.hasAttribute('data-project-revealed')).toBe(true)
     expect(scrolled).toEqual([threadRow, projectRow])
     expect(scrollOptions.at(-1)?.block).toBe('center')
     expect(projectRow.getAttribute('aria-current')).toBe('location')
@@ -724,6 +725,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
 
     // 搜索框为空时仍展示项目树，点击项目也应退出搜索并定位。
     await act(() => button.click())
+    expect(projectRow.hasAttribute('data-project-revealed')).toBe(false)
     expect(host.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')?.value).toBe('')
     expect(host.querySelector('button[data-search-result]')).toBeNull()
     await act(() => projectRow.click())
@@ -741,6 +743,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
       mixedOrder: [other.id, project.id],
     })))
     expect(scrolled).toEqual([threadRow, projectRow, projectRow, projectRow])
+    expect(scrollOptions.at(-1)?.block).toBe('center')
 
     // 同名项目跨主机时定位点击的那行，而不是保留在当前项目上。
     const localAlpha = { ...project, id: 'alpha-local', targetId: LOCAL_TARGET.id, path: '/local/Alpha' }

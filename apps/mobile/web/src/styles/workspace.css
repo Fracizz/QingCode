@@ -730,6 +730,11 @@
   }
 }
 
+:where(:root[data-qn-narrow-viewport]) .qn-workspace-sort > button {
+  padding-inline: 4px;
+  font-size: var(--text-compact);
+}
+
 .qn-hint {
   margin: 6px 2px 0;
   color: var(--color-qn-dim);

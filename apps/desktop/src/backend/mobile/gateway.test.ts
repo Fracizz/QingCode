@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
@@ -987,6 +987,26 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('网页版资源缺失时显示 503 提示页，资源请求仍返回 JSON', async () => {
+    const host = { Host: 'qingcode.example.test' }
+    const index = join(userData, 'web', 'index.html')
+    const backup = `${index}.backup`
+    await rename(index, backup)
+    gateway!.setWebOrigin('https://qingcode.example.test')
+    try {
+      const page = await requestJson('/web/', 'GET', undefined, undefined, host)
+      expect(page.status).toBe(503)
+      expect(page.headers['content-type']).toBe('text/html; charset=utf-8')
+      expect(page.text).toContain('手机网页版资源暂不可用')
+      const asset = await requestJson('/web/assets/index-missing.js', 'GET', undefined, undefined, host)
+      expect(asset.status).toBe(404)
+      expect(asset.json()).toMatchObject({ error: { code: 'web_unavailable' } })
+    } finally {
+      gateway!.setWebOrigin('')
+      await rename(backup, index)
+    }
+  })
+
   it('只向手机转发用户交互，并且回复必须属于同一目标和 Agent 的审批', async () => {
     const { token } = await deviceStore.add({ name: '审批测试手机', ip: '127.0.0.1', now })
     const reply = (agent: string, id: number, result: unknown) => requestJson('/rpc', 'POST', {
@@ -1085,7 +1105,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect((await requestJson('/probe', 'GET')).status).toBe(200)
   })
 
-  it('同一个 TCP 转发端口承载 App 的 TLS 和已配置对外地址的网页 HTTP', async () => {
+  it('同一个 TCP 转发端口承载 App 的 TLS 和网页 HTTP，IP 入口可自动识别', async () => {
     const sockets = new Set<Socket>()
     const proxy = createTcpServer((client) => {
       const upstream = connectTcp(port, '127.0.0.1')
@@ -1116,7 +1136,40 @@ describe('手机网关 HTTPS 集成', () => {
     const web = { Host: host }
     try {
       gateway!.configureWebHttp(true)
-      expect((await requestJson('/web/', 'GET', undefined, undefined, web, remotePort)).status).toBe(404)
+      const ipWeb = { Host: `203.0.113.31:${remotePort}` }
+      const ipOrigin = `http://${ipWeb.Host}`
+      const ipRequest = (path: string, method = 'GET', body?: unknown, headers?: Record<string, string>) =>
+        requestJson(path, method, body, undefined, { ...ipWeb, ...headers }, remotePort)
+      expect((await ipRequest('/web')).headers.location).toBe('/web/')
+      expect((await ipRequest('/web/')).status).toBe(200)
+      expect((await requestJson('/web/probe', 'GET', undefined, undefined, { Host: `[2001:db8::31]:${remotePort}` }, remotePort)).status).toBe(200)
+      const code = { code: PAIR_CODE }
+      expect((await ipRequest('/web/session', 'POST', code, { Origin: origin })).status).toBe(403)
+      const ipPair = await ipRequest('/web/session', 'POST', code, { Origin: ipOrigin })
+      expect(ipPair.status).toBe(200)
+      const ipCookie = ipPair.headers['set-cookie']![0]!
+      expect(ipCookie.startsWith(`qn-mobile-${remotePort}=`)).toBe(true)
+      const ipSession = ipPair.json() as { id: string }
+      const ipHeaders = { Cookie: ipCookie.split(';')[0]!, 'X-QingCode-Device': ipSession.id, Origin: ipOrigin }
+      expect((await ipRequest('/web/rpc', 'POST', { method: 'targets.list' }, ipHeaders)).json()).toEqual([LOCAL_TARGET])
+      expect((await ipRequest('/web/session', 'DELETE', undefined, ipHeaders)).status).toBe(200)
+
+      const pageError = await requestJson('/web', 'GET', undefined, undefined, web, remotePort)
+      expect(pageError.status).toBe(404)
+      expect(pageError.headers).toMatchObject({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      expect(pageError.headers.location).toBeUndefined()
+      expect(pageError.text).toContain('无法从此地址打开手机网页版')
+      expect(pageError.text).toContain('网页版外部地址')
+      const head = await requestJson('/web/', 'HEAD', undefined, undefined, web, remotePort)
+      expect(head.status).toBe(404)
+      expect(head.headers['content-length']).toBe(pageError.headers['content-length'])
+      expect(head.text).toBe('')
+      const english = await requestJson('/web/', 'GET', undefined, undefined, { ...web, 'Accept-Language': 'en-US,zh;q=0.5' }, remotePort)
+      expect(english.text).toContain('<html lang="en">')
+      expect(english.text).toContain('The mobile web app is unavailable at this address')
+      const apiError = await requestJson('/web/probe', 'GET', undefined, undefined, { ...web, 'X-Forwarded-Host': ipWeb.Host }, remotePort)
+      expect(apiError.status).toBe(404)
+      expect(apiError.json()).toMatchObject({ error: { code: 'not_found' } })
       gateway!.configureWebHttp(true, [host])
       const [page, probe] = await Promise.all([
         requestJson('/web', 'GET', undefined, undefined, web, remotePort),

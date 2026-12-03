@@ -42,11 +42,6 @@
   color: var(--color-qn-archive-text);
 }
 
-.qn-archive-action .qn-sheet-action-icon {
-  background: color-mix(in srgb, var(--color-qn-archive-text) 5%, transparent);
-  color: inherit;
-}
-
 .qn-archive-action:enabled:active {
   background: var(--color-qn-archive-active);
 }

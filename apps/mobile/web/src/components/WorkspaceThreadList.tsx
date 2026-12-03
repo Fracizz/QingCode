@@ -76,7 +76,7 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
 
   return (
     <div className="qn-list-group qn-list-plain">
-      <SortableList items={shown} itemKey={workspaceThreadKey} disabled={searching || !desktopId} className=""
+      <SortableList items={shown} itemKey={workspaceThreadKey} handle=".qn-thread-content" disabled={searching || !desktopId} className=""
         label={t('{name} 的对话', { name: project.name })}
         onMove={(from, to) => {
           // 预览的末项可能是当前对话，拖动时按完整列表中的位置保存。

@@ -166,7 +166,7 @@ describe('MobileService', () => {
     await listener.close()
     await service.saveSettings({ enabled: true, port: listener.port, password: 'Pair.Code!', webHttpEnabled: true })
 
-    const host = '192.0.2.1:38500'
+    const host = 'qingcode.example.test:38500'
     const request = (path: string) => new Promise<{ status?: number; location?: string; body: string }>((resolve, reject) => {
       get({ hostname: '127.0.0.1', port: listener.port, path, headers: { Host: host } }, (response) => {
         response.setEncoding('utf8')

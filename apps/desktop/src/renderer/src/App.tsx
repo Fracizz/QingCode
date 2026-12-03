@@ -28,7 +28,7 @@ import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
-import { call } from './lib/backend'
+import { call, on } from './lib/backend'
 import { friendlyError } from './lib/errors'
 import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
@@ -164,6 +164,9 @@ export default function App() {
   )
 
   useEffect(() => useRateLimits.getState().init(), [])
+  useEffect(() => on('projects.changed', ({ targetId }) => {
+    void useProjects.getState().load(targetId)
+  }), [])
 
   useEffect(() => {
     // 自动连接后会立即读取模型和额度，先取目标配置里的 Agent 路径与配置目录。
@@ -187,7 +190,6 @@ export default function App() {
     if (useCodex.getState().currentTargetId !== selectedId) useCodex.getState().setContext(selectedId, null)
     useProjects.getState().setActiveTarget(selectedId)
     useRateLimits.getState().setActiveTarget(selectedId)
-    void useProjects.getState().load(selectedId)
   }, [selectedId])
 
   // 全局快捷键：Ctrl+B 侧栏、Ctrl+N 新会话（草稿态，发第一条消息时才创建）、Ctrl+P 快速打开文件；

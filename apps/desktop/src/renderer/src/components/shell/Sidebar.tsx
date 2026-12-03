@@ -482,7 +482,7 @@ export function Sidebar({
         {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
           onOpen={openSearchResult} onClose={closeSearch} />}
 
-        <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1">
+        <div ref={listRef} hidden={!!keyword} className="qn-workspace-project-list qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1">
           {!loaded && !loadError && (
             <div className="space-y-1.5 px-2 py-2">
               {[0, 1, 2].map((key) => (

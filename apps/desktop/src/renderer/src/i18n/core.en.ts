@@ -42,7 +42,7 @@ export default {
 
   // 轮次与发送队列
   '当前没有运行中的 turn': 'No turn is running',
-  '已请求中断当前 turn': 'Requested to interrupt the current turn',
+  '已发送停止请求': 'Stop request sent',
   '中断失败': 'Failed to interrupt',
   '上一轮未完成，队列已暂停': 'The previous turn did not complete. Queue paused',
   '对话已有正在执行的轮次，请等待完成后再发送': 'A turn is already running. Wait for it to finish before sending',

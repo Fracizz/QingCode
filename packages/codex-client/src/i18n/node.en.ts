@@ -2,6 +2,18 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '请选择要安装项目 Skill 的 Agent。': 'Choose an agent for the project skill.',
+  '请通过 SSH 安装项目 Skill。': 'Install the project skill over SSH.',
+  '自动信任目录必须是目标机上的绝对路径。': 'The trust root must be an absolute path on the target host.',
+  '电脑上的连接授权已关闭或已失效。': 'This connection is no longer authorized on the desktop.',
+  '目标没有返回有效的项目目录。': 'The target did not return a valid project directory.',
+  '此接口只供项目工具内部使用。': 'This endpoint is reserved for the project tool.',
+  '项目工具不可用，请在已授权的对话中重新发起请求。': 'The project tool is unavailable. Retry from an authorized conversation.',
+  '项目工具正忙，请稍后重试。': 'The project tool is busy. Try again shortly.',
+  '电脑未返回项目操作结果，请先查询项目列表。': 'The desktop did not return a result. Check the project list before retrying.',
+  '需要目标机上的绝对目录路径。': 'An absolute directory path on the target host is required.',
+  '目标机上的目录不存在或无法访问。': 'The directory on the target host does not exist or cannot be accessed.',
+  '项目 CLI 只接受目标机上的本机连接。': 'The project CLI can only connect from the target host.',
   '请在运行 QingCode 服务的目标机配置 ANTHROPIC_API_KEY，再重启服务后使用 Claude':
     'To use Claude, set ANTHROPIC_API_KEY on the target machine running the QingCode service, then restart the service.',
   'Claude 未使用 ANTHROPIC_API_KEY 认证，请在目标机检查官方 CLI 的认证配置':

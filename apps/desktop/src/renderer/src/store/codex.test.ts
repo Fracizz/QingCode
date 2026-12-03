@@ -228,6 +228,49 @@ describe('归档会话', () => {
     expect(applyThreadPrefs(threads, prefs)).toHaveLength(2)
   })
 
+  it('从指定目标和项目读取三种 Agent 的归档，批量恢复时单项失败不影响其余对话', async () => {
+    const store = useCodex.getState
+    const targetId = 'remote'
+    const cwd = '/work'
+    const agents = ['codex', 'claude', 'pi'] as const
+    const restored = new Set<string>()
+    const thread = oldThread('shared')
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const agent = params?.agent ?? 'codex'
+      if (msg?.method === 'thread/list') {
+        const data = msg.params?.cwd === cwd && restored.has(agent) !== !!msg.params.archived ? [thread] : []
+        emitRecv({ id: msg.id, result: { data } }, agent, params?.targetId)
+      } else if (msg?.method === 'thread/unarchive') {
+        if (agent === 'claude') {
+          emitRecv({ id: msg.id, error: { code: -32000, message: '目标机恢复失败' } }, agent, params?.targetId)
+        } else {
+          restored.add(agent)
+          emitRecv({ method: 'thread/unarchived', params: { threadId: thread.id } }, agent, params?.targetId)
+          emitRecv({ id: msg.id, result: { thread } }, agent, params?.targetId)
+        }
+      } else {
+        return fakeCall(method, params)
+      }
+      return Promise.resolve({})
+    })
+    const { threads, error } = await store().listArchivedThreads(targetId, { cwd })
+    expect(error).toBeNull()
+    expect(threads.map(({ agent }) => agent).sort()).toEqual([...agents].sort())
+    expect(await store().restoreProjectThreads(targetId, cwd, threads)).toEqual(new Map([['claude:shared', '目标机恢复失败']]))
+    await vi.waitFor(() => {
+      expect(threadListFor(store(), targetId, cwd)?.loading).toBe(false)
+      expect(threadListFor(store(), targetId, cwd)?.threads.map(({ agent }) => agent).sort()).toEqual(['codex', 'pi'])
+    })
+    const requests = callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/list')
+    expect(requests.map(([, params]) => [params.targetId, params.msg.params.cwd])).toEqual(
+      Array.from({ length: 6 }, () => [targetId, cwd]),
+    )
+    expect(useThreadPrefs.getState().byTarget[targetId]?.restoredAt).toEqual({
+      'codex:shared': expect.any(Number), 'pi:shared': expect.any(Number),
+    })
+  })
+
   it('等待各 Agent 的首批归档，只在后续页返回前显示顺序已确定的对话', async () => {
     const store = useCodex.getState
     await Promise.all((['codex', 'claude', 'pi'] as const).map((agent) => store().ensureOpen('local', agent)))
@@ -684,6 +727,33 @@ it('同范围会话列表复用在途请求，不同目标和目录仍各自加�
   expect(threadListFor(store(), 'local', '/a')?.threads.map(({ id }) => id)).toEqual(['new-a'])
   expect(threadListFor(store(), 'remote', '/b')?.threads.map(({ id }) => id)).toEqual(['remote-b'])
   expect(currentThreads(store()).map(({ id }) => id)).toEqual(['local-b'])
+})
+
+it('Claude 和 pi 尚未就绪时先展示 Codex 的首批会话', async () => {
+  const scope = { targetId: 'local', cwd: '/work' }
+  let release!: () => void
+  const slow = new Promise<void>((resolve) => { release = resolve })
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (params?.method === 'codex.open' && params.params?.agent !== 'codex') await slow
+    const msg = params?.msg
+    if (method === 'codex.send' && params?.agent === 'codex' && msg?.method === 'thread/list') {
+      emitRecv({ id: msg.id, result: { data: [{ id: 'first', cwd: scope.cwd }] } })
+      return {}
+    }
+    return fakeCall(method, params)
+  })
+  const store = useCodex.getState
+  const listing = store().refreshThreads(scope)
+  try {
+    await vi.waitFor(() => expect(threadListFor(store(), scope.targetId, scope.cwd)).toMatchObject({
+      loading: true, threads: [{ id: 'first', agent: 'codex' }],
+    }))
+    expect(callMock.mock.calls.filter(([, params]) => params?.method === 'codex.probe')).toHaveLength(1)
+  } finally {
+    release()
+    await listing
+  }
+  expect(threadListFor(store(), scope.targetId, scope.cwd)).toMatchObject({ loading: false, error: null })
 })
 
 it.each(['codex', 'claude', 'pi'] as const)('%s 列表补页超时后保留缓存和已读页，重试成功后更新列表', async (agent) => {

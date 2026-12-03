@@ -1,5 +1,6 @@
 import { t } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { startBrowserBack } from './browserBack'
 import { browserBuild } from './browserGateway'
 import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
@@ -71,7 +72,9 @@ export function App() {
     const dispose = init()
     const goBack = () => closeTopSheet() || useApp.getState().goBack()
     window.__qnBack = goBack
+    const stopBrowserBack = browserBuild ? startBrowserBack(goBack) : undefined
     return () => {
+      stopBrowserBack?.()
       stopObserving()
       dispose()
       if (window.__qnBack === goBack) delete window.__qnBack

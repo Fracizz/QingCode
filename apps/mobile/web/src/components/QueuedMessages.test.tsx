@@ -23,6 +23,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   const send = vi.fn().mockResolvedValue(true)
   const save = vi.fn().mockResolvedValue(true)
   const retry = vi.fn().mockResolvedValue(undefined)
+  let finishSteer: (sent: boolean) => void = () => {}
+  const steer = vi.fn(() => new Promise<boolean>((resolve) => { finishSteer = resolve }))
   const message: QueuedSend = {
     id: 'message', text: '排队正文 /plan 继续 /review', annotations: [], delegate: false, overrides: {}, attachments: [
       { type: 'skill', name: 'review', path: '/review/SKILL.md' },
@@ -42,7 +44,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
         eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message] },
-        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, retryQueuedSend: retry,
+        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, retryQueuedSend: retry, steerQueuedSend: steer,
       })
       root.render(<QueuedMessages running canSteer />)
     })
@@ -57,6 +59,12 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect([...host.querySelectorAll('li button')].slice(0, 3)
       .map((item) => item.getAttribute('aria-label') ?? item.textContent))
       .toEqual(['引导', '更多操作', '移除排队消息 1'])
+    await act(() => button('引导').click())
+    expect(steer).toHaveBeenCalledExactlyOnceWith(message.id)
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('发送中')
+    expect(button('引导').disabled).toBe(true)
+    await act(() => finishSteer(false))
+    expect(button('引导').disabled).toBe(false)
     await act(() => button('更多操作').click())
     expect(host.querySelector('dialog blockquote')?.textContent).toBe(message.text)
     expect([...host.querySelectorAll('dialog button')].map((item) => item.textContent))

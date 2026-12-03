@@ -378,46 +378,48 @@
  * 用内边距而非 max-width 收窄，滚动条与下拉刷新区域仍贴屏幕边缘；百分比相对容器宽度，不受安全区影响。
  */
 @media (min-width: 720px) {
-  .qn-app {
-    --qn-column: 760px;
-  }
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-app {
+      --qn-column: 760px;
+    }
 
-  .qn-body,
-  .qn-footer {
-    padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
-  }
+    .qn-body,
+    .qn-footer {
+      padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
+    }
 
-  /* 排队、引导区是对话页里独立的卡片，跟随阅读列对齐输入框。 */
-  .qn-queue {
-    margin-inline: max(12px, calc((100% - var(--qn-column)) / 2));
-  }
+    /* 排队、引导区是对话页里独立的卡片，跟随阅读列对齐输入框。 */
+    .qn-queue {
+      margin-inline: max(12px, calc((100% - var(--qn-column)) / 2));
+    }
 
-  .qn-footer.qn-composer-footer {
-    padding-inline: max(12px, calc((100% - var(--qn-column)) / 2));
-  }
+    .qn-footer.qn-composer-footer {
+      padding-inline: max(12px, calc((100% - var(--qn-column)) / 2));
+    }
 
-  /* 顶栏内容与阅读列对齐，返回键不再远离正文。 */
-  .qn-header {
-    padding-inline: max(12px, calc((100% - var(--qn-column)) / 2 - 8px));
-  }
+    /* 顶栏内容与阅读列对齐，返回键不再远离正文。 */
+    .qn-header {
+      padding-inline: max(12px, calc((100% - var(--qn-column)) / 2 - 8px));
+    }
 
-  .qn-header.qn-chat-header {
-    padding-inline: max(16px, calc((100% - var(--qn-column)) / 2 - 4px));
-  }
+    .qn-header.qn-chat-header {
+      padding-inline: max(16px, calc((100% - var(--qn-column)) / 2 - 4px));
+    }
 
-  /* 底部弹层在宽屏上收成居中卡片，四角圆角并离开屏幕底边，不再像手机那样贴底铺满。 */
-  .qn-dialog[open]:is(:not([data-placement]), [data-placement="bottom"]) {
-    align-items: center;
-  }
+    /* 底部弹层在宽屏上收成居中卡片，四角圆角并离开屏幕底边，不再像手机那样贴底铺满。 */
+    .qn-dialog[open]:is(:not([data-placement]), [data-placement="bottom"]) {
+      align-items: center;
+    }
 
-  .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel {
-    max-height: 80%;
-    border-radius: var(--qn-float-radius);
-    padding-bottom: 16px;
-  }
+    .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel {
+      max-height: 80%;
+      border-radius: var(--qn-float-radius);
+      padding-bottom: 16px;
+    }
 
-  .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel::before {
-    display: none;
+    .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel::before {
+      display: none;
+    }
   }
 }
 

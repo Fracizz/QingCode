@@ -43,6 +43,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
   const opening = new Map<string, Promise<boolean>>()
   const restartEpochs = new Map<string, number>()
   const probing = new Map<string, Promise<void>>()
+  const agentProbes = new Map<string, Promise<void>>()
   // 流式增量先缓冲、定时合并成一次 set（见 createDeltaBuffer）；其他通知和任何会话写入前都会先冲刷，保证写入顺序不变。
   const deltas = createDeltaBuffer((key, list) => {
     set((state) => {
@@ -291,6 +292,67 @@ export function createCodexSessions({ get, set }: CodexStore, {
     return task
   }
 
+  const probeAgent = async (targetId: string, agent: AgentKind, force = false): Promise<void> => {
+    const key = sessionKey(targetId, agent)
+    const busy = agentProbes.get(key)
+    if (busy) {
+      if (!force) return busy
+      await busy.catch(() => undefined)
+      return probeAgent(targetId, agent, true)
+    }
+    const task = (async () => {
+      const session = get().sessions[key]
+      if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent)) {
+        if (force) void useModels.getState().load(targetId, agent, session.rpc, true)
+        prefetchSkills(session, force)
+        patchAgent(targetId, agent, {
+          state: 'ready',
+          ...(session.agentVersion ? { version: session.agentVersion } : {}),
+        })
+        return
+      }
+      if (agent === 'codex') {
+        patchAgent(targetId, agent, { state: 'checking' })
+        let status: AgentAvailability
+        try {
+          const { codexPath } = openParams(targetId, agent)
+          const result = await call('server.req', { targetId, method: 'codex.probe', params: { codexPath } })
+          const available = (result as ServerResult<'codex.probe'> | undefined)?.available
+          status = available === true ? { state: 'ready' }
+            : available === false ? { state: 'unavailable' } : { state: 'unknown' }
+        } catch (err) {
+          // 旧 daemon 没有此方法。保留未知状态，用户仍能正常打开对话。
+          status = (err as { code?: unknown })?.code === 'method' ? { state: 'unknown' } : classifyAgentOpenError(agent, err)
+        }
+        const current = get().sessions[key]
+        if (current === session && !current?.opening) patchAgent(targetId, agent, status)
+        return
+      }
+      const status = statusFor(targetId, agent)
+      if (
+        !force && session && !session.opening && session.openFailedAt != null &&
+        Date.now() - session.openFailedAt < OPEN_RETRY_COOLDOWN_MS &&
+        (status?.state === 'unavailable' || status?.state === 'error')
+      ) return
+      patchAgent(targetId, agent, { state: 'checking' })
+      const ok = await ensureOpen(targetId, agent, false)
+      const after = get().sessions[key]
+      patchAgent(
+        targetId,
+        agent,
+        ok
+          ? { state: 'ready', ...(after?.agentVersion ? { version: after.agentVersion } : {}) }
+          : classifyAgentOpenError(agent, after?.openFailure ?? new Error(after?.openError ?? '')),
+      )
+    })()
+    agentProbes.set(key, task)
+    try {
+      await task
+    } finally {
+      agentProbes.delete(key)
+    }
+  }
+
   const probeAgents = async (targetId: string, force = false): Promise<void> => {
     const busy = probing.get(targetId)
     if (busy) {
@@ -299,53 +361,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       return probeAgents(targetId, true)
     }
     const task = (async () => {
-      // 各 Agent 独立检测，Codex 可用性检查只读目标机文件。
-      await Promise.all(AGENTS.map(async (agent) => {
-        const key = sessionKey(targetId, agent)
-        const session = get().sessions[key]
-        if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent)) {
-          if (force) void useModels.getState().load(targetId, agent, session.rpc, true)
-          prefetchSkills(session, force)
-          patchAgent(targetId, agent, {
-            state: 'ready',
-            ...(session.agentVersion ? { version: session.agentVersion } : {}),
-          })
-          return
-        }
-        if (agent === 'codex') {
-          patchAgent(targetId, agent, { state: 'checking' })
-          let status: AgentAvailability
-          try {
-            const { codexPath } = openParams(targetId, agent)
-            const result = await call('server.req', { targetId, method: 'codex.probe', params: { codexPath } })
-            const available = (result as ServerResult<'codex.probe'> | undefined)?.available
-            status = available === true ? { state: 'ready' }
-              : available === false ? { state: 'unavailable' } : { state: 'unknown' }
-          } catch (err) {
-            // 旧 daemon 没有此方法。保留未知状态，用户仍能正常打开对话。
-            status = (err as { code?: unknown })?.code === 'method' ? { state: 'unknown' } : classifyAgentOpenError(agent, err)
-          }
-          const current = get().sessions[key]
-          if (current === session && !current?.opening) patchAgent(targetId, agent, status)
-          return
-        }
-        const status = statusFor(targetId, agent)
-        if (
-          !force && session && !session.opening && session.openFailedAt != null &&
-          Date.now() - session.openFailedAt < OPEN_RETRY_COOLDOWN_MS &&
-          (status?.state === 'unavailable' || status?.state === 'error')
-        ) return
-        patchAgent(targetId, agent, { state: 'checking' })
-        const ok = await ensureOpen(targetId, agent, false)
-        const after = get().sessions[key]
-        patchAgent(
-          targetId,
-          agent,
-          ok
-            ? { state: 'ready', ...(after?.agentVersion ? { version: after.agentVersion } : {}) }
-            : classifyAgentOpenError(agent, after?.openFailure ?? new Error(after?.openError ?? '')),
-        )
-      }))
+      await Promise.all(AGENTS.map((agent) => probeAgent(targetId, agent, force)))
       set((state) => {
         if (state.currentTargetId !== targetId || state.currentThreadId) return state
         const nextAgent = defaultFor(targetId)
@@ -383,7 +399,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
     try {
       await interruptTurn(session.rpc, threadId, turnId)
-      set({ notice: t('已请求中断当前 turn') })
+      set({ notice: t('已发送停止请求') })
     } catch (err) {
       set({ error: friendlyError(err, t('中断失败')) })
     }
@@ -564,6 +580,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
-  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgents,
+  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgent, probeAgents,
     interruptFor, requireThreadSession, withSession, init }
 }

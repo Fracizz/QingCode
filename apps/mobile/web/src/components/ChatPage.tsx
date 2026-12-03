@@ -3,6 +3,7 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, bra
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
+import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserViewport'
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
@@ -40,16 +41,22 @@ const NO_ITEMS: ItemView[] = []
 const NO_TURN_OPENERS = new Map<string, string>()
 // 手机版不提供 Git 差异，/diff 不出现在命令列表里，输入后按普通文本发送。
 const MOBILE_HIDDEN_COMMANDS: readonly ChatCommandId[] = ['diff']
-const WIDE_CHAT = '(min-width: 900px)'
+const WIDE_CHAT_WIDTH = 900
+const WIDE_CHAT = `(min-width: ${WIDE_CHAT_WIDTH}px)`
 
 function subscribeToChatWidth(notify: () => void) {
   const media = window.matchMedia?.(WIDE_CHAT)
+  const unsubscribe = subscribeToBrowserWidth(notify)
   media?.addEventListener('change', notify)
-  return () => media?.removeEventListener('change', notify)
+  return () => {
+    media?.removeEventListener('change', notify)
+    unsubscribe()
+  }
 }
 
 function isWideChat() {
-  return window.matchMedia?.(WIDE_CHAT).matches ?? false
+  const width = getCorrectedBrowserWidth()
+  return width === null ? window.matchMedia?.(WIDE_CHAT).matches ?? false : width >= WIDE_CHAT_WIDTH
 }
 
 export function ChatPage() {

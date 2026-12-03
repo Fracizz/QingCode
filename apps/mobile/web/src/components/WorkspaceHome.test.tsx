@@ -6,10 +6,12 @@ import { expect, it, vi } from 'vitest'
 import { archivedThreadKey, sessionKey } from '../agents'
 import { App } from '../App'
 import { useMobilePreferences } from '../mobilePreferences'
+import { LONG_PRESS_MS } from '../sortable'
 import { useApp, type AgentSession } from '../store'
 import { MobileCodexTransport } from '../transport'
 import type { Connection } from '../types'
 import { useWorkspace, type WorkspaceThread } from '../workspace'
+import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
 
 function mockDialogMethods() {
@@ -144,6 +146,78 @@ it('项目对话数控制整组折叠，显示更多只调整预览条数，搜�
     useApp.setState(app)
     useWorkspace.setState(workspace)
     useMobilePreferences.setState(preferences)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([['工作台', WorkspaceHome], ['项目对话页', ThreadsPage]] as const)('%s 的重命名弹层不会触发会话排序', async (_, Page) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const restoreDialog = mockDialogMethods()
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const connection: Connection = {
+    id: 'sorting-desktop', host: 'localhost', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
+  }
+  const project = { id: 'demo', targetId: 'local', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
+  const threads: WorkspaceThread[] = ['第一条', '第二条'].map((title, index) => ({
+    id: `thread-${index}`, title, preview: '', cwd: project.path, updatedAt: 2 - index,
+    agent: 'codex', targetId: project.targetId, projectId: project.id,
+  }))
+
+  function touch(target: Element, type: 'touchstart' | 'touchmove' | 'touchend', y: number) {
+    const point = { identifier: 1, clientX: 80, clientY: y }
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] })
+    target.dispatchEvent(event)
+  }
+
+  try {
+    await act(() => {
+      useApp.setState({ activeId: connection.id, connections: [connection], eventsConnected: false, selectedProjectId: project.id,
+        projects: [project], threads, refreshThreads: vi.fn().mockResolvedValue(undefined) })
+      useWorkspace.setState({ tab: 'sessions', projects: { [connection.id]: { loading: false, error: false, loaded: true, items: [project] } },
+        threads: { [connection.id]: threads } })
+      root.render(<Page />)
+    })
+    const list = host.querySelector<HTMLElement>('.qn-sortable[aria-label="示例项目 的对话"]')!
+    const more = list.querySelector<HTMLButtonElement>('button[aria-label="第一条 的对话操作"]')!
+    await act(() => more.click())
+    const rename = [...list.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '重命名')!
+    await act(() => {
+      touch(rename, 'touchstart', 100)
+      vi.advanceTimersByTime(LONG_PRESS_MS)
+    })
+    expect(list.dataset.sorting).toBe('false')
+    await act(() => {
+      touch(rename, 'touchend', 100)
+      rename.click()
+    })
+    expect(list.querySelector<HTMLInputElement>('input[aria-label="对话名称"]')?.value).toBe('第一条')
+    await act(() => list.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
+
+    const rows = list.querySelectorAll<HTMLElement>(':scope > [data-sort-index]')
+    rows.forEach((row, index) => { row.getBoundingClientRect = () => new DOMRect(0, 48 * index, 200, 48) })
+    const content = rows[1]!.querySelector('.qn-thread-content')!
+    await act(() => {
+      touch(content, 'touchstart', 72)
+      vi.advanceTimersByTime(LONG_PRESS_MS)
+    })
+    expect(list.dataset.sorting).toBe('true')
+    await act(() => {
+      touch(content, 'touchmove', 24)
+      touch(content, 'touchend', 24)
+    })
+    expect(list.querySelector('.qn-thread-title')?.textContent).toBe('第二条')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(app)
+    useWorkspace.setState(workspace)
+    restoreDialog()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

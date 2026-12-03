@@ -6,7 +6,7 @@ export default {
   '启用': 'Enable',
   '本轮交付卡片': 'Turn delivery card',
   '显示本轮交付卡片': 'Show turn delivery card',
-  '主对话足够宽时，在右侧显示待处理事项、子代理、本轮文件改动和验证结果。': 'Show pending actions, subagents, changed files, and checks on the right when the main chat is wide enough.',
+  '主对话足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。': 'Show pending actions, subagents, background tasks, changed files, and checks on the right when the main chat is wide enough.',
   '添加预设': 'Add preset',
   '编辑预设': 'Edit preset',
   '编辑预设 {name}': 'Edit preset {name}',

@@ -7,6 +7,7 @@ import { runDirect, runServe } from './serve'
 import { VERSION } from './version'
 import { runClaudeHistoryWorker } from './claude/sessionReader'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
+import { runProjectCli } from './projectBridge'
 
 const USAGE = [
   // i18n-ignore: 命令行用法说明，只在终端打印
@@ -14,6 +15,7 @@ const USAGE = [
   '  | ensure [--state-dir D] [--replace | --force-replace]',
   '  | daemon [--state-dir D]',
   '  | connect --stdio [--state-dir D]',
+  '  | projects --help',
   // i18n-ignore: 命令行用法说明，只在终端打印
   '  | claude-statusline [--state-dir D]（从 stdin 接收 Claude CLI 状态栏数据）',
   '  | direct enable --listen [host:]port [--allow-public] | direct disable',
@@ -27,6 +29,7 @@ function print(value: unknown): void {
 
 async function main(): Promise<void> {
   if (await runClaudeHistoryWorker()) return
+  if (process.argv[2] === 'projects') return runProjectCli(process.argv.slice(3))
   const args = parseArgs(process.argv.slice(2))
   switch (args.command) {
     case 'version':

@@ -872,6 +872,7 @@ it.each([
   })
   useTargets.setState(useTargets.getInitialState(), true)
   useSettings.setState(useSettings.getInitialState(), true)
+  useProjects.setState(useProjects.getInitialState(), true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
 
@@ -883,6 +884,9 @@ it.each([
     expect(connections).toHaveLength(remoteDisabled ? 2 : 3)
     if (!remoteDisabled) expect(connections).toContainEqual(['target.connect', { id: remote.id, startup: true }])
     expect(useTargets.getState().selectedId).toBe(restoresRemote ? remote.id : LOCAL_TARGET.id)
+    const projectLists = rpc.mock.calls.filter(([method]) => method === 'projects.list')
+    expect(projectLists.filter(([, params]) => (params as { targetId?: string })?.targetId === LOCAL_TARGET.id)).toHaveLength(1)
+    if (restoresRemote) expect(projectLists.filter(([, params]) => (params as { targetId?: string })?.targetId === remote.id)).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     host.remove()

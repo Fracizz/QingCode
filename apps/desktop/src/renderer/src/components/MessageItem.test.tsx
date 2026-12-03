@@ -428,13 +428,19 @@ it('编辑重发在参数原位展示重复技能，删除最后一个标签后�
   }
 })
 
-it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
+it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const images = ['data:image/png;base64,AAAA', 'data:image/webp;base64,BBBB']
   const dialogPrototype = HTMLDialogElement.prototype
   const dialogMethods = Object.getOwnPropertyDescriptors(dialogPrototype)
+  let measurePreview: (entries: Pick<ResizeObserverEntry, 'target' | 'contentRect'>[]) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: typeof measurePreview) { measurePreview = callback }
+    observe() {}
+    disconnect() {}
+  })
   Object.defineProperties(dialogPrototype, {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
@@ -461,7 +467,25 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     Object.defineProperties(second, { naturalWidth: { value: 690 }, naturalHeight: { value: 104 } })
     await act(() => second.dispatchEvent(new Event('load')))
     expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
-    const panel = dialog.querySelector('.qn-image-preview-panel')!
+    const panel = dialog.querySelector<HTMLElement>('.qn-image-preview-panel')!
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 690, 240))
+    await act(() => measurePreview([{ target: dialog, contentRect: new DOMRect(0, 0, 1000, 500) }]))
+    const widthHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口宽度"]')!
+    const heightHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口高度"]')!
+    const drag = (handle: HTMLElement, dx: number, dy: number) => act(() => {
+      Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() })
+      for (const [type, clientX, clientY] of [['pointerdown', 0, 0], ['pointermove', dx, dy], ['pointerup', dx, dy]] as const) {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY })
+        handle.dispatchEvent(Object.assign(event, { pointerId: 1 }))
+      }
+    })
+    await act(() => widthHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    expect(position()).toBe('2 / 2')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('680px')
+    await drag(widthHandle, 55, 0)
+    await drag(heightHandle, 0, 400)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
     const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
     const scroll = async (deltaY: number, ctrlKey: boolean) => {
@@ -482,6 +506,7 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     await click('放大')
     await click('最大化图片预览窗口')
     expect(panel.hasAttribute('data-expanded')).toBe(true)
+    expect(widthHandle.isConnected).toBe(false)
     expect(zoom()).toBe('125%')
     await press('ArrowRight')
     expect(position()).toBe('2 / 2')
@@ -491,6 +516,11 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     expect(panel.hasAttribute('data-expanded')).toBe(true)
     await click('还原图片预览窗口')
     expect(panel.hasAttribute('data-expanded')).toBe(false)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
+    await act(() => panel.querySelector('[aria-label="调整图片预览窗口高度"]')!
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
     expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
     await click('关闭图片预览')

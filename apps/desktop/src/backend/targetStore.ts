@@ -12,6 +12,7 @@ import {
   type Target,
 } from '../shared/backendApi'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
+import { parseAgentProjectAccess } from './targetInput'
 
 const TARGETS_FILE = 'targets.json'
 
@@ -36,6 +37,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
   const auth = parseAuth(x.auth)
   if (!auth) return null
   const direct = parseSshDirect(x.direct)
+  const agentProjects = parseAgentProjectAccess(x.agentProjects)
   // 只保留已知字段，避免把旧版本残留的密码写回磁盘。
   return {
     id: x.id,
@@ -47,6 +49,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
     auth,
     ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
+    ...(agentProjects ? { agentProjects } : {}),
   }
 }
 
@@ -121,6 +124,7 @@ export function upsertTarget(
   // 编辑连接表单时保留单独管理的自动连接和直连设置。
   const previous = targets.find((t) => t.id === id)
   const { autoConnectOnStartup, direct } = previous?.kind === 'ssh' ? previous : {}
+  const agentProjects = input.agentProjects ?? (previous?.kind === 'ssh' ? previous.agentProjects : undefined)
   const next: SshTarget = {
     id,
     kind: 'ssh',
@@ -131,6 +135,7 @@ export function upsertTarget(
     auth: input.auth,
     ...(autoConnectOnStartup !== undefined ? { autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
+    ...(agentProjects ? { agentProjects } : {}),
   }
   const list = [...targets]
   const existing = list.findIndex((t) => t.id === id)

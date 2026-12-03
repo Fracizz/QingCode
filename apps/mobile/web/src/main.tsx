@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { startBrowserCapabilities } from './browserCapabilities'
 import { BrowserGateway, browserBuild } from './browserGateway'
+import { startBrowserViewport } from './browserViewport'
 import { setGateway } from './client'
 import { setNativeLocale } from './native'
 import { startSplash } from './startupSplash'
@@ -16,18 +17,7 @@ if (browserBuild) {
   setGateway(new BrowserGateway(window.location))
   startBrowserCapabilities()
   document.documentElement.dataset.qnBrowser = ''
-  const viewport = window.visualViewport
-  if (viewport) {
-    // Safari 的布局视口可能在键盘弹出时保持原高度，按可见高度放置输入框。
-    const resize = () => {
-      if (viewport.scale === 1 && viewport.height > 0) {
-        document.documentElement.style.setProperty('--qn-viewport-height', `${viewport.height}px`)
-      }
-    }
-    viewport.addEventListener('resize', resize)
-    window.addEventListener('pageshow', resize)
-    resize()
-  }
+  startBrowserViewport()
 }
 
 const container = document.getElementById('root')

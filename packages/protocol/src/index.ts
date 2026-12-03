@@ -135,3 +135,9 @@ export {
   isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
 } from './plugins'
 export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'
+
+export {
+  PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, PROJECT_TOOL_GUIDE_START, PROJECT_TOOL_GUIDE_END,
+  parseProjectBridgeAction, withoutProjectToolGuide,
+} from './projectBridge'
+export type { ProjectBridgeAction } from './projectBridge'
