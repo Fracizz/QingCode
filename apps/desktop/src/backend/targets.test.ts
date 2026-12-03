@@ -167,10 +167,10 @@ describe('TargetManager', () => {
     }
   })
 
-  it.each([false, true])('旧版目标使用单个空闲请求，断开后取消更新（断开 %s）', async (disconnect) => {
+  it.each([false, true])('收到空闲通知即尝试更新，断开则取消（断开 %s）', async (disconnect) => {
     vi.useFakeTimers()
-    let ready!: () => void
-    const waiting = new Promise<void>((resolve) => { ready = resolve })
+    let idle!: (result: object) => void
+    const waiting = new Promise<object>((resolve) => { idle = resolve })
     const retryUpgrade = vi.fn(async () => {
       hooks[0]?.onClose()
       return true
@@ -186,9 +186,10 @@ describe('TargetManager', () => {
       expect(retryUpgrade).not.toHaveBeenCalled()
       expect(links).toHaveLength(1)
       if (disconnect) manager.disconnect('local')
-      ready()
-      await vi.advanceTimersByTimeAsync(1_000)
+      idle({})
+      await vi.advanceTimersByTimeAsync(0)
       expect(retryUpgrade).toHaveBeenCalledTimes(disconnect ? 0 : 1)
+      await vi.advanceTimersByTimeAsync(1_000)
       expect(links).toHaveLength(disconnect ? 1 : 2)
       expect(emitted.at(-1)).toMatchObject({ payload: { state: disconnect ? 'idle' : 'ready' } })
     } finally {
@@ -197,29 +198,29 @@ describe('TargetManager', () => {
     }
   })
 
-  it('旧版不支持等待时低频探测，终端活跃期间不重跑部署', async () => {
+  it('旧版每分钟检查一次，有终端时保持旧版，终端结束后更新', async () => {
     vi.useFakeTimers()
     const link = Object.assign(new FakeLink(), { retryUpgrade: vi.fn(async () => true) })
     let terminalAlive = true
     const request = vi.spyOn(link, 'request').mockImplementation(async (method) => {
       if (method === 'server.awaitIdle') throw new ServerClientError('method', 'unknown')
       if (method === 'term.list') return { terminals: [{ alive: terminalAlive }] }
+      if (method === 'run.list') return { runs: [] }
+      if (method === 'schedule.list') return []
       return { activeTurns: 0 }
     })
-    const manager = new TargetManager({
-      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit: vi.fn(), createLocal: async () => link,
-    })
+    const { manager } = harness(() => link)
     try {
       await manager.connect(LOCAL_TARGET, {})
-      await vi.advanceTimersByTimeAsync(59_999)
-      expect(request).toHaveBeenCalledOnce()
-      await vi.advanceTimersByTimeAsync(1)
+      await vi.advanceTimersByTimeAsync(0)
       expect(request.mock.calls.map(([method]) => method)).toEqual([
-        'server.awaitIdle', 'codex.status', 'codex.status', 'codex.status', 'term.list',
+        'server.awaitIdle', 'codex.status', 'codex.status', 'codex.status', 'term.list', 'run.list', 'schedule.list',
       ])
       expect(link.retryUpgrade).not.toHaveBeenCalled()
       terminalAlive = false
-      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(link.retryUpgrade).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
       expect(link.retryUpgrade).toHaveBeenCalledOnce()
     } finally {
       manager.shutdown()
@@ -701,7 +702,7 @@ describe('TargetManager 直连加速', () => {
     }
   })
 
-  it('启动时的 SSH 部署推迟后在现有直连等待，空闲才重新使用 SSH', async () => {
+  it.each([false, true])('SSH 初次部署推迟或失败后保留直连，空闲时重试（部署失败 %s）', async (deploymentFails) => {
     const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-target-idle-update-'))
     const current = { pid: 2, version: '1.0.0+abcdef012345' }
     const previous = { pid: 1, version: '1.0.0+012345abcdef' }
@@ -712,25 +713,28 @@ describe('TargetManager 直连加速', () => {
     const direct = Object.assign(new FakeLink(), { viaDirect: true as const, server: previous })
     const waitingSsh = Object.assign(new FakeLink(), { server: previous, retryUpgrade: vi.fn() })
     const updatedSsh = Object.assign(new FakeLink(), { server: current })
-    let idle!: () => void
-    const waiting = new Promise<void>((resolve) => { idle = resolve })
+    let idle!: (result: object) => void
+    const waiting = new Promise<object>((resolve) => { idle = resolve })
     const request = vi.spyOn(direct, 'request').mockImplementationOnce(() => waiting)
-    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
-      .mockResolvedValueOnce(waitingSsh).mockResolvedValueOnce(updatedSsh)
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>().mockResolvedValue(updatedSsh)
+    if (deploymentFails) createSsh.mockRejectedValueOnce(new Error('SSH 连接暂时不可用'))
+    else createSsh.mockResolvedValueOnce(waitingSsh)
     const manager = new TargetManager({
       userData: '', resourcesPath, electronPath: '', appVersion: '1', emit: vi.fn(),
       createDirect: async () => direct, createSsh, loadSecret: async () => ({ directToken: 'token' }),
     })
     try {
       await manager.connect(target, {}, false, true)
-      expect(waitingSsh.closed).toBe(true)
+      expect(waitingSsh.closed).toBe(!deploymentFails)
+      expect(manager.getState(target.id)).toBe('ready')
       expect(createSsh).toHaveBeenCalledOnce()
       expect(request.mock.calls.map(([method]) => method)).toEqual(['server.awaitIdle'])
-      idle()
+      idle({})
       await vi.waitFor(() => expect(updatedSsh.closed).toBe(true))
       expect(direct.closed).toBe(false)
       expect(createSsh).toHaveBeenCalledTimes(2)
       expect(createSsh.mock.calls[1]?.[0].forceReplace).toBeUndefined()
+      expect(createSsh.mock.calls[1]?.[0].replaceWhenIdle).toBe(true)
     } finally {
       manager.shutdown()
       await rm(resourcesPath, { recursive: true, force: true })

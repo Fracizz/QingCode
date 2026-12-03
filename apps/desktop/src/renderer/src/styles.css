@@ -586,8 +586,9 @@ button:disabled {
       calc(min(var(--qn-preview-image-height, 18rem), (100cqw - 2rem) / var(--qn-preview-image-ratio, 2)) + 2rem),
       var(--qn-preview-max-stage-height));
     /* 以适应窗口时的尺寸为基准，放大时只滚动画布。 */
-    width: clamp(min(100%, 24rem),
-      calc(min(var(--qn-preview-image-width, 40rem), var(--qn-preview-max-image-width)) + 2rem), min(100%, 64rem));
+    width: var(--qn-preview-panel-width, clamp(min(100%, 24rem),
+      calc(min(var(--qn-preview-image-width, 40rem), var(--qn-preview-max-image-width)) + 2rem), min(100%, 64rem)));
+    height: var(--qn-preview-panel-height, auto);
     container-type: inline-size;
   }
 
@@ -687,7 +688,7 @@ button:disabled {
     background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 12%);
   }
 
-  &:is([aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+  &:is([aria-pressed="true"], [aria-expanded="true"]:not([data-qn-disclosure]), [data-state="open"]) {
     background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 20%);
     color: var(--color-qn-text);
 
@@ -707,7 +708,7 @@ button:disabled {
 }
 
 @media (forced-colors: active) {
-  .qn-toolbar > button:enabled:not([aria-disabled="true"]):is(:hover, [aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+  .qn-toolbar > button:enabled:not([aria-disabled="true"]):is(:hover, [aria-pressed="true"], [aria-expanded="true"]:not([data-qn-disclosure]), [data-state="open"]) {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
@@ -725,6 +726,17 @@ button:disabled {
     height: calc(var(--spacing) * 6);
     border-radius: var(--radius-md);
   }
+}
+
+.qn-workspace-project-list {
+  container-type: size;
+}
+
+/* 定位到列表末尾的项目时，临时留出半屏滚动空间供项目行居中。 */
+.qn-workspace-project-list:has([data-project-revealed]:focus)::after {
+  display: block;
+  content: '';
+  height: 50cqh;
 }
 
 .qn-project-tree,
@@ -780,6 +792,21 @@ button:disabled {
 
 .qn-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* 窄侧聊让长气泡占整列，列宽增加后逐步留出左侧空间。 */
+.qn-side-chat .qn-user-bubble {
+  max-width: max(80%, min(100%, 24rem));
+}
+
+/* 侧聊引用跟随消息列宽，避免引用里的短行把卡片一直收得很窄。 */
+.qn-side-chat .qn-user-bubble:has(> .qn-sent-annotation) {
+  width: 100%;
+}
+
+/* 编辑时给表单底部的操作让位，避免悬浮按钮截走点击。 */
+.qn-chat-selection:has([data-chat-revision]:focus-within) ~ .qn-chat-jump {
+  display: none;
 }
 
 .qn-chat-selection ::selection,
@@ -954,6 +981,7 @@ body.qn-resizing webview {
 .qn-resizer:hover .qn-resizer-line,
 .qn-resizer:hover .qn-resizer-grip,
 .qn-side-chat > .qn-resizer .qn-resizer-grip,
+.qn-image-preview-panel > .qn-resizer .qn-resizer-grip,
 .qn-resizer:focus-visible .qn-resizer-line,
 .qn-resizer:focus-visible .qn-resizer-grip,
 .qn-resizer[data-active="true"] .qn-resizer-line,

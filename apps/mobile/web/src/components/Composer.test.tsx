@@ -29,14 +29,17 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
   const image = { name: 'old.png', mime: 'image/png', dataUrl: 'data:image/png;base64,YQ==' }
   const draftImage = { name: 'current.png', mime: 'image/png', dataUrl: 'data:image/png;base64,Yg==' }
   function Harness() {
-    const [text, setText] = useState('检查 [old.png]\n第二行')
+    const [text, setText] = useState('检查 [old.png]\n第二行\n第三行保留')
     const [images, setImages] = useState<readonly DraftImage[]>([image])
+    const [historyOpen, setHistoryOpen] = useState(false)
     return <>
       <button type="button" data-test-draft onClick={() => {
         setText('正在写 [current.png]')
         setImages([draftImage])
       }}>草稿</button>
+      <button type="button" data-test-history onClick={() => setHistoryOpen(true)}>打开输入历史</button>
       <Composer draftKey="mobile-input-history" historyScope="mobile-input-history" text={text} images={images}
+        historyDialog={historyOpen ? { onClose: () => setHistoryOpen(false) } : undefined}
         onChangeText={(next, nextImages) => { setText(next); if (nextImages) setImages(nextImages) }}
         onSend={async (message, attachments, mode) => {
           await onSend(message, attachments, mode)
@@ -48,7 +51,6 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
         onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={false} />
     </>
   }
-  const historyButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="输入历史"]')
   try {
     await act(() => root.render(<Harness />))
     const textarea = host.querySelector('textarea')!
@@ -56,10 +58,9 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
     const press = (key: string) => act(() => {
       content.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
     })
-    expect(historyButton()).toBeNull()
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
     await press('ArrowUp')
-    expect(textarea.value).toBe('检查\n第二行')
+    expect(textarea.value).toBe('检查\n第二行\n第三行保留')
     expect(host.querySelector('button[aria-label="移除 old.png"]')).toBeNull()
     await press('ArrowDown')
     expect(textarea.value).toBe('')
@@ -67,12 +68,12 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
     await act(() => host.querySelector<HTMLButtonElement>('[data-test-draft]')!.click())
     await press('ArrowUp')
     expect(textarea.value).toBe('正在写 [current.png]')
-    await act(() => historyButton()!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[data-test-history]')!.click())
     const option = host.querySelector<HTMLButtonElement>('dialog li button')!
-    expect(option.textContent).toBe('检查\n第二行')
+    expect(option.textContent).toBe('检查\n第二行\n第三行保留')
     await act(() => option.click())
     expect(host.querySelector('dialog')).toBeNull()
-    expect(textarea.value).toBe('正在写 [current.png]\n\n检查\n第二行')
+    expect(textarea.value).toBe('正在写 [current.png]\n\n检查\n第二行\n第三行保留')
     expect(host.querySelector('button[aria-label="移除 current.png"]')).not.toBeNull()
     expect(onSend).toHaveBeenCalledOnce()
   } finally {
@@ -323,6 +324,8 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     await act(() => send().click())
     await render('补充', false)
     expect(send().getAttribute('aria-label')).toBe('排队')
+    await render('/project-check 补充')
+    expect(send().getAttribute('aria-label')).toBe('引导')
     await render('/review')
     expect(send().getAttribute('aria-label')).toBe('排队')
     await act(() => useMobilePreferences.setState({ runningSend: 'interrupt' }))

@@ -4,9 +4,14 @@
  */
 import { asRecord, scalarText, type Json } from '../agentV2'
 import { redact } from '../log'
+import type { PiExtensionUi } from '@qn/protocol'
 
 /** 扩展通知可能包含 OAuth 回跳地址。只保留 URL 的公开部分，并脱敏其它常见凭据。 */
 export function piNoticeText(value: unknown): string {
+  return piErrorText(value).trim().slice(0, 8192)
+}
+
+export function piErrorText(value: unknown): string {
   return redact(scalarText(value).replace(/https?:\/\/[^\s<>"'`]+/gi, (url) => {
     try {
       const parsed = new URL(url)
@@ -14,7 +19,33 @@ export function piNoticeText(value: unknown): string {
     } catch {
       return '[redacted]'
     }
-  })).trim().slice(0, 8192)
+  }))
+}
+
+/** 状态和组件按扩展提供的键替换，省略内容时清除。只转发文本。 */
+export class PiExtensionUiState {
+  private readonly status = new Map<string, string>()
+  private readonly widgets = new Map<string, { placement: 'above' | 'below'; lines: string[] }>()
+
+  update(event: Json): PiExtensionUi | undefined {
+    if (event.method === 'setStatus' && typeof event.statusKey === 'string') {
+      const text = piNoticeText(event.statusText)
+      if (text) this.status.set(event.statusKey, text)
+      else this.status.delete(event.statusKey)
+      if (this.status.size > 16) this.status.delete(this.status.keys().next().value!)
+    } else if (event.method === 'setWidget' && typeof event.widgetKey === 'string') {
+      const lines = Array.isArray(event.widgetLines) ? event.widgetLines.slice(0, 20).map(piNoticeText) : []
+      if (lines.some(Boolean)) this.widgets.set(event.widgetKey, {
+        placement: event.widgetPlacement === 'belowEditor' ? 'below' : 'above',
+        lines,
+      })
+      else this.widgets.delete(event.widgetKey)
+      if (this.widgets.size > 8) this.widgets.delete(this.widgets.keys().next().value!)
+    } else return undefined
+    const snapshot: PiExtensionUi = { status: [...this.status.values()], above: [], below: [] }
+    for (const widget of this.widgets.values()) snapshot[widget.placement].push(widget.lines.join('\n'))
+    return snapshot
+  }
 }
 
 export type PiDialogMethod = 'select' | 'confirm' | 'input' | 'editor'

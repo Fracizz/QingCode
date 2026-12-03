@@ -20,6 +20,10 @@ export type AgentCapabilities = {
   rename: boolean
   delete: boolean
   fork: boolean
+  /** 使用原对话的上下文创建不落盘的分支。 */
+  ephemeralFork: boolean
+  /** 电脑版侧聊使用的分支类型。 */
+  sideChatFork: 'temporary' | 'persistent'
   archive: boolean
   /** thread/read 可返回对话在目标机上的原始存储路径。 */
   sessionStoragePath: boolean
@@ -50,27 +54,33 @@ export type AgentCapabilities = {
   mcpStatus: boolean
   /** 通过官方接口重新读取 Codex 进程内所有会话的 MCP 配置。 */
   mcpReload: boolean
+  /** 发布版可能在请求失败后静默等待首轮重试。 */
+  silentFirstRetry: boolean
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
 export const PI_SESSION_NOTICE_METHOD = 'qingcode/pi/sessionNotice'
+export type PiExtensionUi = { status: string[]; above: string[]; below: string[] }
 export const COMPACT_INSTRUCTIONS_LIMIT = 4096
 
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
+    sideChatFork: 'temporary', silentFirstRetry: true,
   },
   claude: {
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    sideChatFork: 'persistent', silentFirstRetry: false,
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
-    rename: true, delete: false, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false, mcpReload: false,
+    rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    sideChatFork: 'persistent', silentFirstRetry: false,
   },
 }
 

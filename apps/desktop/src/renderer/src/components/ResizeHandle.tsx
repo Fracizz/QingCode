@@ -17,6 +17,7 @@ export function ResizeHandle({
   onReset,
   label,
   direction = 1,
+  centered = false,
   step = 10,
   className,
 }: {
@@ -29,11 +30,13 @@ export function ResizeHandle({
   label: string
   /** 1：向右/向下拖变大（左侧/顶部面板）；-1：向左/向上拖变大（右侧/底部面板）。 */
   direction?: 1 | -1
+  /** 居中面板同时移动两侧边缘，尺寸变化是指针位移的两倍。 */
+  centered?: boolean
   step?: number
   className?: string
 }) {
   const [active, setActive] = useState(false)
-  const drag = useRef<{ start: number; startValue: number } | null>(null)
+  const drag = useRef<{ pointerId: number; start: number; startValue: number } | null>(null)
   const vertical = orientation === 'vertical'
 
   // 拖动期间给 body 打标，全局锁定光标并禁止选中文字。
@@ -51,19 +54,20 @@ export function ResizeHandle({
   const clamp = (next: number): number => Math.min(max, Math.max(min, next))
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || drag.current) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { start: vertical ? event.clientX : event.clientY, startValue: value }
+    drag.current = { pointerId: event.pointerId, start: vertical ? event.clientX : event.clientY, startValue: value }
     setActive(true)
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (!drag.current) return
-    const delta = (vertical ? event.clientX : event.clientY) - drag.current.start
-    onChange(clamp(drag.current.startValue + delta * direction))
+    const gesture = drag.current
+    if (gesture?.pointerId !== event.pointerId) return
+    const delta = (vertical ? event.clientX : event.clientY) - gesture.start
+    onChange(clamp(gesture.startValue + delta * direction * (centered ? 2 : 1)))
   }
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (!drag.current) return
+    if (drag.current?.pointerId !== event.pointerId) return
     drag.current = null
     setActive(false)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {

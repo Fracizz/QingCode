@@ -62,6 +62,7 @@ export interface SshLinkContext extends SshTestContext {
   appVersion: string
   signal?: AbortSignal
   forceReplace?: boolean
+  replaceWhenIdle?: boolean
 }
 
 export interface DirectLinkContext {

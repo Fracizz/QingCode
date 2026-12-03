@@ -1,11 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from '../../lib/cn'
 
-export function SectionHeading({ title, description }: { title: string; description?: string }) {
+export function SectionHeading({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return (
-    <header className="mb-4">
-      <h2 className="text-ui-lg font-semibold text-qn-text">{title}</h2>
-      {description && <p className="mt-1 text-ui leading-5 text-qn-muted">{description}</p>}
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div>
+        <h2 className="text-ui-lg font-semibold text-qn-text">{title}</h2>
+        {description && <p className="mt-1 text-ui leading-5 text-qn-muted">{description}</p>}
+      </div>
+      {action}
     </header>
   )
 }

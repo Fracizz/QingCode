@@ -308,7 +308,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
         <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
       </Modal>}
       {activeCommand === 'permissions' && <Modal title={t('对话访问权限')} onClose={closeCommand}>
-        <p>{access?.label ?? t('pi 不经审批直接执行工具')}</p>
+        <p>{access?.label ?? t('Pi 不经审批直接执行工具')}</p>
         {access && <p className="text-qn-muted">{access.hint}</p>}
       </Modal>}
       {activeCommand === 'resume' && <Modal title={t('切换对话')} onClose={closeCommand}>

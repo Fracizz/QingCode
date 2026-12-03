@@ -5,6 +5,7 @@ import { pageName } from '../names'
 import { targetAgents, useApp } from '../store'
 import { Button, Empty, Header, Loading, Note } from './ui'
 import { ProjectTools } from './ProjectTools'
+import { PullToRefresh } from './PullToRefresh'
 import { NewSessionButton } from './NewSessionButton'
 import { SearchField } from './SearchField'
 import { WorkspaceIcon, WorkspaceThreadRow } from './WorkspaceHome'
@@ -27,6 +28,8 @@ export function ThreadsPage() {
   const openThread = useApp((s) => s.openThread)
   const preferences = useWorkspacePreferences()
   const desktopId = useApp((s) => s.activeId)
+  const connected = useApp((s) => s.eventsConnected)
+  const needsRepair = useApp((s) => desktopId ? s.needsRepair[desktopId] : undefined)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(true)
   const listId = useId()
@@ -62,7 +65,8 @@ export function ThreadsPage() {
           </>
         }
       />
-      <div className="qn-body qn-scroll">
+      <PullToRefresh className="qn-body qn-scroll" label={t('项目对话')}
+        disabled={!desktopId || !!needsRepair || (connected && loading)} connection="reuse" onRefresh={refreshThreads}>
         {threadsError ? (
           <Note message={threadsError} tone="error" actionLabel={t('重试')} onAction={() => void refreshThreads()} />
         ) : (
@@ -90,7 +94,7 @@ export function ThreadsPage() {
           )}
           {shown.length > 0 && (
             // 与首页分组共用一份会话顺序；搜索时不排序，避免只按筛选结果保存。
-            <SortableList items={shown} itemKey={(thread) => threadKey(thread.agent, thread.id)}
+            <SortableList items={shown} itemKey={(thread) => threadKey(thread.agent, thread.id)} handle=".qn-thread-content"
               disabled={Boolean(query.trim()) || !desktopId || !project} className="qn-list-group qn-list-plain mt-3"
               label={t('{name} 的对话', { name: project?.name ?? '' })}
               onMove={(from, to) => { if (desktopId && project) placeWorkspaceThread(desktopId, project, shown, from, to) }}>
@@ -98,7 +102,7 @@ export function ThreadsPage() {
             </SortableList>
           )}
         </div>
-      </div>
+      </PullToRefresh>
       {project && <div className="qn-footer flex gap-2">
         <NewSessionButton project={project} className="flex-1" primary />
       </div>}

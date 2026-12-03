@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import type { ScheduleSummary } from '@qn/protocol'
 import { BackendCallError } from '../../lib/backend'
@@ -74,12 +74,14 @@ export const useSchedules = create<SchedulesState>((set) => {
 export function useScheduleSync(): void {
   const ready = useTargets((state) => Object.entries(state.states)
     .filter(([, value]) => value?.state === 'ready').map(([id]) => id).sort().join('\n'))
+  const previouslyReady = useRef(new Set<string>())
 
   useEffect(() => {
-    const ids = ready ? ready.split('\n') : []
+    const ids = new Set(ready ? ready.split('\n') : [])
     const store = useSchedules.getState()
-    for (const id of ids) void store.load(id)
-    for (const id of Object.keys(store.byTarget)) if (!ids.includes(id)) store.clear(id)
+    for (const id of ids) if (!previouslyReady.current.has(id)) void store.load(id)
+    for (const id of Object.keys(store.byTarget)) if (!ids.has(id)) store.clear(id)
+    previouslyReady.current = ids
   }, [ready])
 
   useEffect(() => {

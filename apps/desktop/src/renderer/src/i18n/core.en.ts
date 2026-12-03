@@ -20,7 +20,7 @@ export default {
     'The target Server does not support Agent config directories yet. Upgrade it and try again',
   '目标服务暂不支持当前访问模式，请升级目标服务后重试':
     'The target Server does not support this access mode yet. Upgrade it and try again',
-  '打开 pi 失败': 'Failed to open pi',
+  '打开 Pi 失败': 'Failed to open Pi',
   '打开 Claude 失败': 'Failed to open Claude',
   '打开对话失败': 'Failed to open the session',
   '打开对话超时，请检查目标连接后重试': 'Opening the session timed out. Check the target connection and try again',
@@ -42,7 +42,7 @@ export default {
 
   // 轮次与发送队列
   '当前没有运行中的 turn': 'No turn is running',
-  '已请求中断当前 turn': 'Requested to interrupt the current turn',
+  '已发送停止请求': 'Stop request sent',
   '中断失败': 'Failed to interrupt',
   '上一轮未完成，队列已暂停': 'The previous turn did not complete. Queue paused',
   '对话已有正在执行的轮次，请等待完成后再发送': 'A turn is already running. Wait for it to finish before sending',
@@ -67,7 +67,7 @@ export default {
   '侧聊已结束，可重新开始。': 'Side chat ended. You can start again.',
   '侧聊已结束，重开后可继续发送': 'Side chat ended. Restart it to continue sending',
   '侧聊已重开，检查后可继续发送': 'Side chat restarted. Review, then continue sending',
-  '请升级目标服务以使用 Pi 无工具侧聊': 'Upgrade the target Server to use the tool-free Pi side chat',
+  '主对话有已结束的轮次后才能开启分支侧聊': 'A branch side chat requires a finished turn in the main conversation',
   '正在提交另一条消息，请稍后重试': 'Another message is being submitted. Try again shortly',
   '侧聊发送失败': 'Failed to send in the side chat',
   '重新开始侧聊失败': 'Failed to restart the side chat',

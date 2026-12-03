@@ -41,7 +41,8 @@ export class BrowserGateway implements Gateway {
   private readonly listeners = new Set<StreamMessageHandler>()
   private readonly streams = new Map<string, Stream>()
   // 同一配对设备可能在多个标签页同时打开。
-  private readonly eventClient = makeId()
+  private readonly eventClientPrefix = makeId()
+  private eventClient: string | undefined
   private nextStream = 0
 
   readonly browser: NonNullable<Gateway['browser']> = {
@@ -93,24 +94,32 @@ export class BrowserGateway implements Gateway {
     })
   }
 
-  async openEvents(conn: Connection): Promise<string> {
+  async openEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted()
     const controller = new AbortController()
+    const id = `web-${++this.nextStream}`
+    const eventClient = `${this.eventClientPrefix}-${id}`
+    const cancel = () => controller.abort(signal?.reason)
+    signal?.addEventListener('abort', cancel, { once: true })
     const timer = setTimeout(() => controller.abort(), OPEN_TIMEOUT)
     try {
-      const response = await this.request('events', { deviceId: conn.id, eventClient: this.eventClient, signal: controller.signal })
+      const response = await this.request('events', { deviceId: conn.id, eventClient, signal: controller.signal })
       if (!response.ok) await this.readJson(response)
+      signal?.throwIfAborted()
       if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
       }
-      const id = `web-${++this.nextStream}`
       this.streams.set(id, { controller, body: response.body, started: false })
+      this.eventClient = eventClient
       return id
     } catch (error) {
       const timedOut = controller.signal.aborted
       controller.abort()
+      signal?.throwIfAborted()
       throw timedOut ? this.timeoutError() : error
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
     }
   }
 

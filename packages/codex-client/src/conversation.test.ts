@@ -25,6 +25,7 @@ import {
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
+import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn } from './turnDiagnostics'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
 type Params = Record<string, unknown>
@@ -74,6 +75,113 @@ it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话�
   expect(state.threads[threadId]).toMatchObject({ status: 'idle', activeTurnId: null, sessionUsage, tokenUsage, compactInstructions: true,
     items: [{ kind: 'notice', id: 'notice', text: 'MCP 仍在连接', tone: 'warning' }],
   })
+})
+
+it('pi 重试占用当前轮错误提示，恢复后清除，旧轮事件不会影响新一轮', () => {
+  const threadId = 'pi-thread'
+  const turn = { id: 'retry-turn', status: 'inProgress', items: [] }
+  const retry = note(PI_SESSION_NOTICE_METHOD, {
+    threadId, turnId: turn.id, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000, text: '529 overloaded',
+  })
+  const recovery = note(PI_SESSION_NOTICE_METHOD, { threadId, turnId: turn.id, kind: 'retryRecovered' })
+  const running = reduce(emptyState(), [note('turn/started', { threadId, turn }), retry])
+  expect(running.threads[threadId]).toMatchObject({ error: '529 overloaded', retry: { attempt: 1, maxAttempts: 2, delayMs: 1000 } })
+  expect(running.threads[threadId]?.items).toHaveLength(0)
+  const recovered = applyNotification(running, recovery)
+  expect(recovered.threads[threadId]?.error).toBeUndefined()
+  expect(recovered.threads[threadId]?.retry).toBeUndefined()
+  const next = reduce(recovered, [
+    note('turn/completed', { threadId, turn: { ...turn, status: 'completed' } }),
+    note('turn/started', { threadId, turn: { ...turn, id: 'next' } }),
+    note('error', { threadId, turnId: 'next', willRetry: true, error: { message: '新错误' } }),
+    retry, recovery,
+  ])
+  expect(next.threads[threadId]).toMatchObject({ activeTurnId: 'next', error: '新错误' })
+})
+
+it('仅在线且已确认开轮的 Codex 会在无输出时显示等待说明', () => {
+  vi.useFakeTimers()
+  try {
+    const threadId = 'silent-thread'
+    const turn = { id: 'silent-turn', status: 'inProgress', items: [] }
+    const state = applyNotification(emptyState(), note('turn/started', { threadId, turn }))
+    const sent = applyNotification(state, note('item/completed', { threadId, turnId: turn.id, item: userItem }))
+    const view = sent.threads[threadId]
+    const deadline = quietTurnDeadline('codex', view, true)
+    expect(deadline).toBe(Date.now() + 60_000)
+    expect(quietTurnDeadline('claude', view, true)).toBeUndefined()
+    expect(quietTurnDeadline('codex', view, false)).toBeUndefined()
+    expect(quietTurnDeadline('codex', { ...view!, activity: 'pending' }, true)).toBeUndefined()
+    const elapsed = vi.fn()
+    const unsubscribe = subscribeToQuietTurn(deadline, elapsed)
+    vi.advanceTimersByTime(59_999)
+    expect(quietTurnLabel(deadline)).toBeNull()
+    expect(elapsed).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(quietTurnLabel(deadline)).toBe('已等待 1 分钟，尚未收到 Codex 输出')
+    expect(elapsed).toHaveBeenCalledOnce()
+    unsubscribe()
+
+    const reloaded = loadThread(sent, { id: threadId, turns: [turn] } as unknown as LoadableThread)
+    expect(quietTurnDeadline('codex', reloaded.threads[threadId], true)).toBe(deadline)
+    for (const event of [
+      note('error', { threadId, turnId: turn.id, willRetry: true, error: { message: 'capacity' } }),
+      note('item/agentMessage/delta', { threadId, turnId: turn.id, itemId: 'answer', delta: '开始回复' }),
+      note('item/started', { threadId, turnId: turn.id, item: item('commandExecution', 'command') }),
+      note('turn/completed', { threadId, turn: { ...turn, status: 'interrupted' } }),
+    ]) {
+      const next = applyNotification(sent, event)
+      expect(quietTurnDeadline('codex', next.threads[threadId], true)).toBeUndefined()
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('轮次结束后在原处保留已收到的错误，下一轮成功不覆盖，也不重复写入', () => {
+  const threadId = 'turn-errors'
+  const turn = { id: 'first', status: 'inProgress', items: [userItem] }
+  const completed = { id: 'second', status: 'completed', items: [] }
+  const error = '429 Too Many Requests\nrequest_id=req-123'
+  const state = reduce(emptyState(), [
+    note('turn/started', { threadId, turn }),
+    note('error', { threadId, turnId: turn.id, willRetry: true, error: { message: error } }),
+    note('thread/status/changed', { threadId, status: { type: 'idle' } }),
+    note('turn/completed', { threadId, turn: { ...turn, status: 'interrupted' } }),
+    note('turn/completed', { threadId, turn: completed }),
+  ])
+  const loaded = loadThread(state, { id: threadId, turns: [{ ...turn, status: 'interrupted' }, completed] } as unknown as LoadableThread)
+  const view = loaded.threads[threadId]!
+  expect(view.error).toBeUndefined()
+  expect(groupTurns(view.items, view.turns, false).map((entry) => entry.kind)).toEqual(['item', 'stopped', 'turnError'])
+  expect(groupTurns(view.items, view.turns, false).at(-1)).toMatchObject({ error, interrupted: true })
+  const history = loadThread(emptyState(), {
+    id: threadId, turns: [{ ...turn, status: 'failed', error: { message: error } }, completed],
+  } as unknown as LoadableThread).threads[threadId]!
+  expect(history.status).toBe('idle')
+  expect(groupTurns(history.items, history.turns, false).at(-1)).toMatchObject({ error, interrupted: false })
+
+  const lateError = reduce(emptyState(), [
+    note('turn/started', { threadId, turn }),
+    note('turn/completed', { threadId, turn: { ...turn, status: 'failed' } }),
+    note('error', { threadId, turnId: turn.id, willRetry: false, error: { message: error } }),
+  ]).threads[threadId]!
+  expect(lateError.error).toBe(error)
+  expect(groupTurns(lateError.items, lateError.turns, false).at(-1)).toMatchObject({ error })
+})
+
+it('pi 的最终输出和原生补丁替换较长预览', () => {
+  const params = { threadId: 't', turnId: 'turn' }
+  const a = item('commandExecution', 'cmd', { status: 'inProgress', aggregatedOutput: '长的预览输出' })
+  const b = item('fileChange', 'edit', { status: 'inProgress', changes: [{ path: 'a', kind: 'update', diff: '长的合成补丁' }] })
+  const state = reduce(emptyState(), [
+    note('item/started', { ...params, item: a }),
+    note('item/started', { ...params, item: b }),
+    note('item/completed', { ...params, item: { ...a, status: 'completed', aggregatedOutput: '完成', outputSnapshot: true } }),
+    note('item/completed', { ...params, item: { ...b, status: 'completed',
+      changes: [{ path: 'a', kind: 'update', diff: '真补丁', authoritativeDiff: true }] } }),
+  ])
+  expect(state.threads.t?.items).toMatchObject([{ output: '完成' }, { changes: [{ diff: '真补丁' }] }])
 })
 
 it('提示词建议只跟随最近成功的轮次，新消息和旧轮次重放不会恢复它', () => {
@@ -154,6 +262,22 @@ it('工具详情保留实时和历史中的状态与文本，并在最终回复�
 })
 
 describe('按需读取会话历史', () => {
+  it('恢复对话时保留与最新页相接的已读历史，远端替换历史时不保留旧页', () => {
+    const turn = (id: string, text = id) => ({
+      id, status: 'completed', items: [item('agentMessage', `item-${id}`, { text })],
+    })
+    const page = (...turns: ReturnType<typeof turn>[]) => ({ id: 't1', status: { type: 'idle' }, turns }) as unknown as Thread
+    const earlier = { turns: 'older-page' }
+    const previous = loadRecentThreadHistory(emptyState(), page(turn('old'), turn('recent', '旧回复')), earlier, undefined)
+    const before = previous.threads.t1
+    const merged = loadRecentThreadHistory(previous, page(turn('recent', '更新回复'), turn('latest')), { turns: 'latest-page' }, before, { preserveEarlier: true })
+    expect(merged.threads.t1).toMatchObject({ historyCursor: earlier,
+      items: [{ id: 'item-old' }, { id: 'item-recent', text: '更新回复' }, { id: 'item-latest' }],
+    })
+    const replaced = loadRecentThreadHistory(previous, page(turn('other')), { turns: 'latest-page' }, before, { preserveEarlier: true })
+    expect(replaced.threads.t1?.items.map(({ id }) => id)).toEqual(['item-other'])
+  })
+
   it('最近页保留实时条目和审批，前插早期页时去重且保持当前轮次', () => {
     const active = { id: 'active', status: 'inProgress', items: [] } as unknown as Turn
     let state = reduce(emptyState(), [

@@ -10,6 +10,8 @@ import {
   type Target,
 } from '../shared/backendApi'
 import { backendConfig } from './config'
+import { receiveAgentProjectRequest } from './agentProjects'
+import type { BackendDiagnostics } from './diagnostics'
 import { normalizeProjectPath, readProjects } from './projectStore'
 import { registerPluginMethods } from './registerPlugins'
 import { registerUsageReportMethods } from './registerUsageReports'
@@ -72,13 +74,15 @@ function grantName(): string {
   return `QingCode Next @ ${hostname()}`.slice(0, 80)
 }
 
-export function registerTargetMethods(router: BackendRouter): void {
+export function registerTargetMethods(router: BackendRouter, diagnostics?: BackendDiagnostics): void {
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
   const manager = new TargetManager({
     ...backendConfig,
     emit,
+    onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
+    onRetry: (id, attempt, delay) => diagnostics?.retry(id, attempt, delay),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())
@@ -342,6 +346,7 @@ export function registerTargetMethods(router: BackendRouter): void {
       throw new RouterError('invalid_params', 'server.req 参数无效')
     }
     const { targetId, method, params: args } = params
+    if (method.startsWith('projects.bridge.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
     if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }
@@ -381,6 +386,6 @@ export function registerTargetMethods(router: BackendRouter): void {
     if (!isRecord(params) || typeof params.targetId !== 'string' || params.targetId === '') {
       throw new RouterError('invalid_params', 'codex.send 参数无效')
     }
-    manager.codexSend(params.targetId, params.msg, params.agent === 'claude' || params.agent === 'pi' ? params.agent : 'codex')
+    return manager.codexSend(params.targetId, params.msg, params.agent === 'claude' || params.agent === 'pi' ? params.agent : 'codex')
   })
 }

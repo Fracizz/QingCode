@@ -56,7 +56,7 @@ export type {
 } from './messages'
 
 export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
-export type { AgentCapabilities } from './agents'
+export type { AgentCapabilities, PiExtensionUi } from './agents'
 export {
   AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
   agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
@@ -135,3 +135,9 @@ export {
   isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
 } from './plugins'
 export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'
+
+export {
+  PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, PROJECT_TOOL_GUIDE_START, PROJECT_TOOL_GUIDE_END,
+  parseProjectBridgeAction, withoutProjectToolGuide,
+} from './projectBridge'
+export type { ProjectBridgeAction } from './projectBridge'

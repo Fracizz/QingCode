@@ -130,6 +130,7 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
       `codex.attach {sinceSeq}` 重连回放正常。
 - [ ] Windows 远端（SSH）部署：探测退化为 cmd/PowerShell 分支、`node -e` base64url 脚本写文件、
       SFTP `/C:/...` 路径、WMI 拉起 daemon 与断线不丢会话。
+- [ ] Windows 退出重开及覆盖安装后，开启恢复上次目标，配置至少四台自动连接 SSH 主机，其中一台离线。记录当前项目与首批会话出现的时间，确认离线主机不会挡住当前目标，后台连接按侧栏优先分批启动。覆盖安装时同时检查旧 Server 上正在运行的会话，待空闲后确认升级及重连。
 - [ ] Windows 目标机没有 Node 时，从连接设置或测试连接确认通过 SSH 安装。验证上传中取消后可重试，安装成功后已保存的目标自动重连并部署 Server，测试连接的草稿可继续保存。手动安装命令仍可复制。
 - [ ] 直连会话禁止调用 `server.shutdown` / `direct.reload` / `direct.status`（`forbidden`）。
 - [ ] 本机未安装 codex，需在 10.87 或 93 上验证 codex `app-server` 真实启动（`codex.open` → 初始化 → 流式消息）。

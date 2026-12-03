@@ -616,6 +616,73 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     }
   })
 
+  it('仅从空闲会话已注册的 /mcp 命令读取状态，文本脱敏且不进入消息流', async () => {
+    const h = harness()
+    const threadId = 'fake-session'
+    let supported = false
+    let ran = 0
+    h.state.handleCommand = (type, payload) => {
+      if (type === 'get_commands') return { success: true, data: { commands: [
+        { name: 'mcp', source: supported ? 'extension' : 'prompt' },
+      ] } }
+      if (type === 'prompt' && payload.message === '/mcp') {
+        ran++
+        h.rpc().emit({ type: 'extension_ui_request', method: 'notify', message: 'docs: connected\ntoken=synthetic-test' })
+        return { success: true, data: { disposition: 'handled' } }
+      }
+    }
+    const read = (id: number) => h.host.handleClientMessage(1, { id, method: 'qingcode/mcp/status', params: { threadId } })
+    try {
+      await h.host.open({})
+      read(1)
+      h.host.handleClientMessage(1, { id: 2, method: 'thread/start', params: { cwd: '/work' } })
+      await flush()
+      expect(responseFor(h.sent, 1)?.result).toEqual({ available: false, reason: 'no-session' })
+
+      read(3)
+      await flush()
+      expect(responseFor(h.sent, 3)?.result).toEqual({ available: false, reason: 'unsupported' })
+      expect(ran).toBe(0)
+
+      supported = true
+      read(4)
+      read(5)
+      await flush()
+      expect(ran).toBe(1)
+      expect(responseFor(h.sent, 4)?.result).toEqual({ available: true, statusText: 'docs: connected\ntoken=[redacted]' })
+      expect(responseFor(h.sent, 5)?.result).toEqual(responseFor(h.sent, 4)?.result)
+      expect(h.broadcasts.some(({ msg }) => msg.method === PI_SESSION_NOTICE_METHOD)).toBe(false)
+      expect(h.host.activeTurns).toBe(0)
+    } finally {
+      h.host.shutdown()
+    }
+  })
+
+  it('pi 扩展状态与组件按键更新，读取会话能恢复快照', async () => {
+    const h = harness()
+    const threadId = 'fake-session'
+    try {
+      await h.host.open({})
+      h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+      await flush()
+      const emit = (event: RpcRecord) => h.rpc().emit({ type: 'extension_ui_request', ...event })
+      emit({ method: 'setStatus', statusKey: 'mcp', statusText: '连接中' })
+      emit({ method: 'setStatus', statusKey: 'mcp', statusText: '已连接' })
+      emit({ method: 'setWidget', widgetKey: 'tests', widgetLines: ['第 1 行', '第 2 行'] })
+      emit({ method: 'setWidget', widgetKey: 'tests', widgetPlacement: 'belowEditor', widgetLines: ['测试通过'] })
+      const snapshot = { status: ['已连接'], above: [], below: ['测试通过'] }
+      expect(h.broadcasts.at(-1)?.msg.params).toMatchObject({ kind: 'extensionUi', snapshot })
+      h.host.handleClientMessage(1, { id: 2, method: 'thread/read', params: { threadId, includeTurns: false } })
+      await flush()
+      expect(responseFor(h.sent, 2)?.result).toMatchObject({ thread: { piExtensionUi: snapshot } })
+      emit({ method: 'setStatus', statusKey: 'mcp' })
+      emit({ method: 'setWidget', widgetKey: 'tests' })
+      expect(h.broadcasts.at(-1)?.msg.params).toMatchObject({ snapshot: { status: [], above: [], below: [] } })
+    } finally {
+      h.host.shutdown()
+    }
+  })
+
   it('显示 pi MCP 通知和原生重试，结算时单独上报会话用量', async () => {
     const h = harness()
     const threadId = 'fake-session'
@@ -637,7 +704,9 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
         message: 'MCP 连接异常\nhttps://root:password@host.test/callback?code=raw-code#raw-fragment token=raw-token' })
       expect(h.host.activeTurns).toBe(0)
       h.rpc().emit({ type: 'agent_start' })
-      h.rpc().emit({ type: 'auto_retry_start', attempt: 1, maxAttempts: 2, delayMs: 1000, errorMessage: '暂时限流' })
+      const diagnostic = '暂时限流\n' + 'a'.repeat(8192)
+      h.rpc().emit({ type: 'auto_retry_start', attempt: 1, maxAttempts: 2, delayMs: 1000,
+        errorMessage: diagnostic + '\nrequest_id=req-123 token=raw-token' })
       h.rpc().emit({ type: 'auto_retry_end', success: true })
       h.rpc().emit({ type: 'agent_settled' })
       await flush()
@@ -646,7 +715,8 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       expect(notices).toMatchObject([
         { threadId, text: 'MCP 等待准备' },
         { threadId, tone: 'warning', text: 'MCP 连接异常\nhttps://host.test/callback token=[redacted]' },
-        { threadId, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000 },
+        { threadId, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000,
+          text: diagnostic + '\nrequest_id=req-123 token=[redacted]' },
         { threadId, kind: 'retryRecovered' },
       ])
       expect(h.broadcasts.find(({ msg }) => msg.method === 'thread/tokenUsage/updated')?.msg.params).toMatchObject({
@@ -1144,6 +1214,7 @@ describe('PiHost 非 prompt 发起的运行', () => {
     for (const event of [
       { type: 'message_start', message: custom },
       { type: 'message_end', message: custom },
+      { type: 'message_end', message: { ...custom, display: false } },
       { type: 'queue_update', steering: [], followUp: [] },
       { type: 'compaction_start', reason: 'threshold' },
       { type: 'compaction_end', reason: 'threshold', aborted: false },
@@ -1152,7 +1223,9 @@ describe('PiHost 非 prompt 发起的运行', () => {
       { type: 'agent_end', messages: [], willRetry: false },
       { type: 'agent_settled', aborted: false },
     ]) h.rpc().emit(event)
-    expect(h.broadcasts).toEqual([])
+    expect(h.broadcasts.map(({ msg }) => msg)).toMatchObject([
+      { method: 'item/completed', params: { item: { type: 'piCustomMessage', text: '提示' } } },
+    ])
     expect(h.host.activeTurns).toBe(0)
     h.host.shutdown()
   })

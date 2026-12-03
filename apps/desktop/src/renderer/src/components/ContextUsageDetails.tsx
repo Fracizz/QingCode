@@ -1,4 +1,4 @@
-import { contextUsageDetails, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 
 export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; agent: AgentKind }) {
@@ -25,7 +25,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
             {overview.stats.map(({ label, count }) => (
               <div key={label} className="min-w-0">
                 <dt className="text-ui-xs text-qn-muted">{label}</dt>
-                <dd className="font-medium tabular-nums wrap-anywhere">{formatTokenCount(count)}</dd>
+                <dd className="font-medium tabular-nums wrap-anywhere">{formatContextWindowTokens(count)}</dd>
               </div>
             ))}
           </dl>
@@ -42,7 +42,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
               {usage.rows.map(({ label, count, included }) => (
                 <div key={label} className={cn('flex justify-between gap-3', included && 'pl-3 text-ui-xs text-qn-muted')}>
                   <dt>{label}</dt>
-                  <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
+                  <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
                 </div>
               ))}
             </dl>

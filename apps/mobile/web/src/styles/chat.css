@@ -36,6 +36,7 @@
   padding-top: 68px;
   scroll-padding-top: 68px;
 }
+.qn-chat-header + .qn-chat-surface > div > .qn-pull-indicator { top: 32px; }
 .qn-header-island {
   display: flex;
   flex-shrink: 0;

@@ -3,7 +3,7 @@ import type { UserInput } from './codex-types'
 import type { ItemView, ThreadView } from './conversation'
 import { CodexRpcError } from './rpc'
 import {
-  alternateSendMode, isSlashDraft, isSteerRejected, parseRunningSend, planSteer, runningSendMode, turnSteerBlock,
+  alternateSendMode, isChatCommandDraft, isSteerRejected, parseRunningSend, planSteer, runningSendMode, turnSteerBlock,
 } from './runningSend'
 
 const input = (text: string): UserInput[] => [{ type: 'text', text, text_elements: [] }]
@@ -29,21 +29,21 @@ describe('运行中发送', () => {
       .toEqual(['queue', 'steer', 'queue'])
   })
 
-  it('识别斜杠命令；路径不算，技能只在 Claude 与 pi 上算命令', () => {
-    expect(isSlashDraft('codex', '/review')).toBe(true)
-    expect(isSlashDraft('claude', '  /plugin:skill 参数')).toBe(true)
-    expect(isSlashDraft('codex', '/usr/bin 下有什么')).toBe(false)
-    expect(isSlashDraft('codex', '看看 /tmp')).toBe(false)
-    expect(isSlashDraft('codex', '总结', 1)).toBe(false)
-    expect(isSlashDraft('claude', '总结', 1)).toBe(true)
-    expect(isSlashDraft('pi', '总结', 1)).toBe(true)
+  it('仅将当前 Agent 对应的 QingCode 会话操作识别为命令', () => {
+    expect(isChatCommandDraft('codex', '/review 变更')).toBe(true)
+    expect(isChatCommandDraft('claude', '/compact 保留结论')).toBe(true)
+    expect(isChatCommandDraft('claude', '  /plugin:skill 参数')).toBe(false)
+    expect(isChatCommandDraft('pi', '/skill:review')).toBe(false)
+    expect(isChatCommandDraft('codex', '/compact/log 下有什么')).toBe(false)
+    expect(isChatCommandDraft('codex', '看看 /tmp')).toBe(false)
   })
 
-  it('运行中的普通消息引导当前一轮', () => {
-    expect(planSteer({ agent: 'codex', view: running(), input: input('补充') })).toEqual({ route: 'steer', turnId: 'turn' })
+  it.each(['codex', 'claude', 'pi'] as const)('%s 运行中的正文和技能引导当前一轮', (agent) => {
+    const steer = { route: 'steer', turnId: 'turn' }
     const withSkill: UserInput[] = [{ type: 'skill', name: 'review', path: '/skills/review/SKILL.md' }, ...input('/review 补充')]
-    expect(planSteer({ agent: 'codex', view: running(), input: withSkill })).toEqual({ route: 'steer', turnId: 'turn' })
-    expect(planSteer({ agent: 'claude', view: running(), input: withSkill })).toEqual({ route: 'queue', reason: 'slash' })
+    expect(planSteer({ agent, view: running(), input: input('补充') })).toEqual(steer)
+    expect(planSteer({ agent, view: running(), input: input('/project-check 补充') })).toEqual(steer)
+    expect(planSteer({ agent, view: running(), input: withSkill })).toEqual(steer)
   })
 
   it('没有运行中的轮次时按普通消息发送', () => {

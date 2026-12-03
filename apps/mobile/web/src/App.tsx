@@ -1,4 +1,6 @@
+import { t } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { startBrowserBack } from './browserBack'
 import { browserBuild } from './browserGateway'
 import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
@@ -15,11 +17,13 @@ import { getWindowNativePort } from './native'
 import { useApp } from './store'
 import { closeTopSheet, startWorkspaceObserver, useWorkspace } from './workspace'
 
-const ChatPage = lazy(() => import('./components/ChatPage').then(({ ChatPage }) => ({ default: ChatPage })))
+const loadChatPage = () => import('./components/ChatPage').then(({ ChatPage }) => ({ default: ChatPage }))
+const ChatPage = lazy(loadChatPage)
 const FileViewer = lazy(() => import('./components/FileViewer').then(({ FileViewer }) => ({ default: FileViewer })))
 const ProjectsPage = lazy(() => import('./components/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
 const TargetsPage = lazy(() => import('./components/TargetsPage').then(({ TargetsPage }) => ({ default: TargetsPage })))
-const ThreadsPage = lazy(() => import('./components/ThreadsPage').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
+const loadThreadsPage = () => import('./components/ThreadsPage').then(({ ThreadsPage }) => ({ default: ThreadsPage }))
+const ThreadsPage = lazy(loadThreadsPage)
 const UsageHome = lazy(() => import('./components/UsagePage').then(({ UsageHome }) => ({ default: UsageHome })))
 
 const PAGE_DEPTH: Record<string, number> = { workspace: 0, connections: 0, form: 1, targets: 1, projects: 2, threads: 3, chat: 4 }
@@ -57,6 +61,10 @@ export function App() {
   // 记录当前电脑本次是否连上过：连上过的短暂失联延迟提示，从未连上则立即提示。
   const [connectedDesktop, setConnectedDesktop] = useState<string | null>(null)
   useEffect(() => { if (eventsConnected && activeId) setConnectedDesktop(activeId) }, [eventsConnected, activeId])
+  useEffect(() => {
+    // 网页打开工作台后即加载对话页面，避免离线点开缓存时还要下载代码。
+    if (browserBuild && eventsConnected && activeId) void Promise.allSettled([loadChatPage(), loadThreadsPage()])
+  }, [eventsConnected, activeId])
   const connectionWarning = useCalmWarning(rawConnectionWarning, connectedDesktop !== null && connectedDesktop === activeId)
 
   useEffect(() => {
@@ -64,7 +72,9 @@ export function App() {
     const dispose = init()
     const goBack = () => closeTopSheet() || useApp.getState().goBack()
     window.__qnBack = goBack
+    const stopBrowserBack = browserBuild ? startBrowserBack(goBack) : undefined
     return () => {
+      stopBrowserBack?.()
       stopObserving()
       dispose()
       if (window.__qnBack === goBack) delete window.__qnBack
@@ -125,7 +135,8 @@ export function App() {
       {showConnections && <InkBloom />}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
-          <Note message={connectionWarning} tone="warn" />
+          <Note message={connectionWarning} tone="warn" actionLabel={t('立即重连')}
+            onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
       <div key={pageKey} ref={pageRef} className="qn-page" data-motion={nav.key === pageKey ? nav.motion : 'none'}>

@@ -261,6 +261,9 @@ export const useProjects = create<ProjectsState>((set, get) => {
         const projects = await call('projects.list', { targetId })
         if (loadRevisions.get(targetId) !== revision) return
         useProjectTrust.getState().setTargetProjects(targetId, projects)
+        const { targetId: activeTargetId, selectedId } = get()
+        const lost = activeTargetId === targetId && selectedId !== null &&
+          !projects.some((item) => item.id === selectedId)
         patch((state) => {
           const ordered = orderProjects(projects, state.orderByTarget.get(targetId) ?? readIds(orderKey(targetId)))
           const next: Patch = {
@@ -277,12 +280,9 @@ export const useProjects = create<ProjectsState>((set, get) => {
             if (mixedOrder.length !== state.mixedOrder.length) Object.assign(next, rememberMixedOrder(mixedOrder))
           }
           // 当前项目被别处删掉时取消选中。
-          const lost =
-            state.targetId === targetId &&
-            state.selectedId !== null &&
-            !projects.some((item) => item.id === state.selectedId)
           return lost ? { ...next, selectedId: null } : next
         })
+        if (lost) useCodex.getState().setContext(targetId, null)
         restoreSelection(targetId)
       } catch (err) {
         if (loadRevisions.get(targetId) !== revision) return
@@ -301,6 +301,7 @@ export const useProjects = create<ProjectsState>((set, get) => {
     },
 
     setActiveTarget: (targetId) => {
+      const switched = get().targetId !== targetId
       patch((state) => {
         if (state.targetId === targetId) return {}
         const keep =
@@ -308,8 +309,9 @@ export const useProjects = create<ProjectsState>((set, get) => {
           projectListOf(state, targetId).projects.some((item) => item.id === state.selectedId)
         return { targetId, selectedId: keep ? state.selectedId : null }
       })
-      if (!get().byTarget[targetId]) void get().load(targetId)
-      else restoreSelection(targetId)
+      const list = get().byTarget[targetId]
+      if (list) restoreSelection(targetId)
+      if (!list || (!list.loading && (switched || list.error))) void get().load(targetId)
     },
 
     select: async (project) => {

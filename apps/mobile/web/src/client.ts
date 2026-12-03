@@ -10,6 +10,7 @@ import {
   type NativeStreamClosed,
   type NativeStreamEvent,
 } from './native'
+import { makeId } from './state'
 import type {
   AgentKind,
   Connection,
@@ -79,7 +80,7 @@ export interface Gateway {
   probe(host: string, port: number): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
-  openEvents(conn: Connection): Promise<string>
+  openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
   closeEvents(stream: string): Promise<void>
   readClipboard(): Promise<string>
   storageGet(key: string): Promise<string | null>
@@ -137,12 +138,22 @@ export class GatewayClient implements Gateway {
     return unwrapRpcResult(result) as T
   }
 
-  async openEvents(conn: Connection): Promise<string> {
-    const result = await this.native.call<unknown>('events.open', connectionParams(conn))
-    if (typeof result !== 'string' || result === '') {
-      throw new NativeRequestError(t('事件流建立失败'), 'events')
+  async openEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted()
+    const attempt = signal ? makeId() : undefined
+    const cancel = () => { void this.native.call('events.cancelOpen', { attempt }).catch(() => undefined) }
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      const result = await this.native.call<unknown>('events.open', {
+        ...connectionParams(conn), ...(attempt ? { attempt } : {}),
+      })
+      if (typeof result !== 'string' || result === '') {
+        throw new NativeRequestError(t('事件流建立失败'), 'events')
+      }
+      return result
+    } finally {
+      signal?.removeEventListener('abort', cancel)
     }
-    return result
   }
 
   async closeEvents(stream: string): Promise<void> {

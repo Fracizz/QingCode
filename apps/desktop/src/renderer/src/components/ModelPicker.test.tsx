@@ -66,14 +66,19 @@ it('会话暂无用量时仍显示圆环，草稿无用量时不显示', () => {
   expect(renderToStaticMarkup(<ContextRing tokenUsage={undefined} />)).toBe('')
 })
 
-it('会话用量详情展示工具调用次数，并删除使用建议', () => {
+it('会话用量详情以两位小数显示窗口和 token 分项，并展示工具调用次数', () => {
   const host = document.createElement('div')
   host.innerHTML = renderToStaticMarkup(<ContextUsageDetails agent="claude" thread={{
     id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [],
-    tokenUsage: { last: { inputTokens: 4, totalTokens: 4 }, modelContextWindow: 100 },
+    tokenUsage: { last: { totalTokens: 112_568, inputTokens: 112_565, cachedInputTokens: 111_297,
+      cacheWriteInputTokens: 1_266, outputTokens: 3 }, modelContextWindow: 1_000_000 },
     items: [{ kind: 'command', id: 'command', command: 'pwd', output: '', status: 'completed' }],
     turns: [{ id: 'turn', itemIds: ['command'], startedAtMs: null, durationMs: null }],
   }} />)
+  expect([...host.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
+    .toEqual(['112.57 k', '887.43 k', '1000.00 k'])
+  expect([...host.querySelectorAll('section:not([aria-label]) dd')].map((item) => item.textContent))
+    .toEqual(['112.57 k', '111.30 k', '1.27 k', '0.00 k'])
   expect(host.querySelector('[aria-label="最近一轮工具调用"]')?.textContent).toContain('命令执行1')
   expect(host.textContent).toContain('最近上报明细')
   expect(host.textContent).not.toContain('使用建议')
@@ -110,7 +115,7 @@ it('pi 草稿自动显示模型，会话启动后立即重取模型', async () =
   }
 })
 
-it('Claude 首次展开时过滤仍选中的隐藏模型，刷新后再次打开列表一致', async () => {
+it('Claude 展开时标明当前的隐藏模型，搜索和候选列表仍过滤该模型', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalModels = useModels.getState()
   const originalSettings = useSettings.getState().settings
@@ -120,28 +125,46 @@ it('Claude 首次展开时过滤仍选中的隐藏模型，刷新后再次打开
     { model: 'opus', displayName: 'Opus 5.5', isDefault: true },
     { model: 'sonnet', displayName: 'Sonnet 5.5' },
     { model: 'haiku', displayName: 'Haiku 5.5' },
-    { model: 'claude-sonnet-5', displayName: 'Sonnet 5' },
+    { model: 'claude-opus-5', displayName: 'Opus 5' },
   ]
   let finishRefresh!: (result: { data: typeof data }) => void
   session.rpc.request.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
   const key = threadPrefsKey('local', 'claude', 'thread')
   useModels.setState({ lists: { 'claude:local': {
     models: toModelOptions(data, 'claude'), loading: false, error: null,
-  } }, threadPrefs: { [key]: { model: 'claude-sonnet-5', effort: 'medium', serviceTier: null } } })
+  } }, threadPrefs: { [key]: { model: 'claude-opus-5', effort: 'medium', serviceTier: null } } })
   useSettings.setState({ settings: {
-    ...originalSettings, general: { ...originalSettings.general, hiddenModels: { claude: ['claude-sonnet-5'] } },
+    ...originalSettings, general: { ...originalSettings.general, hiddenModels: { claude: ['claude-opus-5'] } },
   } })
   const render = (open: boolean) => root.render(<ModelPicker targetId="local" agent="claude" threadId="thread" open={open} />)
   const options = () => [...host.querySelectorAll('[role="option"]')].map((row) => row.textContent)
   try {
     await act(() => render(true))
-    expect(host.querySelector('[aria-label="选择模型与推理强度"] .truncate')?.textContent).toBe('Sonnet 5')
+    expect(host.querySelector('[aria-label="选择模型与推理强度"] .truncate')?.textContent).toBe('Opus 5')
+    expect(host.textContent).toContain('当前模型 Opus 5（已隐藏）')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
-    expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-sonnet-5')
+    expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-opus-5')
+
+    const input = host.querySelector<HTMLInputElement>('[aria-label="搜索模型"]')!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(() => {
+      setValue.call(input, 'claude-opus-5')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(input.value).toBe('claude-opus-5')
+    expect(options()).toEqual([])
+    expect(host.textContent).not.toContain('当前模型 Opus 5（已隐藏）')
+
+    await act(() => {
+      setValue.call(input, '')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
 
     await act(() => render(false))
     await act(() => finishRefresh({ data: data.slice(0, 3) }))
     await act(() => render(true))
+    expect(host.querySelector('[aria-label="选择模型与推理强度"] .truncate')?.textContent).toBe('Opus 5.5')
+    expect(host.textContent).not.toContain('当前模型 Opus 5（已隐藏）')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
     expect(host.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Opus 5.5')
   } finally {

@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
+  type ClipboardEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, inputHistory,
-  inputHistoryDirection, insertSkillToken, isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens,
+  inputHistoryDirection, insertSkillToken, isChatCommandDraft, planCommandTask, runningSendMode, splitComposerTokens,
   stepInputHistory, t, takeSkillTokens, type InputHistoryPosition } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
@@ -248,12 +248,12 @@ export function useComposerEditor({
   const defaultMode = runningSendMode(runningSend)
   const otherMode = alternateSendMode(runningSend)
   const busy = running || compacting
-  const slashDraft = useMemo(() => {
-    const { text, skills } = takeSkillTokens(value, slash?.knownSkills ?? [])
-    return isSlashDraft(agent, text, skills.length)
+  const commandDraft = useMemo(() => {
+    const { text } = takeSkillTokens(value, slash?.knownSkills ?? [])
+    return isChatCommandDraft(agent, text)
   }, [agent, value, slash?.knownSkills])
   // 按钮与提示显示消息实际的去向，引导不可用时会转入排队。
-  const canSteer = !steerBlocked && !compacting && !slashDraft && !compactionStarting
+  const canSteer = !steerBlocked && !compacting && !commandDraft && !compactionStarting
   const actualMode = (mode: SendMode): SendMode =>
     compactionStarting || (mode === 'steer' && !canSteer) ? 'queue' : mode
   const modeText: Record<SendMode, { label: string; hint: string }> = {
@@ -516,12 +516,12 @@ export function useComposerEditor({
     setDismissed(false)
   }
 
-  const addFilesAtCaret = (files: File[], pastedText = '') => {
+  const addFiles = (files: File[], { pastedText = '', append = false } = {}) => {
     const names = attach?.onAddFiles?.(files) ?? []
     const area = areaRef.current
     if (!area || (!pastedText && names.length === 0)) return
-    const next = insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText)
-    applyDraftEdit(area, next)
+    if (append) onChange(insertImagePlaceholders(value, names).value)
+    else applyDraftEdit(area, insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText))
   }
 
   const copyDraftSelection = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -557,14 +557,7 @@ export function useComposerEditor({
     }
     if (event.clipboardData.files.length === 0) return
     event.preventDefault()
-    addFilesAtCaret([...event.clipboardData.files], event.clipboardData.getData('text/plain'))
-  }
-
-  const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
-    if (!attach?.onAddFiles || disabled || event.dataTransfer.files.length === 0) return
-    // 拖进正文时沿用粘贴的选区，外层只收起拖放提示。
-    event.preventDefault()
-    addFilesAtCaret([...event.dataTransfer.files])
+    addFiles([...event.clipboardData.files], { pastedText: event.clipboardData.getData('text/plain') })
   }
 
   const syncCaret = () => {
@@ -595,7 +588,6 @@ export function useComposerEditor({
     onCopy: copyDraftSelection,
     onCut,
     onPaste,
-    onDrop,
     onCompositionStart: ({ currentTarget }) => {
       composing.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd }
       setImeActive(true)
@@ -620,6 +612,6 @@ export function useComposerEditor({
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
     modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
-    activateShortcut, addFilesAtCaret, textareaHandlers, submit, queuedSaveAriaKeys,
+    activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   }
 }

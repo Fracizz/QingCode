@@ -1,6 +1,6 @@
-# QingCode Next User Guide
+# QingCode User Guide
 
-> For QingCode Next users. Covers targets, projects, conversations, files, Git, terminals, run configurations, scheduled tasks, and the mobile app. Per-agent coverage follows the [Agent capability matrix](docs/agent-capabilities.md), and platform differences are listed in [Desktop vs. mobile](docs/client-capabilities.md). Both documents are in Chinese.
+> For QingCode users. Covers targets, projects, conversations, files, Git, terminals, run configurations, scheduled tasks, and the mobile app. Per-agent coverage follows the [Agent capability matrix](docs/agent-capabilities.md), and platform differences are listed in [Desktop vs. mobile](docs/client-capabilities.md). Both documents are in Chinese.
 >
 > **English** · [简体中文](./帮助文档.md)
 
@@ -27,7 +27,7 @@ On desktop, click the question mark at the bottom of the left sidebar and choose
 ## Quick start
 
 1. Install and authenticate the official agent on the target machine. For Codex, run `codex login`. For Claude, run `/login` inside the official `claude` program. For pi, configure a provider in the official program.
-2. Open QingCode Next. The local target is available by default. Add remote machines from the sidebar or from **Settings → Connections**.
+2. Open QingCode. The local target is available by default. Add remote machines from the sidebar or from **Settings → Connections**.
 3. Pick a target, click **Add project…**, and choose the project folder. Decide whether to trust the project when you first open it.
 4. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
 5. To continue on your phone, enable the gateway in **Settings → Mobile** and pair by scanning the QR code.
@@ -164,7 +164,7 @@ See [Scheduled tasks](docs/scheduled-tasks.md) (Chinese) for the detailed rules.
 ### Pairing
 
 1. On the computer, open **Settings → Mobile**, enable mobile access, set a pairing password of 6–20 characters with no whitespace, and save.
-2. Install QingCode Next on the phone (Android 8.0 or later), choose **Scan QR code**, and scan the pairing QR code on the computer. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
+2. Install QingCode on the phone (Android 8.0 or later), choose **Scan QR code**, and scan the pairing QR code on the computer. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 
 The pairing info contains the password, so only send it to your own phone. The phone must be able to reach the computer over LAN or Tailscale, or through a forwarding address such as frp entered under **Public addresses**. The computer has to keep running for the phone to connect.
@@ -222,7 +222,7 @@ The interface supports Simplified Chinese and English, follows the system langua
 
 ### The agent is reported as not signed in or unavailable
 
-On the machine that runs the agent, sign in with the official program, for example `codex login` or `/login` inside `claude`. Check the executable path in **Settings → Agent**. QingCode Next never installs or upgrades agents for you.
+On the machine that runs the agent, sign in with the official program, for example `codex login` or `/login` inside `claude`. Check the executable path in **Settings → Agent**. QingCode never installs or upgrades agents for you.
 
 ### SSH says the remote host needs Node 18 or later
 
@@ -234,7 +234,7 @@ A changed fingerprint can mean the server was reinstalled, or it can mean a man-
 
 ### Git push asks for authentication
 
-QingCode Next does not handle Git credentials. Set up ssh-agent or a credential helper on the target so that `git push` in a terminal completes without prompts.
+QingCode does not handle Git credentials. Set up ssh-agent or a credential helper on the target so that `git push` in a terminal completes without prompts.
 
 ### Run configurations or Full access are unavailable
 

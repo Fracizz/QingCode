@@ -100,7 +100,7 @@ export function createTab(req: OpenRequest, id: string): Tab {
     truncated: false,
     binary: false,
     diff: '',
-    view: req.kind === 'file' && !req.line && (fileKind(req.path) === 'markdown' || (req.preview && isHtmlPath(req.path)))
+    view: req.kind === 'file' && !req.line && (fileKind(req.path) === 'markdown' || isHtmlPath(req.path))
       ? 'preview' : 'source',
   }
   if (req.kind === 'file') {
@@ -129,17 +129,20 @@ export type UpsertResult = {
   retry: boolean
 }
 
-export function upsertTab(tabs: Tab[], incoming: Tab): UpsertResult {
+export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): UpsertResult {
   const key = tabKeyOf(incoming)
   const index = tabs.findIndex((tab) => tabKeyOf(tab) === key)
   const existing = index >= 0 ? tabs[index] : undefined
   if (!existing) return { tabs: [...tabs, incoming], id: incoming.id, created: true, retry: false }
   // 错误态且有本地改动时不重试读取，避免重新打开同一文件丢掉未保存编辑。
   const retry = existing.status === 'error' && !existing.dirty
+  // 普通打开保留已打开标签的视图，行号与显式 HTML 预览引用按入口切换。
+  let view = existing.view
+  if (incoming.line) view = 'source'
+  else if (forcePreview && incoming.kind === 'file' && isHtmlPath(incoming.path)) view = 'preview'
   const merged: Tab = {
     ...existing,
-    view: incoming.line ? 'source'
-      : incoming.kind === 'file' && incoming.view === 'preview' && isHtmlPath(incoming.path) ? 'preview' : existing.view,
+    view,
     cwd: incoming.cwd ?? existing.cwd,
     line: incoming.line ?? existing.line,
     column: incoming.column ?? existing.column,

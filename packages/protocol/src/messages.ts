@@ -149,6 +149,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }
+  'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
   'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }

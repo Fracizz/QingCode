@@ -116,7 +116,7 @@ describe('手机目标额度展示', () => {
     const html = renderToStaticMarkup(<TargetRateLimits targetId="local" targetName="本机" available />)
     expect(html).toContain('Codex 剩余 5h 68% · 周 88%')
     expect(html).toContain('Claude 上报剩余 44%')
-    expect(html).toContain('查看 pi 用量详情')
+    expect(html).toContain('查看 Pi 用量详情')
     const remote = renderToStaticMarkup(<TargetRateLimits targetId="remote" targetName="远端" available />)
     expect(remote).toContain('Codex 额度详情')
     expect(remote).toContain('Claude 额度详情')
@@ -131,7 +131,7 @@ describe('手机目标额度展示', () => {
     }
 
     const html = renderToStaticMarkup(<TargetRateLimits targetId="remote" targetName="远端" available />)
-    expect(html).toContain('查看 pi 用量详情')
+    expect(html).toContain('查看 Pi 用量详情')
     expect(html).not.toMatch(/Codex|Claude|剩余/)
   })
 
@@ -206,14 +206,18 @@ describe('手机目标额度展示', () => {
     }
   })
 
-  it('对话额度详情展示 Codex 账号总用量', () => {
+  it.each([
+    [19, '19 天'],
+    [23, '19 天（最长 23 天）'],
+    [null, '19 天'],
+  ] as const)('对话额度详情展示 Codex 账号总用量，最长为 %s 时连续使用显示 %s', (longestStreakDays, streak) => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 10, 27, 12))
     state.sessions['codex:local'] = { opened: true }
     state.rateLimits.local = {
       snapshot: null, account: null, updatedAt: null, loading: false, error: null,
       usage: pickAccountUsage({
-        summary: { lifetimeTokens: 18_640_000, peakDailyTokens: 452_000, currentStreakDays: 5, longestStreakDays: 23 },
+        summary: { lifetimeTokens: 18_640_000, peakDailyTokens: 452_000, currentStreakDays: 19, longestStreakDays },
         dailyUsageBuckets: [{ startDate: '2026-11-26', tokens: 100_000 }, { startDate: '2026-11-27', tokens: 20_000 }],
       }),
     }
@@ -223,7 +227,7 @@ describe('手机目标额度展示', () => {
     expect(html).toContain('1864万 tokens')
     expect(html).toContain('12万 tokens')
     expect(html).toContain('45.2万 tokens')
-    expect(html).toContain('5 天（最长 23 天）')
+    expect(html).toContain(`<dt>连续使用</dt><dd>${streak}</dd>`)
     expect(html).toContain('近 2 天每日用量：11-26 10万, 11-27 2万')
   })
 

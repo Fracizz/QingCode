@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -27,6 +27,11 @@ import type { ContinueAction } from './UserMessage'
 import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
 const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
+
+function composerFileDragTarget({ target, currentTarget, dataTransfer }: DragEvent<HTMLDivElement>) {
+  // React 会转发浮层事件，拖放只接受实际位于输入框内的元素。
+  return target instanceof Element && currentTarget.contains(target) && dataTransfer.types.includes('Files') ? target : null
+}
 
 /**
  * 输入框底部左侧放会话设置，右侧放上下文用量、附件和发送操作。
@@ -63,6 +68,7 @@ export function Composer({
   model,
   trailing,
   footer,
+  piExtensionUi,
   attach,
   slash,
   shortcuts,
@@ -98,6 +104,7 @@ export function Composer({
   sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
   context?: ReactNode
+  piExtensionUi?: PiExtensionUi
   placeholder?: string
   autoFocus?: boolean
   leading?: ReactNode
@@ -166,13 +173,21 @@ export function Composer({
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
     modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
-    activateShortcut, addFilesAtCaret, textareaHandlers, submit, queuedSaveAriaKeys,
+    activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
     targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
+  const acceptsFileDrop = !!targetId && !!attach?.onAddFiles && !disabled && !sending
+  const [draggingFiles, setDraggingFiles] = useState(false)
+  const dragDepth = useRef(0)
+  useLayoutEffect(() => {
+    if (acceptsFileDrop) return
+    dragDepth.current = 0
+    setDraggingFiles(false)
+  }, [acceptsFileDrop])
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
   const showNoApprovals = noApprovals && (!compact || !!sideScope)
@@ -224,6 +239,7 @@ export function Composer({
           />
         )}
 
+        {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
         {!queuedEdit && (showNoApprovals || (attach && !imageSupport.allowed) || imageBlock) && (
           <div className={cn('mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm leading-4', !showNoApprovals && 'px-3')}>
             {showNoApprovals && (
@@ -258,7 +274,36 @@ export function Composer({
           <ComposerShortcutBar shortcuts={shortcuts.entries} disabled={!!disabled} pendingId={pendingShortcutId}
             actionFor={shortcutAction} onActivate={activateShortcut} />
         )}
-        <div className={cn('qn-composer-surface', disabled && 'opacity-70')}>
+        <div
+          className={cn('qn-composer-surface relative', disabled && 'opacity-70')}
+          onDragEnter={(event) => {
+            if (!acceptsFileDrop || !composerFileDragTarget(event)) return
+            event.preventDefault()
+            // 在输入框子元素之间移动时也会触发进入和离开，保留拖放提示。
+            dragDepth.current += 1
+            setDraggingFiles(true)
+          }}
+          onDragOver={(event) => {
+            if (!acceptsFileDrop || !composerFileDragTarget(event)) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'copy'
+          }}
+          onDragLeave={(event) => {
+            if (!composerFileDragTarget(event)) return
+            dragDepth.current = Math.max(0, dragDepth.current - 1)
+            if (dragDepth.current === 0) setDraggingFiles(false)
+          }}
+          onDropCapture={(event) => {
+            const target = composerFileDragTarget(event)
+            if (!target) return
+            event.preventDefault()
+            // 先接收文件，避免编辑器再处理同一次拖放。
+            event.stopPropagation()
+            dragDepth.current = 0
+            setDraggingFiles(false)
+            if (acceptsFileDrop) addFiles([...event.dataTransfer.files], { append: !target.closest('.qn-composer-editor') })
+          }}
+        >
           {hasAttachments && (
             <ImagePreviewGroup copyable>
               <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-4 pt-3">
@@ -427,7 +472,7 @@ export function Composer({
                     onChange={(event) => {
                       const files = [...(event.target.files ?? [])]
                       event.target.value = ''
-                      if (files.length) addFilesAtCaret(files)
+                      if (files.length) addFiles(files)
                     }}
                   />
                 </>
@@ -476,7 +521,14 @@ export function Composer({
               </Tip>}
             </div>
           </div>}
+          {draggingFiles && acceptsFileDrop && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 px-2 text-center text-ui-md text-qn-text">
+              <ImagePlus size={20} className="shrink-0 text-qn-accent" aria-hidden />
+              {t('松开以添加图片或文件')}
+            </div>
+          )}
         </div>
+        {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
         {compact ? <div aria-hidden className="mt-1.5 min-h-[var(--qn-chat-footer-height,1.5rem)]" /> : footer && (
           <div ref={footerRef} className="mt-1.5 flex min-h-6 items-center gap-x-2 px-3 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
             {footer}
@@ -485,4 +537,11 @@ export function Composer({
       </div>
     </div>
   )
+}
+
+function PiWidgetLines({ lines }: { lines?: readonly string[] }) {
+  if (!lines?.length) return null
+  return <div className="qn-scroll my-1 max-h-[min(6rem,18cqh)] overflow-y-auto whitespace-pre-wrap wrap-anywhere px-3 text-ui-sm text-qn-muted">
+    {lines.join('\n')}
+  </div>
 }

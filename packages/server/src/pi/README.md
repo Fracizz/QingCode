@@ -16,12 +16,13 @@
 | v2 方法 | 决定 | 实现 |
 |---|---|---|
 | `initialize` | 支持（仅桥内部） | 返回 `pi-rpc/<version>`；`codex.open` 结果的 `initialize` 为 `null`，客户端不得再发 initialize |
-| `thread/list` | 支持 | 只读解析官方 `session-format.md` 的 `.jsonl` 会话头部（默认 `~/.pi/agent/sessions/`，尊重 `PI_CODING_AGENT_SESSION_DIR`），按 header 的 cwd 过滤 |
+| `thread/list` | 支持 | 只读解析官方 `session-format.md` 的 `.jsonl` 会话头部（默认 `~/.pi/agent/sessions/`，尊重 `PI_CODING_AGENT_SESSION_DIR`），按 header 的 cwd 过滤，按标准文件名从 `parentSession` 取分支来源 |
 | `thread/start` | 支持 | `new_session` + `get_state`；会话 id 用 pi 自己的 `sessionId` |
 | `thread/fork` | 支持 | 通过 [官方会话 RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#fork) 创建新会话。历史轮次以后一条用户消息为边界；最新轮次使用 `clone` |
 | `thread/unsubscribe` | 支持临时会话 | 空闲时释放进程并通知 `thread/closed` |
 | `thread/resume` / `thread/read` | 支持 | 元数据请求直接返回会话信息。完整历史经 `switch_session {sessionPath}` + `get_messages` 读取 |
 | `thread/turns/list` / `thread/items/list` | 支持 | `get_messages` 历史按用户消息切分，按游标返回轮次或条目，连续分页短期复用同一快照。pi 的原生历史响应上限为 64 MiB，超过时立即报错，客户端仍沿用 QingCode 协议分帧。展开进正文的技能和 `@文件` 收回成标签，中断、压缩和直接执行的命令单独标示 |
+| `qingcode/mcp/status` | 文本状态 | 只借用已有空闲会话，`get_commands` 确认存在同名扩展命令后，请求固定的原生 `/mcp`。展示由 RPC `notify` 返回并脱敏的文本 |
 | `thread/compact/start` | 支持 | 官方 RPC `compact`，通过轮次和 `contextCompaction` 条目播报结果，可用 `abort` 中断 |
 | `turn/start` | 支持**纯文本与 base64 图片** | `prompt {message, images?}`；`disposition=handled` 时本次输入不启动 run，桥自行收尾（扩展命令另行启动了 run 则等 `agent_settled`）。发送前 pi 已自行开跑时拒绝 |
 | `turn/steer` | 支持**纯文本与 base64 图片** | 校验 `expectedTurnId`，调用官方 `steer {message, images?}`，以原生 `message_start` 确认用户消息送达 |
@@ -35,7 +36,7 @@
 | `thread/revert` | 支持 | 在持久会话进程内加载 QingCode 的扩展，使用官方 `ctx.navigateTree` 导航到所选用户消息之前，再用 `pi.appendEntry` 保存新的会话树位置。无需生成摘要或发送模型请求 |
 | `thread/delete` | **不支持** → `-32601` | pi RPC 文档没有对应命令 |
 | 审批（`item/*/requestApproval`） | **不实现、不伪造** | pi 没有审批机制；`capabilities.approvals=false`，输入框上方提示「pi 不经审批直接执行工具」 |
-| `extension_ui_request` | 展示对话框及输入建议 | `select` / `confirm` / `input` / `editor` 转成 `item/tool/requestUserInput`。在成功轮次结束时或之后收到 `set_editor_text`，将文字作为可选建议广播。依据 [RPC 扩展 UI](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-extension-ui.md#set_editor_text) |
+| `extension_ui_request` | 展示对话框及输入建议 | `select` / `confirm` / `input` / `editor` 转成 `item/tool/requestUserInput`。在成功轮次结束时或之后收到 `set_editor_text`，将文字作为可选建议广播。按扩展提供的键更新 `setStatus` 与 `setWidget` 的文本，清除及进程关闭时移除。依据 [RPC 扩展 UI](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-extension-ui.md#set_editor_text) |
 | 其它未知 v2 方法 | **不支持** → `-32601` | 统一由 `handleRequest` 默认分支处理 |
 
 `codex.open {agent:'pi'}` → `{ initialize:null, lastSeq, agentVersion, capabilities }`，
@@ -117,7 +118,6 @@ goto :eof
 ## 已知限制
 
 - 技能及扩展提供的模型依赖正式会话进程。首次运行且未缓存扩展模型时，离线列表只包含当前本机配置中可读取的模型。
-- 命令执行过程中的增量输出（`tool_execution_update`）尚未映射。
-- 扩展自定义消息（`role: 'custom'`）不展示。仅由它触发的自建轮次没有用户消息，重读历史时并入上一轮，
-  也不能按实时轮次 ID 分叉。
+- shell 的 `tool_execution_update` 按累积快照转换，工具结果保留文本、可用的真实退出码及 `edit` 的原生补丁。缺少退出码时仅显示失败状态。
+- `display: true` 的扩展自定义消息可在实时和历史中查看。仅由它触发的自建轮次没有用户消息，重读历史时并入上一轮，不能按实时轮次 ID 分叉。
 - `clear_queue` 返回的文本不回传客户端。旧版 pi 上扩展排入的消息清不掉，`abort` 后若续跑会显示为新轮次，可再次停止。

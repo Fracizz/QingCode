@@ -8,6 +8,11 @@ export interface SlashCommandInfo {
   argumentHint?: string
 }
 
+/** Claude 账号和提供方认证由用户在官方程序处理。 */
+export function isClaudeAuthCommand(text: string): boolean {
+  return /^\s*\/(?:login|logout|setup-token|setup-bedrock|setup-vertex)(?:\s|$)/i.test(text)
+}
+
 export interface RewindResponse {
   canRewind: boolean
   filesChanged: string[]

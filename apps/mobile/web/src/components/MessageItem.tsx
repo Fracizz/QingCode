@@ -1,14 +1,15 @@
-import { Check, ChevronDown, ChevronRight, CircleX, Layers, ListChecks, Terminal } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, workSummaryLabel, type ItemView, t, translateMessage } from '@qn/codex-client'
 import { useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { MessageActions } from './MessageActions'
+import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { FileActionsContext, Markdown } from './MessageMarkdown'
 import { CommandItem, FileChangeItem, LazyDetails, ToolPages, ToolStatusIcon } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
 import { TerminalIcon } from './TerminalIcon'
 import { UserMessage, type ContinueAction, type Resend } from './UserMessage'
-import { Badge, LoadingIcon } from './ui'
+import { LoadingIcon, ThinkingIndicator } from './ui'
 
 export { FileActionsContext, Markdown, type FileActions } from './MessageMarkdown'
 export { diffStat } from './MessageToolDetails'
@@ -70,7 +71,9 @@ export function MessageItem({
   active,
   showStreamingDots,
   onResend,
+  revisionScope,
   resendNote,
+  submission,
   continueAction,
   onFork,
   showActions = true,
@@ -83,8 +86,10 @@ export function MessageItem({
   showStreamingDots?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
+  revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
   resendNote?: string
+  submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */
   onFork?: () => void
@@ -96,7 +101,7 @@ export function MessageItem({
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
-        resendNote={resendNote} continueAction={continueAction} />
+        resendNote={resendNote} revisionScope={revisionScope} submission={submission} continueAction={continueAction} />
     case 'agent':
       return (
         <div className="px-1 py-1" aria-label={agentName}>
@@ -111,10 +116,11 @@ export function MessageItem({
       )
     case 'reasoning':
       return (
-        <LazyDetails className="qn-surface px-3 py-2 text-xs" summary={
-          <summary className="flex items-center gap-2 text-qn-muted">
-            <span>{t('◌ 推理摘要')}</span>
-            {item.streaming && <Badge tone="accent">{t('进行中')}</Badge>}
+        <LazyDetails className="qn-tool qn-surface px-3 py-2 text-xs" summary={
+          <summary className="qn-tool-row text-qn-muted">
+            {item.streaming ? <ThinkingIndicator /> : <Lightbulb size={14} strokeWidth={1.75} aria-hidden />}
+            <span>{item.streaming ? t('正在思考') : t('思考过程')}</span>
+            <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
           </summary>
         }>
           <div className="mt-2 whitespace-pre-wrap break-words leading-5 text-qn-text/90">
@@ -129,7 +135,13 @@ export function MessageItem({
       return <FileChangeItem item={item} onQuote={onQuote} />
     case 'notice':
       if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel px-3 py-2 text-sm ${
-        item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>{item.text}</div>
+        item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
+        {item.text}
+        {!!item.images?.length && <div className="mt-1 flex flex-wrap gap-2"><ImagePreviewGroup>
+          {item.images.map((src, index) => <ImageThumbnail key={index} src={src} alt={t('图片')}
+            className="h-16 w-16 rounded-md object-cover" />)}
+        </ImagePreviewGroup></div>}
+      </div>
       // 本机提示（如中途切换模型）：居中细线分隔，不当作消息或工具步骤。
       return (
         <div role="status" className="flex items-center gap-3 py-1 text-xs text-qn-muted">

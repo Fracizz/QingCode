@@ -106,12 +106,12 @@ describe('聊天发送方式', () => {
     const address = { ...chat, agent }
     await ensureOpen(targetId, agent)
     notifyTurn('turn/started', 'other-active', 'inProgress', agent)
-    expect(await send('补充要求', { ...address, mode: 'steer' })).toBe(true)
-    expect(await send('排队后引导', address)).toBe(true)
+    expect(await send('/project-check 补充要求', { ...address, mode: 'steer' })).toBe(true)
+    expect(await send('/project-check 排队后引导', address)).toBe(true)
     const queue = () => useCodex.getState().pendingSends[pendingSendKey(address)] ?? []
     expect(await steerPendingSend(address, queue()[0]!.id)).toBe(true)
     expect(queue()).toEqual([])
-    expect(calls()).toEqual(['补充要求', '排队后引导'].map((text) => [agent, expect.objectContaining({
+    expect(calls()).toEqual(['/project-check 补充要求', '/project-check 排队后引导'].map((text) => [agent, expect.objectContaining({
       method: 'turn/steer', params: expect.objectContaining({
         expectedTurnId: 'other-active', clientUserMessageId: expect.any(String),
         input: [{ type: 'text', text, text_elements: [] }],
@@ -153,6 +153,25 @@ describe('聊天发送方式', () => {
     expect(pending()[0]?.error).toContain('队列已暂停')
     useCodex.getState().retryPendingSend(chat)
     await vi.waitFor(() => expect(pending()).toEqual([]))
+    expect(methods()).toEqual(['turn/start'])
+  })
+
+  it.each(['codex', 'claude', 'pi'] as const)('%s 中断后直接发送新消息，原队列保持暂停', async (agent) => {
+    const { send, ensureOpen } = useCodex.getState()
+    const address = { ...chat, agent }
+    const queue = () => useCodex.getState().pendingSends[pendingSendKey(address)] ?? []
+    await ensureOpen(targetId, agent)
+    notifyTurn('turn/started', 'to-stop', 'inProgress', agent)
+    expect(await send('等候', address)).toBe(true)
+    notifyTurn('turn/completed', 'to-stop', 'interrupted', agent)
+    expect(queue()[0]?.error).toContain('队列已暂停')
+
+    expect(await send('中断后直接发送', address)).toBe(true)
+    expect(calls()).toEqual([[agent, expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({
+      input: [{ type: 'text', text: '中断后直接发送', text_elements: [] }],
+    }) })]])
+    notifyTurn('turn/completed', calls()[0]![1].id, 'completed', agent)
+    expect(queue()).toMatchObject([{ text: '等候', error: expect.stringContaining('队列已暂停') }])
     expect(methods()).toEqual(['turn/start'])
   })
 

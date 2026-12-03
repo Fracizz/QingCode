@@ -45,6 +45,7 @@ public final class NativeBridge {
     void send(String json);
     String takePairingLink();
     boolean canShowSystemUi();
+    String networkState();
     boolean backgroundConnectionEnabled();
     void setBackgroundConnectionEnabled(boolean enabled);
     void setDesktopConnectionActive(boolean active);
@@ -82,13 +83,26 @@ public final class NativeBridge {
   private final ConcurrentHashMap<String, EventStream> streams = new ConcurrentHashMap<>();
   private final AtomicLong streamSequence = new AtomicLong();
   private final AtomicLong eventGeneration = new AtomicLong();
+  private final AtomicReference<EventDial> eventDial = new AtomicReference<>();
   private final AtomicBoolean closed = new AtomicBoolean(false);
   private volatile boolean eventsEnabled = true;
-  // 每个 WebView 一个编号，随页面事件流和 RPC 发送；后台保活服务的流不带编号，网关不会把回放补发给它。
-  private final String eventClient = newEventClientId();
+  // 每次接入都有新编号，回放只写入当前页面流；后台保活服务无编号。
+  private final String eventClientPrefix = newEventClientId();
+  private volatile String eventClient;
   // 页面执行积压超过上限的流：之后的帧全部丢弃并断开，由页面按游标回放补齐，避免越过缺口推进游标。
   private final java.util.Set<String> overflowedStreams = ConcurrentHashMap.newKeySet();
   private static final long MAX_PENDING_DELIVERY_CHARS = 24L * 1024 * 1024;
+
+  private static final class EventDial {
+    final long generation;
+    final String attempt;
+    volatile HttpsURLConnection connection;
+
+    EventDial(long generation, String attempt) {
+      this.generation = generation;
+      this.attempt = attempt;
+    }
+  }
 
   private final EventStream.Sink streamSink = new EventStream.Sink() {
     @Override public void event(String stream, JSONObject event) {
@@ -167,11 +181,12 @@ public final class NativeBridge {
       return ack(requestId, false, error.getMessage());
     }
     final JSONObject finalParams = params;
+    final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
     try {
       executor.execute(new Runnable() {
         @Override public void run() {
           try {
-            if ("events.open".equals(method)) openEvents(requestId, finalParams);
+            if (dial != null) openEvents(requestId, finalParams, dial);
             else replySuccess(requestId, dispatch(method, finalParams));
           } catch (BridgeException error) {
             replyFailure(requestId, error.code, error.getMessage());
@@ -181,10 +196,16 @@ public final class NativeBridge {
         }
       });
     } catch (RejectedExecutionException error) {
+      if (dial != null) eventDial.compareAndSet(dial, null);
       replyFailure(requestId, "internal", "应用已关闭");
       return ack(requestId, false, "应用已关闭");
     }
     return ack(requestId, true, null);
+  }
+
+  @JavascriptInterface
+  public String networkState() {
+    return callback.networkState();
   }
 
   /** 同步保存界面语言偏好；取值不是 system / zh / en 时忽略。 */
@@ -198,6 +219,7 @@ public final class NativeBridge {
   void close() {
     if (!closed.compareAndSet(false, true)) return;
     DesktopConnectionService.clearEndpoint(this);
+    abortLatestDial();
     activityRequests.close();
     updates.close();
     for (EventStream stream : streams.values()) stream.stop(null, false);
@@ -235,6 +257,7 @@ public final class NativeBridge {
 
   void restartEvents() {
     eventGeneration.incrementAndGet();
+    abortLatestDial();
     DesktopConnectionService.bridgeInterrupted(this);
     for (EventStream stream : streams.values()) {
       try {
@@ -256,6 +279,14 @@ public final class NativeBridge {
       return link == null ? JSONObject.NULL : link;
     }
     if ("rpc".equals(method)) return rpc(params);
+    if ("events.cancelOpen".equals(method)) {
+      String attempt = params.optString("attempt", "");
+      EventDial dial = eventDial.get();
+      if (!attempt.isEmpty() && dial != null && attempt.equals(dial.attempt) && eventDial.compareAndSet(dial, null)) {
+        disconnectDial(dial);
+      }
+      return true;
+    }
     if ("events.close".equals(method)) return closeEvents(params);
     if ("background.get".equals(method)) return callback.backgroundConnectionEnabled();
     if ("background.set".equals(method) || "background.connection".equals(method)) {
@@ -348,19 +379,69 @@ public final class NativeBridge {
     return PinnedHttps.exchangeJson(target, fingerprint, token, body, eventClient);
   }
 
-  private void openEvents(Object requestId, JSONObject params) throws Exception {
-    long generation = eventGeneration.get();
-    if (!eventsEnabled) throw new BridgeException("network", "事件流已断开");
-    String fingerprint = requireFingerprint(params);
-    String token = requireToken(params);
-    URL target = PinnedHttps.url(params, "/events");
-    DesktopConnectionService.Endpoint source = DesktopConnectionService.bridgeOpening(this, target, fingerprint, token);
+  private synchronized EventDial beginEventDial(String attempt) {
+    EventDial dial = new EventDial(eventGeneration.get(), attempt);
+    disconnectDial(eventDial.getAndSet(dial));
+    return dial;
+  }
+
+  private void abortLatestDial() {
+    disconnectDial(eventDial.getAndSet(null));
+  }
+
+  private void disconnectDial(EventDial dial) {
+    HttpsURLConnection connection = dial == null ? null : dial.connection;
+    if (connection == null) return;
     try {
-      HttpsURLConnection connection = PinnedHttps.openEvents(target, fingerprint, token, eventClient);
+      executor.execute(() -> {
+        try {
+          connection.disconnect();
+        } catch (RuntimeException ignored) { }
+      });
+    } catch (RejectedExecutionException ignored) { }
+  }
+
+  private void checkEventDial(EventDial dial) throws BridgeException {
+    if (closed.get() || !eventsEnabled || eventDial.get() != dial || dial.generation != eventGeneration.get()) {
+      throw new BridgeException("network", "事件流已断开");
+    }
+  }
+
+  private synchronized DesktopConnectionService.Endpoint startEventDial(EventDial dial, URL target, String fingerprint, String token)
+    throws BridgeException {
+    checkEventDial(dial);
+    return DesktopConnectionService.bridgeOpening(this, target, fingerprint, token);
+  }
+
+  private synchronized boolean acceptEventDial(EventDial dial, String clientId) {
+    if (!eventDial.compareAndSet(dial, null) || closed.get() || !eventsEnabled || dial.generation != eventGeneration.get()) {
+      return false;
+    }
+    eventClient = clientId;
+    return true;
+  }
+
+  private void openEvents(Object requestId, JSONObject params, EventDial dial) throws Exception {
+    DesktopConnectionService.Endpoint source = null;
+    HttpsURLConnection connection = null;
+    try {
+      checkEventDial(dial);
+      String fingerprint = requireFingerprint(params);
+      String token = requireToken(params);
+      URL target = PinnedHttps.url(params, "/events");
+      source = startEventDial(dial, target, fingerprint, token);
       String id = "s" + streamSequence.incrementAndGet();
+      String clientId = eventClientPrefix + "-" + id;
+      connection = PinnedHttps.prepareEvents(target, fingerprint, token, clientId);
+      dial.connection = connection;
+      checkEventDial(dial);
+      PinnedHttps.ensureSuccess(connection);
+      checkEventDial(dial);
       EventStream stream = new EventStream(id, connection, streamSink, watchdog);
       streams.put(id, stream);
-      if (closed.get() || !eventsEnabled || generation != eventGeneration.get()) {
+      // 接入完成后由 EventStream 负责关闭，拨号取消只负责握手阶段。
+      connection = null;
+      if (!acceptEventDial(dial, clientId)) {
         streams.remove(id);
         stream.stop(null, false);
         throw new BridgeException("network", "事件流已断开");
@@ -369,7 +450,9 @@ public final class NativeBridge {
       replySuccess(requestId, id);
       stream.run();
     } finally {
-      DesktopConnectionService.bridgeClosed(source);
+      eventDial.compareAndSet(dial, null);
+      if (source != null) DesktopConnectionService.bridgeClosed(source);
+      if (connection != null) connection.disconnect();
     }
   }
 

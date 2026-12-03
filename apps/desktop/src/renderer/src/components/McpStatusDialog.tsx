@@ -20,7 +20,7 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
   onClose: () => void
 }) {
   const [revision, setRevision] = useState(0)
-  const [read, setRead] = useState<{ revision: number; servers?: McpServerView[] | null; error?: string }>()
+  const [read, setRead] = useState<{ revision: number; servers?: McpServerView[] | null; statusText?: string; hint?: string; error?: string }>()
   const [confirmReload, setConfirmReload] = useState(false)
   const [reloading, setReloading] = useState(false)
   const [unsupported, setUnsupported] = useState(false)
@@ -53,10 +53,18 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
 
   useEffect(() => {
     let watching = true
-    void listMcpStatus(rpc, agent, threadId).then(
-      (servers) => { if (watching) setRead({ revision, servers }) },
+    const request = async () => {
+      if (agent !== 'pi') return { servers: await listMcpStatus(rpc, agent, threadId) }
+      const result = await rpc.request('qingcode/mcp/status', { threadId })
+      if (result.available && result.statusText) return { statusText: result.statusText }
+      if (result.reason === 'busy') return { hint: t('请在当前轮次结束后刷新 MCP 状态') }
+      if (result.reason === 'unsupported') return { hint: t('此 pi 会话未提供可读取的 MCP 状态') }
+      return { hint: t('请先在此对话中发送一条消息') }
+    }
+    void request().then(
+      (result) => { if (watching) setRead({ revision, ...result }) },
       (reason) => {
-        if (watching) setRead((previous) => ({ revision, servers: previous?.servers, error: mcpStatusError(reason) }))
+        if (watching) setRead((previous) => ({ ...previous, revision, error: mcpStatusError(reason) }))
       },
     )
     return () => { watching = false }
@@ -115,6 +123,13 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
       {!loading && read?.error && <p role="alert" className="mb-2 text-ui text-qn-danger">{read.error}</p>}
       {controlError && <p role="alert" className="mb-2 text-ui text-qn-danger">{t('无法操作 MCP 服务，请检查目标机配置')}</p>}
       {controlling && <p role="status" className="mb-2 text-ui text-qn-muted">{t('正在调整 MCP 服务…')}</p>}
+      {read?.statusText && <>
+        {(loading || read.error) && <p className="text-ui-sm text-qn-muted">{t('上次读取的 MCP 状态')}</p>}
+        <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel p-3 text-ui text-qn-text">
+          {read.statusText}
+        </pre>
+      </>}
+      {!loading && read?.hint && <p className="text-ui text-qn-muted">{read.hint}</p>}
       {read?.servers?.length ? (
         <>
           {(loading || read.error) && <p className="text-ui-sm text-qn-muted">{t('上次读取的 MCP 状态')}</p>}
@@ -126,7 +141,7 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
             ))}
           </ul>
         </>
-      ) : !loading && !read?.error && (
+      ) : !loading && !read?.error && !read?.hint && !read?.statusText && (
         <div className="space-y-1 text-ui text-qn-muted">
           <p>{read?.servers ? t('当前对话没有 MCP 服务') : t('请先在此对话中发送一条消息')}</p>
           {read?.servers && <p>{mcpSetupHint(agent)}</p>}

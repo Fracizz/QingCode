@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, sentMessageParts,
-  splitComposerTokens, splitDraftQuotes, splitSentInlineCode, t,
-  userFileReferences, type DraftQuote, type ItemView, type UserInput } from '@qn/codex-client'
+  splitComposerTokens, splitSentInlineCode, t,
+  userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { RevisionEditor } from '../features/composer/RevisionEditor'
+import { useMessageRevision } from '../features/composer/useMessageRevision'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
@@ -21,21 +22,48 @@ import { IconButton } from './ui'
 export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, onRewind, continueAction }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
   /** 回退原对话后发送修改后的消息。 */
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   editNote?: string
+  revisionScope?: string
   onRewind?: () => void
   continueAction?: ContinueAction
 }) {
-  const [edit, setEdit] = useState<string | null>(null)
-  // 编辑时引用以卡片展示，编辑器里只有正文，发送前再按原格式拼回
-  const [quotes, setQuotes] = useState<DraftQuote[]>([])
-  const [saving, setSaving] = useState(false)
-  const [editFailed, setEditFailed] = useState(false)
+  const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
+  const edit = onEdit || revisionDraft?.saving ? revisionDraft : null
+  const editing = edit !== null
+  const revisionFormRef = useRef<HTMLFormElement>(null)
+  const revisionBodyRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const form = revisionFormRef.current
+    const body = revisionBodyRef.current
+    const scroll = form?.closest<HTMLElement>('.qn-chat-selection')
+    if (!form || !body || !scroll) return
+    const focused = form.ownerDocument.activeElement
+    if (focused && body.contains(focused) && body.scrollHeight > body.clientHeight) {
+      // 引用过长时先在表单内露出已聚焦的正文。
+      const offset = focused.getBoundingClientRect().top - body.getBoundingClientRect().top
+      if (offset >= body.clientHeight) body.scrollTop += offset
+    }
+    const reveal = () => {
+      if (!scroll.clientHeight || !form.contains(form.ownerDocument.activeElement)) return
+      // 只在消息区内滚动刚好够的距离，给正文和操作按钮一起留出位置。
+      const top = scroll.getBoundingClientRect().top + scroll.clientTop
+      const bounds = form.getBoundingClientRect()
+      const bottomOffset = bounds.bottom - (top + scroll.clientHeight - 8)
+      const offset = bottomOffset > 0 ? bottomOffset : Math.min(0, bounds.top - (top + 8))
+      if (offset) scroll.scrollTop += offset
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(form)
+    return () => observer.disconnect()
+  }, [editing])
+  const saving = edit?.saving === true
   const [copied, setCopied] = useState(false)
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
@@ -69,7 +97,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       preview: () => imagePreviewTriggers.current.get(index)?.click() })
   })
   const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
-  const draft = edit === null ? null : joinDraftQuotes(quotes, edit, skills)
+  const draft = edit === null ? null : joinDraftQuotes(edit.quotes, edit.body, skills)
   const revision = draft === null ? null : editUserMessage(item, draft)
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
@@ -112,17 +140,10 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   })
 
   const resend = async () => {
-    if (!onEdit || draft === null || !revision || !canSave || saving) return
-    setSaving(true)
-    setEditFailed(false)
+    if (!onEdit || draft === null || !revision || !canSave) return
     const input: UserInput[] = [...revision.attachments]
     if (hasText) input.unshift({ type: 'text', text: revision.text, text_elements: [] })
-    try {
-      if (await onEdit(draft, input)) setEdit(null)
-      else setEditFailed(true)
-    } finally {
-      setSaving(false)
-    }
+    await submit(() => onEdit(draft, input))
   }
 
   return (
@@ -161,58 +182,62 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       )}
       {edit !== null ? (
         <form
-          className="w-full max-w-[80%] rounded-lg bg-qn-elevated px-3 py-2 shadow-(--qn-card-shadow)"
+          ref={revisionFormRef}
+          data-chat-revision=""
+          className="flex max-h-[calc(100cqh-1rem)] w-full max-w-[80%] flex-col rounded-lg bg-qn-elevated px-3 py-2 shadow-(--qn-card-shadow)"
           onSubmit={(event) => {
             event.preventDefault()
             void resend()
           }}
         >
-          {quotes.map((quote, index) => (
-            <div key={index} className="qn-sent-annotation mb-2 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7]">
-              <figure className="qn-sent-source relative pr-8">
-                <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
-                <blockquote className="qn-sent-quote whitespace-pre-wrap">{quote.quote}</blockquote>
-                <IconButton label={t('删除引用')} size="sm" className="absolute right-1 top-1" disabled={saving}
-                  onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
-                  <X size={13} />
-                </IconButton>
-              </figure>
-              <label className="qn-sent-comment qn-message-edit block rounded-md">
-                <span className="qn-sent-label">{t('评论')}</span>
-                <textarea
-                  className="block w-full resize-none bg-transparent [field-sizing:content] outline-none placeholder:text-qn-muted"
-                  rows={1}
-                  value={quote.comment}
-                  placeholder={t('添加评论（可选）')}
-                  disabled={saving}
-                  onChange={(event) => {
-                    const comment = event.target.value
-                    setQuotes((current) => current.map((entry, position) => position === index ? { ...entry, comment } : entry))
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) setEdit(null)
-                  }}
-                />
-              </label>
-            </div>
-          ))}
-          <RevisionEditor
-            autoFocus
-            label={t('编辑已发送的消息')}
-            className="qn-message-edit rounded-md px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
-            value={edit}
-            skills={skillTokens}
-            disabled={saving}
-            onChange={setEdit}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) setEdit(null)
-            }}
-          />
-          {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
-          {editFailed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
-          <div className="mt-2 flex flex-wrap justify-end gap-1.5 text-ui-sm">
+          <div ref={revisionBodyRef} className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-1">
+            {edit.quotes.map((quote, index) => (
+              <div key={index} className="qn-sent-annotation mb-2 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7]">
+                <figure className="qn-sent-source relative pr-8">
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <blockquote className="qn-sent-quote whitespace-pre-wrap">{quote.quote}</blockquote>
+                  <IconButton label={t('删除引用')} size="sm" className="absolute right-1 top-1" disabled={saving}
+                    onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
+                    <X size={13} />
+                  </IconButton>
+                </figure>
+                <label className="qn-sent-comment qn-message-edit block rounded-md">
+                  <span className="qn-sent-label">{t('评论')}</span>
+                  <textarea
+                    className="block w-full resize-none bg-transparent [field-sizing:content] outline-none placeholder:text-qn-muted"
+                    rows={1}
+                    value={quote.comment}
+                    placeholder={t('添加评论（可选）')}
+                    disabled={saving}
+                    onChange={(event) => {
+                      const comment = event.target.value
+                      setQuotes((current) => current.map((entry, position) => position === index ? { ...entry, comment } : entry))
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape' && !event.nativeEvent.isComposing) cancel()
+                    }}
+                  />
+                </label>
+              </div>
+            ))}
+            <RevisionEditor
+              autoFocus
+              label={t('编辑已发送的消息')}
+              className="qn-message-edit rounded-md px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
+              value={edit.body}
+              skills={skillTokens}
+              disabled={saving}
+              onChange={setBody}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) cancel()
+              }}
+            />
+            {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
+            {edit.failed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
+          </div>
+          <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-1.5 text-ui-sm">
             <button type="button" disabled={saving} className="qn-button-subtle rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
-              onClick={() => setEdit(null)}>{t('取消')}</button>
+              onClick={cancel}>{t('取消')}</button>
             <button type="submit" disabled={!canSave || saving}
               className="qn-button rounded-md bg-qn-text px-2.5 py-1 text-ui-sm text-qn-bg hover:bg-qn-text/90 disabled:opacity-40">
               {saving ? t('提交中…') : t('重新发送')}
@@ -220,7 +245,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           </div>
         </form>
       ) : parts.some(({ kind, text }) => kind !== 'text' || text.trim()) && (
-        <div className={cn('max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text',
+        <div className={cn('qn-user-bubble max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text',
           item.sendError && 'ring-1 ring-inset ring-qn-danger/60')}>
           {parts.map((part, index) => {
             if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
@@ -273,12 +298,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             </IconButton>
           )}
           {onEdit && (
-            <IconButton label={t('编辑消息')} size="sm" onClick={() => {
-              setEditFailed(false)
-              const split = splitDraftQuotes(parsed.text, skills)
-              setQuotes(split.quotes)
-              setEdit(split.body)
-            }}>
+            <IconButton label={t('编辑消息')} size="sm" onClick={() => begin(parsed.text, skills)}>
               <Pencil size={14} />
             </IconButton>
           )}

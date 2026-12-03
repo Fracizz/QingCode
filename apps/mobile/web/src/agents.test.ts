@@ -20,7 +20,7 @@ describe('会话键与事件路由', () => {
     expect(sessionKey('ssh:93', 'claude')).toBe('claude:ssh:93')
     expect(threadKey('pi', 't1')).toBe('pi:t1')
     expect(agentLabel('claude')).toBe('Claude')
-    expect(agentPlaceholder('pi')).toBe('和 pi 一起工作')
+    expect(agentPlaceholder('pi')).toBe('和 Pi 一起工作')
   })
 
   it('codex.recv 按 payload.agent 路由，缺省视为 codex', () => {

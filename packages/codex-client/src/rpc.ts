@@ -104,7 +104,9 @@ export type ClientRequestMap = {
   'qingcode/backgroundTasks/list': { params: { threadId: string }; result: { tasks?: unknown } }
   'qingcode/backgroundTasks/stop': { params: { threadId: string; taskId: string }; result: unknown }
   'qingcode/commands/list': { params: { threadId: string }; result: { commands?: unknown } }
-  'qingcode/mcp/status': { params: { threadId: string }; result: { available: boolean; servers?: unknown } }
+  'qingcode/mcp/status': { params: { threadId: string }; result: {
+    available: boolean; servers?: unknown; statusText?: string; reason?: 'no-session' | 'busy' | 'unsupported'
+  } }
   'qingcode/mcp/control': { params: { threadId: string; name: string; action: McpControlAction }; result: unknown }
   'qingcode/files/rewind': { params: { threadId: string; turnId: string; dryRun: boolean }; result: unknown }
 }

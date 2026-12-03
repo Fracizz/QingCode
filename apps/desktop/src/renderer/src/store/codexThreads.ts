@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, listThreads,
+  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
@@ -27,7 +27,7 @@ const HOUR_MS = 60 * 60 * 1000
 export function createCodexThreads({ get, set }: CodexStore, {
   sessions, changingParentThreads, clearAllDrafts, threadHasWork, pausePending, flushPending,
 }: {
-  sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'patchSession' | 'probeAgents' |
+  sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'patchSession' | 'probeAgent' | 'probeAgents' |
     'requireThreadSession' | 'statusFor'>
   changingParentThreads: Set<string>
   clearAllDrafts: () => void
@@ -35,9 +35,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
   pausePending: (chat: ChatAddress, error: string) => void
   flushPending: (chat: ChatAddress) => Promise<void>
 }) {
-  const { configDirFor, ensureOpen, patchSession, probeAgents, requireThreadSession, statusFor } = sessions
+  const { configDirFor, ensureOpen, patchSession, probeAgent, probeAgents, requireThreadSession, statusFor } = sessions
   const threadListRequests = new Map<string, Promise<void>>()
   const threadListSlots = new Map<string, { active: number; waiting: Array<() => void> }>()
+  const pendingRestoreRefreshes = new Map<string, { cwd: string; paths: Set<string | null> }>()
   /** 本窗口新建、服务端列表还没返回的会话，按 pendingSendKey 记录；列表查到后移除。 */
   const localThreads = new Map<string, { targetId: string; summary: ThreadSummary }>()
   const localThreadsFor = (targetId: string, incoming: ThreadSummary[]): ThreadSummary[] => {
@@ -90,6 +91,30 @@ export function createCodexThreads({ get, set }: CodexStore, {
     }
   }
 
+  function onThreadUnarchived(targetId: string, agent: AgentKind, threadId: string) {
+    const batch = pendingRestoreRefreshes.get(pendingSendKey({ targetId, agent, threadId }))
+    refreshThreadListsFor(targetId, agent, threadId, batch?.cwd, batch?.paths)
+  }
+
+  async function restoreThread(
+    targetId: string, { agent, id: threadId, cwd }: ThreadSummary, batch?: { cwd: string; paths: Set<string | null> },
+  ) {
+    const key = pendingSendKey({ targetId, agent, threadId })
+    if (changingParentThreads.has(key)) throw new Error(t('正在更新该对话，请稍后重试'))
+    changingParentThreads.add(key)
+    if (batch) pendingRestoreRefreshes.set(key, batch)
+    try {
+      const session = await requireThreadSession(targetId, agent)
+      await session.rpc.request('thread/unarchive', { threadId })
+      useThreadPrefs.getState().setArchived(targetId, agent, threadId, false)
+      batch?.paths.add(batch.cwd)
+      refreshThreadListsFor(targetId, agent, threadId, cwd, batch?.paths)
+    } finally {
+      changingParentThreads.delete(key)
+      pendingRestoreRefreshes.delete(key)
+    }
+  }
+
   function removeFromThreadLists({ targetId, agent, threadId }: ChatAddress) {
     localThreads.delete(pendingSendKey({ targetId, agent, threadId }))
     const config = get().sessions[sessionKey(targetId, agent)]?.openedConfig
@@ -103,28 +128,41 @@ export function createCodexThreads({ get, set }: CodexStore, {
     }))
   }
 
-  async function loadThreadList(targetId: string, cwd: string | undefined, showFirstPage: (threads: ThreadSummary[]) => void) {
+  async function loadThreadList(targetId: string, cwd: string | null, showFirstPage: (threads: ThreadSummary[]) => void) {
     const lists = await Promise.all(AGENTS.map(async (agent) => {
+      await probeAgent(targetId, agent)
       if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent, false)
       const session = get().sessions[sessionKey(targetId, agent)]
       const status = statusFor(targetId, agent)
       if (status?.state !== 'ready' || !session?.opened) return { threads: [], error: null }
-      let firstPage: ThreadSummary[] = []
+      const pages: ThreadSummary[][] = []
+      const isCurrent = () => {
+        const current = get().sessions[session.key]
+        return current?.opened && current.openedConfig === session.openedConfig
+      }
       try {
-        const result = await listThreads(session.rpc, cwd, undefined, {
+        const result = await listThreads(session.rpc, cwd ?? undefined, undefined, {
           ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
           onPage: (page) => {
-            if (firstPage.length || get().sessions[session.key]?.openedConfig !== session.openedConfig) return
-            firstPage = toThreadSummaries(page, agent)
-            showFirstPage(firstPage)
+            if (!isCurrent()) return
+            const rows = toThreadSummaries(page, agent)
+            pages.push(rows)
+            if (pages.length === 1) showFirstPage(rows)
           },
         })
-        const current = get().sessions[session.key]
-        const threads = current?.opened && current.openedConfig === session.openedConfig ? toThreadSummaries(result, agent) : []
+        if (!isCurrent()) return { threads: [], error: null }
+        const threads = toThreadSummaries(result, agent)
         void migrateLocalArchives(targetId, session, threads)
         return { threads, error: null }
       } catch (err) {
-        return { threads: firstPage, error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
+        if (!isCurrent()) return { threads: [], error: null }
+        let threads = pages[0] ?? []
+        if (isThreadListTimeout(err)) {
+          // 超时只表示列表没读完。同一项目中，该 Agent 上次列出的对话仍可从侧栏打开。
+          const cached = get().threadLists[threadListKey({ targetId, cwd })]?.threads.filter((row) => row.agent === agent) ?? []
+          threads = refreshThreadOrder(cached, pages.flat(), { partial: true })
+        }
+        return { threads, error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
       }
     }))
     return { threads: mergeThreadSummaries(lists.map(({ threads }) => threads)), error: lists.find(({ error }) => error)?.error ?? null }
@@ -214,7 +252,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
     }
   }
 
-  const actions: Pick<CodexState, 'refreshThreads' | 'listArchivedThreads' | 'restoreThread' | 'openThread' | 'loadEarlierHistory'> = {
+  const actions: Pick<CodexState, 'refreshThreads' | 'listArchivedThreads' | 'restoreThread' | 'restoreProjectThreads' |
+    'openThread' | 'loadEarlierHistory'> = {
     refreshThreads: (scope) => {
       const { targetId, cwd } = scope ?? { targetId: get().currentTargetId, cwd: get().currentCwd }
       if (!targetId) return Promise.resolve()
@@ -234,11 +273,13 @@ export function createCodexThreads({ get, set }: CodexStore, {
         if (slots.active >= 2) await new Promise<void>((resolve) => slots.waiting.push(resolve))
         else slots.active++
         try {
-          await get().probeAgents(targetId)
-          const { threads, error } = await loadThreadList(targetId, cwd ?? undefined, (page) => {
+          // 各 Agent 就绪后各自读取首批会话，慢的探测不会挡住已经可用的列表。
+          const probing = get().probeAgents(targetId)
+          const listing = loadThreadList(targetId, cwd, (page) => {
             const previous = get().threadLists[key]?.threads ?? noThreads
-            update(refreshThreadOrder(previous, mergeThreadSummaries([page, previous])), true, null)
+            update(refreshThreadOrder(previous, page, { partial: true }), true, null)
           })
+          const [{ threads, error }] = await Promise.all([listing, probing])
           const merged = withLocalThreads(threads, localThreadsFor(targetId, threads), cwd)
           update(refreshThreadOrder(get().threadLists[key]?.threads ?? noThreads, merged), false, error)
         } catch (err) {
@@ -253,7 +294,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       return request
     },
 
-    listArchivedThreads: async (targetId, { signal, onProgress } = {}) => {
+    listArchivedThreads: async (targetId, { cwd, signal, onProgress } = {}) => {
       const agents = AGENTS.filter((agent) => AGENT_CAPABILITIES[agent].archive)
       const pending = new Set(agents)
       const lists = new Map<AgentKind, ThreadSummary[]>()
@@ -294,7 +335,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
               current.openedConfig?.directory === configDirFor(targetId, agent)
           }
           try {
-            await listThreads(session.rpc, undefined, undefined, {
+            await listThreads(session.rpc, cwd, undefined, {
               archived: true,
               ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
               signal,
@@ -324,22 +365,30 @@ export function createCodexThreads({ get, set }: CodexStore, {
       return { threads: snapshot(), error: errors.find(Boolean) ?? null }
     },
 
-    restoreThread: async (targetId, { agent, id: threadId, cwd }) => {
-      const key = pendingSendKey({ targetId, agent, threadId })
-      if (changingParentThreads.has(key)) throw new Error(t('正在更新该对话，请稍后重试'))
-      changingParentThreads.add(key)
-      try {
-        const session = await requireThreadSession(targetId, agent)
-        await session.rpc.request('thread/unarchive', { threadId })
-        useThreadPrefs.getState().setArchived(targetId, agent, threadId, false)
-        refreshThreadListsFor(targetId, agent, threadId, cwd)
-      } finally {
-        changingParentThreads.delete(key)
+    restoreThread,
+
+    restoreProjectThreads: async (targetId, cwd, threads) => {
+      const failures = new Map<string, string>()
+      const paths = new Set<string | null>()
+      for (const thread of threads) {
+        try {
+          await restoreThread(targetId, thread, { cwd, paths })
+        } catch (error) {
+          failures.set(threadKey(thread.agent, thread.id), friendlyError(error, t('恢复对话失败')))
+        }
       }
+      for (const path of paths) {
+        // 正在读取的列表可能还没有本批次恢复的对话，读完后再刷新。
+        const current = threadListRequests.get(threadListKey({ targetId, cwd: path }))
+        if (current) void current.then(() => get().refreshThreads({ targetId, cwd: path }))
+        else void get().refreshThreads({ targetId, cwd: path })
+      }
+      return failures
     },
 
     openThread: async (threadId, agent) => {
-      useDock.getState().setView('chat')
+      const dock = useDock.getState()
+      if (dock.view !== 'preview') dock.setView('chat')
       const state = get()
       const { currentTargetId: targetId, currentAgent, currentThreadId } = state
       if (!targetId) {
@@ -516,7 +565,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
   }
 
   return {
-    actions, rememberLocalThread, refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads,
+    actions, rememberLocalThread, refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads, onThreadUnarchived,
     checkingCachedHistory: (chat: ChatAddress) => checkingCachedHistories.has(pendingSendKey(chat)),
     threadNavigationToken: () => openThreadToken,
     invalidateThreadNavigation: () => {

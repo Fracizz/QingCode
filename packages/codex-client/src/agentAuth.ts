@@ -67,7 +67,7 @@ export function agentAuthStatusLabel(status: AgentAuthStatus): string {
     case 'configured': return t('已配置认证')
     case 'required': return t('需要认证')
     case 'notRequired': return t('无需 OpenAI 认证')
-    case 'providerRequired': return t('指定 pi 提供方后可检测认证')
+    case 'providerRequired': return t('指定 Pi 提供方后可检测认证')
     case 'unknown': return t('无法确认认证状态')
   }
 }

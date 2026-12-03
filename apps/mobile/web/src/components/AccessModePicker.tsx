@@ -120,7 +120,7 @@ export function NoApprovalNotice() {
             <ShieldOff size={18} strokeWidth={1.75} className="shrink-0 text-qn-danger" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium text-qn-danger">{label}</span>
-              <span className="block text-xs text-qn-muted">{t('pi 不经审批直接执行工具')}</span>
+              <span className="block text-xs text-qn-muted">{t('Pi 不经审批直接执行工具')}</span>
             </span>
           </div>
         </Dialog>

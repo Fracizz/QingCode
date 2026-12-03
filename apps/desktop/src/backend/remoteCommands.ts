@@ -26,7 +26,7 @@ export interface EnsureResult {
   pid: number
   started: boolean
   endpoint: string
-  /** 旧版 daemon 有进行中的任务，未能替换为新版。 */
+  /** 旧版 daemon 仍在运行，后续可替换。 */
   stale?: true
 }
 
@@ -129,12 +129,16 @@ export function parseManifest(raw: unknown): ServerManifest {
   return { version, sha256, ...(/^[a-f0-9]{12}$/.test(buildId) ? { runtimeVersion: `${version}+${buildId}` } : {}) }
 }
 
-export function buildShaCommand(sha256sumPath: string, file: string): string {
+export function buildShaCommand(sha256sumPath: string, file: string, prepareDir?: string): string {
   // macOS 回退的 "shasum -a 256" 带参数，整串引用会被当成单个可执行文件名。
   const tool = sha256sumPath.includes(' ')
     ? sha256sumPath.split(' ').filter(Boolean).map(posixQuote).join(' ')
     : posixQuote(sha256sumPath)
-  return `${tool} ${posixQuote(file)} 2>/dev/null || true`
+  const sha = `${tool} ${posixQuote(file)} 2>/dev/null || true`
+  if (prepareDir === undefined) return sha
+  // 与探测一样由 sh 解释复合命令，兼容默认 shell 为 Fish 的目标。
+  const prepare = buildMkdirCommand(prepareDir)
+  return `sh -c ${posixQuote(`${prepare} && { ${sha}; }`)}`
 }
 
 export function buildMkdirCommand(dir: string): string {
@@ -145,8 +149,10 @@ export function buildUploadCommand(tmp: string, dest: string): string {
   return `chmod 600 ${posixQuote(tmp)} && mv -f ${posixQuote(tmp)} ${posixQuote(dest)}`
 }
 
-export function buildEnsureCommand(nodePath: string, script: string, forceReplace = false): string {
-  return `${posixQuote(nodePath)} ${posixQuote(script)} ensure ${forceReplace ? '--force-replace' : '--replace'}`
+export type EnsureFlag = '--replace' | '--force-replace' | ''
+
+export function buildEnsureCommand(nodePath: string, script: string, flag: EnsureFlag = '--replace'): string {
+  return `${posixQuote(nodePath)} ${posixQuote(script)} ensure${flag ? ` ${flag}` : ''}`
 }
 
 export function buildConnectCommand(nodePath: string, script: string): string {
@@ -365,14 +371,11 @@ export function parseWindowsProbe(stdout: string): RemoteProbe {
   }
 }
 
-export function buildWindowsMkdirCommand(dir: string, nodePath?: string): string {
-  return nodeEval(`require('fs').mkdirSync(${JSON.stringify(dir)}, { recursive: true })`, nodePath)
-}
-
 /** 输出格式与 sha256sum 一致，复用 parseRemoteSha；文件不存在时无输出。 */
-export function buildWindowsShaCommand(file: string, nodePath?: string): string {
+export function buildWindowsShaCommand(file: string, nodePath?: string, prepareDir?: string): string {
   return nodeEval([
     "const fs = require('fs')",
+    ...(prepareDir === undefined ? [] : [`fs.mkdirSync(${JSON.stringify(prepareDir)}, { recursive: true })`]),
     `const file = ${JSON.stringify(file)}`,
     "if (fs.existsSync(file)) console.log(require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex') + '  qn')",
   ].join('\n'), nodePath)
@@ -382,11 +385,10 @@ export function buildWindowsUploadCommand(tmp: string, dest: string, nodePath?: 
   return nodeEval(`require('fs').renameSync(${JSON.stringify(tmp)}, ${JSON.stringify(dest)})`, nodePath)
 }
 
-export function buildWindowsEnsureCommand(script: string, nodePath = 'node', forceReplace = false): string {
-  const flag = forceReplace ? '--force-replace' : '--replace'
+export function buildWindowsEnsureCommand(script: string, nodePath = 'node', flag: EnsureFlag = '--replace'): string {
   return nodePath === 'node'
-    ? `node ${windowsQuote(script)} ensure ${flag}`
-    : windowsNodeCommand(nodePath, [script, 'ensure', flag])
+    ? `node ${windowsQuote(script)} ensure${flag ? ` ${flag}` : ''}`
+    : windowsNodeCommand(nodePath, flag ? [script, 'ensure', flag] : [script, 'ensure'])
 }
 
 export function buildWindowsConnectCommand(script: string, nodePath = 'node'): string {

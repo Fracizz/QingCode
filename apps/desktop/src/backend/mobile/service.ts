@@ -1,4 +1,5 @@
 import { hostname, networkInterfaces } from 'node:os'
+import { join } from 'node:path'
 import { redactToken } from '../remoteCommands'
 import { RouterError } from '../router'
 import { defaultSecretCipher, type SecretCipher } from '../secretStore'
@@ -72,6 +73,7 @@ export class MobileService {
       desktopName: this.desktopName,
       version: options.version ?? '0.0.1',
       webPushDirectory: this.settings.directory,
+      operationDirectory: join(this.settings.directory, 'operations'),
       ...(options.now ? { now: options.now } : {}),
       ...(options.lockMs !== undefined ? { lockMs: options.lockMs } : {}),
       ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),

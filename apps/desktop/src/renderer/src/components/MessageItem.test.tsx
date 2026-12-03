@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { subscribeOpen } from '../features/workspace/openers'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
+import { useChatHistory } from './useChatHistory'
 
 const renderCodeBlock = vi.hoisted(() => vi.fn())
 
@@ -302,6 +303,56 @@ it('编辑消息时保留输入框的选区和焦点，并用修订后的文字�
   }
 })
 
+it('在底部打开编辑时只滚动到表单，消息区更新时保留该位置', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const resizeCallbacks = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: () => void) { resizeCallbacks.add(callback) }
+    observe() {}
+    disconnect() { resizeCallbacks.delete(this.callback) }
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const item: ItemView = { kind: 'user', id: 'last', text: '最后一条消息' }
+  const scroller = () => host.querySelector<HTMLDivElement>('.qn-chat-selection')!
+  const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this instanceof HTMLFormElement ? new DOMRect(0, 520 - scroller().scrollTop, 100, 140) : new DOMRect()
+  })
+  const resend = vi.fn().mockResolvedValue(true)
+  function Conversation({ more = false }: { more?: boolean }) {
+    const history = useChatHistory({ chatKey: 'revision', flow: more ? [{ kind: 'item', key: item.id, item }] : [],
+      loadEarlierHistory: async () => {} })
+    return <div ref={history.scrollRef} onScroll={history.onScroll} className="qn-chat-selection">
+      <div ref={history.contentRef}><MessageItem item={item} onEdit={resend} /></div>
+    </div>
+  }
+  const resize = () => resizeCallbacks.forEach((callback) => callback())
+  try {
+    await act(() => root.render(<Conversation />))
+    const scroll = scroller()
+    let height = 600
+    Object.defineProperties(scroll, { clientHeight: { value: 200 }, scrollHeight: { get: () => height } })
+    resize()
+    expect(scroll.scrollTop).toBe(400)
+
+    height = 720
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    expect(scroll.scrollTop).toBe(468)
+    expect(document.activeElement).toBe(host.querySelector('textarea'))
+    resize()
+    await act(() => root.render(<Conversation more />))
+    expect(scroll.scrollTop).toBe(468)
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(resend).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    geometry.mockRestore()
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('没有 onEdit 时不显示编辑按钮', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
@@ -377,13 +428,19 @@ it('编辑重发在参数原位展示重复技能，删除最后一个标签后�
   }
 })
 
-it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
+it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const images = ['data:image/png;base64,AAAA', 'data:image/webp;base64,BBBB']
   const dialogPrototype = HTMLDialogElement.prototype
   const dialogMethods = Object.getOwnPropertyDescriptors(dialogPrototype)
+  let measurePreview: (entries: Pick<ResizeObserverEntry, 'target' | 'contentRect'>[]) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: typeof measurePreview) { measurePreview = callback }
+    observe() {}
+    disconnect() {}
+  })
   Object.defineProperties(dialogPrototype, {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
@@ -410,7 +467,25 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     Object.defineProperties(second, { naturalWidth: { value: 690 }, naturalHeight: { value: 104 } })
     await act(() => second.dispatchEvent(new Event('load')))
     expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
-    const panel = dialog.querySelector('.qn-image-preview-panel')!
+    const panel = dialog.querySelector<HTMLElement>('.qn-image-preview-panel')!
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 690, 240))
+    await act(() => measurePreview([{ target: dialog, contentRect: new DOMRect(0, 0, 1000, 500) }]))
+    const widthHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口宽度"]')!
+    const heightHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口高度"]')!
+    const drag = (handle: HTMLElement, dx: number, dy: number) => act(() => {
+      Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() })
+      for (const [type, clientX, clientY] of [['pointerdown', 0, 0], ['pointermove', dx, dy], ['pointerup', dx, dy]] as const) {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY })
+        handle.dispatchEvent(Object.assign(event, { pointerId: 1 }))
+      }
+    })
+    await act(() => widthHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    expect(position()).toBe('2 / 2')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('680px')
+    await drag(widthHandle, 55, 0)
+    await drag(heightHandle, 0, 400)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
     const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
     const scroll = async (deltaY: number, ctrlKey: boolean) => {
@@ -431,6 +506,7 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     await click('放大')
     await click('最大化图片预览窗口')
     expect(panel.hasAttribute('data-expanded')).toBe(true)
+    expect(widthHandle.isConnected).toBe(false)
     expect(zoom()).toBe('125%')
     await press('ArrowRight')
     expect(position()).toBe('2 / 2')
@@ -440,6 +516,11 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     expect(panel.hasAttribute('data-expanded')).toBe(true)
     await click('还原图片预览窗口')
     expect(panel.hasAttribute('data-expanded')).toBe(false)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
+    await act(() => panel.querySelector('[aria-label="调整图片预览窗口高度"]')!
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
     expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
     await click('关闭图片预览')
@@ -521,6 +602,41 @@ it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端�
     expect(host.querySelector('[role="status"]')?.textContent).toBe('本轮已中断，已用时 0秒')
     await act(() => root.render(<TurnStopped durationMs={null} />))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('本轮已中断')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('折叠思考组在思考或后续工具运行时沿用呼吸星芒', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const thought = { kind: 'reasoning', id: 'thought', summary: '检查文件' } as const
+  const tool = { kind: 'other', id: 'read', type: 'dynamicToolCall', summary: '读取文件' } as const
+  const summary = () => host.querySelector('summary')!
+  try {
+    await act(() => root.render(<ToolGroup items={[{ ...thought, streaming: true }, { ...tool, status: 'completed' }]} />))
+    expect(summary().querySelector('svg.qn-thinking-indicator')?.getAttribute('width')).toBe('14')
+
+    await act(() => root.render(<ToolGroup items={[
+      { kind: 'command', id: 'command', command: 'git diff', output: '', status: 'completed' },
+      { ...thought, streaming: true },
+    ]} />))
+    expect(summary().querySelector('svg.qn-thinking-indicator')).not.toBeNull()
+    expect(summary().querySelector('.qn-terminal-cursor')).toBeNull()
+
+    await act(() => root.render(<ToolGroup items={[
+      { ...thought, streaming: false },
+      { ...thought, id: 'thought-2', streaming: false },
+      { ...tool, status: 'completed' },
+      { ...tool, id: 'read-2', status: 'inProgress' },
+    ]} />))
+    expect(summary().textContent).toBe('思考了 2 次 · 2 个其他步骤')
+    expect(summary().querySelector('svg.qn-thinking-indicator')).not.toBeNull()
+
+    await act(() => root.render(<ToolGroup items={[{ ...thought, streaming: false }, { ...tool, status: 'completed' }]} />))
+    expect(summary().querySelector('svg.qn-thinking-indicator')).toBeNull()
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

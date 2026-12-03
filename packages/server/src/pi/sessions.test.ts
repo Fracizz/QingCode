@@ -26,6 +26,13 @@ describe('会话目录名与 cwd 过滤', () => {
 })
 
 describe('session-format 头部解析', () => {
+  it.each(['/old/2026-11-25T10-00-00-000Z_root-1.jsonl', 'D:\\old\\2026-11-25T10-00-00-000Z_root-1.jsonl'])(
+    '按公开文件名提取分支来源 %s', (parentSession) => {
+      expect(parseSessionLines([JSON.stringify({ ...JSON.parse(header('/work')), parentSession })]))
+        .toMatchObject({ id: 's-1', forkedFromId: 'root-1' })
+    },
+  )
+
   it('只读头部、首条用户消息与会话名', () => {
     const lines = [
       header('D:\\code\\proj'),

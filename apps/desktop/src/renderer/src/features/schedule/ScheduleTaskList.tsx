@@ -160,7 +160,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
       {confirmation.action === 'runNow' && accessOf(confirmation.task) === 'fullAccess' && <p className="mt-2 text-qn-warn">
         {t('该任务使用完全访问，跳过审批直接改文件、运行命令并访问网络。')}
       </p>}
-      {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('pi 没有逐次审批，工具按 pi 自身配置执行。')}</p>}
+      {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</p>}
       {actionError && <p role="alert" className="mt-2 text-qn-danger">{actionError}</p>}
     </Modal>}
   </>

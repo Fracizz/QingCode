@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
@@ -252,6 +252,10 @@ async function startGatewayFixture() {
     if (params.method === 'fs.project.preview' && preview?.root === '/mnt/data') {
       return { encoding: 'base64', content: 'AA==', truncated: preview.path === 'large.png' }
     }
+    if (params.method === 'fs.temp.imagePreview') {
+      if (preview?.path !== '/tmp/preview.png') throw new RouterError('permission', '仅支持预览目标机临时目录中的图片')
+      return { encoding: 'base64', content: 'AA==', truncated: false }
+    }
     if (params.method === 'fs.project.preview' && (params.params as { path?: string })?.path === 'legacy-installer.exe') {
       throw new RouterError('method', '未知方法: fs.project.preview')
     }
@@ -285,6 +289,7 @@ async function startGatewayFixture() {
     bindHost: '127.0.0.1',
     webRoot,
     webPushDirectory: directory,
+    operationDirectory: join(directory, 'operations'),
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
@@ -759,7 +764,7 @@ describe('手机网关 HTTPS 集成', () => {
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
     expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true,
-      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true })
+      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -809,6 +814,30 @@ describe('手机网关 HTTPS 集成', () => {
     )
     expect(writeFile.status).toBe(403)
     expect(lastServerReq).toBe(scopedRead)
+
+    const tempImageRead = await requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.read', params: { path: '/tmp/preview.png', encoding: 'base64' } },
+    }, token)
+    expect(tempImageRead.status).toBe(200)
+    expect(tempImageRead.json()).toMatchObject({ path: '/tmp/preview.png', content: 'AA==', encoding: 'base64' })
+    expect(lastServerReq).toEqual({ targetId: 'ssh-93', method: 'fs.temp.imagePreview', params: { path: '/tmp/preview.png' } })
+    const scopedTempRead = lastServerReq
+    for (const params of [
+      { path: '/tmp/preview.png', encoding: 'base64', offset: 16 },
+      { path: '/tmp/preview.png', encoding: 'utf8' },
+      { path: '/tmp/preview.svg', encoding: 'base64' },
+    ]) {
+      expect((await requestJson('/rpc', 'POST', { method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.read', params } }, token)).status)
+        .toBe(403)
+      expect(lastServerReq).toBe(scopedTempRead)
+    }
+    expect((await requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.temp.imagePreview', params: { path: '/tmp/preview.png' } },
+    }, token)).status).toBe(403)
+    expect(lastServerReq).toBe(scopedTempRead)
+    expect((await requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.read', params: { path: '/outside/preview.png', encoding: 'base64' } },
+    }, token)).status).toBe(403)
 
     expect((await requestJson('/rpc', 'POST', SANDBOX_IMAGE_REQUEST)).status).toBe(401)
     const sandboxImage = await requestJson('/rpc', 'POST', { ...SANDBOX_IMAGE_REQUEST, params: {
@@ -958,6 +987,26 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('网页版资源缺失时显示 503 提示页，资源请求仍返回 JSON', async () => {
+    const host = { Host: 'qingcode.example.test' }
+    const index = join(userData, 'web', 'index.html')
+    const backup = `${index}.backup`
+    await rename(index, backup)
+    gateway!.setWebOrigin('https://qingcode.example.test')
+    try {
+      const page = await requestJson('/web/', 'GET', undefined, undefined, host)
+      expect(page.status).toBe(503)
+      expect(page.headers['content-type']).toBe('text/html; charset=utf-8')
+      expect(page.text).toContain('手机网页版资源暂不可用')
+      const asset = await requestJson('/web/assets/index-missing.js', 'GET', undefined, undefined, host)
+      expect(asset.status).toBe(404)
+      expect(asset.json()).toMatchObject({ error: { code: 'web_unavailable' } })
+    } finally {
+      gateway!.setWebOrigin('')
+      await rename(backup, index)
+    }
+  })
+
   it('只向手机转发用户交互，并且回复必须属于同一目标和 Agent 的审批', async () => {
     const { token } = await deviceStore.add({ name: '审批测试手机', ip: '127.0.0.1', now })
     const reply = (agent: string, id: number, result: unknown) => requestJson('/rpc', 'POST', {
@@ -1056,7 +1105,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect((await requestJson('/probe', 'GET')).status).toBe(200)
   })
 
-  it('同一个 TCP 转发端口承载 App 的 TLS 和已配置对外地址的网页 HTTP', async () => {
+  it('同一个 TCP 转发端口承载 App 的 TLS 和网页 HTTP，IP 入口可自动识别', async () => {
     const sockets = new Set<Socket>()
     const proxy = createTcpServer((client) => {
       const upstream = connectTcp(port, '127.0.0.1')
@@ -1087,7 +1136,40 @@ describe('手机网关 HTTPS 集成', () => {
     const web = { Host: host }
     try {
       gateway!.configureWebHttp(true)
-      expect((await requestJson('/web/', 'GET', undefined, undefined, web, remotePort)).status).toBe(404)
+      const ipWeb = { Host: `203.0.113.31:${remotePort}` }
+      const ipOrigin = `http://${ipWeb.Host}`
+      const ipRequest = (path: string, method = 'GET', body?: unknown, headers?: Record<string, string>) =>
+        requestJson(path, method, body, undefined, { ...ipWeb, ...headers }, remotePort)
+      expect((await ipRequest('/web')).headers.location).toBe('/web/')
+      expect((await ipRequest('/web/')).status).toBe(200)
+      expect((await requestJson('/web/probe', 'GET', undefined, undefined, { Host: `[2001:db8::31]:${remotePort}` }, remotePort)).status).toBe(200)
+      const code = { code: PAIR_CODE }
+      expect((await ipRequest('/web/session', 'POST', code, { Origin: origin })).status).toBe(403)
+      const ipPair = await ipRequest('/web/session', 'POST', code, { Origin: ipOrigin })
+      expect(ipPair.status).toBe(200)
+      const ipCookie = ipPair.headers['set-cookie']![0]!
+      expect(ipCookie.startsWith(`qn-mobile-${remotePort}=`)).toBe(true)
+      const ipSession = ipPair.json() as { id: string }
+      const ipHeaders = { Cookie: ipCookie.split(';')[0]!, 'X-QingCode-Device': ipSession.id, Origin: ipOrigin }
+      expect((await ipRequest('/web/rpc', 'POST', { method: 'targets.list' }, ipHeaders)).json()).toEqual([LOCAL_TARGET])
+      expect((await ipRequest('/web/session', 'DELETE', undefined, ipHeaders)).status).toBe(200)
+
+      const pageError = await requestJson('/web', 'GET', undefined, undefined, web, remotePort)
+      expect(pageError.status).toBe(404)
+      expect(pageError.headers).toMatchObject({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      expect(pageError.headers.location).toBeUndefined()
+      expect(pageError.text).toContain('无法从此地址打开手机网页版')
+      expect(pageError.text).toContain('网页版外部地址')
+      const head = await requestJson('/web/', 'HEAD', undefined, undefined, web, remotePort)
+      expect(head.status).toBe(404)
+      expect(head.headers['content-length']).toBe(pageError.headers['content-length'])
+      expect(head.text).toBe('')
+      const english = await requestJson('/web/', 'GET', undefined, undefined, { ...web, 'Accept-Language': 'en-US,zh;q=0.5' }, remotePort)
+      expect(english.text).toContain('<html lang="en">')
+      expect(english.text).toContain('The mobile web app is unavailable at this address')
+      const apiError = await requestJson('/web/probe', 'GET', undefined, undefined, { ...web, 'X-Forwarded-Host': ipWeb.Host }, remotePort)
+      expect(apiError.status).toBe(404)
+      expect(apiError.json()).toMatchObject({ error: { code: 'not_found' } })
       gateway!.configureWebHttp(true, [host])
       const [page, probe] = await Promise.all([
         requestJson('/web', 'GET', undefined, undefined, web, remotePort),
@@ -1274,6 +1356,10 @@ describe('手机网关 HTTPS 集成', () => {
       } },
     } }, token)
     expect((await put('queued')).status).toBe(200)
+    const status = (auth = token) => requestJson('/rpc', 'POST', { method: 'mobile.queue.status', params: { session } }, auth)
+    expect((await status()).json()).toEqual({ queues: [{ ...address, session, sentIds: [], remaining: 1 }] })
+    const another = await deviceStore.add({ name: '另一台手机', ip: '127.0.0.1', now })
+    expect((await status(another.token)).status).toBe(409)
     router.emit('target.state', { id: address.targetId, state: 'error' })
     router.emit('server.evt', { targetId: address.targetId, name: 'server.restarted', payload: {} })
     router.emit('target.state', { id: address.targetId, state: 'ready' })
@@ -1281,10 +1367,88 @@ describe('手机网关 HTTPS 集成', () => {
     const take = () => requestJson('/rpc', 'POST', { method: 'mobile.queue.take', params: { session } }, token)
     const result = await take()
     expect(result.json()).toEqual({ queues: [{ ...address, sentIds: [], error: '上一轮未完成，队列已暂停' }], nextSession: expect.any(String) })
+    expect((await status()).status).toBe(409)
     expect((await put('late')).status).toBe(409)
     expect((await take()).json()).toEqual(result.json())
     expect((await requestJson('/rpc', 'POST', { method: 'mobile.queue.ack', params: { session } }, token)).status).toBe(200)
     expect((await take()).status).toBe(409)
+  })
+
+  it('新建和首发的回执独立于 HTTP，能按配对设备找回并阻止重复提交', async () => {
+    const { token } = await deviceStore.add({ name: '离线新建手机', ip: '127.0.0.1' })
+    const another = await deviceStore.add({ name: '备用手机', ip: '127.0.0.1' })
+    const operationId = randomUUID()
+    const firstSendId = randomUUID()
+    const create = {
+      method: 'codex.send', params: {
+        targetId: 'local', agent: 'codex', projectId: 'test-project', operationId, replyViaHttp: true,
+        msg: { id: 'create-1', method: 'thread/start', params: { cwd: '/project' } },
+      },
+    }
+    const firstSend = {
+      method: 'mobile.turn.start', params: {
+        targetId: 'local', agent: 'codex', projectId: 'test-project', operationId: firstSendId,
+        creationOperationId: operationId, replyViaHttp: true, accessMode: 'auto', inheritAccess: true,
+        msg: { id: 'send-1', method: 'turn/start', params: {
+          threadId: 'created-offline', input: [{ type: 'text', text: '首条测试消息' }], clientUserMessageId: firstSendId,
+        } },
+      },
+    }
+    const post = (body: unknown, device = token) => requestJson('/rpc', 'POST', body, device)
+    const get = (id: string, device = token) => post({ method: 'mobile.operation.get', params: { operationId: id } }, device)
+    const forwarded: BackendParams<'codex.send'>[] = []
+    handleCodexRequest = (request) => { forwarded.push(request) }
+    const abandonedRequests: Array<() => Promise<void>> = []
+    const postWithLostReply = (rpc: unknown) => {
+      const body = JSON.stringify(rpc)
+      const request = httpsRequest(httpsOptions('/rpc', 'POST', { Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }))
+      request.on('error', () => undefined)
+      const closed = new Promise<void>((resolve) => { request.once('close', resolve) })
+      request.end(body)
+      const abandon = () => { request.destroy(); return closed }
+      abandonedRequests.push(abandon)
+      return abandon
+    }
+    const abandonCreate = postWithLostReply(create)
+    try {
+      await vi.waitFor(() => expect(forwarded).toHaveLength(1))
+      await abandonCreate()
+      expect((await get(operationId)).json()).toEqual({ state: 'pending' })
+      expect((await get(operationId, another.token)).json()).toEqual({ state: 'missing' })
+      const created = { id: 'created-offline', cwd: '/project' }
+      const sendReply = ({ msg }: BackendParams<'codex.send'>, result: unknown) =>
+        router.emit('codex.recv', { targetId: 'local', agent: 'codex', seq: null, msg: { id: (msg as { id: string }).id, result } })
+      sendReply(forwarded[0]!, { thread: { ...created, turns: [] } })
+      await vi.waitFor(async () => expect((await get(operationId)).json()).toEqual({ state: 'confirmed',
+        reply: { id: 'create-1', result: { thread: created } } }))
+      expect((await post({ ...create, params: { ...create.params,
+        msg: { ...create.params.msg, id: 'create-2' } } })).json()).toEqual({ reply: { id: 'create-2', result: { thread: created } } })
+      expect((await post({ ...create, params: { ...create.params, projectId: 'other-project' } })).status).toBe(409)
+      expect((await post({ ...create, params: { ...create.params, operationId: randomUUID(),
+        msg: { ...create.params.msg, params: { cwd: '/moved' } } } })).status).toBe(409)
+      expect((await post(firstSend, another.token)).status).toBe(409)
+      expect(forwarded).toHaveLength(1)
+
+      const abandonSend = postWithLostReply(firstSend)
+      await vi.waitFor(() => expect(forwarded).toHaveLength(2))
+      await abandonSend()
+      expect((await get(firstSendId)).json()).toEqual({ state: 'pending' })
+      const retry = post({ ...firstSend, params: { ...firstSend.params, msg: { ...firstSend.params.msg, id: 'send-2' } } })
+      expect(forwarded[1]).toMatchObject({ msg: { method: 'turn/start', params: {
+        threadId: created.id, clientUserMessageId: firstSendId, sandboxPolicy: { type: 'workspaceWrite' },
+      } } })
+      const turn = { id: 'first-turn', status: 'inProgress' }
+      sendReply(forwarded[1]!, { turn: { ...turn, items: [{ type: 'userMessage', content: '不可写入回执' }] } })
+      await vi.waitFor(async () => expect((await get(firstSendId)).json()).toEqual({ state: 'confirmed',
+        reply: { id: 'send-1', result: { turn } } }))
+      expect((await retry).json()).toEqual({ reply: { id: 'send-2', result: { turn } } })
+      expect((await get(firstSendId)).json()).toMatchObject({ state: 'confirmed', reply: { result: { turn } } })
+      expect(forwarded).toHaveLength(2)
+    } finally {
+      await Promise.all(abandonedRequests.map((abandon) => abandon()))
+      handleCodexRequest = undefined
+    }
   })
 
   it('监听端口和证书不变时保留事件流及正在等待的代发队列', async () => {

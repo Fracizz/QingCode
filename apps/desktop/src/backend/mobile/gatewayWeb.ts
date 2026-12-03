@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join } from 'node:path'
 import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
 import { sendError } from './gatewayHttp'
+import { sendMobileWebPage } from './gatewayWebPage'
 
 const SECURE_COOKIE = '__Host-qn-mobile'
 const HTTP_COOKIE = 'qn-mobile'
@@ -66,12 +67,14 @@ export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, 
     res.writeHead(308, { Location: '/web/', 'Cache-Control': 'no-store' }).end()
     return
   }
-  if (!root) return sendError(res, 503, 'web_unavailable', '手机网页资源不可用')
   const compressible = isBundleAsset && /\.(?:js|css)$/.test(asset)
-  const gzip = compressible && acceptsGzip(req.headers['accept-encoding'])
+  const gzip = root && compressible && acceptsGzip(req.headers['accept-encoding'])
     ? await readFile(join(root, asset + '.gz')).catch(() => null) : null
-  const data = gzip ?? await readFile(join(root, asset)).catch(() => null)
-  if (!data) return sendError(res, asset === 'index.html' ? 503 : 404, 'web_unavailable', '手机网页资源不可用')
+  const data = gzip ?? (root ? await readFile(join(root, asset)).catch(() => null) : null)
+  if (!data) {
+    if (asset === 'index.html') return sendMobileWebPage(req, res, 503)
+    return sendError(res, root ? 404 : 503, 'web_unavailable', '手机网页资源不可用')
+  }
   res.writeHead(200, {
     'Content-Type': CONTENT_TYPES[extname(asset)]!,
     'Content-Length': data.length,

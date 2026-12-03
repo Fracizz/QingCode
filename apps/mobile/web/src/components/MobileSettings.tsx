@@ -3,7 +3,7 @@ import {
 } from '@qn/codex-client'
 import {
   ALargeSmall, BatteryCharging, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
-  RotateCw, Sun, Wifi, type LucideIcon,
+  RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,6 +17,7 @@ import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChat
 import { callDevice } from '../client'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
+import { clearCachedHistory } from '../offlineHistory'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
 import { checkForAppUpdates } from './AppUpdateDialog'
@@ -166,6 +167,8 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const background = useApp((state) => state.backgroundConnectionEnabled)
   const deviceId = useApp((state) => state.activeId)
+  const hasConnections = useApp((state) => state.connections.length > 0)
+  const [clearingHistory, setClearingHistory] = useState(false)
   const [savingBackground, setSavingBackground] = useState(false)
   const [backgroundError, setBackgroundError] = useState<string | null>(null)
   // null 表示原生壳不支持查询，旧版安装包不显示这一行。
@@ -290,6 +293,15 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     reportLocalSave(saveChatFont(value))
   }
 
+  async function clearHistory() {
+    setLocalError(null)
+    setClearingHistory(true)
+    const results = await Promise.all(useApp.getState().connections.map(({ id }) => clearCachedHistory(id)))
+    setClearingHistory(false)
+    if (results.every(Boolean)) toast(t('离线对话缓存已清除'))
+    else setLocalError(t('部分离线对话缓存未能清除'))
+  }
+
   const installLocalApk = async () => {
     setError(null)
     setInstalling(true)
@@ -356,6 +368,13 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           <ChoiceRow icon={RotateCw} title={t('Codex 额度自动刷新间隔')} value={codexQuotaRefreshMinutes}
             options={codexQuotaRefreshOptions} onChange={(value) => reportLocalSave(update({ codexQuotaRefreshMinutes: value }))}
             hint={t('仅在界面可见且目标活跃时自动查询。')} />
+          {hasConnections && (
+            <button type="button" className="qn-setting-row qn-setting-link" disabled={clearingHistory}
+              onClick={() => void clearHistory()}>
+              <RowIcon icon={Trash2} />
+              <RowText title={t('清除离线对话缓存')} hint={t('移除这台设备保存的对话正文副本。')} />
+            </button>
+          )}
         </SettingGroup>
 
         {screenError && <Note tone="error" message={screenError} />}

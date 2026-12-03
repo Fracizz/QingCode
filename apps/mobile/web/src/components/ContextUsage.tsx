@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
 import { useState } from 'react'
 import { Button, Dialog, LoadingIcon } from './ui'
 
@@ -64,7 +64,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                   {details.overview.stats.map(({ label, count }) => (
                     <div key={label} className="min-w-0">
                       <dt className="text-xs text-qn-muted">{label}</dt>
-                      <dd className="text-sm font-medium tabular-nums wrap-anywhere">{formatTokenCount(count)}</dd>
+                      <dd className="text-sm font-medium tabular-nums wrap-anywhere">{formatContextWindowTokens(count)}</dd>
                     </div>
                   ))}
                 </dl>
@@ -83,7 +83,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                     {section.rows.map(({ label, count, included }) => (
                       <div key={label} className={`flex justify-between gap-3 ${included ? 'pl-3 text-xs text-qn-muted' : 'text-sm'}`}>
                         <dt>{label}</dt>
-                        <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
+                        <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
                       </div>
                     ))}
                   </dl>

@@ -66,6 +66,8 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private ConnectivityManager connectivity;
   private ConnectivityManager.NetworkCallback networkCallback;
   private Network defaultNetwork;
+  private long networkRevision;
+  private volatile String networkSnapshot = "null";
   /** 状态栏高度（CSS px）：页面画到状态栏下面，由前端自己留出这段空白。 */
   private float safeTopCss;
   /** 输入框避开底部圆角还需抬高的距离（CSS px）；读不到圆角时为负，页面用默认间距。 */
@@ -94,33 +96,44 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     if (Build.VERSION.SDK_INT >= 33) {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
     }
-    webView.loadUrl(START_URL);
     watchDefaultNetwork();
+    webView.loadUrl(START_URL);
   }
 
   private void watchDefaultNetwork() {
     connectivity = getSystemService(ConnectivityManager.class);
     if (connectivity == null) return;
     defaultNetwork = connectivity.getActiveNetwork();
+    updateNetworkSnapshot();
     networkCallback = new ConnectivityManager.NetworkCallback() {
       @Override public void onAvailable(Network network) {
         if (destroyed || network.equals(defaultNetwork)) return;
         defaultNetwork = network;
+        updateNetworkSnapshot();
         if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
         // 默认路由变化后旧 socket 可能还没报错，立即让页面检查连接。
         if (webView != null) webView.evaluateJavascript(
-          "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable()", null);
+          "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable(" + networkRevision + ")", null);
       }
 
       @Override public void onLost(Network network) {
         if (destroyed || !network.equals(defaultNetwork)) return;
         defaultNetwork = null;
+        updateNetworkSnapshot();
         if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
         if (webView != null) webView.evaluateJavascript(
-          "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost()", null);
+          "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost(" + networkRevision + ")", null);
       }
     };
     connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));
+  }
+
+  private void updateNetworkSnapshot() {
+    networkSnapshot = "{\"revision\":" + (++networkRevision) + ",\"available\":" + (defaultNetwork != null) + "}";
+  }
+
+  @Override public String networkState() {
+    return networkSnapshot;
   }
 
   @Override protected void onResume() {

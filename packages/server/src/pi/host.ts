@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -28,18 +28,19 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { HistoryPageCache } from '../historyPages'
-import { redact } from '../log'
+import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
 import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
-import { parsePiDialog, piDialogQuestions, piDialogResponse, piNoticeText, type PiDialog } from './extensionUi'
+import { parsePiDialog, piDialogQuestions, piDialogResponse, piErrorText, piNoticeText, PiExtensionUiState, type PiDialog } from './extensionUi'
 import {
   emptyMapState,
   finishTurnNotifications,
   mapPiEvent,
+  piCustomMessage,
   piContextTokenUsage,
   piSessionTokenUsage,
   type MapResult,
@@ -69,6 +70,9 @@ export interface PiHostOptions {
 }
 
 interface PiSession extends PiHistorySession {
+  extensionState?: PiExtensionUiState
+  mcpRead?: Promise<Json>
+  mcpStatusMessages?: string[]
   rpc: PiRpcProcess | null
   starting: Promise<PiRpcProcess> | null
   preparingTurn: boolean
@@ -281,6 +285,8 @@ export class PiHost extends JsonRpcAgentHost {
         return this.skillList(params)
       case 'qingcode/commands/list':
         return this.commandList(params)
+      case 'qingcode/mcp/status':
+        return this.mcpStatus(params)
       case 'thread/compact/start':
         return this.compactThread(params)
       case 'turn/start':
@@ -360,6 +366,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.metas.set(id, session.meta)
     for (const notice of session.initialNotices ?? []) this.emitNotice(session, notice)
     delete session.initialNotices
+    if (session.extensionUi) this.emitExtensionUi(session)
     this.touch(session)
     if (!ephemeral && session.rpc) void this.models.read(session.rpc, this.pi?.path, true)
     return threadStartResult(session.meta)
@@ -404,7 +411,7 @@ export class PiHost extends JsonRpcAgentHost {
       if (status.success !== true || !id || id === threadId || !sessionFile) {
         throw new AgentRpcError(-32603, 'pi 未返回新的对话')
       }
-      const branch = { ...meta, id, sessionFile, createdAt: nowSeconds(), updatedAt: nowSeconds() }
+      const branch = { ...meta, id, sessionFile, forkedFromId: threadId, createdAt: nowSeconds(), updatedAt: nowSeconds() }
       this.metas.set(id, branch)
       const branchSession = this.sessionFor(id, branch)
       branchSession.userItemIds = new Map(source.userItemIds)
@@ -506,10 +513,16 @@ export class PiHost extends JsonRpcAgentHost {
     }
   }
 
+  private piTurnInput(threadId: string, input: unknown): unknown {
+    if (!AGENT_CAPABILITIES.pi.ephemeralNoTools || !this.metas.get(threadId)?.ephemeral || !Array.isArray(input)) return input
+    // 临时 pi 对话通过官方 --no-tools 运行，工具说明只提供给能执行的会话。
+    return input.filter((item) => !scalarText(asRecord(item)?.text).startsWith(PROJECT_TOOL_GUIDE_START + '\n'))
+  }
+
   private async turnStart(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
-    const { prompt, echo } = await resolvePiPrompt(params.input)
+    const { prompt, echo } = await resolvePiPrompt(this.piTurnInput(threadId, params.input))
     if (/^\/mcp\s+log(?:in|out)(?:\s|$)/.test(prompt.message.trim())) {
       throw new AgentRpcError(-32602, '请在目标机的 pi 终端管理 MCP 登录')
     }
@@ -623,6 +636,45 @@ export class PiHost extends JsonRpcAgentHost {
     const response = await this.readCommands(rpc)
     return { commands: response.success === true ? piCommands(asRecord(response.data)?.commands)
       .filter((command) => command.name !== PI_REVERT_COMMAND) : [] }
+  }
+
+  private async mcpStatus(params: Json): Promise<Json> {
+    const threadId = scalarText(params.threadId)
+    if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+    const session = this.sessions.get(threadId)
+    if (!session?.rpc?.running || session.meta.ephemeral) return { available: false, reason: 'no-session' }
+    if (session.mcpRead) return session.mcpRead
+    if (session.turnId || session.preparingTurn || session.runActive || session.starting) return { available: false, reason: 'busy' }
+    const rpc = session.rpc
+    session.preparingTurn = true
+    session.mcpRead = this.readMcpStatus(session, rpc).finally(() => {
+      for (const text of session.mcpStatusMessages ?? []) this.emitNotice(session, { text, tone: 'info' })
+      delete session.mcpRead
+      delete session.mcpStatusMessages
+      session.preparingTurn = false
+      this.touch(session)
+    })
+    return session.mcpRead
+  }
+
+  private async readMcpStatus(session: PiSession, rpc: PiRpcProcess): Promise<Json> {
+    const response = await this.readCommands(rpc)
+    const commands = asRecord(response.data)?.commands
+    // 仅在 pi 已把 /mcp 登记为扩展命令时调用，避免旧版把它作为普通提示词发给模型。
+    const supported = response.success === true && Array.isArray(commands) && commands.some((entry) => {
+      const command = asRecord(entry)
+      return command?.name === 'mcp' && command.source === 'extension'
+    })
+    if (!supported) return { available: false, reason: 'unsupported' }
+    if (session.rpc !== rpc || session.turnId || session.runActive) return { available: false, reason: 'busy' }
+    const messages: string[] = []
+    session.mcpStatusMessages = messages
+    const result = await rpc.command('prompt', { message: '/mcp' })
+    if (result.success !== true || asRecord(result.data)?.disposition !== 'handled' || !messages.length) {
+      return { available: false, reason: 'unsupported' }
+    }
+    // 原生命令在返回前发出最终状态，其余通知照常进时间线。
+    return { available: true, statusText: messages.pop() }
   }
 
   private reportContextUsage(session: PiSession, turnId: string, total: MapState['totalUsage']): void {
@@ -815,7 +867,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!rpc?.running || !session?.turnId || session.turnId !== turnId || session.compacting) {
       throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
     }
-    const { prompt, echo } = await resolvePiPrompt(params.input)
+    const { prompt, echo } = await resolvePiPrompt(this.piTurnInput(threadId, params.input))
     // pi 没有客户端消息 ID；串行提交以保持相同的原生入队顺序。
     const previous = session.steering
     let release!: () => void
@@ -857,6 +909,10 @@ export class PiHost extends JsonRpcAgentHost {
     if (event.type === 'extension_ui_request' && event.method === 'notify') {
       const text = piNoticeText(event.message)
       const tone = event.notifyType === 'warning' || event.notifyType === 'error' ? event.notifyType : 'info'
+      if (text && tone === 'info' && session.mcpStatusMessages && session.mcpStatusMessages.length < 8) {
+        session.mcpStatusMessages.push(text)
+        return
+      }
       if (text) this.emitNotice(session, { text, tone })
       return
     }
@@ -870,6 +926,15 @@ export class PiHost extends JsonRpcAgentHost {
       if (!session.turnId) this.notifyPromptSuggestion(session)
       return
     }
+    if (event.type === 'extension_ui_request' && (event.method === 'setStatus' || event.method === 'setWidget')) {
+      const state = session.extensionState ??= new PiExtensionUiState()
+      const snapshot = state.update(event)
+      if (snapshot && !isDeepStrictEqual(snapshot, session.extensionUi)) {
+        session.extensionUi = snapshot
+        this.emitExtensionUi(session)
+      }
+      return
+    }
     // 只有运行事件能开轮次；空闲时的扩展消息、压缩、队列变化等不算运行。
     if (event.type === 'agent_start' || event.type === 'turn_start') {
       delete session.promptSuggestion
@@ -879,6 +944,13 @@ export class PiHost extends JsonRpcAgentHost {
       session.runActive = false
     }
     if (!session.turnId) {
+      if (event.type === 'message_end' && !session.meta.id.startsWith(PENDING_PREFIX)) {
+        const item = piCustomMessage(asRecord(event.message))
+        if (item) {
+          this.historyPages.clear(session.meta.id)
+          this.notify(itemCompleted({ threadId: session.meta.id, turnId: '', cwd: session.meta.cwd }, item))
+        }
+      }
       // 运行开始前 pi 可能先压缩上下文，顺延空闲计时。
       if (event.type === 'compaction_start' || event.type === 'compaction_end') this.touch(session)
       if (event.type === 'agent_settled') this.flushContextUsage(session)
@@ -886,10 +958,10 @@ export class PiHost extends JsonRpcAgentHost {
     }
     if (event.type === 'auto_retry_start') {
       session.reportedRetryTurnId = session.turnId
-      this.emitNotice(session, { kind: 'retry', attempt: finite(event.attempt), maxAttempts: finite(event.maxAttempts),
-        delayMs: finite(event.delayMs), text: piNoticeText(event.errorMessage), tone: 'warning' })
+      this.emitNotice(session, { kind: 'retry', turnId: session.turnId, attempt: finite(event.attempt), maxAttempts: finite(event.maxAttempts),
+        delayMs: finite(event.delayMs), text: piErrorText(event.errorMessage), tone: 'warning' })
     } else if (event.type === 'auto_retry_end' && session.reportedRetryTurnId === session.turnId) {
-      if (event.success === true) this.emitNotice(session, { kind: 'retryRecovered' })
+      if (event.success === true) this.emitNotice(session, { kind: 'retryRecovered', turnId: session.turnId })
       delete session.reportedRetryTurnId
     }
     if (session.compacting) {
@@ -906,9 +978,7 @@ export class PiHost extends JsonRpcAgentHost {
       if (message?.role === 'user') this.onUserMessage(session, session.turnId, message)
     }
     const ctx = { threadId: session.meta.id, turnId: session.turnId, cwd: session.meta.cwd }
-    const safeEvent = event.type === 'auto_retry_end' && event.success === false
-      ? { ...event, finalError: piNoticeText(event.finalError) } : event
-    const mapped = mapPiEventSafe(safeEvent, ctx, session.state)
+    const mapped = mapPiEventSafe(event, ctx, session.state)
     session.state = mapped.state
     for (const note of mapped.notifications) this.notify(note)
     if (mapped.turnEnd) {
@@ -933,6 +1003,20 @@ export class PiHost extends JsonRpcAgentHost {
       return
     }
     this.notify({ method: PI_SESSION_NOTICE_METHOD, params: { ...notice, threadId: session.meta.id, itemId: `pi-notice-${randomUUID()}` } })
+  }
+
+  private emitExtensionUi(session: PiSession): void {
+    if (session.meta.id.startsWith(PENDING_PREFIX) || this.sessions.get(session.meta.id) !== session) return
+    this.notify({ method: PI_SESSION_NOTICE_METHOD, params: {
+      threadId: session.meta.id, kind: 'extensionUi', snapshot: session.extensionUi ?? null,
+    } })
+  }
+
+  private clearExtensionUi(session: PiSession): void {
+    delete session.extensionState
+    if (!session.extensionUi) return
+    delete session.extensionUi
+    this.emitExtensionUi(session)
   }
 
   private notifyPromptSuggestion(session: PiSession): void {
@@ -1000,14 +1084,17 @@ export class PiHost extends JsonRpcAgentHost {
     // closeRpc 会先置空 session.rpc，预期关闭不按崩溃处理。
     if (session.rpc !== rpc) return
     session.rpc = null
+    this.clearExtensionUi(session)
     this.models.invalidate(rpc)
     session.runActive = false
     this.clearPendingStats(session)
     session.pendingSteers.clear()
     this.dismissDialogs((open) => open.rpc === rpc, false)
+    const turn = session.turnId ? ` turn=${logId(session.turnId)}` : ''
+    this.hub.log(`agent.exit agent=pi thread=${logId(session.meta.id)} code=${info.code ?? '-'}${turn}`,
+      info.code === 0 && !session.turnId ? undefined : 'warn')
     if (session.turnId) this.finishTurn(session, 'failed', 'pi 进程提前退出')
     if (session.meta.ephemeral) this.forgetTemporary(session.meta.id)
-    this.hub.log(`pi 会话进程退出 (thread=${session.meta.id} code=${String(info.code)})`) // i18n-ignore: 仅进日志
   }
 
   private finishTurn(session: PiSession, status: string, error: string | null): void {
@@ -1151,6 +1238,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!rpc) return
     this.dismissDialogs((open) => open.rpc === rpc, true)
     session.rpc = null
+    this.clearExtensionUi(session)
     this.models.invalidate(rpc)
     session.runActive = false
     this.clearPendingStats(session)

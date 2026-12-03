@@ -1,4 +1,4 @@
-import { t, type ItemView } from '@qn/codex-client'
+import { t, type ItemView, type ThreadView } from '@qn/codex-client'
 
 export type Annotation = {
   id: string
@@ -60,4 +60,26 @@ export function sideChatExcerpt(items: readonly ItemView[], selection?: { text: 
     if (answer?.kind === 'agent') blocks.push('回复摘录：\n' + answer.text.slice(0, 800)) // i18n-ignore: 随消息发给模型
   }
   return blocks.join('\n\n')
+}
+
+/** 自动摘录优先取已结束的问答，保留原来的轮次顺序。 */
+export function sideChatThreadExcerpt(thread: ThreadView | undefined): string {
+  if (!thread) return ''
+  const hasReply = (item: ItemView) => item.kind === 'agent' && !item.streaming && item.text.trim() !== ''
+  const hasQuestion = (item: ItemView) => item.kind === 'user' && !item.pending
+  const byId = new Map(thread.items.map((item) => [item.id, item]))
+  for (const turn of thread.turns?.toReversed() ?? []) {
+    if (!turn.outcome) continue
+    const items = turn.itemIds.flatMap((id) => {
+      const item = byId.get(id)
+      return item ? [item] : []
+    })
+    if (!items.some(hasReply)) continue
+    return sideChatExcerpt(items.filter((item) => hasQuestion(item) || hasReply(item)))
+  }
+  if (!thread.turns?.length) {
+    const reply = thread.items.findLastIndex(hasReply)
+    if (reply >= 0) return sideChatExcerpt(thread.items.slice(0, reply + 1).filter((item) => hasQuestion(item) || hasReply(item)))
+  }
+  return sideChatExcerpt(thread.items.filter(hasQuestion))
 }

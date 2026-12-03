@@ -1,10 +1,7 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { ArrowLeftToLine, Check, CircleAlert, Copy, FileText, FolderGit2, Globe, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MapPin, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { useFiles } from '../../features/files'
-import { useDock } from '../../store/dock'
 import { closeBrowserPreview } from '../../store/browserPreview'
-import { sideChatExcerpt } from '../../lib/annotations'
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
@@ -20,18 +17,17 @@ import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
-import { DOCK_TOOLS } from './WorkspaceDock'
 
 const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
   { value: 'wide', label: t('宽屏') },
 ] as const
+const TITLE_WIDTH_CLASS = 'min-w-0 max-w-[min(50%,40rem)]'
 
-/** 主区顶栏（参考 Codex）：当前会话标题 + 所在项目，右侧会话级操作。 */
-export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: {
+/** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
+export function MainHeader({ subagents, previewOpen = false }: {
   subagents?: ReactNode
   previewOpen?: boolean
-  onTogglePreview?: () => void
 }) {
   const projects = useProjects((s) => s.projects)
   const projectId = useProjects((s) => s.selectedId)
@@ -57,8 +53,9 @@ export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: 
     return () => window.clearTimeout(timer)
   }, [copyResult])
   const side = useCodex(currentSideChat)
+  const sideVisible = !previewOpen && !!side?.open
   const sideStatus = useCodex((s) => {
-    if (!side || side.open) return null
+    if (!side || sideVisible) return null
     if (side.expired) return t('侧聊已结束')
     if (!side.threadId) return null
     const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
@@ -69,9 +66,6 @@ export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: 
   const threads = useCodex(currentThreads)
   const startDraft = useCodex((s) => s.startDraft)
   const refreshThreads = useCodex((s) => s.refreshThreads)
-  const dockTool = useDock((s) => s.tool)
-  const filesOpen = useFiles((s) => s.open)
-  const fileTabs = useFiles((s) => s.tabs.length)
   const chatWidth = useUi((s) => s.chatWidth)
   const setChatWidth = useUi((s) => s.setChatWidth)
   const key = threadId ? threadKey(agent, threadId) : null
@@ -117,6 +111,12 @@ export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: 
     }
   }
 
+  // 网页预览占着右侧时先关掉它，已打开的侧聊随之露出。
+  const showSideChat = () => {
+    if (previewOpen) closeBrowserPreview()
+    if (!side?.open) useCodex.getState().toggleSideChat()
+  }
+
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
   const revealInSidebar = () => {
     if (!project) return
@@ -126,34 +126,37 @@ export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: 
 
   return (
     <div className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
+      {project && (
+        <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted" data-qn-tip={`${project.name}\n${project.path}`}>
+          <FolderGit2 size={13} className="shrink-0" aria-hidden />
+          <span className="truncate @max-[32rem]:sr-only">{project.name}</span>
+        </span>
+      )}
       {project ? (
-        <Tip label={listLabel} side="bottom" align="start">
-          <button
-            type="button"
-            aria-label={t('{label}：{title}', { label: listLabel, title })}
-            className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-            onClick={revealInSidebar}
-          >
-            {/* 有对话时定位入口移到状态徽标右侧，标题前只在无对话时提示这是项目对话列表。 */}
-            {!threadId && <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
-            <span className="truncate">{title}</span>
-          </button>
-        </Tip>
+        <button
+          type="button"
+          aria-label={t('{label}：{title}', { label: listLabel, title })}
+          data-qn-tip={threadId ? `${title}\n${listLabel}` : listLabel}
+          data-qn-tip-align="start"
+          className={`flex ${TITLE_WIDTH_CLASS} items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover`}
+          onClick={revealInSidebar}
+        >
+          {/* 草稿还没有会话可定位，标题按钮打开项目对话列表。 */}
+          {!threadId && <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
+          <span className="truncate">{title}</span>
+        </button>
       ) : (
         <>
           <MessageCircleMore size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-          <span className="min-w-0 truncate font-medium text-qn-text">{title}</span>
+          <span className={`${TITLE_WIDTH_CLASS} truncate font-medium text-qn-text`} data-qn-tip={threadId ? title : undefined} data-qn-tip-align="start">
+            {title}
+          </span>
         </>
       )}
-      {project && (
-        <span className="hidden max-w-[16rem] shrink-0 items-center gap-1 truncate text-ui text-qn-dim @min-[32rem]:flex" data-qn-tip={project.path}>
-          <FolderGit2 size={13} /> {project.name}
-        </span>
-      )}
-      {threadId && <span role="status"><SessionStatusBadge status={status} /></span>}
+      {threadId && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
       {project && threadId && (
         <IconButton label={listLabel} tooltipSide="bottom" size="sm" className="-ml-0.5" onClick={revealInSidebar}>
-          <ArrowLeftToLine size={14} strokeWidth={1.75} />
+          <MapPin size={13} strokeWidth={1.75} aria-hidden />
         </IconButton>
       )}
       <div className="flex-1" />
@@ -161,54 +164,18 @@ export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: 
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
       <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
-        {threadId && (
+        {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
+        {threadId && side && !sideVisible && (
           <IconButton
-            label={t('侧边对话')}
+            label={t('展开侧边对话')}
             tooltipSide="bottom"
-            aria-expanded={!previewOpen && !!side?.open}
-            onClick={() => {
-              if (previewOpen) {
-                closeBrowserPreview()
-                if (side?.open) return
-              }
-              const state = useCodex.getState()
-              const view = targetId ? state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId] : undefined
-              state.openSideChat(side ? undefined : sideChatExcerpt(view?.items ?? []))
-            }}
+            aria-expanded={false}
+            data-qn-disclosure
+            onClick={showSideChat}
           >
-            <PanelRightOpen size={15} />
+            <PanelRightOpen size={15} aria-hidden />
           </IconButton>
         )}
-        {fileTabs > 0 && (
-          <IconButton
-            label={filesOpen && !previewOpen ? t('隐藏已打开的文件') : t('显示已打开的文件')}
-            tooltipSide="bottom"
-            aria-expanded={filesOpen && !previewOpen}
-            onClick={() => {
-              if (previewOpen) closeBrowserPreview()
-              useFiles.getState().setOpen(previewOpen || !filesOpen)
-            }}
-          >
-            <FileText size={15} />
-          </IconButton>
-        )}
-        {onTogglePreview && (
-          <IconButton id="qn-browser-preview-toggle" label={t('网页预览')} tooltipSide="bottom"
-            aria-pressed={previewOpen} onClick={onTogglePreview}>
-            <Globe size={15} />
-          </IconButton>
-        )}
-        {DOCK_TOOLS.map((tool) => (
-          <IconButton
-            key={tool.id}
-            label={t('{label}（{hint}）', { label: tool.label, hint: tool.hint })}
-            tooltipSide="bottom"
-            aria-pressed={!previewOpen && dockTool === tool.id}
-            onClick={() => useDock.getState().toggleTool(tool.id)}
-          >
-            {tool.icon}
-          </IconButton>
-        ))}
         <Menu>
           <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
             <MenuTrigger asChild>
@@ -221,6 +188,9 @@ export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: 
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
               {t('新对话')}
             </MenuItem>
+            {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>
+              {t('开启侧边对话')}
+            </MenuItem>}
             <MenuSeparator />
             <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>
               {t('刷新对话列表')}

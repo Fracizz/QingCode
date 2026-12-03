@@ -28,7 +28,7 @@ export interface EnsureResult {
   started: boolean
   /** 本地 IPC 地址（Windows 命名管道 / POSIX socket），本机客户端直接连它，避免复制命名规则。 */
   endpoint: string
-  /** 要求替换但旧版 daemon 仍有进行中的任务/终端，暂时沿用旧版；只在为 true 时出现。 */
+  /** 旧版 daemon 仍在运行，后续可替换。 */
   stale?: true
 }
 
@@ -49,7 +49,8 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
 
   let probe = await probeDaemon(paths)
   if (probe) {
-    if ((options.replace || options.forceReplace) && probe.serverVersion !== VERSION) {
+    const stale = probe.serverVersion !== VERSION
+    if ((options.replace || options.forceReplace) && stale) {
       if (options.forceReplace) {
         try {
           await probe.client.request('server.shutdown', undefined, PROBE_TIMEOUT_MS)
@@ -57,7 +58,9 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
           probe.client.close()
         }
       } else {
-        if (!(await requestIdleShutdown(probe.client))) return finish(probe, paths, false, undefined, true)
+        if (!(await requestIdleShutdown(probe.client))) {
+          return finish(probe, paths, false, undefined, true)
+        }
         probe.client.close()
       }
       probe = await waitForExit(paths)
@@ -65,7 +68,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
       // Windows 命名管道实例释放会略晚于进程退出。
       await sleep(RETRY_INTERVAL_MS)
     } else {
-      return finish(probe, paths, false)
+      return finish(probe, paths, false, undefined, stale)
     }
   }
 
@@ -77,7 +80,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
       const token = readToken(paths)
       if (token) {
         if (options.forceReplace) return finishReplacement(ready, paths, true, true, token)
-        return finish(ready, paths, true, token)
+        return finishReplacement(ready, paths, true, false, token)
       }
       ready.client.close()
     }

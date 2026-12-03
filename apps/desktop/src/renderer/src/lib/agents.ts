@@ -1,5 +1,7 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { agentLabel, t, translateMessage } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
+
+export { agentLabel, agentPlaceholder } from '@qn/codex-client'
 
 export const AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi'] as const
 export const DEFAULT_AGENT: AgentKind = 'codex'
@@ -20,16 +22,6 @@ export function parseSessionKey(key: string): { targetId: string; agent: AgentKi
   }
   // 兼容 T6 时代按目标存放的会话形状。
   return { agent: DEFAULT_AGENT, targetId: key }
-}
-
-export function agentLabel(agent: AgentKind): string {
-  if (agent === 'claude') return 'Claude'
-  if (agent === 'pi') return 'pi'
-  return 'Codex'
-}
-
-export function agentPlaceholder(agent: AgentKind): string {
-  return t('和 {agent} 一起工作', { agent: agentLabel(agent) })
 }
 
 export type AgentAvailabilityState = 'unknown' | 'checking' | 'ready' | 'unavailable' | 'error'
@@ -70,7 +62,7 @@ export function classifyAgentOpenError(agent: AgentKind, err: unknown): AgentAva
   if (missing) {
     return {
       state: 'unavailable',
-      detail: translateMessage(raw) || t('未找到 {agent}', { agent }),
+      detail: translateMessage(raw) || t('未找到 {agent}', { agent: agentLabel(agent) }),
     }
   }
   if (/未连接|连接中|deploying|connecting/i.test(raw)) {
@@ -97,7 +89,7 @@ export function availabilityReason(agent: AgentKind, status: AgentAvailability |
   const state = status?.state ?? 'unknown'
   if (state === 'ready') return status?.version ? t('已就绪 · {version}', { version: status.version }) : t('已就绪')
   if (state === 'checking') return t('检测中…')
-  if (state === 'unavailable') return status?.detail ?? t('未找到 {agent}', { agent })
+  if (state === 'unavailable') return status?.detail ?? t('未找到 {agent}', { agent: agentLabel(agent) })
   if (state === 'error') return status?.detail ?? t('打开失败')
   return t('等待连接后检测')
 }

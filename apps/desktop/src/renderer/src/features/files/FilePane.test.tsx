@@ -92,7 +92,7 @@ it.each([
   expect(useFiles.getState().tabs).toHaveLength(1)
 })
 
-it('普通 HTML 路径打开源码，可用文字按钮预览内联动画并保留未保存的编辑', async () => {
+it('普通 HTML 路径默认预览，可切换到源码并保留未保存的编辑', async () => {
   const path = 'D:\\code\\qingcode-next\\tmp\\thinking-preview\\index.html'
   const content = '<style>@keyframes spin { to { rotate: 1turn } } circle { animation: spin 1s infinite }</style>\n' +
     '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg>'
@@ -107,17 +107,26 @@ it('普通 HTML 路径打开源码，可用文字按钮预览内联动画并保�
     <ReplyMarkdown text={'打开 `tmp/thinking-preview/index.html`'} streaming={false} />
     <FilePane />
   </TooltipProvider>))
-  await act(() => host.querySelector<HTMLButtonElement>('code button')!.click())
+  const link = host.querySelector<HTMLButtonElement>('code button')!
+  await act(() => link.click())
   expect(serverCall).toHaveBeenCalledExactlyOnceWith('ssh-windows', 'fs.read', { path })
 
   const group = host.querySelector('[role="group"][aria-label="HTML 视图"]')!
   const [preview, source] = group.querySelectorAll('button')
   expect(preview!.textContent).toBe('HTML 预览')
   expect(source!.textContent).toBe('查看源码')
-  expect(source!.getAttribute('aria-pressed')).toBe('true')
+  expect(preview!.getAttribute('aria-pressed')).toBe('true')
+  expect(source!.getAttribute('aria-pressed')).toBe('false')
+  expect(host.querySelector('iframe')?.srcdoc).toContain('@keyframes spin')
+
+  await act(() => source!.click())
   const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
   const edit = '\n<p>未保存的修改</p>'
   await act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: edit } }))
+
+  await act(() => link.click())
+  expect(source!.getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('iframe')).toBeNull()
 
   await act(() => preview!.click())
   expect(preview!.getAttribute('aria-pressed')).toBe('true')

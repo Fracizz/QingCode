@@ -42,6 +42,33 @@ it('加载目标时保留上次远程选择，启动连接的状态由后端更�
   expect(useTargets.getState().connectErrors[remote.id]).toBeUndefined()
 })
 
+it('先恢复上次目标和侧栏主机，后台有空位时再连接其他主机', async () => {
+  const remote: SshTarget = { id: 'last', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }
+  const ids = ['other-1', 'other-2', 'other-3', 'side', 'manual', 'disabled']
+  const targets = [LOCAL_TARGET, ...ids.map((id) => ({ ...remote, id })), remote]
+  vi.stubGlobal('localStorage', { getItem: () => remote.id, setItem() {} })
+  const pending = new Map<string, () => void>()
+  const connect = vi.fn((id: string) => new Promise<void>((resolve) => { pending.set(id, resolve) }))
+  useTargets.setState({ targets, sidebarIds: ['side'], connect })
+  useTargets.getState().connectOnStartup(true)
+  const started = () => connect.mock.calls.map(([id]) => id)
+  try {
+    expect(started()).toEqual(['last', 'local', 'side', 'other-1', 'other-2'])
+    useTargets.setState(({ targets }) => ({ targets: targets.map((target) =>
+      target.kind === 'ssh' && target.id === 'disabled' ? { ...target, autoConnectOnStartup: false } : target) }))
+    backend.call.mockResolvedValueOnce(undefined)
+    await useTargets.getState().disconnect('manual')
+
+    pending.get('other-1')?.()
+    await vi.waitFor(() => expect(started()).toEqual(['last', 'local', 'side', 'other-1', 'other-2', 'other-3']))
+    pending.get('other-2')?.()
+    await Promise.resolve()
+    expect(started()).toHaveLength(6)
+  } finally {
+    for (const resolve of pending.values()) resolve()
+  }
+})
+
 it('SSH 连接失败的侧栏红点：查看后或关闭自动连接即熄灭，再次失败重新提醒', () => {
   const remote: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'password' }, hasSavedSecret: true }
   useTargets.setState({ targets: [remote], states: { remote: { id: 'remote', state: 'error', detail: '失败' } } })

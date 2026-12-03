@@ -91,6 +91,7 @@ export class TerminalManager {
   private readonly bufferBytes: number | undefined
   private readonly checkCwd: (cwd: string) => Promise<void>
   private stopped = false
+  private onWorkEnded?: () => void
 
   constructor(options: TerminalManagerOptions = {}) {
     this.resolveBackend = options.resolveBackend ?? createDefaultResolver()
@@ -107,6 +108,10 @@ export class TerminalManager {
   /** T31：Windows 上换成 ConPTY 解析器（可在内部回退到默认解析器）。 */
   setResolver(resolver: PtyBackendResolver): void {
     this.resolveBackend = resolver
+  }
+
+  setWorkEndedListener(listener: (() => void) | undefined): void {
+    this.onWorkEnded = listener
   }
 
   /** 仍在运行（含启动中）的终端数：daemon 空闲退出判定要计入。 */
@@ -141,6 +146,7 @@ export class TerminalManager {
       term = await pending
     } finally {
       this.opening.delete(id)
+      this.onWorkEnded?.()
     }
     this.subscribe(term, ctx)
     return { ...this.info(term), created: true }
@@ -305,6 +311,7 @@ export class TerminalManager {
     term.exitedAt = this.now()
     const evt: TermExitEvt = { termId: term.id, ...term.exit }
     this.broadcast(term, 'term.exit', evt)
+    this.onWorkEnded?.()
     if (this.terminals.get(term.id) !== term) return
     if (term.closing) {
       this.remove(term)

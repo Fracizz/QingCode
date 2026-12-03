@@ -2,6 +2,7 @@
 
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import type { AgentKind } from '../../protocol/src/messages'
+import { chatCommandsForAgent } from './chatCommands'
 import type { UserInput } from './codex-types'
 import type { ThreadView } from './conversation'
 import { CodexRpcError } from './rpc'
@@ -29,22 +30,25 @@ export function alternateSendMode(preference: RunningSendPreference): SendMode {
   return preference === 'queue' ? 'steer' : 'queue'
 }
 
-/** 以 `/名字` 开头的正文；路径（如 /usr/bin）不算。 */
-const SLASH_COMMAND = /^\s*\/[\p{L}\p{N}_.:-]+(?=\s|$)/u
-
-/**
- * 斜杠命令只能作为一轮的开头发送。Claude、pi 的桥会把技能输入拼成 `/技能名` 前缀，同样按命令处理；
- * Codex 的技能是结构化输入，可以引导。
- */
-export function isSlashDraft(agent: AgentKind, text: string, skillCount = 0): boolean {
-  return (agent !== 'codex' && skillCount > 0) || SLASH_COMMAND.test(text)
+/** 中断确认后，用户可以开启新一轮。已暂停的队列仍等用户单独恢复。 */
+export function canSendAfterInterruption(view: ThreadView | undefined, head?: {
+  error?: string; sending?: boolean; saving?: boolean
+}): boolean {
+  return view?.activity === 'interrupted' && view.status !== 'running' &&
+    (!head || (!!head.error && !head.sending && !head.saving))
 }
 
-export function isSlashInput(agent: AgentKind, input: readonly UserInput[]): boolean {
+/** 排除 QingCode 的会话操作。其他斜杠输入可能是 Agent 的技能或提示模板，由 Agent 决定是否接受。 */
+export function isChatCommandDraft(agent: AgentKind, text: string): boolean {
+  const command = /^\s*\/(\S+)/.exec(text)?.[1]?.toLowerCase()
+  return !!command && chatCommandsForAgent(agent).some(({ name }) => name === command)
+}
+
+export function isChatCommandInput(agent: AgentKind, input: readonly UserInput[]): boolean {
   const text = input.find((item) => item.type === 'text')
   const skills = input.filter((item) => item.type === 'skill')
   const body = takeSkillTokens(text?.text ?? '', skills).text
-  return isSlashDraft(agent, body, skills.length)
+  return isChatCommandDraft(agent, body)
 }
 
 /** 与具体消息无关、当前一轮不能引导的原因。 */
@@ -91,7 +95,7 @@ export function planSteer({ agent, view, input, compactionStarting = false, expe
   if (expectedTurnId && turnId !== expectedTurnId) return { route: 'queue', reason: 'turnChanged' }
   const blocked = turnSteerBlock(agent, view)
   if (blocked) return { route: 'queue', reason: blocked }
-  if (isSlashInput(agent, input)) return { route: 'queue', reason: 'slash' }
+  if (isChatCommandInput(agent, input)) return { route: 'queue', reason: 'slash' }
   return { route: 'steer', turnId: turnId! }
 }
 

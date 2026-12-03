@@ -241,12 +241,14 @@ describe('daemon 的 agent 分发与协议扩展', () => {
     const codex = await client.req('codex.open', { agent: 'codex', codexPath })
     expect(codex.codexVersion).toBe('0.172.0')
     expect(codex.agentVersion).toBe('0.172.0')
+    expect(codex.capabilities).toMatchObject({ ephemeralFork: true })
     expect(codex.initialize).toMatchObject({ userAgent: 'fake-codex/0.172.0' })
     expect(await client.req('codex.attach', { sinceSeq: 0 })).toMatchObject({ truncated: false, accessModes: true })
 
     const claude = await client.req('codex.open', { agent: 'claude' })
     expect(claude.lastSeq).toBe(0)
     expect(claude.agentVersion).toBe('2.1.331')
+    expect(claude.capabilities).toMatchObject({ ephemeralFork: true })
     expect(claude.codexVersion).toBeUndefined()
     expect(claude.initialize).toEqual({ userAgent: 'claude-bridge/2.1.331' })
     expect(await client.req('codex.attach', { agent: 'claude', sinceSeq: 0 })).toMatchObject({

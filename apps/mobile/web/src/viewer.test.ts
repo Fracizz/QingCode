@@ -98,7 +98,11 @@ describe('统一 diff 着色', () => {
   it('错误码转成可读提示', () => {
     expect(viewerError({ code: 'not_found', message: 'x' }, '失败')).toBe('文件不存在或已被删除')
     expect(viewerError({ code: 'not_repo' }, '失败')).toBe('该目录不在 Git 仓库中')
-    expect(viewerError({ code: 'forbidden' }, '失败')).toContain('版本过旧')
+    expect(viewerError({ code: 'forbidden', message: '手机只能预览已添加项目中的文件' }, '失败'))
+      .toBe('手机只能预览已添加项目中的文件')
+    expect(viewerError({ code: 'forbidden', message: '该 server.req 方法不在手机网关白名单内' }, '失败'))
+      .toBe('电脑端版本过旧，暂不支持在手机上查看文件')
+    expect(viewerError({ code: 'forbidden' }, '失败')).toBe('没有权限读取该文件')
     expect(viewerError({ message: '其他错误' }, '失败')).toBe('其他错误')
     expect(viewerError(null, '失败')).toBe('失败')
   })

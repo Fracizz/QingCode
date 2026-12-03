@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs'
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, mkdir, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../registry'
-import { cancelProjectSearch, listProjectFiles, previewProjectFile, readProjectFile, searchProjectFiles } from './projectFiles'
+import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempImage, readProjectFile, searchProjectFiles } from './projectFiles'
 
 const temp: string[] = []
 afterEach(async () => {
@@ -112,6 +112,30 @@ describe('项目只读文件', () => {
     for (const path of ['.codex/auth.json', 'src/auth.json', 'src/.credentials.json']) {
       await expect(previewProjectFile({ root, path })).rejects.toMatchObject({ code: 'permission' })
     }
+  })
+
+  it('临时图片只读本用户的完整栅格图片并限制大小和链接', async () => {
+    const { root, directory } = await fixture()
+    const path = join(root, 'preview.png')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ioAAAAASUVORK5CYII=', 'base64')
+    await writeFile(path, png)
+    await expect(previewTempImage({ path })).resolves.toMatchObject({
+      path, content: png.toString('base64'), encoding: 'base64', offset: 0, truncated: false,
+    })
+    await expect(previewTempImage({ path: join(parse(root).root, 'other', 'preview.png') }))
+      .rejects.toMatchObject({ code: 'permission' })
+    await expect(previewTempImage({ path: join(root, 'image.svg') })).rejects.toMatchObject({ code: 'permission' })
+    const disguised = join(root, 'text.png')
+    await writeFile(disguised, 'not an image')
+    await expect(previewTempImage({ path: disguised })).rejects.toMatchObject({ code: 'permission' })
+    await symlink(root, join(directory, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(previewTempImage({ path: join(directory, 'alias', 'preview.png') })).rejects.toMatchObject({ code: 'permission' })
+    await link(path, join(root, 'hard-link.png'))
+    await expect(previewTempImage({ path })).rejects.toMatchObject({ code: 'permission' })
+    const large = join(root, 'large.png')
+    await writeFile(large, png)
+    await truncate(large, 5 * 1024 * 1024 + 1)
+    await expect(previewTempImage({ path: large })).rejects.toMatchObject({ code: 'too_large' })
   })
 
   it.runIf(process.platform === 'win32')('接受旧版 SFTP 形式的 Windows 项目根', async () => {
