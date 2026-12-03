@@ -126,13 +126,13 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
           ))}
         </div>
       )}
-      {!loading && projects.length === 0 && !error && (
+      {!showHost && !loading && projects.length === 0 && !error && (
         <button
           type="button"
           className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={() => openPicker(targetId)}
         >
-          <FolderPlus size={14} /> {showHost ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')}
+          <FolderPlus size={14} /> {t('添加项目')}
         </button>
       )}
       {!loading && projects.length > 0 && !hasVisibleProjects && (
@@ -188,11 +188,11 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
     }
   }, [index])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const button = projectButtonRef.current
     if (!reveal?.focusProject || !active || !expanded || !button) return
     button.focus({ preventScroll: true })
-    button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    button.scrollIntoView({ block: 'center', inline: 'nearest' })
     useUi.getState().finishThreadListReveal(reveal)
   }, [reveal, active, expanded])
 
@@ -372,7 +372,7 @@ function ProjectRow({
   return (
     <div
       className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
-        active ? 'text-qn-text' : 'text-qn-muted'
+        active ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1 pr-2' : 'gap-(--qn-tree-row-inset) pr-(--qn-tree-status-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
@@ -380,6 +380,7 @@ function ProjectRow({
         type="button"
         className="flex min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         aria-controls={listId}
+        aria-current={active ? 'location' : undefined}
         aria-expanded={expanded}
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         data-qn-tip={project.name}

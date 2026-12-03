@@ -441,7 +441,6 @@ export default {
   '排序': 'Sort',
   '手动排序': 'Manual order',
   '最近更新': 'Recently updated',
-  '在 {name} 添加项目': 'Add project on {name}',
   '编辑连接': 'Edit connection',
   '忘记已保存的密码': 'Forget saved password',
   '断开并从侧栏移除': 'Disconnect and remove from sidebar',

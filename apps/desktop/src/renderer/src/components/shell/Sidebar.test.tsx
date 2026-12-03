@@ -185,7 +185,11 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
   const layoutKey = 'qn-sidebar-workspace-layout'
   const originalLayout = localStorage.getItem(layoutKey)
   const originalTargets = useTargets.getState()
-  useTargets.setState({ targets: [], loaded: true })
+  const originalProjects = useProjects.getState()
+  const target: SshTarget = { id: 'toolbar-remote', kind: 'ssh', name: '空项目主机', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  const empty = { projects: [], loading: false, error: null }
+  useTargets.setState({ targets: [LOCAL_TARGET, target], sidebarIds: [target.id], loaded: true })
+  useProjects.setState({ byTarget: { [LOCAL_TARGET.id]: empty, [target.id]: empty }, load: vi.fn(async () => undefined) })
   localStorage.setItem(layoutKey, 'mixed')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -200,6 +204,8 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     const header = search.parentElement!
     const title = header.querySelector('span[aria-hidden="true"]')!
     const add = button('新增项目')
+    expect(host.querySelector('section[aria-label="空项目主机"]')?.childElementCount).toBe(0)
+    expect(host.querySelector('section[aria-label="本机"]')?.childElementCount).toBe(0)
     const labels = () => [...header.querySelectorAll('button')].map((element) => element.getAttribute('aria-label'))
     let width = 260
     let titleWidth = 50
@@ -249,6 +255,7 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     if (originalLayout === null) localStorage.removeItem(layoutKey)
     else localStorage.setItem(layoutKey, originalLayout)
     useTargets.setState(originalTargets, true)
+    useProjects.setState(originalProjects, true)
     vi.unstubAllGlobals()
   }
 })
