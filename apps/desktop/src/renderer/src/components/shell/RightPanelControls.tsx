@@ -4,12 +4,12 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useFiles } from '../../features/files'
 import { transitionLayout } from '../../lib/viewTransition'
-import { browserPreviewScope, closeBrowserPreview, openBrowserPreview, restoreBrowserPreview, useBrowserPreview, type BrowserPreviewRequest } from '../../store/browserPreview'
+import { browserPreviewScope, closeBrowserPreview, restoreBrowserPreview, useBrowserPreview, type BrowserPreviewRequest } from '../../store/browserPreview'
 import { currentChatKey, currentSideChat, useCodex } from '../../store/codex'
 import { useDock, type DockTool } from '../../store/dock'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
-import { collapseTerminal, showChat } from './rightPanelActions'
+import { collapseTerminal, showBrowser, showChat } from './rightPanelActions'
 import { DOCK_TOOLS } from './WorkspaceDock'
 
 type Panel = DockTool | 'preview' | 'files' | 'sideChat'
@@ -111,10 +111,7 @@ export function RightPanelControls({ showWorkspace, terminalExpanded, preview }:
       if (panel === 'preview') {
         if (checked) closeBrowserPreview()
         else if (preview) collapseTerminal()
-        else {
-          showChat()
-          openBrowserPreview(targetId, cwd)
-        }
+        else showBrowser(targetId, cwd)
         return
       }
       if (view !== 'chat' || terminalExpanded) showChat()

@@ -1,5 +1,5 @@
 import { terminalScope, useTerminalDock } from '../../features/terminal/dockState'
-import { closeBrowserPreview } from '../../store/browserPreview'
+import { closeBrowserPreview, openBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 
@@ -16,4 +16,9 @@ export function showChat() {
   collapseTerminal()
   closeBrowserPreview()
   useDock.getState().setView('chat')
+}
+
+export function showBrowser(targetId: string | null, cwd: string | null) {
+  showChat()
+  openBrowserPreview(targetId, cwd)
 }
