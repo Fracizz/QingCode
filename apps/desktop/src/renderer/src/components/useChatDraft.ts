@@ -3,7 +3,7 @@ import { retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@q
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
 import {
-  attachmentsBlocking, buildUserInput, composeMessageText, imagePlaceholder, insertImagePlaceholders, isImageFile,
+  attachmentsBlocking, buildUserInput, composeMessageText, imagePlaceholder, insertImagePlaceholders, insertInPlaceholderOrder, isImageFile,
   MAX_ATTACHMENTS, MAX_FILE_BYTES, removePlaceholder, stripAttachmentPlaceholders, uniqueImageName, type Attachment, type SkillRef,
 } from '../lib/attachments'
 import { readImage, uploadToTarget } from '../lib/attachmentIo'
@@ -250,7 +250,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
           .then(({ dataUrl, size }) => {
             if (pending.get(name) !== reading) return
             updateDraft((item) => item.text.includes(imagePlaceholder(name))
-              ? { ...item, attachments: [...item.attachments, { id, kind: 'image', name, size, dataUrl, sourceFile: file }] }
+              ? { ...item, attachments: insertInPlaceholderOrder(item.attachments, { id, kind: 'image', name, size, dataUrl, sourceFile: file }, item.text) }
               : item)
           })
           .catch((err: unknown) => {

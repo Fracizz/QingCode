@@ -113,11 +113,14 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     // 网页里按序号标出当前页面上的批注，不带查询参数也能对上页面。
     expect(api.setMarkers).toHaveBeenLastCalledWith(owner, [{ selector: '#save', label: '1' }])
 
-    // 继续标第二处，列表追加并聚焦新的一处；未填写时不能提交。
+    // 继续标第二处：开始选取时第一处收成摘要，新的一处展开并聚焦；未填写时不能提交。
     await act(() => textButton('再标一处').click())
     expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.any(String))
+    expect(items()[0]!.querySelector('textarea')).toBeNull()
+    expect(items()[0]!.textContent).toContain('按钮再宽一点')
     await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...selection, selector: '#title', tag: 'h1', text: '设置' } }))
     expect(items()).toHaveLength(2)
+    expect(host.querySelectorAll('textarea')).toHaveLength(1)
     expect(document.activeElement).toBe(items()[1]!.querySelector('textarea'))
     expect(annotationForm()?.textContent).toContain('1 处未填写')
     expect(confirm().disabled).toBe(true)
@@ -129,13 +132,22 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(items()).toHaveLength(2)
     expect(document.activeElement).toBe(items()[0]!.querySelector('textarea'))
 
-    // 重选第二处：替换元素并保留意见。
+    // 点收起的摘要行重新展开，重选第二处：替换元素并保留意见。
+    expect(items()[1]!.querySelector('textarea')).toBeNull()
+    expect(items()[1]!.textContent).toContain('未填写修改意见')
+    await act(() => items()[1]!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    expect(items()[0]!.querySelector('textarea')).toBeNull()
+    expect(document.activeElement).toBe(items()[1]!.querySelector('textarea'))
     await type(items()[1]!.querySelector('textarea')!, '标题改小')
     await act(() => items()[1]!.querySelector<HTMLButtonElement>('button[aria-label="重新选取"]')!.click())
     await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...selection, selector: '#subtitle', tag: 'h2', text: '副标题', width: 80 } }))
     expect(items()).toHaveLength(2)
     expect(items()[1]!.textContent).toContain('80 × 32')
     expect(items()[1]!.querySelector('textarea')!.value).toBe('标题改小')
+    // 发送键收起当前处；全部填好后焦点落到提交按钮。
+    await act(() => items()[1]!.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(host.querySelector('textarea')).toBeNull()
+    expect(document.activeElement).toBe(confirm())
 
     // 移除后编号重排。
     await act(() => control('标注元素').click())
