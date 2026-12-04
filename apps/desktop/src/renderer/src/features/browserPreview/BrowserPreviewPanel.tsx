@@ -83,6 +83,8 @@ function BrowserPreviewSurface({
   const [notes, setNotes] = useState<PreviewNote[]>([])
   const [notesDraft, setNotesDraft] = useState<string | null>(null)
   const [focusNote, setFocusNote] = useState<string | null>(null)
+  // 一次只展开一处编辑，其余收成摘要，避免条目一多就把网页挤小。
+  const [activeNote, setActiveNote] = useState<string | null>(null)
   const [pageUrl, setPageUrl] = useState('')
   const [annotationError, setAnnotationError] = useState<string | null>(null)
   const pane = useRef<HTMLDivElement>(null)
@@ -283,6 +285,7 @@ function BrowserPreviewSurface({
         setAnnotationError(null)
         setNotes(next.notes)
         setNotesDraft(pickedFor)
+        setActiveNote(next.id)
         setFocusNote(next.id)
         return
       }
@@ -305,6 +308,7 @@ function BrowserPreviewSurface({
         setSelecting(false)
         setNotes([])
         setNotesDraft(null)
+        setActiveNote(null)
         setPageUrl('')
         setStatus('empty')
         setError(null)
@@ -397,6 +401,8 @@ function BrowserPreviewSurface({
     }
     pickingDraft.current = draftKey
     repickNote.current = replaceId
+    // 去标下一处时先收起正在编辑的一处；重选则保持展开，选好后原地替换。
+    if (!replaceId) setActiveNote(null)
     setSelecting(true)
     setError(null)
     setSuccess(0)
@@ -442,6 +448,7 @@ function BrowserPreviewSurface({
     restorePickerFocus.current = true
     setNotes([])
     setNotesDraft(null)
+    setActiveNote(null)
     setAnnotationError(null)
   }
   const removeNote = (id: string) => {
@@ -450,6 +457,11 @@ function BrowserPreviewSurface({
       return
     }
     setNotes((previous) => previous.filter((note) => note.id !== id))
+    if (activeNote === id) setActiveNote(null)
+  }
+  const activateNote = (id: string | null) => {
+    setActiveNote(id)
+    if (id) setFocusNote(id)
   }
   const updateNote = (id: string, patch: Partial<Pick<PreviewNote, 'comment' | 'includeScreenshot'>>) => {
     setNotes((previous) => previous.map((note) => note.id === id ? { ...note, ...patch } : note))
@@ -555,9 +567,9 @@ function BrowserPreviewSurface({
           {browser ? t('输入网址、开发服务器地址或端口。') : t('内置浏览器不可用。')}
         </EmptyState>}
       </div>
-      {notes.length > 0 && <PreviewNotes notes={notes} listRef={noteList} sendKey={sendKey}
+      {notes.length > 0 && <PreviewNotes notes={notes} activeId={activeNote} listRef={noteList} sendKey={sendKey}
         canAttachScreenshot={canAttachScreenshot} canPick={canPick && !selecting} canSubmit={!draftMismatch}
-        notice={annotationNotice} onChange={updateNote} onRemove={removeNote}
+        notice={annotationNotice} onActivate={activateNote} onChange={updateNote} onRemove={removeNote}
         onRepick={(id) => void beginPicking(id)} onPickMore={() => void beginPicking()} onClear={clearNotes} onSubmit={addNotes} />}
       {success > 0 && <div role="status" className="flex shrink-0 items-center gap-2 border-t border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
         <Check size={14} className="shrink-0 text-qn-accent" aria-hidden />

@@ -55,11 +55,13 @@ export function previewScreenshotFile(dataUrl: string | undefined): File | undef
 type AnnotationKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>
 
 // 批注输入框的回车行为与对话输入框的「发送快捷键」设置保持一致。
-export function annotationKeyAction(event: AnnotationKey, sendKey: SettingsSendKey, composing: boolean): 'submit' | 'newline' | null {
+// 发送键确认当前这一处并收起，备用发送键把全部批注一次加入草稿。
+export function annotationKeyAction(event: AnnotationKey, sendKey: SettingsSendKey, composing: boolean): 'confirm' | 'submitAll' | 'newline' | null {
   if (event.key !== 'Enter' || composing || event.altKey) return null
   const shortcut = `${event.ctrlKey || event.metaKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}Enter`
-  const { send, newline } = SEND_KEY_BINDINGS[sendKey]
-  if (shortcut === send) return 'submit'
+  const { send, newline, alternate } = SEND_KEY_BINDINGS[sendKey]
+  if (shortcut === send) return 'confirm'
+  if (shortcut === alternate) return 'submitAll'
   // 原生文本框只会对 Enter 和 Shift+Enter 换行，Ctrl+Enter 换行要手动插入。
   return shortcut === newline && shortcut.startsWith('Ctrl+') ? 'newline' : null
 }

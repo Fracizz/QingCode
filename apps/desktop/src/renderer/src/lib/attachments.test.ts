@@ -11,6 +11,7 @@ import {
   imagePlaceholder,
   insertAtSelection,
   insertImagePlaceholders,
+  insertInPlaceholderOrder,
   isImageFile,
   removePlaceholder,
   uniqueImageName,
@@ -239,5 +240,23 @@ describe('输入框图片占位', () => {
     const selection = { start: 1, end: 2 }
     expect(insertImagePlaceholders('甲乙丙', ['image.png'], selection, '内容\r\n').value).toBe('甲内容\n[image.png] 丙')
     expect(insertImagePlaceholders('甲乙丙', [], selection, '内容').value).toBe('甲内容丙')
+  })
+})
+
+describe('附件按占位顺序插入', () => {
+  const named = (name: string) => ({ name })
+  const text = '[a.png] 批注一 [b.png] 批注二 [c.png]'
+
+  it('后读完的图片插回正文里的位置', () => {
+    expect(insertInPlaceholderOrder([named('a.png'), named('c.png')], named('b.png'), text).map((item) => item.name))
+      .toEqual(['a.png', 'b.png', 'c.png'])
+    expect(insertInPlaceholderOrder([named('b.png')], named('a.png'), text).map((item) => item.name))
+      .toEqual(['a.png', 'b.png'])
+  })
+
+  it('正文里没有占位时追加到末尾，名字是前缀也不误判', () => {
+    expect(insertInPlaceholderOrder([named('a.png')], named('x.png'), text).map((item) => item.name)).toEqual(['a.png', 'x.png'])
+    expect(insertInPlaceholderOrder([named('element-2.png')], named('element.png'), '[element.png][element-2.png]')
+      .map((item) => item.name)).toEqual(['element.png', 'element-2.png'])
   })
 })

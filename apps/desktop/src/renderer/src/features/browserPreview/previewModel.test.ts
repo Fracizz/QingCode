@@ -6,14 +6,18 @@ const key = (init: Partial<{ key: string; ctrlKey: boolean; metaKey: boolean; sh
   ({ key: 'Enter', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...init })
 
 describe('批注输入框回车', () => {
-  it('跟随发送快捷键设置提交或换行', () => {
-    expect(annotationKeyAction(key({}), 'enter', false)).toBe('submit')
+  it('发送键收起当前处，备用发送键全部提交，其余按设置换行', () => {
+    expect(annotationKeyAction(key({}), 'enter', false)).toBe('confirm')
+    expect(annotationKeyAction(key({ ctrlKey: true }), 'enter', false)).toBe('submitAll')
+    expect(annotationKeyAction(key({ metaKey: true }), 'enter', false)).toBe('submitAll')
     expect(annotationKeyAction(key({ shiftKey: true }), 'enter', false)).toBeNull()
     expect(annotationKeyAction(key({}), 'ctrlEnter', false)).toBeNull()
-    expect(annotationKeyAction(key({ ctrlKey: true }), 'ctrlEnter', false)).toBe('submit')
-    expect(annotationKeyAction(key({ metaKey: true }), 'ctrlEnter', false)).toBe('submit')
-    expect(annotationKeyAction(key({}), 'ctrlEnterNewline', false)).toBe('submit')
+    expect(annotationKeyAction(key({ ctrlKey: true }), 'ctrlEnter', false)).toBe('confirm')
+    expect(annotationKeyAction(key({ metaKey: true }), 'ctrlEnter', false)).toBe('confirm')
+    expect(annotationKeyAction(key({ ctrlKey: true, shiftKey: true }), 'ctrlEnter', false)).toBe('submitAll')
+    expect(annotationKeyAction(key({}), 'ctrlEnterNewline', false)).toBe('confirm')
     expect(annotationKeyAction(key({ ctrlKey: true }), 'ctrlEnterNewline', false)).toBe('newline')
+    expect(annotationKeyAction(key({ ctrlKey: true, shiftKey: true }), 'ctrlEnterNewline', false)).toBe('submitAll')
   })
 
   it('输入法组字、Alt 组合和其他按键不处理', () => {
