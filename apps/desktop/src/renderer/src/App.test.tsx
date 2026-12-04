@@ -32,6 +32,46 @@ vi.mock('./lib/backend', async (importOriginal) => ({
   }),
 }))
 
+it('阻止桌面整页全选，保留文本输入框和终端的按键处理', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const controls = document.body.appendChild(document.createElement('div'))
+  const search = controls.appendChild(document.createElement('input'))
+  search.type = 'search'
+  const checkbox = controls.appendChild(document.createElement('input'))
+  checkbox.type = 'checkbox'
+  const terminal = controls.appendChild(document.createElement('div'))
+  terminal.dataset.terminalInput = ''
+  const press = async (target: HTMLElement, keys: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true, ...keys })
+    await act(() => target.dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  try {
+    useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
+    await act(() => root.render(<App />))
+    const composer = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+    expect(composer).not.toBeNull()
+    expect(await press(document.body, { ctrlKey: true })).toBe(true)
+    expect(await press(checkbox, { metaKey: true })).toBe(true)
+    expect(await press(document.body, { ctrlKey: true, altKey: true })).toBe(false)
+    expect(await press(composer, { ctrlKey: true })).toBe(false)
+    expect(await press(search, { metaKey: true })).toBe(false)
+    expect(await press(terminal, { ctrlKey: true })).toBe(false)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    controls.remove()
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作区分配宽度，并能从浏览器面板切回侧聊', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

@@ -217,7 +217,14 @@ export default function App() {
         }
         return
       }
-      if (key === ',') {
+      if (key === 'a') {
+        // 焦点离开编辑区后，Chromium 会把全选扩大到整个窗口。
+        const target = event.target
+        if (event.defaultPrevented || (target instanceof HTMLElement && target.isContentEditable) ||
+          target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement &&
+            ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(target.type))) return
+        event.preventDefault()
+      } else if (key === ',') {
         event.preventDefault()
         openSettings()
       } else if (key === 'p') {
