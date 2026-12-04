@@ -6,14 +6,13 @@ import { isWithinPath } from '../../features/explorer/treeModel'
 import { useFiles } from '../../features/files'
 import { useWorkspaceWidth } from '../../hooks/useWorkspaceWidth'
 import { transitionLayout } from '../../lib/viewTransition'
-import { openBrowserPreview } from '../../store/browserPreview'
 import { currentSideChat, useCodex } from '../../store/codex'
 import { FILES_MAX, FILES_MIN, TOOL_MIN, toolPanelLayout, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { MenuItemContent, Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
 import { IconButton, Spinner } from '../ui'
-import { showChat } from './rightPanelActions'
+import { showBrowser } from './rightPanelActions'
 
 const FilePane = lazy(() => import('../../features/files/FilePane').then(({ FilePane }) => ({ default: FilePane })))
 const GitPanel = lazy(() => import('../../features/git/GitPanel').then(({ GitPanel }) => ({ default: GitPanel })))
@@ -65,6 +64,14 @@ function ToolBody({ tool, primary = false }: { tool: DockTool; primary?: boolean
 }
 
 const pickerItemClass = 'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1 text-left text-qn-text outline-none hover:bg-qn-hover focus-visible:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover disabled:opacity-40 disabled:hover:bg-transparent'
+const toolButtonClass = '@max-[19rem]:size-6'
+
+function openWorkspaceBrowser() {
+  transitionLayout('view', () => {
+    const { currentTargetId, currentCwd } = useCodex.getState()
+    if (currentTargetId && currentCwd) showBrowser(currentTargetId, currentCwd)
+  })
+}
 
 /** 收起选择页后把焦点还给标题栏的右侧面板按钮，键盘用户不会落到页面开头。 */
 function focusPanelToggle() {
@@ -106,10 +113,6 @@ function PanelPicker() {
     buttons[(index + step + buttons.length) % buttons.length]?.focus()
   }
 
-  const openPreview = () => transitionLayout('view', () => {
-    showChat()
-    openBrowserPreview(targetId, cwd)
-  })
   const openFiles = () => transitionLayout('dock', () => {
     useDock.getState().hidePicker()
     useFiles.getState().setOpen(true)
@@ -130,7 +133,7 @@ function PanelPicker() {
     <div ref={listRef} role="group" aria-label={t('选择面板')} className="qn-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5 text-ui"
       onKeyDown={onKeyDown}>
       {projectReason && <p className="px-2.5 pb-1 pt-0.5 text-ui-sm text-qn-muted">{projectReason}</p>}
-      {canPreview && item('preview', t('浏览器'), <Globe size={15} aria-hidden />, openPreview, { disabled: !targetId || !cwd })}
+      {canPreview && item('preview', t('浏览器'), <Globe size={15} aria-hidden />, openWorkspaceBrowser, { disabled: !targetId || !cwd })}
       {DOCK_TOOLS.map(({ id, label, icon, hint }) => item(id, label, icon, () => useDock.getState().showTool(id),
         { hint, disabled: id !== 'schedule' && !!projectReason }))}
       {(hasFiles || threadId) && <div className="mx-1 my-1 h-px shrink-0 bg-qn-border" />}
@@ -143,6 +146,7 @@ function PanelPicker() {
 /** 右侧停靠栏的工具列与文件查看面板各自可拖动宽度。 */
 export function WorkspaceDock() {
   const scope = useWorkspaceScope()
+  const hasProject = useCodex((s) => !!(s.currentTargetId && s.currentCwd))
   const tool = useDock((s) => s.tool)
   const picker = useDock((s) => s.picker)
   const preferredFilesWidth = useDock((s) => s.filesWidth)
@@ -179,7 +183,7 @@ export function WorkspaceDock() {
       )}
       {toolColumn && (
         <div
-          className="qn-vt-dock-tool relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-sidebar"
+          className="qn-vt-dock-tool @container relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-sidebar"
           style={{ width: toolLayout.width }}
         >
           <ResizeHandle
@@ -192,19 +196,25 @@ export function WorkspaceDock() {
             label={t('调整工具栏宽度')}
             className="absolute inset-y-0 -left-1 z-10"
           />
-          <div className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2">
+          <div className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2 @max-[19rem]:gap-0.5 @max-[19rem]:px-1">
             {DOCK_TOOLS.map((item) => (
               <IconButton
                 key={item.id}
                 label={t('{label}（{hint}）', { label: item.label, hint: item.hint })}
+                className={toolButtonClass}
                 aria-pressed={!showPicker && item.id === tool}
                 onClick={() => useDock.getState().toggleTool(item.id)}
               >
                 {item.icon}
               </IconButton>
             ))}
+            {window.qn?.browserPreview && (
+              <IconButton label={t('浏览器')} className={toolButtonClass} disabled={!hasProject} onClick={openWorkspaceBrowser}>
+                <Globe size={15} aria-hidden />
+              </IconButton>
+            )}
             <span className="ml-1 min-w-0 flex-1 truncate text-ui-sm text-qn-muted">{meta ? meta.label : t('选择面板')}</span>
-            <IconButton label={t('收起')} onClick={() => useDock.getState().hideTool()}>
+            <IconButton label={t('收起')} className={toolButtonClass} onClick={() => useDock.getState().hideTool()}>
               <X size={14} />
             </IconButton>
           </div>

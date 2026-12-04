@@ -248,6 +248,15 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(useFiles.getState().open).toBe(true)
     expect(currentSideChat(useCodex.getState())).toBeUndefined()
 
+    const browserButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="浏览器"]')!
+    await act(() => browserButton().click())
+    await act(async () => { await import('./features/browserPreview') })
+    expect(useDock.getState()).toMatchObject({ view: 'preview', tool: 'search' })
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('网页地址')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
+    expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'search' })
+    expect(browserButton().disabled).toBe(false)
+
     await openMenu()
     await select('浏览器')
     await act(async () => { await import('./features/browserPreview') })
