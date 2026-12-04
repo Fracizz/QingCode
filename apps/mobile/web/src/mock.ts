@@ -585,7 +585,7 @@ export class MockNativePort implements NativePort {
         }
       case 'codex.open':
         // 模拟"目标机上没装 pi"：只影响 pi，不影响其他 Agent。
-        if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 Pi（模拟）')
+        if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 pi；请先在目标机安装 pi（模拟）')
         return { initialize: { userAgent: `mock-${agent}` }, lastSeq: this.seq, agentVersion: '0.0.0-mock' }
       case 'codex.attach':
         this.emitQuotaActivity(str(params.targetId, 'local'), agent, true)

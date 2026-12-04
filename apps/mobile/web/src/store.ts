@@ -396,6 +396,11 @@ export const unavailableAgents = (
     }),
   )
 
+// 兼容旧目标服务的文案。Codex 返回 internal，Claude 和 pi 的错误码也用于其他启动故障。
+function isMissingAgentExecutable(message: string | null | undefined): boolean {
+  return /^未找到 (?:codex 命令：|(?:claude|pi)(?: \(|；))/.test(message ?? '')
+}
+
 export const defaultAgentFor = (
   state: Pick<AppState, 'agentSettings' | 'sessions'>,
   targetId: string,
@@ -2066,12 +2071,13 @@ export const useApp = create<AppState>((set, get, api) => {
         if (!isCurrent()) return
         const previousErrors = get().agentErrors
         set({ threadsLoading: true, threadsError: null })
-        // 各 Agent 并行打开、各自列会话；某个失败只记在它自己名下。
+        // 各 Agent 并行打开并读取各自的会话列表。未安装的 Agent 直接跳过。
         const results = await Promise.all(
           agents.map(async (agent): Promise<{ agent: AgentKind; threads: ThreadSummary[]; error: string | null }> => {
             if (!(await get().ensureOpen(targetId, agent))) {
-              const message = get().sessions[sessionKey(targetId, agent)]?.openError ?? t('{agent} 未就绪', { agent: agentLabel(agent) })
-              return { agent, threads: [], error: message }
+              const message = get().sessions[sessionKey(targetId, agent)]?.openError
+              const error = isMissingAgentExecutable(message) ? null : message ?? t('{agent} 未就绪', { agent: agentLabel(agent) })
+              return { agent, threads: [], error }
             }
             const session = get().sessions[sessionKey(targetId, agent)]
             if (!session) return { agent, threads: [], error: t('{agent} 未就绪', { agent: agentLabel(agent) }) }
@@ -2110,7 +2116,9 @@ export const useApp = create<AppState>((set, get, api) => {
         if (!isCurrent()) return
         const agentErrors: Partial<Record<AgentKind, string>> = {}
         for (const agent of skipped) {
-          const previous = previousErrors[agent] ?? get().sessions[sessionKey(targetId, agent)]?.openError
+          const openError = get().sessions[sessionKey(targetId, agent)]?.openError
+          if (isMissingAgentExecutable(openError)) continue
+          const previous = previousErrors[agent] ?? openError
           if (previous) agentErrors[agent] = previous
         }
         for (const result of results) if (result.error) agentErrors[result.agent] = result.error
