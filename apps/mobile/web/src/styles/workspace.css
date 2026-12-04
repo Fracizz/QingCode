@@ -175,9 +175,49 @@
   font-size: 14px;
 }
 
+.qn-project-host-dialog > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 82%;
+  overflow: clip;
+}
+
+.qn-project-host-dialog > .qn-dialog-panel::before { flex-shrink: 0; }
+
+/* 搜索结果变少时保持输入框位置，避免键盘打开后弹层跟着跳动。 */
+.qn-project-host-dialog > .qn-dialog-panel:has(> .qn-project-host-search) { height: min(82%, 38rem); }
+
+.qn-project-host-search {
+  flex-shrink: 0;
+  margin-bottom: 8px;
+  border: 1px solid var(--color-qn-outline);
+  background: var(--color-qn-field);
+}
+
+.qn-project-host-list {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
 .qn-project-filter-option {
-  padding: 8px 12px;
+  min-height: 48px;
+  padding: 6px 10px;
   border-radius: var(--qn-radius);
+}
+
+.qn-project-host-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+  color: var(--color-qn-muted);
 }
 
 .qn-project-filter-option[aria-pressed="true"] {
@@ -185,10 +225,14 @@
   font-weight: 650;
 }
 
+.qn-project-filter-option[aria-pressed="true"] .qn-project-host-icon { color: var(--color-qn-accent); }
+
 .qn-project-filter:is(:active, [aria-expanded="true"]) { background: var(--color-qn-control-active); }
 
-.qn-project-filter-option:active {
-  background: var(--qn-press);
+.qn-project-filter-option:active { background: var(--color-qn-control-active); }
+
+@media (hover: hover) {
+  .qn-project-filter-option:not([aria-pressed="true"]):hover { background: var(--qn-press); }
 }
 
 :where(:root:not([data-qn-pointer-focus])) .qn-project-filter-option:focus-visible {

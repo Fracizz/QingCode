@@ -1,6 +1,6 @@
 import { projectAvatarSlot, t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, Inbox, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pageName } from '../names'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
@@ -125,6 +125,51 @@ function ProjectHostLabel({ target, compact = false }: { target?: Target | null;
         </span>
       )}
     </span>
+  )
+}
+
+function ProjectHostFilterDialog({ targets, selectedId, onSelect, onClose }: {
+  targets: Target[]
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const list = useRef<HTMLDivElement>(null)
+  const selectedOption = useRef<HTMLButtonElement>(null)
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = needle ? targets.filter((target) => [target.name, target.kind === 'local' ? undefined : target.host]
+    .some((value) => value?.toLocaleLowerCase().includes(needle))) : targets
+
+  useLayoutEffect(() => {
+    selectedOption.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [selectedId])
+
+  return (
+    <Dialog title={t('按主机筛选项目')} onClose={onClose} className="qn-project-host-dialog">
+      {(targets.length > 6 || query) && <SearchField className="qn-project-host-search" label={t('搜索主机名或地址')}
+        query={query} onChange={(value) => {
+          if (list.current) list.current.scrollTop = 0
+          setQuery(value)
+        }} />}
+      <div ref={list} className="qn-project-host-list" role="group" aria-label={t('主机')}
+        onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
+        {[null, ...matches].map((target) => {
+          const id = target?.id ?? null
+          const selected = id === selectedId
+          const Icon = target === null ? Layers : target.kind === 'local' ? Monitor : Server
+          return (
+            <button type="button" key={id === null ? 'all' : `target:${id}`} ref={selected ? selectedOption : undefined}
+              className="qn-row qn-project-filter-option" aria-pressed={selected} onClick={() => onSelect(id)}>
+              <span className="qn-project-host-icon"><Icon size={16} strokeWidth={1.75} aria-hidden /></span>
+              <ProjectHostLabel target={target} />
+              <Check size={18} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
+            </button>
+          )
+        })}
+        {needle && !matches.length && <p className="px-3 py-5 text-center text-sm text-qn-muted" role="status">{t('没有匹配的主机。')}</p>}
+      </div>
+    </Dialog>
   )
 }
 
@@ -333,22 +378,11 @@ export function WorkspaceHome() {
                   <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
                 </button>
                 {projectFilterOpen && (
-                  <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
-                    <div className="qn-sheet-options gap-0.5">
-                      {[null, ...displayTargets].map((target) => {
-                        const id = target?.id ?? null
-                        const selected = id === activeProjectTarget
-                        return (
-                          <button type="button" key={id === null ? 'all' : `target:${id}`}
-                            className="qn-row qn-project-filter-option" aria-pressed={selected}
-                            onClick={() => { setProjectTargetId(id); setProjectFilterOpen(false) }}>
-                            <ProjectHostLabel target={target} />
-                            <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </Dialog>
+                  <ProjectHostFilterDialog targets={displayTargets} selectedId={activeProjectTarget}
+                    onClose={() => setProjectFilterOpen(false)} onSelect={(id) => {
+                      setProjectTargetId(id)
+                      setProjectFilterOpen(false)
+                    }} />
                 )}
                 <div className="qn-list-label"><span>{t('{count} 个项目', { count: projectCount })}</span></div>
               </>

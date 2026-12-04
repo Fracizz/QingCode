@@ -302,6 +302,8 @@ export default {
   '搜索项目': 'Search projects',
   '全部主机': 'All hosts',
   '按主机筛选项目': 'Filter projects by host',
+  '搜索主机名或地址': 'Search by host name or address',
+  '没有匹配的主机。': 'No matching hosts.',
   '{name} 的项目': 'Projects on {name}',
   '没有匹配的对话。': 'No matching sessions.',
   '没有匹配的项目。': 'No matching projects.',
