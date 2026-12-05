@@ -10,7 +10,7 @@ import { WorkspaceDock } from './WorkspaceDock'
 
 vi.mock('../../features/files/FilePane', () => ({ FilePane: () => null }))
 
-it('工具分隔条的上限随窗口、侧栏及文件查看面板变化', async () => {
+it('工具和文件查看共享四分之三的宽度上限，窗口放宽时恢复偏好', async () => {
   const originalDock = useDock.getState()
   const originalUi = useUi.getState()
   const originalFiles = useFiles.getState()
@@ -25,29 +25,45 @@ it('工具分隔条的上限随窗口、侧栏及文件查看面板变化', asyn
 
   try {
     await act(() => root.render(<TooltipProvider><WorkspaceDock /></TooltipProvider>))
-    const handle = host.querySelector('[role="separator"]')!
+    const handle = host.querySelector('[aria-label="调整工具栏宽度"]')!
     const panel = handle.parentElement!
-    expect(handle.getAttribute('aria-valuemax')).toBe('800')
+    expect(handle.getAttribute('aria-valuemax')).toBe('900')
     await act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
-    expect(panel.style.width).toBe('800px')
+    expect(panel.style.width).toBe('900px')
 
     await act(() => {
       window.innerWidth = 900
       window.dispatchEvent(new Event('resize'))
     })
-    expect(panel.style.width).toBe('400px')
+    expect(panel.style.width).toBe('450px')
     await act(() => useUi.setState({ sidebarCollapsed: true }))
-    expect(panel.style.width).toBe('600px')
+    expect(panel.style.width).toBe('675px')
     await act(() => useFiles.setState({ open: true }))
-    expect(panel.style.width).toBe('226px')
-    expect(useDock.getState().toolWidth).toBe(800)
+    expect(panel.style.width).toBe('200px')
+    expect(host.querySelector<HTMLElement>('.qn-vt-dock-files')?.style.width).toBe('475px')
+    expect(useDock.getState()).toMatchObject({ toolWidth: 900, filesWidth: 560 })
 
     await act(() => {
       useFiles.setState({ open: false })
       window.innerWidth = 1500
       window.dispatchEvent(new Event('resize'))
     })
-    expect(panel.style.width).toBe('800px')
+    expect(panel.style.width).toBe('900px')
+
+    await act(() => {
+      useDock.setState({ tool: null })
+      useFiles.setState({ open: true })
+      window.innerWidth = 2400
+      window.dispatchEvent(new Event('resize'))
+    })
+    const filesHandle = host.querySelector('[aria-label="调整文件面板宽度"]')!
+    const filesPanel = filesHandle.parentElement!
+    expect(filesPanel.style.width).toBe('560px')
+    await act(() => filesHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect(filesPanel.style.width).toBe('570px')
+    await act(() => filesHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
+    expect(filesHandle.getAttribute('aria-valuemax')).toBe('1800')
+    expect(filesPanel.style.width).toBe('1800px')
   } finally {
     await act(() => root.unmount())
     host.remove()

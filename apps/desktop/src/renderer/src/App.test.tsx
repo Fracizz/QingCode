@@ -121,7 +121,11 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     await selectQuote()
     await act(async () => { await import('./components/SideChat') })
     const side = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
-    expect(side.style.width).toBe('580px')
+    expect(side.style.width).toBe('600px')
+    const handle = side.querySelector('[role="separator"]')!
+    expect(handle.getAttribute('aria-valuemax')).toBe('675')
+    await act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
+    expect(side.style.width).toBe('675px')
     expect(side.parentElement).toBe(workspace)
     expect(side.querySelector('[aria-label="引用上下文"]')?.textContent).toContain('要追问的内容')
 
@@ -137,6 +141,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     await act(() => expand()!.click())
     expect(expand()).toBeNull()
     const reopenedSide = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
+    expect(reopenedSide.style.width).toBe('675px')
     await act(async () => {
       openBrowserPreview('local', '/project')
       await import('./features/browserPreview')

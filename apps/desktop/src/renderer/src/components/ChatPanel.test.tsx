@@ -63,18 +63,26 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
     const handle = host.querySelector('[role="separator"][aria-label="调整浏览器宽度"]')!
     const preview = handle.parentElement!
     expect(preview.style.width).toBe('600px')
-    expect(handle.getAttribute('aria-valuemax')).toBe('800')
+    expect(handle.getAttribute('aria-valuemax')).toBe('900')
     const resize = (key: string) => act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
-    await resize('End')
-    expect(preview.style.width).toBe('800px')
+    Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => false })
+    const pointer = (type: string, clientX: number) => act(() => handle.dispatchEvent(new PointerEvent(type, {
+      clientX, pointerId: 1, button: 0, bubbles: true,
+    })))
+    await pointer('pointerdown', 900)
+    await pointer('pointermove', 800)
+    expect(preview.style.width).toBe('700px')
+    await pointer('pointermove', 100)
+    await pointer('pointerup', 100)
+    expect(preview.style.width).toBe('900px')
     await act(() => {
       window.innerWidth = 900
       window.dispatchEvent(new Event('resize'))
     })
-    expect(preview.style.width).toBe('400px')
+    expect(preview.style.width).toBe('450px')
     await act(() => useUi.setState({ sidebarCollapsed: true }))
-    expect(preview.style.width).toBe('600px')
-    expect(useDock.getState().previewWidth).toBe(800)
+    expect(preview.style.width).toBe('675px')
+    expect(useDock.getState().previewWidth).toBe(900)
     await resize('Enter')
     expect(preview.style.width).toBe('450px')
     expect(useDock.getState().previewWidth).toBeNull()
