@@ -36,6 +36,7 @@ import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { useTargets } from '../store/targets'
 import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
 import { AgentIcon } from './AgentIcon'
+import { CcusageInstallHint } from './CcusageInstallHint'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -127,6 +128,8 @@ function Body({
   const refreshUsage = useRateLimits((s) => s.refreshAccountUsage)
   const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
   const [report, setReport] = useState<UsageReport>()
+  const [ccusageMissing, setCcusageMissing] = useState(false)
+  const direct = useTargets((s) => s.targets.find((item) => item.id === targetId)?.kind === 'direct')
   const [reportLoading, setReportLoading] = useState(true)
   const [reportRevision, setReportRevision] = useState(0)
   const busy = entry?.loading === true || entry?.usageLoading === true || opening
@@ -144,7 +147,9 @@ function Body({
       targetId, agent, preferLive: ready, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(reportRevision > 0 ? { refresh: true } : {}),
     }).then((reports) => {
-      if (active) setReport(reports[agent])
+      if (!active) return
+      setReport(reports[agent])
+      setCcusageMissing(reports.ccusageMissing === true)
     }).catch(() => {}).finally(() => {
       if (active) setReportLoading(false)
     })
@@ -272,6 +277,8 @@ function Body({
         )}
         {/* Claude、Codex 用分割线与上方额度区分；pi 没有额度区，历史用量直接置顶。 */}
         {report && <div className={hasQuota ? 'border-t border-qn-border pt-4' : undefined}><TargetUsageSummary report={report} now={now} /></div>}
+        {ccusageMissing && !report && agent !== 'codex' && ready && !reportLoading &&
+          <CcusageInstallHint targetId={targetId} agent={agent} direct={direct} onInstalled={() => setReportRevision((revision) => revision + 1)} />}
         {!hasQuota && !report && <p role="status" className="text-ui-sm text-qn-muted">
           {reportLoading ? t('正在处理用量报表…') : t('暂无用量数据')}
         </p>}

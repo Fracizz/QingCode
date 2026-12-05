@@ -1,5 +1,7 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '正在安装…': 'Installing…',
+  '安装失败': 'Installation failed',
   // 通用
   '取消': 'Cancel',
   '确定': 'OK',

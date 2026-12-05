@@ -221,6 +221,6 @@ jobs:
             --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
           printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$QN_CHANNEL" == stable ]]; then
-            printf '\nUpload verified local plugins before publishing this draft.\n\n```sh\nnode --experimental-strip-types scripts/upload-release-plugins.mjs %s\n```\n' \
-              "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+            printf '\nOffline plugins are published separately as plugin-<tool>-<version> releases (scripts/release-plugins.mjs). Review and publish this draft.\n' \
+              >> "$GITHUB_STEP_SUMMARY"
           fi

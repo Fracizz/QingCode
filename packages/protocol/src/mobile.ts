@@ -54,7 +54,7 @@ export const usesMobileAgentHttpReply = (method: string): boolean => agentHttpRe
 /** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
 export const MOBILE_RPC_METHODS = [
   'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',
-  'usageReports.list',
+  'usageReports.list', 'plugins.installCcusage',
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
   'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,

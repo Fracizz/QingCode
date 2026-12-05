@@ -132,8 +132,14 @@ export { defaultScheduleAccess, parseScheduleAccess, parseScheduleModel, schedul
 
 export {
   MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS,
-  isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
+  isOfflinePluginTool, isPluginManagementMethod, offlinePluginAssetName, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
 } from './plugins'
+export { isUpdateDownloadHost } from './appUpdates'
+export type { UpdateSource } from './appUpdates'
+export {
+  AUTO_INSTALL_PLUGINS, autoInstallPlugin, isAutoInstallPluginTool, pluginDownloads, pluginReleaseTag,
+} from './pluginCatalog'
+export type { AutoInstallPluginTool, PluginDownload } from './pluginCatalog'
 export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'
 
 export {

@@ -4,7 +4,7 @@ on:
   push:
     tags: ['next-v*']
     branches: [test]
-    paths: ['.github/workflows/qingcode-next-gitee.yml', 'scripts/publish-gitee-release.mjs']
+    paths: ['.github/workflows/qingcode-next-gitee.yml', 'scripts/publish-gitee-release.mjs', 'scripts/gitee-release-client.mjs']
   workflow_dispatch:
     inputs:
       tag:

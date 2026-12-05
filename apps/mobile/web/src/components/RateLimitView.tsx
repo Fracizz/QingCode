@@ -39,16 +39,19 @@ import { useApp } from '../store'
 import { cachedQuotaReading, displayedQuota } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
 import type { AgentKind } from '../types'
-import { UsageHistorySection } from './UsageHistorySection'
+import { useCcusageInstallHint } from './ccusageInstall'
+import { UsageHistorySection, type UsageInstallHint } from './UsageHistorySection'
 import { Badge, Button, Dialog } from './ui'
 
 function useUsageReport(targetId: string, agent: AgentKind, available: boolean, enabled = true) {
   const connection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
   const [revision, setRevision] = useState(0)
-  const [reading, setReading] = useState<{ desktopId: string; targetId: string; agent: AgentKind; report?: UsageReport }>()
+  const [reading, setReading] = useState<{ desktopId: string; targetId: string; agent: AgentKind; report?: UsageReport; ccusageMissing?: boolean }>()
+  const direct = useApp((s) => s.targets.find((item) => item.id === targetId)?.kind === 'direct')
   const [loading, setLoading] = useState(false)
-  const report = reading?.desktopId === connection?.id && reading?.targetId === targetId && reading.agent === agent
-    ? reading.report : undefined
+  const current = reading?.desktopId === connection?.id && reading?.targetId === targetId && reading.agent === agent
+    ? reading : undefined
+  const report = current?.report
 
   useEffect(() => {
     if (!enabled || !connection) return
@@ -59,13 +62,17 @@ function useUsageReport(targetId: string, agent: AgentKind, available: boolean, 
       ...(revision > 0 ? { refresh: true } : {}),
     }).then((value) => {
       if (!active) return
-      setReading({ desktopId: connection.id, targetId, agent, report: parseUsageReports(value)[agent] })
+      const reports = parseUsageReports(value)
+      setReading({ desktopId: connection.id, targetId, agent, report: reports[agent], ccusageMissing: reports.ccusageMissing })
       setLoading(false)
     }, () => { if (active) setLoading(false) })
     return () => { active = false }
   }, [connection, targetId, agent, available, enabled, revision])
 
-  return { report, loading: loading && enabled, refresh: () => setRevision((value) => value + 1) }
+  const refresh = () => setRevision((value) => value + 1)
+  const hintFor = useCcusageInstallHint(connection, targetId, direct, refresh)
+  const installHint: UsageInstallHint | undefined = report || !available ? undefined : hintFor(agent, current?.ccusageMissing)
+  return { report, loading: loading && enabled, refresh, installHint }
 }
 
 function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, showUsage, label }: {
@@ -133,7 +140,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, sh
       <p className="qn-quota-foot">
         {[source, time].filter(Boolean).join(' · ')}
       </p>
-      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} />}
+      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />}
     </div>
   )
 }
@@ -210,7 +217,7 @@ function PiUsageDetails({ targetId, available }: { targetId: string; available: 
       <div className="qn-quota-head">
         <Button className="qn-quota-refresh" disabled={!available} onClick={usage.refresh}>{t('刷新')}</Button>
       </div>
-      {usage.report ? <UsageHistorySection report={usage.report} /> : <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
+      {usage.report || usage.installHint ? <UsageHistorySection report={usage.report} installHint={usage.installHint} /> : <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
     </div>
   )
 }
@@ -340,7 +347,7 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
       {showUsage && !usage.report && (
         <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
       )}
-      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} />}
+      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />}
       <div className="qn-quota-foot">
         {account ? (
           <>

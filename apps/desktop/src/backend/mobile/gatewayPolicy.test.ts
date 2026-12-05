@@ -10,6 +10,14 @@ it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', (
   expect(checkRpcWhitelist('usageReports.remove', params).ok).toBe(false)
 })
 
+it('手机只能为指定目标一键安装 ccusage，工具和下载来源不由手机指定', () => {
+  const params = { targetId: 'remote', id: 'other', tool: 'rg', info: { platform: 'linux-x64' }, url: 'https://evil.example/x' }
+  expect(checkRpcWhitelist('plugins.installCcusage', params).ok).toBe(true)
+  expect(forwardRpcParams({ params }, 'plugins.installCcusage')).toEqual({ id: 'remote' })
+  expect(checkRpcWhitelist('plugins.installCcusage', {}).ok).toBe(false)
+  for (const method of ['plugins.install', 'plugins.remove', 'plugins.import']) expect(checkRpcWhitelist(method, params).ok).toBe(false)
+})
+
 it('手机可查询 pi 技能列表，并只转发工作目录', () => {
   const request = (params: object) => ({
     targetId: 'local', agent: 'pi', msg: { id: 's', method: 'skills/list', params },

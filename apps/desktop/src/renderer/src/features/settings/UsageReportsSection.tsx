@@ -10,6 +10,7 @@ import {
 } from '@qn/codex-client'
 import { isAgentKind } from '@qn/protocol'
 import { TargetUsageSummary } from '../../components/AccountUsageSummary'
+import { CcusageInstallHint } from '../../components/CcusageInstallHint'
 import { Select } from '../../components/primitives'
 import { targetDisplayName } from '../../components/targetName'
 import { ErrorNote, Spinner } from '../../components/ui'
@@ -133,10 +134,8 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
       <p className="break-all font-mono text-ui-xs text-qn-muted">{`ccusage ${agent} daily --json --offline --no-cost --timezone ${timeZone} > ${agent}-usage.json`}</p>
       <ErrorNote message={error} onClose={() => setError(null)} />
       {(loading || pending || (ready && reading)) && <Spinner label={t('正在处理用量报表…')} />}
-      {showInstallHint && <p className="rounded-lg bg-qn-panel p-3 text-ui-sm text-qn-muted" role="status">
-        {t('未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。', { agent: agentLabel(agent) })}{' '}
-        {direct ? t('请让目标机管理员安装 ccusage。') : t('在电脑端「设置 → 插件」选择此目标机并安装。')}
-      </p>}
+      {showInstallHint && <CcusageInstallHint targetId={targetId} agent={agent} direct={direct}
+        onInstalled={() => setRevision((value) => value + 1)} />}
       {displayedReport && <div className="rounded-lg bg-qn-panel p-3"><TargetUsageSummary key={agent} report={displayedReport} /></div>}
     </section>
   )

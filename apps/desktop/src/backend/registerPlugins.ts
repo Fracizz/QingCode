@@ -1,5 +1,6 @@
 import { extname, isAbsolute } from 'node:path'
 import { isOfflinePluginTool, isRgPluginPlatform, parseRgPluginInfo, type OfflinePluginTool, type RgPluginStatus } from '@qn/protocol'
+import { downloadPluginPackage } from './pluginDownload'
 import { PluginPackages } from './pluginPackages'
 import { RouterError, type BackendRouter } from './router'
 import type { TargetManager } from './targets'
@@ -20,7 +21,9 @@ function pluginTool(params: unknown): OfflinePluginTool {
   return tool
 }
 
-export function registerPluginMethods(router: BackendRouter, manager: TargetManager, userData: string): void {
+export function registerPluginMethods(
+  router: BackendRouter, manager: TargetManager, userData: string, download = downloadPluginPackage,
+): void {
   const packages = new PluginPackages(userData)
   router.register('plugins.list', () => packages.list('rg'))
   router.register('plugins.ccusageList', () => packages.list('ccusage'))
@@ -56,6 +59,13 @@ export function registerPluginMethods(router: BackendRouter, manager: TargetMana
       throw new RouterError('conflict', '离线插件包已更改，请刷新后再安装')
     }
     return await manager.manageToolPlugin(id, `plugins.${tool}Install`, pack) as RgPluginStatus
+  })
+  // 一键安装：按目标平台下载应用清单登记的 ccusage 包，校验后沿用手动安装的同一条链路。
+  router.register('plugins.installCcusage', async (params) => {
+    const id = targetId(params)
+    const status = await manager.request(id, 'plugins.ccusageStatus') as RgPluginStatus
+    const pack = await packages.save(await download('ccusage', status.platform))
+    return await manager.manageToolPlugin(id, 'plugins.ccusageInstall', await packages.read('ccusage', pack.platform)) as RgPluginStatus
   })
   router.register('plugins.remove', async (params) =>
     await manager.manageToolPlugin(targetId(params), `plugins.${pluginTool(params)}Remove`) as RgPluginStatus)

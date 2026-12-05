@@ -2,7 +2,7 @@ import {
   planProgress, subagentStatusTone, t,
   type CodexRpcLike, type ItemView, type PlanView, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
-import { Bot, Layers, ListChecks, type LucideIcon } from 'lucide-react'
+import { Bot, Layers, ListChecks, MessageCircleQuestion, ShieldAlert, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { BackgroundTasksSheet, useBackgroundTasks } from './BackgroundTasks'
 import { Markdown } from './MessageItem'
@@ -12,6 +12,14 @@ import { Dialog } from './ui'
 import { useStatusDockDrag } from './useStatusDockDrag'
 
 export type DockSheet = 'subagents' | 'plan' | 'tasks'
+
+/** 待回答或待审批的入口：不开弹层，点一下滚到消息流里的卡片。 */
+export type DockAttention = { kind: 'answer' | 'approval'; count: number; onClick: () => void }
+
+export function attentionLabel({ kind, count }: Pick<DockAttention, 'kind' | 'count'>): string {
+  if (kind === 'answer') return count === 1 ? t('1 项待回答') : t('{count} 项待回答', { count })
+  return count === 1 ? t('1 项待审批') : t('{count} 项待审批', { count })
+}
 
 export function planLabel(plan: PlanView): string {
   const { done, total } = planProgress(plan)
@@ -46,7 +54,7 @@ function useTuckedWhileScrolling(ref: RefObject<HTMLElement | null>, onScroll: (
 }
 
 type DockEntry = {
-  sheet: DockSheet
+  sheet: DockSheet | 'attention'
   icon: LucideIcon
   label: string
   caption: string | number
@@ -61,7 +69,7 @@ function DockButton({ entry, collapsed = false, onClick }: { entry: DockEntry; c
   const label = collapsed ? t('对话状态') : entry.label
   return (
     <button type="button" className="qn-status-dock-item" data-tone={tone} aria-label={label} title={label}
-      aria-haspopup={collapsed ? undefined : 'dialog'} aria-expanded={collapsed ? false : undefined} onClick={onClick}>
+      aria-haspopup={collapsed || entry.sheet === 'attention' ? undefined : 'dialog'} aria-expanded={collapsed ? false : undefined} onClick={onClick}>
       <Icon size={19} strokeWidth={1.75} aria-hidden />
       <span aria-hidden>{caption}</span>
     </button>
@@ -72,8 +80,9 @@ function DockButton({ entry, collapsed = false, onClick }: { entry: DockEntry; c
  * 对话右上角的状态胶囊：有新情况时展开几秒，之后或滑动消息时收成单个图标。
  * 子代理结束后保留入口，便于打开任务结果；只有一项时图标直达详情，没有内容时整体收回。
  * 顶栏“⋯”菜单也可打开详情，所以弹层由外部控制。须按会话 key 重建。
+ * 待回答、待审批的卡片不在屏幕内时，排在最下方提示，并保持展开直到处理完。
  */
-export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, subagents, threads, rpc, renderItem }: {
+export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, subagents, threads, rpc, renderItem, attention }: {
   sheet: DockSheet | null
   onSheetChange: (sheet: DockSheet | null) => void
   scrollRef: RefObject<HTMLElement | null>
@@ -83,6 +92,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   threads?: Readonly<Record<string, ThreadView>>
   rpc: CodexRpcLike | null
   renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
+  attention?: DockAttention | null
 }) {
   const backgroundTasks = useBackgroundTasks()
   const { tasks } = backgroundTasks
@@ -135,6 +145,11 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   if (tasks.length) {
     entries.push({ sheet: 'tasks', icon: Layers, label: t('后台任务（{count}）', { count: tasks.length }), caption: tasks.length, tone: 'accent' })
   }
+  if (attention && attention.count > 0) {
+    entries.push({ sheet: 'attention', icon: attention.kind === 'answer' ? MessageCircleQuestion : ShieldAlert,
+      label: attentionLabel(attention), caption: attention.count, tone: 'warn' })
+  }
+  const waiting = entries.some((entry) => entry.sheet === 'attention')
   const { dragging, position, handlers } = useStatusDockDrag(entries.length > 0)
 
   // 出现新的一类或新的告警时展开给用户看一眼；进度数字变化不打扰。
@@ -146,17 +161,18 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
     knownSignals.current = next
   }, [signals])
   useEffect(() => {
-    if (!expanded || sheet || dragging) return
+    if (!expanded || sheet || dragging || waiting) return
     const timer = setTimeout(collapse, DOCK_COLLAPSE_MS)
     return () => clearTimeout(timer)
-  }, [expanded, sheet, dragging, signals, collapse])
+  }, [expanded, sheet, dragging, waiting, signals, collapse])
 
   // 收回动画期间继续显示最后一批图标，不让胶囊先变空再滑走。
   const last = useRef<DockEntry[]>([])
   if (entries.length) last.current = entries
   const shown = entries.length ? entries : last.current
-  const collapsed = shown.length > 1 && !expanded
-  const primary = shown.find(urgent) ?? shown[0]
+  // 等用户处理时不收起，避免提问入口藏进“对话状态”里。
+  const collapsed = shown.length > 1 && !expanded && !waiting
+  const primary = shown.find((entry) => entry.sheet === 'attention') ?? shown.find(urgent) ?? shown[0]
   const close = () => onSheetChange(null)
 
   return (
@@ -167,7 +183,8 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
           data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
           {collapsed
             ? <DockButton entry={primary} collapsed onClick={() => setExpanded(true)} />
-            : shown.map((entry) => <DockButton key={entry.sheet} entry={entry} onClick={() => onSheetChange(entry.sheet)} />)}
+            : shown.map((entry) => <DockButton key={entry.sheet} entry={entry}
+              onClick={() => entry.sheet === 'attention' ? attention?.onClick() : onSheetChange(entry.sheet)} />)}
         </div>
       )}
       {sheet === 'subagents' && (

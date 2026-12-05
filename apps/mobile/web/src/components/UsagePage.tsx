@@ -41,6 +41,7 @@ import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
 import { ResetCreditsSummary } from './RateLimitView'
+import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
 
@@ -284,13 +285,9 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
     setClaudeFailed(await readQuota(target.id, true, true))
   })
 
-  const installHint = (agent: 'claude' | 'pi') => {
-    if (!available || !reportConnection || !reports.ccusageMissing) return undefined
-    const recommendation = t('未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。', { agent: agentLabel(agent) })
-    const instructions = target.kind === 'direct' ? t('请让目标机管理员安装 ccusage。')
-      : t('在电脑端「设置 → 插件」选择此目标机并安装。')
-    return `${recommendation} ${instructions}`
-  }
+  const hintFor = useCcusageInstallHint(reportConnection, target.id, target.kind === 'direct',
+    () => setReportRevision((value) => value + 1))
+  const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports.ccusageMissing) : undefined
 
   return (
     <>

@@ -434,6 +434,8 @@ export class MockNativePort implements NativePort {
       case 'mobile.agentAuth':
       case 'usageReports.list':
         return {}
+      case 'plugins.installCcusage':
+        return { platform: 'linux-x64', source: 'managed' }
       case 'mobile.image.preview':
         throw new MockError('not_found', '文件不存在')
       case 'mobile.files.searchCancel':

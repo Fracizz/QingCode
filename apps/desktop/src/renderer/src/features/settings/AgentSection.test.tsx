@@ -58,20 +58,22 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     expect(target.parentElement).toHaveProperty('open', false)
     await act(() => target.click())
     expect(target.parentElement).toHaveProperty('open', true)
+    // 目标卡片展开且已连接时自动检测三个 Agent，折叠行显示版本和安装状态。
+    expect(call).toHaveBeenCalledTimes(3)
+    expect(call).toHaveBeenCalledWith('server.req', {
+      targetId: 'remote', method: 'agent.probe', params: { agent: 'claude', path: 'C:\\bin\\claude.exe' },
+    })
+    call.mockClear()
     const summary = Array.from(target.parentElement!.querySelectorAll('summary'))
       .find((item) => item.textContent?.startsWith('Claude'))!
     const row = summary.parentElement!
     expect(row).toHaveProperty('open', false)
     await act(() => summary.click())
     expect(row).toHaveProperty('open', true)
-    // 展开只查安装，显式检测认证时不重复查安装。
-    expect(call).toHaveBeenCalledTimes(1)
+    // 已自动检测过，展开不重复查安装；显式检测认证时也不重复查安装。
+    expect(call).not.toHaveBeenCalled()
     await act(() => button(row, '检测认证').click())
-    expect(call).toHaveBeenCalledTimes(2)
-    expect(call).toHaveBeenNthCalledWith(1, 'server.req', {
-      targetId: 'remote', method: 'agent.probe', params: { agent: 'claude', path: 'C:\\bin\\claude.exe' },
-    })
-    expect(call).toHaveBeenNthCalledWith(2, 'server.req', {
+    expect(call).toHaveBeenCalledExactlyOnceWith('server.req', {
       targetId: 'remote', method: 'agent.authStatus',
       params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile', force: true },
     })
@@ -89,7 +91,7 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     await act(() => helpSummary.click())
     expect(help.open).toBe(false)
     expect(row).toHaveProperty('open', true)
-    expect(call).toHaveBeenCalledTimes(2)
+    expect(call).toHaveBeenCalledTimes(1)
     expect(guidance('Codex').textContent).toContain('需要 Codex CLI 0.172.0 或更新版本')
     expect(guidance('Pi').querySelector('code')?.textContent).toBe('pi install npm:@kliebhan/pi-prompt-autocomplete')
     expect(guidance('Pi').textContent).toContain('只对命中规则的 Bash 命令弹出确认')
@@ -146,8 +148,13 @@ it('未安装时可选安装源并一键安装，自动解析不到时保存安�
     await act(() => root.render(<AgentSection visible={(id) => id === 'agents'} searching={false} />))
     const summary = Array.from(host.querySelectorAll('summary')).find((item) => item.textContent?.startsWith('Claude'))!
     const row = summary.parentElement!
-    await act(() => summary.click())
+    // 自动检测后折叠行只显示「未安装」，并直接提供安装按钮。
     expect(summary.textContent).toContain('未安装')
+    expect(summary.textContent).not.toContain('已启用')
+    expect(button(summary, '安装')).toBeTruthy()
+    await act(() => summary.click())
+    expect(row).toHaveProperty('open', true)
+    expect(button(summary, '安装')).toBeUndefined()
 
     await act(() => button(row, '安装').click())
     const dialog = document.querySelector('[role="dialog"]')!
@@ -169,6 +176,49 @@ it('未安装时可选安装源并一键安装，自动解析不到时保存安�
     expect(update).toHaveBeenCalledWith({ agents: { local: { claude: { path: installedPath } } } })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(row.textContent).toContain('2.1.333')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    useSettings.setState(previousSettings, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('未连接的远程目标收进其他目标并可直接连接，默认 Agent 已停用时给出提示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  const previousSettings = useSettings.getState()
+  const connect = vi.fn(async () => {})
+  useTargets.setState({
+    loaded: true,
+    targets: [
+      { id: 'local', kind: 'local', name: '本机' },
+      { id: 'idle', kind: 'ssh', name: 'Idle', host: 'idle.test', port: 22, username: 'user', auth: { kind: 'agent' } },
+    ],
+    states: {},
+    connect,
+  })
+  useSettings.setState({
+    loaded: true,
+    settings: { ...defaultAppSettings(), defaultAgents: { local: 'claude' }, agents: { local: { claude: { enabled: false } } } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<AgentSection visible={() => true} searching={false} />))
+    const others = Array.from(host.querySelectorAll('summary')).find((item) => item.textContent === '其他目标（1）')!
+    const group = others.parentElement as HTMLDetailsElement
+    expect(group.open).toBe(false)
+    const idle = Array.from(group.querySelectorAll('summary')).find((item) => item.textContent?.includes('Idle'))!
+    const connectButton = Array.from(idle.querySelectorAll('button')).find((item) => item.textContent === '连接')!
+    await act(() => connectButton.click())
+    expect(connect).toHaveBeenCalledWith('idle')
+    expect((idle.parentElement as HTMLDetailsElement).open).toBe(false)
+    expect(host.textContent).toContain('Claude 已停用，新对话会自动选择其他已启用的 Agent。')
+    // 本机未连接时不自动检测。
+    expect(call).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

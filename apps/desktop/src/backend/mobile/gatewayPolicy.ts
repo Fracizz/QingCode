@@ -82,6 +82,9 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   if (!isMobileRpcMethod(method)) {
     return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
   }
+  if (method === 'plugins.installCcusage' && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
+    return { ok: false, code: 'invalid_params', message: '缺少目标' }
+  }
   if (method === 'server.req') {
     if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
       return { ok: false, code: 'invalid_params', message: 'server.req 缺少目标方法' }
@@ -269,6 +272,8 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const params = body.params
   const agent = isAgentKind(body.agent) ? body.agent : undefined
   if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive', 'agent', 'refresh', 'timeZone']) : {}
+  // 手机只能指定目标，工具与来源固定为应用清单中的 ccusage。
+  if (method === 'plugins.installCcusage') return { id: isRecord(params) ? params.targetId : undefined }
   if (method === 'codex.send' || method === 'mobile.turn.start') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
     if (agent && !hasOwn(next, 'agent')) next.agent = agent
