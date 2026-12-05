@@ -5,9 +5,10 @@ import { FileExplorer, SearchPanel, toWorkspaceRoot } from '../../features/explo
 import { isWithinPath } from '../../features/explorer/treeModel'
 import { useFiles } from '../../features/files'
 import { useWorkspaceWidth } from '../../hooks/useWorkspaceWidth'
+import { panelWidthLayout, sidePanelMaxWidth } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
 import { currentSideChat, useCodex } from '../../store/codex'
-import { FILES_MAX, FILES_MIN, TOOL_MIN, toolPanelLayout, useDock, type DockTool } from '../../store/dock'
+import { FILES_MIN, TOOL_MIN, toolPanelLayout, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { MenuItemContent, Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
@@ -157,21 +158,23 @@ export function WorkspaceDock() {
   const meta = DOCK_TOOLS.find((item) => item.id === tool)
   const showPicker = picker && !meta
   const toolColumn = !!meta || showPicker
-  // 文件面板与工具同时打开时，先给工具的最小宽度和余下的主区留出空间。
-  const filesMax = toolColumn ? Math.max(0, Math.min(FILES_MAX, workspaceWidth - Math.ceil(TOOL_MIN * 3 / 2))) : FILES_MAX
-  const filesWidth = filesOpen ? Math.min(preferredFilesWidth, filesMax) : 0
-  const toolLayout = toolPanelLayout(preferredToolWidth, workspaceWidth - filesWidth)
+  // 文件查看与工具列并排时共用上限，给工具留出最小宽度。极窄时两边各保留空间。
+  const dockMax = sidePanelMaxWidth(workspaceWidth)
+  const toolReserve = toolColumn ? Math.min(TOOL_MIN, Math.floor(dockMax / 2)) : 0
+  const files = panelWidthLayout(preferredFilesWidth, FILES_MIN, dockMax - toolReserve)
+  const filesWidth = filesOpen ? files.width : 0
+  const toolLayout = panelWidthLayout(preferredToolWidth, TOOL_MIN, dockMax - filesWidth)
 
   return (
     <div className="qn-vt-dock flex min-h-0 shrink-0 bg-qn-bg">
       {filesOpen && (
         <div className="qn-vt-dock-files relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border" style={{ width: filesWidth }}>
-          {filesMax > FILES_MIN && <ResizeHandle
+          {files.max > files.min && <ResizeHandle
             orientation="vertical"
             direction={-1}
             value={filesWidth}
-            min={FILES_MIN}
-            max={filesMax}
+            min={files.min}
+            max={files.max}
             onChange={(width) => useDock.getState().setFilesWidth(width)}
             label={t('调整文件面板宽度')}
             className="absolute inset-y-0 -left-1 z-10"
@@ -186,7 +189,7 @@ export function WorkspaceDock() {
           className="qn-vt-dock-tool @container relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-sidebar"
           style={{ width: toolLayout.width }}
         >
-          <ResizeHandle
+          {toolLayout.max > toolLayout.min && <ResizeHandle
             orientation="vertical"
             direction={-1}
             value={toolLayout.width}
@@ -195,7 +198,7 @@ export function WorkspaceDock() {
             onChange={useDock.getState().setToolWidth}
             label={t('调整工具栏宽度')}
             className="absolute inset-y-0 -left-1 z-10"
-          />
+          />}
           <div className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2 @max-[19rem]:gap-0.5 @max-[19rem]:px-1">
             {DOCK_TOOLS.map((item) => (
               <IconButton

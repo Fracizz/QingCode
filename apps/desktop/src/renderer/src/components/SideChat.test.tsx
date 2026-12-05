@@ -39,15 +39,15 @@ it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟�
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     const side = host.querySelector<HTMLElement>('.qn-side-chat')!
     expect(side.querySelector('header h2')?.textContent).toBe('侧边对话')
-    expect(side.style.width).toBe('580px')
+    expect(side.style.width).toBe('600px')
     expect(side.classList.contains('relative')).toBe(true)
 
     await resize(0)
-    expect(side.style.width).toBe('580px')
+    expect(side.style.width).toBe('600px')
     expect(side.classList.contains('relative')).toBe(true)
 
     await resize(510)
-    expect(side.style.width).toBe('462px')
+    expect(side.style.width).toBe('382px')
     expect(side.classList.contains('absolute')).toBe(true)
 
     await resize(1200)

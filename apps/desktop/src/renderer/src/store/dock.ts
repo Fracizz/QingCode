@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { panelWidthLayout, sidePanelMaxWidth } from '../lib/layout'
 import { transitionLayout } from '../lib/viewTransition'
 
 // 右侧工作区停靠栏：工具列（资源管理器 / 搜索 / Git）+ 文件查看面板（features/files 自管 open）。
@@ -19,7 +20,6 @@ export type DockPrefs = {
 
 const KEY = 'qn-dock'
 export const FILES_MIN = 320
-export const FILES_MAX = 1400
 export const TOOL_MIN = 200
 export const DEFAULT_DOCK: DockPrefs = { tool: null, filesWidth: 560, toolWidth: 280, previewWidth: null }
 
@@ -27,9 +27,7 @@ const clamp = <T extends number | null>(value: unknown, fallback: T, min: number
   typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : fallback
 
 export function toolPanelLayout(preferredWidth: number, availableWidth: number) {
-  const max = Math.max(0, Math.floor(availableWidth * 2 / 3))
-  const min = Math.min(TOOL_MIN, max)
-  return { min, max, width: Math.min(max, Math.max(min, preferredWidth)) }
+  return panelWidthLayout(preferredWidth, TOOL_MIN, sidePanelMaxWidth(availableWidth))
 }
 
 export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
@@ -39,7 +37,7 @@ export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
     const tool = x.tool === 'explorer' || x.tool === 'search' || x.tool === 'git' || x.tool === 'run' || x.tool === 'schedule' ? x.tool : null
     return {
       tool,
-      filesWidth: clamp(x.filesWidth, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX),
+      filesWidth: clamp(x.filesWidth, DEFAULT_DOCK.filesWidth, FILES_MIN),
       toolWidth: clamp(x.toolWidth, DEFAULT_DOCK.toolWidth, TOOL_MIN),
       previewWidth: clamp(x.previewWidth, null, TOOL_MIN),
     }
@@ -140,7 +138,7 @@ export const useDock = create<DockState>((set, get) => {
       update({ tool: null, picker: true })
     },
     hidePicker: () => set({ picker: false }),
-    setFilesWidth: (width) => update({ filesWidth: clamp(width, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX) }),
+    setFilesWidth: (width) => update({ filesWidth: clamp(width, DEFAULT_DOCK.filesWidth, FILES_MIN) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, DEFAULT_DOCK.toolWidth, TOOL_MIN) }),
     setPreviewWidth: (width) => update({ previewWidth: clamp(width, null, TOOL_MIN) }),
   }
