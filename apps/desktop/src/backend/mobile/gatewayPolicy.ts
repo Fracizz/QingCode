@@ -82,7 +82,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   if (!isMobileRpcMethod(method)) {
     return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
   }
-  if (method === 'plugins.installCcusage' && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
+  if ((method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
     return { ok: false, code: 'invalid_params', message: '缺少目标' }
   }
   if (method === 'server.req') {
@@ -273,7 +273,7 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const agent = isAgentKind(body.agent) ? body.agent : undefined
   if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive', 'agent', 'refresh', 'timeZone']) : {}
   // 手机只能指定目标，工具与来源固定为应用清单中的 ccusage。
-  if (method === 'plugins.installCcusage') return { id: isRecord(params) ? params.targetId : undefined }
+  if (method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') return { id: isRecord(params) ? params.targetId : undefined }
   if (method === 'codex.send' || method === 'mobile.turn.start') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
     if (agent && !hasOwn(next, 'agent')) next.agent = agent
@@ -306,7 +306,7 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
   }
   if (!forceDefault && params.inheritAccess === true) {
     if (resolveAccessMode(params.agent, mobileGlobalAccessModes(settings)) !== params.accessMode) {
-      throw new RouterError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
+      throw new RouterError('access_mode_changed', '默认权限已更新，请检查当前访问模式后重试')
     }
   }
   const access = turnAccessOverride(params.agent, params.accessMode)
@@ -336,6 +336,6 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
 export function mobileGlobalAccessModes(settings: unknown): GlobalAccessModes {
   const general = ownRecord(settings, 'general')
   const modes = readGlobalAccessModes(general?.globalAccessModes, general?.globalAccessMode)
-  if (!modes) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的权限总控，请重试')
+  if (!modes) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的默认权限，请重试')
   return modes
 }

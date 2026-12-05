@@ -17,6 +17,7 @@ import {
   mergeAppSettings,
   sanitizeAppSettings,
   sanitizeSettingsPatch,
+  settingText,
 } from './settingsModel'
 
 describe('默认设置与白名单', () => {
@@ -218,6 +219,25 @@ describe('filterSettings', () => {
     ])
     expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep', 'ccusage-tool'])
     expect(filterSettings('历史用量').sections).toEqual([{ id: 'usage', itemIds: ['ccusage-reports'] }])
+  })
+
+  it('设置项按用途归类：显示类在外观，权限在 Agent，启动连接在连接，额度在用量', () => {
+    const sectionOf = (id: string) => SETTING_ITEMS.find((item) => item.id === id)?.section
+    expect(sectionOf('showTurnDelivery')).toBe('appearance')
+    expect(sectionOf('sessionPreviewCount')).toBe('appearance')
+    expect(sectionOf('globalAccessModes')).toBe('agents')
+    expect(sectionOf('agentInstallSource')).toBe('agents')
+    expect(sectionOf('restoreLastTargetOnStartup')).toBe('connections')
+    expect(sectionOf('codexQuotaRefreshMinutes')).toBe('usage')
+    expect(filterSettings('权限总控').itemIds).toEqual(['globalAccessModes'])
+  })
+
+  it('静态说明也参与搜索，组件与索引共用同一份文案', () => {
+    expect(filterSettings('npmmirror').itemIds).toEqual(['agentInstallSource'])
+    expect(filterSettings('置顶').itemIds).toEqual(['autoArchiveDays'])
+    expect(filterSettings('推理摘要').itemIds).toEqual(['chatFontSize'])
+    expect(settingText('sessionPreviewCount').description).toContain('显示更多')
+    expect(() => settingText('missing')).toThrow()
   })
 
   it('无匹配时给出空结果', () => {

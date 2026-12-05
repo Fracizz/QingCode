@@ -1,7 +1,40 @@
-import { ArrowRight, FolderOpen, Server } from 'lucide-react'
+import { ArrowRight, Check, FolderOpen, Server } from 'lucide-react'
 import { t } from '@qn/codex-client'
+import { cn } from '../../lib/cn'
 import { useLegacy } from '../../store/legacy'
 import { Logo } from './Logo'
+
+/** 首次使用三步：选择项目位置 → 检查 Agent → 开始对话。 */
+export function FirstRunSteps({ current }: { current: 1 | 2 | 3 }) {
+  const steps = [t('选择位置'), t('检查 Agent'), t('开始对话')]
+  return (
+    <ol aria-label={t('首次使用步骤')} className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-ui-sm">
+      {steps.map((label, index) => {
+        const step = index + 1
+        const done = step < current
+        return (
+          <li
+            key={label}
+            aria-current={step === current ? 'step' : undefined}
+            className={cn('flex items-center gap-1.5', step === current ? 'font-medium text-qn-text' : 'text-qn-muted')}
+          >
+            {index > 0 && <span aria-hidden className="mr-0.5 h-px w-5 bg-qn-border" />}
+            <span
+              aria-hidden
+              className={cn(
+                'flex size-5 items-center justify-center rounded-full text-ui-xs',
+                step === current ? 'bg-qn-brand text-qn-bg' : 'bg-qn-fg/[0.06] text-qn-muted',
+              )}
+            >
+              {done ? <Check size={12} /> : step}
+            </span>
+            {label}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
 
 export function FirstRunPane({ onLocal, onRemote, onDismiss }: {
   onLocal: () => void
@@ -13,7 +46,8 @@ export function FirstRunPane({ onLocal, onRemote, onDismiss }: {
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-2 pb-6 pt-5 text-center">
-      <Logo size={52} />
+      <FirstRunSteps current={1} />
+      <div className="mt-6"><Logo size={52} /></div>
       <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('欢迎使用 QingCode Next')}</h1>
       <p className="mt-2 text-ui-lg text-qn-muted">{t('你的项目在哪里？')}</p>
       <div className="mt-6 grid w-full max-w-lg gap-2 text-left">
@@ -42,11 +76,12 @@ export function FirstRunPane({ onLocal, onRemote, onDismiss }: {
           <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />
         </button>
       </div>
-      <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">{t('对话使用项目所在电脑上已安装并配置好的 Agent。')}</p>
+      <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">{t('对话需要项目所在电脑上至少有一种 Agent（Codex、Claude 或 Pi）已安装并登录，下一步会帮你检查。')}</p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         {foundLegacy && <button type="button" className="qn-button-subtle" onClick={openLegacy}>{t('导入旧版数据')}</button>}
         <button type="button" className="qn-button-subtle" onClick={onDismiss}>{t('稍后设置')}</button>
       </div>
+      <p className="mt-2 text-ui-sm text-qn-muted">{t('之后可在「设置 → Agent」中检查安装和登录，或在命令面板运行「检查 Agent 环境」。')}</p>
     </div>
   )
 }

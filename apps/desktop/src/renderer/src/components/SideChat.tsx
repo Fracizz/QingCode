@@ -5,6 +5,7 @@ import type { CodexThreadAction, ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
+import { useFiles } from '../features/files'
 import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
@@ -20,7 +21,9 @@ import { useRateLimits } from '../store/rateLimits'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
+import { useDock } from '../store/dock'
 import { useUi } from '../store/ui'
+import { RightPanelTabs } from './shell/RightPanelTabs'
 import { AgentPicker } from './AgentPicker'
 import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
@@ -82,6 +85,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [threadAction, setThreadAction] = useState<CodexThreadAction | null>(null)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
+  const toolColumn = useDock((s) => !!s.tool || s.picker)
+  const filesOpen = useFiles((s) => s.open)
+  const tabsHere = !toolColumn && !filesOpen
   const contentWidthClassName = useUi((state) => CHAT_CONTENT_WIDTH_CLASS[state.chatWidth])
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
@@ -268,6 +274,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           className="absolute inset-y-0 -left-[5px]"
         />
       )}
+      {/* 右侧没有工具列和文件面板时，侧聊在最右，由它承载面板标签条。 */}
+      {tabsHere && <RightPanelTabs />}
       <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
         <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
         <div className="min-w-0 flex-1 leading-4">

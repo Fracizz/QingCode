@@ -29,12 +29,14 @@ import {
   SETTINGS_AGENT_INFO,
   agentPrefs,
   isSettingsAgent,
+  settingText,
   type SettingsAgentInfo,
 } from './settingsModel'
 import { useSettings } from './settingsStore'
 import { AgentPresetsSection } from './AgentPresetsSection'
 import { targetDisplayName } from '../../components/targetName'
-import { DeferredInput, FieldLabel, Segmented, SettingRow } from './fields'
+import { DeferredInput, FieldLabel, Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
+import { DefaultPermissionsSetting } from './DefaultPermissionsSetting'
 import { AgentInstallDialog } from './AgentInstallDialog'
 
 type ProbeResult = WorkspaceMethods['agent.probe']['result']
@@ -72,7 +74,7 @@ function AgentRow({
   restartAllowed: boolean
   settingsLoaded: boolean
   expanded: boolean
-  /** 所在目标卡片已展开且已连接时自动检测一次，折叠行才能显示版本和安装状态。 */
+  /** 目标已连接且不在搜索中时自动检测一次，折叠行才能显示版本和安装状态。 */
   autoProbe: boolean
   installSource: AgentInstallSource
   onInstallSourceChange: (source: AgentInstallSource) => void
@@ -292,15 +294,6 @@ function AgentRow({
               {t('安装')}
             </button>
           )}
-          <button
-            ref={restartButton}
-            type="button"
-            className="qn-button-subtle flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
-            disabled={!canRestart || probe.busy || checkingAuth || restart.busy}
-            onClick={() => { setRestart({}); setConfirmRestart(true) }}
-          >
-            {t('强制重启')}
-          </button>
           {restart.done && (
             <span role="status" className="inline-flex items-center gap-1.5 text-ui-sm text-qn-muted">
               <Check size={14} className="text-qn-ok" aria-hidden />{t('已重启')}
@@ -312,6 +305,16 @@ function AgentRow({
               {notInstalled ? t('请通过本机或 SSH 连接安装 Agent') : t('请通过本机或 SSH 连接重启 Agent')}
             </span>
           )}
+          {/* 强制重启会结束运行中的对话，与检测类操作拉开距离并用危险色提示。 */}
+          <button
+            ref={restartButton}
+            type="button"
+            className="qn-button-subtle ml-auto flex items-center gap-1.5 px-2.5 py-1 text-ui-sm text-qn-danger"
+            disabled={!canRestart || probe.busy || checkingAuth || restart.busy}
+            onClick={() => { setRestart({}); setConfirmRestart(true) }}
+          >
+            {t('强制重启')}
+          </button>
         </div>
         <div role="status" className="empty:hidden">
           {!probe.busy && probe.result?.found && (
@@ -437,8 +440,6 @@ function TargetCard({
   onPatchAgent: (agent: SettingsAgentKind, prefs: Partial<AgentPrefs>) => void
 }) {
   const connect = useTargets((store) => store.connect)
-  const initiallyOpen = searching || target.kind === 'local'
-  const [open, setOpen] = useState(initiallyOpen)
   const connected = state === 'ready'
   const name = targetDisplayName(target)
   const address = targetAddress(target)
@@ -449,95 +450,87 @@ function TargetCard({
   const canConnect = !connected && !isTargetBusy(state)
 
   return (
-    <details className="qn-details group/target rounded-xl bg-qn-card" open={initiallyOpen}
-      onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className={disclosureClass}>
-        <ChevronRight size={14} className={`${disclosureChevronClass} group-open/target:rotate-90`} aria-hidden />
+    <section aria-label={name} className="space-y-2">
+      <header className="flex min-h-9 items-center gap-2 border-b border-qn-card-divider pb-2">
         <TargetIcon size={15} className="shrink-0 text-qn-muted" aria-hidden />
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
           <span className="min-w-0 truncate font-medium text-qn-text">{name}</span>
           {address && <span className="min-w-0 truncate text-ui-sm text-qn-muted">{address}</span>}
         </span>
         {canConnect && (
-          <button
-            type="button"
-            className="qn-button-subtle shrink-0 px-2 py-0.5 text-ui-sm"
-            onClick={(event) => {
-              // 按钮在 summary 里，阻止默认行为以免同时展开卡片。
-              event.preventDefault()
-              event.stopPropagation()
-              void connect(target.id)
-            }}
-          >
+          <button type="button" className="qn-button-subtle shrink-0 px-2 py-0.5 text-ui-sm" onClick={() => void connect(target.id)}>
             {t('连接')}
           </button>
         )}
         <span className="flex shrink-0 items-center gap-1.5 text-ui-xs text-qn-muted">
           <StatusDot className={targetDotClass[state]} />{targetStateLabel[state]}
         </span>
-      </summary>
-      <div className="space-y-2 border-t border-qn-card-divider px-3 pb-3">
-        {showDefault && (
-          <SettingRow
-            title={t('新对话默认 Agent')}
-            description={chosenDisabled && chosenInfo
-              ? t('{agent} 已停用，新对话会自动选择其他已启用的 Agent。', { agent: chosenInfo.label })
-              : undefined}
-          >
-            <Select
-              aria-label={t('{target}的新对话默认 Agent', { target: name })}
-              disabled={!settingsLoaded}
-              value={chosen ?? 'auto'}
-              options={DEFAULT_AGENT_OPTIONS.map((option) => ({
-                ...option,
-                disabled: option.value !== 'auto' && !agentPrefs(settings, target.id, option.value).enabled,
-              }))}
-              onValueChange={(value) => {
-                if (value === 'auto' || isSettingsAgent(value)) onUpdateDefault(value === 'auto' ? null : value)
-              }}
-            />
-          </SettingRow>
-        )}
-        {showPresets && <AgentPresetsSection targetId={target.id} />}
-        {showAgents && (
-          // 目标级设置与逐个 Agent 设置分组，用分隔线和小标题区分层级。
-          <section aria-label={t('{target} 的 Agent', { target: name })}
-            className={showDefault || showPresets ? 'border-t border-qn-card-divider pt-3' : 'pt-3'}>
-            <h4 className="mb-2 text-ui-sm font-medium text-qn-muted">{t('Agent')}</h4>
-            <div className="space-y-2">
-              {SETTINGS_AGENT_INFO.map((info) => (
-                <AgentRow
-                  key={`${target.id}:${info.id}`}
-                  targetId={target.id}
-                  targetName={name}
-                  info={info}
-                  prefs={agentPrefs(settings, target.id, info.id)}
-                  connected={connected}
-                  restartAllowed={target.kind !== 'direct'}
-                  settingsLoaded={settingsLoaded}
-                  expanded={searching}
-                  autoProbe={open && !searching}
-                  installSource={installSource}
-                  onInstallSourceChange={onInstallSourceChange}
-                  onPatch={(prefs) => onPatchAgent(info.id, prefs)}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
-    </details>
+      </header>
+      {showDefault && (
+        <SettingRow
+          title={t('新对话默认 Agent')}
+          description={chosenDisabled && chosenInfo
+            ? t('{agent} 已停用，新对话会自动选择其他已启用的 Agent。', { agent: chosenInfo.label })
+            : undefined}
+        >
+          <Select
+            aria-label={t('{target}的新对话默认 Agent', { target: name })}
+            disabled={!settingsLoaded}
+            value={chosen ?? 'auto'}
+            options={DEFAULT_AGENT_OPTIONS.map((option) => ({
+              ...option,
+              disabled: option.value !== 'auto' && !agentPrefs(settings, target.id, option.value).enabled,
+            }))}
+            onValueChange={(value) => {
+              if (value === 'auto' || isSettingsAgent(value)) onUpdateDefault(value === 'auto' ? null : value)
+            }}
+          />
+        </SettingRow>
+      )}
+      {showPresets && <AgentPresetsSection targetId={target.id} />}
+      {showAgents && (
+        // 目标级设置与逐个 Agent 设置分组，用分隔线和小标题区分层级。
+        <section aria-label={t('{target} 的 Agent', { target: name })}
+          className={showDefault || showPresets ? 'border-t border-qn-card-divider pt-3' : 'pt-1'}>
+          <h4 className="mb-2 text-ui-sm font-medium text-qn-muted">{t('Agent')}</h4>
+          <div className="space-y-2">
+            {SETTINGS_AGENT_INFO.map((info) => (
+              <AgentRow
+                key={`${target.id}:${info.id}`}
+                targetId={target.id}
+                targetName={name}
+                info={info}
+                prefs={agentPrefs(settings, target.id, info.id)}
+                connected={connected}
+                restartAllowed={target.kind !== 'direct'}
+                settingsLoaded={settingsLoaded}
+                expanded={searching}
+                autoProbe={!searching}
+                installSource={installSource}
+                onInstallSourceChange={onInstallSourceChange}
+                onPatch={(prefs) => onPatchAgent(info.id, prefs)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+    </section>
   )
 }
 
-export function AgentSection({ visible, searching }: { visible: (itemId: string) => boolean; searching: boolean }) {
+export function AgentSection({ visible, searching, onCheckAgents }: {
+  visible: (itemId: string) => boolean
+  searching: boolean
+  /** 打开首次使用引导的「检查 Agent」一步 */
+  onCheckAgents?: () => void
+}) {
   const settings = useSettings((state) => state.settings)
   const settingsLoaded = useSettings((state) => state.loaded)
   const update = useSettings((state) => state.update)
-  const targets = useTargets((state) => state.targets)
-  const states = useTargets((state) => state.states)
-  const loaded = useTargets((state) => state.loaded)
-  const load = useTargets((state) => state.load)
+  const { targets, target, select } = useSettingsTarget()
+  const state = useTargets((store) => (target ? store.states[target.id]?.state : undefined) ?? 'idle')
+  const loaded = useTargets((store) => store.loaded)
+  const load = useTargets((store) => store.load)
   const showAgents = visible('agents')
   const showDefault = visible('defaultAgent')
   const showPresets = visible('agentPresets')
@@ -550,53 +543,33 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
     if (!loaded) void load()
   }, [loaded, load])
 
-  const stateOf = (target: Target): TargetState => states[target.id]?.state ?? 'idle'
-  // 未连接的远程目标收进「其他目标」，首屏只留本机和已连接或正在连接的目标；搜索时全部平铺。
-  const primary = targets.filter((target) => searching || target.kind === 'local' || stateOf(target) !== 'idle')
-  const others = targets.filter((target) => !primary.includes(target))
-  const card = (target: Target) => (
-    <TargetCard
-      key={target.id}
-      target={target}
-      state={stateOf(target)}
-      searching={searching}
-      showAgents={showAgents}
-      showDefault={showDefault}
-      showPresets={showPresets}
-      settings={settings}
-      settingsLoaded={settingsLoaded}
-      installSource={installSource}
-      onInstallSourceChange={setInstallSource}
-      onUpdateDefault={(value) => void update({ defaultAgents: { [target.id]: value } })}
-      onPatchAgent={(agent, prefs) => {
-        const entry = { [agent]: prefs } as Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>
-        void update({ agents: { [target.id]: entry } })
-      }}
-    />
-  )
-
   return (
     <div className="@container space-y-3">
-      {showAgents && (
-        <details className="qn-details group/help rounded-xl bg-qn-card" open={searching}>
-          <summary className={disclosureClass}>
-            <ChevronRight size={14} className={`${disclosureChevronClass} group-open/help:rotate-90`} aria-hidden />
-            <span className="text-qn-text">{t('安装与登录说明')}</span>
-          </summary>
-          <div className="border-t border-qn-card-divider px-3 pb-2.5 text-ui-sm leading-5 text-qn-muted">
-            {/* 安装弹窗里也能切换安装源，这里只作默认值，所以收进说明卡片。 */}
-            <SettingRow
-              title={t('Agent 安装源')}
-              description={t('未安装的 Agent 可展开后点击安装，使用目标机上的 npm。中国镜像为 npmmirror 同步源。')}
-            >
+      {(visible('globalAccessModes') || visible('agentInstallSource')) && (
+        <div>
+          {visible('globalAccessModes') && <DefaultPermissionsSetting />}
+          {visible('agentInstallSource') && (
+            // 安装弹窗里也能切换安装源，这里设置的是默认值。
+            <SettingRow {...settingText('agentInstallSource')}>
               <Segmented
                 className="w-full"
-                ariaLabel={t('Agent 安装源')}
+                ariaLabel={settingText('agentInstallSource').title}
                 value={installSource}
                 options={AGENT_INSTALL_SOURCE_OPTIONS.map((option) => ({ ...option, disabled: !settingsLoaded }))}
                 onChange={setInstallSource}
               />
             </SettingRow>
+          )}
+        </div>
+      )}
+
+      {showAgents && (
+        <details className="qn-details group/help rounded-lg bg-qn-inset" open={searching}>
+          <summary className={disclosureClass}>
+            <ChevronRight size={14} className={`${disclosureChevronClass} group-open/help:rotate-90`} aria-hidden />
+            <span className="text-qn-text">{t('登录说明')}</span>
+          </summary>
+          <div className="border-t border-qn-card-divider px-3 pb-2.5 text-ui-sm leading-5 text-qn-muted">
             <ul className="space-y-1.5 pt-2.5">
               {SETTINGS_AGENT_INFO.map((info) => (
                 <li key={info.id}>
@@ -613,25 +586,40 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
               ))}
             </ul>
             <p className="mt-2">
-              {t('检测只运行可执行文件的 --version，不会开启对话、不会消耗额度、不会读取登录凭据。')}
+              {t('「检测安装」只运行可执行文件的 --version，「检测认证」只运行官方程序的登录状态命令。两者都不会开启对话或消耗额度，QingCode 也不会读取登录凭据。')}
             </p>
+            {onCheckAgents && (
+              <button type="button" className="qn-button-subtle mt-2.5 px-2.5 py-1 text-ui-sm" onClick={onCheckAgents}>
+                {t('按引导检查 Agent')}
+              </button>
+            )}
           </div>
         </details>
       )}
 
       {(showAgents || showDefault || showPresets) && (
-        <div className="space-y-3">
-          {primary.map(card)}
-          {others.length > 0 && (
-            <details className="qn-details group/others">
-              <summary className={disclosureClass}>
-                <ChevronRight size={14} className={`${disclosureChevronClass} group-open/others:rotate-90`} aria-hidden />
-                <span className="text-qn-muted">{t('其他目标（{count}）', { count: others.length })}</span>
-              </summary>
-              <div className="space-y-3 pt-1">{others.map(card)}</div>
-            </details>
-          )}
-          {targets.length === 0 && (
+        <div className="space-y-3 pt-2">
+          <TargetPicker targets={targets} value={target?.id} onChange={select} />
+          {target ? (
+            <TargetCard
+              key={target.id}
+              target={target}
+              state={state}
+              searching={searching}
+              showAgents={showAgents}
+              showDefault={showDefault}
+              showPresets={showPresets}
+              settings={settings}
+              settingsLoaded={settingsLoaded}
+              installSource={installSource}
+              onInstallSourceChange={setInstallSource}
+              onUpdateDefault={(value) => void update({ defaultAgents: { [target.id]: value } })}
+              onPatchAgent={(agent, prefs) => {
+                const entry = { [agent]: prefs } as Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>
+                void update({ agents: { [target.id]: entry } })
+              }}
+            />
+          ) : (
             <p className="text-ui-sm text-qn-muted">{t('正在读取目标列表…')}</p>
           )}
         </div>

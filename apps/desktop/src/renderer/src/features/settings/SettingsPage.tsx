@@ -43,6 +43,8 @@ export type SettingsPageProps = {
   onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
   /** 删除连接由宿主确认后执行；不传时只隐藏删除按钮。 */
   onRemoveTarget?: (id: string) => void
+  /** 打开首次使用引导的「检查 Agent」一步；不传时不显示入口。 */
+  onCheckAgents?: () => void
 }
 
 function SectionIcon({ id }: { id: SettingsSectionId }) {
@@ -71,6 +73,7 @@ export function SettingsPage({
   onConnectTarget,
   onEditTarget,
   onRemoveTarget,
+  onCheckAgents,
 }: SettingsPageProps) {
   const load = useSettings((state) => state.load)
   const loading = useSettings((state) => state.loading)
@@ -117,13 +120,13 @@ export function SettingsPage({
       case 'appearance':
         return <AppearanceSection visible={visible} />
       case 'agents':
-        return <AgentSection visible={visible} searching={searching} />
+        return <AgentSection visible={visible} searching={searching} onCheckAgents={onCheckAgents} />
       case 'connections':
-        return <ConnectionSection onConnectTarget={onConnectTarget} onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
+        return <ConnectionSection visible={visible} onConnectTarget={onConnectTarget} onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
       case 'plugins':
         return <PluginsSection visible={visible} />
       case 'usage':
-        return <UsageReportsSection />
+        return <UsageReportsSection visible={visible} />
       case 'mobile':
         return <MobileSettings />
       case 'about':
@@ -233,9 +236,7 @@ export function SettingsPage({
                         </button>
                       )}
                     />
-                    {id === 'plugins' ? content : (
-                      <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">{content}</div>
-                    )}
+                    <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">{content}</div>
                   </section>
                 )
               })

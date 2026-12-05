@@ -29,6 +29,8 @@ export default {
   '端口无效': 'Invalid port',
   '端口无效: {port}': 'Invalid port: {port}',
   '缺少目标': 'The target is missing.',
+  '正在安装 ccusage': 'ccusage is already being installed.',
+  '已取消安装': 'Installation cancelled.',
   '下载地址不受信任': 'The download address is not trusted.',
   '重定向缺少目标': 'The redirect has no destination.',
   '下载失败（HTTP {status}）': 'Download failed (HTTP {status}).',
@@ -248,11 +250,11 @@ export default {
   '该 server.req 方法不在手机网关白名单内': 'This server.req method is not on the mobile gateway allowlist',
   '请在电脑上确认主机指纹': 'Confirm the host fingerprint on your computer',
   '访问模式发送参数无效': 'Invalid access mode send parameters',
-  '权限总控已更新，请检查当前访问模式后重试':
-    'The global access setting has changed. Check the current access mode and retry',
+  '默认权限已更新，请检查当前访问模式后重试':
+    'The default permissions have changed. Check the current access mode and retry',
   '当前 Agent 不支持此访问模式，或轮次参数无效':
     'This Agent does not support the access mode, or the turn parameters are invalid',
-  '暂时无法读取电脑的权限总控，请重试': "Cannot read the computer's global access setting right now. Retry",
+  '暂时无法读取电脑的默认权限，请重试': "Cannot read the computer's default permissions right now. Retry",
   '请求体超过 1 MiB': 'The request body exceeds 1 MiB',
   '请求体不是合法 JSON': 'The request body is not valid JSON',
   '手机网关路由不存在': 'Mobile gateway route not found',

@@ -315,7 +315,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
           ) : <Note message={t('这条消息已离开队列。')} />}
           {movingMessage && accessLabel(accessPreference ?? movingMessage.accessMode) !== accessLabel('inherit') && (
             <Note message={destinationAccess === 'plan' ? t('新对话沿用计划模式。')
-              : destinationAccess === 'inherit' ? t('新对话将继承权限总控。') : t('新对话沿用原对话的访问模式。')} tone="warn" />
+              : destinationAccess === 'inherit' ? t('新对话将继承默认权限。') : t('新对话沿用原对话的访问模式。')} tone="warn" />
           )}
           {destinationError && <Note message={destinationError} tone="error" />}
           {!connected && <Note message={t('连接电脑后可发送。')} tone="warn" />}

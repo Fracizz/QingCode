@@ -23,7 +23,8 @@ export function LegacyBanner() {
           <X size={13} />
         </IconButton>
       </div>
-      <button className="qn-button mt-2 w-full py-1 text-ui-sm" onClick={open}>
+      {/* 一次性提示用次级按钮，不抢发送、新对话等主操作的视觉焦点。 */}
+      <button type="button" className="qn-button-subtle mt-2 w-full py-1 text-ui-sm" onClick={open}>
         {t('导入到新版本')}
       </button>
     </div>

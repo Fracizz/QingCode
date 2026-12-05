@@ -586,6 +586,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
   const remaining = threads.length - previewCount
   const shown = showAll ? threads : threads.slice(0, previewCount)
+  const mixedAgents = new Set(threads.map((thread) => thread.agent)).size > 1
   // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
   if (!showAll && currentIndex >= previewCount) shown[previewCount - 1] = threads[currentIndex]!
   const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
@@ -641,7 +642,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
         const key = threadKey(thread.agent, thread.id)
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={thread} targetId={targetId} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={thread} targetId={targetId} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} showAgent={mixedAgents} />
           </div>
         )
       })}

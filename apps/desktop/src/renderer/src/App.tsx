@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
-import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
+import { LOCAL_TARGET, type AgentKind, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
 import { DirectoryPicker } from './components/DirectoryPicker'
@@ -12,6 +12,7 @@ import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
 import { SharedTooltip } from './components/SharedTooltip'
 import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
+import { FirstRunAgentsPane } from './components/shell/FirstRunAgentsPane'
 import { FirstRunPane } from './components/shell/FirstRunPane'
 import { Sidebar } from './components/shell/Sidebar'
 import { TitleBar } from './components/shell/TitleBar'
@@ -22,7 +23,7 @@ import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
-import { openSettings, useSettings, useSettingsDialog } from './features/settings'
+import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { useScheduleSync } from './features/schedule/scheduleStore'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
@@ -108,6 +109,12 @@ export default function App() {
   const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
     && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
     && !localProjects.error && localProjects.projects.length === 0
+  // 引导进行中的步骤：选好位置后进入「检查 Agent」。远程路线保存连接后仍停在第一步，直到选好目录。
+  const [wizard, setWizard] = useState<{ step: 'project' | 'agents'; targetId: string } | null>(null)
+  const wizardRef = useRef(wizard)
+  wizardRef.current = wizard
+  const showFirstRunRef = useRef(showFirstRun)
+  showFirstRunRef.current = showFirstRun
   // 选好目录后先询问是否信任，再保存项目。
   const [pendingProject, setPendingProject] = useState<{
     targetId: string
@@ -121,6 +128,8 @@ export default function App() {
     editing: SshTarget | DirectTarget | null
     forProject?: boolean
     browseAfterSave?: boolean
+    /** 从首次使用引导进入：保存连接后继续引导，不直接结束 */
+    fromWizard?: boolean
     trigger?: HTMLButtonElement
   }>({
     open: false,
@@ -149,6 +158,13 @@ export default function App() {
     if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()
   }, [view, preview])
 
+  // 命令面板和设置页共用：回到工作区新对话，显示引导的「检查 Agent」一步。
+  const openAgentCheck = () => {
+    closeSettings()
+    useCodex.getState().startDraft()
+    setWizard({ step: 'agents', targetId: useTargets.getState().selectedId })
+  }
+
   useEffect(
     () =>
       registerCommands(
@@ -158,6 +174,7 @@ export default function App() {
           canQuickOpen: () => workspaceReadyRef.current,
           addTarget: () => setTargetForm({ open: true, editing: null }),
           openMobile: () => openSettings('mobile'),
+          checkAgents: () => openAgentCheck(),
         }),
       ),
     [],
@@ -317,7 +334,8 @@ export default function App() {
 
   const onSaved = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => {
     setRememberPrefs((prefs) => ({ ...prefs, [target.id]: credentials.remember === true }))
-    if (!targetForm.editing) finishFirstRun()
+    if (targetForm.fromWizard && !targetForm.editing) setWizard({ step: 'project', targetId: target.id })
+    else if (!targetForm.editing) finishFirstRun()
     if (autoDirect) pendingDirect.current.add(target.id)
     if (!targetForm.forProject) selectTarget(target.id)
     else if (!targetForm.editing) setProjectDraft((draft) => draft && { targetId: target.id, path: '' })
@@ -333,6 +351,16 @@ export default function App() {
 
   const openAddTarget = (trigger?: HTMLButtonElement) => setTargetForm({ open: true, editing: null, trigger })
   const openWelcomeTarget = () => setTargetForm({ open: true, editing: null, browseAfterSave: true })
+  const endWizard = () => {
+    setWizard(null)
+    finishFirstRun()
+  }
+  const finishAgentCheck = async (targetId: string, agent?: AgentKind) => {
+    endWizard()
+    if (agent) await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+    // 引导里可能刚安装或登录过，强制重新探测，让新对话直接用上默认 Agent。
+    void useCodex.getState().probeAgents(targetId, true)
+  }
   const targetActions = {
     onAdd: openAddTarget,
     onEdit: (target: SshTarget | DirectTarget) => setTargetForm({ open: true, editing: target }),
@@ -361,6 +389,7 @@ export default function App() {
     const saved = await useProjects.getState().add(targetId, path, trusted, name)
     if (fromCreateDialog) setSavingProject(false)
     if (saved) {
+      if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
       finishFirstRun()
       if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
       if (fromCreateDialog) {
@@ -404,7 +433,7 @@ export default function App() {
       className="qn-shell flex h-screen w-screen flex-col overflow-hidden bg-qn-bg text-qn-text"
       data-entered={entranceDone ? 'done' : entered}
     >
-      <TitleBar showWorkspace={!settingsOpen} preview={preview} />
+      <TitleBar showWorkspace={!settingsOpen} />
       {/* 隐藏工作区时保留编辑器、终端和对话的组件状态。 */}
       <div className={`qn-vt-workspace min-h-0 flex-1 ${settingsOpen ? 'hidden' : 'flex'}`}>
         {!sidebarCollapsed && (
@@ -428,14 +457,21 @@ export default function App() {
               preview={preview}
               onConnect={requestConnect}
               onAddTarget={openWelcomeTarget}
-              firstRun={showFirstRun ? (
+              firstRun={wizard?.step === 'agents' ? (
+                <FirstRunAgentsPane
+                  key={wizard.targetId}
+                  targetId={wizard.targetId}
+                  onDone={(agent) => void finishAgentCheck(wizard.targetId, agent)}
+                />
+              ) : showFirstRun || wizard?.step === 'project' ? (
                 <FirstRunPane
                   onLocal={() => {
+                    setWizard({ step: 'project', targetId: LOCAL_TARGET.id })
                     setProjectHostId(LOCAL_TARGET.id)
                     requestConnect(LOCAL_TARGET.id)
                   }}
-                  onRemote={openWelcomeTarget}
-                  onDismiss={finishFirstRun}
+                  onRemote={() => setTargetForm({ open: true, editing: null, browseAfterSave: true, fromWizard: true })}
+                  onDismiss={endWizard}
                 />
               ) : undefined}
             />
@@ -464,6 +500,7 @@ export default function App() {
             onConnectTarget={requestConnect}
             onEditTarget={(target, trigger) => setTargetForm({ open: true, editing: target, trigger })}
             onRemoveTarget={(id) => void useTargets.getState().remove(id)}
+            onCheckAgents={openAgentCheck}
           />
         </Suspense>
       )}

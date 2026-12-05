@@ -1,5 +1,5 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
-import { readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
+import { readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, t, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
 import { byCreatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
 
@@ -128,6 +128,16 @@ export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadS
     .flat()
     .slice()
     .sort((a, b) => byCreatedAt(a, b) || a.agent.localeCompare(b.agent))
+}
+
+/** 服务端列表里有名称或摘要；刚建好、摘要还没写入的会话只有「未命名对话」占位。 */
+export function hasListedTitle(thread: Pick<ThreadSummary, 'title' | 'preview'>): boolean {
+  return thread.preview.trim() !== '' || thread.title !== t('未命名对话')
+}
+
+/** 用本地首条消息补上空白行的标题和摘要，其余字段以服务端为准。 */
+export function withLocalTitle<T extends ThreadSummary>(row: T, local: Pick<ThreadSummary, 'title' | 'preview'>): T {
+  return { ...row, title: local.title, preview: local.preview }
 }
 
 /** 不同 Agent 的会话 id 各自独立，列表 key 必须带 agent。 */

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as layout from '../lib/viewTransition'
-import { DEFAULT_DOCK, FILES_MIN, TOOL_MIN, parseDockPrefs, toolPanelLayout, useDock } from './dock'
+import { DEFAULT_DOCK, DEFAULT_PINNED, FILES_MIN, TOOL_MIN, parseDockPrefs, toolPanelLayout, useDock } from './dock'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -19,8 +19,25 @@ describe('停靠栏偏好解析', () => {
       filesWidth: FILES_MIN,
       toolWidth: TOOL_MIN,
       previewWidth: null,
+      pinned: DEFAULT_PINNED,
     })
     expect(parseDockPrefs(JSON.stringify({ tool: 'terminal' })).tool).toBeNull()
+  })
+
+  it('固定面板过滤未知项并按清单顺序保存', () => {
+    expect(parseDockPrefs(JSON.stringify({ pinned: ['sideChat', 'terminal', 'run'] })).pinned).toEqual(['run', 'sideChat'])
+    expect(parseDockPrefs(JSON.stringify({ pinned: [] })).pinned).toEqual([])
+    const original = useDock.getState().pinned
+    try {
+      useDock.setState({ pinned: ['git'] })
+      useDock.getState().togglePinned('explorer')
+      expect(useDock.getState().pinned).toEqual(['explorer', 'git'])
+      useDock.getState().togglePinned('git')
+      expect(parseDockPrefs(JSON.stringify(useDock.getState())).pinned).toEqual(['explorer'])
+    } finally {
+      useDock.getState().togglePinned('explorer')
+      useDock.setState({ pinned: original })
+    }
   })
 
   it('保存和读取超过旧上限的工具宽度，显示时随可用宽度调整', () => {

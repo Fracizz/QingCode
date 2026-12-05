@@ -4,6 +4,7 @@ import { t } from '@qn/codex-client'
 import { Checkbox, ErrorNote, IconButton, Modal } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { useComposerShortcuts, type ComposerShortcut } from '../composer/shortcuts'
+import { settingText } from './settingsModel'
 
 const DRAG_TYPE = 'application/x-qingcode-composer-shortcut'
 type Drop = { id: string; after: boolean }
@@ -52,11 +53,11 @@ export function ComposerShortcutsSetting() {
   }
 
   return (
-    <section aria-labelledby={headingId} className="border-b border-qn-border py-3">
+    <section aria-labelledby={headingId} className="border-b border-qn-card-divider py-3 last:border-b-0">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 id={headingId} className="text-ui-md font-medium text-qn-text">{t('输入框快捷标签')}</h3>
-          <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{t('在主对话输入框上方显示常用文字。拖动调整顺序，或聚焦拖柄后按 Alt+↑/↓。')}</p>
+          <h3 id={headingId} className="text-ui-md font-medium text-qn-text">{settingText('composerShortcuts').title}</h3>
+          <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{settingText('composerShortcuts').description}</p>
         </div>
         <button type="button" className="qn-button-subtle flex shrink-0 items-center gap-1.5" onClick={(event) => edit(event.currentTarget)}>
           <Plus size={14} aria-hidden />{t('添加')}

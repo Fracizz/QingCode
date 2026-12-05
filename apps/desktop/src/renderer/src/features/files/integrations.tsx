@@ -82,9 +82,10 @@ export function PathText({
     const open = () => openFile({ targetId, path, line: match.line, column: match.column })
     parts.push(
       <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', path, open, reference: match.line ? match.raw : undefined }}>
+        {/* 行内代码已有底色，路径再常驻下划线会显得过重；颜色标明可点，悬停再出下划线。 */}
         <button type="button"
           data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
-          className="rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10"
+          className="rounded-sm text-qn-accent decoration-dotted underline-offset-2 hover:bg-qn-accent/10 hover:underline"
           onClick={(event) => {
             event.stopPropagation()
             open()

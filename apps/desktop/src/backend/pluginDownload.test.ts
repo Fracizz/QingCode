@@ -15,7 +15,9 @@ function makePackage(content = binary) {
   return { archive, name: offlinePluginAssetName('ccusage', info), info }
 }
 
-afterEach(() => { delete pinned['linux-x64'] })
+const registered = pinned['linux-x64']
+// 恢复清单里真实登记的哈希，避免用例之间互相影响。
+afterEach(() => { if (registered) pinned['linux-x64'] = registered; else delete pinned['linux-x64'] })
 
 type Reply = { status?: number; body?: Uint8Array | string; location?: string }
 function fakeFetch(routes: Record<string, Reply | undefined>) {
@@ -30,7 +32,7 @@ function fakeFetch(routes: Record<string, Reply | undefined>) {
 
 it('清单没有登记的平台不能自动安装', async () => {
   const fetch = fakeFetch({})
-  await expect(downloadPluginPackage('ccusage', 'linux-x64', fetch)).rejects.toMatchObject({ code: 'not_found' })
+  await expect(downloadPluginPackage('ccusage', 'darwin-arm64', fetch)).rejects.toMatchObject({ code: 'not_found' })
   await expect(downloadPluginPackage('ccusage', null, fetch)).rejects.toMatchObject({ code: 'not_found' })
   expect(fetch).not.toHaveBeenCalled()
 })
@@ -66,4 +68,17 @@ it('哈希与应用清单不符、校验文件不符或重定向到未知域名�
   await expect(downloadPluginPackage('ccusage', 'linux-x64', fakeFetch({
     'https://gitee.com/': { status: 404 }, [url('.sha256')]: { body: checksum }, [url()]: { location: 'https://evil.example/pack' },
   }))).rejects.toMatchObject({ message: expect.stringContaining('不受信任') })
+})
+
+it('取消后立即停止，不回退到下一个来源', async () => {
+  const pack = makePackage()
+  pinned['linux-x64'] = pack.info.sha256
+  const control = new AbortController()
+  const fetch = vi.fn(async (_url: string, init: { signal: AbortSignal }) => {
+    control.abort()
+    init.signal.throwIfAborted()
+    return new Response('unreachable')
+  })
+  await expect(downloadPluginPackage('ccusage', 'linux-x64', fetch as never, control.signal)).rejects.toMatchObject({ code: 'cancelled' })
+  expect(fetch).toHaveBeenCalledTimes(1)
 })

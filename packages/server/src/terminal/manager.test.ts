@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceError, type WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
-import { MAX_WRITE_QUEUE_BYTES, termError, type OpenRequest } from './logic'
+import { defaultShell, MAX_WRITE_QUEUE_BYTES, termError, type OpenRequest } from './logic'
 import { TerminalManager } from './manager'
 import { setTerminalManagerForTest, terminalHandlers } from './index'
 import type { TermDataEvt } from './types'
@@ -158,7 +158,8 @@ describe('TerminalManager', () => {
     expect(opened).toMatchObject({
       termId: 't-1',
       created: true,
-      shell: '/bin/bash',
+      // Windows 不读 SHELL，默认 shell 按平台取（此处无 ComSpec，回落到 cmd.exe）。
+      shell: defaultShell({ SHELL: '/bin/bash' }),
       backend: 'python',
       supportsResize: true,
       alive: true,

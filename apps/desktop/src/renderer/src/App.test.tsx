@@ -529,6 +529,12 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
       return project
     }
     if (method === 'projects.list') return project?.targetId === (params as { targetId: string }).targetId ? [project] : []
+    const request = params as { method?: string; params?: { agent?: string } } | undefined
+    if (method === 'server.req' && request?.method === 'agent.probe') {
+      const found = request.params?.agent === 'codex'
+      return { found, path: found ? '/usr/bin/codex' : '', ...(found ? { version: '1.2.3' } : {}) }
+    }
+    if (method === 'server.req' && request?.method === 'agent.authStatus') return { status: 'loggedIn' }
     return fallback(method, params)
   })
   useTargets.setState({
@@ -573,6 +579,8 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
         fill(form.querySelector<HTMLInputElement>('input[type="password"]')!, 'test-password')
       })
       await act(() => button(form, '保存并连接').click())
+      // 远程路线保存连接后仍在引导中，选好目录才结束第一步。
+      expect(localStorage.getItem('qn-first-run-complete')).toBeNull()
       expect(dialog('确认开启直连加速')).toBeUndefined()
       expect(dialog('选择项目目录').textContent).toContain('正在连接…')
       expect(rpc).not.toHaveBeenCalledWith('target.enableDirect', expect.anything())
@@ -593,6 +601,14 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
     expect(useCodex.getState().currentCwd).toBe('/projects')
     expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
     expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
+    // 第二步检查 Agent：codex 已安装并登录，其余未安装可一键安装。
+    expect(host.querySelector('h1')?.textContent).toBe('检查 Agent')
+    await vi.waitFor(() => expect(host.textContent).toContain('已安装 · 1.2.3 · 已登录'))
+    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'agent.probe', params: { agent: 'claude' } })
+    expect([...host.querySelectorAll('button')].filter((item) => item.textContent === '安装')).toHaveLength(2)
+    await act(() => button(host, '开始对话').click())
+    expect(host.querySelector('h1')?.textContent).not.toBe('检查 Agent')
+    expect(host.textContent).toContain('开始构建')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -779,7 +795,9 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
 
     await act(() => setRemoteVersion(false))
     expect(findButton(remoteRow!, '连接')).toBeUndefined()
-    expect(host.querySelector('[aria-label="远程连接 · Server 待更新"] .bg-qn-warn')).toBeTruthy()
+    const updateEntry = host.querySelector('[aria-label="远程连接 · Server 待更新"]')
+    expect(updateEntry?.classList.contains('text-qn-warn')).toBe(true)
+    expect(updateEntry?.textContent).toBe('Server 待更新')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(remoteRow?.textContent).toContain('Server 待更新')
 
@@ -852,7 +870,8 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
     // 已关闭自动连接的主机失败不主动提醒；重新开启后才亮红点。
     expect(connectionEntry()).toBeNull()
     await act(() => useTargets.setState({ targets: [LOCAL_TARGET, { ...remote, autoConnectOnStartup: true }, { ...other, autoConnectOnStartup: true }] }))
-    expect(connectionEntry()?.querySelector('.bg-qn-danger')).toBeTruthy()
+    expect(connectionEntry()?.classList.contains('text-qn-danger')).toBe(true)
+    expect(connectionEntry()?.textContent).toBe('连接失败')
     expect(mainAlert()).toBeNull()
     await act(() => fail(remote))
     expect(connectionEntry()).toBeTruthy()

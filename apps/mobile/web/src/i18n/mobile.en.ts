@@ -1,6 +1,7 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
   '正在安装…': 'Installing…',
+  '取消安装': 'Cancel installation',
   '安装失败': 'Installation failed',
   // 通用
   '取消': 'Cancel',
@@ -680,7 +681,7 @@ export default {
   '分支继承至最近结束的一轮。首轮仍在运行时使用已保存的内容。': 'The branch includes context up to the last finished turn. If the first turn is still running, it uses the saved history.',
   '从空白对话开始，用这条消息作为第一条消息。': 'Start a blank session with this as the first message.',
   '这条消息已离开队列。': 'This message has left the queue.',
-  '新对话将继承权限总控。': 'The new session will use the default permissions.',
+  '新对话将继承默认权限。': 'The new session will use the default permissions.',
   '连接电脑后可发送。': 'Connect to the computer to send.',
   '正在发送…': 'Sending…',
   '在新对话发送': 'Send in new session',

@@ -14,7 +14,7 @@ vi.mock('../../lib/backend', async (importOriginal) => ({
   call: vi.fn(),
 }))
 
-it('权限总控的当前档位和下拉选项使用访问模式盾牌图标', async () => {
+it('默认权限在 Agent 分区，当前档位和下拉选项使用访问模式盾牌图标', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -25,14 +25,16 @@ it('权限总控的当前档位和下拉选项使用访问模式盾牌图标', a
   useSettings.setState({ load: async () => {}, settings: {
     ...settings, general: { ...settings.general, globalAccessModes: { codex: 'auto', claude: 'default' } },
   } })
-  useSettingsDialog.setState({ open: true, section: 'general' })
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ loaded: true, targets: [], states: {} })
+  useSettingsDialog.setState({ open: true, section: 'agents' })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
 
   try {
     await act(() => root.render(<SettingsPage />))
     for (const [agent, current] of [['Codex', 'shield-check'], ['Claude', 'shield']]) {
-      const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${agent} 权限总控"]`)!
+      const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${agent} 默认权限"]`)!
       expect(trigger.querySelector(`svg.lucide-${current}[aria-hidden="true"]`)).toBeTruthy()
       await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
       const options = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'))
@@ -46,6 +48,7 @@ it('权限总控的当前档位和下拉选项使用访问模式盾牌图标', a
     host.remove()
     useSettings.setState(previousSettings, true)
     useSettingsDialog.setState(previousDialog, true)
+    useTargets.setState(previousTargets, true)
     if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
     vi.unstubAllGlobals()
@@ -153,10 +156,10 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   try {
     await act(() => root.render(<SettingsPage />))
     expect(request).not.toHaveBeenCalled()
-    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '用量')!
+    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '用量与额度')!
     await act(() => usage.click())
     expect(usage.getAttribute('aria-current')).toBe('page')
-    expect(host.querySelector('[aria-label="报表目标机"]')?.textContent).toBe('本机')
+    expect(host.querySelector('[aria-label="目标机"]')?.textContent).toBe('本机')
     expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude', timeZone: expect.any(String) })
     const history = host.querySelector('[aria-label="目标机历史用量"]')
     expect(history?.textContent).toContain('来源 ccusage')
@@ -191,6 +194,37 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
     useSettingsDialog.setState(previousDialog, true)
     request.mockReset()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('连接分区顶部用开关控制启动时恢复上次目标，与各 SSH 主机的自动连接放在一起', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  const previousTargets = useTargets.getState()
+  const update = vi.fn(async () => {})
+  const settings = previousSettings.settings
+  useSettings.setState({ load: async () => {}, update, settings: {
+    ...settings, general: { ...settings.general, restoreLastTargetOnStartup: false },
+  } })
+  useTargets.setState({ loaded: true, targets: [LOCAL_TARGET], states: {} })
+  useSettingsDialog.setState({ open: true, section: 'connections' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<SettingsPage />))
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="启动时自动连接上次使用的目标"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(() => toggle.click())
+    expect(update).toHaveBeenCalledWith({ general: { restoreLastTargetOnStartup: true } })
+    expect(host.textContent).toContain('在下方列表中勾选该主机的「启动时自动连接」')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    useTargets.setState(previousTargets, true)
     vi.unstubAllGlobals()
   }
 })

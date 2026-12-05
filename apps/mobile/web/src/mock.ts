@@ -436,6 +436,8 @@ export class MockNativePort implements NativePort {
         return {}
       case 'plugins.installCcusage':
         return { platform: 'linux-x64', source: 'managed' }
+      case 'plugins.cancelInstall':
+        return { cancelled: false }
       case 'mobile.image.preview':
         throw new MockError('not_found', '文件不存在')
       case 'mobile.files.searchCancel':
@@ -483,7 +485,7 @@ export class MockNativePort implements NativePort {
         const agent = agentOf(params.agent ?? request.agent)
         if (params.inheritAccess === true &&
             (this.accessDefaults === undefined || resolveAccessMode(agent, this.accessDefaults) !== params.accessMode)) {
-          throw new MockError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
+          throw new MockError('access_mode_changed', '默认权限已更新，请检查当前访问模式后重试')
         }
         const msg = isRecord(params.msg) ? params.msg : {}
         const inner = isRecord(msg.params) ? msg.params : {}

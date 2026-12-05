@@ -61,11 +61,28 @@ export function registerPluginMethods(
     return await manager.manageToolPlugin(id, `plugins.${tool}Install`, pack) as RgPluginStatus
   })
   // 一键安装：按目标平台下载应用清单登记的 ccusage 包，校验后沿用手动安装的同一条链路。
+  // 每个目标同时只允许一次；下载阶段可取消，开始写入目标后由 daemon 自检并原子切换，不再中断。
+  const installs = new Map<string, { control: AbortController; committed: boolean }>()
   router.register('plugins.installCcusage', async (params) => {
     const id = targetId(params)
-    const status = await manager.request(id, 'plugins.ccusageStatus') as RgPluginStatus
-    const pack = await packages.save(await download('ccusage', status.platform))
-    return await manager.manageToolPlugin(id, 'plugins.ccusageInstall', await packages.read('ccusage', pack.platform)) as RgPluginStatus
+    if (installs.has(id)) throw new RouterError('busy', '正在安装 ccusage')
+    const job = { control: new AbortController(), committed: false }
+    installs.set(id, job)
+    try {
+      const status = await manager.request(id, 'plugins.ccusageStatus') as RgPluginStatus
+      const pack = await packages.save(await download('ccusage', status.platform, undefined, job.control.signal))
+      if (job.control.signal.aborted) throw new RouterError('cancelled', '已取消安装')
+      job.committed = true
+      return await manager.manageToolPlugin(id, 'plugins.ccusageInstall', await packages.read('ccusage', pack.platform)) as RgPluginStatus
+    } finally {
+      installs.delete(id)
+    }
+  })
+  router.register('plugins.cancelInstall', (params) => {
+    const job = installs.get(targetId(params))
+    if (!job || job.committed) return { cancelled: false }
+    job.control.abort()
+    return { cancelled: true }
   })
   router.register('plugins.remove', async (params) =>
     await manager.manageToolPlugin(targetId(params), `plugins.${pluginTool(params)}Remove`) as RgPluginStatus)

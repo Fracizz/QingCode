@@ -288,7 +288,7 @@ export function SendQueue({
             </p>
           ) : <p className="text-qn-muted">{t('这条消息已离开队列。')}</p>}
           {continuing && !canContinue && <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前对话不支持创建分支')}</p>}
-          <p className="mt-2 text-ui-sm text-qn-muted">{t('新对话按权限总控运行，不继承本对话单独设置的访问模式。')}</p>
+          <p className="mt-2 text-ui-sm text-qn-muted">{t('新对话按默认权限运行，不继承本对话单独设置的访问模式。')}</p>
         </Modal>
       )}
     </div>

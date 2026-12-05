@@ -1,9 +1,16 @@
 import { Check, ChevronDown, Folder, FolderPlus, PlugZap, ServerCog } from 'lucide-react'
 import { getLocale, t } from '@qn/codex-client'
+import { useMemo } from 'react'
 import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
+import { recentThreads } from '../../lib/threadPrefs'
+import { threadKey } from '../../lib/threads'
+import { formatRelative } from '../../lib/time'
+import { currentThreads, useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { needsSshPassword, useTargets } from '../../store/targets'
+import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
+import { AgentIcon } from '../AgentIcon'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { Logo } from './Logo'
@@ -12,6 +19,8 @@ import { Logo } from './Logo'
  * 新会话草稿页（参考 Codex 的 "Let's build"）：大标题 + 项目切换，输入框在下方，直接打字即可开始。
  * 只有走不下去时才给一个主操作：目标未连接 → 连接；没有项目 → 添加项目。
  */
+const RECENT_LIMIT = 3
+
 export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string) => void; onAddTarget: () => void }) {
   const targets = useTargets((s) => s.targets)
   const selectedId = useTargets((s) => s.selectedId)
@@ -20,6 +29,11 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
   const projectId = useProjects((s) => s.selectedId)
   const selectProject = useProjects((s) => s.select)
   const openPicker = useUi((s) => s.openDirectoryPicker)
+  const threads = useCodex(currentThreads)
+  const openThread = useCodex((s) => s.openThread)
+  const prefs = useThreadPrefs((s) => s.byTarget[selectedId])
+  const recent = useMemo(() => recentThreads(threads, prefs, RECENT_LIMIT), [threads, prefs])
+  const mixedAgents = new Set(recent.map((thread) => thread.agent)).size > 1
 
   const target = targets.find((item) => item.id === selectedId)
   const project = projects.find((item) => item.id === projectId)
@@ -44,6 +58,8 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
           <MenuTrigger asChild>
             <button
               type="button"
+              // 完整路径已在底部状态栏常驻，这里只在悬停时提示，避免同屏重复。
+              data-qn-tip={project?.path}
               className="mt-3 inline-flex h-10 max-w-full items-center gap-2 rounded-lg px-3 text-lg text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=open]:bg-qn-hover"
             >
               <Folder size={16} className="shrink-0" />
@@ -72,7 +88,26 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
         </Menu>
       )}
 
-      {project && active && <p className="mt-1 max-w-full wrap-anywhere font-mono text-ui text-qn-dim">{project.path}</p>}
+      {project && active && recent.length > 0 && (
+        <nav aria-label={t('最近对话')} className="mt-8 w-full max-w-md text-left">
+          <h2 className="px-3 pb-1 text-ui-sm text-qn-dim">{t('最近对话')}</h2>
+          <ul className="flex flex-col gap-0.5">
+            {recent.map((thread) => (
+              <li key={threadKey(thread.agent, thread.id)}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-ui-lg text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+                  onClick={() => void openThread(thread.id, thread.agent)}
+                >
+                  {mixedAgents && <AgentIcon agent={thread.agent} size={13} />}
+                  <span className="min-w-0 flex-1 truncate">{thread.title || t('未命名对话')}</span>
+                  <span className="shrink-0 text-ui-sm text-qn-dim">{formatRelative(thread.updatedAt)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
 
       {state === 'idle' && (
         <div className="mt-6 flex flex-col items-center gap-3">

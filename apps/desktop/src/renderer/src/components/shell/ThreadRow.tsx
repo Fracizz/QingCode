@@ -185,12 +185,15 @@ export const ThreadRow = memo(function ThreadRow({
   current,
   onActivate,
   sortProps,
+  showAgent = true,
 }: {
   thread: ThreadSummary
   targetId: string
   current: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
+  /** 项目内混用多种 Agent 时才逐行标出，单一 Agent 时图标只是重复信息。 */
+  showAgent?: boolean
 }) {
   const openThread = useCodex((s) => s.openThread)
   const opening = useCodex(({ openingThread }) => openingThread?.targetId === targetId
@@ -383,7 +386,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </span>
             )}
-            <AgentIcon agent={thread.agent} size={12} />
+            {showAgent && <AgentIcon agent={thread.agent} size={12} />}
           </div>
         </ContextMenu.Trigger>
         <ContextMenuContent className="min-w-52" onKeyDown={onMenuKeyDown}>
