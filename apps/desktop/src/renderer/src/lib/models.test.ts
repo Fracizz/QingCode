@@ -71,11 +71,19 @@ describe('filterModels', () => {
   })
 
   it('从旧 Claude Server 的显示名复原别名标签并保留 ID 搜索', () => {
-    const raw = { model: 'default', displayName: 'claude-opus-5-5 (Default (recommended))' }
+    const raw = { model: 'sonnet', displayName: 'claude-sonnet-5-5 (Sonnet 5.5)' }
     const claude = toModelOptions([raw], 'claude')
-    expect(filterModels(claude, 'claude-opus-5-5')).toMatchObject([{ model: 'default', displayName: 'Default (recommended)' }])
+    expect(filterModels(claude, 'claude-sonnet-5-5')).toMatchObject([{ model: 'sonnet', displayName: 'Sonnet 5.5' }])
     expect(toModelOptions([raw], 'pi')).toMatchObject([raw])
     expect(toModelOptions([{ ...raw, resolvedModel: null }], 'claude')).toMatchObject([raw])
+  })
+
+  it('Claude 的 default 统一显示本地名称，避免 SDK 英文名与中文档位混排', () => {
+    const legacy = toModelOptions([{ model: 'default', displayName: 'claude-opus-5-5 (Default (recommended))' }], 'claude')
+    expect(filterModels(legacy, 'claude-opus-5-5')).toMatchObject([{ model: 'default', displayName: '账号默认' }])
+    const current = toModelOptions([{ model: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-5' }], 'claude')
+    expect(current).toMatchObject([{ displayName: '账号默认', resolvedModel: 'claude-opus-5-5' }])
+    expect(toModelOptions([{ model: 'default', displayName: 'Default' }], 'pi')).toMatchObject([{ displayName: 'Default' }])
   })
 })
 

@@ -307,17 +307,19 @@ export const DENSITY_OPTIONS: ReadonlyArray<{ value: SettingsDensity; label: str
 export const FONT_SIZE_SETTINGS: ReadonlyArray<{
   id: FontSizeKey
   title: string
+  /** 「字体与字号」小节内的行标题，只写作用区域，行内同时放字体与字号控件。 */
+  area: string
   description: string
   keywords: readonly string[]
 } & ({ familyId: FontFamilyKey; familyTitle: string } | { familyId?: never; familyTitle?: never })> = [
-  { id: 'uiFontSize', title: t('界面字号'), description: t('调整模型弹层、菜单、按钮和设置页等界面文字，立即生效。'), keywords: ['界面', '模型', '菜单', '按钮', 'interface', 'ui', 'model', 'menu', 'button'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'chatFontSize', title: t('对话字号'), familyId: 'chatFontFamily', familyTitle: t('对话字体'), description: t('用户消息、回复正文和推理摘要。'), keywords: ['对话', '聊天', '消息', 'chat', '对话字号', 'chat font size', 'conversation', 'message'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'composerFontSize', title: t('输入框字号'), familyId: 'composerFontFamily', familyTitle: t('输入框字体'), description: t('主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。'), keywords: ['输入框', '编辑消息', 'composer', '输入框字号', 'composer font size', 'input'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'editorFontSize', title: t('文件与差异字号'), familyId: 'editorFontFamily', familyTitle: t('文件与差异字体'), description: t('代码编辑器、文件预览和差异内容。字号也应用于文件树。'), keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff', '文件与差异字号', 'file and diff font size', 'code', '文件树', '文件树字号', '目录树', '目录树字号', '资源管理器', 'file tree', 'directory tree', 'file explorer'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'terminalFontSize', title: t('终端字号'), familyId: 'terminalFontFamily', familyTitle: t('终端字体'), description: t('集成终端的命令输入和输出。'), keywords: ['终端', '命令行', 'terminal', '终端字号', 'terminal font size'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'sidebarFontSize', title: t('侧栏导航字号'), familyId: 'sidebarFontFamily', familyTitle: t('侧栏导航字体'), description: t('左侧的目标切换器、新对话、已归档对话、定时任务和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'projectFontSize', title: t('项目字号'), familyId: 'projectFontFamily', familyTitle: t('项目字体'), description: t('左侧项目列表中的项目名称和重命名输入框。'), keywords: ['左侧', '侧栏', '项目', 'project', '项目字号', 'project font size', 'sidebar'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'sessionFontSize', title: t('对话列表字号'), familyId: 'sessionFontFamily', familyTitle: t('对话列表字体'), description: t('左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。'), keywords: ['左侧', '侧栏', '对话', '历史', 'thread', 'session', '对话列表字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'uiFontSize', title: t('界面字号'), area: t('界面'), description: t('菜单、按钮、弹窗、模型选择和设置页等界面文字，立即生效。'), keywords: ['界面', '模型', '菜单', '按钮', 'interface', 'ui', 'model', 'menu', 'button'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'chatFontSize', title: t('对话字号'), area: t('对话'), familyId: 'chatFontFamily', familyTitle: t('对话字体'), description: t('用户消息、回复正文和推理摘要。'), keywords: ['对话', '聊天', '消息', 'chat', '对话字号', 'chat font size', 'conversation', 'message'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'composerFontSize', title: t('输入框字号'), area: t('输入框'), familyId: 'composerFontFamily', familyTitle: t('输入框字体'), description: t('主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。'), keywords: ['输入框', '编辑消息', 'composer', '输入框字号', 'composer font size', 'input'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'editorFontSize', title: t('文件与差异字号'), area: t('文件与差异'), familyId: 'editorFontFamily', familyTitle: t('文件与差异字体'), description: t('代码编辑器、文件预览和差异内容。字号也应用于文件树。'), keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff', '文件与差异字号', 'file and diff font size', 'code', '文件树', '文件树字号', '目录树', '目录树字号', '资源管理器', 'file tree', 'directory tree', 'file explorer'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'terminalFontSize', title: t('终端字号'), area: t('终端'), familyId: 'terminalFontFamily', familyTitle: t('终端字体'), description: t('集成终端的命令输入和输出。'), keywords: ['终端', '命令行', 'terminal', '终端字号', 'terminal font size'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sidebarFontSize', title: t('侧栏导航字号'), area: t('侧栏导航'), familyId: 'sidebarFontFamily', familyTitle: t('侧栏导航字体'), description: t('左侧的目标切换器、新对话、已归档对话、定时任务和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'projectFontSize', title: t('项目字号'), area: t('项目列表'), familyId: 'projectFontFamily', familyTitle: t('项目字体'), description: t('左侧项目列表中的项目名称和重命名输入框。'), keywords: ['左侧', '侧栏', '项目', 'project', '项目字号', 'project font size', 'sidebar'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sessionFontSize', title: t('对话列表字号'), area: t('对话列表'), familyId: 'sessionFontFamily', familyTitle: t('对话列表字体'), description: t('左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。'), keywords: ['左侧', '侧栏', '对话', '历史', 'thread', 'session', '对话列表字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
 export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string }> = [
@@ -345,12 +347,12 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   /** 两种语言的分区名，供命令面板搜索 */
   keywords: readonly string[]
 }> = [
-  { id: 'general', label: t('通用'), description: t('语言、消息发送、对话管理与权限'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
-  { id: 'appearance', label: t('外观'), description: t('主题、界面密度与字体大小'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
-  { id: 'agents', label: 'Agent', description: t('按目标设置默认 Agent、可用性和路径'), keywords: ['agent'] },
-  { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'plugins', label: t('插件'), description: t('查看目标机的 Agent 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
-  { id: 'usage', label: t('用量'), description: t('按目标机查看 Agent 历史用量'), keywords: ['用量', 'usage'] }, // i18n-ignore: 搜索关键词
+  { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
+  { id: 'agents', label: 'Agent', description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['agent'] },
+  { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
+  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('手机连接'), description: t('手机网关、配对与证书'), keywords: ['手机连接', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
@@ -363,14 +365,25 @@ export type SettingItem = {
   id: string
   section: SettingsSectionId
   title: string
+  /** 静态说明同时用于界面和搜索；随状态变化的说明由组件自行渲染。 */
+  description?: string
   keywords: readonly string[]
 }
 
+// 数组顺序即同一分区内的搜索结果顺序。
 export const SETTING_ITEMS: readonly SettingItem[] = [
+  {
+    id: 'language',
+    section: 'general',
+    title: LANGUAGE_TITLE,
+    description: t('切换后重新加载界面。'),
+    keywords: ['语言', '中文', '英文', '国际化', '跟随系统', 'language', 'chinese', 'english', 'locale', 'system'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
   {
     id: 'sendKey',
     section: 'general',
     title: t('发送快捷键'),
+    description: t('设置对话输入框的发送和换行按键。'),
     keywords: ['enter', 'ctrl+enter', 'shift+enter', '发送', '换行', '快捷键', 'send', 'new line', 'key', '发送快捷键', 'send shortcut'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
@@ -383,13 +396,63 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'composerShortcuts',
     section: 'general',
     title: t('输入框快捷标签'),
+    description: t('在主对话输入框上方显示常用文字。拖动调整顺序，或聚焦拖柄后按 Alt+↑/↓。'),
     keywords: ['快捷标签', '常用文字', '一键发送', 'composer shortcuts', 'quick text'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
-    id: 'restoreLastTargetOnStartup',
+    id: 'autoArchiveDays',
     section: 'general',
-    title: t('启动时自动连接上次使用的目标'),
-    keywords: ['启动', '自动连接', '本机', '目标', '开机', 'startup', 'local', 'reconnect', '启动时自动连接上次使用的目标', 'connect to the last target on startup', 'auto connect'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    title: t('自动归档不活跃的对话'),
+    description: t('本机目标连接就绪时，定期归档超过所选天数未更新的对话，保留置顶和正在使用的对话。'),
+    keywords: ['归档', '对话管理', '聊天', '本机', 'archive', '自动归档不活跃的对话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'theme',
+    section: 'appearance',
+    title: t('主题'),
+    description: t('深色为默认；灰色整体抬亮一档，浅色为白底。立即生效。'),
+    keywords: ['主题', '深色', '灰色', '浅色', '外观', '配色', 'theme', 'dark', 'gray', 'light', 'appearance', 'color'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'density',
+    section: 'appearance',
+    title: t('界面密度'),
+    description: t('紧凑模式缩小界面间距，字体大小可单独调整。'),
+    keywords: ['密度', '舒适', '紧凑', '界面', 'density', 'compact', '界面密度', 'interface density', 'comfortable'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'showTurnDelivery',
+    section: 'appearance',
+    title: t('本轮交付卡片'),
+    description: t('主对话足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。'),
+    keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'sessionPreviewCount',
+    section: 'appearance',
+    title: t('每个项目默认显示的对话数'),
+    description: t('侧栏每个项目先列出的对话数，其余可点「显示更多」展开。'),
+    keywords: ['侧栏', '对话数', '显示更多', '布局', 'sidebar', 'session preview', 'default sessions per project', 'layout'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+  },
+  ...FONT_SIZE_SETTINGS.map(({ id, title, familyTitle, keywords }) => ({
+    id,
+    section: 'appearance' as const,
+    title,
+    keywords: ['字体', '字体与字号', '字体大小', '字号', 'font size', ...keywords, ...(familyTitle ? [familyTitle, 'font family'] : [])], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  })),
+  {
+    id: 'globalAccessModes',
+    section: 'agents',
+    title: t('默认权限'),
+    description: t('未单独设置权限的对话继承对应 Agent 的档位，桌面和手机同步生效。'),
+    keywords: ['权限', '总控', '权限总控', '继承', '访问模式', '请求批准', '替我批准', '自动', '完全访问', '跳过审批', 'permission', 'access', 'default permissions', 'access mode', 'ask for approval', 'approve for me', 'full access', 'Codex', 'Claude'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'agentInstallSource',
+    section: 'agents',
+    title: t('Agent 安装源'),
+    description: t('未安装的 Agent 可在下方目标中点击安装，使用目标机上的 npm。中国镜像为 npmmirror 同步源。'),
+    keywords: ['安装', '安装源', '镜像', 'npm', 'install', 'mirror', 'registry', 'npmmirror', 'install source'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'defaultAgent',
@@ -404,60 +467,6 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['模型', '推理强度', '访问模式', 'agent', 'preset', 'model', 'effort'], // i18n-ignore: 搜索关键词
   },
   {
-    id: 'showTurnDelivery',
-    section: 'general',
-    title: t('本轮交付卡片'),
-    keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', 'turn', 'delivery', 'background tasks', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'autoArchiveDays',
-    section: 'general',
-    title: t('自动归档不活跃的对话'),
-    keywords: ['归档', '对话管理', '聊天', '本机', 'archive', '自动归档不活跃的对话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'sessionPreviewCount',
-    section: 'general',
-    title: t('每个项目默认显示的对话数'),
-    keywords: ['侧栏', '对话数', '显示更多', 'sidebar', 'session preview', 'default sessions per project'], // i18n-ignore: 搜索关键词，两种语言都能匹配
-  },
-  {
-    id: 'codexQuotaRefreshMinutes',
-    section: 'general',
-    title: t('Codex 额度自动刷新间隔'),
-    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex'], // i18n-ignore: 搜索关键词，两种语言都能匹配
-  },
-  {
-    id: 'globalAccessModes',
-    section: 'general',
-    title: t('权限总控'),
-    keywords: ['权限', '总控', '继承', '访问模式', '请求批准', '替我批准', '自动', '完全访问', '跳过审批', 'permission', 'access', '权限总控', 'default permissions', 'access mode', 'ask for approval', 'approve for me', 'full access', 'Codex', 'Claude'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'density',
-    section: 'appearance',
-    title: t('界面密度'),
-    keywords: ['密度', '舒适', '紧凑', '界面', 'density', 'compact', '界面密度', 'interface density', 'comfortable'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'theme',
-    section: 'appearance',
-    title: t('主题'),
-    keywords: ['主题', '深色', '灰色', '浅色', '外观', '配色', 'theme', 'dark', 'gray', 'light', 'appearance', 'color'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'language',
-    section: 'general',
-    title: LANGUAGE_TITLE,
-    keywords: ['语言', '中文', '英文', '国际化', '跟随系统', 'language', 'chinese', 'english', 'locale', 'system'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  ...FONT_SIZE_SETTINGS.map(({ id, title, familyTitle, keywords }) => ({
-    id,
-    section: 'appearance' as const,
-    title,
-    keywords: ['字体', '字体与字号', '字体大小', '字号', 'font size', ...keywords, ...(familyTitle ? [familyTitle, 'font family'] : [])], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  })),
-  {
     id: 'agents',
     section: 'agents',
     title: t('Agent 可用性与路径'),
@@ -465,9 +474,15 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
       'agent', 'codex', 'claude', 'pi', '启用', '可执行文件', '路径', '检测', '版本', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       'codex_home', 'claude_config_dir', '登录', '凭据', '审批', 'probe', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       '重启', '强制重启', 'restart', 'force restart', // i18n-ignore: 搜索关键词，两种语言都要能匹配
-      '安装', '安装源', '镜像', 'npm', 'install', 'mirror', 'registry', 'npmmirror', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       'Agent 可用性与路径', 'agent availability and paths', 'enable', 'executable', 'version', 'sign in', 'credentials', 'approval', // i18n-ignore: 搜索关键词，两种语言都要能匹配
     ],
+  },
+  {
+    id: 'restoreLastTargetOnStartup',
+    section: 'connections',
+    title: t('启动时自动连接上次使用的目标'),
+    description: t('开启后启动时连接并切换到上次使用的目标。SSH 主机还需在下方列表中勾选该主机的「启动时自动连接」。'),
+    keywords: ['启动', '自动连接', '本机', '目标', '开机', 'startup', 'local', 'reconnect', '启动时自动连接上次使用的目标', 'connect to the last target on startup', 'auto connect'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'connections',
@@ -478,8 +493,8 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'agent-plugins',
     section: 'plugins',
-    title: t('Agent 插件'),
-    keywords: ['codex', 'agent plugin', '已安装插件', 'installed plugins'], // i18n-ignore: 搜索关键词
+    title: t('Codex 插件'),
+    keywords: ['codex', 'agent plugin', '已安装插件', 'installed plugins', 'Agent 插件'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'ripgrep',
@@ -494,9 +509,17 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['ccusage', '离线工具', 'offline tool'], // i18n-ignore: 搜索关键词
   },
   {
+    id: 'codexQuotaRefreshMinutes',
+    section: 'usage',
+    title: t('Codex 额度自动刷新间隔'),
+    description: t('仅在界面可见且目标活跃时自动查询。'),
+    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+  },
+  {
     id: 'ccusage-reports',
     section: 'usage',
     title: t('ccusage 用量报表'),
+    description: t('优先读取所选目标机已安装的 ccusage，也可导入逐日 JSON 报表。'),
     keywords: ['ccusage', '用量报表', '历史用量', 'usage report', 'token'], // i18n-ignore: 搜索关键词
   },
   {
@@ -513,6 +536,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   },
 ]
 
+/** 组件按 id 取静态标题与说明，界面文字与搜索索引同源。 */
+export function settingText(id: string): { title: string; description?: string } {
+  const item = SETTING_ITEMS.find((entry) => entry.id === id)
+  if (!item) throw new Error(`unknown setting item: ${id}`)
+  return item
+}
+
 export type SettingsFilter = {
   query: string
   sections: Array<{ id: SettingsSectionId; itemIds: string[] }>
@@ -520,14 +550,16 @@ export type SettingsFilter = {
   empty: boolean
 }
 
-/** 多关键字按 AND 匹配标题/关键字；空查询返回全部。 */
+/** 多关键字按 AND 匹配分区名、标题、说明和关键字；空查询返回全部。 */
 export function filterSettings(query: string): SettingsFilter {
   const normalized = query.trim().toLowerCase()
   const tokens = normalized ? normalized.split(/\s+/) : []
   const matches = (item: SettingItem): boolean => {
     if (tokens.length === 0) return true
     const section = SETTINGS_SECTIONS.find(({ id }) => id === item.section)
-    const haystack = `${section?.label} ${section?.keywords.join(' ')} ${item.title} ${item.keywords.join(' ')}`.toLowerCase()
+    const font = FONT_SIZE_SETTINGS.find(({ id }) => id === item.id)
+    const description = item.description ?? font?.description ?? ''
+    const haystack = `${section?.label} ${section?.keywords.join(' ')} ${item.title} ${description} ${item.keywords.join(' ')}`.toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   }
   const itemIds = SETTING_ITEMS.filter(matches).map((item) => item.id)

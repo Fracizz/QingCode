@@ -88,7 +88,9 @@ import {
   pickDefaultAgent,
   recvSessionKey,
   sessionKey,
+  hasListedTitle,
   threadKey,
+  withLocalTitle,
   type MobileAgentSettings,
 } from './agents'
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
@@ -453,7 +455,9 @@ export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 export const useApp = create<AppState>((set, get, api) => {
   let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
   let agentSettingsRead: { scope: string; expiresAt: number; pending?: Promise<void> } | undefined
-  let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController } | undefined
+  let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController; revision: number } | undefined
+  /** 会话列表可能已变化（新建、首条消息、轮次结束）时递增；进行中的旧刷新不再被复用。 */
+  let threadListRevision = 0
   const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
   let navigationEpoch = 0
   let cancelHistoryRetry: (() => void) | undefined
@@ -660,11 +664,15 @@ export const useApp = create<AppState>((set, get, api) => {
       createdAt: now, updatedAt: now,
     }
     localThreads.set(key, { address, summary })
+    threadListRevision += 1
     const state = get()
     if (state.activeId !== address.desktopId || state.selectedTargetId !== address.targetId ||
       projectPathKey(currentCwd(state)) !== projectPathKey(cwd)) return
-    if (state.threads.some((item) => item.id === summary.id && item.agent === summary.agent)) return
-    set({ threads: mergeThreadSummaries([[summary], state.threads]) })
+    const listed = state.threads.find((item) => item.id === summary.id && item.agent === summary.agent)
+    // 新建后列表可能已先收到这条会话的空白行，用首条消息补上标题，不必等服务端写入摘要。
+    if (listed && hasListedTitle(listed)) return
+    set({ threads: listed ? state.threads.map((item) => item === listed ? withLocalTitle(item, summary) : item)
+      : mergeThreadSummaries([[summary], state.threads]) })
   }
 
   const changeLocalDrafts = (update: (items: AppState['localDrafts']) => AppState['localDrafts']): Promise<void> =>
@@ -790,16 +798,28 @@ export const useApp = create<AppState>((set, get, api) => {
 
   /** 把本地占位补进服务端列表；服务端已返回的以服务端为准。 */
   const withLocalThreads = (desktopId: string, targetId: string, cwd: string | undefined, listed: ThreadSummary[]): ThreadSummary[] => {
-    const known = new Set(listed.map((item) => threadKey(item.agent, item.id)))
+    const known = new Map(listed.map((item) => [threadKey(item.agent, item.id), item]))
     const path = cwd === undefined ? undefined : projectPathKey(cwd)
     const missing: ThreadSummary[] = []
+    const titled = new Map<string, ThreadSummary>()
     for (const [key, { address, summary }] of localThreads) {
       if (address.desktopId !== desktopId || address.targetId !== targetId) continue
-      if (known.has(threadKey(summary.agent, summary.id))) localThreads.delete(key)
+      const row = known.get(threadKey(summary.agent, summary.id))
+      // 服务端已有正式标题才移除占位；还是空白行时先沿用首条消息作标题。
+      if (row && hasListedTitle(row)) localThreads.delete(key)
+      else if (row) titled.set(threadKey(row.agent, row.id), withLocalTitle(row, summary))
       else if (path === undefined || projectPathKey(summary.cwd) === path) missing.push(summary)
     }
-    return missing.length ? mergeThreadSummaries([missing, listed]) : listed
+    const rows = titled.size ? listed.map((item) => titled.get(threadKey(item.agent, item.id)) ?? item) : listed
+    return missing.length ? mergeThreadSummaries([missing, rows]) : rows
   }
+
+  /** 首页按电脑查找的会话不经过 withLocalThreads，同样补上首条消息标题。 */
+  const withLocalTitles = <T extends ThreadSummary>(desktopId: string, targetId: string, rows: T[]): T[] => rows.map((row) => {
+    if (hasListedTitle(row)) return row
+    const local = localThreads.get(sendKey({ desktopId, targetId, agent: row.agent, threadId: row.id }))
+    return local ? withLocalTitle(row, local.summary) : row
+  })
 
   const renameLocalThread = (targetId: string, agent: AgentKind, threadId: string, title: string): void => {
     for (const entry of localThreads.values()) {
@@ -1363,6 +1383,7 @@ export const useApp = create<AppState>((set, get, api) => {
         }
       }
       if (method === 'turn/completed' || method === 'thread/started') {
+        threadListRevision += 1
         if (get().selectedTargetId === targetId) void get().refreshThreads({ skipFailed: true })
       }
     })
@@ -2059,8 +2080,9 @@ export const useApp = create<AppState>((set, get, api) => {
       const inFlight = threadRefresh
       const sameScope = () => get().activeId === activeId && get().selectedTargetId === targetId &&
         get().selectedProjectId === selectedProjectId && (currentCwd(get()) || undefined) === cwd
+      // 列表在旧请求发出后又有变化（如刚发出首条消息）时，等它结束再补拉一次，避免要手动刷新两次。
       if (inFlight?.scope === scope) {
-        if (agents.every((agent) => inFlight.agents.includes(agent))) return inFlight.promise
+        if (inFlight.revision === threadListRevision && agents.every((agent) => inFlight.agents.includes(agent))) return inFlight.promise
         return inFlight.promise.then(() => { if (sameScope()) return get().refreshThreads(options) })
       }
       inFlight?.controller.abort()
@@ -2091,11 +2113,13 @@ export const useApp = create<AppState>((set, get, api) => {
                   if (!isCurrent()) return
                   const threads = toThreadSummaries(page, agent)
                     .filter((thread) => !isArchived(activeId, targetId, thread))
+                  // pages 保留服务端原样，最终由 withLocalThreads 判断占位能否移除。
                   pages.push(threads)
                   if (pages.length === 1) {
                     const listed = new Set(threads.map(({ id }) => id))
                     set((state) => ({
-                      threads: mergeThreadSummaries([threads, state.threads.filter((row) => row.agent !== agent || !listed.has(row.id))]),
+                      threads: mergeThreadSummaries([withLocalTitles(activeId, targetId, threads),
+                        state.threads.filter((row) => row.agent !== agent || !listed.has(row.id))]),
                     }))
                   }
                 },
@@ -2135,7 +2159,7 @@ export const useApp = create<AppState>((set, get, api) => {
             : null,
         })
       }).finally(() => { if (threadRefresh?.promise === promise) threadRefresh = undefined })
-      threadRefresh = { scope, agents, promise, controller }
+      threadRefresh = { scope, agents, promise, controller, revision: threadListRevision }
       return promise
     },
 
@@ -2185,7 +2209,7 @@ export const useApp = create<AppState>((set, get, api) => {
           // 其他 Agent 仍可能在查询，整批返回前再确认这部分结果的连接还有效。
           return (): DiscoveredThread[] => {
             if (!isTargetCurrent() || !get().sessions[key]?.opened) return []
-            return threads.flatMap((thread) => {
+            return withLocalTitles(conn.id, targetId, threads).flatMap((thread) => {
               const project = paths.get(projectPathKey(thread.cwd))
               return project ? [{ ...thread, targetId, projectId: project.id }] : []
             })

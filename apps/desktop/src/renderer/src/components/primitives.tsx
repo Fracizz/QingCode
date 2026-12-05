@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -70,6 +70,25 @@ export function MenuItem({
     >
       <MenuItemContent icon={icon} hint={hint} danger={danger}>{children}</MenuItemContent>
     </DropdownMenu.Item>
+  )
+}
+
+export const MenuSub = DropdownMenu.Sub
+
+/** 子菜单入口：外观同菜单项，右侧箭头表示还有下一级。 */
+export function MenuSubTrigger({ className, icon, children, ...props }: ComponentProps<typeof DropdownMenu.SubTrigger> & Pick<MenuItemProps, 'icon'>) {
+  return (
+    <DropdownMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text', className)} {...props}>
+      <MenuItemContent icon={icon} hint={<ChevronRight size={14} aria-hidden />}>{children}</MenuItemContent>
+    </DropdownMenu.SubTrigger>
+  )
+}
+
+export function MenuSubContent({ className, sideOffset = 4, ...props }: ComponentProps<typeof DropdownMenu.SubContent>) {
+  return (
+    <DropdownMenu.Portal>
+      <DropdownMenu.SubContent sideOffset={sideOffset} collisionPadding={8} className={cn(floatSurface, 'min-w-44 p-1', className)} {...props} />
+    </DropdownMenu.Portal>
   )
 }
 

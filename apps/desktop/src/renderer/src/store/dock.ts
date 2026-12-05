@@ -5,6 +5,9 @@ import { transitionLayout } from '../lib/viewTransition'
 // 右侧工作区停靠栏：工具列（资源管理器 / 搜索 / Git）+ 文件查看面板（features/files 自管 open）。
 
 export type DockTool = 'explorer' | 'search' | 'git' | 'run' | 'schedule'
+/** 右侧可切换的面板：工具列里的工具、浏览器预览、已打开的文件与侧边对话。 */
+export type RightPanel = DockTool | 'preview' | 'files' | 'sideChat'
+const RIGHT_PANELS: readonly RightPanel[] = ['preview', 'explorer', 'search', 'git', 'run', 'schedule', 'files', 'sideChat']
 /** schedules 是主区的定时任务集中管理页，不显示右侧停靠栏。 */
 export type DockView = 'chat' | 'files' | 'preview' | 'schedules'
 
@@ -16,12 +19,15 @@ export type DockPrefs = {
   toolWidth: number
   /** 浏览器面板宽度，null 表示随工作区取默认宽度 */
   previewWidth: number | null
+  /** 固定在标题栏、右侧收起时也能一键打开的面板 */
+  pinned: RightPanel[]
 }
 
 const KEY = 'qn-dock'
 export const FILES_MIN = 320
 export const TOOL_MIN = 200
-export const DEFAULT_DOCK: DockPrefs = { tool: null, filesWidth: 560, toolWidth: 280, previewWidth: null }
+export const DEFAULT_PINNED: RightPanel[] = ['preview', 'explorer', 'git', 'sideChat']
+export const DEFAULT_DOCK: DockPrefs = { tool: null, filesWidth: 560, toolWidth: 280, previewWidth: null, pinned: DEFAULT_PINNED }
 
 const clamp = <T extends number | null>(value: unknown, fallback: T, min: number, max = Infinity): number | T =>
   typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : fallback
@@ -40,6 +46,7 @@ export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
       filesWidth: clamp(x.filesWidth, DEFAULT_DOCK.filesWidth, FILES_MIN),
       toolWidth: clamp(x.toolWidth, DEFAULT_DOCK.toolWidth, TOOL_MIN),
       previewWidth: clamp(x.previewWidth, null, TOOL_MIN),
+      pinned: Array.isArray(x.pinned) ? RIGHT_PANELS.filter((panel) => (x.pinned as unknown[]).includes(panel)) : DEFAULT_PINNED,
     }
   } catch {
     return DEFAULT_DOCK
@@ -64,6 +71,7 @@ type DockState = DockPrefs & {
   setFilesWidth: (width: number) => void
   setToolWidth: (width: number) => void
   setPreviewWidth: (width: number | null) => void
+  togglePinned: (panel: RightPanel) => void
 }
 
 const read = (): DockPrefs => {
@@ -87,8 +95,8 @@ export const useDock = create<DockState>((set, get) => {
   const requestedTool = () => pendingTool ? pendingTool.tool : get().tool
   const update = (patch: Partial<DockPrefs & { view: DockView; picker: boolean }>): void => {
     set(patch)
-    const { tool, filesWidth, toolWidth, previewWidth } = get()
-    persist({ tool, filesWidth, toolWidth, previewWidth })
+    const { tool, filesWidth, toolWidth, previewWidth, pinned } = get()
+    persist({ tool, filesWidth, toolWidth, previewWidth, pinned })
   }
   const setTool = (tool: DockTool | null): void => {
     const { picker } = get()
@@ -141,5 +149,10 @@ export const useDock = create<DockState>((set, get) => {
     setFilesWidth: (width) => update({ filesWidth: clamp(width, DEFAULT_DOCK.filesWidth, FILES_MIN) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, DEFAULT_DOCK.toolWidth, TOOL_MIN) }),
     setPreviewWidth: (width) => update({ previewWidth: clamp(width, null, TOOL_MIN) }),
+    // 固定顺序沿用面板清单，标题栏图标位置不随勾选先后变化。
+    togglePinned: (panel) => {
+      const pinned = get().pinned
+      update({ pinned: RIGHT_PANELS.filter((item) => item === panel ? !pinned.includes(item) : pinned.includes(item)) })
+    },
   }
 })

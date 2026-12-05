@@ -65,9 +65,11 @@ describe('defaultCommands', () => {
       addTarget: noop,
       importLegacy: noop,
       openMobile: noop,
+      checkAgents: noop,
       reloadWindow: noop,
     })
     expect(new Set(commands.map((c) => c.id)).size).toBe(commands.length)
-    expect(commands.length).toBe(18)
+    expect(commands.length).toBe(19)
+    expect(commands.find((c) => c.id === 'app.checkAgents')?.title).toBe('检查 Agent 环境')
   })
 })

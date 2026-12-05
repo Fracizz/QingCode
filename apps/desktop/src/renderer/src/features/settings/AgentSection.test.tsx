@@ -20,7 +20,7 @@ beforeEach(() => {
   update.mockClear()
 })
 
-it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的 Agent', async () => {
+it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才按当前配置重启选中的 Agent', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   call.mockImplementation(async (_method, args) => {
     const method = (args as { method?: string })?.method
@@ -37,6 +37,7 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
       { id: 'remote', kind: 'ssh', name: 'WinDev', host: 'dev.test', port: 22, username: 'user', auth: { kind: 'agent' } },
     ],
     states: { remote: { id: 'remote', state: 'ready' } },
+    selectedId: 'remote',
   })
   useSettings.setState({
     loaded: true,
@@ -46,25 +47,21 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
   })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const findDetails = (name: string) => Array.from(host.querySelectorAll('summary'))
-    .find((summary) => summary.textContent?.includes(name) && !summary.closest('details')?.parentElement?.closest('details'))!
   const button = (parent: ParentNode, label: string) =>
     Array.from(parent.querySelectorAll('button')).find((item) => item.textContent?.trim() === label)!
 
   try {
     await act(() => root.render(<AgentSection visible={(id) => id === 'agents'} searching={false} />))
-    expect(findDetails('本机').parentElement).toHaveProperty('open', true)
-    const target = findDetails('WinDev')
-    expect(target.parentElement).toHaveProperty('open', false)
-    await act(() => target.click())
-    expect(target.parentElement).toHaveProperty('open', true)
-    // 目标卡片展开且已连接时自动检测三个 Agent，折叠行显示版本和安装状态。
+    expect(host.querySelector('[aria-label="目标机"]')?.textContent).toBe('WinDev')
+    const target = host.querySelector<HTMLElement>('section[aria-label="WinDev"]')!
+    expect(target).toBeTruthy()
+    // 选中的目标已连接时自动检测三个 Agent，折叠行显示版本和安装状态。
     expect(call).toHaveBeenCalledTimes(3)
     expect(call).toHaveBeenCalledWith('server.req', {
       targetId: 'remote', method: 'agent.probe', params: { agent: 'claude', path: 'C:\\bin\\claude.exe' },
     })
     call.mockClear()
-    const summary = Array.from(target.parentElement!.querySelectorAll('summary'))
+    const summary = Array.from(target.querySelectorAll('summary'))
       .find((item) => item.textContent?.startsWith('Claude'))!
     const row = summary.parentElement!
     expect(row).toHaveProperty('open', false)
@@ -78,7 +75,7 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
       params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile', force: true },
     })
     expect(row.textContent).toContain('已登录')
-    const guidance = (agent: string) => target.parentElement!.querySelector(`dl[aria-label="${agent} 能力"]`)!
+    const guidance = (agent: string) => target.querySelector(`dl[aria-label="${agent} 能力"]`)!
     const help = guidance('Claude').closest('details')!
     const helpSummary = help.querySelector('summary')!
     expect(helpSummary.textContent).toBe('对话功能说明')
@@ -185,11 +182,12 @@ it('未安装时可选安装源并一键安装，自动解析不到时保存安�
   }
 })
 
-it('未连接的远程目标收进其他目标并可直接连接，默认 Agent 已停用时给出提示', async () => {
+it('选中未连接的远程目标时可直接连接，默认 Agent 已停用时给出提示', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousTargets = useTargets.getState()
   const previousSettings = useSettings.getState()
   const connect = vi.fn(async () => {})
+  const checkAgents = vi.fn()
   useTargets.setState({
     loaded: true,
     targets: [
@@ -197,27 +195,29 @@ it('未连接的远程目标收进其他目标并可直接连接，默认 Agent 
       { id: 'idle', kind: 'ssh', name: 'Idle', host: 'idle.test', port: 22, username: 'user', auth: { kind: 'agent' } },
     ],
     states: {},
+    selectedId: 'idle',
     connect,
   })
   useSettings.setState({
     loaded: true,
-    settings: { ...defaultAppSettings(), defaultAgents: { local: 'claude' }, agents: { local: { claude: { enabled: false } } } },
+    settings: { ...defaultAppSettings(), defaultAgents: { idle: 'claude' }, agents: { idle: { claude: { enabled: false } } } },
   })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
 
   try {
-    await act(() => root.render(<AgentSection visible={() => true} searching={false} />))
-    const others = Array.from(host.querySelectorAll('summary')).find((item) => item.textContent === '其他目标（1）')!
-    const group = others.parentElement as HTMLDetailsElement
-    expect(group.open).toBe(false)
-    const idle = Array.from(group.querySelectorAll('summary')).find((item) => item.textContent?.includes('Idle'))!
-    const connectButton = Array.from(idle.querySelectorAll('button')).find((item) => item.textContent === '连接')!
+    await act(() => root.render(<AgentSection visible={() => true} searching={false} onCheckAgents={checkAgents} />))
+    // 安装与登录说明里可回到首次使用引导的「检查 Agent」一步。
+    const guide = Array.from(host.querySelectorAll('button')).find((item) => item.textContent === '按引导检查 Agent')!
+    await act(() => guide.click())
+    expect(checkAgents).toHaveBeenCalledOnce()
+    const idle = host.querySelector<HTMLElement>('section[aria-label="Idle"]')!
+    expect(host.querySelector('section[aria-label="本机"]')).toBeNull()
+    const connectButton = Array.from(idle.querySelectorAll('header button')).find((item) => item.textContent === '连接') as HTMLButtonElement
     await act(() => connectButton.click())
     expect(connect).toHaveBeenCalledWith('idle')
-    expect((idle.parentElement as HTMLDetailsElement).open).toBe(false)
     expect(host.textContent).toContain('Claude 已停用，新对话会自动选择其他已启用的 Agent。')
-    // 本机未连接时不自动检测。
+    // 目标未连接时不自动检测。
     expect(call).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())

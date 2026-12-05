@@ -23,9 +23,11 @@ export function useCcusageInstallHint(
     setInstalling(true)
     setError(undefined)
     try {
-      await getGateway().rpc<unknown>(connection, 'plugins.installCcusage', { targetId })
+      // 下载加安装可能超过默认超时，放宽到 5 分钟，用户可随时取消。
+      await getGateway().rpc<unknown>(connection, 'plugins.installCcusage', { targetId }, undefined, 300_000)
       onInstalled()
     } catch (err) {
+      if (err instanceof NativeRequestError && err.code === 'cancelled') return
       setError(err instanceof NativeRequestError && err.code === 'forbidden'
         ? t('电脑端版本过旧，请先更新电脑端，或在电脑端「设置 → 插件」安装。')
         : err instanceof Error ? err.message : t('安装失败'))
@@ -40,7 +42,9 @@ export function useCcusageInstallHint(
     if (direct) return { text: `${recommendation} ${t('请让目标机管理员安装 ccusage。')}` }
     return {
       text: `${recommendation} ${error ?? t('可一键安装，由电脑端下载并校验。')}`,
-      action: { label: installing ? t('正在安装…') : t('安装 ccusage'), busy: installing, onClick: () => void install() },
+      action: installing
+        ? { label: t('取消安装'), busy: false, onClick: () => void getGateway().rpc<unknown>(connection, 'plugins.cancelInstall', { targetId }).catch(() => undefined) }
+        : { label: t('安装 ccusage'), busy: false, onClick: () => void install() },
     }
   }
 }

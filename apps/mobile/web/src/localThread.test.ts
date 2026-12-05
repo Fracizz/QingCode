@@ -84,6 +84,65 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 新会话发出首条消息后�
   }
 })
 
+/** 模拟服务端先列出新会话、但摘要还没写入。 */
+function blankThreads(value: unknown, blank: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => blankThreads(item, blank))
+  if (!value || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  if (typeof record.id === 'string' && blank.has(record.id) && 'preview' in record) return { ...record, preview: '', name: null }
+  return Object.fromEntries(Object.entries(record).map(([key, item]) =>
+    [key, ['data', 'msg', 'result', 'payload'].includes(key) ? blankThreads(item, blank) : item]))
+}
+
+it('服务端先返回空白行时，列表沿用首条消息作标题，摘要写入后以服务端为准', async () => {
+  const gateway = createGateway()
+  const conn = {
+    id: 'blank-thread-desktop', name: '测试电脑', host: '192.168.1.2', port: 38500,
+    fp: MOCK_FP, token: 'mock-token', desktopName: '测试电脑', createdAt: 0,
+  }
+  const state = useApp.getState
+  const blank = new Set<string>()
+  const controller = new EventStreamController(gateway, () => conn, {
+    onEvent: (event) => state().handleGatewayEvent(blankThreads(event, blank) as typeof event),
+    onOpen: () => useApp.setState({ eventsConnected: true }),
+    onClose: () => useApp.setState({ eventsConnected: false }),
+  })
+  const advance = async <T>(task: Promise<T>, ms = 300): Promise<T> => {
+    await vi.advanceTimersByTimeAsync(ms)
+    return task
+  }
+  const listed = (id: string) => state().threads.filter((thread) => thread.id === id)
+
+  vi.useFakeTimers()
+  setGateway(gateway)
+  useApp.setState({ connections: [conn] })
+  try {
+    await advance(state().activate(conn.id))
+    controller.start()
+    await vi.advanceTimersByTimeAsync(20)
+    await advance(state().selectTarget('local'))
+    await advance(state().selectProject('p-local'))
+    await expect(advance(state().newThread('codex'))).resolves.toBe(true)
+    const created = state().selectedThreadId!
+    blank.add(created)
+    await expect(advance(state().send('空白行也要有标题'))).resolves.toBe(true)
+    await advance(state().refreshThreads())
+    expect(listed(created)).toMatchObject([{ title: '空白行也要有标题' }])
+    // 再次刷新仍保留占位标题，不会退回「未命名对话」。
+    await advance(state().refreshThreads())
+    expect(listed(created)).toMatchObject([{ title: '空白行也要有标题' }])
+
+    blank.clear()
+    await advance(state().refreshThreads())
+    expect(listed(created)).toHaveLength(1)
+    expect(listed(created)[0]?.title).not.toBe('未命名对话')
+  } finally {
+    controller.stop()
+    await advance(state().removeConnection(conn.id))
+    vi.useRealTimers()
+  }
+})
+
 it('新建超时或关闭后保留当前对话，迟到的结果不影响重试', async () => {
   const gateway = createGateway()
   const app = useApp.getState

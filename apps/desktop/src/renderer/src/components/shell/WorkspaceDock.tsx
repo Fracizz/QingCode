@@ -1,4 +1,4 @@
-import { CalendarClock, FileText, FolderTree, GitBranch, Globe, PanelRightOpen, Play, Search, X } from 'lucide-react'
+import { FileText, Globe, PanelRightOpen, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { FileExplorer, SearchPanel, toWorkspaceRoot } from '../../features/explorer'
@@ -13,7 +13,9 @@ import { useTargets } from '../../store/targets'
 import { MenuItemContent, Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
 import { IconButton, Spinner } from '../ui'
+import { DOCK_TOOLS } from './dockTools'
 import { showBrowser } from './rightPanelActions'
+import { RightPanelTabs } from './RightPanelTabs'
 
 const FilePane = lazy(() => import('../../features/files/FilePane').then(({ FilePane }) => ({ default: FilePane })))
 const GitPanel = lazy(() => import('../../features/git/GitPanel').then(({ GitPanel }) => ({ default: GitPanel })))
@@ -24,13 +26,7 @@ function PaneLoading() {
   return <div className="m-auto"><Spinner label={t('正在加载…')} /></div>
 }
 
-export const DOCK_TOOLS: Array<{ id: DockTool; label: string; hint: string; icon: ReactNode }> = [
-  { id: 'explorer', label: t('资源管理器'), hint: 'Ctrl Shift E', icon: <FolderTree size={15} /> },
-  { id: 'search', label: t('搜索'), hint: 'Ctrl Shift F', icon: <Search size={15} /> },
-  { id: 'git', label: t('源代码管理'), hint: 'Ctrl Shift G', icon: <GitBranch size={15} /> },
-  { id: 'run', label: t('运行'), hint: 'Ctrl Shift R', icon: <Play size={15} /> },
-  { id: 'schedule', label: t('定时任务'), hint: 'Ctrl Shift Y', icon: <CalendarClock size={15} /> },
-]
+export { DOCK_TOOLS }
 
 /** 文件/Git 功能作用于当前项目；未选项目或目标未连接时给出提示。 */
 export function useWorkspaceScope(): { targetId: string; cwd: string } | { reason: string } {
@@ -65,7 +61,6 @@ function ToolBody({ tool, primary = false }: { tool: DockTool; primary?: boolean
 }
 
 const pickerItemClass = 'flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-1 text-left text-qn-text outline-none hover:bg-qn-hover focus-visible:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover disabled:opacity-40 disabled:hover:bg-transparent'
-const toolButtonClass = '@max-[19rem]:size-6'
 
 function openWorkspaceBrowser() {
   transitionLayout('view', () => {
@@ -147,7 +142,6 @@ function PanelPicker() {
 /** 右侧停靠栏的工具列与文件查看面板各自可拖动宽度。 */
 export function WorkspaceDock() {
   const scope = useWorkspaceScope()
-  const hasProject = useCodex((s) => !!(s.currentTargetId && s.currentCwd))
   const tool = useDock((s) => s.tool)
   const picker = useDock((s) => s.picker)
   const preferredFilesWidth = useDock((s) => s.filesWidth)
@@ -179,6 +173,8 @@ export function WorkspaceDock() {
             label={t('调整文件面板宽度')}
             className="absolute inset-y-0 -left-1 z-10"
           />}
+          {/* 没有工具列时文件面板在最右，由它承载面板标签条。 */}
+          {!toolColumn && <RightPanelTabs />}
           <Suspense fallback={<PaneLoading />}>
             <FilePane scope={'reason' in scope ? undefined : scope} className="min-h-0 flex-1" />
           </Suspense>
@@ -199,28 +195,11 @@ export function WorkspaceDock() {
             label={t('调整工具栏宽度')}
             className="absolute inset-y-0 -left-1 z-10"
           />}
-          <div className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2 @max-[19rem]:gap-0.5 @max-[19rem]:px-1">
-            {DOCK_TOOLS.map((item) => (
-              <IconButton
-                key={item.id}
-                label={t('{label}（{hint}）', { label: item.label, hint: item.hint })}
-                className={toolButtonClass}
-                aria-pressed={!showPicker && item.id === tool}
-                onClick={() => useDock.getState().toggleTool(item.id)}
-              >
-                {item.icon}
-              </IconButton>
-            ))}
-            {window.qn?.browserPreview && (
-              <IconButton label={t('浏览器')} className={toolButtonClass} disabled={!hasProject} onClick={openWorkspaceBrowser}>
-                <Globe size={15} aria-hidden />
-              </IconButton>
-            )}
-            <span className="ml-1 min-w-0 flex-1 truncate text-ui-sm text-qn-muted">{meta ? meta.label : t('选择面板')}</span>
-            <IconButton label={t('收起')} className={toolButtonClass} onClick={() => useDock.getState().hideTool()}>
+          <RightPanelTabs title={meta ? meta.label : t('选择面板')} trailing={
+            <IconButton label={t('收起')} className="h-7 w-7 shrink-0 rounded-md" onClick={() => useDock.getState().hideTool()}>
               <X size={14} />
             </IconButton>
-          </div>
+          } />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {meta ? (
               <Suspense fallback={<PaneLoading />}>

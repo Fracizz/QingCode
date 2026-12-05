@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MapPin, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -11,7 +11,6 @@ import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
-import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
@@ -156,14 +155,9 @@ export function MainHeader({ subagents, previewOpen = false }: {
           </span>
         </>
       )}
-      {threadId && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
-      {project && threadId && (
-        <IconButton label={listLabel} tooltipSide="bottom" size="sm" className="-ml-0.5" onClick={revealInSidebar}>
-          <MapPin size={13} strokeWidth={1.75} aria-hidden />
-        </IconButton>
-      )}
+      {/* 空闲是常态不必标出；定位由标题按钮承担，Agent 已在输入框标明，顶栏不再重复。 */}
+      {threadId && status !== 'idle' && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
       <div className="flex-1" />
-      {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
       <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">

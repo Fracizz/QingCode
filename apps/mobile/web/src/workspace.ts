@@ -1,6 +1,6 @@
 import { isActiveThread, isThreadOutcome, projectPathKey, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
-import { sessionKey } from './agents'
+import { hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
@@ -73,7 +73,9 @@ function mergeThreads(
     const key = workspaceThreadKey(item)
     const old = merged.get(key)
     const updatedAt = serverTime ? item.updatedAt : Math.max(old?.updatedAt ?? 0, item.updatedAt)
-    merged.set(key, { ...old, ...item, activity: item.activity, updatedAt })
+    // 新会话的摘要写入前服务端只返回「未命名对话」，不能盖掉已显示的首条消息标题。
+    const titled = old && !hasListedTitle(item) && hasListedTitle(old) ? { title: old.title, preview: old.preview } : {}
+    merged.set(key, { ...old, ...item, ...titled, activity: item.activity, updatedAt })
   }
   return visibleWorkspaceThreads([...merged.values()], desktopId, archived)
     .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_SESSIONS)

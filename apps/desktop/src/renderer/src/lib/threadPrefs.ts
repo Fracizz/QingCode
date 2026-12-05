@@ -104,6 +104,14 @@ export function applyThreadPrefs(threads: readonly ThreadSummary[], prefs: Threa
   return [...pinned, ...rest]
 }
 
+/** 草稿页「最近对话」：去掉本地归档、套用本地名称，按最近更新取前几条，不受置顶和手动排序影响。 */
+export function recentThreads(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined, limit: number): ThreadSummary[] {
+  return applyThreadPrefs(threads, prefs)
+    .filter((thread) => thread.updatedAt > 0)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit)
+}
+
 export function archivedThreadSummaries(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined): ThreadSummary[] {
   return threads.flatMap((thread) => {
     const key = threadKey(thread.agent, thread.id)

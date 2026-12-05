@@ -29,7 +29,8 @@ it('经回环端口双向传输，并在 SSH 断开后关闭已有连接和监�
     ssh.emit('close')
     await closed
     expect(disconnected).toHaveBeenCalledOnce()
-    expect(channel.close).toHaveBeenCalledOnce()
+    // 服务端 socket 的 close 与客户端的 close 先后不定（Windows 上客户端常先收到），等通道关闭再断言。
+    await vi.waitFor(() => expect(channel.close).toHaveBeenCalledOnce())
     const retry = createConnection({ host: '127.0.0.1', port })
     await expect(once(retry, 'connect')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
   } finally {

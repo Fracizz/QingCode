@@ -46,6 +46,7 @@ import { SendQueue } from './SendQueue'
 import { StatusDot } from './StatusDot'
 import { TargetMetrics } from './TargetMetrics'
 import { MainHeader } from './shell/MainHeader'
+import { RightPanelTabs } from './shell/RightPanelTabs'
 import { WelcomePane } from './shell/WelcomePane'
 import { SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
@@ -71,6 +72,8 @@ function BrowserPreviewDock({ children }: { children: ReactNode }) {
       <ResizeHandle orientation="vertical" direction={-1} value={width} min={min} max={max}
         onChange={setPreviewWidth} onReset={() => setPreviewWidth(null)}
         label={t('调整浏览器宽度')} className="absolute inset-y-0 -left-1 z-10" />
+      {/* 预览独占右侧，顶部放面板标签条，可直接切到其他面板。 */}
+      <RightPanelTabs />
       {children}
     </aside>
   )

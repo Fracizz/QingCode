@@ -1,5 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { Switch as RadixSwitch } from 'radix-ui'
+import { t } from '@qn/codex-client'
+import type { Target } from '../../../../shared/backendApi'
+import { Select } from '../../components/primitives'
+import { StatusDot } from '../../components/StatusDot'
+import { targetDisplayName } from '../../components/targetName'
 import { cn } from '../../lib/cn'
+import { targetDotClass } from '../../lib/targetStatus'
+import { useTargets } from '../../store/targets'
 
 export function SectionHeading({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return (
@@ -119,6 +127,72 @@ export function InfoBlock({ title, children }: { title?: string; children: React
   return (
     <div className="rounded-lg bg-qn-inset px-3 py-2.5 text-ui-sm leading-5 text-qn-muted">
       {title && <div className="mb-1 text-ui text-qn-text">{title}</div>}
+      {children}
+    </div>
+  )
+}
+
+/** 行标题已说明开关含义，开关本身不再重复文字，读屏用 aria-label 取行标题。 */
+export function Switch({
+  checked,
+  onChange,
+  label,
+  disabled,
+}: {
+  checked: boolean
+  onChange: (value: boolean) => void
+  label: string
+  disabled?: boolean
+}) {
+  return (
+    <RadixSwitch.Root
+      checked={checked}
+      disabled={disabled}
+      aria-label={label}
+      onCheckedChange={onChange}
+      className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-qn-outline bg-qn-field outline-none transition-colors focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-55 data-[state=checked]:border-qn-outline-hover data-[state=checked]:bg-qn-accent"
+    >
+      <RadixSwitch.Thumb className="block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-qn-muted transition-transform data-[state=checked]:translate-x-[1.125rem] data-[state=checked]:bg-white" />
+    </RadixSwitch.Root>
+  )
+}
+
+/** Agent、插件和用量分区共用的目标机选择：默认跟随当前目标，选项带连接状态点。 */
+export function useSettingsTarget(): { targets: Target[]; target: Target | undefined; select: (id: string) => void } {
+  const targets = useTargets((state) => state.targets)
+  const selected = useTargets((state) => state.selectedId)
+  const [selection, setSelection] = useState(selected)
+  const target = targets.find((item) => item.id === selection) ?? targets.find((item) => item.id === selected) ?? targets[0]
+  return { targets, target, select: setSelection }
+}
+
+export function TargetPicker({
+  targets,
+  value,
+  onChange,
+  children,
+}: {
+  targets: Target[]
+  value: string | undefined
+  onChange: (id: string) => void
+  /** 与目标相关的操作按钮，排在选择框右侧。 */
+  children?: ReactNode
+}) {
+  const states = useTargets((state) => state.states)
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-ui-sm text-qn-muted">{t('目标机')}</span>
+      <Select
+        aria-label={t('目标机')}
+        className="w-72 max-w-full"
+        value={value ?? ''}
+        onValueChange={onChange}
+        options={targets.map((item) => ({
+          value: item.id,
+          label: targetDisplayName(item),
+          icon: <StatusDot className={targetDotClass[states[item.id]?.state ?? 'idle']} />,
+        }))}
+      />
       {children}
     </div>
   )

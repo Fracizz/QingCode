@@ -1191,6 +1191,13 @@ describe('模拟网关全链路', () => {
         await expect(state().openThread('c-demo', 'claude')).resolves.toBe(true)
         expect(disconnected.mock.calls.filter(([, method]) => method === 'target.connect')).toHaveLength(1)
         expect(state()).toMatchObject({ selectedThreadId: 'c-demo', openingThread: null, error: null })
+        // 模拟目标稍后才回到就绪，随后的会话恢复会重读当前对话；等它接回并补读完，再测「已加载对话立即切换」。
+        await vi.waitFor(() => {
+          const claude = state().sessions[sessionKey('local', 'claude')]
+          expect(state().targetStates.local?.state).toBe('ready')
+          expect(claude?.linkInterrupted).toBeFalsy()
+          expect(claude?.loadedThreads.has('c-demo')).toBe(true)
+        })
       } finally {
         disconnected.mockRestore()
       }

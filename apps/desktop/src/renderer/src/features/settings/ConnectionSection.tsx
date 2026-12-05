@@ -10,6 +10,9 @@ import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
 import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../../store/targets'
+import { SettingRow, Switch } from './fields'
+import { settingText } from './settingsModel'
+import { useSettings } from './settingsStore'
 
 function kindLabel(target: Target): string {
   if (target.kind === 'local') return t('本机')
@@ -37,8 +40,36 @@ function AutoConnectCheckbox({ target }: { target: SshTarget }) {
   )
 }
 
-/** 连接、编辑和删除复用宿主的流程。 */
+/** 全局的启动恢复与逐台 SSH 自动连接放在同一分区，用户不必跨分区对照。 */
 export function ConnectionSection({
+  visible,
+  ...actions
+}: {
+  visible: (itemId: string) => boolean
+  onConnectTarget?: (id: string) => void
+  onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
+  onRemoveTarget?: (id: string) => void
+}) {
+  const restore = useSettings((state) => state.settings.general.restoreLastTargetOnStartup)
+  const update = useSettings((state) => state.update)
+  return (
+    <div className="space-y-3">
+      {visible('restoreLastTargetOnStartup') && (
+        <SettingRow {...settingText('restoreLastTargetOnStartup')} controlClassName="sm:w-auto">
+          <Switch
+            label={settingText('restoreLastTargetOnStartup').title}
+            checked={restore}
+            onChange={(value) => void update({ general: { restoreLastTargetOnStartup: value } })}
+          />
+        </SettingRow>
+      )}
+      {visible('connections') && <SavedConnections {...actions} />}
+    </div>
+  )
+}
+
+/** 连接、编辑和删除复用宿主的流程。 */
+function SavedConnections({
   onConnectTarget,
   onEditTarget,
   onRemoveTarget,

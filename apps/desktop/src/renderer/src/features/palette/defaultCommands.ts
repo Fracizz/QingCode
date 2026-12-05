@@ -44,6 +44,8 @@ export type DefaultCommandDeps<S extends string = string> = {
   importLegacy?: () => void
   /** 打开手机连接设置 */
   openMobile?: () => void
+  /** 重新进入首次使用引导的「检查 Agent」一步 */
+  checkAgents?: () => void
   /** 重新加载窗口 */
   reloadWindow?: () => void
 }
@@ -199,6 +201,15 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
       category: t('应用'),
       keywords: ['mobile', 'android', '配对', '手机连接', 'pairing', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       run: deps.openMobile,
+    },
+  )
+  push(
+    deps.checkAgents && {
+      id: 'app.checkAgents',
+      title: t('检查 Agent 环境'),
+      category: t('应用'),
+      keywords: ['agent', 'install', 'login', '安装', '登录', '检查', '引导', '检查 Agent 环境', 'check agent setup', 'onboarding', 'setup', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      run: deps.checkAgents,
     },
   )
   push(
