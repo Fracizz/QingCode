@@ -1,4 +1,5 @@
 import type { AgentProjectAccess, SshAuth, SshTargetInput } from '../shared/backendApi'
+import { isTargetNote, TARGET_NOTE_LIMIT } from '../shared/targetNote'
 import { RouterError } from './router'
 
 // 保存与连接测试共用同一套参数校验。
@@ -25,6 +26,13 @@ export function parseAgentProjectAccess(value: unknown): AgentProjectAccess | un
   return { enabled, ...(path ? { trustRoot: path } : {}) }
 }
 
+export function validateTargetNote(note: unknown): string | undefined {
+  if (note === undefined) return
+  if (typeof note !== 'string') throw new RouterError('invalid_params', '备注必须是文本')
+  if (!isTargetNote(note)) throw new RouterError('invalid_params', `备注不能超过 ${TARGET_NOTE_LIMIT} 字`)
+  return note.trim()
+}
+
 export function validateTargetInput(params: SshTargetInput): SshTargetInput {
   if (!params || typeof params !== 'object') {
     throw new RouterError('invalid_params', '连接参数无效')
@@ -46,9 +54,11 @@ export function validateTargetInput(params: SshTargetInput): SshTargetInput {
   if (params.agentProjects !== undefined && !agentProjects) {
     throw new RouterError('invalid_params', '自动信任目录必须是目标机上的绝对路径。')
   }
+  const note = validateTargetNote(params.note)
   return {
     ...(typeof params.id === 'string' && params.id !== 'local' ? { id: params.id } : {}),
     name: name.trim(),
+    ...(note !== undefined ? { note } : {}),
     host: host.trim(),
     port,
     username: username.trim(),

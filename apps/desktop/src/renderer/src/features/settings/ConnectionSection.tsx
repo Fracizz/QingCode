@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Pencil, Trash2, Unplug, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
-import type { SshTarget, Target } from '../../../../shared/backendApi'
+import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
 import { openForceUpdate } from '../../components/ForceUpdateDialog'
 import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
@@ -44,7 +44,7 @@ export function ConnectionSection({
   onRemoveTarget,
 }: {
   onConnectTarget?: (id: string) => void
-  onEditTarget?: (target: SshTarget) => void
+  onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
   onRemoveTarget?: (id: string) => void
 }) {
   const targets = useTargets((state) => state.targets)
@@ -97,6 +97,9 @@ export function ConnectionSection({
                 {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
                 {needsPassword && <span className="text-ui-xs text-qn-muted">{t('自动连接需要已保存的 SSH 密码')}</span>}
               </div>
+              {target.kind !== 'local' && target.note && (
+                <p className="mt-0.5 wrap-anywhere whitespace-pre-wrap text-ui-sm text-qn-muted select-text">{target.note}</p>
+              )}
             </div>
             {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
             {target.kind !== 'local' && (connected || onConnectTarget) && (
@@ -123,11 +126,11 @@ export function ConnectionSection({
                 <Download size={13} aria-hidden /> {t('强制更新 Server')}
               </button>
             )}
-            {target.kind === 'ssh' && onEditTarget && (
+            {target.kind !== 'local' && onEditTarget && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm"
-                onClick={() => onEditTarget(target)}
+                onClick={(event) => onEditTarget(target, event.currentTarget)}
               >
                 <Pencil size={13} /> {t('编辑')}
               </button>

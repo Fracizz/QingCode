@@ -462,7 +462,7 @@ export default function App() {
           <SettingsPage
             onAddTarget={openAddTarget}
             onConnectTarget={requestConnect}
-            onEditTarget={(target) => setTargetForm({ open: true, editing: target })}
+            onEditTarget={(target, trigger) => setTargetForm({ open: true, editing: target, trigger })}
             onRemoveTarget={(id) => void useTargets.getState().remove(id)}
           />
         </Suspense>

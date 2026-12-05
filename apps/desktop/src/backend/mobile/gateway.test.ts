@@ -625,9 +625,15 @@ describe('手机网关 HTTPS 集成', () => {
     expect(pairResult.desktopName).toBe('测试电脑')
     const token = pairResult.token
 
-    const targets = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
-    expect(targets.status).toBe(200)
-    expect(targets.json()).toEqual([LOCAL_TARGET])
+    const remote = { id: 'direct', kind: 'direct' as const, name: '远端', host: 'host.invalid', port: 47390, fingerprint: 'a'.repeat(64) }
+    router.register('targets.list', () => [LOCAL_TARGET, { ...remote, note: '电脑端备注' }])
+    try {
+      const targets = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
+      expect(targets.status).toBe(200)
+      expect(targets.json()).toEqual([LOCAL_TARGET, remote])
+    } finally {
+      router.register('targets.list', () => [LOCAL_TARGET])
+    }
 
     // 电脑端隐藏的项目不下发给手机。
     const projects = await requestJson('/rpc', 'POST', { method: 'projects.list', params: { targetId: 'local' } }, token)

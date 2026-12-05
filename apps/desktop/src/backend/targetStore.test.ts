@@ -111,6 +111,35 @@ describe('upsertTarget / removeTarget', () => {
 })
 
 describe('readTargets / writeTargets', () => {
+  it.each([
+    ssh('remote', 'host.invalid'),
+    { id: 'direct', kind: 'direct' as const, name: '直连', host: 'host.invalid', port: 47390, fingerprint: 'a'.repeat(64) },
+  ])('$kind 备注按字符长度校验，保存后可读回、保留和清除', async (target) => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-target-note-'))
+    tempDirs.push(userData)
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    try {
+      if (target.kind === 'direct') await writeTargets(userData, [target])
+      const note = '𠮷'.repeat(200)
+      const saved = await router.invoke('targets.save', { ...target, note })
+      expect(saved).toEqual({ ...target, note })
+      expect(await router.invoke('targets.list', undefined)).toContainEqual(expect.objectContaining({ id: target.id, note }))
+
+      await expect(router.invoke('targets.save', { ...target, note: `${note}字` })).rejects.toMatchObject({ code: 'invalid_params' })
+      await expect(router.invoke('targets.save', { ...target, note: 123 })).rejects.toMatchObject({ code: 'invalid_params' })
+      await router.invoke('targets.save', { ...target, name: '改名' })
+      expect(await readTargets(userData)).toContainEqual({ ...target, name: '改名', note })
+
+      await router.invoke('targets.save', { ...target, note: '  数据库备机\n定期维护  ' })
+      expect(await readTargets(userData)).toContainEqual({ ...target, note: '数据库备机\n定期维护' })
+      expect(await router.invoke('targets.save', { ...target, note: '' })).toEqual(target)
+      expect(await readTargets(userData)).toContainEqual(target)
+    } finally {
+      backendConfig.userData = previous
+    }
+  })
+
   it('单独保存 SSH 自动连接偏好，编辑连接后仍可读回并重新开启', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-target-auto-connect-'))
     tempDirs.push(userData)

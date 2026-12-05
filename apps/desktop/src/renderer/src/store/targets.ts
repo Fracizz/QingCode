@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/backendApi'
 import { call, on, onBackendRestart } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
+import { moveId, orderByIds, type ListPlacement } from '../lib/listOrder'
 import { isTargetActive, isTargetBusy } from '../lib/targetStatus'
 
 export type ConnectCredentials = {
@@ -27,8 +28,11 @@ type TargetsState = {
   selectedId: string
   /** 侧栏里铺开的目标（本机始终显示，不在列表里），用户可同时操作多个远程连接。 */
   sidebarIds: string[]
+  sidebarOrder: string[]
   states: Record<string, TargetStateEvent>
   connectErrors: Record<string, string>
+  /** 按目标记录本次失败的侧栏提示是否已关闭。 */
+  dismissedSidebarErrors: Record<string, true>
   /** 用户在“远程连接”页看过的失败（目标 id → 失败详情），用于熄灭侧栏红点。 */
   seenErrors: Record<string, string>
   prompts: HostKeyPrompt[]
@@ -40,6 +44,7 @@ type TargetsState = {
   select: (id: string) => void
   showInSidebar: (id: string) => void
   hideFromSidebar: (id: string) => void
+  moveSidebarTarget: (id: string, anchorId: string, placement: ListPlacement) => void
   save: (input: SshTargetInput | DirectTargetInput) => Promise<SshTarget | DirectTarget>
   setAutoConnectOnStartup: (id: string, enabled: boolean) => Promise<void>
   test: (input: SshTargetInput, credentials: ConnectCredentials) => Promise<TargetProbe>
@@ -52,6 +57,7 @@ type TargetsState = {
   forgetSecret: (id: string) => Promise<void>
   respondHostKey: (promptId: string, accept: boolean) => Promise<void>
   markErrorsSeen: () => void
+  dismissSidebarError: (id: string) => void
   dismissNotice: () => void
 }
 
@@ -61,6 +67,7 @@ const startupQueue = new Set<string>()
 const STARTUP_BACKGROUND_CONNECTIONS = 3
 const LAST_TARGET_KEY = 'qn-last-target'
 const SIDEBAR_KEY = 'qn-sidebar-targets'
+const SIDEBAR_ORDER_KEY = 'qn-sidebar-target-order'
 export const TARGET_CONNECTION_TIMEOUT_MS = 120_000
 
 function readLastTargetId(): string | null {
@@ -71,18 +78,18 @@ function readLastTargetId(): string | null {
   }
 }
 
-function readSidebarIds(): string[] {
+function readSidebarIds(key: string): string[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? '[]')
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id !== 'local') : []
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
   } catch {
     return []
   }
 }
 
-function saveSidebarIds(ids: string[]): void {
+function saveSidebarIds(key: string, ids: string[]): void {
   try {
-    localStorage.setItem(SIDEBAR_KEY, JSON.stringify(ids))
+    localStorage.setItem(key, JSON.stringify(ids))
   } catch {
     // 存储不可用时只在本次运行内生效。
   }
@@ -133,9 +140,11 @@ export function hasUnseenSshFailure(s: Pick<TargetsState, 'targets' | 'states' |
 export const useTargets = create<TargetsState>((set, get) => ({
   targets: [],
   selectedId: 'local',
-  sidebarIds: readSidebarIds(),
+  sidebarIds: readSidebarIds(SIDEBAR_KEY).filter((id) => id !== LOCAL_TARGET.id),
+  sidebarOrder: readSidebarIds(SIDEBAR_ORDER_KEY),
   states: {},
   connectErrors: {},
+  dismissedSidebarErrors: {},
   seenErrors: {},
   prompts: [],
   loaded: false,
@@ -152,7 +161,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
           .filter((item) => isTargetActive(item.state))
           .map(({ id }) => ({ id, startup: connecting.get(id)?.startup }))
         connecting.clear()
-        set({ states: {}, connectErrors: {}, seenErrors: {}, prompts: [] })
+        set({ states: {}, connectErrors: {}, dismissedSidebarErrors: {}, seenErrors: {}, prompts: [] })
         for (const item of active) void connect(item.id, undefined, item.startup)
       })
       on('target.state', (payload) => {
@@ -161,6 +170,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
           connectErrors: payload.state === 'error'
             ? { ...s.connectErrors, [payload.id]: payload.detail || t('连接失败') }
             : omitKey(s.connectErrors, payload.id),
+          dismissedSidebarErrors: payload.state === 'error' ? s.dismissedSidebarErrors : omitKey(s.dismissedSidebarErrors, payload.id),
           // 离开失败态后清掉已读记录，下次再失败会重新提醒。
           seenErrors: payload.state === 'error' ? s.seenErrors : omitKey(s.seenErrors, payload.id),
         }))
@@ -226,14 +236,24 @@ export const useTargets = create<TargetsState>((set, get) => ({
     if (id === 'local' || get().sidebarIds.includes(id)) return
     const sidebarIds = [...get().sidebarIds, id]
     set({ sidebarIds })
-    saveSidebarIds(sidebarIds)
+    saveSidebarIds(SIDEBAR_KEY, sidebarIds)
   },
 
   hideFromSidebar: (id) => {
     const sidebarIds = get().sidebarIds.filter((item) => item !== id)
     set({ sidebarIds })
-    saveSidebarIds(sidebarIds)
+    saveSidebarIds(SIDEBAR_KEY, sidebarIds)
     if (get().selectedId === id) get().select('local')
+  },
+
+  moveSidebarTarget: (id, anchorId, placement) => {
+    const { targets, sidebarOrder } = get()
+    // 保留暂时从侧栏隐藏的主机在手动顺序中的位置。
+    const order = orderByIds(targets, sidebarOrder).map((target) => target.id)
+    const next = moveId(order, id, anchorId, placement)
+    if (next === order) return
+    saveSidebarIds(SIDEBAR_ORDER_KEY, next)
+    set({ sidebarOrder: next })
   },
 
   save: async (input) => {
@@ -293,6 +313,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
     set((s) => ({
       states: { ...s.states, [id]: { id, state: 'connecting', detail: t('正在连接…') } },
       connectErrors: omitKey(s.connectErrors, id),
+      dismissedSidebarErrors: omitKey(s.dismissedSidebarErrors, id),
       seenErrors: omitKey(s.seenErrors, id),
     }))
     try {
@@ -368,6 +389,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
     })
   },
 
+  dismissSidebarError: (id) => set((s) => ({ dismissedSidebarErrors: { ...s.dismissedSidebarErrors, [id]: true } })),
   dismissNotice: () => set({ notice: null }),
 }))
 

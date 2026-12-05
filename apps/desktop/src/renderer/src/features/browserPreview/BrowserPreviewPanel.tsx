@@ -546,11 +546,11 @@ function BrowserPreviewSurface({
         </IconButton>
         {browser?.credentials && !previewDocument && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
           onClick={() => { cancelPicking(); setHistoryQuery(null); setAccountsOpen(true) }}><KeyRound size={14} /></IconButton>}
-        <IconButton size="sm" ref={selectButton} label={selectLabel}
-          aria-pressed={selecting} className={cn('@md:w-auto @md:gap-1.5 @md:px-2', selecting && 'bg-qn-active text-qn-text')}
+        {/* 提示沿工具栏向左展开，避免被网页的原生视图遮挡。 */}
+        <IconButton size="sm" ref={selectButton} label={selectLabel} tooltipSide="left"
+          aria-pressed={selecting} className={cn(selecting && 'bg-qn-active text-qn-text')}
           disabled={!canPick} onClick={() => void beginPicking()}>
-          <MousePointer2 size={14} />
-          <span className="hidden whitespace-nowrap text-ui-sm @md:inline">{selectLabel}</span>
+          <MousePointer2 size={14} aria-hidden />
         </IconButton>
         {onClose && <IconButton size="sm" label={t('关闭浏览器')} onClick={onClose}><X size={14} /></IconButton>}
       </form>

@@ -375,7 +375,7 @@ it('连接状态跨标签页更新，持续失联只显示一条提示', async (
 
     const details = '手机版 0.0.5-beta.49 · 电脑版 0.0.5-beta.48'
     await act(() => useApp.setState({ connectionVersionNotices: { desktop: { message: details, incompatible: false } } }))
-    expect(host.querySelector('.qn-connection-card')?.textContent).toContain(details)
+    expect(host.querySelector('.qn-connection-card .qn-connection-version')?.textContent).toBe(details)
     expect(host.querySelector('.qn-connection-status')?.textContent).toContain('已连接')
     expect(host.querySelector('.qn-app-banner')).toBeNull()
 

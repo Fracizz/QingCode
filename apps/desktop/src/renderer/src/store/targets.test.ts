@@ -38,6 +38,14 @@ it('加载目标时保留上次远程选择，启动连接的状态由后端更�
   expect(useTargets.getState().connectErrors[remote.id]).toBe('启动时连接超时')
   expect(useTargets.getState().selectedId).toBe('local')
   expect(stored.get('qn-last-target')).toBe('local')
+
+  useTargets.getState().dismissSidebarError(remote.id)
+  onState({ id: remote.id, state: 'error', detail: '启动时连接超时' })
+  expect(useTargets.getState().dismissedSidebarErrors[remote.id]).toBe(true)
+  onState({ id: remote.id, state: 'connecting' })
+  onState({ id: remote.id, state: 'error', detail: '启动时连接超时' })
+  expect(useTargets.getState().dismissedSidebarErrors[remote.id]).toBeUndefined()
+
   onState({ id: remote.id, state: 'ready' })
   expect(useTargets.getState().connectErrors[remote.id]).toBeUndefined()
 })

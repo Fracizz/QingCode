@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Check,
   ChevronDown,
@@ -7,6 +7,7 @@ import {
   Download,
   EyeOff,
   FolderPlus,
+  GripVertical,
   KeyRound,
   Monitor,
   MoreHorizontal,
@@ -30,6 +31,7 @@ import { SearchField } from '../SearchField'
 import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
 import { EmptyState, ErrorNote, IconButton } from '../ui'
+import type { SidebarSortProps } from './useSidebarSort'
 
 export type TargetActions = {
   onAdd: () => void
@@ -271,12 +273,14 @@ export function TargetSectionHeader({
   collapsed,
   hasActiveSessions,
   onToggle,
+  sortProps,
 }: {
   target: Target
   actions: TargetActions
   collapsed: boolean
   hasActiveSessions?: boolean
   onToggle: () => void
+  sortProps?: SidebarSortProps
 }) {
   const state = useTargets((s) => s.states[target.id]?.state ?? 'idle')
   const detail = useTargets((s) => s.states[target.id]?.detail)
@@ -304,9 +308,11 @@ export function TargetSectionHeader({
           type="button"
           className="flex h-full min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           aria-expanded={!collapsed}
+          aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
           data-qn-tip={connectionTip}
           data-qn-tip-align="start"
           onClick={onToggle}
+          {...sortProps}
         >
           {/* 主机图标用无底块线框，层级靠加粗标题区分，避免灰块与图形叠成重块。 */}
           <span className={`flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center ${current ? 'text-qn-text' : 'text-qn-muted'}`} aria-hidden>
@@ -318,8 +324,11 @@ export function TargetSectionHeader({
             {name}
           </span>
           <span className="sr-only">{statusLabel}</span>
-          <span aria-hidden className="hidden size-5 shrink-0 items-center justify-center text-qn-muted group-hover:flex group-has-focus-visible:flex">
-            <ChevronRight size={15} className={`transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+          <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover:flex group-has-focus-visible:flex">
+            {sortProps && <span className="flex size-5 items-center justify-center"><GripVertical size={14} /></span>}
+            <span className="flex size-5 items-center justify-center">
+              <ChevronRight size={15} className={`transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+            </span>
           </span>
         </button>
         {showState && (
@@ -356,12 +365,31 @@ export function TargetSectionHeader({
   )
 }
 
+const SIDEBAR_RECONNECT_GRACE_MS = 5000
+
 /** 目标连接失败提示：主机标题下与按项目显示的列表共用。 */
 export function TargetConnectError({ targetId, withName, onRetry }: { targetId: string; withName?: boolean; onRetry: () => void }) {
-  const error = useTargets((s) => s.connectErrors[targetId])
+  const error = useTargets((s) => s.states[targetId]?.state === 'error' && !s.dismissedSidebarErrors[targetId]
+    ? s.connectErrors[targetId] : undefined)
+  const reconnectStartedAt = useTargets((s) => s.states[targetId]?.reconnectStartedAt)
   const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
-  if (!error) return null
+  const [visibleSince, setVisibleSince] = useState<number>()
+
+  useEffect(() => {
+    if (reconnectStartedAt === undefined) return
+    const remaining = reconnectStartedAt + SIDEBAR_RECONNECT_GRACE_MS - Date.now()
+    if (remaining <= 0) {
+      setVisibleSince(reconnectStartedAt)
+      return
+    }
+    // 按断线时间计时，后续失败更换文案或切换布局时沿用同一段等待时间。
+    const timer = window.setTimeout(() => setVisibleSince(reconnectStartedAt), remaining)
+    return () => window.clearTimeout(timer)
+  }, [reconnectStartedAt])
+
+  if (!error || (reconnectStartedAt !== undefined && visibleSince !== reconnectStartedAt)) return null
   // 按项目显示时在错误前加主机名。先翻译错误再拼接，确保能匹配译文。
   const message = withName && target ? `${targetDisplayName(target)}: ${translateMessage(error)}` : error
-  return <ErrorNote message={message} variant="compact" className="mx-1 mb-1 mt-0.5" onRetry={onRetry} />
+  return <ErrorNote message={message} variant="compact" className="mx-1 mb-1 mt-0.5" onRetry={onRetry}
+    onClose={() => useTargets.getState().dismissSidebarError(targetId)} />
 }

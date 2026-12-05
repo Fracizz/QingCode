@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import type { Project } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
-import { moveId, type ListPlacement } from '../lib/listOrder'
+import { moveId, orderByIds as orderProjects, type ListPlacement } from '../lib/listOrder'
 import { activeFirst } from '../lib/threads'
 import { useCodex } from './codex'
 import { useProjectTrust } from './projectTrust'
@@ -121,19 +121,6 @@ function writeIds(key: string, ids: string[]): void {
   } catch {
     // 存储不可用时保留本次运行的顺序。
   }
-}
-
-// 首次加载沿用后端顺序，之后只把新增项目接在已保存的项目后面。
-function orderProjects(projects: Project[], order: string[]): Project[] {
-  const remaining = new Map(projects.map((project) => [project.id, project]))
-  const ordered: Project[] = []
-  for (const id of order) {
-    const project = remaining.get(id)
-    if (!project) continue
-    ordered.push(project)
-    remaining.delete(id)
-  }
-  return [...ordered, ...remaining.values()]
 }
 
 function rememberOrder(orders: Map<string, string[]>, targetId: string, order: string[]): Map<string, string[]> {

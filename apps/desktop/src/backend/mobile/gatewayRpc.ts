@@ -308,6 +308,13 @@ export class MobileRpc {
           : method === 'server.req' && isRecord(params) && params.method === 'codex.attach'
             ? await this.attach(deviceId, eventClientId(req), params)
             : await invoke(method satisfies BackendMethod, params)
+      if (method === 'targets.list' && Array.isArray(result)) {
+        return sendJson(res, 200, result.map((item: unknown) => {
+          if (!isRecord(item)) return item
+          const { note: _note, ...target } = item
+          return target
+        }))
+      }
       // 电脑端隐藏的项目手机端同样不显示；按 id 访问文件、终端仍走未过滤的内部列表。
       if (method === 'projects.list' && Array.isArray(result)) {
         return sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))

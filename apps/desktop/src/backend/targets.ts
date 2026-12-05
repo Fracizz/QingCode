@@ -61,6 +61,7 @@ export interface TargetManagerOptions {
 }
 
 const STARTUP_CONNECT_TIMEOUT_MS = 60_000
+const STABLE_CONNECTION_MS = 30_000
 
 export { directViewOf } from './sshFallback'
 
@@ -99,6 +100,8 @@ interface Session {
   /** 渲染进程 open/attach 过的 agent；重连后逐个补 attach。 */
   codexOpened: Set<AgentKind>
   everReady: boolean
+  readyAt?: number
+  reconnectStartedAt?: number
   lastSeq: Record<AgentKind, number>
   lastError: string
   readyWaiters: ReadyWaiter[]
@@ -229,6 +232,7 @@ export class TargetManager {
     }
     session.target = target
     session.desired = true
+    session.reconnectStartedAt = undefined
     session.remember = remember && Object.keys(credentials).length > 0 ? { ...credentials } : null
     session.attempt = 0
     this.clearRetry(session)
@@ -249,7 +253,7 @@ export class TargetManager {
       const saved = target.kind === 'local' ? null : await this.readSecret(target.id, this.options.userData)
       if (generation !== current.generation || signal?.aborted) return
       current.credentials = { ...saved, ...credentials }
-      await this.open(current, generation, signal)
+      await this.open(current, generation, { signal })
     }
     if (!controller) return loadAndOpen()
 
@@ -278,7 +282,9 @@ export class TargetManager {
     const session = this.sessions.get(id)
     if (!session?.desired) throw new RouterError('not_connected', '请先连接目标，再强制更新 Server')
     if (session.target.kind === 'direct') throw new RouterError('invalid_params', '强制更新 Server 需要本机或 SSH 连接')
-    if (this.updating.has(id) || (session.state !== 'ready' && session.state !== 'error')) {
+    // 重试时可能仍在显示上次失败，避免新旧部署在目标机并行执行。
+    const canUpdateAfterFailure = session.state === 'error' && !this.connecting.has(id)
+    if (this.updating.has(id) || (session.state !== 'ready' && !canUpdateAfterFailure)) {
       throw new RouterError('target_busy', '目标正在连接或更新，请稍候')
     }
     const previousServer = session.link?.server
@@ -287,9 +293,11 @@ export class TargetManager {
     }
 
     this.updating.add(id)
+    session.reconnectStartedAt = undefined
     this.cancelStartupUpgrade(id)
     this.cancelIdleUpgrade(session)
     this.clearRetry(session)
+    session.attempt = 0
     const generation = ++session.generation
     session.connectController?.abort()
     const controller = new AbortController()
@@ -300,7 +308,7 @@ export class TargetManager {
     previousLink?.close()
     this.setState(session, 'deploying', '正在准备强制更新 Server')
     try {
-      await this.open(session, generation, controller.signal, true)
+      await this.open(session, generation, { signal: controller.signal, forceReplace: true })
       if (session.generation !== generation || controller.signal.aborted) {
         throw new RouterError('update_cancelled', '已取消强制更新 Server')
       }
@@ -433,6 +441,7 @@ export class TargetManager {
     session.desired = false
     session.remember = null
     session.everReady = false
+    session.readyAt = undefined
     this.clearRetry(session)
     this.cancelStartupUpgrade(id)
     this.cancelIdleUpgrade(session)
@@ -621,7 +630,7 @@ export class TargetManager {
     if (!session) return Promise.reject(new Error(`目标 ${id} 不存在`))
     if (session.state === 'ready') return Promise.resolve()
     // 首次连接失败且不会再重试时立刻失败，避免集成脚本空等超时。
-    if (session.state === 'error' && !session.retryTimer) {
+    if (session.state === 'error' && !session.retryTimer && !this.connecting.has(id)) {
       return Promise.reject(new Error(session.lastError || `目标 ${id} 连接失败`))
     }
     return new Promise<void>((resolve, reject) => {
@@ -646,14 +655,19 @@ export class TargetManager {
     }
   }
 
-  private async open(session: Session, generation: number, signal?: AbortSignal, forceReplace = false): Promise<void> {
+  private async open(session: Session, generation: number, { signal, forceReplace, autoRetry }: {
+    signal?: AbortSignal
+    forceReplace?: boolean
+    autoRetry?: boolean
+  }): Promise<void> {
     const isCurrent = () => generation === session.generation && session.desired && !signal?.aborted
     let opened = false
     const connectedTarget = session.target
     let connectedLink: TargetLink | undefined
     const hooks: LinkHooks = {
       onState: (state, detail) => {
-        if (isCurrent()) this.setState(session, state, detail)
+        // 自动重连期间保留当前提示，避免探测环境和部署的进度反复盖掉连接失败。
+        if (isCurrent() && !autoRetry) this.setState(session, state, detail)
       },
       onEvent: (name, payload) => {
         if (name === PROJECT_BRIDGE.event) {
@@ -680,13 +694,12 @@ export class TargetManager {
         this.cancelIdleUpgrade(session)
         session.link = null
         this.closeBrowserPreviews(session.id)
-        const reconnect = session.everReady && (session.state === 'ready' || !signal)
-        const detail = err ? describe(err) : '连接已断开'
-        session.lastError = detail
-        this.setState(session, 'error', detail)
-        // 只有建立过的连接才自动重连；首次连接被拒绝（含拒绝指纹）不反复弹窗。
-        if (reconnect) this.scheduleRetry(session)
-        else this.rejectWaiters(session, new Error(detail))
+        const wasReady = session.state === 'ready'
+        if (wasReady && session.readyAt !== undefined && Date.now() - session.readyAt >= STABLE_CONNECTION_MS) {
+          session.attempt = 0
+        }
+        session.readyAt = undefined
+        this.handleFailure(session, err ?? '连接已断开', wasReady || !signal, wasReady)
       },
     }
 
@@ -755,7 +768,7 @@ export class TargetManager {
         return
       }
       session.everReady = true
-      session.attempt = 0
+      session.readyAt = Date.now()
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
@@ -838,13 +851,23 @@ export class TargetManager {
     session.idleUpgrade = undefined
   }
 
-  private handleFailure(session: Session, err: unknown, retry: boolean): void {
+  private handleFailure(session: Session, err: unknown, retry: boolean, disconnected = false): void {
     if (!session.desired) return
     const detail = describe(err)
     session.lastError = detail
+    // 只有建立过的连接才重试。短暂断线先显示重连，重连失败后再显示具体原因。
+    const willRetry = retry && session.everReady
+    if (willRetry) {
+      this.scheduleRetry(session)
+      if (disconnected) {
+        session.reconnectStartedAt = Date.now()
+        this.setState(session, 'connecting', `重新连接（第 ${session.attempt} 次）`)
+        return
+      }
+    }
+    if (!willRetry) session.reconnectStartedAt = undefined
     this.setState(session, 'error', detail)
-    if (retry && session.everReady) this.scheduleRetry(session)
-    else this.rejectWaiters(session, new Error(detail))
+    if (!willRetry) this.rejectWaiters(session, new Error(detail))
   }
 
   private scheduleRetry(session: Session): void {
@@ -854,8 +877,7 @@ export class TargetManager {
     const timer = setTimeout(() => {
       session.retryTimer = null
       if (!session.desired) return
-      this.setState(session, 'connecting', `重新连接（第 ${session.attempt} 次）`)
-      const task = this.open(session, ++session.generation).finally(() => {
+      const task = this.open(session, ++session.generation, { autoRetry: true }).finally(() => {
         if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
       })
       this.connecting.set(session.id, { target: session.target, credentials: session.credentials, remember: false, task })
@@ -873,9 +895,11 @@ export class TargetManager {
   private setState(session: Session, state: TargetState, detail?: string): void {
     session.state = state
     if (state === 'ready') session.lastError = ''
+    if (state === 'ready' || state === 'idle') session.reconnectStartedAt = undefined
     this.options.emit('target.state', {
       ...this.getStateSnapshot(session.id),
       ...(detail !== undefined ? { detail } : {}),
+      ...(state === 'error' && session.reconnectStartedAt !== undefined ? { reconnectStartedAt: session.reconnectStartedAt } : {}),
     })
   }
 

@@ -12,7 +12,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import type { SshTarget } from '../../../../shared/backendApi'
+import type { DirectTarget, SshTarget } from '../../../../shared/backendApi'
 import { cn } from '../../lib/cn'
 import { MobileSettings } from '../../components/MobileSettings'
 import { SearchField } from '../../components/SearchField'
@@ -40,7 +40,7 @@ export type SettingsPageProps = {
   /** 复用宿主的 SSH 凭据和主机指纹确认流程。 */
   onConnectTarget?: (id: string) => void
   /** 编辑连接表单由宿主提供；不传时只隐藏编辑按钮。 */
-  onEditTarget?: (target: SshTarget) => void
+  onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
   /** 删除连接由宿主确认后执行；不传时只隐藏删除按钮。 */
   onRemoveTarget?: (id: string) => void
 }

@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { insertNewline } from '@codemirror/commands'
+import { EditorView } from '@codemirror/view'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t,
@@ -8,6 +10,8 @@ import { useMessageRevision } from '../features/composer/useMessageRevision'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
+import { SEND_KEY_BINDINGS } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { openFile } from '../features/workspace/openers'
 import { basename, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
@@ -140,10 +144,39 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   })
 
   const resend = async () => {
-    if (!onEdit || draft === null || !revision || !canSave) return
+    if (!onEdit || draft === null || !revision || !canSave || saving) return
     const input: UserInput[] = [...revision.attachments]
     if (hasText) input.unshift({ type: 'text', text: revision.text, text_elements: [] })
     await submit(() => onEdit(draft, input))
+  }
+
+  const onRevisionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return
+    const editor = EditorView.findFromDOM(event.currentTarget)
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || editor?.composing) {
+      // 保留输入法的默认操作，避免 CodeMirror 把确认候选的回车当作换行。
+      event.stopPropagation()
+      return
+    }
+    if (event.key === 'Escape') cancel()
+    if (event.key !== 'Enter' || event.altKey) return
+
+    const shortcut = `${event.ctrlKey || event.metaKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}Enter`
+    const { send, newline } = SEND_KEY_BINDINGS[useSettings.getState().settings.general.sendKey]
+    if (shortcut === send) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) void resend()
+    } else if (shortcut === newline && newline === 'Ctrl+Enter') {
+      event.preventDefault()
+      if (saving) return
+      if (editor) insertNewline(editor)
+      else if (event.target instanceof HTMLTextAreaElement) {
+        const area = event.target
+        area.setRangeText('\n', area.selectionStart, area.selectionEnd, 'end')
+        setBody(area.value)
+      }
+    }
   }
 
   return (
@@ -228,9 +261,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               skills={skillTokens}
               disabled={saving}
               onChange={setBody}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && !event.nativeEvent.isComposing) cancel()
-              }}
+              onKeyDownCapture={onRevisionKeyDown}
             />
             {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
             {edit.failed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
