@@ -33,7 +33,8 @@ if (process.platform === 'win32' && !isDev) {
   app.setPath('userData', userData)
 }
 const appRoot = app.getAppPath()
-const preloadPath = join(appRoot, 'out', 'preload', 'index.cjs')
+const preloadDirectory = join(appRoot, 'out', 'preload')
+const preloadPath = join(preloadDirectory, 'index.cjs')
 const backendPath = join(appRoot, 'out', 'main', 'backend.js')
 const rendererHtml = join(appRoot, 'out', 'renderer', 'index.html')
 // 打包后 resourcesPath 下由 electron-builder 放 server/，开发时直接用仓库内 resources/。
@@ -264,7 +265,7 @@ function updateTrayMenu(): void {
 
 function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
-  registerBrowserPreviewIpc(() => win)
+  registerBrowserPreviewIpc(() => win, preloadDirectory)
   ipcMain.handle('terminal:readClipboard', (event) => {
     const frame = event.senderFrame
     if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {

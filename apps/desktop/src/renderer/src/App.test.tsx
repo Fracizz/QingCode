@@ -174,6 +174,8 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   const originalPreview = useBrowserPreview.getState()
   const originalDock = useDock.getState()
   const savedDock = localStorage.getItem('qn-dock')
+  const addressKeys = ['qn.browser.address-history', 'qn.browser.workspace-addresses']
+  const savedAddresses = addressKeys.map((key) => localStorage.getItem(key))
   let notify!: (event: BrowserPreviewEvent) => void
   const browserPreview: BrowserPreviewApi = {
     open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
@@ -191,6 +193,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   const select = (label: string) => act(() => item(label).click())
   const dismissMenu = () => act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   try {
+    for (const key of addressKeys) localStorage.removeItem(key)
     useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: 'parent', currentCwd: '/project', sideChats: {} })
     useDock.setState({ view: 'chat', tool: null })
@@ -282,8 +285,8 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(annotate.disabled).toBe(true)
     await act(() => back.click())
     expect(browserPreview.goBack).toHaveBeenCalledExactlyOnceWith(owner)
-    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/', canGoBack: false }))
-    expect(address.value).toBe('http://localhost:5173/')
+    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/login?redirect=/#private', canGoBack: false }))
+    expect(address.value).toBe('http://localhost:5173/login?redirect=/#private')
     expect(back.disabled).toBe(true)
     await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread', currentAgent: 'pi' }))
     expect(annotate.disabled).toBe(false)
@@ -300,8 +303,12 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(toggle().getAttribute('aria-label')).toBe('选择右侧面板')
     await act(() => useCodex.setState({ currentCwd: '/project' }))
     await act(() => toggle().click())
-    expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/', expect.anything())
+    expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/login?redirect=/#private', expect.anything())
     expect(useDock.getState()).toMatchObject({ view: 'preview', tool: 'search' })
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
+    await act(() => browserButton().click())
+    expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/login', expect.anything())
+    expect(localStorage.getItem('qn.browser.workspace-addresses')).not.toMatch(/redirect|private/)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -312,6 +319,11 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     useDock.setState(originalDock, true)
     if (savedDock === null) localStorage.removeItem('qn-dock')
     else localStorage.setItem('qn-dock', savedDock)
+    for (const [index, key] of addressKeys.entries()) {
+      const saved = savedAddresses[index]
+      if (saved == null) localStorage.removeItem(key)
+      else localStorage.setItem(key, saved)
+    }
     if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
     else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     vi.unstubAllGlobals()

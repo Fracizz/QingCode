@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { dialog, ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { t } from '@qn/protocol'
-import type { BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload, BrowserPreviewMarker } from '../shared/browserPreview'
+import { findBrowserLoginFields } from '../shared/browserLoginForm'
+import type { BrowserCredentialInput, BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload, BrowserPreviewMarker } from '../shared/browserPreview'
 import { fillBrowserCredential } from './browserCredentialFill'
 import { BrowserCredentials, browserCredentialOrigin, browserCredentialTarget } from './browserCredentials'
 import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
@@ -13,6 +15,7 @@ const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 const MAX_SCREENSHOT_EDGE = 1600
 const SCREENSHOT_TIMEOUT_MS = 1500
 const MAX_MARKERS = 50
+const CREDENTIAL_OFFER_TIMEOUT_MS = 120_000
 // 与文件面板的 HTML 预览上限一致；base64 后仍低于 Chromium 2 MiB 的 URL 长度上限。
 const MAX_DOCUMENT_BYTES = 1024 * 1024
 
@@ -63,25 +66,37 @@ function clipBounds(bounds: BrowserPreviewBounds, width: number, height: number,
 }
 
 class DesktopBrowserPreview {
-  private readonly previewSession = session.fromPartition(`qn-preview-${randomUUID()}`)
-  private readonly view = new WebContentsView({ webPreferences: {
-    session: this.previewSession,
-    sandbox: true,
-    contextIsolation: true,
-    nodeIntegration: false,
-    disableDialogs: true,
-  } })
-  private readonly contents = this.view.webContents
+  private readonly previewSession: Electron.Session
+  private readonly view: WebContentsView
+  private readonly contents: Electron.WebContents
   private bounds: BrowserPreviewBounds | null = null
   private lockedOrigin: string | null = null
   private credentialScope: { target: string; forwardedOrigin: string | null } | null = null
+  private submittedLogin: symbol | null = null
+  private credentialOffer: { id: string; target: string; input: BrowserCredentialInput; timeout: ReturnType<typeof setTimeout> } | null = null
   private navigation = 0
   // 打开 HTML 文件时的 data: 地址；为空表示普通网页模式。
   private documentUrl: string | null = null
   private selection: symbol | null = null
   private closed = false
 
-  constructor(private readonly window: BrowserWindow, readonly owner: string, private readonly onClose: () => void) {
+  constructor(private readonly window: BrowserWindow, readonly owner: string, private readonly onClose: () => void,
+    private readonly credentials: BrowserCredentials, loginPreload: string | undefined) {
+    this.previewSession = session.fromPartition(`qn-preview-${randomUUID()}`)
+    this.view = new WebContentsView({ webPreferences: {
+      session: this.previewSession,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      disableDialogs: true,
+      preload: loginPreload,
+    } })
+    this.contents = this.view.webContents
+    if (loginPreload) this.contents.ipc.on('browser-preview:login-submitted', (event, input: unknown) => {
+      const frame = event.senderFrame
+      if (!frame || frame !== this.contents.mainFrame) return
+      void this.offerSubmittedLogin(frame.url, input).catch(() => {})
+    })
     this.previewSession.setPermissionCheckHandler(() => false)
     this.previewSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     this.previewSession.on('will-download', this.rejectDownload)
@@ -127,6 +142,7 @@ class DesktopBrowserPreview {
 
   open(url: URL, lockOrigin: boolean, credentialsTarget: string | null, originalOrigin: string | null): void {
     this.cancelSelection()
+    this.clearCredentialOffer()
     this.documentUrl = null
     this.lockedOrigin = lockOrigin ? url.origin : null
     this.credentialScope = credentialsTarget && (!lockOrigin || originalOrigin)
@@ -137,24 +153,66 @@ class DesktopBrowserPreview {
     })
   }
 
-  async fillCredential(credentials: BrowserCredentials, id: string): Promise<boolean> {
+  async fillCredential(id: string): Promise<boolean> {
     const scope = this.credentialScope
     if (!scope || this.closed || this.contents.isLoadingMainFrame()) return false
     const url = parseUrl(this.contents.getURL())
     if (!url || (this.lockedOrigin && url.origin !== this.lockedOrigin)) return false
     const navigation = this.navigation
-    const record = await credentials.find(scope.target, scope.forwardedOrigin ?? url.origin, id)
+    const record = await this.credentials.find(scope.target, scope.forwardedOrigin ?? url.origin, id)
     // 解密期间若发生导航、转发切换或关闭，不向新页面发送凭据。
     if (!record || this.closed || scope !== this.credentialScope || navigation !== this.navigation ||
       this.contents.isLoadingMainFrame() || this.contents.getURL() !== url.href) return false
     const args = [url.href, record.username, record.password].map((value) => JSON.stringify(value)).join(', ')
     return await this.contents.executeJavaScriptInIsolatedWorld(CREDENTIAL_WORLD, [
-      { code: `(${fillBrowserCredential.toString()})(${args})` },
+      { code: `(${fillBrowserCredential.toString()})(${args}, ${findBrowserLoginFields.toString()})` },
     ]).then((result) => result === true, () => false)
+  }
+
+  private async offerSubmittedLogin(frameUrl: string, value: unknown): Promise<void> {
+    const scope = this.credentialScope
+    const origin = browserCredentialOrigin(frameUrl)
+    if (!scope || !origin || this.closed || !this.view.getVisible() || !this.window.isFocused() || this.selection ||
+      (this.lockedOrigin && origin !== this.lockedOrigin) || !value || typeof value !== 'object') return
+    const candidate = value as Partial<BrowserCredentialInput>
+    const { username, password } = candidate
+    if (candidate.origin !== origin || typeof username !== 'string' || username.length > 512 ||
+      typeof password !== 'string' || !password || password.length > 4096) return
+
+    this.clearCredentialOffer()
+    const submission = Symbol()
+    this.submittedLogin = submission
+    // SSH 页面记录远端原始站点，临时转发端口下次可能变化。
+    const site = scope.forwardedOrigin ?? origin
+    const existing = await this.credentials.findAccount(scope.target, site, username)
+    if (this.submittedLogin !== submission || existing?.password === password) return
+    const id = randomUUID()
+    const timeout = setTimeout(() => this.clearCredentialOffer(), CREDENTIAL_OFFER_TIMEOUT_MS)
+    timeout.unref()
+    this.credentialOffer = { id, target: scope.target, input: { id: existing?.id, origin: site, username, password }, timeout }
+    this.report({ type: 'credential-offer', offer: { id, origin: site, username, update: !!existing } })
+  }
+
+  private clearCredentialOffer(): void {
+    this.submittedLogin = null
+    const offer = this.credentialOffer
+    if (!offer) return
+    clearTimeout(offer.timeout)
+    this.credentialOffer = null
+    this.report({ type: 'credential-offer', offer: null })
+  }
+
+  async answerCredentialOffer(id: string, save: boolean): Promise<boolean> {
+    const offer = this.credentialOffer
+    if (!offer || offer.id !== id || (save && !this.window.isFocused())) return false
+    this.clearCredentialOffer()
+    if (save) await this.credentials.save(offer.target, offer.input)
+    return true
   }
 
   openDocument(html: string): void {
     this.cancelSelection()
+    this.clearCredentialOffer()
     this.lockedOrigin = null
     // 文件文档不属于任何站点，不能填充网站账号。
     this.credentialScope = null
@@ -206,6 +264,7 @@ class DesktopBrowserPreview {
     if (this.closed) return
     this.closed = true
     this.selection = null
+    this.clearCredentialOffer()
     this.onClose()
     this.window.off('resize', this.updateBounds)
     this.window.off('hide', this.onWindowHidden)
@@ -325,7 +384,7 @@ class DesktopBrowserPreview {
   }
 }
 
-export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null): void {
+export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null, preloadDirectory: string): void {
   let preview: DesktopBrowserPreview | null = null
   const credentials = new BrowserCredentials()
   const senderWindow = (event: IpcMainInvokeEvent): BrowserWindow | null => {
@@ -346,7 +405,7 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
     }
     if (preview?.owner !== owner) {
       preview?.close()
-      preview = new DesktopBrowserPreview(window, owner, () => { preview = null })
+      preview = new DesktopBrowserPreview(window, owner, () => { preview = null }, credentials, join(preloadDirectory, 'browserLogin.cjs'))
     }
     const config = options && typeof options === 'object' ? options as Record<string, unknown> : {}
     preview.open(url, config.lockOrigin === true, browserCredentialTarget(config.credentialsTarget), browserCredentialOrigin(config.originalOrigin))
@@ -361,7 +420,7 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
     }
     if (preview?.owner !== owner) {
       preview?.close()
-      preview = new DesktopBrowserPreview(window, owner, () => { preview = null })
+      preview = new DesktopBrowserPreview(window, owner, () => { preview = null }, credentials, undefined)
     }
     preview.openDocument(html)
     return true
@@ -421,6 +480,10 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
   })
   ipcMain.handle('browser-preview:credentials-fill', (event, owner: unknown, id: unknown) => {
     if (!isCredentialId(id) || !senderWindow(event)?.isFocused()) return false
-    return active(event, owner)?.fillCredential(credentials, id) ?? false
+    return active(event, owner)?.fillCredential(id) ?? false
+  })
+  ipcMain.handle('browser-preview:credentials-answer-offer', (event, owner: unknown, id: unknown, save: unknown) => {
+    if (!isCredentialId(id) || typeof save !== 'boolean') return false
+    return active(event, owner)?.answerCredentialOffer(id, save) ?? false
   })
 }

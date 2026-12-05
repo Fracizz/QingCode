@@ -3,6 +3,8 @@ import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
+import { useDock } from '../../store/dock'
+import { openBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 import { BrowserAddressHistory, useBrowserAddressHistory } from './BrowserAddressHistory'
 
 it('只保留最近 100 条地址，按目标筛选，清空后重开也没有记录', async () => {
@@ -44,5 +46,23 @@ it('只保留最近 100 条地址，按目标筛选，清空后重开也没有�
     if (original === null) localStorage.removeItem(key)
     else localStorage.setItem(key, original)
     vi.unstubAllGlobals()
+  }
+})
+
+it('从应用打开的地址进入来源目标的历史', () => {
+  const key = 'qn.browser.address-history'
+  const stored = localStorage.getItem(key)
+  const dock = useDock.getState()
+  const preview = useBrowserPreview.getState()
+  try {
+    localStorage.removeItem(key)
+    openBrowserPreview('local', '/workspace', 'http://localhost:5173/login?redirect=/#private', { targetId: 'ssh', cwd: '/remote' })
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([{ target: 'ssh', url: 'http://localhost:5173/login' }])
+    expect(useBrowserPreview.getState().request?.initialUrl).toBe('http://localhost:5173/login?redirect=/#private')
+  } finally {
+    useBrowserPreview.setState(preview, true)
+    useDock.setState(dock, true)
+    if (stored === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, stored)
   }
 })

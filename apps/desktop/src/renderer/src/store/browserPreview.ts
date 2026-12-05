@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { toWorkspaceRoot } from '../features/explorer/treeModel'
+import { readWorkspaceBrowserAddress, rememberBrowserAddress, rememberWorkspaceBrowserAddress } from '../lib/browserAddresses'
 import { useDock } from './dock'
 
 export type BrowserPreviewRequest = {
   id: number
   scope: string
+  addressScope?: string
   targetId: string | null
   canAnnotate: boolean
   initialUrl?: string
@@ -29,12 +31,16 @@ export function openBrowserPreview(
   document?: BrowserPreviewDocument,
 ): void {
   const scope = browserPreviewScope(targetId, cwd)
+  const addressScope = source ? browserPreviewScope(source.targetId, source.cwd) : undefined
+  const previewTarget = source?.targetId ?? targetId
+  if (initialUrl && !document) rememberBrowserAddress(previewTarget ?? 'local', initialUrl)
   useBrowserPreview.setState({ request: {
     id: ++nextPreviewId,
     scope,
-    initialUrl,
+    addressScope,
+    initialUrl: document ? undefined : initialUrl ?? readWorkspaceBrowserAddress(addressScope ?? scope),
     document,
-    targetId: source?.targetId ?? targetId,
+    targetId: previewTarget,
     // 文档是 data: 页面，没有可写进批注的网址。
     canAnnotate: !document && !!cwd && (!source || browserPreviewScope(source.targetId, source.cwd) === scope),
   } })
@@ -48,7 +54,9 @@ export function closeBrowserPreview(): void {
 
 export function rememberBrowserPreviewUrl(id: number, url: string): void {
   const { request } = useBrowserPreview.getState()
-  if (request?.id === id && request.lastUrl !== url) useBrowserPreview.setState({ request: { ...request, lastUrl: url } })
+  if (request?.id !== id || request.document || request.lastUrl === url) return
+  rememberWorkspaceBrowserAddress(request.addressScope ?? request.scope, url)
+  useBrowserPreview.setState({ request: { ...request, lastUrl: url } })
 }
 
 export function restoreBrowserPreview(request: BrowserPreviewRequest): void {

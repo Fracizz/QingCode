@@ -24,11 +24,13 @@ export type BrowserPreviewEventPayload =
   | { type: 'selection'; selection: BrowserPreviewSelection }
   | { type: 'selection-cancelled' }
   | { type: 'window-hidden' }
+  | { type: 'credential-offer'; offer: BrowserCredentialOffer | null }
 
 export type BrowserPreviewEvent = { owner: string } & BrowserPreviewEventPayload
 
 export type BrowserCredential = { id: string; origin: string; username: string }
 export type BrowserCredentialInput = Omit<BrowserCredential, 'id'> & { id?: string; password: string }
+export type BrowserCredentialOffer = BrowserCredential & { update: boolean }
 
 export type BrowserCredentialImport = {
   id: string
@@ -51,6 +53,7 @@ export interface BrowserCredentialsApi {
   importCsv(target: string, importId: string, ids: string[], replace: boolean): Promise<BrowserCredentialImportResult>
   discardCsv(target: string, importId: string): Promise<void>
   fill(owner: string, id: string): Promise<boolean>
+  answerOffer(owner: string, id: string, save: boolean): Promise<boolean>
 }
 
 export interface BrowserPreviewApi {

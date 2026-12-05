@@ -24,6 +24,7 @@ it('预览 CSV，按筛选结果导入多条账号，再确认批量删除', asy
     importCsv: vi.fn<BrowserCredentialsApi['importCsv']>().mockResolvedValue({ accounts: entries.slice(0, 2), added: 2, updated: 0, skipped: 0 }),
     discardCsv: vi.fn<BrowserCredentialsApi['discardCsv']>().mockResolvedValue(undefined),
     fill: vi.fn<BrowserCredentialsApi['fill']>(),
+    answerOffer: vi.fn<BrowserCredentialsApi['answerOffer']>(),
   } satisfies BrowserCredentialsApi
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')]
     .find((element) => element.textContent === name)!
