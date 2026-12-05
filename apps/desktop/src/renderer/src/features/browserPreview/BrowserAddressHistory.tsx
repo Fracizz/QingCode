@@ -2,61 +2,19 @@ import { useId, useRef, useState } from 'react'
 import { History, Trash2, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { IconButton } from '../../components/ui'
-
-const HISTORY_KEY = 'qn.browser.address-history'
-const HISTORY_LIMIT = 100
-
-type AddressEntry = { target: string; url: string }
-
-function historyUrl(value: string): string | null {
-  try {
-    const url = new URL(value)
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || value.length > 4096) return null
-    // 登录回调可能把凭据放在查询参数或片段中，只记住可直接重访的地址。
-    return `${url.origin}${url.pathname}`
-  } catch {
-    return null
-  }
-}
-
-function readHistory(): AddressEntry[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]')
-    if (!Array.isArray(saved)) return []
-    return saved.flatMap((entry) => {
-      if (typeof entry?.target !== 'string' || typeof entry.url !== 'string') return []
-      const url = historyUrl(entry.url)
-      return url ? [{ target: entry.target, url }] : []
-    }).slice(0, HISTORY_LIMIT)
-  } catch {
-    return []
-  }
-}
-
-function writeHistory(entries: AddressEntry[]): void {
-  try {
-    if (entries.length) localStorage.setItem(HISTORY_KEY, JSON.stringify(entries))
-    else localStorage.removeItem(HISTORY_KEY)
-  } catch {
-    // 存储不可用时仍允许浏览网页。
-  }
-}
+import { readBrowserAddressHistory, rememberBrowserAddress, writeBrowserAddressHistory } from '../../lib/browserAddresses'
 
 export function useBrowserAddressHistory(target: string) {
-  const [entries, setEntries] = useState(readHistory)
-  const update = (next: AddressEntry[]) => {
+  const [entries, setEntries] = useState(readBrowserAddressHistory)
+  const update = (next: typeof entries) => {
+    writeBrowserAddressHistory(next)
     setEntries(next)
-    writeHistory(next)
   }
-  const remove = (url: string) => entries.filter((entry) => entry.target !== target || entry.url !== url)
   return {
     urls: entries.filter((entry) => entry.target === target).map((entry) => entry.url),
     hasEntries: entries.length > 0,
-    remember: (value: string) => {
-      const url = historyUrl(value)
-      if (url) update([{ target, url }, ...remove(url)].slice(0, HISTORY_LIMIT))
-    },
-    remove: (url: string) => update(remove(url)),
+    remember: (value: string) => setEntries(rememberBrowserAddress(target, value, entries)),
+    remove: (url: string) => update(entries.filter((entry) => entry.target !== target || entry.url !== url)),
     clear: () => update([]),
   }
 }

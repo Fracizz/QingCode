@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Globe, KeyRound, MousePointer2, RotateCw, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import type { BrowserPreviewEvent } from '../../../../shared/browserPreview'
+import type { BrowserCredentialOffer, BrowserPreviewEvent } from '../../../../shared/browserPreview'
 import type { BrowserPreviewDocument } from '../../store/browserPreview'
 import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
@@ -73,6 +73,7 @@ function BrowserPreviewSurface({
   const [input, setInput] = useState(previewDocument?.name ?? initialUrl ?? '')
   const [historyQuery, setHistoryQuery] = useState<string | null>(null)
   const [accountsOpen, setAccountsOpen] = useState(false)
+  const [credentialOffer, setCredentialOffer] = useState<BrowserCredentialOffer | null>(null)
   const [owner, setOwner] = useState<string | null>(null)
   const [status, setStatus] = useState<PageStatus>('empty')
   const [canGoBack, setCanGoBack] = useState(false)
@@ -132,6 +133,7 @@ function BrowserPreviewSurface({
     onNavigate?.(original.href)
     setInput(original.href)
     setStatus('opening')
+    setCredentialOffer(null)
     setError(null)
     setSuccess(0)
     try {
@@ -267,6 +269,9 @@ function BrowserPreviewSurface({
         setError(previewDocument ? t('无法在网页预览中打开此文件。') : t('无法打开网页。请检查网址或服务器。'))
         setStatus('failed')
         return
+      case 'credential-offer':
+        if (!resolvingAddress.current) setCredentialOffer(event.offer)
+        return
       case 'selection-cancelled':
         pickingDraft.current = null
         repickNote.current = null
@@ -296,6 +301,7 @@ function BrowserPreviewSurface({
         closePage()
         setHistoryQuery(null)
         setAccountsOpen(false)
+        setCredentialOffer(null)
         if (onClose) {
           onClose()
           return
@@ -506,6 +512,14 @@ function BrowserPreviewSurface({
     setHistoryQuery(null)
     void open(url, true)
   }
+  const answerCredentialOffer = async (offer: BrowserCredentialOffer, save: boolean) => {
+    const live = page.current
+    const answer = browser?.credentials?.answerOffer
+    if (!live || !answer) return
+    setCredentialOffer(null)
+    const saved = await answer(live.owner, offer.id, save).catch(() => false)
+    if (save && !saved && page.current === live) setError(t('无法保存刚提交的网站账号。请检查系统密码存储后重试。'))
+  }
   return (
     <section aria-label={t('浏览器')} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-qn-panel"
       onKeyDown={(event) => {
@@ -557,6 +571,16 @@ function BrowserPreviewSurface({
       {accountsOpen && browser?.credentials && <BrowserCredentialsDialog key={target} api={browser.credentials} target={target}
         currentOrigin={status === 'ready' && pageUrl ? parsePreviewAddress(pageUrl)?.origin : undefined}
         owner={status === 'ready' ? owner : null} trigger={accountButton} onClose={() => setAccountsOpen(false)} />}
+      {credentialOffer && owner && browser?.credentials && !pageCovered && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-qn-border px-3 py-2 text-ui-sm text-qn-text">
+          <p role="status" className="min-w-0 flex-1 break-all">
+            {credentialOffer.update ? t('更新网站密码？') : t('保存网站账号？')}{' '}
+            <bdi>{credentialOffer.origin}</bdi>{' · '}<bdi>{credentialOffer.username || t('仅密码')}</bdi>
+          </p>
+          <button type="button" className="qn-button-subtle" onClick={() => void answerCredentialOffer(credentialOffer, false)}>{t('暂不保存')}</button>
+          <button type="button" className="qn-button" onClick={() => void answerCredentialOffer(credentialOffer, true)}>{credentialOffer.update ? t('更新密码') : t('保存')}</button>
+        </div>
+      )}
       {error && <ErrorNote message={error} variant="inline" onClose={() => setError(null)} />}
       {/* 操作提示直接浮在网页底部；这里只留读屏状态，避免出现提示条时网页视图被挤压重排。 */}
       <p role="status" className="sr-only">{selecting ? t('点击网页中的元素开始批注，按 Esc 退出选取。') : ''}</p>

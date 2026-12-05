@@ -198,4 +198,8 @@ export class BrowserCredentials {
   async find(target: string, origin: string, id: string): Promise<SavedCredential | undefined> {
     return withFileMutation(this.file, async () => (await this.read()).find((record) => record.target === target && record.origin === origin && record.id === id))
   }
+
+  async findAccount(target: string, origin: string, username: string): Promise<SavedCredential | undefined> {
+    return withFileMutation(this.file, async () => (await this.read()).find((record) => record.target === target && record.origin === origin && record.username === username))
+  }
 }
