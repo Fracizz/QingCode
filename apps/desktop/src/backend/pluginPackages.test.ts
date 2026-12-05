@@ -24,7 +24,7 @@ it.each(['rg', 'ccusage'] as const)('%s 独立打包、校验发版附件及纯�
     const hash = createHash('sha256').update(archive).digest('hex')
     expect((await readFile(checksum, 'utf8')).trim().split(/\s+/)[0]).toBe(hash)
     const checkRelease = () => execFileSync(process.execPath, [
-      '--experimental-strip-types', 'scripts/upload-release-plugins.mjs', 'next-v0.0.5', '--dir', root, '--check',
+      '--experimental-strip-types', 'scripts/release-plugins.mjs', '--check', '--dir', root,
     ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     expect(checkRelease()).toContain(basename(artifact))
     const library = new PluginPackages(root)

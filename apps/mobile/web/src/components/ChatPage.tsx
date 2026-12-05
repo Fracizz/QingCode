@@ -1,5 +1,5 @@
-import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -27,6 +27,7 @@ import { FileActionsContext, MessageItem, type FileActions } from './MessageItem
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
+import { scrollToPendingCard, usePendingCardsInView } from './pendingCards'
 import { ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
@@ -34,7 +35,7 @@ import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
-import { Badge, Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
+import { Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
@@ -176,7 +177,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const [commandPending, setCommandPending] = useState(false)
   const activeCommand = commandDialog?.key === chatKey ? commandDialog.id : null
   const commandMessage = commandFeedback?.key === chatKey ? commandFeedback.message : null
-  const approvalsRef = useRef<HTMLDivElement>(null)
   const [chatFont] = useState(readChatFont)
   const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
   const previewKey = activeId && selectedTargetId
@@ -229,6 +229,12 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, relatedThreads),
     [items, selectedThreadId, relatedThreads])
   const approvals = view?.pendingApprovals ?? []
+  // 消息流里还没答的异步提问卡片数，与 ChatTranscript 的显示条件一致。
+  const asyncQuestionCards = useMemo(() => {
+    if (!AGENT_CAPABILITIES[selectedAgent].asyncQuestions) return 0
+    const { answered } = asyncQuestionAnswerState(items, queuedSends)
+    return items.filter((item) => item.kind === 'agent' && item.asyncQuestions?.some(({ id }) => !answered.has(id))).length
+  }, [selectedAgent, items, queuedSends])
   const running = view?.status === 'running'
   const interrupted = !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
@@ -297,6 +303,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         { targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId }, position) }
       : undefined,
   })
+  const pendingCards = approvals.length + asyncQuestionCards
+  const pendingCardsInView = usePendingCardsInView(scrollRef, pendingCards)
+  const attention = pendingCards > 0 && !pendingCardsInView ? {
+    kind: approvals.every((item) => item.questions?.length) ? 'answer' as const : 'approval' as const,
+    count: pendingCards,
+    onClick: () => scrollToPendingCard(scrollRef.current, jumpToLatest),
+  } : null
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
 
   useLayoutEffect(() => {
@@ -614,15 +627,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
-      {approvals.length > 0 && (
-        <button className="qn-row border-b border-qn-divider bg-qn-panel px-3 text-sm" type="button"
-          onClick={() => approvalsRef.current?.scrollIntoView({ block: 'nearest' })}>
-          <Badge tone="warn">{approvals.every((item) => item.questions?.length)
-            ? approvals.length === 1 ? t('1 项待回答') : t('{count} 项待回答', { count: approvals.length })
-            : approvals.length === 1 ? t('1 项待审批') : t('{count} 项待审批', { count: approvals.length })}</Badge>
-          <span className="min-w-0 flex-1 truncate text-qn-muted">{translateMessage(approvals[0]?.title ?? '')}</span><ChevronDown size={16} aria-hidden />
-        </button>
-      )}
       <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
@@ -645,7 +649,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
                   ? () => void cancelLocalDraftSend() : undefined}
                 requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
-                approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
+                onQuote={(text) => setQuote({ key: chatKey, text })}
                 revisionFor={revisionFor} forkAction={forkAction} />
               {lastVisible < timeline.length && (
                 <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
@@ -653,11 +657,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             </div>
           </div>
           {reconnectPull.indicator}
-          {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
+          {/* 右上角保留子代理记录入口，也会提示任务清单、后台任务和不在屏幕内的待回答、待审批。 */}
           <FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
               scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={relatedThreads}
-              rpc={eventsConnected && session?.opened ? session.rpc : null}
+              rpc={eventsConnected && session?.opened ? session.rpc : null} attention={attention}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
           </FileActionsContext.Provider>
           {(selection?.key === chatKey || awayFromBottom) && (

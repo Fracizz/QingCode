@@ -16,7 +16,9 @@ import { useState } from 'react'
 import { Button, Loading } from './ui'
 
 /** loading 为 true 时：尚无报表就显示加载行，已有报表则在标题旁提示刷新中，避免查询慢时卡片空白或跳动。 */
-export function UsageHistorySection({ report, installHint, loading }: { report?: UsageReport; installHint?: string; loading?: boolean }) {
+export type UsageInstallHint = { text: string; action?: { label: string; busy: boolean; onClick: () => void } }
+
+export function UsageHistorySection({ report, installHint, loading }: { report?: UsageReport; installHint?: UsageInstallHint; loading?: boolean }) {
   if (!report && !installHint && !loading) return null
   return (
     <section className="qn-usage-section" aria-label={t('目标机历史用量')}>
@@ -26,7 +28,11 @@ export function UsageHistorySection({ report, installHint, loading }: { report?:
         {!(loading && report) && report && <span className="qn-usage-note ml-auto">{usageReportSource(report)}</span>}
       </header>
       {loading && !report && <Loading text={t('正在读取历史用量…')} />}
-      {installHint && <p className="qn-usage-empty-text" role="status">{installHint}</p>}
+      {installHint && <p className="qn-usage-empty-text" role="status">{installHint.text}
+        {installHint.action && <Button variant="ghost" className="ml-2" disabled={installHint.action.busy} onClick={installHint.action.onClick}>
+          {installHint.action.label}
+        </Button>}
+      </p>}
       {report && <ImportedUsageDetails report={report} />}
     </section>
   )

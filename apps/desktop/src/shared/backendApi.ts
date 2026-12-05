@@ -281,6 +281,7 @@ export interface BackendMethods {
   'plugins.forget': { params: { platform: RgPluginPlatform; tool?: OfflinePluginTool }; result: void }
   'plugins.status': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
   'plugins.install': { params: { id: string; info: RgPluginInfo; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'plugins.installCcusage': { params: { id: string }; result: RgPluginStatus }
   'plugins.remove': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
   'usageReports.list': { params: { targetId: string; preferLive?: boolean; agent?: AgentKind; refresh?: boolean; timeZone?: string }; result: UsageReports }
   'usageReports.read': { params: { targetId: string; agent: AgentKind; refresh?: boolean; timeZone?: string }; result: CcusageReport | null }

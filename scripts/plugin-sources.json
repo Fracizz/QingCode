@@ -1,0 +1,16 @@
+{
+  "rg": {
+    "version": "16.0.0",
+    "verified": [
+      "win32-x64",
+      "linux-x64"
+    ]
+  },
+  "ccusage": {
+    "version": "20.1.2",
+    "verified": [
+      "win32-x64",
+      "linux-x64"
+    ]
+  }
+}

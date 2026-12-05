@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, turnRetryLabel, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
-import { useId, useMemo, useState, type RefObject } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
 import { copyWithFeedback } from '../clipboard'
@@ -35,7 +35,6 @@ type ChatTranscriptProps = {
   retry?: TurnRetry
   requestsOffline: boolean
   replyOffline: boolean
-  approvalsRef: RefObject<HTMLDivElement | null>
   onQuote: (text: string) => void
   revisionFor: (itemId: string) => { onResend?: (text: string, attachments: UserInput[]) => Promise<boolean>; resendNote?: string; revisionScope?: string }
   forkAction: (itemId: string) => (() => void) | undefined
@@ -44,7 +43,7 @@ type ChatTranscriptProps = {
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
   currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, retry, requestsOffline,
-  replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
+  replyOffline, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
   const send = useApp((s) => s.send)
@@ -80,7 +79,7 @@ export function ChatTranscript({
           : undefined
         const previous = offset > 0 ? timeline[index - 1] : undefined
         return (
-          <div key={entry.key} data-chat-entry={entry.key}
+          <div key={entry.key} data-chat-entry={entry.key} data-pending-card={answerState && questions?.length ? '' : undefined}
             className={!user && index >= enterFrom ? 'qn-message-enter' : undefined}>
             {answerState && questions?.length
               ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
@@ -116,7 +115,7 @@ export function ChatTranscript({
     {interrupted && !currentStopKey && <TurnInterrupted current />}
     {(turnError || retry) && <TurnErrorCard message={turnError} retrying={view?.status === 'running'} retry={retry} />}
     {approvals.length > 0 && (
-      <div ref={approvalsRef} className="space-y-3">
+      <div data-pending-card="" className="space-y-3">
         {approvals.map((approval) => approval.questions?.length ? (
           <UserInputCard key={String(approval.requestId)} approval={approval}
             submitting={Boolean(approvalSubmitting[String(approval.requestId)])}

@@ -296,3 +296,36 @@ it('状态胶囊长按后可拖动，保持在对话区内，靠近右缘松手�
     vi.unstubAllGlobals()
   }
 })
+
+it('待回答入口排在状态胶囊最下方，点一下回到卡片，处理前不自动收起', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const reveal = vi.fn()
+  const scrollRef = { current: null }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const render = (count: number, kind: 'answer' | 'approval' = 'answer') => root.render(
+    <StatusDock sheet={null} onSheetChange={() => undefined} scrollRef={scrollRef} running subagents={[]} rpc={null}
+      renderItem={() => null} plan={{ turnId: 'q', explanation: null, steps: [{ step: '等回答', status: 'inProgress' }] }}
+      attention={count ? { kind, count, onClick: reveal } : null} />)
+  try {
+    await act(() => render(2))
+    const labels = () => [...host.querySelectorAll('.qn-status-dock button')].map((item) => item.getAttribute('aria-label'))
+    expect(labels()).toEqual(['任务清单 0/1', '2 项待回答'])
+    await act(() => vi.advanceTimersByTime(DOCK_COLLAPSE_MS * 2))
+    expect(labels()).toEqual(['任务清单 0/1', '2 项待回答'])
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="2 项待回答"]')!.click())
+    expect(reveal).toHaveBeenCalledOnce()
+    await act(() => render(1, 'approval'))
+    expect(labels()).toEqual(['任务清单 0/1', '1 项待审批'])
+    // 卡片回到屏幕内后入口撤下，恢复原来的自动收起。
+    await act(() => render(0))
+    await act(() => vi.advanceTimersByTime(DOCK_COLLAPSE_MS))
+    expect(labels()).toEqual(['任务清单 0/1'])
+  } finally {
+    vi.useRealTimers()
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
