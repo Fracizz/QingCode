@@ -2,7 +2,7 @@ import { splitSkillTokens } from '@qn/codex-client'
 import { useLayoutEffect, useRef, useState, type KeyboardEventHandler } from 'react'
 import { useAtomicComposer } from './atomicComposer'
 
-export function RevisionEditor({ value, skills, label, className, disabled, autoFocus, onChange, onKeyDown }: {
+export function RevisionEditor({ value, skills, label, className, disabled, autoFocus, onChange, onKeyDownCapture }: {
   value: string
   skills: readonly { name: string }[]
   label: string
@@ -10,7 +10,7 @@ export function RevisionEditor({ value, skills, label, className, disabled, auto
   disabled: boolean
   autoFocus?: boolean
   onChange: (value: string) => void
-  onKeyDown?: KeyboardEventHandler<HTMLDivElement>
+  onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
 }) {
   const area = useRef<HTMLTextAreaElement>(null)
   const source = useRef<HTMLDivElement>(null)
@@ -21,7 +21,7 @@ export function RevisionEditor({ value, skills, label, className, disabled, auto
   }, [autoFocus])
   return (
     <div className={`qn-composer-editor qn-revision-editor ${className}`} data-composing={composing || undefined}
-      onKeyDown={onKeyDown} onMouseUp={(event) => event.stopPropagation()}>
+      onKeyDownCapture={onKeyDownCapture} onMouseUp={(event) => event.stopPropagation()}>
       <div ref={host} className="qn-atomic-host" />
       <textarea ref={area} aria-label={label} disabled={disabled} value={value} rows={4}
         className="qn-scroll block w-full resize-y overflow-x-hidden wrap-anywhere bg-transparent font-[inherit] outline-none"

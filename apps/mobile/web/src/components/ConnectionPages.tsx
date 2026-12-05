@@ -149,7 +149,7 @@ export function ConnectionsPage() {
                           <Badge tone={tone}>{label}</Badge>
                           {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
                         </span>
-                        {versionNotice && !incompatible && <span className="qn-subtitle">{versionNotice.message}</span>}
+                        {versionNotice && !incompatible && <span className="qn-connection-version">{versionNotice.message}</span>}
                       </span>
                     </button>
                     <Button variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"

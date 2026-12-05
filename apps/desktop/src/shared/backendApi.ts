@@ -19,6 +19,8 @@ export type AgentProjectAccess = { enabled: boolean; trustRoot?: string }
 export type SshTargetInput = {
   id?: string
   name: string
+  /** 编辑时省略则沿用原备注，空字符串清除。 */
+  note?: string
   host: string
   port: number
   username: string
@@ -30,6 +32,7 @@ export type SshTarget = {
   id: string
   kind: 'ssh'
   name: string
+  note?: string
   host: string
   port: number
   username: string
@@ -81,6 +84,7 @@ export type DirectTarget = {
   id: string
   kind: 'direct'
   name: string
+  note?: string
   host: string
   port: number
   /** 证书 DER 的 SHA-256，小写十六进制 */
@@ -91,6 +95,8 @@ export type DirectTargetInput = {
   id?: string
   kind: 'direct'
   name: string
+  /** 编辑时省略则沿用原备注，空字符串清除。 */
+  note?: string
   host: string
   port: number
   fingerprint: string

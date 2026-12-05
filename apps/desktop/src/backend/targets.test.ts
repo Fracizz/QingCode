@@ -363,18 +363,21 @@ describe('TargetManager', () => {
       await manager.request('local', 'codex.open', {})
       hooks[0]?.onCodexRecv(7, { method: 'turn/completed' }, 'codex')
       hooks[0]?.onClose(new Error('连接中断'))
-      expect(manager.getState('local')).toBe('error')
-      expect(emitted.some((e) => e.name === 'target.state' &&
-        (e.payload as { detail?: string }).detail === '连接中断')).toBe(true)
+      expect(manager.getState('local')).toBe('connecting')
+      expect(emitted.at(-1)).toEqual({
+        name: 'target.state',
+        payload: { id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' },
+      })
 
       await vi.advanceTimersByTimeAsync(1000)
       expect(links).toHaveLength(2)
       expect(links[1]?.requests[0]).toEqual({ method: 'codex.attach', params: { sinceSeq: 7 } })
       expect(manager.getState('local')).toBe('ready')
-      expect(emitted).toContainEqual({
-        name: 'target.state',
-        payload: { id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' },
-      })
+      expect(emitted.filter((e) => e.name === 'target.state').map((e) => e.payload)).toEqual([
+        { id: 'local', state: 'ready' },
+        { id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' },
+        { id: 'local', state: 'ready' },
+      ])
     } finally {
       manager.shutdown()
       vi.useRealTimers()
@@ -438,36 +441,73 @@ describe('TargetManager', () => {
     }
   })
 
-  it('已建立连接断开后，重试失败仍按退避继续重试', async () => {
+  it('SSH 自动重连失败后保留错误提示，后续部署进度不会覆盖它', async () => {
     vi.useFakeTimers()
-    const links: FakeLink[] = []
-    const hooks: LinkHooks[] = []
-    let attempts = 0
+    const emit = vi.fn()
+    const first = new FakeLink()
+    const restored = new FakeLink()
+    let finish!: (link: TargetLink) => void
+    const pending = new Promise<TargetLink>((resolve) => { finish = resolve })
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
+      .mockResolvedValueOnce(first)
+      .mockImplementationOnce(async ({ hooks }) => {
+        hooks.onState('connecting', 'SSH 转发连接 daemon')
+        throw new ServerClientError('closed', 'server 连接已关闭')
+      })
+      .mockImplementationOnce(({ hooks }) => {
+        hooks.onState('deploying', '正在检查 Server 版本')
+        return pending
+      })
+    const target: SshTarget = { kind: 'ssh', id: 'remote', name: '远程', host: 'example.test', port: 22,
+      username: 'dev', auth: { kind: 'agent' }, autoConnectOnStartup: false }
     const manager = new TargetManager({
-      userData: '',
-      resourcesPath: '',
-      electronPath: '',
-      appVersion: '',
-      emit: () => {},
-      createLocal: async (ctx) => {
-        attempts++
-        // 第二次（第一次重连）模拟远端仍不可用，第三次恢复。
-        if (attempts === 2) throw new Error('远端暂不可用')
-        hooks.push(ctx.hooks)
-        const link = new FakeLink()
-        links.push(link)
-        return link
-      },
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '', emit, createSsh,
     })
     try {
-      await manager.connect(LOCAL_TARGET, {})
-      expect(manager.getState('local')).toBe('ready')
-      hooks[0]?.onClose(new Error('连接中断'))
+      await manager.connect(target, {})
+      const reconnectStartedAt = Date.now()
+      createSsh.mock.calls[0]?.[0].hooks.onClose(new Error('连接中断'))
+      expect(manager.getState(target.id)).toBe('connecting')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(manager.getState('local')).toBe('error')
+      expect(emit).toHaveBeenLastCalledWith('target.state', {
+        id: target.id, state: 'error', detail: 'server 连接已关闭', reconnectStartedAt,
+      })
+
+      emit.mockClear()
       await vi.advanceTimersByTimeAsync(2000)
+      expect(createSsh).toHaveBeenCalledTimes(3)
+      expect(manager.getState(target.id)).toBe('error')
+      expect(emit).not.toHaveBeenCalled()
+      await expect(manager.forceUpdate(target.id)).rejects.toMatchObject({ code: 'target_busy' })
+      const ready = manager.waitUntilReady(target.id)
+      finish(restored)
+      await expect(ready).resolves.toBeUndefined()
+      expect(manager.getState(target.id)).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('短时间反复断线时继续增加退避，稳定连接 30 秒后恢复 1 秒', async () => {
+    vi.useFakeTimers()
+    const { manager, links, hooks } = harness()
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      hooks[0]?.onClose()
+      await vi.advanceTimersByTimeAsync(1000)
       expect(links).toHaveLength(2)
-      expect(manager.getState('local')).toBe('ready')
+
+      hooks[1]?.onClose()
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(links).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(links).toHaveLength(3)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      hooks[2]?.onClose()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(links).toHaveLength(4)
     } finally {
       manager.shutdown()
       vi.useRealTimers()

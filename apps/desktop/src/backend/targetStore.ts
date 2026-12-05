@@ -11,6 +11,7 @@ import {
   type SshTargetInput,
   type Target,
 } from '../shared/backendApi'
+import { isTargetNote } from '../shared/targetNote'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
 import { parseAgentProjectAccess } from './targetInput'
 
@@ -38,11 +39,13 @@ function parseSshTarget(x: unknown): SshTarget | null {
   if (!auth) return null
   const direct = parseSshDirect(x.direct)
   const agentProjects = parseAgentProjectAccess(x.agentProjects)
+  const note = isTargetNote(x.note) ? x.note.trim() : ''
   // 只保留已知字段，避免把旧版本残留的密码写回磁盘。
   return {
     id: x.id,
     kind: 'ssh',
     name: x.name,
+    ...(note ? { note } : {}),
     host: x.host,
     port: x.port,
     username: x.username,
@@ -84,8 +87,9 @@ function parseDirectTarget(x: unknown): DirectTarget | null {
   if (typeof x.name !== 'string' || typeof x.host !== 'string') return null
   if (typeof x.port !== 'number' || !Number.isInteger(x.port)) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
+  const note = isTargetNote(x.note) ? x.note.trim() : ''
   // token 只在 secrets 里，白名单重建避免写回磁盘。
-  return { id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint }
+  return { id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint, ...(note ? { note } : {}) }
 }
 
 function parseRemoteTarget(x: unknown): SshTarget | DirectTarget | null {
@@ -123,12 +127,14 @@ export function upsertTarget(
   const id = input.id && input.id !== 'local' ? input.id : newId
   // 编辑连接表单时保留单独管理的自动连接和直连设置。
   const previous = targets.find((t) => t.id === id)
-  const { autoConnectOnStartup, direct } = previous?.kind === 'ssh' ? previous : {}
+  const { autoConnectOnStartup, direct, note: previousNote } = previous?.kind === 'ssh' ? previous : {}
   const agentProjects = input.agentProjects ?? (previous?.kind === 'ssh' ? previous.agentProjects : undefined)
+  const note = input.note ?? previousNote
   const next: SshTarget = {
     id,
     kind: 'ssh',
     name: input.name,
+    ...(note ? { note } : {}),
     host: input.host,
     port: input.port,
     username: input.username,
@@ -150,10 +156,13 @@ export function upsertDirectTarget(
   newId: string
 ): { targets: Target[]; target: DirectTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
+  const previous = targets.find((t) => t.id === id)
+  const note = input.note ?? (previous?.kind === 'direct' ? previous.note : undefined)
   const next: DirectTarget = {
     id,
     kind: 'direct',
     name: input.name,
+    ...(note ? { note } : {}),
     host: input.host,
     port: input.port,
     fingerprint: input.fingerprint,

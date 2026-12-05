@@ -52,10 +52,17 @@
   gap: 4px;
 }
 
-.qn-connection-address {
-  font-size: 12px;
+:is(.qn-connection-address, .qn-connection-version) {
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.qn-connection-address { font-size: 12px; }
+
+.qn-connection-version {
+  font-size: 11px;
+  color: var(--color-qn-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .qn-connection-status {

@@ -1625,8 +1625,11 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 }
 
 .qn-project-tree [data-sort-row] { position: relative; }
-.qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
+.qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"],
+.qn-host-group [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
 .qn-project-tree[data-sort-compact] > [data-sort-row] > .qn-collapse { display: none; }
+.qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-project-tree,
+.qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-target-section > [role="alert"] { display: none; }
 [data-sorting] > [data-dragging] {
   z-index: 2;
   border-radius: var(--radius-lg);

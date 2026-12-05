@@ -10,6 +10,7 @@ import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
+import { orderByIds } from '../../lib/listOrder'
 import { projectRecency } from '../../lib/projectRecency'
 import { isServerUpdatePending, isTargetActive } from '../../lib/targetStatus'
 import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
@@ -31,6 +32,7 @@ import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
 import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
+import { useSidebarSort } from './useSidebarSort'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -93,6 +95,8 @@ export function Sidebar({
   const setWidth = useUi((s) => s.setSidebarWidth)
   const targets = useTargets((s) => s.targets)
   const sidebarIds = useTargets((s) => s.sidebarIds)
+  const sidebarOrder = useTargets((s) => s.sidebarOrder)
+  const moveSidebarTarget = useTargets((s) => s.moveSidebarTarget)
   const selectedId = useTargets((s) => s.selectedId)
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
@@ -143,7 +147,6 @@ export function Sidebar({
     }
     return result
   }, [activeProjects])
-  const orderedTargets = activePaths ? activeFirst(shown, (target) => activePaths.has(target.id)) : shown
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const setTargetCollapsed = (id: string, isCollapsed: boolean) =>
     setCollapsed((list) => {
@@ -158,6 +161,8 @@ export function Sidebar({
     })
   const [layout, setLayout] = useState(readLayout)
   const grouped = layout === 'grouped'
+  const baseTargets = grouped ? orderByIds(shown, sidebarOrder) : shown
+  const orderedTargets = activePaths ? activeFirst(baseTargets, (target) => activePaths.has(target.id)) : baseTargets
   const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
   const isTargetCollapsed = (id: string) => collapsed.includes(id) && revealTargetId !== id
   const visibleTargetIds = shown.filter(({ id }) => !grouped || !isTargetCollapsed(id)).map(({ id }) => id)
@@ -228,6 +233,9 @@ export function Sidebar({
     </>
   )
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
+  const hostSort = useSidebarSort(grouped && !keyword ? orderedTargets.map(({ id }) => ({
+    id, group: activePaths?.has(id) ? 1 : 0,
+  })) : [], moveSidebarTarget)
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
@@ -490,16 +498,17 @@ export function Sidebar({
               ))}
             </div>
           )}
-          {grouped ? orderedTargets.map((target) => {
+          {grouped ? orderedTargets.map((target, index) => {
             const isCollapsed = isTargetCollapsed(target.id)
             return (
-              <section key={target.id} aria-label={targetDisplayName(target)} className="qn-host-group">
+              <section key={target.id} aria-label={targetDisplayName(target)} className="qn-host-group relative" data-sort-row={target.id}>
                 <TargetSectionHeader
                   target={target}
                   actions={targetActions}
                   collapsed={isCollapsed}
                   hasActiveSessions={isCollapsed && activePaths?.has(target.id)}
                   onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
+                  sortProps={keyword ? undefined : hostSort.handle(index)}
                 />
                 {!isCollapsed && (
                   <ProjectTree

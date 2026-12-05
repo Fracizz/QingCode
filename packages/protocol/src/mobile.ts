@@ -3,7 +3,14 @@ import type { JsonRpcResponse } from './jsonrpc'
 
 const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
 export type TargetState = typeof targetStates[number]
-export type TargetStateEvent = { id: string; state: TargetState; detail?: string; serverUpToDate?: boolean }
+export type TargetStateEvent = {
+  id: string
+  state: TargetState
+  detail?: string
+  serverUpToDate?: boolean
+  /** 自动重连仍在后台进行时，记录本次断线的时间。 */
+  reconnectStartedAt?: number
+}
 export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
 
 export function isTargetState(value: unknown): value is TargetState {

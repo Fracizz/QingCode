@@ -3,7 +3,7 @@ import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, type ServerNotification } from '@qn/codex-client'
-import { LOCAL_TARGET, type Project, type SshTarget } from '../../../../shared/backendApi'
+import { LOCAL_TARGET, type Project, type SshTarget, type TargetStateEvent } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { AppUpdateDialog } from '../../features/updates/AppUpdateDialog'
 import componentsEn from '../../i18n/components.en'
@@ -19,6 +19,7 @@ import { useUi } from '../../store/ui'
 import { TooltipProvider, tooltipDelay } from '../primitives'
 import { ProjectTree } from './ProjectTree'
 import { Sidebar } from './Sidebar'
+import { TargetConnectError } from './TargetSwitcher'
 
 /** 通过工作区“筛选”菜单切换显示方式或排序。 */
 async function pickFilter(host: HTMLElement, label: string) {
@@ -27,6 +28,109 @@ async function pickFilter(host: HTMLElement, label: string) {
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((element) => element.textContent === label)!
   await act(() => item.click())
 }
+
+it('工作区可单独关闭主机连接失败提示，切换布局后保持关闭', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalTargets = useTargets.getState()
+  const layoutKey = 'qn-sidebar-workspace-layout'
+  const originalLayout = localStorage.getItem(layoutKey)
+  localStorage.setItem(layoutKey, 'mixed')
+  const remote: SshTarget = { id: 'failed-remote', kind: 'ssh', name: '远端一', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  const other = { ...remote, id: 'other-remote', name: '远端二' }
+  const detail = 'SSH 连接失败：Connection lost before handshake'
+  const status = { id: remote.id, state: 'error', detail } as const
+  useTargets.setState({
+    targets: [LOCAL_TARGET, remote, other], sidebarIds: [remote.id, other.id], loaded: true,
+    states: { [remote.id]: status, [other.id]: { ...status, id: other.id } },
+    connectErrors: { [remote.id]: detail, [other.id]: detail },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onConnect = vi.fn()
+  const noop = () => {}
+  const group = (target: SshTarget) => host.querySelector(`section[aria-label="${target.name}"]`)
+
+  try {
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={onConnect} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    const close = group(remote)?.querySelector<HTMLButtonElement>('button[aria-label="关闭提示"]')
+    expect(close).toBeTruthy()
+    await act(() => close?.click())
+    expect(group(remote)?.querySelector('[role="alert"]')).toBeNull()
+    expect(group(other)?.querySelector('[role="alert"]')?.textContent).toContain(detail)
+    expect(useTargets.getState().states[remote.id]).toEqual(status)
+    expect(useTargets.getState().connectErrors[remote.id]).toBe(detail)
+    expect(onConnect).not.toHaveBeenCalled()
+
+    await pickFilter(host, '按主机分组')
+    expect(group(remote)?.querySelector('[role="alert"]')).toBeNull()
+    const retry = group(other)?.querySelector<HTMLButtonElement>('button[aria-label="重试"]')
+    expect(retry).toBeTruthy()
+    await act(() => retry?.click())
+    expect(onConnect).toHaveBeenCalledExactlyOnceWith(other.id)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    if (originalLayout === null) localStorage.removeItem(layoutKey)
+    else localStorage.setItem(layoutKey, originalLayout)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('工作区仅在自动重连超过五秒后显示错误，恢复连接后清除', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const originalTargets = useTargets.getState()
+  const target: SshTarget = { id: 'remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  useTargets.setState({ targets: [target] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const alert = () => host.querySelector('[role="alert"]')
+  const publish = (state: TargetStateEvent['state'], reconnectStartedAt?: number, detail = '连接已断开') => act(() => {
+    useTargets.setState({
+      states: { [target.id]: { id: target.id, state, reconnectStartedAt } },
+      connectErrors: state === 'error' ? { [target.id]: detail } : {},
+    })
+  })
+  const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+
+  try {
+    await act(() => root.render(<TargetConnectError targetId={target.id} withName onRetry={vi.fn()} />))
+    const firstDisconnect = Date.now()
+    await advance(1000)
+    await publish('error', firstDisconnect)
+    expect(alert()).toBeNull()
+    await advance(2000)
+    await publish('ready')
+    await advance(2000)
+    expect(alert()).toBeNull()
+
+    const nextDisconnect = Date.now()
+    await advance(1000)
+    await publish('error', nextDisconnect)
+    await advance(2000)
+    await publish('error', nextDisconnect, 'server 连接已关闭')
+    await advance(1999)
+    expect(alert()).toBeNull()
+    await advance(1)
+    const visible = alert()
+    expect(visible?.textContent).toBe('远端: server 连接已关闭')
+    await publish('error', nextDisconnect)
+    expect(alert()).toBe(visible)
+    await publish('ready')
+    expect(alert()).toBeNull()
+
+    await publish('error')
+    expect(alert()?.textContent).toBe('远端: 连接已断开')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('侧栏底部图标提供可访问名称和应用内提示，并打开对应入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -350,6 +454,91 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('按主机分组时可拖动整组并用键盘排序，主机顺序单独保存', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const layoutKey = 'qn-sidebar-workspace-layout'
+  const collapsedKey = 'qn-sidebar-collapsed-targets'
+  const orderKey = 'qn-sidebar-target-order'
+  const storage = [layoutKey, collapsedKey, orderKey].map((key) => [key, localStorage.getItem(key)] as const)
+  const remote: SshTarget = { id: 'host-one', kind: 'ssh', name: '主机一', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  const other = { ...remote, id: 'host-two', name: '主机二' }
+  const added = { ...remote, id: 'host-three', name: '主机三' }
+  const collapsed = [LOCAL_TARGET.id, other.id, added.id]
+  localStorage.setItem(layoutKey, 'grouped')
+  localStorage.setItem(collapsedKey, JSON.stringify(collapsed))
+  useTargets.setState({ targets: [LOCAL_TARGET, remote, other], sidebarIds: [remote.id, other.id], sidebarOrder: [], selectedId: 'local', loaded: true })
+  useProjects.setState({ byTarget: {}, load: vi.fn(async () => undefined) })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const noop = () => {}
+  const rows = () => [...host.querySelectorAll<HTMLElement>('.qn-host-group')]
+  const order = () => rows().map((row) => row.dataset.sortRow)
+  const pointer = (element: EventTarget, type: string, clientY: number) => act(() => {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY }))
+  })
+
+  try {
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    expect(order()).toEqual(['local', remote.id, other.id])
+    const source = rows()[1]!
+    const header = source.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    const projectTree = source.querySelector('.qn-project-tree')!
+    const list = source.closest<HTMLElement>('.qn-scroll')!
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 260, 400))
+    rows().forEach((row) => vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => {
+      const current = rows()
+      const index = current.indexOf(row)
+      const extra = list.dataset.sortCompact ? 0 : 80
+      const shift = parseFloat(row.style.transform.slice('translateY('.length)) || 0
+      const top = 100 + index * 40 + (index > current.indexOf(source) ? extra : 0) - list.scrollTop + shift
+      return new DOMRect(0, top, 250, 40 + (row === source ? extra : 0))
+    }))
+    await pointer(header, 'pointerdown', 156)
+    await pointer(window, 'pointermove', 196)
+    expect(list.dataset.sortCompact).toBe('true')
+    expect(source.style.transform).toBe('translateY(40px)')
+    expect(rows()[2]?.style.transform).toBe('translateY(-40px)')
+    await pointer(window, 'pointercancel', 196)
+    expect(order()).toEqual(['local', remote.id, other.id])
+    expect(list.dataset.sortCompact).toBeUndefined()
+
+    await pointer(header, 'pointerdown', 156)
+    await pointer(window, 'pointermove', 196)
+    await pointer(window, 'pointerup', 196)
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+    await act(() => header.dispatchEvent(click))
+    expect(click.defaultPrevented).toBe(true)
+    expect(order()).toEqual(['local', other.id, remote.id])
+    expect(source.querySelector('.qn-project-tree')).toBe(projectTree)
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    expect(localStorage.getItem(collapsedKey)).toBe(JSON.stringify(collapsed))
+    expect(localStorage.getItem(orderKey)).toBe(JSON.stringify(order()))
+
+    const localHeader = rows()[0]!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    await act(() => localHeader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true })))
+    expect(order()).toEqual([other.id, 'local', remote.id])
+    await act(() => useTargets.setState({ targets: [LOCAL_TARGET, remote, other, added], sidebarIds: [remote.id, other.id, added.id] }))
+    expect(order()).toEqual([other.id, 'local', remote.id, added.id])
+    await pickFilter(host, '按项目显示')
+    expect(rows()).toHaveLength(0)
+    await pickFilter(host, '按主机分组')
+    expect(order()).toEqual([other.id, 'local', remote.id, added.id])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    for (const [key, value] of storage) {
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, value)
+    }
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
     vi.unstubAllGlobals()
   }
 })

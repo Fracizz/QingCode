@@ -593,7 +593,7 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
   }
 })
 
-it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立即显示', async (kind) => {
+it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并查看及编辑备注', async (kind) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
@@ -606,9 +606,14 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
     ? { id: 'new-ssh', kind, name: '开发主机', host: 'dev.example', port: 22, username: 'root', auth: { kind: 'password' } }
     : { id: 'new-direct', kind, name: '直连主机', host: 'direct.example', port: 47390, fingerprint: 'ab'.repeat(32) }
   const connect = vi.fn(async () => undefined)
+  let savedNote: string | undefined
   rpc.mockClear().mockImplementation(async (method, params) => {
     if (method === 'target.test') return { os: 'Linux', nodeVersion: '26' }
-    if (method === 'targets.save') return remote
+    if (method === 'targets.save') {
+      const { note } = params as { note?: string }
+      if (note !== undefined) savedNote = note || undefined
+      return { ...remote, note: savedNote }
+    }
     return fallback(method, params)
   })
   useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: LOCAL_TARGET.id, prompts: [], sidebarIds: [],
@@ -622,6 +627,8 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set?.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }
+  const noteInput = (form: ParentNode) => [...form.querySelectorAll('label')]
+    .find((label) => label.textContent === '备注（可选）')!.control as HTMLTextAreaElement
 
   try {
     await act(() => root.render(<App />))
@@ -651,17 +658,37 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
       })
     }
 
-    await act(() => button(form, '保存并连接').click())
-    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ name: remote.name, host: remote.host }))
+    const note = '𠮷'.repeat(200)
+    const save = button(form, '保存并连接')
+    await act(() => fill(noteInput(form), `${note}字`))
+    expect(save.disabled).toBe(true)
+    expect(noteInput(form).getAttribute('aria-invalid')).toBe('true')
+    await act(() => fill(noteInput(form), note))
+    expect(save.disabled).toBe(false)
+    await act(() => save.click())
+    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ name: remote.name, host: remote.host, note }))
     expect(connect).toHaveBeenCalledWith(remote.id, remote.kind === 'ssh' ? { password: 'test-password', remember: true } : {})
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect([...settings.querySelectorAll('section li')].map((item) => item.textContent)).toEqual([
-      expect.stringContaining('本机进程'),
-      expect.stringContaining(`${remote.host}:${remote.port}`),
-    ])
+    const [localRow, remoteRow] = settings.querySelectorAll('section li')
+    expect(localRow?.textContent).toContain('本机进程')
+    expect(remoteRow?.textContent).toContain(`${remote.host}:${remote.port}`)
+    expect(remoteRow?.textContent).toContain(note)
     await act(async () => {
       await vi.waitFor(() => expect(document.activeElement).toBe(add))
     })
+
+    rpc.mockClear()
+    connect.mockClear()
+    await act(() => button(remoteRow!, '编辑').click())
+    const edit = document.querySelector('[role="dialog"]')!
+    expect(noteInput(edit).value).toBe(note)
+    await act(() => fill(noteInput(edit), ''))
+    await act(() => button(edit, '保存').click())
+    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ id: remote.id, note: '' }))
+    expect(rpc).not.toHaveBeenCalledWith('target.test', expect.anything())
+    expect(connect).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(remoteRow?.textContent).not.toContain(note)
   } finally {
     await act(() => root.unmount())
     host.remove()

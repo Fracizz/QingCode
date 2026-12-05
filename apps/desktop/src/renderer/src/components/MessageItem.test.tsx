@@ -5,6 +5,7 @@ import type { ItemView } from '@qn/codex-client'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { useSettings } from '../features/settings/settingsStore'
 import { subscribeOpen } from '../features/workspace/openers'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
 import { useChatHistory } from './useChatHistory'
@@ -288,6 +289,8 @@ it('编辑消息时保留输入框的选区和焦点，并用修订后的文字�
     })
     await enter(' ')
     expect(send.disabled).toBe(true)
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(onEdit).not.toHaveBeenCalled()
     const text = '十分钟刷一次'
     await enter(text)
     expect(focus).not.toHaveBeenCalled()
@@ -299,6 +302,52 @@ it('编辑消息时保留输入框的选区和焦点，并用修订后的文字�
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { sendKey: 'enter', newline: { shiftKey: true }, send: {} },
+  { sendKey: 'ctrlEnter', newline: {}, send: { ctrlKey: true } },
+  { sendKey: 'ctrlEnterNewline', newline: { ctrlKey: true }, send: {} },
+] as const)('编辑正文遵循 $sendKey 发送快捷键，并保留换行', async ({ sendKey, newline, send }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const { settings } = useSettings.getState()
+  useSettings.setState({ settings: { ...settings, general: { ...settings.general, sendKey } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const text = '第一行 第二行'
+  const revised = '第一行\n第二行'
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'message', text }} onEdit={onEdit} />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    const area = host.querySelector('textarea')!
+    const content = host.querySelector('.cm-content')!
+    const pressEnter = (options: KeyboardEventInit) => act(() => {
+      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }))
+    })
+
+    await pressEnter({ ...send, isComposing: true })
+    await pressEnter({ ...send, repeat: true })
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(area.value).toBe(text)
+
+    await act(() => area.setSelectionRange(3, 4))
+    await pressEnter(newline)
+    expect(area.value).toBe(revised)
+    expect(onEdit).not.toHaveBeenCalled()
+    await pressEnter(send)
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(revised, [{ type: 'text', text: revised, text_elements: [] }])
+    expect(host.querySelector('textarea')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettings.setState({ settings })
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
     vi.unstubAllGlobals()
   }
 })
