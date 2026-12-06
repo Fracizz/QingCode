@@ -19,4 +19,6 @@ New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes
 
 输出 `pure logic tests passed` 即通过。真机应覆盖扫码应用可用与不可用、冷启动深链、多图选择及取消、完整下载及取消（含切后台、划掉任务后继续下载，通知栏取消，常见扩展名不被追加 .bin）、中文键盘及旋转，以及 APK 签名不符和系统安装确认。语言方面覆盖系统首选语言为中文、其他语言（次选含中文）时的通知渠道名、常驻通知和安装 Toast，以及应用内切换后正在运行的通知随之更新。
 
+从更新弹层开始下载后点「后台下载」，锁屏或划掉任务。再次打开「关于与更新」可读取同一下载的进度，下载完成后仍需点按安装并通过系统确认。分别测试弱网、切换路由和 Android 13 及以上允许或拒绝通知权限。下载继续与否以应用内进度和已校验的结果为准。
+
 覆盖安装使用已发布的 Rust 0.1.23 APK 作基线。对两个 APK 执行 `aapt2 dump badging` 和 `apksigner verify --print-certs`，确认包名和证书 SHA-256 一致、新包的 `versionCode` 更大。真机先装 Rust 版，再安装新版，检查系统显示更新且桌面只有一个 QingCode 图标。再以更高版本号重复，确认新版可继续覆盖升级。

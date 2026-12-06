@@ -3018,7 +3018,11 @@ export const useApp = create<AppState>((set, get, api) => {
       }))
       const task = (async () => {
         try {
-          const models = toModelOptions(await listModels(session.rpc), agent)
+          // 旧网关通过事件流返回模型。断线后结束本次读取，重连时不再复用旧请求。
+          const raw = await listModels({
+            request: (method, params) => desktopConnection.whileConnected(() => session.rpc.request(method, params)),
+          })
+          const models = toModelOptions(raw, agent)
           if (!isCurrent()) return
           set((state) => ({
             models: { ...state.models, [key]: { models, loading: false, error: null, loadedAt: Date.now() } },

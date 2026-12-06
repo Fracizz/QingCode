@@ -1,11 +1,13 @@
 package com.qingcode.next;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.net.Uri;
@@ -147,7 +149,7 @@ public final class NativeBridge {
         try {
           long now = System.currentTimeMillis();
           for (EventStream stream : streams.values()) stream.checkIdle(now);
-          updates.releaseExpired();
+          AppUpdates.releaseExpired();
         } catch (RuntimeException ignored) {
           // 单个流异常不能让定时看门狗退出。
         }
@@ -221,7 +223,6 @@ public final class NativeBridge {
     DesktopConnectionService.clearEndpoint(this);
     abortLatestDial();
     activityRequests.close();
-    updates.close();
     for (EventStream stream : streams.values()) stream.stop(null, false);
     streams.clear();
     executor.shutdownNow();
@@ -322,17 +323,38 @@ public final class NativeBridge {
     if ("clipboard.read".equals(method)) return readClipboard();
     if ("clipboard.write".equals(method)) return writeClipboard(params);
     if ("images.pick".equals(method)) return inputs.pickImages(params);
-    if ("download.start".equals(method)) return downloads.start(params);
+    if ("download.start".equals(method)) {
+      Object result = downloads.start(params);
+      if (result != JSONObject.NULL) requestDownloadNotifications();
+      return result;
+    }
     if ("download.status".equals(method)) return downloads.status(params);
     if ("download.cancel".equals(method)) return downloads.cancel(params);
     if ("updates.status".equals(method)) return updates.status();
     if ("updates.releaseMetadata".equals(method)) return updates.releaseMetadata(params);
-    if ("updates.releaseDownload".equals(method)) return updates.releaseDownload(params);
-    if ("updates.progress".equals(method)) return updates.progress();
+    if ("updates.releaseDownload".equals(method)) {
+      Object result = AppUpdateDownloadService.enqueue(appContext, params);
+      requestDownloadNotifications();
+      return result;
+    }
+    if ("updates.progress".equals(method)) return AppUpdateDownloadService.status();
     if ("updates.install".equals(method)) return updates.install(params);
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);
     throw new BridgeException("unsupported", "不支持的原生方法");
+  }
+
+  private void requestDownloadNotifications() {
+    if (Build.VERSION.SDK_INT < 33) return;
+    activity.runOnUiThread(() -> {
+      if (!callback.canShowSystemUi() ||
+        activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+      var preferences = activity.getSharedPreferences("app_preferences", Context.MODE_PRIVATE);
+      if (preferences.getBoolean("download_notifications_requested", false)) return;
+      preferences.edit().putBoolean("download_notifications_requested", true).apply();
+      // 通知授权仅影响提醒，下载已由前台服务接管。
+      activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 322);
+    });
   }
 
   private Object pair(JSONObject params) throws Exception {

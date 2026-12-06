@@ -277,6 +277,7 @@ const STALE_STREAM_MS = 45_000
 // 回到前台时更严格：超过一次心跳间隔加余量仍无帧，就不再信任这条流。
 const RESUME_STALE_MS = 25_000
 const WATCHDOG_INTERVAL_MS = 15_000
+const STALLED_DIAL_RETRY_MS = 10_000
 
 export class EventStreamController {
   private stream: string | null = null
@@ -287,7 +288,7 @@ export class EventStreamController {
   private generation = 0
   private stopped = true
   private lastMessageAt = 0
-  private opening: { controller: AbortController; ready: Promise<void> } | null = null
+  private opening: { controller: AbortController; ready: Promise<void>; startedAt: number } | null = null
   private networkOnline = true
   private foreground = true
   private firstFailureAt: number | null = null
@@ -358,7 +359,7 @@ export class EventStreamController {
     if (dial) this.wake(replaced)
   }
 
-  /** 手动刷新立即跳过退避，与已经在拨号的恢复操作共用结果。 */
+  /** 手动刷新跳过退避，显式重试可以替换长时间未响应的拨号。 */
   async retry(force: boolean): Promise<void> {
     this.wake(force)
     await this.opening?.ready
@@ -367,7 +368,10 @@ export class EventStreamController {
   /** 返回 true 表示事件流不可用或正在重连。 */
   wake(force = false, staleMs = STALE_STREAM_MS): boolean {
     if (this.stopped || !this.networkOnline) return true
-    if (force) this.attempts = 0
+    if (force) {
+      this.attempts = 0
+      if (this.opening && Date.now() - this.opening.startedAt >= STALLED_DIAL_RETRY_MS) this.invalidateDial()
+    }
     if (this.opening) return true
     // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
     if (force || !this.stream || Date.now() - this.lastMessageAt > staleMs) {
@@ -387,10 +391,14 @@ export class EventStreamController {
     if (!conn || this.stopped || !this.networkOnline || this.opening) return
     const generation = this.generation
     const controller = new AbortController()
-    const ready = this.openStream(conn, generation, reconnected, controller.signal).finally(() => {
+    const startedAt = Date.now()
+    const cancelled = new Promise<void>((resolve) => {
+      controller.signal.addEventListener('abort', () => resolve(), { once: true })
+    })
+    const ready = Promise.race([this.openStream(conn, generation, reconnected, controller.signal), cancelled]).finally(() => {
       if (this.opening?.controller === controller) this.opening = null
     })
-    if (generation === this.generation) this.opening = { controller, ready }
+    if (generation === this.generation) this.opening = { controller, ready, startedAt }
   }
 
   private async openStream(conn: Connection, generation: number, reconnected: boolean, signal: AbortSignal): Promise<void> {

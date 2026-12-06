@@ -454,9 +454,8 @@ export function createDesktopConnection({
         // 流仍有新近心跳就继续用，避免每次解锁、选图都整轮重连回放。
         // 浏览器切后台后可能暂停读取，久离仍强制重连。
         const keptAlive = !gateway.browser && keepBackgroundConnection() && !suspendedForBackground
-        const force = networkChanged || (gateway.browser
-          ? Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
-          : !keptAlive)
+        const longPause = Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
+        const force = networkChanged || (gateway.browser ? longPause : !keptAlive || (longPause && !get().eventsConnected))
         hiddenAt = null
         networkChanged = false
         const reconnecting = controller?.setForeground(true, force) ?? true

@@ -40,6 +40,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -67,7 +68,6 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private ConnectivityManager.NetworkCallback networkCallback;
   private Network defaultNetwork;
   private long networkRevision;
-  private volatile String networkSnapshot = "null";
   /** 状态栏高度（CSS px）：页面画到状态栏下面，由前端自己留出这段空白。 */
   private float safeTopCss;
   /** 输入框避开底部圆角还需抬高的距离（CSS px）；读不到圆角时为负，页面用默认间距。 */
@@ -103,37 +103,45 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private void watchDefaultNetwork() {
     connectivity = getSystemService(ConnectivityManager.class);
     if (connectivity == null) return;
-    defaultNetwork = connectivity.getActiveNetwork();
-    updateNetworkSnapshot();
+    observeNetwork(connectivity.getActiveNetwork());
     networkCallback = new ConnectivityManager.NetworkCallback() {
       @Override public void onAvailable(Network network) {
-        if (destroyed || network.equals(defaultNetwork)) return;
-        defaultNetwork = network;
-        updateNetworkSnapshot();
+        if (destroyed) return;
+        long revision = observeNetwork(network);
+        if (revision < 0) return;
         if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
         // 默认路由变化后旧 socket 可能还没报错，立即让页面检查连接。
         if (webView != null) webView.evaluateJavascript(
-          "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable(" + networkRevision + ")", null);
+          "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable(" + revision + ")", null);
       }
 
       @Override public void onLost(Network network) {
-        if (destroyed || !network.equals(defaultNetwork)) return;
-        defaultNetwork = null;
-        updateNetworkSnapshot();
+        if (destroyed) return;
+        long revision = forgetNetwork(network);
+        if (revision < 0) return;
         if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
         if (webView != null) webView.evaluateJavascript(
-          "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost(" + networkRevision + ")", null);
+          "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost(" + revision + ")", null);
       }
     };
     connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));
   }
 
-  private void updateNetworkSnapshot() {
-    networkSnapshot = "{\"revision\":" + (++networkRevision) + ",\"available\":" + (defaultNetwork != null) + "}";
+  private synchronized long observeNetwork(Network network) {
+    if (Objects.equals(defaultNetwork, network)) return -1;
+    defaultNetwork = network;
+    return ++networkRevision;
   }
 
-  @Override public String networkState() {
-    return networkSnapshot;
+  private synchronized long forgetNetwork(Network network) {
+    return network.equals(defaultNetwork) ? observeNetwork(null) : -1;
+  }
+
+  @Override public synchronized String networkState() {
+    if (connectivity == null) return "null";
+    // 唤醒和手动重试都读取系统当前路由，避免继续使用锁屏期间残留的网络状态。
+    observeNetwork(connectivity.getActiveNetwork());
+    return "{\"revision\":" + networkRevision + ",\"available\":" + (defaultNetwork != null) + "}";
   }
 
   @Override protected void onResume() {

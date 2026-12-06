@@ -52,9 +52,16 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   useEffect(() => {
     if (!eventsConnected) return
-    if (opened) void load(targetId, agent)
-    else if (open) void ensureOpen(targetId, agent, { waitFor: 'agent' })
-  }, [opened, open, eventsConnected, load, ensureOpen, targetId, agent])
+    if (opened) {
+      const cached = useApp.getState().models[key]
+      // 打开选择器时重新读取空缓存，进行中的预取仍可以共用。
+      if (open && cached && !cached.loading && !cached.error && cached.models.length === 0) {
+        void load(targetId, agent, true)
+      } else {
+        void load(targetId, agent)
+      }
+    } else if (open) void ensureOpen(targetId, agent, { waitFor: 'agent' })
+  }, [opened, open, eventsConnected, load, ensureOpen, key, targetId, agent])
 
   function retryModels() {
     if (opened) void load(targetId, agent, true)
@@ -87,8 +94,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   // 模型不多时不显示搜索框，省出一行。
   const searchable = withoutHiddenModels(models, hidden).length > SEARCH_THRESHOLD || query !== ''
 
-  const loading = eventsConnected && (opening || list?.loading)
   const error = opened ? list?.error : openError
+  const loading = eventsConnected && (opening || list?.loading || (open && !error && (!opened || !list)))
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const effort = selection.model ? effortLabel(selection.effort) : ''
