@@ -26,7 +26,7 @@ import { SlashMenu } from './ComposerSlashMenu'
 import type { ContinueAction } from './UserMessage'
 import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
-const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
+const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-(--qn-composer-padding-inline) pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
 function composerFileDragTarget({ target, currentTarget, dataTransfer }: DragEvent<HTMLDivElement>) {
   // React 会转发浮层事件，拖放只接受实际位于输入框内的元素。
@@ -412,7 +412,7 @@ export function Composer({
             )}
           </div>
           {queuedEdit ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-4 pr-3 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-(--qn-composer-padding-inline) pr-3 pt-1">
               <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
               <div className="ml-auto flex items-center gap-1.5">
                 <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
@@ -420,7 +420,7 @@ export function Composer({
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
               </div>
             </div>
-          ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-4 pr-2 pt-1 whitespace-nowrap">
+          ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
             <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
               {leading}
               {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
@@ -530,7 +530,7 @@ export function Composer({
         </div>
         {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
         {compact ? <div aria-hidden className="mt-1.5 min-h-[var(--qn-chat-footer-height,1.5rem)]" /> : footer && (
-          <div ref={footerRef} className="mt-1.5 flex min-h-6 items-center gap-x-2 px-3 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
+          <div ref={footerRef} className="mt-1.5 flex min-h-6 items-baseline gap-x-2 px-(--qn-composer-padding-inline) py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
             {footer}
           </div>
         )}
