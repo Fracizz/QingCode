@@ -7,8 +7,7 @@ export function useBrowserPreviewObscured(enabled: boolean): boolean {
   const [obscured, setObscured] = useState(false)
   useLayoutEffect(() => {
     if (!enabled || typeof MutationObserver === 'undefined') return
-    const read = () => setObscured(document.documentElement.hasAttribute('data-qn-vt') ||
-      document.body.hasAttribute('data-qn-resize') || !!document.querySelector(overlay))
+    const read = () => setObscured(document.documentElement.hasAttribute('data-qn-vt') || !!document.querySelector(overlay))
     read()
     const observer = new MutationObserver((records) => {
       if (records.some((record) => record.type === 'attributes' ||
@@ -19,7 +18,7 @@ export function useBrowserPreviewObscured(enabled: boolean): boolean {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['data-qn-vt', 'data-qn-resize', 'data-state'],
+      attributeFilter: ['data-qn-vt', 'data-state'],
     })
     return () => observer.disconnect()
   }, [enabled])
