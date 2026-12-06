@@ -48,7 +48,7 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
   const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
   const browserPreview: BrowserPreviewApi = {
     open, openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
-    setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
+    zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
   vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn() })
@@ -63,7 +63,7 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
     useUi.setState({ sidebarWidth: 300, sidebarCollapsed: false })
     await act(async () => {
       root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}}
-        preview={{ id: 1, scope: browserPreviewScope('local', '/site'), targetId: 'local', canAnnotate: true, initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
+        preview={{ id: 1, scope: browserPreviewScope('local', '/site'), targetId: 'local', initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
       await import('../features/browserPreview')
     })
     expect(open).toHaveBeenCalledOnce()
@@ -691,12 +691,12 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await openEdit()
     const changed = '新正文 [image.png]\n第二行'
     await editText(changed)
-    expect(await press('Enter')).toBe(true)
-    await press('Enter', { ctrlKey: true, isComposing: true })
+    expect(await press('Enter', { isComposing: true })).toBe(true)
     expect(queued().text).toBe(text)
-    await press('Enter', { ctrlKey: true })
+    expect(await press('Enter')).toBe(false)
     const saved = appendImageNote(changed, ['image.png'])
     expect(queued()).toMatchObject({ id: 1, text: saved, input: [{ type: 'text', text: saved }, image] })
+    expect(await press('Enter', { repeat: true })).toBe(false)
     expect(area.value).toBe('原来的草稿')
     expect(send).not.toHaveBeenCalled()
     expect(sendSide).not.toHaveBeenCalled()

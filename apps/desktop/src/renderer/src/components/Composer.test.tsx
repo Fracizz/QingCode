@@ -207,8 +207,10 @@ it.each([
   }
 })
 
-it('启用 Ctrl+Enter 换行后，编辑排队消息时用 Ctrl+Shift+Enter 保存', async () => {
+it('编辑排队消息时 Enter 保存，并兼容 Ctrl+Enter 换行设置', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
   const { settings } = useSettings.getState()
   useSettings.setState({ settings: { ...settings, general: { ...settings.general, sendKey: 'ctrlEnterNewline' } } })
   const host = document.body.appendChild(document.createElement('div'))
@@ -225,21 +227,28 @@ it('启用 Ctrl+Enter 换行后，编辑排队消息时用 Ctrl+Shift+Enter 保�
   try {
     await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
     const area = host.querySelector('textarea')!
-    const enter = (shiftKey = false) => act(() => {
-      area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }))
+    const content = host.querySelector<HTMLElement>('.cm-content')!
+    const enter = (options: KeyboardEventInit = {}) => act(() => {
+      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }))
     })
     area.setSelectionRange(3, 6)
-    await enter()
+    await enter({ ctrlKey: true })
     expect(area.value).toBe('第一行\n第二行')
     expect(area.selectionStart).toBe(4)
+    await enter({ shiftKey: true })
+    expect(area.value).toBe('第一行\n\n第二行')
     expect(save).not.toHaveBeenCalled()
-    await enter(true)
+    await enter()
     expect(save).toHaveBeenCalledOnce()
+    await enter({ ctrlKey: true, shiftKey: true })
+    expect(save).toHaveBeenCalledTimes(2)
     expect(onSend).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()
     useSettings.setState({ settings })
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
     vi.unstubAllGlobals()
   }
 })

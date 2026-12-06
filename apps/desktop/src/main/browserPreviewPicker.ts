@@ -36,7 +36,10 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
     boxShadow: '0 1px 4px rgba(0, 0, 0, 0.3)',
   }
   Object.assign(badge.style, chip, { display: 'none' })
-  Object.assign(guide.style, chip, { left: '50%', top: 'auto', bottom: '12px', transform: 'translateX(-50%)', padding: '3px 10px' })
+  Object.assign(guide.style, chip, {
+    left: '50%', bottom: '12px', transform: 'translateX(-50%)', padding: '3px 10px',
+    width: 'max-content', whiteSpace: 'normal', textAlign: 'center',
+  })
   guide.textContent = hint
   guide.style.display = hint ? 'block' : 'none'
   document.documentElement.append(marker)
@@ -45,6 +48,7 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
   let base: Element | null = null
   let current: Element | null = null
   let trail: Element[] = []
+  // 页面缩放会改变 CSS 像素大小，按设备像素保留指针位置以便重新命中元素。
   let pointer: { x: number; y: number } | null = null
 
   function elementAt(x: number, y: number): Element | null {
@@ -109,7 +113,7 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
   }
 
   function track(x: number, y: number): void {
-    pointer = { x, y }
+    pointer = { x: x * devicePixelRatio, y: y * devicePixelRatio }
     // 指针靠近底部时把操作提示移到顶部，避免挡住要选的元素。
     const nearBottom = y > document.documentElement.clientHeight - 56
     Object.assign(guide.style, nearBottom ? { top: '12px', bottom: 'auto' } : { top: 'auto', bottom: '12px' })
@@ -133,7 +137,7 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
   }
 
   function scrolled(): void {
-    if (pointer) track(pointer.x, pointer.y)
+    if (pointer) track(pointer.x / devicePixelRatio, pointer.y / devicePixelRatio)
     else draw()
   }
 
@@ -193,7 +197,13 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
         height: Math.round(rect.height),
         styles: {
           display: style.display,
+          padding: style.padding,
+          gap: style.gap,
+          'border-radius': style.borderRadius,
+          'font-family': style.fontFamily.slice(0, 200),
           'font-size': style.fontSize,
+          'font-weight': style.fontWeight,
+          'line-height': style.lineHeight,
           color: style.color,
           'background-color': style.backgroundColor,
         },

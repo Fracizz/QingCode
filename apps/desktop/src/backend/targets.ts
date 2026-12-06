@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
@@ -394,6 +394,10 @@ export class TargetManager {
     if (!session || session.state !== 'ready' || !link) throw new RouterError('not_connected', '请先连接目标')
     if (session.target.kind !== 'ssh') throw new RouterError('invalid_params', '预览转发仅支持 SSH 目标')
 
+    // 本机端口是网页存储来源的一部分。关闭转发后重开时，优先复用同一端口。
+    const { host, port: sshPort, username } = session.target
+    const hash = createHash('sha256').update(JSON.stringify([targetId, host, sshPort, username, endpoint.host ?? 'localhost', endpoint.port])).digest()
+    const route = { ...endpoint, localPort: 20_000 + hash.readUInt16BE() % 10_000 }
     const id = randomUUID()
     const controller = new AbortController()
     this.previews.set(id, { targetId, controller })
@@ -401,14 +405,14 @@ export class TargetManager {
     try {
       let port: number
       if (link.openBrowserPreview) {
-        port = await link.openBrowserPreview(endpoint, controller.signal, onDisconnect)
+        port = await link.openBrowserPreview(route, controller.signal, onDisconnect)
       } else if (link.viaDirect) {
         port = await this.openSshPreview({
           target: session.target,
           credentials: session.credentials,
           gate: this.gate,
           resourcesPath: this.options.resourcesPath,
-        }, endpoint, controller.signal, onDisconnect)
+        }, route, controller.signal, onDisconnect)
       } else {
         throw new Error('当前连接无法打开网页')
       }

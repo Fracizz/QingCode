@@ -18,6 +18,7 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
     goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
     reload: vi.fn<BrowserPreviewApi['reload']>().mockResolvedValue(undefined),
+    zoom: vi.fn<BrowserPreviewApi['zoom']>().mockResolvedValue(undefined),
     setMarkers: vi.fn<BrowserPreviewApi['setMarkers']>().mockResolvedValue(undefined),
     close: vi.fn<BrowserPreviewApi['close']>().mockResolvedValue(undefined),
     onEvent: (listener) => { handleEvent = listener; return () => { handleEvent = undefined } },
@@ -81,8 +82,54 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
       handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/settings?token=private', canGoBack: true })
     })
     expect(input.value).toBe('http://localhost:5173/settings?token=private')
-    expect(api.setBounds).toHaveBeenLastCalledWith(owner, { x: 480, y: 90, width: 420, height: 400 })
+    const pageBounds = { x: 480, y: 90, width: 420, height: 400 }
+    expect(api.setBounds).toHaveBeenLastCalledWith(owner, pageBounds)
+
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    menu.dataset.state = 'open'
+    let menuRect = new DOMRect(56, 260, 192, 42)
+    menu.getBoundingClientRect = () => menuRect
+    api.setBounds.mockClear()
+    try {
+      await act(async () => { document.body.append(menu) })
+      expect(api.setBounds).not.toHaveBeenCalled()
+
+      // Radix 定位和窗口布局可以在浮层打开后改变，菜单移动到网页上时须让出原生视图。
+      await act(async () => {
+        menuRect = new DOMRect(410, 260, 192, 42)
+        await new Promise(requestAnimationFrame)
+      })
+      expect(api.setBounds).toHaveBeenLastCalledWith(owner, null)
+    } finally {
+      await act(async () => menu.remove())
+    }
+    expect(api.setBounds).toHaveBeenLastCalledWith(owner, pageBounds)
+
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'alertdialog')
+    dialog.dataset.state = 'open'
+    try {
+      await act(async () => { document.body.append(dialog) })
+      expect(api.setBounds).toHaveBeenLastCalledWith(owner, null)
+    } finally {
+      await act(async () => dialog.remove())
+    }
+    expect(api.setBounds).toHaveBeenLastCalledWith(owner, pageBounds)
     const pick = control('标注元素')
+    const page = host.querySelector<HTMLDivElement>('section[aria-label="浏览器"] > div[aria-busy]')!
+    await act(() => control('手机预览（最大 390 CSS 像素）').click())
+    expect(page.style.maxWidth).toBe('390px')
+    await act(() => control('放大网页').click())
+    expect(api.zoom).toHaveBeenLastCalledWith(owner, 'in')
+    await act(() => handleEvent?.({ owner, type: 'zoom', percent: 125 }))
+    expect(page.style.maxWidth).toBe('487.5px')
+    await act(() => control('重置网页缩放（当前 125%）').click())
+    expect(api.zoom).toHaveBeenLastCalledWith(owner, 'reset')
+    await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, bubbles: true })))
+    expect(api.zoom).toHaveBeenLastCalledWith(owner, 'out')
+    await act(() => control('自适应网页宽度').click())
+    expect(page.style.maxWidth).toBe('')
     expect(pick.querySelector('svg')).toBeTruthy()
     expect(pick.textContent).toBe('')
     await act(() => pick.focus())
@@ -210,6 +257,7 @@ it('文件文档在网页预览中运行，地址栏只读且不提供批注', a
     setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
     goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
     reload: vi.fn<BrowserPreviewApi['reload']>().mockResolvedValue(undefined),
+    zoom: vi.fn<BrowserPreviewApi['zoom']>().mockResolvedValue(undefined),
     setMarkers: vi.fn<BrowserPreviewApi['setMarkers']>().mockResolvedValue(undefined),
     close: vi.fn<BrowserPreviewApi['close']>().mockResolvedValue(undefined),
     onEvent: (listener) => { handleEvent = listener; return () => { handleEvent = undefined } },

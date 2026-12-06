@@ -31,6 +31,7 @@ const browserPreview: BrowserPreviewApi = {
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
+  zoom: (owner, action) => ipcRenderer.invoke('browser-preview:zoom', owner, action),
   setSelecting: (owner, selecting, hint) => {
     const accent = selecting ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
     return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent, selecting ? hint ?? '' : '')

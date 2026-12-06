@@ -1,7 +1,7 @@
 import type { AgentKind } from '../shared/backendApi'
 import type { BackendParams, DirectTarget, SshTarget, TargetState } from '../shared/backendApi'
 
-export type SshPreviewEndpoint = Pick<BackendParams<'browserPreview.forward'>, 'host' | 'port'>
+export type SshPreviewEndpoint = Pick<BackendParams<'browserPreview.forward'>, 'host' | 'port'> & { localPort?: number }
 export type OpenSshPreview = (endpoint: SshPreviewEndpoint, signal: AbortSignal, onDisconnect: () => void) => Promise<number>
 
 // 后端与具体传输（本机命名管道 / SSH exec 通道）之间只依赖这组形状，便于单测替换。

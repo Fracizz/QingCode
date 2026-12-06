@@ -1,10 +1,12 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { dialog, ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { t } from '@qn/protocol'
 import { findBrowserLoginFields } from '../shared/browserLoginForm'
-import type { BrowserCredentialInput, BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload, BrowserPreviewMarker } from '../shared/browserPreview'
+import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut,
+  type BrowserCredentialInput, type BrowserPreviewBounds, type BrowserPreviewEvent, type BrowserPreviewEventPayload,
+  type BrowserPreviewMarker, type BrowserPreviewZoomAction } from '../shared/browserPreview'
 import { fillBrowserCredential } from './browserCredentialFill'
 import { BrowserCredentials, browserCredentialOrigin, browserCredentialTarget } from './browserCredentials'
 import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
@@ -65,11 +67,19 @@ function clipBounds(bounds: BrowserPreviewBounds, width: number, height: number,
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
 }
 
+function browserPartition(target: string | null, forwardedOrigin: string | null, lockOrigin: boolean): string | undefined {
+  if (!target || (lockOrigin && !forwardedOrigin)) return undefined
+  // SSH 站点在浏览器里共用回环主机名，须按远端原始站点隔离 Cookie。
+  const scope = lockOrigin ? [target, forwardedOrigin] : [target]
+  return `persist:qn-preview-${createHash('sha256').update(JSON.stringify(scope)).digest('hex')}`
+}
+
 class DesktopBrowserPreview {
   private readonly previewSession: Electron.Session
   private readonly view: WebContentsView
   private readonly contents: Electron.WebContents
   private bounds: BrowserPreviewBounds | null = null
+  private zoomIndex = BROWSER_PREVIEW_ZOOM_LEVELS.indexOf(100)
   private lockedOrigin: string | null = null
   private credentialScope: { target: string; forwardedOrigin: string | null } | null = null
   private submittedLogin: symbol | null = null
@@ -81,8 +91,8 @@ class DesktopBrowserPreview {
   private closed = false
 
   constructor(private readonly window: BrowserWindow, readonly owner: string, private readonly onClose: () => void,
-    private readonly credentials: BrowserCredentials, loginPreload: string | undefined) {
-    this.previewSession = session.fromPartition(`qn-preview-${randomUUID()}`)
+    private readonly credentials: BrowserCredentials, loginPreload: string | undefined, readonly partition?: string) {
+    this.previewSession = session.fromPartition(partition ?? `qn-preview-${randomUUID()}`)
     this.view = new WebContentsView({ webPreferences: {
       session: this.previewSession,
       sandbox: true,
@@ -92,6 +102,11 @@ class DesktopBrowserPreview {
       preload: loginPreload,
     } })
     this.contents = this.view.webContents
+    this.contents.setZoomMode('isolated')
+    this.contents.ipc.on('browser-preview:page-zoom', (event, action: unknown) => {
+      if (event.senderFrame && event.senderFrame === this.contents.mainFrame &&
+        (action === 'in' || action === 'out' || action === 'reset')) this.zoom(action)
+    })
     if (loginPreload) this.contents.ipc.on('browser-preview:login-submitted', (event, input: unknown) => {
       const frame = event.senderFrame
       if (!frame || frame !== this.contents.mainFrame) return
@@ -126,7 +141,25 @@ class DesktopBrowserPreview {
     }
     this.contents.on('render-process-gone', guestClosed)
     this.contents.once('destroyed', guestClosed)
+    this.contents.on('before-mouse-event', (event, mouse) => {
+      const modifiers = mouse.modifiers ?? []
+      if (mouse.type !== 'mouseWheel' || modifiers.includes('alt') || modifiers.includes('shift')) return
+      const control = modifiers.includes('control') || modifiers.includes('ctrl')
+      const command = process.platform === 'darwin' && (modifiers.includes('meta') || modifiers.includes('command') || modifiers.includes('cmd'))
+      const { deltaY } = mouse as Electron.MouseWheelInputEvent
+      if ((!control && !command) || !deltaY || !Number.isFinite(deltaY)) return
+      event.preventDefault()
+      this.zoom(deltaY < 0 ? 'in' : 'out')
+    })
     this.contents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && !input.isComposing && !input.alt && (input.control || (process.platform === 'darwin' && input.meta))) {
+        const action = browserPreviewZoomShortcut(input.key)
+        if (action) {
+          event.preventDefault()
+          this.zoom(action)
+          return
+        }
+      }
       if (input.key !== 'Escape' || input.type !== 'keyDown' || !this.selection) return
       event.preventDefault()
       this.cancelSelection(true)
@@ -228,6 +261,17 @@ class DesktopBrowserPreview {
     this.contents.reload()
   }
 
+  zoom(action: BrowserPreviewZoomAction): void {
+    if (!this.view.getVisible()) return
+    const index = action === 'reset' ? BROWSER_PREVIEW_ZOOM_LEVELS.indexOf(100) :
+      Math.max(0, Math.min(BROWSER_PREVIEW_ZOOM_LEVELS.length - 1, this.zoomIndex + (action === 'in' ? 1 : -1)))
+    if (index === this.zoomIndex) return
+    const percent = BROWSER_PREVIEW_ZOOM_LEVELS[index]!
+    this.zoomIndex = index
+    this.contents.setZoomFactor(percent / 100)
+    this.report({ type: 'zoom', percent })
+  }
+
   goBack(): void {
     if (!this.canGoBack()) return
     this.cancelSelection()
@@ -276,7 +320,12 @@ class DesktopBrowserPreview {
     }
     if (!this.contents.isDestroyed()) this.contents.close()
     this.previewSession.off('will-download', this.rejectDownload)
-    void this.previewSession.clearData().catch(() => {})
+    if (this.partition) {
+      this.previewSession.flushStorageData()
+      void this.previewSession.cookies.flushStore().catch(() => {})
+    } else {
+      void this.previewSession.clearData().catch(() => {})
+    }
   }
 
   private onWindowNavigation = ({ isMainFrame, isSameDocument }: { isMainFrame: boolean; isSameDocument: boolean }): void => {
@@ -403,12 +452,16 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null,
       event.sender.send('browser-preview:event', { owner, type: 'error', code: 'invalid-url' } satisfies BrowserPreviewEvent)
       return false
     }
-    if (preview?.owner !== owner) {
-      preview?.close()
-      preview = new DesktopBrowserPreview(window, owner, () => { preview = null }, credentials, join(preloadDirectory, 'browserLogin.cjs'))
-    }
     const config = options && typeof options === 'object' ? options as Record<string, unknown> : {}
-    preview.open(url, config.lockOrigin === true, browserCredentialTarget(config.credentialsTarget), browserCredentialOrigin(config.originalOrigin))
+    const lockOrigin = config.lockOrigin === true
+    const target = browserCredentialTarget(config.credentialsTarget)
+    const originalOrigin = browserCredentialOrigin(config.originalOrigin)
+    const partition = browserPartition(target, originalOrigin, lockOrigin)
+    if (preview?.owner !== owner || preview.partition !== partition) {
+      preview?.close()
+      preview = new DesktopBrowserPreview(window, owner, () => { preview = null }, credentials, join(preloadDirectory, 'browserLogin.cjs'), partition)
+    }
+    preview.open(url, lockOrigin, target, originalOrigin)
     return true
   })
   ipcMain.handle('browser-preview:open-document', (event, owner: unknown, html: unknown) => {
@@ -418,9 +471,9 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null,
       event.sender.send('browser-preview:event', { owner, type: 'error', code: 'invalid-url' } satisfies BrowserPreviewEvent)
       return false
     }
-    if (preview?.owner !== owner) {
+    if (preview?.owner !== owner || preview.partition) {
       preview?.close()
-      preview = new DesktopBrowserPreview(window, owner, () => { preview = null }, credentials, undefined)
+      preview = new DesktopBrowserPreview(window, owner, () => { preview = null }, credentials, join(preloadDirectory, 'browserLogin.cjs'))
     }
     preview.openDocument(html)
     return true
@@ -428,6 +481,9 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null,
   ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
   ipcMain.handle('browser-preview:back', (event, owner: unknown) => active(event, owner)?.goBack())
   ipcMain.handle('browser-preview:reload', (event, owner: unknown) => active(event, owner)?.reload())
+  ipcMain.handle('browser-preview:zoom', (event, owner: unknown, action: unknown) => {
+    if (action === 'in' || action === 'out' || action === 'reset') active(event, owner)?.zoom(action)
+  })
   ipcMain.handle('browser-preview:select', (event, owner: unknown, selecting: unknown, accent: unknown, hint: unknown) =>
     typeof selecting === 'boolean' && (active(event, owner)?.setSelecting(selecting,
       typeof accent === 'string' && accent.length < 128 ? accent : '',

@@ -67,7 +67,8 @@ it('回复链接默认打开内置浏览器，右键可用系统浏览器或复�
     expect(useBrowserPreview.getState().request).toBeNull()
     await act(() => web!.click())
     const preview = useBrowserPreview.getState().request
-    expect(preview).toMatchObject({ initialUrl: url, scope: browserPreviewScope(null, null), targetId: 'ssh-target', canAnnotate: false })
+    expect(preview).toMatchObject({ initialUrl: url, scope: browserPreviewScope(null, null),
+      sourceScope: browserPreviewScope('ssh-target', '/workspace'), targetId: 'ssh-target' })
     expect(openExternalLink).toHaveBeenCalledOnce()
     await act(() => web!.click())
     expect(useBrowserPreview.getState().request?.id).not.toBe(preview?.id)
@@ -109,7 +110,7 @@ it('没有项目时点击链接也能从设置页打开内置浏览器', async (
     await act(() => host.querySelector('a')!.click())
     expect(useSettingsDialog.getState().open).toBe(false)
     expect(useBrowserPreview.getState().request).toMatchObject({
-      scope: browserPreviewScope(null, null), targetId: null, initialUrl: url, canAnnotate: false,
+      scope: browserPreviewScope(null, null), targetId: null, initialUrl: url,
     })
     expect(openExternalLink).not.toHaveBeenCalled()
   } finally {
