@@ -1,4 +1,4 @@
-import { projectAvatarSlot, t } from '@qn/codex-client'
+import { compareProjectRecency, projectAvatarSlot, t } from '@qn/codex-client'
 import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pageName } from '../names'
@@ -16,6 +16,7 @@ import {
   pinnedFirst,
   placeWorkspaceGroup,
   placeWorkspaceProject,
+  refreshWorkspaceProjectOrder,
   setWorkspaceSortByRecentUpdate,
   displayPath,
   showWorkspaceProject,
@@ -250,9 +251,11 @@ export function WorkspaceHome() {
   const projectList = useWorkspace((s) => desktopId ? s.projects[desktopId] : undefined)
   const threadList = useWorkspace((s) => desktopId ? s.threads[desktopId] : undefined) ?? emptyThreads
   const sortByRecentUpdate = useWorkspace((s) => desktopId ? s.sortByRecentUpdate[desktopId] ?? false : false)
+  const appliedRecency = useWorkspace((s) => desktopId ? s.recentProjectRecency[desktopId] : undefined)
   const [query, setQuery] = useState('')
   const [threadListExpanded, setThreadListExpanded] = useState(true)
   const threadListId = useId()
+  const projectOrderHintId = useId()
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
   const [attentionOpen, setAttentionOpen] = useState(false)
@@ -286,27 +289,17 @@ export function WorkspaceHome() {
     // 拖动保存过的顺序优先，之后新出现的项目仍插到最前。
     return preferences?.groupOrder ? stickyGroupOrder(next, preferences.groupOrder) : next
   }, [freshGroups, desktopId, preferences])
-  const latestUpdates = useMemo(() => {
-    const latest = new Map<string, number>()
-    if (!sortByRecentUpdate) return latest
-    // 搜索只筛选显示的对话，项目排序仍按该项目的全部可见对话计算。
-    for (const { targetId, projectId, updatedAt } of visibleThreads) {
-      const key = workspaceProjectKey({ targetId, id: projectId })
-      if (updatedAt > (latest.get(key) ?? 0)) latest.set(key, updatedAt)
-    }
-    for (const project of projects) {
-      const key = workspaceProjectKey(project)
-      if (!latest.has(key)) latest.set(key, project.lastOpenedAt)
-    }
-    return latest
-  }, [sortByRecentUpdate, visibleThreads, projects])
+  useLayoutEffect(() => {
+    // 还没有可见项目时等首批数据，之后仅在手动下拉时应用新顺序。
+    if (tab === 'sessions' && desktopId && sortByRecentUpdate && !appliedRecency && freshGroups.length) refreshWorkspaceProjectOrder(desktopId)
+  }, [tab, desktopId, sortByRecentUpdate, appliedRecency, freshGroups.length])
   // 更新时间相同则沿用固定顺序，手动置顶始终在最前面。
   const groups = useMemo(() => {
-    const order = sortByRecentUpdate
-      ? [...baseOrder].sort((a, b) => (latestUpdates.get(b) ?? 0) - (latestUpdates.get(a) ?? 0))
+    const order = sortByRecentUpdate && appliedRecency
+      ? [...baseOrder].sort((a, b) => compareProjectRecency(a, b, appliedRecency))
       : baseOrder
     return applyGroupOrder(freshGroups, pinnedFirst(order, preferences?.pinnedProjects, (item) => item))
-  }, [freshGroups, baseOrder, sortByRecentUpdate, latestUpdates, preferences])
+  }, [freshGroups, baseOrder, sortByRecentUpdate, appliedRecency, preferences])
 
   const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
     if (desktopId) await Promise.all([loadTargets(reuse ? 'reuse' : 'refresh'), loadProjects(desktopId, { reuse, refreshSettings })])
@@ -315,6 +308,12 @@ export function WorkspaceHome() {
   useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
 
   const isSessions = tab === 'sessions'
+  const pullRefresh = async () => {
+    await refresh(false, isSessions)
+    const workspace = useWorkspace.getState()
+    if (desktopId && isSessions && sortByRecentUpdate && workspace.tab === 'sessions'
+      && workspace.recentProjectRecency[desktopId] === appliedRecency) refreshWorkspaceProjectOrder(desktopId)
+  }
   const showSearch = !isSessions || threadListExpanded
   const searching = query.trim().length > 0
   const canSortGroups = !searching && !!desktopId && !sortByRecentUpdate
@@ -332,7 +331,7 @@ export function WorkspaceHome() {
   return (
     <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home"
       label={pageName(isSessions ? 'sessions' : 'projects')} disabled={!desktopId || !!repairReason || (connected && projectList?.loading)}
-      connection="reuse" onRefresh={() => refresh(false, isSessions)}
+      connection="reuse" onRefresh={pullRefresh}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
       {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部直接从内容开始。 */}
       {repairReason && desktopId && (
@@ -352,9 +351,13 @@ export function WorkspaceHome() {
               <button type="button" aria-pressed={!sortByRecentUpdate}
                 onClick={() => setWorkspaceSortByRecentUpdate(desktopId, false)}>{t('固定顺序')}</button>
               <button type="button" aria-pressed={sortByRecentUpdate}
+                aria-describedby={sortByRecentUpdate ? projectOrderHintId : undefined}
                 onClick={() => setWorkspaceSortByRecentUpdate(desktopId, true)}>{t('最近更新')}</button>
             </div>}
           </div>}
+          {isSessions && sortByRecentUpdate && <p id={projectOrderHintId} className="mb-2 px-1 text-compact text-qn-muted">
+            {t('项目顺序已固定，下拉刷新排序')}
+          </p>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
             {showSearch && <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')}
               query={query} onChange={setQuery} />}

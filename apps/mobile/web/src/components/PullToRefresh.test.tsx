@@ -317,7 +317,7 @@ it('对话页的项目标题和计数均在原地展开或收起，从项目页�
   expect(host.textContent).toContain('甲的测试对话')
 })
 
-it('按各项目最新对话更新时间排序，保留置顶和固定顺序', async () => {
+it('最近更新保持项目顺序，手动下拉后统一重排并保留置顶', async () => {
   const desktopId = 'recent-update-desktop'
   const connection: Connection = {
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
@@ -354,6 +354,7 @@ it('按各项目最新对话更新时间排序，保留置顶和固定顺序', a
   await act(() => option('最近更新').click())
   expect(option('最近更新').getAttribute('aria-pressed')).toBe('true')
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
+  expect(host.textContent).toContain('项目顺序已固定，下拉刷新排序')
 
   // 搜索隐藏项目中更新较晚的对话时，项目仍使用该对话的更新时间。
   const search = host.querySelector<HTMLInputElement>('input')!
@@ -368,7 +369,13 @@ it('按各项目最新对话更新时间排序，保留置顶和固定顺序', a
 
   const refreshed = rows.map((thread) => ({ ...thread, updatedAt: thread.id === '2' ? 1_000 : 4_000 })).reverse()
   await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
+  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
+  await act(() => root.render(null))
+  await act(() => root.render(<WorkspaceHome />))
+  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
+
   // 平时项目与新结果项目更新时间相同，按固定顺序决定先后。
+  await act(() => pull(host.querySelector('main')!))
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
 
   const updated = refreshed.map((thread) => ({ ...thread, updatedAt: thread.id === '1' ? 5_000 : thread.updatedAt }))

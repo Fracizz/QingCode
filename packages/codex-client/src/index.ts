@@ -1,5 +1,6 @@
 export * from './accessModes'
 export * from './projectTrust'
+export * from './projectRecency'
 export * from './accountUsage'
 export * from './importedUsage'
 export * from './agentAuth'

@@ -285,6 +285,7 @@ export default {
   '项目排序': 'Project order',
   '固定顺序': 'Fixed order',
   '最近更新': 'Recently updated',
+  '项目顺序已固定，下拉刷新排序': 'Project order is fixed. Pull down to refresh it.',
   '{count} 个项目': '{count} projects',
   '刷新项目': 'Refresh projects',
   '切换电脑': 'Switch computer',

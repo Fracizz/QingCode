@@ -1,4 +1,4 @@
-import { projectPathKey } from '@qn/codex-client'
+import { compareProjectRecency, projectPathKey } from '@qn/codex-client'
 import type { Project } from '../../../shared/backendApi'
 import type { ThreadSummary } from './threads'
 
@@ -30,7 +30,7 @@ export function sortByRecency(projects: readonly Project[], recency: ReadonlyMap
     .map((project, index) => ({ project, index }))
     .sort((a, b) =>
       Number(pinnedIds.has(b.project.id)) - Number(pinnedIds.has(a.project.id))
-      || (recency.get(b.project.id) ?? 0) - (recency.get(a.project.id) ?? 0)
+      || compareProjectRecency(a.project.id, b.project.id, recency)
       || a.index - b.index)
     .map(({ project }) => project)
 }

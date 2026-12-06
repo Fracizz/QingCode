@@ -35,7 +35,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
-  /** 按最近更新排序时各项目的更新时间；此时不能手动拖动排序。 */
+  /** 上一次应用的项目更新时间；此时不能手动拖动排序。 */
   recency?: ReadonlyMap<string, number>
   /** 按主机分组时缩进项目，并从主机图标下方画参考线。 */
   hostGuide?: boolean
