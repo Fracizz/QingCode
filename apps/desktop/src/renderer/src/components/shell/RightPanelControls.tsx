@@ -25,6 +25,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
   const pinned = useDock((s) => s.pinned)
   const scope = browserPreviewScope(targetId, cwd)
   const layouts = useRef(new Map<string, PanelLayout>())
+  const toggleRef = useRef<HTMLButtonElement>(null)
 
   useLayoutEffect(() => {
     if (!showWorkspace || !expanded) return
@@ -78,13 +79,17 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
   const label = expanded ? t('收起右侧面板') : canRestore ? t('展开右侧面板') : t('选择右侧面板')
   return (
     <div className="qn-toolbar mr-2 flex shrink-0 items-center rounded-md bg-qn-chrome" data-no-drag>
-      {/* 固定的面板在右侧收起时也能一键打开；窗口较窄时整组隐藏，仍可从箭头菜单选择。 */}
-      {pinnedItems.length > 0 && (
+      {/* 右侧展开后由面板标签条负责切换，避免两排重复的图标。 */}
+      {!expanded && pinnedItems.length > 0 && (
         <div className="flex items-center max-md:hidden" role="group" aria-label={t('固定的面板')}>
           {pinnedItems.map((item) => (
             <IconButton key={item.id} className="h-7 w-7 rounded-md" tooltipSide="bottom" aria-pressed={item.checked}
               label={item.hint ? t('{label}（{hint}）', { label: item.label, hint: item.hint }) : item.label}
-              onClick={() => select(item.id, item.checked)}>
+              onClick={(event) => {
+                // 展开后快捷按钮会卸载，将焦点留在标题栏的面板开关上。
+                if (document.activeElement === event.currentTarget) toggleRef.current?.focus()
+                select(item.id, item.checked)
+              }}>
               {item.icon}
             </IconButton>
           ))}
@@ -92,7 +97,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
         </div>
       )}
       <Menu>
-        <IconButton id="qn-right-panel-toggle" label={label} tooltipSide="bottom" aria-expanded={expanded}
+        <IconButton ref={toggleRef} id="qn-right-panel-toggle" label={label} tooltipSide="bottom" aria-expanded={expanded}
           data-qn-disclosure className="h-7 w-7 rounded-md" onClick={togglePanels}>
           {expanded ? <PanelRightClose size={16} aria-hidden /> : <PanelRightOpen size={16} aria-hidden />}
         </IconButton>

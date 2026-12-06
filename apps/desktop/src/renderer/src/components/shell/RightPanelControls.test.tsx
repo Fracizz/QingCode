@@ -8,7 +8,7 @@ import { useDock } from '../../store/dock'
 import { TooltipProvider } from '../primitives'
 import { RightPanelControls } from './RightPanelControls'
 
-it('标题栏固定的面板一键打开，未满足条件的面板不显示', async () => {
+it('收起右侧面板时显示可用的固定项，打开后隐藏并保留焦点', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalCodex = useCodex.getState()
   const originalDock = useDock.getState()
@@ -17,6 +17,7 @@ it('标题栏固定的面板一键打开，未满足条件的面板不显示', a
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const pinnedButtons = () => [...host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="固定的面板"] button')]
+  const toggle = () => host.querySelector<HTMLButtonElement>('#qn-right-panel-toggle')!
   try {
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: null, currentCwd: '/project', sideChats: {} })
     useDock.setState({ view: 'chat', tool: null, picker: false, pinned: ['explorer', 'files', 'sideChat'] })
@@ -25,17 +26,25 @@ it('标题栏固定的面板一键打开，未满足条件的面板不显示', a
     // 没有打开的文件和会话时，对应的固定项先不显示。
     expect(pinnedButtons().map((button) => button.getAttribute('aria-label'))).toEqual(['资源管理器（Ctrl Shift E）'])
 
-    await act(() => pinnedButtons()[0]!.click())
+    const explorer = pinnedButtons()[0]!
+    await act(() => { explorer.focus(); explorer.click() })
     expect(useDock.getState().tool).toBe('explorer')
-    expect(pinnedButtons()[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(pinnedButtons()).toHaveLength(0)
+    expect(document.activeElement).toBe(toggle())
+
+    await act(() => toggle().click())
+    expect(useDock.getState().tool).toBeNull()
+    expect(pinnedButtons()).toHaveLength(1)
 
     await act(() => useCodex.setState({ currentThreadId: 'parent' }))
     const side = pinnedButtons().find((button) => button.getAttribute('aria-label') === '侧边对话')!
     await act(() => side.click())
     expect(currentSideChat(useCodex.getState())?.open).toBe(true)
+    expect(pinnedButtons()).toHaveLength(0)
 
-    await act(() => pinnedButtons()[0]!.click())
-    expect(useDock.getState().tool).toBeNull()
+    await act(() => toggle().click())
+    expect(currentSideChat(useCodex.getState())?.open).toBe(false)
+    expect(pinnedButtons().map((button) => button.getAttribute('aria-label'))).toEqual(['资源管理器（Ctrl Shift E）', '侧边对话'])
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -193,6 +193,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   const root = createRoot(host)
   const toggle = () => host.querySelector<HTMLButtonElement>('#qn-right-panel-toggle')!
   const arrow = () => host.querySelector<HTMLButtonElement>('[aria-label="右侧面板菜单"]')!
+  const pinned = () => host.querySelector('[role="group"][aria-label="固定的面板"]')
   const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
     .find((element) => element.textContent?.startsWith(label))!
   const openMenu = () => act(() => arrow().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
@@ -202,7 +203,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     for (const key of addressKeys) localStorage.removeItem(key)
     useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: 'parent', currentCwd: '/project', sideChats: {} })
-    useDock.setState({ view: 'chat', tool: null })
+    useDock.setState({ view: 'chat', tool: null, pinned: ['preview', 'sideChat'] })
     const tab = createTab({ kind: 'file', targetId: 'local', path: '/project/notes.txt' }, 'file')
     useFiles.setState({ tabs: [tab], activeId: tab.id, open: false })
     await act(() => root.render(<App />))
@@ -257,10 +258,12 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(useFiles.getState().open).toBe(true)
     expect(currentSideChat(useCodex.getState())).toBeUndefined()
 
-    const browserButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="浏览器"]')!
+    const browserButton = () => host.querySelector<HTMLButtonElement>('[role="toolbar"][aria-label="右侧面板"] button[aria-label="浏览器"]')!
+    expect(pinned()).toBeNull()
     await act(() => browserButton().click())
     await act(async () => { await import('./features/browserPreview') })
     expect(useDock.getState()).toMatchObject({ view: 'preview', tool: 'search' })
+    expect(pinned()).toBeNull()
     expect(document.activeElement?.getAttribute('aria-label')).toBe('网页地址')
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
     expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'search' })
@@ -304,6 +307,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(browserPreview.close).toHaveBeenCalledWith(owner)
     expect(useBrowserPreview.getState().request).toBeNull()
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(pinned()?.querySelector('button[aria-label="浏览器"]')).toBeInstanceOf(HTMLButtonElement)
 
     await act(() => useCodex.setState({ currentCwd: '/worktree' }))
     expect(toggle().getAttribute('aria-label')).toBe('选择右侧面板')
