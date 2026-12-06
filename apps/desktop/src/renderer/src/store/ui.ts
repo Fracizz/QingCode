@@ -12,6 +12,8 @@ type UiState = LayoutPrefs & {
   /** 目录选择器要把项目加到哪个目标；为空时用当前活动目标。 */
   directoryPickerTarget: string | null
   threadListReveal: ThreadListReveal | null
+  /** 侧栏收起再展开时沿用已经应用的最近更新顺序。 */
+  recentProjectRecency: ReadonlyMap<string, number> | null
   setSidebarWidth: (width: number) => void
   toggleSidebar: () => void
   revealThreadList: (request: ThreadListReveal) => void
@@ -42,6 +44,7 @@ export const useUi = create<UiState>((set, get) => ({
   directoryPickerOpen: false,
   directoryPickerTarget: null,
   threadListReveal: null,
+  recentProjectRecency: null,
 
   setSidebarWidth: (width) => {
     const sidebarWidth = clampSidebarWidth(width, typeof window === 'undefined' ? undefined : window.innerWidth)

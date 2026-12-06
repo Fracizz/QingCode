@@ -670,12 +670,13 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
   }
 })
 
-it('最近更新快捷按钮和筛选菜单共用项目排序，手动顺序可恢复', async () => {
+it('最近更新只在手动刷新时重新排列项目，切换模式可恢复手动顺序', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
   const originalPrefs = useThreadPrefs.getState()
+  const originalRecency = useUi.getState().recentProjectRecency
   const storage = Object.fromEntries(['qn-thread-prefs', 'qn.projects.mixedOrder', 'qn-sidebar-project-sort'].map((key) => [key, localStorage.getItem(key)]))
   localStorage.removeItem('qn-sidebar-project-sort')
   const [first, second, third] = ['活动项目', '普通项目一', '普通项目二'].map((name, index): Project => ({
@@ -690,6 +691,7 @@ it('最近更新快捷按钮和筛选菜单共用项目排序，手动顺序可�
   useProjects.setState({ byTarget: { local: { projects: [first, second, third], loading: false, error: null } },
     orderByTarget: new Map(), mixedOrder: [], treeByTarget: new Map(), pinned: [], load: vi.fn(async () => undefined) })
   useThreadPrefs.setState({ byTarget: {} })
+  useUi.setState({ recentProjectRecency: null })
   useCodex.setState({ sessions: {}, threadLists: { [JSON.stringify(['local', cwd])]: { targetId: 'local', cwd, threads, loading: false, error: null } },
     refreshThreads: vi.fn(async () => undefined) })
   const host = document.body.appendChild(document.createElement('div'))
@@ -709,6 +711,18 @@ it('最近更新快捷按钮和筛选菜单共用项目排序，手动顺序可�
     expect(localStorage.getItem('qn-sidebar-project-sort')).toBe('recent')
     expect(projectOrder()).toEqual([third.id, second.id, first.id])
     expect(project(third.name).hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(host.textContent).toContain('项目顺序已固定')
+
+    await act(() => useCodex.setState({ threadLists: {
+      [JSON.stringify(['local', cwd])]: { targetId: 'local', cwd, loading: false, error: null,
+        threads: threads.map((thread, index) => index === 0 ? { ...thread, updatedAt: 100 } : thread) },
+    } }))
+    expect(projectOrder()).toEqual([third.id, second.id, first.id])
+    expect(host.textContent).toContain('项目顺序有更新')
+    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '刷新排序')!.click())
+    expect(projectOrder()).toEqual([first.id, third.id, second.id])
+    expect(host.textContent).toContain('项目顺序已固定')
+
     await pickFilter(host, '手动排序')
     expect(recent.getAttribute('aria-pressed')).toBe('false')
     expect(projectOrder()).toEqual([first.id, second.id, third.id])
@@ -768,6 +782,7 @@ it('最近更新快捷按钮和筛选菜单共用项目排序，手动顺序可�
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
+    useUi.setState({ recentProjectRecency: originalRecency })
     vi.unstubAllGlobals()
   }
 })

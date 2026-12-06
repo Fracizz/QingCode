@@ -52,6 +52,8 @@ type WorkspaceState = {
   preferences: Record<string, WorkspacePreferences>
   /** false 表示已选固定顺序，启动时读取的旧缓存不能覆盖这次选择。 */
   sortByRecentUpdate: Partial<Record<string, boolean>>
+  /** 返回工作台时沿用上一次应用的排序，每台配对电脑独立保存于内存。 */
+  recentProjectRecency: Partial<Record<string, ReadonlyMap<string, number>>>
   loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean }) => Promise<void>
 }
 
@@ -136,6 +138,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   projects: {},
   preferences: {},
   sortByRecentUpdate: {},
+  recentProjectRecency: {},
   loadProjects: async (desktopId, { refreshSettings = false, reuse = false } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || get().projects[desktopId]?.loading) return
@@ -183,9 +186,29 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 }))
 
 export function setWorkspaceSortByRecentUpdate(desktopId: string, enabled: boolean): void {
-  if (useApp.getState().activeId !== desktopId) return
-  useWorkspace.setState(({ sortByRecentUpdate }) => ({ sortByRecentUpdate: { ...sortByRecentUpdate, [desktopId]: enabled } }))
+  if (useApp.getState().activeId !== desktopId || useWorkspace.getState().sortByRecentUpdate[desktopId] === enabled) return
+  useWorkspace.setState(({ sortByRecentUpdate, recentProjectRecency }) => ({
+    sortByRecentUpdate: { ...sortByRecentUpdate, [desktopId]: enabled },
+    recentProjectRecency: { ...recentProjectRecency, [desktopId]: undefined },
+  }))
   persistWorkspace()
+}
+
+export function refreshWorkspaceProjectOrder(desktopId: string): void {
+  const { activeId, archivedThreads } = useApp.getState()
+  const { threads, projects, sortByRecentUpdate } = useWorkspace.getState()
+  if (activeId !== desktopId || !sortByRecentUpdate[desktopId]) return
+  // 读取全部可见对话，搜索结果和分组的折叠状态不影响排序。
+  const latest = new Map<string, number>()
+  for (const { targetId, projectId, updatedAt } of visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads)) {
+    const key = workspaceProjectKey({ targetId, id: projectId })
+    if (updatedAt > (latest.get(key) ?? 0)) latest.set(key, updatedAt)
+  }
+  for (const project of projects[desktopId]?.items ?? []) {
+    const key = workspaceProjectKey(project)
+    if (!latest.has(key)) latest.set(key, project.lastOpenedAt)
+  }
+  useWorkspace.setState(({ recentProjectRecency }) => ({ recentProjectRecency: { ...recentProjectRecency, [desktopId]: latest } }))
 }
 
 function changePreferences(desktopId: string, change: (current: WorkspacePreferences) => WorkspacePreferences): void {
@@ -480,6 +503,7 @@ export function startWorkspaceObserver(): () => void {
           const projects = { ...state.projects }
           const preferences = { ...state.preferences }
           const sortByRecentUpdate = { ...state.sortByRecentUpdate }
+          const recentProjectRecency = { ...state.recentProjectRecency }
           for (const item of [...removed, ...stale]) {
             removedDesktops.add(item.id)
             cachedFingerprints.delete(item.id)
@@ -487,8 +511,9 @@ export function startWorkspaceObserver(): () => void {
             delete projects[item.id]
             delete preferences[item.id]
             delete sortByRecentUpdate[item.id]
+            delete recentProjectRecency[item.id]
           }
-          return { threads, projects, preferences, sortByRecentUpdate }
+          return { threads, projects, preferences, sortByRecentUpdate, recentProjectRecency }
         })
         persistWorkspace()
       }

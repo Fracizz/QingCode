@@ -10,12 +10,12 @@ import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { orderByIds } from '../../lib/listOrder'
-import { projectRecency } from '../../lib/projectRecency'
+import { projectRecency, sortByRecency } from '../../lib/projectRecency'
 import { isServerUpdatePending, isTargetActive } from '../../lib/targetStatus'
 import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
-import { projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
+import { mixedProjectsOf, projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
 import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
 import { startThreadAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
@@ -142,8 +142,11 @@ export function Sidebar({
   }
   const [sort, setSort] = useState(readSort)
   const recent = sort === 'recent'
+  const appliedRecency = useUi((s) => s.recentProjectRecency)
   const changeSort = (next: ProjectSort) => {
+    if (next === sort) return
     if (next === 'recent' && listRef.current) listRef.current.scrollTop = 0
+    if (next === 'manual') useUi.setState({ recentProjectRecency: null })
     setSort(next)
     persist(SORT_KEY, next)
   }
@@ -158,9 +161,25 @@ export function Sidebar({
   }, [recent, readyIds])
   const threadLists = useCodex((s) => recent ? s.threadLists : null)
   const sortProjects = useProjects((s) => recent ? s.byTarget : null)
-  const recency = useMemo(() => threadLists && sortProjects
+  const latestRecency = useMemo(() => threadLists && sortProjects
     ? projectRecency(Object.values(sortProjects).flatMap(({ projects }) => projects), Object.values(threadLists))
     : undefined, [threadLists, sortProjects])
+  const recency = recent ? appliedRecency ?? latestRecency : undefined
+  useLayoutEffect(() => {
+    if (recent && !appliedRecency && latestRecency?.size) useUi.setState({ recentProjectRecency: latestRecency })
+  }, [recent, appliedRecency, latestRecency])
+  const orderChanged = useProjects((state) => {
+    if (!recent || !appliedRecency || !latestRecency || appliedRecency === latestRecency) return false
+    const lists = grouped
+      ? visibleTargetIds.map((id) => projectListOf(state, id).projects)
+      : [mixedProjectsOf(state, visibleTargetIds)]
+    return lists.some((projects) => {
+      const visible = projects.filter(({ hidden }) => !hidden)
+      const current = sortByRecency(visible, appliedRecency, state.pinned)
+      return sortByRecency(visible, latestRecency, state.pinned).some(({ id }, index) => id !== current[index]?.id)
+    })
+  })
+  const recentOrderHintId = useId()
   const startDraft = useCodex((s) => s.startDraft)
   const schedulesView = useDock((s) => s.view === 'schedules')
   const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView
@@ -343,11 +362,13 @@ export function Sidebar({
           </IconButton>
           <IconButton
             label={t('查看最近更新')}
-            className={`${workspaceButtonClass} aria-pressed:bg-qn-active aria-pressed:text-qn-text`}
+            className={`${workspaceButtonClass} relative aria-pressed:bg-qn-active aria-pressed:text-qn-text`}
             aria-pressed={recent}
+            aria-describedby={recent ? recentOrderHintId : undefined}
             onClick={() => changeSort(recent ? 'manual' : 'recent')}
           >
             <Clock size={15} aria-hidden />
+            {orderChanged && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
           </IconButton>
           <IconButton
             label={anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
@@ -390,6 +411,13 @@ export function Sidebar({
             <Plus size={15} aria-hidden />
           </IconButton>
         </div>
+        {recent && <div className="flex items-center justify-between gap-2 text-ui-xs">
+          <span id={recentOrderHintId} role="status" className="min-w-0 truncate text-qn-muted">
+            {orderChanged ? t('项目顺序有更新') : t('项目顺序已固定')}
+          </span>
+          <button type="button" className="qn-press min-h-7 shrink-0 rounded-md px-1.5 whitespace-nowrap text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+            onClick={() => useUi.setState({ recentProjectRecency: latestRecency ?? null })}>{t('刷新排序')}</button>
+        </div>}
       </div>
 
       <div id={searchId} role="search" hidden={!searchOpen} className="shrink-0 px-2 pb-1 pt-1"
