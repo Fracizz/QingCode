@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { isActiveThread, projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
+import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
@@ -12,7 +12,7 @@ import type { Project, Target, TargetState } from '../../../../shared/backendApi
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { applyThreadPrefs, type ThreadPrefs } from '../../lib/threadPrefs'
-import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
+import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -30,12 +30,11 @@ import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 const noThreads: ThreadSummary[] = []
 
 /** 同一主机下的项目沿用自己的手动顺序。 */
-export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths, recency, hostGuide = false }: {
+export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, recency, hostGuide = false }: {
   target: Target
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
-  activeSessionPaths?: ReadonlySet<string>
   /** 按最近更新排序时各项目的更新时间；此时不能手动拖动排序。 */
   recency?: ReadonlyMap<string, number>
   /** 按主机分组时缩进项目，并从主机图标下方画参考线。 */
@@ -45,11 +44,9 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   const projects = useMemo(() => allProjects.filter((project) => !project.hidden), [allProjects])
   const move = useProjects((s) => s.move)
   const pinned = useProjects((s) => s.pinned)
-  const isActive = (project: Project) => activeSessionPaths?.has(project.path) ?? false
-  const sorted = recency ? sortByRecency(projects, recency, pinned) : projects
-  const ordered = activeSessionPaths ? activeFirst(sorted, isActive) : sorted
+  const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
-    id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
+    id: project.id, group: pinned.includes(project.id) ? 1 : 0,
   })), move)
 
   return (
@@ -57,7 +54,6 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={recency ? undefined : sort}
-          runningFirst={activeSessionPaths !== undefined}
           onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -65,10 +61,9 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
 }
 
 /** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
-export function MixedProjectTree({ targets, hostActions, activePaths, recency, onOpenProject }: {
+export function MixedProjectTree({ targets, hostActions, recency, onOpenProject }: {
   targets: readonly Target[]
   hostActions: TargetActions
-  activePaths: ReadonlyMap<string, ReadonlySet<string>> | null
   recency?: ReadonlyMap<string, number>
   onOpenProject?: (project: Project) => void
 }) {
@@ -78,18 +73,15 @@ export function MixedProjectTree({ targets, hostActions, activePaths, recency, o
   ))
   const move = useProjects((s) => s.moveMixed)
   const pinned = useProjects((s) => s.pinned)
-  const isActive = (project: Project) => activePaths?.get(project.targetId)?.has(project.path) ?? false
-  const sorted = recency ? sortByRecency(projects, recency, pinned) : projects
-  const ordered = activePaths ? activeFirst(sorted, isActive) : sorted
+  const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
-    id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
+    id: project.id, group: pinned.includes(project.id) ? 1 : 0,
   })), move)
 
   return (
     <div className="qn-project-tree pb-1">
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={recency ? undefined : sort}
-          hasActiveSessions={isActive(project)} runningFirst={activePaths !== null}
           onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -149,13 +141,11 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   )
 }
 
-function ProjectBranch({ project, target, index, sort, hasActiveSessions = false, runningFirst, onSelectTarget, onOpenProject, hostActions }: {
+function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenProject, hostActions }: {
   project: Project
   target: Target
   index: number
   sort?: ReturnType<typeof useSidebarSort>
-  hasActiveSessions?: boolean
-  runningFirst: boolean
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
@@ -172,9 +162,9 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const rawThreads = list?.threads ?? noThreads
-  const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
+  const threads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
   const hasRunningSessions = useCodex(({ sessions }) => targetState === 'ready' && (!!hostActions || !expanded) &&
-    defaultThreads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
+    threads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
   )
   const reveal = useUi((s) => {
     const request = s.threadListReveal
@@ -236,7 +226,6 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
         expanded={expanded}
         listId={listId}
         hasRunningSessions={hasRunningSessions}
-        showActiveDot={!hasRunningSessions && !expanded && hasActiveSessions}
         onTitleClick={() => {
           if (onOpenProject) {
             onOpenProject(project)
@@ -253,8 +242,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
       />
       {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}
       <Collapse id={listId} open={expanded} animate={!reveal}>
-        <ThreadList project={project} active={active} runningFirst={runningFirst} list={list}
-          defaultThreads={defaultThreads} prefs={prefs}
+        <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
       </Collapse>
       {worktreesOpen && <WorktreeDialog project={project} onClose={() => setWorktreesOpen(false)} onNewDraft={async (worktree, label) => {
@@ -283,7 +271,6 @@ function ProjectRow({
   expanded,
   listId,
   hasRunningSessions,
-  showActiveDot,
   onTitleClick,
   onToggle,
   onNewDraft,
@@ -300,7 +287,6 @@ function ProjectRow({
   expanded: boolean
   listId: string
   hasRunningSessions: boolean
-  showActiveDot: boolean
   onTitleClick: () => void
   onToggle: () => void
   onNewDraft: () => void
@@ -396,7 +382,6 @@ function ProjectRow({
         <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {showRunningDot && <span className="sr-only">{runningLabel}</span>}
-        {showActiveDot && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover/project:flex group-has-focus-visible/project:flex">
           {sortProps && (
@@ -546,12 +531,11 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs, reveal, onActivate, onNewDraft }: {
+function ThreadList({ project, active, list, threads, prefs, reveal, onActivate, onNewDraft }: {
   project: Project
   active: boolean
-  runningFirst: boolean
   list: ReturnType<typeof threadListFor>
-  defaultThreads: ThreadSummary[]
+  threads: ThreadSummary[]
   prefs?: ThreadPrefs
   reveal: ThreadListReveal | null
   onActivate: () => void
@@ -573,16 +557,6 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   const [showAll, setShowAll] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const activeThreads = useCodex(useShallow((s) => {
-    if (!runningFirst || !ready) return null
-    return new Set(defaultThreads.filter((thread) =>
-      isActiveThread(threadDisplayStatus(s.sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity)),
-    ))
-  }))
-  const threads = useMemo(() =>
-    activeThreads?.size ? activeFirst(defaultThreads, (thread) => activeThreads.has(thread)) : defaultThreads,
-  [activeThreads, defaultThreads])
-
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
   const remaining = threads.length - previewCount
   const shown = showAll ? threads : threads.slice(0, previewCount)
@@ -592,9 +566,9 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
-    return { id, group: (activeThreads?.has(thread) ? 2 : 0) + (prefs?.pinned[id] !== undefined ? 1 : 0) }
+    return { id, group: prefs?.pinned[id] !== undefined ? 1 : 0 }
   }), (id, anchorId, placement) => {
-    const order = defaultThreads.map((thread) => threadKey(thread.agent, thread.id))
+    const order = threads.map((thread) => threadKey(thread.agent, thread.id))
     const next = moveId(order, id, anchorId, placement)
     if (next !== order) useThreadPrefs.getState().setProjectOrder(targetId, project.id, next)
   })

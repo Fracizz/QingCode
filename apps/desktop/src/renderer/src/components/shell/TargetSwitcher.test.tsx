@@ -48,10 +48,10 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
   const container = document.body.appendChild(document.createElement('div'))
   const root = createRoot(container)
   const onToggle = vi.fn()
-  const render = (collapsed: boolean, hasActiveSessions = false) => root.render(
+  const render = (collapsed: boolean) => root.render(
     <TooltipProvider>
       <SharedTooltip />
-      <TargetSectionHeader target={target} actions={actions} collapsed={collapsed} hasActiveSessions={hasActiveSessions} onToggle={onToggle} />
+      <TargetSectionHeader target={target} actions={actions} collapsed={collapsed} onToggle={onToggle} />
     </TooltipProvider>,
   )
   const visibleStatus = () => container.querySelector('button[aria-expanded] + span:not(:has(*))')?.textContent
@@ -64,14 +64,6 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
     expect(trailingDot()?.getAttribute('aria-label')).toBe('已就绪')
     expect(trailingDot()?.classList.contains('animate-pulse')).toBe(false)
-
-    await act(() => render(true, true))
-    expect(visibleStatus()).toBe('已就绪')
-    expect(container.querySelectorAll('[role="img"]')).toHaveLength(1)
-    expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
-    expect(trailingDot()?.classList.contains('animate-pulse')).toBe(true)
-    expect(trailingDot()?.getAttribute('data-qn-tip')).toBe('已就绪 · 有活动对话')
-    expect(container.querySelector('button[aria-expanded] .sr-only')?.textContent).toBe('已就绪 · 有活动对话')
 
     await act(() => render(false))
     expect(visibleStatus()).toBeUndefined()
