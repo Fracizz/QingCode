@@ -479,14 +479,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <span className="flex min-w-0 max-w-40 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? targetDisplayName(target) : undefined}>
-              <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
-              <TargetIcon size={13} className="shrink-0" aria-hidden />
+            <span className="flex min-w-0 max-w-40 items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? targetDisplayName(target) : undefined}>
+              <StatusDot className={`self-center ${targetDotClass[targetState]}`} title={targetStateLabel[targetState]} />
+              <TargetIcon size={13} className="shrink-0 self-center" aria-hidden />
               <span className="truncate text-qn-text">{target ? targetDisplayName(target) : t('未选择目标')}</span>
             </span>
             {project && (
-              <span className="flex min-w-0 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={project.path}>
-                <Folder size={13} className="shrink-0" aria-hidden />
+              <span className="flex min-w-0 items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={project.path}>
+                <Folder size={13} className="shrink-0 self-center" aria-hidden />
                 <span className="truncate font-mono @max-[30rem]:hidden">{project.path}</span>
                 <span className="hidden truncate @max-[30rem]:inline">{project.name}</span>
               </span>

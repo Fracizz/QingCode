@@ -24,6 +24,7 @@ import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
+import { StatusDot } from '../StatusDot'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
@@ -105,7 +106,6 @@ export function Sidebar({
   const connectionsLabel = [t('远程连接')]
   if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
   if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))
-  const connectionAttention = sshConnectionFailed ? t('连接失败') : serverUpdatePending ? t('Server 待更新') : null
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
   const [runningFirst, setRunningFirst] = useState(false)
   // 行内状态角标和“查看活动对话”排序依赖待处理快照，入口移除后仍需同步。
@@ -552,24 +552,12 @@ export function Sidebar({
           <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>
-          {connectionAttention ? (
-            // 需要处理时直接写出状态，只靠角标小圆点容易被忽略。
-            <Tip label={connectionsLabel.join(' · ')}>
-              <button
-                type="button"
-                aria-label={connectionsLabel.join(' · ')}
-                className={`qn-press flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-sm hover:bg-qn-hover ${sshConnectionFailed ? 'text-qn-danger' : 'text-qn-warn'}`}
-                onClick={onRemoteConnections}
-              >
-                <Network size={14} aria-hidden />
-                <span className="whitespace-nowrap">{connectionAttention}</span>
-              </button>
-            </Tip>
-          ) : (
-            <IconButton label={connectionsLabel.join(' · ')} size="sm" onClick={onRemoteConnections}>
-              <Network size={14} aria-hidden />
-            </IconButton>
-          )}
+          <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>
+            <Network size={14} aria-hidden />
+            {(sshConnectionFailed || serverUpdatePending) && (
+              <StatusDot className={`pointer-events-none absolute right-0.5 top-0.5 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
+            )}
+          </IconButton>
           <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
             <Upload size={14} aria-hidden />
           </IconButton>

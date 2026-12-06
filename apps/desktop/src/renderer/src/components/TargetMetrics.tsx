@@ -80,7 +80,7 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
   const memoryPercentLabel = `${memoryPercent.toFixed(1)}%`
 
   return (
-    <span className="flex shrink-0 items-center gap-2 whitespace-nowrap text-ui-xs text-qn-muted tabular-nums @min-[30rem]:border-l @min-[30rem]:border-qn-border @min-[30rem]:pl-2">
+    <span className="flex shrink-0 items-baseline gap-2 whitespace-nowrap text-ui-xs text-qn-muted tabular-nums @min-[30rem]:border-l @min-[30rem]:border-qn-border @min-[30rem]:pl-2">
       <span className="inline-flex items-baseline gap-1" data-qn-tip={cpuThreads > 0 ? t('CPU 占用率 · {count} 个逻辑核心', { count: cpuThreads }) : t('CPU 占用率')}>
         CPU <span className={`min-w-[6ch] ${usageClass(cpuUsage)}`}>{cpuPercent}</span>
       </span>

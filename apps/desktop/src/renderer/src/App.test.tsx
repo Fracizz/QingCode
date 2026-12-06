@@ -796,8 +796,9 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     await act(() => setRemoteVersion(false))
     expect(findButton(remoteRow!, '连接')).toBeUndefined()
     const updateEntry = host.querySelector('[aria-label="远程连接 · Server 待更新"]')
-    expect(updateEntry?.classList.contains('text-qn-warn')).toBe(true)
-    expect(updateEntry?.textContent).toBe('Server 待更新')
+    expect(updateEntry).toBe(connections)
+    expect(updateEntry?.querySelector('[aria-hidden="true"].bg-qn-warn')).toBeTruthy()
+    expect(updateEntry?.textContent).toBe('')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(remoteRow?.textContent).toContain('Server 待更新')
 
@@ -870,8 +871,8 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
     // 已关闭自动连接的主机失败不主动提醒；重新开启后才亮红点。
     expect(connectionEntry()).toBeNull()
     await act(() => useTargets.setState({ targets: [LOCAL_TARGET, { ...remote, autoConnectOnStartup: true }, { ...other, autoConnectOnStartup: true }] }))
-    expect(connectionEntry()?.classList.contains('text-qn-danger')).toBe(true)
-    expect(connectionEntry()?.textContent).toBe('连接失败')
+    expect(connectionEntry()?.querySelector('[aria-hidden="true"].bg-qn-danger')).toBeTruthy()
+    expect(connectionEntry()?.textContent).toBe('')
     expect(mainAlert()).toBeNull()
     await act(() => fail(remote))
     expect(connectionEntry()).toBeTruthy()
