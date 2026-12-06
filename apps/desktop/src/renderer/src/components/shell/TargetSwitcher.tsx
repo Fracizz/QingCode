@@ -271,14 +271,12 @@ export function TargetSectionHeader({
   target,
   actions,
   collapsed,
-  hasActiveSessions,
   onToggle,
   sortProps,
 }: {
   target: Target
   actions: TargetActions
   collapsed: boolean
-  hasActiveSessions?: boolean
   onToggle: () => void
   sortProps?: SidebarSortProps
 }) {
@@ -290,8 +288,6 @@ export function TargetSectionHeader({
   const active = isTargetActive(state)
   const showState = collapsed || state !== 'ready'
   const stateLabel = targetStateLabel[state]
-  const statusLabel = hasActiveSessions ? `${stateLabel} · ${t('有活动对话')}` : stateLabel
-  const dotClass = hasActiveSessions && state === 'ready' ? `${targetDotClass[state]} animate-pulse` : targetDotClass[state]
   const name = targetDisplayName(target)
   const connectionTip = [name, targetSubtitle(target), detail && state !== 'error' ? translateMessage(detail) : null]
     .filter(Boolean).join(' · ')
@@ -323,7 +319,7 @@ export function TargetSectionHeader({
           >
             {name}
           </span>
-          <span className="sr-only">{statusLabel}</span>
+          <span className="sr-only">{stateLabel}</span>
           <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover:flex group-has-focus-visible:flex">
             {sortProps && <span className="flex size-5 items-center justify-center"><GripVertical size={14} /></span>}
             <span className="flex size-5 items-center justify-center">
@@ -358,7 +354,7 @@ export function TargetSectionHeader({
           )}
           <TargetMenu target={target} actions={actions} inSidebar onOpenChange={setMenuOpen} />
         </span>
-        <StatusDot className={`${dotClass} group-hover:hidden ${menuOpen ? 'hidden' : ''}`} title={statusLabel} />
+        <StatusDot className={`${targetDotClass[state]} group-hover:hidden ${menuOpen ? 'hidden' : ''}`} title={stateLabel} />
       </div>
       <TargetConnectError targetId={target.id} onRetry={() => actions.onConnect(target.id)} />
     </div>
