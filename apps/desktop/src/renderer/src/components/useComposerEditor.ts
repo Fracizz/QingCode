@@ -91,6 +91,7 @@ export function useComposerEditor({
   const historyScope = targetId ? JSON.stringify([targetId, root]) : null
   const hasFocusedArea = useRef(false)
   const submittingShortcut = useRef<string | null>(null)
+  const queuedSaveKeyHeld = useRef(false)
   const [pendingShortcutId, setPendingShortcutId] = useState<string | null>(null)
   const mirrorRef = useRef<HTMLDivElement>(null)
   const syncMirror = (area: HTMLTextAreaElement) => syncComposerMirror(area, mirrorRef.current, composing.current)
@@ -243,7 +244,7 @@ export function useComposerEditor({
   const { send: shortcut, newline: newlineShortcut, alternate: otherShortcut } = SEND_KEY_BINDINGS[sendKey]
   const ctrlEnterNewline = sendKey === 'ctrlEnterNewline'
   const queuedSaveShortcut = ctrlEnterNewline ? otherShortcut : 'Ctrl+Enter'
-  const queuedSaveAriaKeys = ctrlEnterNewline ? 'Control+Shift+Enter Meta+Shift+Enter' : 'Control+Enter Meta+Enter'
+  const queuedSaveAriaKeys = ctrlEnterNewline ? 'Enter Control+Shift+Enter Meta+Shift+Enter' : 'Enter Control+Enter Meta+Enter'
   const runningSend = useRunningSend((state) => state.preference)
   const defaultMode = runningSendMode(runningSend)
   const otherMode = alternateSendMode(runningSend)
@@ -389,10 +390,15 @@ export function useComposerEditor({
     const enterShortcut = event.key === 'Enter'
       ? `${event.ctrlKey || event.metaKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}Enter`
       : null
-    if (queuedEdit && enterShortcut === queuedSaveShortcut && !event.altKey) {
+    const choosingSuggestion = (mentionOpen && candidates.length > 0) || matches.length > 0
+    const savesQueuedEdit = !!queuedEdit && !event.altKey &&
+      (enterShortcut === queuedSaveShortcut || (enterShortcut === 'Enter' && !choosingSuggestion))
+    // 保存后会恢复原草稿，按住同一次回车时不能继续操作该草稿。
+    if (enterShortcut && !event.repeat) queuedSaveKeyHeld.current = savesQueuedEdit
+    if (savesQueuedEdit || (enterShortcut && event.repeat && queuedSaveKeyHeld.current)) {
       event.preventDefault()
       event.stopPropagation()
-      if (queuedEdit.canSave && !event.repeat) queuedEdit.save()
+      if (queuedEdit?.canSave && !event.repeat) queuedEdit.save()
       return
     }
     if (ctrlEnterNewline && enterShortcut === newlineShortcut && !event.altKey) {

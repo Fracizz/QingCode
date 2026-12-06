@@ -1,5 +1,17 @@
 export type BrowserPreviewBounds = { x: number; y: number; width: number; height: number }
 
+export const BROWSER_PREVIEW_ZOOM_LEVELS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300] as const
+export type BrowserPreviewZoomAction = 'in' | 'out' | 'reset'
+
+export function browserPreviewZoomShortcut(key: string): BrowserPreviewZoomAction | undefined {
+  switch (key) {
+    case '+':
+    case '=': return 'in'
+    case '-': return 'out'
+    case '0': return 'reset'
+  }
+}
+
 export type BrowserPreviewSelection = {
   url: string
   selector: string
@@ -23,6 +35,7 @@ export type BrowserPreviewEventPayload =
   | { type: 'error'; code: BrowserPreviewError }
   | { type: 'selection'; selection: BrowserPreviewSelection }
   | { type: 'selection-cancelled' }
+  | { type: 'zoom'; percent: number }
   | { type: 'window-hidden' }
   | { type: 'credential-offer'; offer: BrowserCredentialOffer | null }
 
@@ -63,6 +76,7 @@ export interface BrowserPreviewApi {
   setBounds(owner: string, bounds: BrowserPreviewBounds | null): Promise<void>
   goBack(owner: string): Promise<void>
   reload(owner: string): Promise<void>
+  zoom(owner: string, action: BrowserPreviewZoomAction): Promise<void>
   // hint 是选取时浮在网页底部的操作提示，由界面按当前语言传入。
   setSelecting(owner: string, selecting: boolean, hint?: string): Promise<boolean>
   setMarkers(owner: string, markers: BrowserPreviewMarker[]): Promise<void>

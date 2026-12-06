@@ -16,7 +16,6 @@ import { useSetting } from '../features/settings/settingsStore'
 import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
-import { useBrowserPreviewObscured } from '../hooks/useBrowserPreviewObscured'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
@@ -165,8 +164,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   }, [visible, showTurnDelivery, chatWidth])
 
   const draftKey = useCodex(composerDraftKey)
-  const previewObscured = useBrowserPreviewObscured(visible && !!browserPreview)
-  const previewCanAnnotate = browserPreview?.canAnnotate === true && browserPreview.scope === browserPreviewScope(currentTargetId, currentCwd)
   const previewTargetId = browserPreview?.targetId
   const previewUsesSsh = targets.some((target) => target.id === previewTargetId && target.kind === 'ssh')
   const resolvePreviewUrl = useCallback((url: string) => resolveSshPreviewUrl(previewTargetId ?? '', url), [previewTargetId])
@@ -249,6 +246,17 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   })
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
+  let previewAnnotationBlock: string | undefined
+  if (browserPreview && !browserPreview.document) {
+    if (!currentTargetId || !currentCwd) previewAnnotationBlock = t('请先打开项目，再标注网页元素。')
+    // 网页可能从其他工作区的链接打开，回到网页来源后即可批注。
+    else if ((browserPreview.sourceScope ?? browserPreview.scope) !== browserPreviewScope(currentTargetId, currentCwd)) {
+      previewAnnotationBlock = t('请切回网页所属的工作区，或在当前工作区重新打开浏览器。')
+    } else if (editing) previewAnnotationBlock = t('请先结束当前草稿操作，再添加批注。')
+    else if (confirmingCurrentThread) previewAnnotationBlock = t('正在打开对话')
+    else if (sending) previewAnnotationBlock = t('正在发送…')
+  }
+  const previewDraftKey = browserPreview && !browserPreview.document && !previewAnnotationBlock ? draftKey : null
 
   const forkThread = useCodex((s) => s.forkThread)
   const turnByItem = useMemo(() => {
@@ -511,12 +519,12 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <BrowserPreviewPanel key={browserPreview.id}
             scopeKey={browserPreview.scope} targetId={browserPreview.targetId} initialUrl={browserPreview.initialUrl} document={browserPreview.document}
-            suspended={!visible || previewObscured}
-            draftKey={previewCanAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
+            suspended={!visible}
+            draftKey={previewDraftKey} annotationBlock={previewAnnotationBlock}
             canAttachScreenshot={attach.imageSupport.allowed}
             resolveUrl={previewUsesSsh ? resolvePreviewUrl : undefined}
             onNavigate={(url) => rememberBrowserPreviewUrl(browserPreview.id, url)}
-            onAddAnnotation={(annotation) => previewCanAnnotate && !editing && !confirmingCurrentThread && annotation.draftKey === draftKey &&
+            onAddAnnotation={(annotation) => annotation.draftKey === previewDraftKey &&
               addBrowserAnnotation(annotation.context, annotation.comment, annotation.screenshot)}
             onClose={() => {
               closeBrowserPreview()

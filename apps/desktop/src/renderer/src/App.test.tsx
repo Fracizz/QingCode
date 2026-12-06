@@ -8,6 +8,7 @@ import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '.
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../shared/browserPreview'
 import { sshNodeInstallHint } from '../../shared/sshNodeInstall'
 import App from './App'
+import { tooltipDelay } from './components/primitives'
 import { useFiles } from './features/files'
 import { createTab } from './features/files/filesModel'
 import { useSettings, useSettingsDialog } from './features/settings'
@@ -184,7 +185,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   let notify!: (event: BrowserPreviewEvent) => void
   const browserPreview: BrowserPreviewApi = {
     open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
-    setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
+    zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
   vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn(), version: async () => '0.0.0', setTheme: vi.fn() })
@@ -314,6 +315,30 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     await act(() => browserButton().click())
     expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/login', expect.anything())
     expect(localStorage.getItem('qn.browser.workspace-addresses')).not.toMatch(/redirect|private/)
+
+    await act(() => openBrowserPreview('local', '/project', 'http://localhost:7883/', { targetId: 'local', cwd: '/site' }))
+    const sourceOwner = vi.mocked(browserPreview.open).mock.lastCall![0]
+    await act(() => notify({ owner: sourceOwner, type: 'loading', loading: false, canGoBack: false }))
+    const sourcePicker = host.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
+    expect(sourcePicker.disabled).toBe(true)
+    vi.useFakeTimers()
+    try {
+      await act(() => {
+        sourcePicker.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
+        vi.advanceTimersByTime(tooltipDelay)
+      })
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('请切回网页所属的工作区，或在当前工作区重新打开浏览器。')
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(() => useCodex.setState({ currentCwd: '/site', currentThreadId: 'site-thread' }))
+    expect(host.querySelector('button[aria-label="标注元素"]')).toBe(sourcePicker)
+    expect(sourcePicker.disabled).toBe(false)
+    await act(() => sourcePicker.click())
+    expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, true, expect.any(String))
+    await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread' }))
+    expect(sourcePicker.disabled).toBe(true)
+    expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, false)
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -1,9 +1,31 @@
 import { EventEmitter, once } from 'node:events'
-import { createConnection } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import { PassThrough } from 'node:stream'
-import type { Client, ClientChannel } from 'ssh2'
+import { Client, type ClientChannel } from 'ssh2'
 import { expect, it, vi } from 'vitest'
 import { sshPreviewListener } from './sshPreview'
+
+it('优先复用本机端口，端口被占用时仍可打开预览', async () => {
+  const open = sshPreviewListener(new Client())
+  const occupied = createServer()
+  const fallback = new AbortController()
+  const reopened = new AbortController()
+  try {
+    occupied.listen(0, '127.0.0.1')
+    await once(occupied, 'listening')
+    const address = occupied.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test port')
+    const route = { port: 3000, localPort: address.port }
+    expect(await open(route, fallback.signal, () => {})).not.toBe(route.localPort)
+    fallback.abort()
+    await new Promise<void>((resolve) => occupied.close(() => resolve()))
+    expect(await open(route, reopened.signal, () => {})).toBe(route.localPort)
+  } finally {
+    fallback.abort()
+    reopened.abort()
+    occupied.close()
+  }
+})
 
 it('经回环端口双向传输，并在 SSH 断开后关闭已有连接和监听', async () => {
   const ssh = new EventEmitter()

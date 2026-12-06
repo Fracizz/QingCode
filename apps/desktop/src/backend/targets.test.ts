@@ -90,12 +90,14 @@ describe('TargetManager', () => {
       await manager.connect(target, {})
       const first = await manager.forwardBrowserPreview(target.id, { host: '::1', port: 3000 })
       expect(first.port).toBe(12000)
-      expect(openBrowserPreview.mock.calls[0]?.[0]).toEqual({ host: '::1', port: 3000 })
+      const route = openBrowserPreview.mock.calls[0]?.[0]
+      expect(route).toEqual({ host: '::1', port: 3000, localPort: expect.any(Number) })
       manager.closeBrowserPreview(first.id)
       expect(openBrowserPreview.mock.calls[0]?.[1].aborted).toBe(true)
       expect(emitted).not.toContainEqual({ name: 'browserPreview.closed', payload: { id: first.id } })
 
-      const second = await manager.forwardBrowserPreview(target.id, { port: 4000 })
+      const second = await manager.forwardBrowserPreview(target.id, { host: '::1', port: 3000 })
+      expect(openBrowserPreview.mock.calls[1]?.[0]).toEqual(route)
       hooks[0]?.onClose(new Error('Disconnected'))
       expect(openBrowserPreview.mock.calls[1]?.[1].aborted).toBe(true)
       expect(emitted).toContainEqual({ name: 'browserPreview.closed', payload: { id: second.id } })
@@ -121,7 +123,8 @@ describe('TargetManager', () => {
       await manager.connect(target, credentials)
       const preview = await manager.forwardBrowserPreview(target.id, { port: 3000 })
       expect(preview.port).toBe(12000)
-      expect(openSshPreview).toHaveBeenCalledWith(expect.objectContaining({ target, credentials, gate }), { port: 3000 }, expect.any(AbortSignal), expect.any(Function))
+      expect(openSshPreview).toHaveBeenCalledWith(expect.objectContaining({ target, credentials, gate }),
+        { port: 3000, localPort: expect.any(Number) }, expect.any(AbortSignal), expect.any(Function))
       manager.closeBrowserPreviews()
       expect(openSshPreview.mock.calls[0]?.[2].aborted).toBe(true)
       expect(directLink.closed).toBe(false)

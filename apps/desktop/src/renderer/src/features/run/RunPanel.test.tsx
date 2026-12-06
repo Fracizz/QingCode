@@ -44,7 +44,7 @@ it('运行输出中的 HTTP(S) 地址可单击打开，保留跨片段样式与�
     for (const [index, link] of links.entries()) {
       await act(() => link.click())
       expect(useBrowserPreview.getState().request).toMatchObject({
-        targetId: 'linux', initialUrl: urls[index], canAnnotate: true,
+        targetId: 'linux', initialUrl: urls[index],
       })
     }
     const preview = [...host.querySelectorAll('button')]

@@ -45,7 +45,7 @@ export function BrowserAddressHistory({ open, disabled, history, query, onToggle
         <IconButton size="sm" label={t('清空地址历史')} danger disabled={!history.hasEntries}
           onClick={() => history.clear()}><Trash2 size={14} /></IconButton>
       </div>
-      {matches.length > 0 ? <ul>{matches.map((url) => <li key={url} className="flex items-center rounded-md hover:bg-qn-hover">
+      {matches.length > 0 ? <ul>{matches.map((url) => <li key={url} className="flex items-center rounded-md pr-2 hover:bg-qn-hover">
         <button type="button" className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left text-ui-sm text-qn-text"
           onClick={() => onChoose(url)}>{url}</button>
         <IconButton size="sm" label={t('删除地址 {url}', { url })} onClick={() => {
