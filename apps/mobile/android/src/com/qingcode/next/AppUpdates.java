@@ -3,6 +3,7 @@ package com.qingcode.next;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
@@ -39,13 +40,12 @@ final class AppUpdates {
   private static final long CHECK_TIME_MS = 4 * 60_000L;
   private static final long STAGED_LIFETIME_MS = 15 * 60_000L;
   private static final int MAX_METADATA_BYTES = 8 * 1024 * 1024;
+  private static final AtomicBoolean busy = new AtomicBoolean();
+  private static volatile long received;
+  private static volatile long total = -1;
+  private static VerifiedArchive staged;
   private final Activity activity;
   private final ActivityRequests requests;
-  private final AtomicBoolean busy = new AtomicBoolean();
-  private volatile long received;
-  private volatile long total = -1;
-  private VerifiedArchive staged;
-  private boolean closed;
 
   AppUpdates(Activity activity, ActivityRequests requests) {
     this.activity = activity;
@@ -80,7 +80,7 @@ final class AppUpdates {
     }
   }
 
-  JSONObject releaseDownload(JSONObject params) throws Exception {
+  static JSONObject releaseDownload(Context context, JSONObject params) throws Exception {
     String version = params.optString("version");
     URI endpoint = NativeFileRules.releaseDownloadUrl(params.optString("url"), version);
     if (endpoint == null) throw new BridgeException("update_url", "更新源地址无效");
@@ -88,42 +88,40 @@ final class AppUpdates {
     if (expectedSize <= 0 || expectedSize > NativeFileRules.MAX_DOWNLOAD_BYTES) expectedSize = -1;
     String sha256 = params.optString("sha256");
     if (!sha256.isEmpty() && !sha256.matches("[a-f0-9A-F]{64}")) throw new BridgeException("update_hash", "安装包校验失败");
-    beginOperation();
     File archive = null;
     boolean retained = false;
     try {
       discardStaged();
-      received = 0;
-      total = expectedSize;
-      archive = File.createTempFile("online-update-", ".apk", activity.getCacheDir());
+      archive = File.createTempFile("online-update-", ".apk", context.getCacheDir());
       downloadArchive(endpoint, archive, expectedSize);
       if (!sha256.isEmpty() && !matchesChecksum(archive, sha256)) throw new BridgeException("update_hash", "安装包校验失败");
-      PackageManager packages = activity.getPackageManager();
-      PackageInfo offered = verifyArchive(packages, activity.getPackageName(), archive);
+      PackageManager packages = context.getPackageManager();
+      PackageInfo offered = verifyArchive(packages, context.getPackageName(), archive);
       if (!version.equals(offered.versionName)) {
         throw new BridgeException("update_release_version", "安装包版本与发布版本不一致");
       }
-      boolean available = versionOf(offered) > installedVersion();
+      boolean available = versionOf(offered) > installedVersion(context);
       JSONObject result = versionDetails(offered).put("available", available);
       if (available) {
         String id = UUID.randomUUID().toString();
         result.put("id", id);
-        synchronized (this) {
-          if (closed) throw new BridgeException("internal", "应用已关闭");
-          staged = new VerifiedArchive(id, archive, SystemClock.elapsedRealtime() + STAGED_LIFETIME_MS);
-          retained = true;
-        }
+        stageArchive(id, archive);
+        retained = true;
       }
       return result;
     } catch (IOException | SecurityException error) {
       throw new BridgeException("update_network", "无法下载或读取更新，请检查 HTTPS 地址、网络和手机空间");
     } finally {
       if (archive != null && !retained) archive.delete();
-      busy.set(false);
     }
   }
 
-  JSONObject progress() throws Exception {
+  static void resetProgress() {
+    received = 0;
+    total = -1;
+  }
+
+  static JSONObject progress() throws Exception {
     long length = total;
     JSONObject result = new JSONObject().put("received", received);
     return length > 0 ? result.put("total", length) : result;
@@ -152,7 +150,7 @@ final class AppUpdates {
       }
       PackageManager packages = activity.getPackageManager();
       PackageInfo offered = verifyArchive(packages, activity.getPackageName(), archive);
-      if (versionOf(offered) <= installedVersion()) {
+      if (versionOf(offered) <= installedVersion(activity)) {
         throw new BridgeException("update_version", "请选择版本号高于当前应用的安装包");
       }
       if (!packages.canRequestPackageInstalls()) {
@@ -166,35 +164,42 @@ final class AppUpdates {
       throw new BridgeException("update", "无法读取或准备此 APK，请检查文件及手机剩余空间");
     } finally {
       if (archive != null && id.isEmpty()) archive.delete();
-      busy.set(false);
+      finishOperation();
     }
   }
 
-  private void beginOperation() throws BridgeException {
+  static void beginOperation() throws BridgeException {
     if (!busy.compareAndSet(false, true)) throw new BridgeException("update_busy", "正在准备一项更新");
   }
 
-  synchronized void close() {
-    closed = true;
-    discardStaged();
+  static void finishOperation() {
+    busy.set(false);
   }
 
-  synchronized void releaseExpired() {
+  private static synchronized void stageArchive(String id, File file) {
+    staged = new VerifiedArchive(id, file, SystemClock.elapsedRealtime() + STAGED_LIFETIME_MS);
+  }
+
+  static synchronized void releaseExpired() {
     if (!busy.get() && staged != null && SystemClock.elapsedRealtime() >= staged.deadline) discardStaged();
   }
 
-  private synchronized void discardStaged() {
+  private static synchronized void discardStaged() {
     if (staged == null) return;
     staged.file.delete();
     staged = null;
   }
 
-  private synchronized File stagedArchive(String id) throws BridgeException {
+  private static synchronized File stagedArchive(String id) throws BridgeException {
     if (staged != null && SystemClock.elapsedRealtime() >= staged.deadline) discardStaged();
     if (staged == null || !staged.id.equals(id)) {
       throw new BridgeException("update_expired", "已检查的更新过期，请重新检查");
     }
     return staged.file;
+  }
+
+  static synchronized boolean hasStagedArchive(String id) {
+    return staged != null && staged.id.equals(id) && staged.file.isFile() && SystemClock.elapsedRealtime() < staged.deadline;
   }
 
   private static HttpsURLConnection updateConnection(URI endpoint, int readTimeout) throws IOException {
@@ -208,9 +213,23 @@ final class AppUpdates {
     return connection;
   }
 
-  private void downloadArchive(URI endpoint, File archive, long expectedSize) throws IOException, BridgeException {
-    boolean github = "github.com".equalsIgnoreCase(endpoint.getHost());
+  private static void downloadArchive(URI source, File archive, long expectedSize) throws IOException, BridgeException, InterruptedException {
     long deadline = SystemClock.elapsedRealtime() + CHECK_TIME_MS;
+    for (int attempt = 0; ; attempt++) {
+      received = 0;
+      total = expectedSize;
+      try {
+        downloadArchive(source, archive, expectedSize, deadline);
+        return;
+      } catch (java.net.SocketException | java.net.SocketTimeoutException | java.net.UnknownHostException error) {
+        if (attempt >= 2 || SystemClock.elapsedRealtime() >= deadline || Thread.currentThread().isInterrupted()) throw error;
+        Thread.sleep(1_000L << attempt);
+      }
+    }
+  }
+
+  private static void downloadArchive(URI endpoint, File archive, long expectedSize, long deadline) throws IOException, BridgeException {
+    boolean github = "github.com".equalsIgnoreCase(endpoint.getHost());
     for (int redirects = 0; redirects <= 5 && SystemClock.elapsedRealtime() < deadline; redirects++) {
       HttpsURLConnection connection = updateConnection(endpoint, 20_000);
       try {
@@ -231,6 +250,7 @@ final class AppUpdates {
         connection.disconnect();
       }
     }
+    if (SystemClock.elapsedRealtime() >= deadline) throw new BridgeException("update_timeout", "读取更新超时或已取消");
     throw new BridgeException("update_network", "更新服务器未返回 APK");
   }
 
@@ -292,8 +312,8 @@ final class AppUpdates {
       .put("versionCode", versionOf(info));
   }
 
-  private long installedVersion() throws PackageManager.NameNotFoundException {
-    return versionOf(activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0));
+  private static long installedVersion(Context context) throws PackageManager.NameNotFoundException {
+    return versionOf(context.getPackageManager().getPackageInfo(context.getPackageName(), 0));
   }
 
   @SuppressWarnings("deprecation")

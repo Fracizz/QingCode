@@ -466,6 +466,33 @@ describe('EventStreamController', () => {
     }
   })
 
+  it('弱网拨号长时间无响应时手动重试可替换旧拨号，重复点击共用新拨号', async () => {
+    vi.useFakeTimers()
+    const { gateway } = fakeStreamGateway()
+    let oldConnected!: (stream: string) => void
+    gateway.openEvents.mockImplementationOnce(() => new Promise((resolve) => { oldConnected = resolve }))
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      const oldSignal = gateway.openEvents.mock.calls[0]?.[1]
+      const waiting = controller.retry(false)
+      await vi.advanceTimersByTimeAsync(12_000)
+      const retry = controller.retry(true)
+      const duplicate = controller.retry(true)
+      expect(oldSignal?.aborted).toBe(true)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      await Promise.all([waiting, retry, duplicate])
+      oldConnected('stalled-stream')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.closeEvents).toHaveBeenCalledExactlyOnceWith('stalled-stream')
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('系统无路由时取消当前拨号，锁屏返回与经过定时器均不重新拨号', async () => {
     vi.useFakeTimers()
     const { gateway } = fakeStreamGateway()

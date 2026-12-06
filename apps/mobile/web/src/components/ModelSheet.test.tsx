@@ -60,7 +60,7 @@ it('手机模型按钮和候选列表隐藏模型名，取消隐藏后恢复显�
   }
 })
 
-it('旧网关通过事件流返回模型，首次返回空列表后仍可重试', async () => {
+it.each(['重新打开', '点重试', '事件流重连'])('旧网关通过事件流返回模型，%s后能重新读取', async (retry) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const dialog = HTMLDialogElement.prototype
@@ -72,6 +72,12 @@ it('旧网关通过事件流返回模型，首次返回空列表后仍可重试'
     fp: 'a'.repeat(64), token: 'mock-token', desktopName: '测试电脑', createdAt: 0 }
   const gateway = createGateway()
   let modelRequests = 0
+  let interruptedRequest: string | undefined
+  const respondModels = (id: string, data: { model: string; isDefault: boolean }[]) => {
+    useApp.getState().handleGatewayEvent({ name: 'codex.recv', payload: {
+      targetId: 'local', seq: null, msg: { id, result: { data, nextCursor: null } },
+    } })
+  }
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async <T,>(_connection: unknown, method: string, value: unknown) => {
     const params = value as { method?: string; msg?: { id: string; method: string }; replyViaHttp?: boolean }
     if (method === 'server.req' && ['codex.open', 'codex.attach'].includes(params.method ?? '')) {
@@ -79,10 +85,10 @@ it('旧网关通过事件流返回模型，首次返回空列表后仍可重试'
     }
     if (method === 'codex.send' && params.msg?.method === 'model/list') {
       expect(params.replyViaHttp).toBeUndefined()
-      const data = ++modelRequests === 1 ? [] : [{ model: 'gpt-5.5', isDefault: true }]
-      useApp.getState().handleGatewayEvent({ name: 'codex.recv', payload: {
-        targetId: 'local', seq: null, msg: { id: params.msg.id, result: { data, nextCursor: null } },
-      } })
+      modelRequests++
+      // 旧网关的 HTTP 确认没有模型数据。断线时，该次事件回复也可能丢失。
+      if (retry === '事件流重连' && modelRequests === 1) interruptedRequest = params.msg.id
+      else respondModels(params.msg.id, modelRequests === 1 ? [] : [{ model: 'gpt-5.5', isDefault: true }])
     }
     return null as T
   })
@@ -102,13 +108,27 @@ it('旧网关通过事件流返回模型，首次返回空列表后仍可重试'
       targetId: 'local', method: 'codex.open', params: { agent: 'codex' },
     })
     expect(modelRequests).toBe(1)
-    expect(host.querySelector('dialog')?.textContent).toContain('暂无可选模型')
-    await act(() => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '完成')?.click())
-    expect(host.querySelector('[aria-label="选择模型与推理强度"]')).toBe(trigger)
-
-    await act(() => trigger.click())
-    await act(() => host.querySelector<HTMLButtonElement>('dialog .qn-note-action')?.click())
+    if (retry === '事件流重连') {
+      expect(host.querySelector('dialog')?.textContent).toContain('正在加载模型')
+      await act(() => useApp.setState({ eventsConnected: false }))
+      expect(useApp.getState().models[key]?.loading).toBe(false)
+      await act(() => useApp.setState({ eventsConnected: true }))
+    } else {
+      expect(host.querySelector('dialog')?.textContent).toContain('暂无可选模型')
+      if (retry === '重新打开') {
+        const done = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '完成')
+        await act(() => done!.click())
+        expect(host.querySelector('[aria-label="选择模型与推理强度"]')).toBe(trigger)
+        await act(() => trigger.click())
+      } else {
+        await act(() => host.querySelector<HTMLButtonElement>('dialog .qn-note-action')!.click())
+      }
+    }
     expect(modelRequests).toBe(2)
+    if (interruptedRequest) {
+      const id = interruptedRequest
+      await act(() => respondModels(id, [{ model: 'old-model', isDefault: true }]))
+    }
     expect(host.querySelector('[role="option"]')?.textContent).toBe('gpt-5.5')
   } finally {
     await act(() => root.unmount())

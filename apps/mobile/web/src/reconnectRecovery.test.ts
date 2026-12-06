@@ -139,6 +139,51 @@ it('手动刷新读取最新路由、跳过退避，并接回正在看的对话'
   }
 })
 
+it('锁屏后对话接入超时，手动重试可替换弱网下未完成的拨号并补读原对话', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  let timeoutOnAttach = false
+  const reads = vi.fn()
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; msg?: { method?: string; params?: { threadId?: string } } }
+    if (method === 'server.req' && request.method === 'codex.attach' && timeoutOnAttach) {
+      timeoutOnAttach = false
+      throw Object.assign(new Error('连接或读取超时'), { code: 'timeout' })
+    }
+    if (method === 'codex.send' && request.msg?.method === 'thread/read') reads(request.msg.params?.threadId)
+    return actualRpc(...args)
+  })
+  const openEvents = vi.spyOn(gateway, 'openEvents')
+  try {
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    state().setDraftText('锁屏前未发送')
+    timeoutOnAttach = true
+    window.__qnPause?.()
+    window.__qnResume?.(30_000)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(state().sessions['codex:local']).toMatchObject({ linkInterrupted: true, recoveryError: '连接或读取超时' })
+    reads.mockClear()
+
+    openEvents.mockImplementationOnce(() => new Promise(() => {}))
+    const stalled = state().retryRecovery()
+    await vi.advanceTimersByTimeAsync(12_000)
+    const retried = state().retryRecovery()
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(retried).resolves.toBe(true)
+    await stalled
+    expect(openEvents.mock.calls.some(([, signal]) => signal?.aborted)).toBe(true)
+    expect(reads).toHaveBeenCalledWith('t-demo')
+    expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false, recoveryError: undefined })
+    expect(state()).toMatchObject({ eventsConnected: true, selectedThreadId: 't-demo', draftText: '锁屏前未发送' })
+  } finally {
+    await teardown()
+  }
+})
+
 it.each([
   { route: 'direct', expectedReads: ['http'] },
   { route: 'timeout', expectedReads: ['http', 'event'] },

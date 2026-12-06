@@ -109,6 +109,7 @@ function connectionParams(conn: Connection): JsonRecord {
 }
 
 const SUPPORTED_GATEWAY_PROTOCOL = 1
+const GATEWAY_PREFLIGHT_TIMEOUT_MS = 5_000
 
 export function connectionVersionDetails(probe: ProbeResult): string | null {
   if (!probe.androidVersion || !probe.version || probe.androidVersion === probe.version) return null
@@ -159,7 +160,8 @@ export class GatewayClient implements Gateway {
 
   private async verifyEndpoint(endpoint: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<void> {
     // 探测不可用时交由实际请求重试，原生 HTTPS 仍会核对配对指纹。
-    const probe = await this.probe(endpoint.host, endpoint.port).catch(() => null)
+    const probe = await this.native.call<ProbeResult>('probe', { host: endpoint.host, port: endpoint.port }, GATEWAY_PREFLIGHT_TIMEOUT_MS)
+      .catch(() => null)
     if (!probe) return
     if (normalizeFingerprint(probe.fingerprint) !== endpoint.fp) {
       throw new NativeRequestError(t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息'), 'fingerprint')
