@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -415,6 +415,9 @@ export function Composer({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-(--qn-composer-padding-inline) pr-3 pt-1">
               <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
               <div className="ml-auto flex items-center gap-1.5">
+                <IconButton label={t('移除排队消息')} danger onClick={queuedEdit.remove}>
+                  <Trash2 size={15} aria-hidden />
+                </IconButton>
                 <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
                 <button type="button" className="qn-button h-8" aria-keyshortcuts={queuedSaveAriaKeys}
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>

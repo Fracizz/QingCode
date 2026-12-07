@@ -1,5 +1,5 @@
 import type { FsReadResult } from '@qn/protocol'
-import { isHtmlPath, t, translateMessage } from '@qn/codex-client'
+import { isHtmlPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
 import type { OpenRequest } from '../workspace/openers'
 import { basename, dirname, fileKind } from './fileLinks'
 import { applyDiskText, type Eol } from './editModel'
@@ -71,7 +71,7 @@ export function tabKeyOf(tab: Pick<Tab, 'kind' | 'targetId' | 'path' | 'mode' | 
   return JSON.stringify([
     tab.kind,
     tab.targetId,
-    tab.path,
+    tab.kind === 'file' && isHtmlPath(tab.path) ? projectPathKey(tab.path) : tab.path,
     tab.kind === 'diff' ? (tab.mode ?? 'worktree') : '',
     tab.kind === 'diff' ? (tab.commit ?? '') : '',
   ])

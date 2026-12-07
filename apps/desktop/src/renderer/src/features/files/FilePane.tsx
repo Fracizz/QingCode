@@ -302,7 +302,7 @@ export function FilePane({ className, scope, primary = false }: {
           {/* 内嵌预览停用脚本；需要交互时交给隔离的网页预览运行，内容取编辑器当前文本。 */}
           {window.qn?.browserPreview && active.kind === 'file' && (
             <IconButton label={t('在网页预览中运行')} size="sm" className="ml-auto"
-              onClick={() => openBrowserPreview(scope?.targetId ?? active.targetId, scope?.cwd ?? null, undefined, null,
+              onClick={() => openBrowserPreview(active.targetId, inProject(active) ? scope?.cwd ?? null : null, undefined, null,
                 { name: basename(active.path), html: active.content })}>
               <Globe size={13} />
             </IconButton>
