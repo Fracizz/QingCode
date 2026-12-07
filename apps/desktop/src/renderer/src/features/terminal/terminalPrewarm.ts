@@ -14,9 +14,15 @@ const RENEW_MS = 5 * 60 * 1000
 export type PrewarmDeclaration = { cwd: string; shell: boolean; agents: TermAgentLaunch[] }
 
 /** 当前项目的预热声明；关闭时返回空集合，用于让 daemon 结束已准备的终端。 */
-export function prewarmDeclaration(settings: AppSettings, targetId: string, cwd: string): PrewarmDeclaration {
+export function prewarmDeclaration(
+  settings: AppSettings,
+  targetId: string,
+  cwd: string,
+  availability?: Parameters<typeof terminalAgents>[2],
+): PrewarmDeclaration {
   if (settings.terminalPrewarm?.[targetId] !== true) return { cwd, shell: false, agents: [] }
-  const agents = terminalAgents(settings, targetId)
+  // 未安装的 Agent 预热只会反复启动失败，跳过。
+  const agents = terminalAgents(settings, targetId, availability)
     .filter((agent) => prefersTerminal(settings, targetId, agent))
     .map((agent) => terminalAgentLaunch(settings, targetId, { kind: agent }))
   return { cwd, shell: true, agents }
@@ -32,8 +38,9 @@ export function useTerminalPrewarm(): void {
   const cwd = useCodex((state) => state.currentCwd)
   const ready = useTargets((state) => targetId ? state.states[targetId]?.state === 'ready' : false)
   const settings = useSettings((state) => state.settings)
+  const availability = useCodex((state) => targetId ? state.agents[targetId] : undefined)
   const enabled = !!targetId && settings.terminalPrewarm?.[targetId] === true
-  const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd)) : null
+  const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability)) : null
 
   useEffect(() => {
     if (!targetId || !cwd || !key || !enabled) return
