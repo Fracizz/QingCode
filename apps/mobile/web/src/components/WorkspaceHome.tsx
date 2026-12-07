@@ -8,6 +8,7 @@ import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
   filterProjects,
+  filterWorkspaceTargets,
   applyGroupOrder,
   groupWorkspaceThreads,
   isWorkspaceTabDoubleTap,
@@ -100,15 +101,15 @@ export function WorkspaceNav({ onScrollTop }: { onScrollTop: () => void }) {
   )
 }
 
-function ProjectOrigin({ target, cached = false }: { target?: Target; cached?: boolean }) {
+function ProjectOrigin({ target }: { target?: Target }) {
   const name = target?.kind === 'ssh' ? t('远端 · {name}', { name: target.name })
-    : target?.kind === 'direct' ? t('直连 · {name}', { name: target.name }) : target?.name ?? (cached ? t('离线主机') : t('目标已移除'))
+    : target?.kind === 'direct' ? t('直连 · {name}', { name: target.name }) : target?.name ?? t('离线主机')
   return <span className="qn-origin" title={target?.kind === 'local' ? undefined : target?.host}>{name}</span>
 }
 
 /** 会话分组标题里的来源小标签（rust 版样式）：远端与直连带上主机地址，同名项目也能分清在哪台机器。远端靠颜色区分，只显示地址。 */
-export function ProjectSourceTag({ target, cached = false }: { target?: Target; cached?: boolean }) {
-  if (!target) return <span className="qn-source-tag">{cached ? t('离线主机') : t('目标已移除')}</span>
+export function ProjectSourceTag({ target }: { target?: Target }) {
+  if (!target) return <span className="qn-source-tag">{t('离线主机')}</span>
   const label = target.kind === 'ssh' ? target.host
     : target.kind === 'direct' ? t('直连 · {host}', { host: target.host }) : t('本机')
   // 外层样式用 rtl 让省略号落在开头、保住地址末尾；bdi 保证文字本身仍按从左到右排。
@@ -199,18 +200,17 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function WorkspaceProjectDetails({ id, targetId, target, threads, cached }: {
+function WorkspaceProjectDetails({ id, targetId, target, threads }: {
   id: string
   targetId: string
   target?: Target
   threads: WorkspaceThread[]
-  cached: boolean
 }) {
   const running = useProjectRunning(targetId, threads)
   return (
     <div id={id} className="qn-group-title-details">
       <span className="inline-flex justify-self-center">{running && <ProjectRunningDot />}</span>
-      <ProjectSourceTag target={target} cached={cached} />
+      <ProjectSourceTag target={target} />
     </div>
   )
 }
@@ -268,7 +268,8 @@ export function WorkspaceHome() {
   const displayTargets = targets.length ? targets : cachedTargets
   const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
-  const projects = repairReason ? emptyProjects : projectList?.items ?? emptyProjects
+  const projects = useMemo(() => repairReason ? emptyProjects
+    : filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), [projectList?.items, repairReason, targets])
   const projectGroups = useMemo(() => {
     const matched = filterProjects(projects, displayTargets, query, activeProjectTarget)
     const byTarget = new Map<string, Target | undefined>(displayTargets.map((target) => [target.id, target]))
@@ -310,7 +311,9 @@ export function WorkspaceHome() {
     : orderedGroups, [searching, visibleThreads, projects, query, preferences, orderedGroups])
 
   const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
-    if (desktopId) await Promise.all([loadTargets(reuse ? 'reuse' : 'refresh'), loadProjects(desktopId, { reuse, refreshSettings })])
+    if (!desktopId) return
+    const targetsReady = loadTargets(reuse ? 'reuse' : 'refresh')
+    await Promise.all([targetsReady, loadProjects(desktopId, { reuse, refreshSettings, targetsReady })])
   }, [desktopId, loadTargets, loadProjects])
 
   useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
@@ -423,7 +426,7 @@ export function WorkspaceHome() {
                             {preferences?.pinnedProjects?.includes(projectKey)
                               && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
                           </div>
-                          <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} cached={allowCached} />
+                          <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} />
                         </button>
                         <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
                           onToggle={toggleProject} />
@@ -450,7 +453,7 @@ export function WorkspaceHome() {
                     {target?.kind === 'local'
                       ? <Folder size={18} strokeWidth={1.75} className="qn-group-icon" aria-hidden />
                       : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target?.kind} aria-hidden />}
-                    <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} cached={allowCached} /></h2>
+                    <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} /></h2>
                     <span className="qn-group-count px-3">{rows.length}</span>
                   </div>
                   <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}

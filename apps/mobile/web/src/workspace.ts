@@ -7,7 +7,7 @@ import { parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadArchived, onThreadForked, useApp } from './store'
 import { observedFailureAt, startThreadAttention } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
-import type { AgentKind, Connection, Project } from './types'
+import type { AgentKind, Connection, Project, Target } from './types'
 import {
   parsePreferences, preferenceKey, visibleWorkspaceThreads, workspaceProjectKey, workspaceProjectRecency,
   workspaceThreadKey, type ThreadPreference, type WorkspacePreferences, type WorkspaceTab, type WorkspaceThread,
@@ -19,6 +19,13 @@ export {
   orderWorkspaceThreads, pinnedFirst, recentThreadStatus, stickyGroupOrder, threadPreferenceKey, threadPreviewLine, visibleWorkspaceThreads,
   workspaceGroupKey, workspaceProjectKey, workspaceProjectRecency, workspaceThreadKey, type WorkspaceTab, type WorkspaceThread,
 } from './workspaceModel'
+
+export function filterWorkspaceTargets<T extends { targetId: string }>(rows: T[], targets: Target[]): T[] {
+  if (!targets.length) return rows
+  const ids = new Set(targets.map((target) => target.id))
+  const present = rows.filter((row) => ids.has(row.targetId))
+  return present.length === rows.length ? rows : present
+}
 
 type ProjectList = { items: Project[]; loading: boolean; error: boolean; loaded: boolean }
 type SavedWorkspace = {
@@ -54,7 +61,7 @@ type WorkspaceState = {
   sortByRecentUpdate: Partial<Record<string, boolean>>
   /** 返回工作台时沿用上一次应用的排序，每台配对电脑独立保存于内存。 */
   recentProjectRecency: Partial<Record<string, ReadonlyMap<string, number>>>
-  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean }) => Promise<void>
+  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean; targetsReady?: Promise<void> }) => Promise<void>
 }
 
 const isThread = (row: unknown): row is WorkspaceThread => {
@@ -139,7 +146,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   preferences: {},
   sortByRecentUpdate: {},
   recentProjectRecency: {},
-  loadProjects: async (desktopId, { refreshSettings = false, reuse = false } = {}) => {
+  loadProjects: async (desktopId, { refreshSettings = false, reuse = false, targetsReady } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || get().projects[desktopId]?.loading) return
     const patch = (value: Partial<ProjectList>) => set((state) => ({
@@ -156,11 +163,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       } else {
         patch({ loading: true, error: false })
         const data = await getGateway().rpc(connection, 'projects.list', {})
+        await targetsReady
         if (!useApp.getState().connections.includes(connection)) {
           if (get().projects[desktopId]) patch({ loading: false })
           return
         }
-        items = parseProjects(data)
+        const app = useApp.getState()
+        items = filterWorkspaceTargets(parseProjects(data), app.activeId === desktopId ? app.targets : [])
         projectListReadAt.set(connection, Date.now())
         patch({ items, loading: false, loaded: true })
         persistWorkspace()
@@ -306,7 +315,9 @@ export function startWorkspaceObserver(): () => void {
   const cachedFingerprints = new Map<string, string>()
   storageRead = getGateway().storageGet(STORE_KEY).then((raw) => {
     if (!raw || stop) return
-    const archived = useApp.getState().archivedThreads
+    const app = useApp.getState()
+    const archived = app.archivedThreads
+    let pruned = false
     useWorkspace.setState((state) => {
       const threads = { ...state.threads }
       const projects = { ...state.projects }
@@ -329,17 +340,24 @@ export function startWorkspaceObserver(): () => void {
         }
         const rows = Array.isArray(entry) ? entry : snapshot?.threads
         if (!Array.isArray(rows)) continue
-        threads[id] = mergeThreads(id, rows.filter(isThread), threads[id] ?? [], archived)
+        const targets = app.activeId === id ? app.targets : []
+        const savedThreads = rows.filter(isThread)
+        const retainedThreads = filterWorkspaceTargets(savedThreads, targets)
+        threads[id] = mergeThreads(id, retainedThreads, threads[id] ?? [], archived)
+        pruned ||= retainedThreads !== savedThreads
         if (!projects[id]?.loaded) {
           // 旧版只存了会话，离线时用会话目录补出项目分组。
           const cached = Array.isArray(snapshot?.projects) ? parseProjects(snapshot.projects) : projectsFromThreads(threads[id])
-          const items = new Map([...cached, ...(projects[id]?.items ?? [])]
+          const retainedProjects = filterWorkspaceTargets(cached, targets)
+          pruned ||= retainedProjects !== cached
+          const items = new Map([...retainedProjects, ...(projects[id]?.items ?? [])]
             .map((project) => [JSON.stringify([project.targetId, project.id]), project]))
           projects[id] = { ...(projects[id] ?? defaultProjects), items: [...items.values()] }
         }
       }
       return { threads, projects, preferences, sortByRecentUpdate }
     })
+    if (pruned) persistWorkspace()
   }).catch(() => undefined)
 
   const visibleChat = (state: ReturnType<typeof useApp.getState>, thread: Pick<WorkspaceThread, 'targetId' | 'agent' | 'id'>) =>
@@ -514,6 +532,21 @@ export function startWorkspaceObserver(): () => void {
     }
 
     if (!now.activeId) return
+    const { activeId: desktopId, selectedTargetId: targetId, selectedProjectId: projectId } = now
+    if (now.targets.length && (now.targets !== before.targets || desktopId !== before.activeId)) {
+      const state = useWorkspace.getState()
+      const list = state.projects[desktopId]
+      const rows = state.threads[desktopId]
+      const items = list && filterWorkspaceTargets(list.items, now.targets)
+      const threads = rows && filterWorkspaceTargets(rows, now.targets)
+      if ((list && items !== list.items) || threads !== rows) {
+        useWorkspace.setState({
+          ...(list && items ? { projects: { ...state.projects, [desktopId]: { ...list, items } } } : {}),
+          ...(threads ? { threads: { ...state.threads, [desktopId]: threads } } : {}),
+        })
+        persistWorkspace()
+      }
+    }
     syncViewed()
     if (now.eventsConnected && (!before.eventsConnected || now.activeId !== before.activeId)) pullThreadsUnread()
     if (now.targetStates !== before.targetStates || now.activeId !== before.activeId) {
@@ -522,9 +555,8 @@ export function startWorkspaceObserver(): () => void {
         if (value.state === 'ready' && !wasReady) void pullUnread(now.activeId, id)
       }
     }
-    const { activeId: desktopId, selectedTargetId: targetId, selectedProjectId: projectId } = now
     const listed = targetId && projectId && now.threads !== before.threads
-      ? now.threads.map((thread): WorkspaceThread => ({ ...thread, targetId, projectId, activity: thread.activity }))
+      ? filterWorkspaceTargets(now.threads.map((thread): WorkspaceThread => ({ ...thread, targetId, projectId })), now.targets)
       : []
     const snapshots: WorkspaceThread[] = []
     const desktopThreads = useWorkspace.getState().threads[desktopId] ?? []

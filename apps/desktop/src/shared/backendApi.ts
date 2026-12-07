@@ -363,6 +363,7 @@ export interface BackendEvents {
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
   'target.enabled': { id: string; enabled: boolean }
+  'target.removed': { id: string }
   'browserPreview.closed': { id: string }
   'target.nodeInstallProgress': { operationId: string; phase: SshNodeInstallPhase }
   'hostKey.prompt': HostKeyPrompt

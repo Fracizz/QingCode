@@ -143,14 +143,15 @@ it('锁屏后对话接入超时，手动重试可替换弱网下未完成的拨�
   const { gateway, useApp, teardown } = await setup()
   const state = useApp.getState
   const actualRpc = gateway.rpc.bind(gateway)
-  let timeoutOnAttach = false
+  let attachTimeouts = 0
   const reads = vi.fn()
   vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
     const request = params as { method?: string; msg?: { method?: string; params?: { threadId?: string } } }
-    if (method === 'server.req' && request.method === 'codex.attach' && timeoutOnAttach) {
-      timeoutOnAttach = false
-      throw Object.assign(new Error('连接或读取超时'), { code: 'timeout' })
+    if (method === 'server.req' && request.method === 'codex.attach' && attachTimeouts > 0) {
+      attachTimeouts--
+      // Android 原生桥使用 network 上报 HTTPS 读取超时。
+      throw Object.assign(new Error('连接或读取超时，请检查电脑是否在线以及地址/端口是否正确'), { code: 'network' })
     }
     if (method === 'codex.send' && request.msg?.method === 'thread/read') reads(request.msg.params?.threadId)
     return actualRpc(...args)
@@ -161,11 +162,13 @@ it('锁屏后对话接入超时，手动重试可替换弱网下未完成的拨�
     await vi.advanceTimersByTimeAsync(500)
     await expect(opening).resolves.toBe(true)
     state().setDraftText('锁屏前未发送')
-    timeoutOnAttach = true
+    attachTimeouts = 2
     window.__qnPause?.()
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(500)
-    expect(state().sessions['codex:local']).toMatchObject({ linkInterrupted: true, recoveryError: '连接或读取超时' })
+    expect(state().sessions['codex:local']).toMatchObject({ linkInterrupted: true, recoveryError: undefined })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(state().sessions['codex:local']).toMatchObject({ linkInterrupted: true, recoveryError: '暂时无法接回对话' })
     reads.mockClear()
 
     openEvents.mockImplementationOnce(() => new Promise(() => {}))
@@ -179,6 +182,46 @@ it('锁屏后对话接入超时，手动重试可替换弱网下未完成的拨�
     expect(reads).toHaveBeenCalledWith('t-demo')
     expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false, recoveryError: undefined })
     expect(state()).toMatchObject({ eventsConnected: true, selectedThreadId: 't-demo', draftText: '锁屏前未发送' })
+  } finally {
+    await teardown()
+  }
+})
+
+it('没有事件游标时从 Agent 当前游标接入，并补读原对话', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  const cursors: number[] = []
+  let recovering = false
+  const read = vi.fn()
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; params?: { sinceSeq: number }; msg?: { method: string; params: { threadId: string } } }
+    if (recovering && method === 'server.req' && request.method === 'codex.open') return { lastSeq: 12_000 }
+    if (recovering && method === 'server.req' && request.method === 'codex.attach') {
+      cursors.push(request.params!.sinceSeq)
+      return { lastSeq: 12_000 }
+    }
+    if (recovering && method === 'codex.send' && request.msg?.method === 'thread/read') read(request.msg.params.threadId)
+    return actualRpc(...args)
+  })
+  try {
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    const session = state().sessions['codex:local']!
+    session.transport.resetSequence()
+    useApp.setState({ sessions: { ...state().sessions, [session.key]: { ...session, opened: false, lastSeq: null } } })
+    state().setDraftText('重连时保留草稿')
+    recovering = true
+    window.__qnNetworkLost?.()
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(cursors).toEqual([12_000])
+    expect(read).toHaveBeenCalledWith('t-demo')
+    expect(session.transport.getLastSeq()).toBe(12_000)
+    expect(state().sessions[session.key]).toMatchObject({ opened: true, linkInterrupted: false, recoveryError: undefined })
+    expect(state()).toMatchObject({ eventsConnected: true, selectedThreadId: 't-demo', draftText: '重连时保留草稿' })
   } finally {
     await teardown()
   }

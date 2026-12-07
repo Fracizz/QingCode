@@ -152,7 +152,7 @@ describe('registerTargetMethods', () => {
       })
     }
     try {
-      await writeTargets(userData, [target])
+      await writeTargets(userData, [target, { ...target, id: 'ssh-b' }])
       await router.invoke('target.connect', { id: target.id })
       for (const agent of ['codex', 'claude', 'pi']) {
         const before = request.mock.calls.length

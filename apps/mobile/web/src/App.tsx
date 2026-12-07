@@ -57,10 +57,7 @@ export function App() {
   const [pairLink, setPairLink] = useState<string | null>(null)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const fileViewerOpen = useApp((s) => s.viewer !== null)
-  const versionWarning = useApp((s) => {
-    const notice = s.activeId ? s.connectionVersionNotices[s.activeId] : undefined
-    return notice?.incompatible ? notice.message : undefined
-  })
+  const versionWarning = useApp((s) => s.activeId ? s.connectionVersionErrors[s.activeId] : undefined)
   const rawConnectionWarning = useApp((s) => s.activeId && !s.needsRepair[s.activeId] ? s.eventsError : null)
   // 记录当前电脑本次是否连上过：连上过的短暂失联延迟提示，从未连上则立即提示。
   const [connectedDesktop, setConnectedDesktop] = useState<string | null>(null)

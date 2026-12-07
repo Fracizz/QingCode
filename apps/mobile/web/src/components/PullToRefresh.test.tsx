@@ -133,7 +133,7 @@ it.each([
     expect(loadProjects).not.toHaveBeenCalled()
   } else {
     expect(loadTargets).toHaveBeenCalledTimes(1)
-    expect(loadProjects).toHaveBeenCalledExactlyOnceWith(connection.id, { reuse: false, refreshSettings: tab === 'sessions' })
+    expect(loadProjects).toHaveBeenCalledExactlyOnceWith(connection.id, { reuse: false, refreshSettings: tab === 'sessions', targetsReady: expect.any(Promise) })
     expect(refreshStatuses).not.toHaveBeenCalled()
   }
   expect(useWorkspace.getState().tab).toBe(tab)
@@ -166,7 +166,7 @@ it('断线时项目列表仍能下拉，连上后才刷新已保存的列表', a
 
   await act(() => pull(main))
   await act(() => complete(true))
-  expect(loadProjects).toHaveBeenCalledExactlyOnceWith(desktopId, { reuse: false, refreshSettings: false })
+  expect(loadProjects).toHaveBeenCalledExactlyOnceWith(desktopId, { reuse: false, refreshSettings: false, targetsReady: expect.any(Promise) })
   expect(main.textContent).toContain(project.name)
 })
 

@@ -12,6 +12,7 @@ import {
 import { RouterError, type BackendRouter } from './router'
 import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
 import { removeSecret } from './secretStore'
+import { readSavedTargetIds, readTargets } from './targetStore'
 
 // T8：项目、凭据、旧版导入（projects.*、legacy.*、target.forgetSecret）。
 const asRecord = (x: unknown): Record<string, unknown> =>
@@ -45,8 +46,19 @@ export function removeRegisteredProject(router: BackendRouter, id: string, targe
 
 export function registerDataMethods(router: BackendRouter): void {
   router.register('projects.list', async (params) => {
+    const { userData } = backendConfig
     const targetId = typeof params?.targetId === 'string' ? params.targetId : undefined
-    return listProjects(await readProjects(backendConfig.userData), targetId)
+    const current = await readProjects(userData)
+    const targetIds = await readSavedTargetIds(userData)
+    if (!targetIds || current.every((project) => targetIds.has(project.targetId))) return listProjects(current, targetId)
+    // 旧版移除连接只保存目标列表。持锁重读后清理遗留项目，避免覆盖并发保存。
+    return withProjectMutation(async () => {
+      const latest = await readProjects(userData)
+      const registered = await readSavedTargetIds(userData)
+      const remaining = registered ? latest.filter((project) => registered.has(project.targetId)) : latest
+      if (remaining.length !== latest.length) await writeProjects(userData, remaining).catch(() => undefined)
+      return listProjects(remaining, targetId)
+    })
   })
 
   router.register('projects.save', (params) => withProjectMutation(async () => {
@@ -55,6 +67,9 @@ export function registerDataMethods(router: BackendRouter): void {
     const path = typeof p.path === 'string' ? p.path.trim() : ''
     if (targetId === '') throw new RouterError('invalid_params', '目标不能为空')
     if (path === '') throw new RouterError('invalid_params', '项目路径不能为空')
+    if (!(await readTargets(backendConfig.userData)).some((target) => target.id === targetId)) {
+      throw new RouterError('not_found', '目标不存在')
+    }
     const id = typeof p.id === 'string' && p.id !== '' ? p.id : undefined
     const name = typeof p.name === 'string' ? p.name : undefined
     const trusted = typeof p.trusted === 'boolean' ? p.trusted : undefined

@@ -5,7 +5,7 @@ import { draftKey } from '../state'
 import { useApp, type AppState } from '../store'
 import type { Project, Target } from '../types'
 import {
-  applyGroupOrder, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
+  applyGroupOrder, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
   useWorkspace, useWorkspacePreferences, visibleWorkspaceThreads, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
   type WorkspaceThread,
 } from '../workspace'
@@ -40,11 +40,12 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const selectedId = localDraftId ? `draft:${localDraftId}` : threadId
   const selectedKey = selectedId && targetId && projectId ? workspaceThreadKey({ id: selectedId, targetId, projectId, agent }) : undefined
   const pendingOpen = useRef<{ task: Promise<boolean>; address: AppState['openingThread'] } | null>(null)
-  const currentProject = currentProjects.find((project) => project.id === projectId && project.targetId === targetId)
   const desktopDrafts = useMemo(() => Object.values(localDrafts)
     .filter((draft) => draft.desktopId === activeId && draft.fp === fingerprint), [localDrafts, activeId, fingerprint])
-  const projectsByKey = useMemo(() => new Map([...(allProjects ?? []), ...currentProjects]
-    .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects])
+  const projectsByKey = useMemo(() => new Map(filterWorkspaceTargets([...(allProjects ?? []), ...currentProjects], targets)
+    .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects, targets])
+  const currentProject = filterWorkspaceTargets(currentProjects, targets)
+    .find((project) => project.id === projectId && project.targetId === targetId)
   const groups = useMemo(() => {
     const cached = new Map(recentThreads.map((thread) => [workspaceThreadKey(thread), thread]))
     if (targetId && projectId) {
@@ -84,10 +85,11 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
     }
     const candidates = [...cached.values()].filter((thread) => scope === 'all'
       || (thread.targetId === targetId && thread.projectId === projectId))
-    const grouped = groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived), [...groupProjects.values()], query, preferences)
+    const grouped = groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived),
+      filterWorkspaceTargets([...groupProjects.values()], targets), query, preferences)
     const order = stickyGroupOrder(grouped.map(workspaceGroupKey), preferences?.groupOrder ?? [])
     return applyGroupOrder(grouped, pinnedFirst(order, preferences?.pinnedProjects, (key) => key))
-  }, [scope, recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, archived, draftKeys, fingerprint, desktopDrafts, query, preferences])
+  }, [scope, recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, archived, draftKeys, fingerprint, desktopDrafts, query, preferences, targets])
 
   function close() {
     const state = useApp.getState()

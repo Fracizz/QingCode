@@ -180,9 +180,8 @@ export default {
   '保存修改': 'Save changes',
   '配对并保存': 'Pair and save',
   '地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息': 'The address points to another computer or the certificate was regenerated. Copy the connection info from the computer again',
-  '手机版 {mobile} · 电脑版 {desktop}': 'Android {mobile} · Desktop {desktop}',
-  '连接协议不兼容': 'Incompatible connection protocol',
-  '连接协议不兼容。手机版 {mobile}，电脑版 {desktop}。请检查两端更新后重试。': 'Incompatible connection protocol. Android {mobile}, desktop {desktop}. Check both apps for updates, then retry.',
+  '版本不兼容': 'Incompatible versions',
+  '手机与电脑版的版本不兼容。手机版 {mobile}，电脑版 {desktop}。请检查两端更新后重试。': 'The Android and desktop versions are incompatible. Android {mobile}, desktop {desktop}. Check both apps for updates, then retry.',
   '未知': 'Unknown',
   '未找到有效的连接信息，请粘贴包含 qingcode-next://pair? 的文本': 'No valid connection info found. Paste text containing qingcode-next://pair?',
   '这份连接信息的证书指纹不同，请作为新连接导入': 'This info has a different fingerprint. Import it as a new connection',
@@ -265,7 +264,6 @@ export default {
 
   // 工作台
   '工作台': 'Workspace',
-  '目标已移除': 'Target removed',
   '离线主机': 'Offline host',
   '远端 · {name}': 'Remote · {name}',
   '直连 · {name}': 'Direct · {name}',

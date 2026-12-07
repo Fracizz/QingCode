@@ -2,8 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { router } from './index'
+import { readProjects, writeProjects } from './projectStore'
 import {
   normalizeTargets,
   readTargets,
@@ -184,6 +186,44 @@ describe('readTargets / writeTargets', () => {
       expect(writes.map(({ status }) => status)).toEqual(['rejected', 'fulfilled', 'fulfilled'])
       expect(ids(await readTargets(userData))).toEqual(['local', 'second', 'third'])
     } finally {
+      backendConfig.userData = previous
+    }
+  })
+
+  it('删除连接及读取旧项目列表时清理已移除目标的登记', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-target-projects-'))
+    tempDirs.push(userData)
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    const events: unknown[] = []
+    const stop = router.onEmit((name, payload) => {
+      if (name === 'target.removed') events.push(payload)
+    })
+    try {
+      const target = ssh('remote', 'host.invalid')
+      const retained = { ...ssh('disabled', 'other.invalid'), enabled: false }
+      await writeTargets(userData, [target, retained])
+      const keep = await Promise.all(['local', retained.id].map((targetId) =>
+        router.invoke('projects.save', { targetId, path: '/project' })))
+      const project = await router.invoke('projects.save', { targetId: target.id, path: '/project' }) as Project
+
+      await router.invoke('targets.remove', { id: target.id })
+      expect(events).toEqual([{ id: target.id }])
+      expect(await readProjects(userData)).toEqual(expect.arrayContaining(keep))
+      expect(await readProjects(userData)).toHaveLength(2)
+      await expect(router.invoke('projects.save', { targetId: target.id, path: '/project' })).rejects.toMatchObject({ code: 'not_found' })
+
+      // 模拟升级前留下的项目。损坏的目标文件不能作为清理依据。
+      await writeProjects(userData, [...await readProjects(userData), project])
+      await writeFile(join(userData, 'targets.json'), '{broken')
+      expect(await router.invoke('projects.list', {})).toHaveLength(3)
+      expect(await readProjects(userData)).toHaveLength(3)
+
+      await writeTargets(userData, [retained])
+      expect(await router.invoke('projects.list', { targetId: target.id })).toEqual([])
+      expect(await readProjects(userData)).toHaveLength(2)
+    } finally {
+      stop()
       backendConfig.userData = previous
     }
   })

@@ -145,7 +145,6 @@ import type {
   AgentKind,
   Connection,
   ConnectionStatus,
-  ConnectionVersionNotice,
   Credentials,
   FsEntry,
   FsListResult,
@@ -256,7 +255,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   connections: Connection[]
   activeId: string | null
   connectionStatus: Record<string, ConnectionStatus>
-  connectionVersionNotices: Record<string, ConnectionVersionNotice>
+  connectionVersionErrors: Record<string, string>
   connectionLatencyMs: Record<string, number | null>
   needsRepair: Record<string, RepairReason>
   form: FormState | null
@@ -1667,7 +1666,7 @@ export const useApp = create<AppState>((set, get, api) => {
     connections: [],
     activeId: null,
     connectionStatus: {},
-    connectionVersionNotices: {},
+    connectionVersionErrors: {},
     connectionLatencyMs: {},
     needsRepair: {},
     form: null,
@@ -3122,6 +3121,28 @@ export const useApp = create<AppState>((set, get, api) => {
         case 'mobile.terminal': {
           const desktopId = get().activeId
           if (desktopId) deliverTerminalEvent(desktopId, event.payload)
+          return
+        }
+        case 'target.removed': {
+          const payload = event.payload
+          if (!isRecord(payload) || typeof payload.id !== 'string' || !payload.id || payload.id === 'local') return
+          const { id } = payload
+          const needsRead = !!targetListRead?.pending || !get().targets.length
+          targetListRead = undefined
+          set((state) => {
+            const targetStates = { ...state.targetStates }
+            const targetErrors = { ...state.targetErrors }
+            delete targetStates[id]
+            delete targetErrors[id]
+            return {
+              targets: state.targets.filter((target) => target.id !== id),
+              cachedQuotaTargets: state.cachedQuotaTargets.filter((target) => target.id !== id),
+              targetStates, targetErrors,
+              connectingId: state.connectingId === id ? null : state.connectingId,
+              credential: state.credential?.targetId === id ? null : state.credential,
+            }
+          })
+          if (needsRead) void get().loadTargets()
           return
         }
         case 'target.enabled': {

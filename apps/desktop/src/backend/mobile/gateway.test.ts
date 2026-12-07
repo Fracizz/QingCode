@@ -570,6 +570,7 @@ describe('手机网关纯逻辑', () => {
     })
     expect(mobileEventFromRouter('secret.internal', {})).toBeNull()
     expect(mobileEventFromRouter('settings.defaultAgents', {})).toEqual({ name: 'settings.defaultAgents', payload: {} })
+    expect(mobileEventFromRouter('target.removed', { id: 'ssh-old' })).toEqual({ name: 'target.removed', payload: { id: 'ssh-old' } })
   })
 
   it('拦截桌面终端和定时任务事件并保留其他服务端事件', () => {
