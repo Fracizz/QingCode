@@ -6,12 +6,34 @@
   !include FileFunc.nsh
   !include LogicLib.nsh
   Var RustInstallDir
+  Var QingUpdateWindow
+
+  !macro QingInstallError message
+    ${If} $QingUpdateWindow == "1"
+      Banner::destroy
+      MessageBox MB_OK|MB_ICONEXCLAMATION|MB_SETFOREGROUND "${message}"
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${message}" /SD IDOK
+    ${EndIf}
+  !macroend
 
   !macro customHeader
     LangString qingRustDataFound 1033 "QingCode found data from an older version. Open the app after installation to import it."
     LangString qingRustDataFound 2052 "检测到旧版 QingCode 数据。安装完成后，可在应用中选择导入。"
     LangString qingRustUninstallFailed 1033 "Setup could not replace the older QingCode. Close the app and run setup again."
     LangString qingRustUninstallFailed 2052 "无法覆盖旧版 QingCode。请退出旧版后重新运行安装程序。"
+    LangString qingUpdating 1033 "Installing QingCode Next ${VERSION}…"
+    LangString qingUpdating 2052 "正在安装 QingCode Next ${VERSION}…"
+    LangString qingUpdateRestart 1033 "The new version will open automatically."
+    LangString qingUpdateRestart 2052 "安装完成后将自动打开新版。"
+    LangString qingUpdateFailed 1033 "The update could not be installed. Run the installer again."
+    LangString qingUpdateFailed 2052 "更新安装失败，请重新运行安装程序。"
+
+    Function .onInstFailed
+      ${If} $QingUpdateWindow == "1"
+        !insertmacro QingInstallError "$(qingUpdateFailed)"
+      ${EndIf}
+    FunctionEnd
 
     Function QingFindRustInstall
       StrCpy $RustInstallDir ""
@@ -37,6 +59,20 @@
   !macroend
 
   !macro customInit
+    ${If} ${Silent}
+    ${AndIf} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      ${GetParameters} $0
+      ${GetOptions} $0 "--qn-update-window" $1
+      ${IfNot} ${Errors}
+        ; 全用户安装在提权后的实例显示，避免出现两个进度窗口。
+        ${If} $hasPerMachineInstallation != "1"
+        ${OrIf} ${UAC_IsAdmin}
+          StrCpy $QingUpdateWindow "1"
+          Banner::show /NOUNLOAD /set 76 "$(qingUpdating)" "$(qingUpdateRestart)"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
     Call QingFindRustInstall
     ${If} $hasPerUserInstallation == "0"
     ${AndIf} $hasPerMachineInstallation == "0"
@@ -62,7 +98,7 @@
 
   !macro customUnInstallCheck
     ${If} $R0 != 0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+      !insertmacro QingInstallError "$(uninstallFailed): $R0"
       SetErrorLevel 2
       Quit
     ${EndIf}
@@ -79,7 +115,7 @@
       ${If} ${Errors}
       ${OrIf} $0 != 0
       ${OrIf} ${FileExists} "$RustInstallDir\qingcode.exe"
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(qingRustUninstallFailed)" /SD IDOK
+        !insertmacro QingInstallError "$(qingRustUninstallFailed)"
         SetErrorLevel 2
         Quit
       ${EndIf}
@@ -89,6 +125,18 @@
       ${AndIf} $INSTDIR == "$RustInstallDir\${APP_FILENAME}"
         Call QingUseRustInstallDir
         StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  !macro customInstall
+    ${If} ${Silent}
+    ${AndIf} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      ; 保留 NSIS 的普通用户启动方式，直接打开本次安装的程序。
+      StrCpy $launchLink $appExe
+      ${If} $QingUpdateWindow == "1"
+        Banner::destroy
       ${EndIf}
     ${EndIf}
   !macroend

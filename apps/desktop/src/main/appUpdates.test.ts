@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -49,9 +49,10 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
     })
     return request
   })
+  let launchFails = true
   mocks.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), { unref: vi.fn() })
-    queueMicrotask(() => child.emit('spawn'))
+    queueMicrotask(() => launchFails ? child.emit('error', new Error('spawn failed')) : child.emit('spawn'))
     return child
   })
   const mainFrame = {}
@@ -67,7 +68,7 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
       'https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100',
       'https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100',
     ])
-    expect(await invoke('updates:install', version)).toBe(false)
+    expect(await invoke('updates:install', version)).toBe('unavailable')
     await expect(invoke('updates:download', version, 'GitHub')).rejects.toThrow('integrity')
     expect(mocks.spawn).not.toHaveBeenCalled()
 
@@ -75,9 +76,28 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
     expect(await invoke('updates:download', version, 'GitHub')).toBe(true)
     const file = join(directory, 'app-updates', name)
     expect(await readFile(file)).toEqual(payload)
-    expect(contents.send).toHaveBeenLastCalledWith('updates:progress', { received: payload.length, total: payload.length })
-    expect(await invoke('updates:install', version)).toBe(true)
-    expect(mocks.spawn).toHaveBeenCalledWith(file, ['/S', '--updated', '--force-run'], expect.objectContaining({ detached: true }))
+    expect(contents.send).toHaveBeenCalledWith('updates:progress', { stage: 'downloading', received: payload.length, total: payload.length })
+    expect(contents.send).toHaveBeenLastCalledWith('updates:progress', { stage: 'verifying' })
+
+    await writeFile(file, 'modified after download')
+    expect(await invoke('updates:install', version)).toBe('invalid')
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    expect(await invoke('updates:download', version, 'GitHub')).toBe(true)
+    expect(await invoke('updates:install', version)).toBe('launch-failed')
+    expect(mocks.quit).not.toHaveBeenCalled()
+    expect(await readFile(file)).toEqual(payload)
+
+    launchFails = false
+    contents.send.mockClear()
+    expect(await invoke('updates:install', version)).toBe('started')
+    expect(contents.send.mock.calls).toEqual([
+      ['updates:install-stage', 'verifying'],
+      ['updates:install-stage', 'starting'],
+    ])
+    expect(mocks.spawn).toHaveBeenLastCalledWith(file, ['/S', '--updated', '--force-run', '--qn-update-window'],
+      expect.objectContaining({ detached: true }))
     await vi.waitFor(() => expect(mocks.quit).toHaveBeenCalledOnce())
   } finally {
     Object.defineProperty(process, 'platform', platform)
@@ -137,7 +157,7 @@ it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', asy
     register(() => contents as never, false)
     expect(await invoke('updates:check')).toMatchObject({ version, assets: [{ parts: expect.any(Array) }] })
     await expect(invoke('updates:download', version, 'Gitee')).rejects.toThrow('integrity')
-    expect(await invoke('updates:install', version)).toBe(false)
+    expect(await invoke('updates:install', version)).toBe('unavailable')
 
     responses.set(base + name + '.part02', second)
     expect(await invoke('updates:download', version, 'Gitee')).toBe(true)
