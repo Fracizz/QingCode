@@ -1,9 +1,10 @@
 // 纯逻辑：term.* 参数校验、环境变量组装、后端选择、控制通道编解码。不碰任何 IO。
 import path from 'node:path'
-import type { WorkspaceErrorCode } from '@qn/protocol'
+import type { TermAgentLaunch, WorkspaceErrorCode } from '@qn/protocol'
 import type { TermBackend, TermBackendPreference, TermErrorCode } from './types'
 import { WorkspaceError } from '../workspace/registry'
 import { fromWindowsSftpPath } from '../workspace/paths'
+import { parseAgentLaunch } from './agentLaunch'
 
 /** term.write 单次上限（原始字节）。 */
 export const MAX_WRITE_BYTES = 1024 * 1024
@@ -25,6 +26,28 @@ const BLOCKED_ENV_RE = /^(LD_|DYLD_|PYTHON|QN_|QINGCODE)/i
 // daemon 自身配置不泄漏给用户 shell；其余继承的变量（含 LD_LIBRARY_PATH 等）原样保留。
 const DAEMON_ENV_RE = /^(QN_|QINGCODE|ELECTRON_RUN_AS_NODE$)/i
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+/**
+ * 父进程若运行在某个 Agent 会话里，会把会话标记传给 daemon；带进终端会让 CLI 误判为嵌套会话
+ * 或沿用父会话的入口标签。按名字精确剔除，不按前缀，以免误删 CLAUDE_CODE_GIT_BASH_PATH 等用户配置。
+ */
+const INHERITED_AGENT_SESSION_ENV = new Set([
+  'CLAUDECODE',
+  'CLAUDE_PID',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_MESSAGING_SOCKET',
+  'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS',
+  'CODEX_THREAD_ID',
+  'CODEX_SANDBOX',
+  'CODEX_SANDBOX_NETWORK_DISABLED',
+])
+
+export function isInheritedAgentSessionEnv(name: string): boolean {
+  return INHERITED_AGENT_SESSION_ENV.has(name.toUpperCase())
+}
 
 export function termError(code: TermErrorCode | WorkspaceErrorCode, message: string): WorkspaceError {
   return new WorkspaceError(code, message)
@@ -88,6 +111,7 @@ const PREFERENCES: readonly TermBackendPreference[] = ['auto', 'python', 'script
 
 export interface OpenRequest {
   termId?: string
+  agent?: TermAgentLaunch
   cwd: string
   shell?: string
   args: string[]
@@ -121,6 +145,7 @@ export function parseOpenParams(
   }
   return {
     ...(termId !== undefined ? { termId } : {}),
+    ...(p.agent !== undefined ? { agent: parseAgentLaunch(p.agent, platform) } : {}),
     cwd: pathApi.normalize(cwd),
     ...(shell !== undefined ? { shell } : {}),
     args: parseStringArray(p.args, 'args'),
@@ -208,7 +233,7 @@ export function buildEnv(
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(base)) {
     // ELECTRON_RUN_AS_NODE 会让终端里启动的 electron 程序退化成 node。
-    if (typeof value === 'string' && !DAEMON_ENV_RE.test(key)) {
+    if (typeof value === 'string' && !DAEMON_ENV_RE.test(key) && !isInheritedAgentSessionEnv(key)) {
       out[key] = value
     }
   }

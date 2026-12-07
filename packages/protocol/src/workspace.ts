@@ -1,5 +1,6 @@
 // 文件、Git、终端与运行配置的 server 协议契约。
 // server 实现与渲染进程调用都以此为准；改字段需同时改两侧。
+import type { TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 
 /** 文件/Git 方法统一错误码；server 以 res.error.code 返回。 */
 export type WorkspaceErrorCode =
@@ -280,6 +281,8 @@ export type TermOpenParams = {
   /** 叠加到 daemon 环境上；LD_*、DYLD_*、PYTHON*、QN_* 等被拒绝 */
   env?: Record<string, string>
   backend?: TermBackendPreference
+  /** 终端对话模式：在登录 Shell 里启动该 Agent 的官方交互式 CLI，退出后留在 Shell；忽略 shell/args */
+  agent?: TermAgentLaunch
 }
 
 export type TermExitInfo = {
@@ -305,6 +308,8 @@ export type TermInfo = {
   /** 毫秒时间戳 */
   startedAt: number
   exitedAt?: number
+  /** 以终端对话模式启动时的 Agent 信息 */
+  agent?: TermAgentInfo
 }
 
 export type TermOpenResult = TermInfo & { created: boolean }
