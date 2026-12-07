@@ -96,6 +96,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   switchSession: () => void
 }) {
   const activeId = useApp((s) => s.activeId)
+  const versionIncompatible = useApp((s) => !!(s.activeId && s.connectionVersionErrors[s.activeId]))
   const connection = useApp(activeConnection)
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
   const projects = useApp((s) => s.projects)
@@ -259,7 +260,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     && (!view.activeTurnId || !items.findLast((item) => isChatVisible(item)
       && (activeItemIds?.includes(item.id) ?? !view.turns?.length)))
   const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
-  const syncError = syncing ? session?.recoveryError ?? session?.openError ??
+  const syncError = syncing && !versionIncompatible ? session?.recoveryError ?? session?.openError ??
     (cached && !openingCurrent && !session?.linkInterrupted ? t('对话同步未完成') : null) : null
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
@@ -338,7 +339,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ? preferences?.threads[threadPreferenceKey(selectedTargetId, selectedAgent, selectedThreadId)]?.title : undefined) || thread?.title
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
   const subtitleProject = threadTitle ? project?.name : undefined
-  const statusLabel = !selectedThreadId ? null : !eventsConnected ? t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
+  const statusLabel = !selectedThreadId ? null : versionIncompatible ? t('版本不兼容')
+    : !eventsConnected ? t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
     : sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
@@ -630,7 +632,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
-            {!syncing && session?.openError && (
+            {!versionIncompatible && !syncing && session?.openError && (
               <Note message={session.openError} tone="error" actionLabel={t('重试')}
                 onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
             )}

@@ -108,18 +108,15 @@ function connectionParams(conn: Connection): JsonRecord {
   return { host: conn.host, port: conn.port, fp: conn.fp, token: conn.token }
 }
 
+const endpointKey = (host: string, port: number, fingerprint: string) => JSON.stringify([host, port, fingerprint])
 const SUPPORTED_GATEWAY_PROTOCOL = 1
 const GATEWAY_PREFLIGHT_TIMEOUT_MS = 5_000
-
-export function connectionVersionDetails(probe: ProbeResult): string | null {
-  if (!probe.androidVersion || !probe.version || probe.androidVersion === probe.version) return null
-  return t('手机版 {mobile} · 电脑版 {desktop}', { mobile: probe.androidVersion, desktop: probe.version })
-}
 
 export class GatewayClient implements Gateway {
   private androidVersion: Promise<string | null> | undefined
   private readonly protocolChecks = new WeakMap<Connection, Promise<void>>()
   private readonly checkedProtocols = new WeakSet<Connection>()
+  private readonly protocolErrors = new Map<string, Promise<NativeRequestError>>()
 
   constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
@@ -127,13 +124,11 @@ export class GatewayClient implements Gateway {
     return this.native.call<T>(method, params, timeoutMs)
   }
 
-  async probe(host: string, port: number, fingerprint?: string): Promise<ProbeResult> {
-    const result = await this.native.call<ProbeResult>('probe', { host, port })
+  async probe(host: string, port: number, fingerprint?: string, timeoutMs?: number): Promise<ProbeResult> {
+    const result = await this.native.call<ProbeResult>('probe', { host, port }, timeoutMs)
     // /probe 先采集证书，再按配对指纹确认版本信息来自选中的电脑。
     if (this.checkGatewayProtocol && fingerprint && normalizeFingerprint(result.fingerprint) === fingerprint) {
-      await this.requireSupportedProtocol(result)
-      const androidVersion = await this.readAndroidVersion()
-      if (androidVersion) return { ...result, androidVersion }
+      await this.requireSupportedProtocol(result, endpointKey(host, port, fingerprint))
     }
     return result
   }
@@ -142,7 +137,7 @@ export class GatewayClient implements Gateway {
     this.androidVersion ??= this.native.call<{ versionName: string } | null>('updates.status').then(
       (status) => status?.versionName || null,
       () => {
-        // 安装版本只用于提示，读取失败与支持的网关协议无关。
+        // 安装版本只在确认不兼容后用于提示。
         this.androidVersion = undefined
         return null
       },
@@ -150,31 +145,43 @@ export class GatewayClient implements Gateway {
     return this.androidVersion
   }
 
-  private async requireSupportedProtocol(probe: ProbeResult): Promise<void> {
+  private async requireSupportedProtocol(probe: ProbeResult, key: string): Promise<void> {
     // 未声明协议的旧网关仍按既有流程连接。
-    if (typeof probe.protocol !== 'number' || probe.protocol === SUPPORTED_GATEWAY_PROTOCOL) return
-    throw new NativeRequestError(t('连接协议不兼容。手机版 {mobile}，电脑版 {desktop}。请检查两端更新后重试。', {
-      mobile: await this.readAndroidVersion() || t('未知'), desktop: probe.version || t('未知'),
-    }), 'incompatible_protocol')
+    if (typeof probe.protocol !== 'number' || probe.protocol === SUPPORTED_GATEWAY_PROTOCOL) {
+      this.protocolErrors.delete(key)
+      return
+    }
+    const error = this.readAndroidVersion().then((mobile) => new NativeRequestError(
+      t('手机与电脑版的版本不兼容。手机版 {mobile}，电脑版 {desktop}。请检查两端更新后重试。', {
+        mobile: mobile || t('未知'), desktop: probe.version || t('未知'),
+      }), 'incompatible_protocol',
+    ))
+    this.protocolErrors.set(key, error)
+    throw await error
   }
 
-  private async verifyEndpoint(endpoint: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<void> {
-    // 探测不可用时交由实际请求重试，原生 HTTPS 仍会核对配对指纹。
-    const probe = await this.native.call<ProbeResult>('probe', { host: endpoint.host, port: endpoint.port }, GATEWAY_PREFLIGHT_TIMEOUT_MS)
-      .catch(() => null)
-    if (!probe) return
-    if (normalizeFingerprint(probe.fingerprint) !== endpoint.fp) {
+  private async verifyEndpoint({ host, port, fp }: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<void> {
+    const probe = await this.probe(host, port, fp, GATEWAY_PREFLIGHT_TIMEOUT_MS).catch(async (err: unknown) => {
+      if (err instanceof NativeRequestError && err.code === 'incompatible_protocol') throw err
+      // 探测超时无法证明电脑已经更新，沿用上次确认的不兼容结果。
+      const error = this.protocolErrors.get(endpointKey(host, port, fp))
+      if (error) throw await error
+      // 原生 HTTPS 仍会核对实际请求的配对指纹。
+    })
+    if (probe && normalizeFingerprint(probe.fingerprint) !== fp) {
       throw new NativeRequestError(t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息'), 'fingerprint')
     }
-    await this.requireSupportedProtocol(probe)
   }
 
   private async verifyConnection(conn: Connection, refresh = false): Promise<void> {
     const pending = this.protocolChecks.get(conn)
     if (pending) return pending
     // 事件流重连会重新探测。每个原生请求仍校验证书指纹，在线 RPC 无须定期等待额外探测。
-    if (!refresh && this.checkedProtocols.has(conn)) return
-    this.checkedProtocols.delete(conn)
+    if (!refresh) {
+      const error = this.protocolErrors.get(endpointKey(conn.host, conn.port, conn.fp))
+      if (error) throw await error
+      if (this.checkedProtocols.has(conn)) return
+    }
     const check = this.verifyEndpoint(conn).then(() => {
       this.checkedProtocols.add(conn)
     }).finally(() => { this.protocolChecks.delete(conn) })

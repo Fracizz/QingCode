@@ -66,13 +66,10 @@ export type Connection = {
 
 export type ConnectionStatus = 'unknown' | 'checking' | 'online' | 'offline' | 'mismatch'
 
-export type ConnectionVersionNotice = { message: string; incompatible: boolean }
-
 export type ProbeResult = {
   fingerprint: string
   name: string
   version: string
-  androidVersion?: string
   desktopName?: string
   protocol?: number
 }

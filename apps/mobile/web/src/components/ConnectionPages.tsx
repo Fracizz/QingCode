@@ -2,7 +2,7 @@ import { t } from '@qn/codex-client'
 import { Check, KeyRound, LogOut, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { browserBuild } from '../browserGateway'
-import { callDevice, connectionVersionDetails, getGateway } from '../client'
+import { callDevice, getGateway } from '../client'
 import { formatAddress, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
 import { connectionName, pageName } from '../names'
 import { getWindowNativePort } from '../native'
@@ -35,7 +35,7 @@ function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
 export function ConnectionsPage() {
   const connections = useApp((s) => s.connections)
   const statuses = useApp((s) => s.connectionStatus)
-  const versionNotices = useApp((s) => s.connectionVersionNotices)
+  const versionErrors = useApp((s) => s.connectionVersionErrors)
   const latencies = useApp((s) => s.connectionLatencyMs)
   const activeId = useApp((s) => s.activeId)
   const booting = useApp((s) => s.booting)
@@ -128,13 +128,12 @@ export function ConnectionsPage() {
               {connections.map((conn) => {
                 const current = conn.id === activeId
                 const repair = needsRepair[conn.id]
-                const versionNotice = versionNotices[conn.id]
-                const incompatible = versionNotice?.incompatible
+                const incompatible = !!versionErrors[conn.id]
                 // HTTPS 探测只能确认地址可达。与当前手机建立配对事件流后才显示已连接。
                 const connected = current && gatewayConnected
                 const probe = statuses[conn.id] ?? 'unknown'
                 const tone = repair || incompatible ? 'danger' : connected ? 'ok' : probeTone(probe)
-                const label = repair ? t('重新配对') : incompatible ? t('连接协议不兼容') : connected ? t('已连接') : stateText[probe]
+                const label = repair ? t('重新配对') : incompatible ? t('版本不兼容') : connected ? t('已连接') : stateText[probe]
                 const latency = !repair && !incompatible && (connected || probe === 'online') ? latencies[conn.id] : null
                 return (
                   <div key={conn.id} className="qn-connection-card pr-3" data-current={current || undefined}>
@@ -149,7 +148,6 @@ export function ConnectionsPage() {
                           <Badge tone={tone}>{label}</Badge>
                           {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
                         </span>
-                        {versionNotice && !incompatible && <span className="qn-connection-version">{versionNotice.message}</span>}
                       </span>
                     </button>
                     <Button variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
@@ -217,7 +215,6 @@ export function ConnectionFormPage() {
   const title = isEdit ? t('编辑连接') : isRepair ? t('重新配对') : t('添加连接')
   const imported = Boolean(normalizeFingerprint(form.draft.fp))
   const codeOk = isValidPairingCode(form.draft.code)
-  const versions = form.probe && connectionVersionDetails(form.probe)
   const onHostBlur = () => {
     const parsed = parseAddress(form.draft.host)
     if (parsed && parsed.host !== form.draft.host) {
@@ -325,7 +322,6 @@ export function ConnectionFormPage() {
               </details>
             )}
             {form.probe && <Note message={t('指纹核对通过 · {name}', { name: form.probe.name || t('电脑') })} tone="ok" />}
-            {versions && <Note message={versions} />}
             {!isEdit && form.draft.code && !codeOk && <Note message={t('配对密码需要 6–20 位且不含空白字符。')} tone="warn" />}
           </Card>
         )}

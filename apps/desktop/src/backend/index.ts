@@ -23,6 +23,8 @@ import { registerMobileMethods } from './registerMobile'
 import { registerSettingsMethods } from './registerSettings'
 import { registerTargetMethods } from './registerTargets'
 import { clearImportedUsageReports } from './registerUsageReports'
+import { readProjects, writeProjects } from './projectStore'
+import { withProjectMutation } from './scheduleProjects'
 
 const parent = process.parentPort
 const logger = parent ? new Logger(join(resolvePaths().runDir, 'desktop.log'), DESKTOP_LOG_MAX_BYTES) : undefined
@@ -57,15 +59,25 @@ router.register('targets.save', (params) => withTargetMutation(backendConfig.use
   return target
 }))
 
-router.register('targets.remove', ({ id }) => withTargetMutation(backendConfig.userData, async (current, write) => {
+router.register('targets.remove', ({ id }) => {
   if (!id || id === 'local') {
     throw new RouterError('invalid_params', '不能删除本机目标')
   }
-  await write(removeTarget(current, id))
-  // 连接删除后不应留下可解密的旧凭据。
-  await removeSecret(id).catch(() => undefined)
-  await clearImportedUsageReports(backendConfig.userData, id).catch(() => undefined)
-}))
+  const { userData } = backendConfig
+  return withProjectMutation(() => withTargetMutation(userData, async (current, write) => {
+    const projects = await readProjects(userData)
+    await write(removeTarget(current, id))
+    const remaining = projects.filter((project) => project.targetId !== id)
+    // 目标列表已经落盘。清理失败时，projects.list 会过滤残留并重试写入。
+    if (remaining.length !== projects.length) await writeProjects(userData, remaining).catch(() => undefined)
+    await router.invoke('target.disconnect', { id })
+    router.emit('projects.changed', { targetId: id })
+    router.emit('target.removed', { id })
+    // 连接删除后不应留下可解密的旧凭据。
+    await removeSecret(id).catch(() => undefined)
+    await clearImportedUsageReports(userData, id).catch(() => undefined)
+  }))
+})
 
 const notImplemented: BackendMethod[] = [
   'target.connect',

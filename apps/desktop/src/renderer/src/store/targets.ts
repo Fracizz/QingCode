@@ -65,7 +65,7 @@ type TargetsState = {
 let subscribed = false
 const connecting = new Map<string, { startup: boolean }>()
 const startupQueue = new Set<string>()
-let enabledRevision = 0
+let targetRevision = 0
 const STARTUP_BACKGROUND_CONNECTIONS = 3
 const LAST_TARGET_KEY = 'qn-last-target'
 const SIDEBAR_KEY = 'qn-sidebar-targets'
@@ -179,7 +179,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
         }))
       })
       on('target.enabled', ({ id, enabled }) => {
-        enabledRevision++
+        targetRevision++
         applyEnabled(id, enabled)
       })
       on('hostKey.prompt', (prompt) => {
@@ -192,10 +192,10 @@ export const useTargets = create<TargetsState>((set, get) => ({
     }
     try {
       const beforeRequest = get().states
-      let revision = enabledRevision
+      let revision = targetRevision
       let targets = await call('targets.list')
-      while (revision !== enabledRevision) {
-        revision = enabledRevision
+      while (revision !== targetRevision) {
+        revision = targetRevision
         targets = await call('targets.list')
       }
       set((state) => ({ targets, loaded: true, error: null, states: mergeTargetListStates(state.states, beforeRequest, targets) }))
@@ -323,6 +323,9 @@ export const useTargets = create<TargetsState>((set, get) => ({
   remove: async (id) => {
     await call('targets.remove', { id })
     startupQueue.delete(id)
+    connecting.delete(id)
+    targetRevision++
+    set((state) => ({ targets: state.targets.filter((target) => target.id !== id) }))
     get().hideFromSidebar(id)
     await get().load()
   },

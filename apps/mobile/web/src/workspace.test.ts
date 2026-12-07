@@ -8,10 +8,10 @@ import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, fi
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
-const targets: Target[] = [
+const targets = [
   { id: 'local', name: '本机', kind: 'local' },
   { id: 'ssh', name: 'CI', kind: 'ssh', host: 'ci.test', port: 22, username: 'runner', auth: { kind: 'agent' } },
-]
+] satisfies [Target, Target]
 const thread = (project: Project, patch: Partial<WorkspaceThread> = {}): WorkspaceThread => ({
   id: 'same-id',
   agent: 'codex',
@@ -224,6 +224,53 @@ describe('移动工作台', () => {
     } finally {
       stop()
       vi.useRealTimers()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it.each(['删除通知', '刷新目标列表'])('%s 清理当前电脑的项目与三个 Agent 的会话缓存', async (trigger) => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const conn: Connection = { id: 'removal', name: '电脑', host: 'localhost', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const kept = { ...remote, id: 'kept', targetId: 'disabled' }
+    const disabledTarget = { ...targets[1], id: kept.targetId, enabled: false }
+    const remainingTargets = [targets[0], disabledTarget]
+    const projects = [laptop, remote, kept]
+    const retained = [thread(laptop), thread(kept)]
+    const removed = (['codex', 'claude', 'pi'] as const).map((agent) => thread(remote, { agent }))
+    const rows = [...retained, ...removed]
+    const other = { ...conn, id: 'another-computer' }
+    await gateway.storageSet('workspace.sessions', JSON.stringify({
+      [conn.id]: { fingerprint: conn.fp, projects, threads: rows },
+      [other.id]: { fingerprint: other.fp, projects: [remote], threads: removed },
+    }))
+    setGateway(gateway)
+    useApp.setState({ connections: [conn, other], activeId: conn.id, eventsConnected: false, targets: [...targets, disabledTarget] })
+    useWorkspace.setState({ threads: {}, projects: {} })
+    const stop = startWorkspaceObserver()
+    try {
+      await vi.waitFor(() => expect(useWorkspace.getState().threads[conn.id]).toHaveLength(rows.length))
+      // 旧网关仍可能返回遗留项目，新的目标列表应优先。
+      vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method) => (
+        method === 'targets.list' ? remainingTargets : projects
+      ) as never)
+      if (trigger === '删除通知') useApp.getState().handleGatewayEvent({ name: 'target.removed', payload: { id: remote.targetId } })
+      else await useApp.getState().loadTargets()
+      await useWorkspace.getState().loadProjects(conn.id)
+
+      expect(useWorkspace.getState().projects[conn.id]?.items.map((project) => project.id)).toEqual([laptop.id, kept.id])
+      expect(useWorkspace.getState().threads[conn.id]).toEqual(retained)
+      expect(useWorkspace.getState().threads[other.id]).toEqual(removed)
+      await vi.waitFor(async () => {
+        expect(await readCachedWorkspaceProject(conn, remote.targetId, remote.id)).toBeUndefined()
+        expect(await readCachedWorkspaceProject(other, remote.targetId, remote.id)).toEqual(remote)
+      })
+    } finally {
+      stop()
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

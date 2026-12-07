@@ -498,7 +498,7 @@ export function createAgentSessions({
       .filter((address) => address.targetId === session.targetId && address.agent === session.agent)
     for (const { threadId } of queued()) session.queueHistoryPending.add(threadId)
     try {
-      const cursor = session.transport.getLastSeq() ?? 0
+      let cursor = session.transport.getLastSeq()
       let accessSupported = session.accessSupported
       let backgroundTasksSupported = session.backgroundTasksSupported
       const openAgent = () => serverRpc(conn, { targetId: session.targetId, method: 'codex.open', params: { agent: session.agent } })
@@ -506,11 +506,14 @@ export function createAgentSessions({
         if (!session.opened) {
           const opened = await openAgent()
           if (!isCurrent()) return undefined
+          // 从缓存恢复且没有事件游标时，会读取所选对话的历史。按 Agent 当前游标接入，
+          // 避免把同一目标的全部旧事件重放一次，拖慢弱网下的重连。
+          cursor ??= openSeq(opened)
           accessSupported = supportsMobileAccess(opened)
           backgroundTasksSupported = backgroundTaskCapability(opened)
           session.resumedCodexThreads.clear()
         }
-        return attachSession(conn, session, cursor)
+        return attachSession(conn, session, cursor ?? 0)
       }
       let attached
       try {
@@ -523,7 +526,7 @@ export function createAgentSessions({
       }
       if (!isCurrent()) return
       let info = attachResult(attached)
-      const restarted = info.lastSeq !== null && info.lastSeq < cursor
+      const restarted = cursor !== null && info.lastSeq !== null && info.lastSeq < cursor
       if (restarted) {
         session.transport.resetSequence()
         session.resumedCodexThreads.clear()
@@ -543,6 +546,7 @@ export function createAgentSessions({
         info = attachResult(attached)
         if (!isCurrent()) return
       }
+      if (!restarted) session.transport.setLastSeq(cursor)
       patchSession(session.key, (value) => ({
         ...value,
         opened: true,
@@ -625,10 +629,15 @@ export function createAgentSessions({
     } catch (err) {
       if (!isCurrent()) return
       connection().markRepairError(conn, epoch, err)
+      if (!isCurrent() || errorCode(err) === 'incompatible_protocol' || get().needsRepair[conn.id]) return
+      const retryable = isRetryableSessionRecovery(err)
       // 正在查看的对话遇到非网络错误也按退避再试几次，避免停在旧内容上不再更新。
-      if (isRetryableSessionRecovery(err) || (showsConversation(session) && attempt < MAX_VISIBLE_RECOVERY_RETRIES)) {
+      if (retryable || (showsConversation(session) && attempt < MAX_VISIBLE_RECOVERY_RETRIES)) {
+        // 事件流还在线时先自动重试一次。持续失败后再提示当前对话的接入问题。
+        const recoveryError = retryable ? (attempt > 0 ? t('暂时无法接回对话') : undefined)
+          : friendlyError(err, t('暂时无法接回对话'))
         patchSession(session.key, (value) => ({
-          ...value, linkInterrupted: true, recoveryError: friendlyError(err, t('暂时无法接回对话')),
+          ...value, linkInterrupted: true, recoveryError,
         }), session)
         return true
       }
