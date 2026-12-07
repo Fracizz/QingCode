@@ -290,7 +290,11 @@ const TRAILING = /[.:#%+\-~\\/]+$/
 const DOMAIN_FIRST = /^[A-Za-z0-9-]+\.[A-Za-z]{2,}(?:\.[A-Za-z]{2,})?$/
 
 /** 在行内代码、命令输出、普通文本中找出可点击的路径片段。 */
-export function findPathsInText(text: string, splitCjkPunctuation = false): PathMatch[] {
+export function findPathsInText(
+  text: string,
+  splitCjkPunctuation = false,
+  { allowBareLocation = false } = {},
+): PathMatch[] {
   if (!text) return []
   const matches: PathMatch[] = []
   const token = new RegExp((splitCjkPunctuation ? MOBILE_TOKEN : TOKEN).source, 'g')
@@ -298,16 +302,17 @@ export function findPathsInText(text: string, splitCjkPunctuation = false): Path
   while ((found = token.exec(text)) !== null) {
     const raw = found[0].replace(TRAILING, '')
     if (raw.length < 2) continue
-    // URL、邮箱/scp、盘符之外的 xx: 写法都不当路径。
+    // 保留盘符和显式允许的文件位置，跳过 URL、邮箱、scp 和其余协议。
     if (raw.includes('://') || raw.includes('@')) continue
-    if (!DRIVE.test(raw) && OTHER_SCHEME.test(raw)) continue
+    const bareLocation = allowBareLocation && isFileWithLineSuffix(raw)
+    if (!DRIVE.test(raw) && OTHER_SCHEME.test(raw) && !bareLocation) continue
     const first = raw.split(SEPARATORS)[0] ?? ''
     if (/^www\./i.test(first) || DOMAIN_FIRST.test(first)) continue
 
     const location = splitLocation(raw)
     const path = decode(location.path)
     if (!path || /^[A-Za-z]$/.test(path)) continue
-    if (!/[\\/]/.test(path)) continue
+    if (!/[\\/]/.test(path) && !bareLocation) continue
     // 盘符（C:\ 或 /C:/）里的冒号合法，其他冒号多半是 URL / 时间戳。
     if (/:/.test(path) && !/^\/?[A-Za-z]:[\\/]/.test(path)) continue
     const segments = path.split(SEPARATORS).filter(Boolean)

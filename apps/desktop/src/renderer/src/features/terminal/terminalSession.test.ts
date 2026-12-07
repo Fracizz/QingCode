@@ -1,4 +1,6 @@
+import type { FileLocation } from '@qn/codex-client'
 import type { TermAttachResult, TermInfo } from '@qn/protocol'
+import type { ILinkProvider } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountTerminalSession, type TerminalStatus } from './terminalSession'
 
@@ -12,6 +14,8 @@ const mocked = vi.hoisted(() => {
     output: string[] = []
     onInput = (_data: string) => {}
     onKey = (_event: KeyboardEvent) => true
+    linkProvider?: ILinkProvider
+    hasSelection = vi.fn(() => false)
     paste = vi.fn()
     loadAddon() {}
     open() {}
@@ -19,6 +23,9 @@ const mocked = vi.hoisted(() => {
     focus() {}
     onBinary() {}
     onSelectionChange() {}
+    registerLinkProvider(provider: ILinkProvider) {
+      this.linkProvider = provider
+    }
     attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) {
       this.onKey = handler
     }
@@ -55,6 +62,12 @@ const mocked = vi.hoisted(() => {
 vi.mock('@xterm/xterm', () => ({ Terminal: mocked.Terminal }))
 vi.mock('../../../../../../../vendor/xterm-addon-serialize/serialize.mjs', () => ({
   SerializeAddon: class { serialize() { return 'screen' } },
+}))
+vi.mock('./terminalOutput', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./terminalOutput')>(),
+  terminalFileLinks: (_terminal: unknown, _row: number, cwd: string, activate: (event: MouseEvent, location: FileLocation) => void) => [{
+    activate: (event: MouseEvent) => activate(event, { path: `${cwd}/src/api.ts`, line: 42, column: 7 }),
+  }],
 }))
 vi.mock('../workspace/serverCall', () => ({
   serverCall: mocked.request,
@@ -98,6 +111,44 @@ describe('桌面终端连接', () => {
     mocked.events.clear()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('按修饰键后在终端所属目标验证文件，切走则忽略尚未返回的结果', async () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' } })
+    const onStatus = vi.fn()
+    const open = vi.fn<(location: FileLocation) => void>()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, onStatus, () => {}, undefined, open)
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    const click = (ctrlKey: boolean) => terminal.linkProvider?.provideLinks(1, (links) => {
+      links?.[0]?.activate({ button: 0, ctrlKey, preventDefault: vi.fn() } as unknown as MouseEvent, '')
+    })
+
+    click(false)
+    expect(mocked.request).not.toHaveBeenCalled()
+    terminal.hasSelection.mockReturnValueOnce(true)
+    click(true)
+    expect(mocked.request).not.toHaveBeenCalled()
+
+    mocked.request.mockRejectedValueOnce(new Error('文件不存在'))
+    click(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ error: '文件不存在' }))
+    expect(open).not.toHaveBeenCalled()
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    click(true)
+    expect(mocked.request).toHaveBeenLastCalledWith('ssh', 'fs.stat', { path: '/work/src/api.ts' })
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ path: '/work/src/api.ts', line: 42, column: 7 })
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    click(true)
+    session.setVisible(false)
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledOnce()
+    session.dispose()
   })
 
   it('断线时保留屏幕并停用输入，接回后合并回放和实时输出', async () => {

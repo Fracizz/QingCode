@@ -35,6 +35,7 @@
 | [T48](tasks/T48-composer-input-history.md) | 桌面和手机的纯文本输入历史 | 已实现，待 Windows、Android、iPhone Safari 实机验收 |
 | [T49](tasks/T49-browser-preview.md) | 桌面内置浏览器、元素批注与 SSH 转发 | 待 Windows、Linux SSH 实机验收 |
 | [T50](tasks/T50-agent-project-management.md) | 通过远程对话查询、添加和移除电脑项目 | 已接入，待 Windows、SSH 和手机实机验收 |
+| [T51](tasks/T51-terminal-output.md) | 桌面终端输出定位源码与复制可见输出 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

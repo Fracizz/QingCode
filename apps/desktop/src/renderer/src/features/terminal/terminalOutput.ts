@@ -1,0 +1,95 @@
+import { findPathsInText, isAbsolutePath, parseFileHref, pathStyle, projectPathKey } from '@qn/codex-client'
+import type { FileLocation } from '@qn/codex-client'
+import type { IBufferLine, ILink, Terminal } from '@xterm/xterm'
+
+// 超长的压缩文本等不参与链接识别，避免鼠标移动时扫描大量回滚内容。
+const MAX_LINK_CELLS = 8192
+
+function endColumn(line: IBufferLine, next: IBufferLine | undefined, cols: number): number {
+  const end = Math.min(line.length, cols)
+  // 宽字符提前折行时，xterm 会在前一行末尾留一个空单元格。保留用户实际写入的空格。
+  if (end && next?.isWrapped && next.getCell(0)?.getWidth() === 2 && line.getCell(end - 1)?.getChars() === '') {
+    return end - 1
+  }
+  return end
+}
+
+export function visibleTerminalOutput(terminal: Pick<Terminal, 'buffer' | 'cols' | 'rows'>): string {
+  const buffer = terminal.buffer.active
+  const start = buffer.viewportY
+  const end = Math.min(start + terminal.rows, buffer.length)
+  const lines: string[] = []
+  for (let row = start; row < end; row += 1) {
+    const line = buffer.getLine(row)
+    if (!line) continue
+    const next = row + 1 < end ? buffer.getLine(row + 1) : undefined
+    const text = line.translateToString(!next?.isWrapped, 0, endColumn(line, next, terminal.cols))
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text
+    else lines.push(text)
+  }
+  while (lines.at(-1) === '') lines.pop()
+  return lines.join('\n')
+}
+
+export function terminalFileLinks(
+  terminal: Pick<Terminal, 'buffer' | 'cols'>,
+  bufferLineNumber: number,
+  cwd: string,
+  activate: (event: MouseEvent, location: FileLocation) => void,
+): ILink[] {
+  const { cols } = terminal
+  const buffer = terminal.buffer.active
+  const hoveredRow = bufferLineNumber - 1
+  let first = hoveredRow
+  let last = hoveredRow
+  while (first > 0 && buffer.getLine(first)?.isWrapped) {
+    first -= 1
+    if ((last - first + 1) * cols > MAX_LINK_CELLS) return []
+  }
+  while (buffer.getLine(last + 1)?.isWrapped) {
+    last += 1
+    if ((last - first + 1) * cols > MAX_LINK_CELLS) return []
+  }
+
+  const cell = buffer.getNullCell()
+  const cells: { x: number; y: number; width: number }[] = []
+  let text = ''
+  for (let row = first; row <= last; row += 1) {
+    const line = buffer.getLine(row)
+    if (!line) return []
+    const end = endColumn(line, row < last ? buffer.getLine(row + 1) : undefined, cols)
+    for (let col = 0; col < end; col += 1) {
+      if (!line.getCell(col, cell)) continue
+      const width = cell.getWidth()
+      if (!width) continue
+      const chars = cell.getChars() || ' '
+      if (text.length + chars.length > MAX_LINK_CELLS) return []
+      const position = { x: col + 1, y: row + 1, width }
+      for (let i = 0; i < chars.length; i += 1) cells.push(position)
+      text += chars
+    }
+  }
+
+  const root = projectPathKey(cwd)
+  const prefix = root.endsWith('/') ? root : `${root}/`
+  const style = pathStyle(cwd)
+  const links: ILink[] = []
+  for (const match of findPathsInText(text, true, { allowBareLocation: true })) {
+    if (!Number.isSafeInteger(match.line) || !/:[1-9][0-9]*(?::[1-9][0-9]*)?$/.test(match.raw) || match.raw.includes('#')) continue
+    if (match.column !== undefined && !Number.isSafeInteger(match.column)) continue
+    if (style === 'posix' && match.path.includes('\\')) continue
+    const location = parseFileHref(match.raw, cwd, true)
+    if (!location || !isAbsolutePath(location.path) || pathStyle(location.path) !== style) continue
+    const key = projectPathKey(location.path)
+    if (key === root || !key.startsWith(prefix)) continue
+    const start = cells[match.start]
+    const end = cells[match.end - 1]
+    if (!start || !end || start.y > bufferLineNumber || end.y < bufferLineNumber) continue
+    links.push({
+      text: match.raw,
+      range: { start: { x: start.x, y: start.y }, end: { x: end.x + end.width - 1, y: end.y } },
+      activate: (event) => activate(event, location),
+    })
+  }
+  return links
+}

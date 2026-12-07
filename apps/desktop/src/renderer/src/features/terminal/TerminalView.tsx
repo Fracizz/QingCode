@@ -7,11 +7,14 @@ import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { SearchField } from '../../components/SearchField'
+import { collapseTerminal, showChat } from '../../components/shell/rightPanelActions'
 import { ErrorNote, IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
+import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { addProjectTerminalQuote } from '../composer/projectMention'
 import { useSetting } from '../settings/settingsStore'
+import { openFile } from '../workspace/openers'
 import { terminalScope, useTerminalDock } from './dockState'
 import { initialTerminalStatus, mountTerminalSession } from './terminalSession'
 
@@ -53,7 +56,12 @@ export default function TerminalView({
 
   useEffect(() => {
     if (!host.current) return
-    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection)
+    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection, (location) => {
+      const { view } = useDock.getState()
+      if (view === 'chat' || view === 'files') collapseTerminal()
+      else showChat()
+      openFile({ targetId, ...location })
+    })
     session.current = mounted
     return () => {
       session.current = null
@@ -77,6 +85,14 @@ export default function TerminalView({
     setSearchOpen(false)
     setQuery('')
     session.current?.clearSearch()
+  }
+  const copyVisibleOutput = async () => {
+    const current = session.current
+    if (!current) return
+    const copied = await current.copyVisibleOutput()
+    if (session.current === current) {
+      useTargets.setState({ notice: copied === undefined ? t('当前屏幕没有可复制的输出') : copied ? t('已复制') : t('复制失败') })
+    }
   }
   const quoteSelection = (selection = session.current?.selection()) => {
     const selected = selection?.trim()
@@ -188,6 +204,7 @@ export default function TerminalView({
             }}>
             <ContextMenuItem icon={<Copy size={14} />} hint={isMac ? '⌘⇧C' : 'Ctrl+Shift+C'} disabled={!menu?.selection}
               onSelect={() => { if (menu) void session.current?.copy(menu.selection) }}>{t('复制')}</ContextMenuItem>
+            <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyVisibleOutput()}>{t('复制可见输出')}</ContextMenuItem>
             <ContextMenuItem icon={<ClipboardPaste size={14} />} hint={pasteShortcut} disabled={!status.writable}
               onSelect={() => void session.current?.paste()}>{t('粘贴')}</ContextMenuItem>
             <ContextMenuItem icon={<ScanText size={14} />} onSelect={() => session.current?.selectAll()}>{t('全选')}</ContextMenuItem>

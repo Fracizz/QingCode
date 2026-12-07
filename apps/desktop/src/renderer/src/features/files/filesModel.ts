@@ -18,6 +18,8 @@ export type Tab = {
   title: string
   line?: number
   column?: number
+  /** 每个定位请求有独立标识，重复打开同一行也能重新定位。 */
+  locationRequestId?: string
   mode?: DiffMode
   commit?: string
   status: TabStatus
@@ -104,7 +106,10 @@ export function createTab(req: OpenRequest, id: string): Tab {
       ? 'preview' : 'source',
   }
   if (req.kind === 'file') {
-    if (req.line !== undefined) tab.line = req.line
+    if (req.line !== undefined) {
+      tab.line = req.line
+      tab.locationRequestId = id
+    }
     if (req.column !== undefined) tab.column = req.column
     return tab
   }
@@ -144,8 +149,11 @@ export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): Ups
     ...existing,
     view,
     cwd: incoming.cwd ?? existing.cwd,
-    line: incoming.line ?? existing.line,
-    column: incoming.column ?? existing.column,
+    ...(incoming.line !== undefined ? {
+      line: incoming.line,
+      column: incoming.column,
+      locationRequestId: incoming.locationRequestId,
+    } : {}),
     sourceDiff: incoming.sourceDiff ?? existing.sourceDiff,
     ...(incoming.kind === 'diff' && incoming.mode === 'text' ? { diff: incoming.diff } : {}),
     title: incoming.title || existing.title,

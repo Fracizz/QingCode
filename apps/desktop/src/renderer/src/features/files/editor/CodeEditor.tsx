@@ -89,7 +89,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
   useEffect(() => {
     const line = tab.line
     if (!line) return
-    const key = `${tab.id}:${line}:${tab.column ?? ''}`
+    const key = tab.locationRequestId ?? `${tab.id}:${line}:${tab.column ?? ''}`
     if (jumped.current === key) return
     const view = viewRef.current
     if (!view) return
@@ -101,7 +101,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
       scrollIntoView: true,
       annotations: [Transaction.addToHistory.of(false)],
     })
-  }, [tab.id, tab.line, tab.column, tab.content])
+  }, [tab.id, tab.locationRequestId, tab.line, tab.column, tab.content])
 
   const captureMenu = (event: MouseEvent<HTMLDivElement>) => {
     const view = viewRef.current

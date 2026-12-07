@@ -4,7 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import type { TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
-import { t, translateMessage } from '@qn/codex-client'
+import { t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
 import { fontFamilyStack } from '../../../../shared/fontFamilies'
@@ -13,6 +13,7 @@ import { friendlyError } from '../../lib/errors'
 import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
+import { terminalFileLinks, visibleTerminalOutput } from './terminalOutput'
 
 export type TerminalStatus = {
   writable: boolean
@@ -95,6 +96,7 @@ export function mountTerminalSession(
   onStatus: (status: TerminalStatus) => void,
   onSearch: () => void,
   onSelection: (selected: boolean) => void = () => {},
+  onOpenFile?: (location: FileLocation) => void,
 ) {
   const { termId } = info
   const terminal = new Terminal({
@@ -189,6 +191,27 @@ export function mountTerminalSession(
   }
 
   const reportError = (err: unknown, fallback: string) => update({ error: translateMessage(friendlyError(err, fallback)) })
+
+  if (onOpenFile) {
+    let latestClick = 0
+    terminal.registerLinkProvider({
+      provideLinks: (row, callback) => callback(terminalFileLinks(terminal, row, info.cwd, (event, location) => {
+        const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
+        if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
+        event.preventDefault()
+        const click = ++latestClick
+        const version = visibilityVersion
+        const current = () => !disposed && visible && click === latestClick && version === visibilityVersion
+        void serverCall(targetId, 'fs.stat', { path: location.path }).then(({ kind }) => {
+          if (!current()) return
+          if (kind === 'dir') update({ error: t('终端路径指向目录：{path}', { path: location.path }) })
+          else onOpenFile(location)
+        }).catch((err: unknown) => {
+          if (current()) reportError(err, t('无法打开终端中的文件：{path}', { path: location.path }))
+        })
+      })),
+    })
+  }
 
   const write = (bytes: Uint8Array) => {
     if (!status.writable || bytes.length === 0) return
@@ -405,6 +428,10 @@ export function mountTerminalSession(
       scheduleFit()
     },
     copy,
+    async copyVisibleOutput() {
+      const text = visibleTerminalOutput(terminal)
+      return text ? copyText(text) : undefined
+    },
     paste,
     selection: () => terminal.getSelection(),
     selectAll: () => terminal.selectAll(),

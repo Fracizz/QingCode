@@ -1,0 +1,55 @@
+import { Terminal } from '@xterm/xterm'
+import { expect, it, vi } from 'vitest'
+import { terminalFileLinks, visibleTerminalOutput } from './terminalOutput'
+
+const write = (terminal: Terminal, text: string) => new Promise<void>((resolve) => terminal.write(text, resolve))
+
+it('复制滚动后的可见内容，拼回自动折行并保留换行', async () => {
+  const terminal = new Terminal({ cols: 8, rows: 3, allowProposedApi: true })
+  try {
+    await write(terminal, 'older\r\n\x1b[31m中文ABC\x1b[0m终\r\nnext\r\n\r\nlatest\r\n')
+    terminal.scrollToLine(1)
+    expect(visibleTerminalOutput(terminal)).toBe('中文ABC终\nnext')
+    terminal.scrollToBottom()
+    expect(visibleTerminalOutput(terminal)).toBe('\nlatest')
+    await write(terminal, '\x1b[?1049h\x1b[Halternate')
+    expect(visibleTerminalOutput(terminal)).toBe('alternate')
+  } finally {
+    terminal.dispose()
+  }
+})
+
+it('在折行与宽字符后的正确坐标提供项目文件链接', async () => {
+  const terminal = new Terminal({ cols: 12, rows: 4, allowProposedApi: true })
+  try {
+    await write(terminal, '错 src/api.ts:42:7')
+    const activate = vi.fn()
+    const first = terminalFileLinks(terminal, 1, '/work', activate)
+    const second = terminalFileLinks(terminal, 2, '/work', activate)
+    expect(first).toHaveLength(1)
+    expect(second[0]?.range).toEqual({ start: { x: 4, y: 1 }, end: { x: 6, y: 2 } })
+    const event = { ctrlKey: true } as MouseEvent
+    second[0]?.activate(event, '')
+    expect(activate).toHaveBeenCalledWith(event, { path: '/work/src/api.ts', line: 42, column: 7 })
+  } finally {
+    terminal.dispose()
+  }
+})
+
+it('识别 Windows 盘符和单文件名，跳过项目外路径及网址', async () => {
+  const terminal = new Terminal({ cols: 96, rows: 4, allowProposedApi: true })
+  try {
+    await write(terminal, 'C:\\work\\src\\a.ts:12:3 a.ts:4:5 ..\\other\\a.ts:2:1 https://site/a.ts:5:6')
+    const activate = vi.fn()
+    const links = terminalFileLinks(terminal, 1, 'C:\\Work', activate)
+    expect(links.map((link) => link.text)).toEqual(['C:\\work\\src\\a.ts:12:3', 'a.ts:4:5'])
+    const event = {} as MouseEvent
+    for (const link of links) link.activate(event, link.text)
+    expect(activate.mock.calls).toEqual([
+      [event, { path: 'C:\\work\\src\\a.ts', line: 12, column: 3 }],
+      [event, { path: 'C:\\Work\\a.ts', line: 4, column: 5 }],
+    ])
+  } finally {
+    terminal.dispose()
+  }
+})

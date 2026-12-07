@@ -1,6 +1,6 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
 import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
@@ -40,6 +40,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
     return session?.opened && session.openedConfig?.mcpStatus ? session.rpc : null
   })
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
+  const restoringMenuFocus = useRef(false)
   const actionKey = targetId && threadId ? JSON.stringify([targetId, agent, threadId]) : null
   const [copying, setCopying] = useState<string | null>(null)
   const [copyResult, setCopyResult] = useState<{ key: string; message: string; tone: 'ok' | 'warn' | 'error' } | null>(null)
@@ -176,12 +177,17 @@ export function MainHeader({ subagents, previewOpen = false }: {
         <Menu>
           <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
             <MenuTrigger asChild>
-              <IconButton label={t('对话操作')} tooltip={false} aria-busy={preparingCopy}>
+              <IconButton label={t('对话操作')} tooltip={false} aria-busy={preparingCopy}
+                onFocus={(event) => { if (restoringMenuFocus.current) event.preventDefault() }}>
                 <MoreHorizontal size={16} />
               </IconButton>
             </MenuTrigger>
           </Tip>
-          <MenuContent align="end" className="qn-chat-float">
+          <MenuContent align="end" className="qn-chat-float" onCloseAutoFocus={() => {
+            // Radix 紧接着把焦点还给按钮，只跳过这次聚焦触发的提示。
+            restoringMenuFocus.current = true
+            queueMicrotask(() => { restoringMenuFocus.current = false })
+          }}>
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
               {t('新对话')}
             </MenuItem>
