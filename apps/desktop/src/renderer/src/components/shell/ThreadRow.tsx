@@ -190,9 +190,12 @@ export const ThreadRow = memo(function ThreadRow({
   onActivate,
   sortProps,
   showAgent = true,
+  projectCwd,
 }: {
   thread: ThreadSummary
   targetId: string
+  /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
+  projectCwd?: string
   current: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
@@ -461,7 +464,7 @@ export const ThreadRow = memo(function ThreadRow({
             onSelect={() => {
               onActivate()
               // 从该对话分出新会话在终端里继续，不与对话进程同写一个会话。
-              openAgentTerminal(targetId, thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
+              openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
             }}
           >
             {t('在终端中继续')}
