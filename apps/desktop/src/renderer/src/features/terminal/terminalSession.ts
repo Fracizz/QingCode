@@ -13,7 +13,16 @@ import { friendlyError } from '../../lib/errors'
 import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
-import { terminalFileLinks, visibleTerminalOutput } from './terminalOutput'
+import { terminalBufferText, terminalFileLinks, visibleTerminalOutput } from './terminalOutput'
+import { agentShiftEnterSequence, formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
+import { prepareTerminalAttachments, TerminalAttachmentError, type TerminalAttachmentSource } from './terminalAttachmentUpload'
+
+export type LargePasteChoice = 'paste' | 'file' | 'cancel'
+
+export type TerminalSessionHooks = {
+  /** 大段文本粘贴前询问用户；缺省直接粘贴。 */
+  confirmLargePaste?: (text: string) => Promise<LargePasteChoice>
+}
 
 export type TerminalStatus = {
   writable: boolean
@@ -97,6 +106,7 @@ export function mountTerminalSession(
   onSearch: () => void,
   onSelection: (selected: boolean) => void = () => {},
   onOpenFile?: (location: FileLocation) => void,
+  hooks: TerminalSessionHooks = {},
 ) {
   const { termId } = info
   const terminal = new Terminal({
@@ -368,24 +378,90 @@ export function mountTerminalSession(
 
   const canClearOutput = () => !status.attaching && terminal.buffer.active.type === 'normal'
 
-  const paste = async () => {
-    if (!visible || !status.writable) return
+  const pasteGuard = () => {
     const connection = activeConnection
     const version = visibilityVersion
-    const current = () => !disposed && connection === activeConnection && version === visibilityVersion && status.writable
+    return () => !disposed && connection === activeConnection && version === visibilityVersion && status.writable
+  }
+
+  /** 把附件换成目标机路径后按终端类型转义，经 bracketed paste 填入；不会附带回车。 */
+  const pasteAttachments = async (sources: TerminalAttachmentSource[], current = pasteGuard()) => {
+    if (!sources.length || !status.writable) return false
+    try {
+      const { paths, skipped } = await prepareTerminalAttachments(targetId, info, sources)
+      if (!current()) return false
+      if (skipped.length) update({ error: t('已跳过无法上传的项目（如文件夹）：{names}', { names: skipped.join(', ') }) })
+      if (!paths.length) return false
+      const text = formatTerminalPaths(paths, terminalShell(info))
+      if (text === null) {
+        update({ error: t('附件路径包含无法安全粘贴的字符') })
+        return false
+      }
+      terminal.paste(text)
+      return true
+    } catch (err) {
+      if (current()) {
+        if (err instanceof TerminalAttachmentError) update({ error: err.message })
+        else reportError(err, t('附件上传失败'))
+      }
+      return false
+    }
+  }
+
+  const pasteLargeText = async (text: string, current: () => boolean) => {
+    const choice = await (hooks.confirmLargePaste?.(text) ?? Promise.resolve<LargePasteChoice>('paste'))
+    if (!current() || choice === 'cancel') return
+    if (choice === 'paste') {
+      terminal.paste(text)
+      return
+    }
+    const bytes = encoder.encode(text)
+    await pasteAttachments([{ kind: 'bytes', name: `pasted-${pasteBatchName(new Date())}.txt`, data: encodeBytes(bytes) }], current)
+  }
+
+  const paste = async () => {
+    if (!visible || !status.writable) return
+    const current = pasteGuard()
     terminal.focus()
     try {
-      const text = await window.qn.readTerminalClipboard()
-      if (text && current()) terminal.paste(text)
+      if (!window.qn.readTerminalClipboardPayload) {
+        const text = await window.qn.readTerminalClipboard()
+        if (text && current()) terminal.paste(text)
+        return
+      }
+      const payload = await window.qn.readTerminalClipboardPayload()
+      if (!current()) return
+      if (payload.kind === 'files') await pasteAttachments(payload.paths.map((path) => ({ kind: 'path', path })), current)
+      else if (payload.kind === 'image') await pasteAttachments([{ kind: 'bytes', name: payload.name, data: payload.data }], current)
+      else if (payload.kind === 'tooLarge') update({ error: t('剪贴板图片过大，无法作为终端附件') })
+      else if (payload.kind === 'text') {
+        if (isLargePaste(payload.text)) await pasteLargeText(payload.text, current)
+        else terminal.paste(payload.text)
+      }
     } catch {
       if (current()) update({ error: t('无法读取系统剪贴板') })
     }
+  }
+
+  /** 长文本面板填入：只在终端开着 bracketed paste 或文本只有一行时直接填入，避免多行在 Shell 里被逐行执行。 */
+  const fillText = (text: string) => {
+    if (!status.writable || !text) return false
+    if (!terminal.modes.bracketedPasteMode && /[\r\n]/.test(text)) return false
+    terminal.focus()
+    terminal.paste(text)
+    return true
   }
 
   terminal.onData((data) => write(encoder.encode(data)))
   terminal.onBinary((data) => write(rawBytes(data)))
   terminal.onSelectionChange(() => onSelection(terminal.hasSelection()))
   terminal.attachCustomKeyEventHandler((event) => {
+    // Agent 终端里 Shift+Enter 换行不提交；普通 Shell 保持原样。
+    if (info.agent && event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+      if (event.type === 'keydown') write(encoder.encode(agentShiftEnterSequence(info.agent.kind)))
+      event.preventDefault()
+      return false
+    }
     if (event.type !== 'keydown' || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return true
     const key = event.key.toLowerCase()
     const platformModifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
@@ -433,6 +509,11 @@ export function mountTerminalSession(
       return text ? copyText(text) : undefined
     },
     paste,
+    pasteAttachments: (sources: TerminalAttachmentSource[]) => pasteAttachments(sources),
+    fillText,
+    canFillMultiline: () => terminal.modes.bracketedPasteMode,
+    exportText: () => terminalBufferText(terminal),
+    focus: () => terminal.focus(),
     selection: () => terminal.getSelection(),
     selectAll: () => terminal.selectAll(),
     scrollToBottom: () => terminal.scrollToBottom(),

@@ -517,7 +517,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         return threadStartResult(meta, settings, thread)
       }
       case 'thread/fork':
-        return this.forkThread(scope, params)
+        // 终端里建的会话可能只存在于官方存储，带上请求的 cwd 作为查不到 cwd 时的兜底。
+        return this.forkThread(scope, params, cwd)
       case 'thread/revert':
         return this.revertThread(scope, params)
       case 'thread/resume':
@@ -912,12 +913,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
   }
 
-  private async forkThread(scope: ClaudeScope, params: Json): Promise<Json> {
+  private async forkThread(scope: ClaudeScope, params: Json, cwdHint?: string): Promise<Json> {
     const threadId = scalarText(params.threadId)
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
     const ephemeral = params.ephemeral === true
     if (ephemeral && !this.ephemeralForkAvailable) throw new AgentRpcError(-32601, '当前 Claude 不支持临时分支')
-    const source = await this.sessionFor(scope, threadId)
+    const source = await this.sessionFor(scope, threadId, cwdHint)
     const lastTurnId = scalarText(params.lastTurnId)
     if (source.meta.ephemeral || (ephemeral && !lastTurnId) || (lastTurnId && source.turnId === lastTurnId)) {
       throw new AgentRpcError(-32602, '请选择已结束的对话轮次')

@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
+import { prefersTerminal, terminalAgentLaunch, terminalAgents, terminalSessionId } from './agentConversation'
+
+describe('终端对话入口', () => {
+  const settings = mergeAppSettings(defaultAppSettings(), {
+    agents: { ssh1: { claude: { conversationMode: 'terminal', path: '/opt/claude', configDir: '/home/u/.claude-work' }, pi: { enabled: false } } },
+  })
+
+  it('默认对话方式按目标 × Agent 区分', () => {
+    expect(prefersTerminal(settings, 'ssh1', 'claude')).toBe(true)
+    expect(prefersTerminal(settings, 'local', 'claude')).toBe(false)
+    expect(prefersTerminal(settings, 'ssh1', 'codex')).toBe(false)
+  })
+
+  it('只列出已启用的 Agent', () => {
+    expect(terminalAgents(settings, 'ssh1')).toEqual(['codex', 'claude'])
+  })
+
+  it('term.open 只带设置里的路径与配置目录及续接参数', () => {
+    expect(terminalAgentLaunch(settings, 'ssh1', { kind: 'claude', from: 'abc', fork: true })).toEqual({
+      kind: 'claude', runtime: { claudePath: '/opt/claude', claudeConfigDir: '/home/u/.claude-work' }, from: 'abc', fork: true,
+    })
+    expect(terminalAgentLaunch(settings, 'local', { kind: 'codex' })).toEqual({ kind: 'codex' })
+  })
+})
+
+describe('终端会话对应的对话', () => {
+  const threads = [
+    { id: 'old', agent: 'codex' as const, updatedAt: 90 },
+    { id: 'new', agent: 'codex' as const, updatedAt: 150 },
+    { id: 'newer', agent: 'codex' as const, updatedAt: 120 },
+    { id: 'claude', agent: 'claude' as const, updatedAt: 200 },
+  ]
+
+  it('Claude、pi 直接用启动时指定的会话 id', () => {
+    expect(terminalSessionId({ kind: 'claude', sessionId: 'sid' }, 100, threads)).toBe('sid')
+  })
+
+  it('Codex 取终端启动后更新过的最新同类会话', () => {
+    expect(terminalSessionId({ kind: 'codex' }, 100, threads)).toBe('new')
+    expect(terminalSessionId({ kind: 'codex' }, 300, threads)).toBeNull()
+  })
+})

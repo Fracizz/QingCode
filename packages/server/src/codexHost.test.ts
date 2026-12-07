@@ -461,3 +461,18 @@ it('经管理入口重载 MCP 配置，活动轮次和不同配置目录都会�
     host.shutdown()
   }
 })
+
+it('终端转对话：thread/list 与 thread/fork 原样转发给官方 app-server', async () => {
+  const { host, request } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    // Codex CLI 在终端里自行生成 thread id 并写入官方 rollout；daemon 只负责透传，
+    // 会话的可见性与分支完全由官方 thread/list、thread/fork 处理，不解析私有存储。
+    const listParams = { cwd: '/work/demo', limit: 20 }
+    expect(await request('term-list', 'thread/list', listParams)).toMatchObject({ result: listParams })
+    const forkParams = { threadId: 'cli-generated-thread-id' }
+    expect(await request('term-fork', 'thread/fork', forkParams)).toMatchObject({ result: forkParams })
+  } finally {
+    host.shutdown()
+  }
+})

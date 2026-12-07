@@ -12,6 +12,7 @@ import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontS
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
+import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
 // 只保存路径字符串，不读取 CODEX_HOME / CLAUDE_CONFIG_DIR 的内容（合规 §3.2）。
@@ -140,6 +141,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
+    ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
   }
 }
 
@@ -214,6 +216,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
+  const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
+  if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
   return patch
 }
 
@@ -242,5 +246,6 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     agents[targetId] = merged
   }
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
-    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets },
+    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm } })
 }

@@ -1,17 +1,19 @@
 import { t } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { agentLabel, enabledAgents } from '../agents'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
+import type { MobileTerminalLaunch } from '../terminalLaunch'
 import { readTerminalPreferences, saveTerminalPreferences } from '../terminalPreferences'
 import type { Project } from '../types'
 import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
 import { Button, Dialog, Loading, Note } from './ui'
 
-export function TerminalPanel({ project }: { project: Project }) {
+export function TerminalPanel({ project, launch }: { project: Project; launch?: MobileTerminalLaunch }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useApp((s) => s.eventsError)
@@ -28,17 +30,22 @@ export function TerminalPanel({ project }: { project: Project }) {
   const needsTarget = error?.action === 'connect'
   const requestConnect = useApp((s) => s.requestConnect)
   const [refresh, setRefresh] = useState(0)
-  const [sheet, setSheet] = useState<'switch' | 'actions' | 'rename' | 'close' | null>(null)
+  const [sheet, setSheet] = useState<'switch' | 'actions' | 'rename' | 'close' | 'new' | null>(null)
+  const agentSettings = useApp((s) => s.agentSettings)
+  // 电脑网关支持时才可带 Agent 启动；旧电脑只能新建普通 Shell。
+  const launchable = agentSettings?.agentTerminals ? enabledAgents(agentSettings, project.targetId) : []
+  const pendingLaunch = useRef(launch)
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
 
   useEffect(() => saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names }), [preferenceKey, termId, names])
 
-  const open = useCallback(async () => {
+  const open = useCallback(async (agent?: MobileTerminalLaunch) => {
     setError(null)
     setBusy(true)
     try {
-      const terminal = await projectRpc<TermOpenResult>(project, 'mobile.term.open', { cols: 80, rows: 20 }, desktopId)
+      // 只传 Agent 类型与续接会话；程序路径与配置目录由电脑按自己的设置补齐。
+      const terminal = await projectRpc<TermOpenResult>(project, 'mobile.term.open', { cols: 80, rows: 20, ...(agent ? { agent } : {}) }, desktopId)
       if (!terminal.termId) throw new Error(t('电脑返回了无效的终端信息'))
       setList((items) => [...(items ?? []).filter((item) => item.termId !== terminal.termId), terminal])
       setTermId(terminal.termId)
@@ -81,13 +88,23 @@ export function TerminalPanel({ project }: { project: Project }) {
     return () => { current = false }
   }, [desktopId, project, connected, targetState, refresh])
 
+  // 列表就绪后执行一次外部请求（新建对话走终端、对话里「在终端中继续」）。
+  useEffect(() => {
+    const request = pendingLaunch.current
+    if (!request || list === null || loadingList || busy || !connected) return
+    pendingLaunch.current = undefined
+    if (error && error.action !== 'open') return
+    void open(request)
+  }, [list, loadingList, busy, connected, error, open])
+
   const selectedIndex = list?.findIndex((item) => item.termId === termId) ?? -1
   const selected = list?.[selectedIndex]
-  const label = (item: TermInfo, index: number) => names[item.termId] || t('终端 {index}', { index: index + 1 })
+  const label = (item: TermInfo, index: number) => names[item.termId]
+    || (item.agent ? `${agentLabel(item.agent.kind)} ${index + 1}` : t('终端 {index}', { index: index + 1 }))
   const needle = search.trim().toLocaleLowerCase()
   const visibleTerms = (list ?? []).flatMap((item, index) => {
     const title = label(item, index)
-    const shell = item.shell.split(/[\\/]/).at(-1) ?? item.shell
+    const shell = item.agent ? t('Agent 终端，可在电脑与手机间接管') : item.shell.split(/[\\/]/).at(-1) ?? item.shell
     return !needle || `${title} ${shell}`.toLocaleLowerCase().includes(needle) ? [{ item, title, shell }] : []
   })
   const canOpen = connected && !busy && !loadingList && list !== null && (!error || error.action === 'open' || error.action === 'close')
@@ -154,7 +171,7 @@ export function TerminalPanel({ project }: { project: Project }) {
         <div className={selected ? 'qn-header-island' : 'ms-auto'}>
           <Button variant={selected ? 'ghost' : 'primary'} className={selected ? 'qn-header-icon size-[44px]' : 'min-h-[44px] rounded-full'}
             aria-label={t('新建终端')} disabled={!canOpen}
-            onClick={() => void open()}><Plus size={20} aria-hidden />{!selected && t('新建终端')}</Button>
+            onClick={() => launchable.length ? setSheet('new') : void open()}><Plus size={20} aria-hidden />{!selected && t('新建终端')}</Button>
           {selected && <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('终端操作')}
             aria-haspopup="dialog" aria-expanded={sheet === 'actions'} onClick={() => setSheet('actions')}><Ellipsis size={20} aria-hidden /></Button>}
         </div>
@@ -174,6 +191,24 @@ export function TerminalPanel({ project }: { project: Project }) {
             </button>
           ))}
           {!visibleTerms.length && <p role="status" className="text-sm text-qn-muted">{t('无匹配')}</p>}
+        </div>
+      </Dialog>}
+      {sheet === 'new' && <Dialog title={t('新建终端')} onClose={() => setSheet(null)}>
+        <div className="qn-list-group">
+          <button type="button" className="qn-row qn-list-row w-full text-left" disabled={!canOpen} onClick={() => { setSheet(null); void open() }}>
+            <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
+            <span className="qn-row-copy"><span className="qn-list-primary">{t('普通终端')}</span></span>
+          </button>
+          {launchable.map((agent) => (
+            <button key={agent} type="button" className="qn-row qn-list-row w-full text-left" disabled={!canOpen}
+              onClick={() => { setSheet(null); void open({ kind: agent }) }}>
+              <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
+              <span className="qn-row-copy">
+                <span className="qn-list-primary">{t('在终端中启动 {agent}', { agent: agentLabel(agent) })}</span>
+                <span className="qn-subtitle block">{t('运行电脑目标上的官方程序，输入与审批都在终端里完成')}</span>
+              </span>
+            </button>
+          ))}
         </div>
       </Dialog>}
       {sheet === 'rename' && selected && <Dialog title={t('重命名终端')} onClose={() => setSheet(null)}>

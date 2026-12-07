@@ -4,6 +4,7 @@ import type { PtyBackendResolver } from './backend'
 import {
   parseAttachParams,
   parseOpenParams,
+  parsePrewarmParams,
   parseResizeParams,
   parseSnapshotParams,
   parseTermId,
@@ -35,6 +36,7 @@ export function setTerminalManagerForTest(next: TerminalManager | null): void {
 
 export const terminalHandlers: WorkspaceHandlers = {
   'term.open': async (p, ctx) => terminalManager().open(parseOpenParams(p), ctx),
+  'term.prewarm': async (p) => terminalManager().prewarm(parsePrewarmParams(p)),
   'term.write': async (p) => {
     const { termId, data } = parseWriteParams(p)
     return terminalManager().write(termId, data)

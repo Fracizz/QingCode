@@ -92,3 +92,52 @@ describe('引号与环境', () => {
     expect(env.PATH).toBe('/bin')
   })
 })
+
+describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () => {
+  const NEW_ID = '11111111-2222-3333-4444-555555555555'
+  const posix = () => deps({ resolveExecutable: (kind) => `/usr/local/bin/${kind}` })
+  const win = () => deps({
+    platform: 'win32',
+    env: { SystemRoot: 'C:\\Windows' },
+    resolveExecutable: (kind) => `C:\\bin\\${kind}.cmd`,
+  })
+
+  it('POSIX：Claude 预设新 id 并 --fork-session --resume，Codex/pi 用 fork 子命令/参数', () => {
+    const claude = planAgentLaunch({ kind: 'claude', from: 'session-a', fork: true }, posix())
+    expect(claude.args[2]).toBe(`/usr/local/bin/claude --session-id ${NEW_ID} --fork-session --resume session-a; exec /bin/zsh -l`)
+    expect(claude.info).toEqual({ kind: 'claude', sessionId: NEW_ID, from: 'session-a', fork: true })
+    const codex = planAgentLaunch({ kind: 'codex', from: 'thread-a', fork: true }, posix())
+    expect(codex.args[2]).toBe('/usr/local/bin/codex fork thread-a; exec /bin/zsh -l')
+    expect(codex.info).toEqual({ kind: 'codex', from: 'thread-a', fork: true })
+    const pi = planAgentLaunch({ kind: 'pi', from: 'pi-a', fork: true }, posix())
+    expect(pi.args[2]).toBe('/usr/local/bin/pi --fork pi-a; exec /bin/zsh -l')
+    expect(pi.info).toEqual({ kind: 'pi', from: 'pi-a', fork: true })
+  })
+
+  it('Windows：PowerShell -NoExit 的 & 调用，分支参数逐项加引号', () => {
+    const w = win()
+    expect(planAgentLaunch({ kind: 'claude', from: 'session-a', fork: true }, w).args).toEqual([
+      '-NoLogo', '-NoExit', '-Command',
+      `& 'C:\\bin\\claude.cmd' '--session-id' '${NEW_ID}' '--fork-session' '--resume' 'session-a'`,
+    ])
+    expect(planAgentLaunch({ kind: 'codex', from: 'thread-a', fork: true }, w).args[3])
+      .toBe(`& 'C:\\bin\\codex.cmd' 'fork' 'thread-a'`)
+    expect(planAgentLaunch({ kind: 'pi', from: 'pi-a', fork: true }, w).args[3])
+      .toBe(`& 'C:\\bin\\pi.cmd' '--fork' 'pi-a'`)
+  })
+
+  it('启动命令不带自动审批或 prompt 注入参数', () => {
+    for (const factory of [posix, win]) {
+      for (const launch of [
+        { kind: 'claude', from: 'session-a', fork: true },
+        { kind: 'codex', from: 'thread-a', fork: true },
+        { kind: 'pi', from: 'pi-a', fork: true },
+      ] as const) {
+        const command = planAgentLaunch(launch, factory()).args.join(' ')
+        expect(command).not.toMatch(/dangerously|bypassPermissions|--print|\s-p\b/)
+        // 对话侧会话 id 原样交给 CLI，保证官方 CLI 能认出原会话。
+        expect(command).toContain(launch.from)
+      }
+    }
+  })
+})

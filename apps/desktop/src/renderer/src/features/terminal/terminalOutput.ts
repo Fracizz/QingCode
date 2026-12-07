@@ -31,6 +31,22 @@ export function visibleTerminalOutput(terminal: Pick<Terminal, 'buffer' | 'cols'
   return lines.join('\n')
 }
 
+/** 整个当前缓冲区（含回滚）的纯文本：合并自动折行、去掉行尾空白，xterm 已不含 ANSI 转义。 */
+export function terminalBufferText(terminal: Pick<Terminal, 'buffer' | 'cols'>): string {
+  const buffer = terminal.buffer.active
+  const lines: string[] = []
+  for (let row = 0; row < buffer.length; row += 1) {
+    const line = buffer.getLine(row)
+    if (!line) continue
+    const next = row + 1 < buffer.length ? buffer.getLine(row + 1) : undefined
+    const text = line.translateToString(!next?.isWrapped, 0, endColumn(line, next, terminal.cols))
+    if (line.isWrapped && lines.length) lines[lines.length - 1] += text
+    else lines.push(text)
+  }
+  while (lines.at(-1)?.trim() === '') lines.pop()
+  return lines.map((line) => line.trimEnd()).join('\n')
+}
+
 export function terminalFileLinks(
   terminal: Pick<Terminal, 'buffer' | 'cols'>,
   bufferLineNumber: number,

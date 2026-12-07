@@ -1,8 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
 import { isAgentSessionId, type AgentKind, type MobileTerminalMethod } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
+
+// 上传目录与文件名的纯逻辑共用给电脑渲染端，网关只保留手机端专属的 700 KB 上限校验。
+export { safeUploadName, uploadStamp, joinTargetPath } from '@qn/codex-client'
 
 type RecordValue = Record<string, unknown>
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -58,25 +62,6 @@ function parseAgent(value: unknown): AgentLaunch | undefined {
     if (value.fork) launch.fork = true
   }
   return launch
-}
-
-/** 上传文件名只保留最后一段，并替换 Windows 与 Shell 中有特殊含义的字符。 */
-export function safeUploadName(name: unknown): string {
-  const base = typeof name === 'string' ? name.split(/[\\/]/).at(-1) ?? '' : ''
-  const cleaned = base.replace(/[\u0000-\u001f\u007f<>:"|?*'`$!&;(){}[\]\s]+/g, '_').replace(/^[.\-_]+/, '').slice(-100)
-  return cleaned || 'file'
-}
-
-export function uploadStamp(date: Date): string {
-  const pad = (value: number, size = 2) => String(value).padStart(size, '0')
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}-${pad(date.getMilliseconds(), 3)}`
-}
-
-/** 拼目标机路径：沿用项目根的分隔符，SFTP 风格 `/D:/x` 去掉前导斜杠。 */
-export function joinTargetPath(root: string, ...parts: string[]): string {
-  const base = root.replace(/^\/(?=[A-Za-z]:\/)/, '').replace(/[\\/]+$/, '')
-  const sep = base.includes('\\') ? '\\' : '/'
-  return [base, ...parts].join(sep)
 }
 
 export class MobileTerminals {
@@ -232,26 +217,16 @@ export class MobileTerminals {
     if (typeof content !== 'string' || content.length === 0 || content.length % 4 !== 0 || !BASE64_RE.test(content)) {
       throw new RouterError('invalid_params', '上传内容无效')
     }
+    // 手机网关继续维持单文件 700 KB 上限；电脑端由调用方用 MAX_TERMINAL_ATTACHMENT_BYTES 把关。
     if (Buffer.byteLength(content, 'base64') > MOBILE_UPLOAD_BYTES) throw new RouterError('too_large', '文件超过手机上传上限')
-    const name = safeUploadName(params.name)
-    const base = joinTargetPath(project.root, '.qingcode', 'terminal-paste')
-    const stamp = uploadStamp(this.now())
-    let directory = joinTargetPath(base, stamp)
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await req('fs.stat', { path: directory })
-      } catch {
-        break
-      }
-      // 同一毫秒的批次加序号，避免覆盖。
-      if (attempt > 20) throw new RouterError('conflict', '上传目录已存在，请重试')
-      directory = joinTargetPath(base, `${stamp}-${attempt}`)
+    try {
+      const paths = await uploadTerminalPaste(req, project.root, [
+        { name: typeof params.name === 'string' ? params.name : '', data: content },
+      ], this.now())
+      return { path: paths[0]! }
+    } catch (err) {
+      if (err instanceof TerminalPasteConflictError) throw new RouterError('conflict', '上传目录已存在，请重试')
+      throw err
     }
-    await req('fs.mkdir', { path: directory, recursive: true })
-    // 粘贴的临时文件不应进入版本库。
-    await req('fs.write', { path: joinTargetPath(base, '.gitignore'), content: '*\n', create: true })
-    const path = joinTargetPath(directory, name)
-    await req('fs.write', { path, content, encoding: 'base64', create: true })
-    return { path }
   }
 }

@@ -1,5 +1,6 @@
 import { t } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { TerminalLauncher } from './components/TerminalLauncher'
 import { startBrowserBack } from './browserBack'
 import { browserBuild } from './browserGateway'
 import { useCalmWarning } from './calmWarning'
@@ -158,6 +159,7 @@ export function App() {
         <DirectoryDialog />
         {fileViewerOpen && <Suspense fallback={null}><FileViewer /></Suspense>}
       </>}
+      <TerminalLauncher />
       <Toaster />
       <AppUpdateDialog ready={!booting} />
     </div>

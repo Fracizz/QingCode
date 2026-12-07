@@ -837,4 +837,5 @@ export default {
   '拖动排序': 'Drag to reorder',
   '拖动排序 {name}': 'Drag to reorder {name}',
   '取消隐藏': 'Unhide',
+  '在终端中继续': 'Continue in terminal',
 } satisfies Record<string, string>
