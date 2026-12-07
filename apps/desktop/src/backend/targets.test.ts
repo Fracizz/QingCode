@@ -745,6 +745,82 @@ describe('TargetManager 直连加速', () => {
     }
   })
 
+  it('手动 SSH 连接超时后释放拨号，下一次连接忽略旧通道的迟到结果', async () => {
+    vi.useFakeTimers()
+    const emit = vi.fn()
+    const stale = new FakeLink()
+    const live = new FakeLink()
+    let finish!: (link: TargetLink) => void
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(live)
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit, createSsh,
+      loadSecret: async () => ({ password: 'saved' }),
+    })
+    const ssh = { ...target, direct: undefined }
+    try {
+      const connecting = manager.connect(ssh, {})
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(manager.getState(ssh.id)).toBe('connecting')
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      await connecting
+      expect(createSsh.mock.calls[0]?.[0].signal?.aborted).toBe(true)
+      expect(emit).toHaveBeenLastCalledWith('target.state', {
+        id: ssh.id, state: 'error', detail: '目标连接或 Server 更新超时，请重试',
+      })
+
+      await manager.connect(ssh, {})
+      finish(stale)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stale.closed).toBe(true)
+      expect(live.closed).toBe(false)
+      expect(manager.getState(ssh.id)).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('SSH 重连时回放未返回，超时后关闭通道并继续退避重试', async () => {
+    vi.useFakeTimers()
+    const emit = vi.fn()
+    const waiting = new FakeLink()
+    vi.spyOn(waiting, 'request').mockImplementation(() => new Promise(() => {}))
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
+      .mockResolvedValueOnce(new FakeLink())
+      .mockResolvedValueOnce(waiting)
+      .mockResolvedValueOnce(new FakeLink())
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit, createSsh,
+      loadSecret: async () => null,
+    })
+    const ssh = { ...target, direct: undefined }
+    try {
+      await manager.connect(ssh, {})
+      await manager.request(ssh.id, 'codex.open', { agent: 'pi' })
+      const reconnectStartedAt = Date.now()
+      createSsh.mock.calls[0]?.[0].hooks.onClose(new Error('连接已断开'))
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(waiting.request).toHaveBeenCalledWith('codex.attach', { agent: 'pi', sinceSeq: 0 })
+      expect(manager.getState(ssh.id)).toBe('connecting')
+
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(waiting.closed).toBe(true)
+      expect(emit).toHaveBeenLastCalledWith('target.state', {
+        id: ssh.id, state: 'error', detail: '目标连接或 Server 更新超时，请重试', reconnectStartedAt,
+      })
+
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(createSsh).toHaveBeenCalledTimes(3)
+      expect(manager.getState(ssh.id)).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
   it.each([false, true])('SSH 初次部署推迟或失败后保留直连，空闲时重试（部署失败 %s）', async (deploymentFails) => {
     const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-target-idle-update-'))
     const current = { pid: 2, version: '1.0.0+abcdef012345' }
@@ -784,7 +860,7 @@ describe('TargetManager 直连加速', () => {
     }
   })
 
-  it('读取启动凭据期间手动断开，迟到的数据不会恢复连接', async () => {
+  it.each([true, false])('读取 SSH 凭据时取消，迟到的数据不会恢复连接（启动自动连接 %s）', async (startup) => {
     let finish!: (credentials: { password: string }) => void
     const pending = new Promise<{ password: string }>((resolve) => { finish = resolve })
     const createSsh = vi.fn(async () => new FakeLink())
@@ -793,9 +869,9 @@ describe('TargetManager 直连加速', () => {
       loadSecret: () => pending,
       createSsh,
     })
-    const startup = manager.connect(target, {}, false, true)
+    const connecting = manager.connect(target, {}, false, startup)
     manager.disconnect(target.id)
-    await startup
+    await connecting
     finish({ password: 'saved' })
     await pending
     expect(createSsh).not.toHaveBeenCalled()

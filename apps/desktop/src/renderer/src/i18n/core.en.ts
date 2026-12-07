@@ -86,6 +86,7 @@ export default {
   // 目标连接与项目
   '未连接': 'Not connected',
   '连接中': 'Connecting',
+  '取消连接': 'Cancel connection',
   '部署中': 'Deploying',
   '连接失败': 'Connection failed',
   '重试连接': 'Retry connection',
