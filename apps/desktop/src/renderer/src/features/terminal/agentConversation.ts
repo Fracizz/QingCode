@@ -87,7 +87,9 @@ export async function continueTerminalInChat(targetId: string, cwd: string, info
   const sessionId = terminalSessionId(agent, info.startedAt, currentThreads(useCodex.getState()))
   if (!sessionId) return t('还没有找到终端里的会话，请先在终端里发送一条消息')
   const forked = await useCodex.getState().forkThread(sessionId, agent.kind)
-  if (!forked) return useCodex.getState().error ?? t('从终端会话分出对话失败')
+  // 预设了会话 id 的 CLI 在发出第一条消息前还没有会话记录，这是最常见的失败原因。
+  if (!forked) return useCodex.getState().error
+    ?? (agent.sessionId ? t('从终端会话分出对话失败。终端里还没发送过消息时，请先发送一条。') : t('从终端会话分出对话失败'))
   const dock = useDock.getState()
   if (dock.view !== 'preview') dock.setView('chat')
   return null
