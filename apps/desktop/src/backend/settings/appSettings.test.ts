@@ -28,6 +28,18 @@ it('Codex 建议默认关闭，按目标保存并由电脑向手机网关注入'
   expect(injectAgentPath(request, disabled)).toEqual({ ...request, params: { agent: 'codex' } })
 })
 
+it('按目标和 Agent 保存默认对话方式，缺省为对话', () => {
+  const updated = mergeAppSettings(defaultAppSettings(), { agents: { local: {
+    claude: { conversationMode: 'terminal' }, codex: { conversationMode: 'chat' },
+  } } })
+  expect(updated.agents.local?.claude?.conversationMode).toBe('terminal')
+  expect(updated.agents.local?.codex?.conversationMode).toBeUndefined()
+  expect(sanitizeAgentPrefs('pi', { conversationMode: 'shell' }).conversationMode).toBeUndefined()
+  expect(sanitizeSettingsPatch({ agents: { local: { pi: { conversationMode: 'nope' } } } }).agents).toBeUndefined()
+  const reverted = mergeAppSettings(updated, { agents: { local: { claude: { conversationMode: 'chat' } } } })
+  expect(reverted.agents.local?.claude?.conversationMode).toBeUndefined()
+})
+
 it('按目标保存预设并过滤不支持的权限或额外字段', () => {
   const preset = { id: 'review', name: ' 审查 ', agent: 'claude', model: 'sonnet', effort: 'high', accessMode: 'plan' } as const
   const first = mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({

@@ -207,7 +207,9 @@ export class MobileRpc {
         mobileGlobalAccessModes(settings)
         return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true, queueStatus: true,
           ...(this.options.operations ? { operationReceipts: true } : {}),
-          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true })
+          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
+          // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
+          agentTerminals: true, terminalEnabled: this.options.terminals.terminalEnabled })
       }
       if (method === 'mobile.operation.get') {
         if (!this.options.operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')
