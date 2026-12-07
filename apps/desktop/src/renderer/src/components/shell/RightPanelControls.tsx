@@ -75,7 +75,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
     }
   }
 
-  const pinnedItems = items.filter((item) => pinned.includes(item.id))
+  const pinnedItems = items.filter(({ id }) => id !== 'sideChat' && pinned.includes(id))
   const label = expanded ? t('收起右侧面板') : canRestore ? t('展开右侧面板') : t('选择右侧面板')
   return (
     <div className="qn-toolbar mr-2 flex shrink-0 items-center rounded-md bg-qn-chrome" data-no-drag>
@@ -117,14 +117,15 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
           <MenuSub>
             <MenuSubTrigger icon={<Pin size={15} aria-hidden />}>{t('固定到标题栏')}</MenuSubTrigger>
             <MenuSubContent>
-              {rightPanelMeta().map((meta) => {
-                const on = pinned.includes(meta.id)
+              {rightPanelMeta().map(({ id, icon, label }) => {
+                if (id === 'sideChat') return null
+                const on = pinned.includes(id)
                 return (
-                  <MenuItem key={meta.id} role="menuitemcheckbox" aria-checked={on} icon={meta.icon}
+                  <MenuItem key={id} role="menuitemcheckbox" aria-checked={on} icon={icon}
                     hint={<span className="flex w-4 justify-center">{on && <Check size={14} aria-hidden />}</span>}
                     // 保持子菜单打开，方便连续勾选。
-                    onSelect={(event) => { event.preventDefault(); useDock.getState().togglePinned(meta.id) }}>
-                    {meta.label}
+                    onSelect={(event) => { event.preventDefault(); useDock.getState().togglePinned(id) }}>
+                    {label}
                   </MenuItem>
                 )
               })}

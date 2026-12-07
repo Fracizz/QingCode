@@ -360,9 +360,11 @@ export function WorkspaceHome() {
               if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
               else setWorkspaceSortByRecentUpdate(desktopId, !sortByRecentUpdate)
             }}>
-              <Clock size={17} className="shrink-0" aria-hidden />
+              <span className="qn-workspace-sort-clock" aria-hidden>
+                <Clock size={17} />
+                {pendingRecency && <span className="qn-workspace-sort-dot" />}
+              </span>
               {sortActionLabel}
-              {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
             </Button>}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
