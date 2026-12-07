@@ -14,6 +14,7 @@ import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
 import { upgradeWhenIdle } from './serverUpgrade'
 import { readServerManifest } from './sshDeployment'
+import { serverNeedsReplace, type BuildInfo } from '../../../../packages/server/src/versionOrder'
 import { connectSshWithFallback } from './sshFallback'
 import { installSshNode } from './sshNodeInstall'
 import { connectSshPreview } from './sshPreview'
@@ -46,7 +47,7 @@ export interface TargetManagerOptions {
   electronPath: string
   appVersion: string
   emit: BackendEmit
-  onRetry?: (id: string, attempt: number, delayMs: number) => void
+  onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   autoAcceptHostKey?: boolean
   loadSecret?: (id: string, userData?: string) => Promise<TargetCredentials | null>
@@ -133,6 +134,15 @@ function describe(err: unknown): string {
   return redactToken(err instanceof Error ? err.message : String(err))
 }
 
+const DISCONNECTED = '连接已断开'
+
+/** 诊断日志只记失败类别，不记原文：原文可能带地址等目标信息。 */
+function failureCode(err: unknown): string {
+  if (err === undefined || err === DISCONNECTED) return 'closed'
+  const code = err instanceof ServerClientError ? err.code : (err as { code?: unknown } | null)?.code
+  return typeof code === 'string' && /^[A-Za-z0-9_.-]{1,40}$/.test(code) ? code : 'other'
+}
+
 /** id → TargetConnection：统一连接、重连、透传与事件加 targetId。 */
 export class TargetManager {
   private readonly projectTools = new WeakMap<TargetLink, Promise<unknown>>()
@@ -153,10 +163,16 @@ export class TargetManager {
   private readonly loadSecret: (id: string, userData?: string) => Promise<TargetCredentials | null>
   private readonly updateSecret: typeof updateTargetSecret
   private readonly bundledServerVersion?: string
+  private readonly bundledServerBuild?: BuildInfo
 
   constructor(private readonly options: TargetManagerOptions) {
     try {
-      this.bundledServerVersion = readServerManifest(options.resourcesPath).runtimeVersion
+      const manifest = readServerManifest(options.resourcesPath)
+      this.bundledServerVersion = manifest.runtimeVersion
+      if (manifest.runtimeVersion) {
+        this.bundledServerBuild = manifest.builtAt === undefined
+          ? { version: manifest.runtimeVersion } : { version: manifest.runtimeVersion, builtAt: manifest.builtAt }
+      }
     } catch {
       // 无法确认预期版本时，仍可连接已有直连 Server；部署会单独报告清单错误。
     }
@@ -184,15 +200,21 @@ export class TargetManager {
     return this.sessions.get(id)?.state ?? 'idle'
   }
 
+  /** 运行中的 Server 是否旧于本地携带的版本；目标机更新时不降级。 */
+  private serverNeedsReplace(server: { version: string; builtAt?: number } | undefined): boolean {
+    if (!server || !this.bundledServerBuild) return false
+    const running: BuildInfo = server.builtAt === undefined ? { version: server.version } : { version: server.version, builtAt: server.builtAt }
+    return serverNeedsReplace(running, this.bundledServerBuild)
+  }
+
   getStateSnapshot(id: string): TargetStateEvent {
     const session = this.sessions.get(id)
     const state = session?.state ?? 'idle'
-    const version = session?.link?.server?.version
-    const expected = this.bundledServerVersion
+    const server = session?.link?.server
     return {
       id, state,
-      ...(state === 'ready' && session?.target.kind !== 'direct' && version && expected
-        ? { serverUpToDate: version === expected } : {}),
+      ...(state === 'ready' && session?.target.kind !== 'direct' && server?.version && this.bundledServerBuild
+        ? { serverUpToDate: !this.serverNeedsReplace(server) } : {}),
     }
   }
 
@@ -305,7 +327,8 @@ export class TargetManager {
       throw new RouterError('target_busy', '目标正在连接或更新，请稍候')
     }
     const previousServer = session.link?.server
-    if (session.state === 'ready' && previousServer && previousServer.version === this.bundledServerVersion) {
+    // 目标机已是更新的版本时不降级，视同已是最新。
+    if (session.state === 'ready' && previousServer && this.bundledServerBuild && !this.serverNeedsReplace(previousServer)) {
       return { version: previousServer.version, updated: false }
     }
 
@@ -716,7 +739,7 @@ export class TargetManager {
           session.attempt = 0
         }
         session.readyAt = undefined
-        this.handleFailure(session, err ?? '连接已断开', wasReady || retryOnFailure, wasReady)
+        this.handleFailure(session, err ?? DISCONNECTED, wasReady || retryOnFailure, wasReady)
       },
     }
 
@@ -756,8 +779,7 @@ export class TargetManager {
         return
       }
       const runningVersion = link.server?.version
-      const expectedVersion = this.bundledServerVersion
-      if (forceReplace && (!runningVersion || (expectedVersion && runningVersion !== expectedVersion))) {
+      if (forceReplace && (!runningVersion || this.serverNeedsReplace(link.server))) {
         link.close()
         throw new Error('无法确认更新后的 Server 版本')
       }
@@ -794,7 +816,7 @@ export class TargetManager {
       this.resolveWaiters(session)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
       if (!forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
-          runningVersion && expectedVersion && runningVersion !== expectedVersion) {
+          runningVersion && this.serverNeedsReplace(link.server)) {
         void this.upgradeRestoredSsh(session, session.target, link)
       }
       const remember = session.remember
@@ -879,10 +901,13 @@ export class TargetManager {
     // 只有建立过的连接才重试。短暂断线先显示重连，重连失败后再显示具体原因。
     const willRetry = retry && session.everReady
     if (willRetry) {
-      this.scheduleRetry(session)
+      this.scheduleRetry(session, failureCode(err))
       if (disconnected) {
         session.reconnectStartedAt = Date.now()
-        this.setState(session, 'connecting', `重新连接（第 ${session.attempt} 次）`)
+        // 普通断线只显示次数；对端说明了原因（如 Server 被替换）时一并显示，便于判断为何反复重连。
+        this.setState(session, 'connecting', detail === DISCONNECTED
+          ? `重新连接（第 ${session.attempt} 次）`
+          : `重新连接（第 ${session.attempt} 次，上次断开：${detail}）`)
         return
       }
     }
@@ -891,10 +916,10 @@ export class TargetManager {
     if (!willRetry) this.rejectWaiters(session, new Error(detail))
   }
 
-  private scheduleRetry(session: Session): void {
+  private scheduleRetry(session: Session, reason: string): void {
     if (!session.desired || !session.everReady || session.retryTimer) return
     const delay = retryDelay(session.attempt++)
-    this.options.onRetry?.(session.id, session.attempt, delay)
+    this.options.onRetry?.(session.id, session.attempt, delay, reason)
     const timer = setTimeout(() => {
       session.retryTimer = null
       if (!session.desired) return

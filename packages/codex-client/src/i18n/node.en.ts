@@ -106,6 +106,7 @@ export default {
   '无法确认更新后的 Server 版本': 'Could not verify the Server version after the update',
   '连接已断开': 'Connection lost',
   '重新连接（第 {attempt} 次）': 'Reconnecting (attempt {attempt})',
+  '重新连接（第 {attempt} 次，上次断开：{reason}）': 'Reconnecting (attempt {attempt}; last disconnect: {reason})',
   'SSH 更新或连接超时': 'SSH update or connection timed out',
   'SSH 更新未完成（{reason}）': 'SSH update did not finish ({reason})',
   '{failure}，正在尝试直连': '{failure}; trying a direct connection',
@@ -388,6 +389,11 @@ export default {
   'thread.unread.set 需要 threadId 与 unread': 'thread.unread.set requires threadId and unread',
   '有进行中的对话或终端，稍后可再次升级': 'Conversations or terminals are active. Try upgrading again later',
   '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级': 'Conversations, terminals, or run configurations are active. Try upgrading again later',
+  '目标机 Server v{current} 比请求方 v{requester} 新，已拒绝降级':
+    'The target Server v{current} is newer than the requester v{requester}; the downgrade was refused',
+  '目标机 Server 正在从 v{from} 切换到 v{to}': 'The target Server is switching from v{from} to v{to}',
+  '目标机 Server 正在重启': 'The target Server is restarting',
+  '另一台电脑正在更新目标机 Server，请稍后重试': 'Another computer is updating the target Server. Try again later',
   '空闲超时': 'Idle timeout',
   '无法识别的消息': 'Unrecognized message',
   'hello 超时': 'hello timed out',
@@ -406,7 +412,13 @@ export default {
   '直连监听失败: 未知原因': 'Direct listener failed: unknown reason',
   '授权不存在: {id}': 'Grant not found: {id}',
   '首帧必须是 hello': 'The first frame must be hello',
-  '协议版本不符，需要 {version}': 'Protocol version mismatch. Version {version} is required',
+  '客户端协议版本 {protocol} 过旧，Server 需要至少 {min}，请更新客户端':
+    'Client protocol version {protocol} is too old. The Server requires at least {min}. Update the client',
+  '客户端协议版本无效': 'The client protocol version is invalid',
+  '目标机 Server 协议版本 {protocol} 过旧，需要至少 {min}，请更新 Server':
+    'The target Server protocol version {protocol} is too old. At least {min} is required. Update the Server',
+  '目标机 Server 的协议版本 {protocol} 不受支持，请更新客户端':
+    'The target Server protocol version {protocol} is not supported. Update the client',
   'token 校验失败': 'Token verification failed',
   'hello.client 不完整': 'hello.client is incomplete',
   '参数包含双引号': 'An argument contains a double quote',

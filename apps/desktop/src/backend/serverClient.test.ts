@@ -1,5 +1,5 @@
 import { PassThrough } from 'node:stream'
-import { FrameDecoder, encodeFrame, type FramedStream } from '@qn/protocol'
+import { FrameDecoder, PROTOCOL_VERSION, encodeFrame, type FramedStream } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
 import { ServerClient, ServerClientError, toFramedStream } from './serverClient'
 
@@ -152,5 +152,37 @@ describe('ServerClient', () => {
     server.close()
     await expect(waiting).rejects.toThrow()
     client.close()
+  })
+
+  it('welcome 协议号超出本端范围时明确拒绝，不等到超时', async () => {
+    const server = fakeServer()
+    let closed = false
+    const promise = ServerClient.connect({
+      stream: server.stream,
+      token: 'a'.repeat(64),
+      handlers: { onEvent() {}, onCodexRecv() {}, onClose: () => { closed = true } },
+    })
+    await tick()
+    server.send({ t: 'welcome', protocol: PROTOCOL_VERSION + 1, serverVersion: '9.9.9', pid: 1 })
+    await expect(promise).rejects.toMatchObject({
+      code: 'protocol', message: `目标机 Server 的协议版本 ${PROTOCOL_VERSION + 1} 不受支持，请更新客户端`,
+    })
+    expect(closed).toBe(true)
+  })
+
+  it('server 发 error 帧后断开时，把原因交给 onClose', async () => {
+    const server = fakeServer()
+    let reason: Error | undefined
+    const promise = ServerClient.connect({
+      stream: server.stream,
+      token: 'f'.repeat(64),
+      handlers: { onEvent() {}, onCodexRecv() {}, onClose: (err) => { reason = err } },
+    })
+    await tick()
+    server.send({ t: 'welcome', protocol: 1, serverVersion: '0.0.1', pid: 1 })
+    await promise
+    server.send({ t: 'error', code: 'server_restart', message: '目标机 Server 正在从 v1 切换到 v2' })
+    await tick()
+    expect(reason).toMatchObject({ code: 'server_restart', message: '目标机 Server 正在从 v1 切换到 v2' })
   })
 })

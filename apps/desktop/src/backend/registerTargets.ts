@@ -89,7 +89,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     ...backendConfig,
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
-    onRetry: (id, attempt, delay) => diagnostics?.retry(id, attempt, delay),
+    onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())

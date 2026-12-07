@@ -4,7 +4,7 @@ import { runConnect } from './connect'
 import { runDaemon } from './daemon'
 import { ensure } from './ensure'
 import { runDirect, runServe } from './serve'
-import { VERSION } from './version'
+import { BUILT_AT, VERSION } from './version'
 import { runClaudeHistoryWorker } from './claude/sessionReader'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
 import { runProjectCli } from './projectBridge'
@@ -33,13 +33,13 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))
   switch (args.command) {
     case 'version':
-      print({ version: VERSION, protocol: PROTOCOL_VERSION })
+      print({ version: VERSION, protocol: PROTOCOL_VERSION, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) })
       return
     case 'ensure':
       print(await ensure({ stateDir: args.stateDir, replace: args.replace, forceReplace: args.forceReplace }))
       return
     case 'daemon':
-      await runDaemon({ stateDir: args.stateDir, version: VERSION })
+      await runDaemon({ stateDir: args.stateDir, version: VERSION, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) })
       return
     case 'connect':
       await runConnect({ stateDir: args.stateDir })

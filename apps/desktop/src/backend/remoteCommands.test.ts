@@ -147,6 +147,9 @@ describe('清单 / 校验 / ensure 输出', () => {
   it('清单只接受完整 sha256', () => {
     expect(parseManifest({ version: '0.0.1', sha256: SHA })).toEqual({ version: '0.0.1', sha256: SHA })
     expect(() => parseManifest({ version: '0.0.1', sha256: 'abc' })).toThrow('清单无效')
+    expect(parseManifest({ version: '0.0.1', runtimeVersion: '0.0.1+abcdef012345', builtAt: 1796600000000, sha256: SHA }))
+      .toEqual({ version: '0.0.1', runtimeVersion: '0.0.1+abcdef012345', builtAt: 1796600000000, sha256: SHA })
+    expect(parseManifest({ version: '0.0.1', builtAt: 'x', sha256: SHA })).toEqual({ version: '0.0.1', sha256: SHA })
     expect(() => parseManifest(null)).toThrow('清单无效')
   })
 

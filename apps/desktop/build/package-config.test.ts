@@ -87,9 +87,12 @@ test('内置 Server 使用安装包的最终发行版本并保留构建哈希', 
   const manifest = JSON.parse(readFileSync(join(resources, 'server', 'qn-server.json'), 'utf8'))
   expect(manifest.version).toBe(version)
   expect(manifest.runtimeVersion).toMatch(/^0\.0\.5-beta\.6\+[a-f0-9]{12}$/)
+  expect(manifest.builtAt).toEqual(expect.any(Number))
   expect(manifest.sha256).toBe(createHash('sha256').update(readFileSync(bundle)).digest('hex'))
   const result = JSON.parse(execFileSync(process.execPath, [bundle, 'version'], { encoding: 'utf8' }))
   expect(result.version).toBe(manifest.runtimeVersion)
+  // 构建时间回填在哈希之后，Server 自报的值须与清单一致，目标机才能据此判断构建先后。
+  expect(result.builtAt).toBe(manifest.builtAt)
 })
 
 test('延续源清单中已有的 Beta 版本，并允许无 GitHub origin 的本地构建', () => {

@@ -29,8 +29,9 @@ export class BackendDiagnostics {
     else this.logger.info(event)
   }
 
-  retry(id: string, attempt: number, delayMs: number): void {
-    this.logger.info(`target.reconnect target=${logId(id)} attempt=${attempt} delayMs=${delayMs}`)
+  retry(id: string, attempt: number, delayMs: number, reason?: string): void {
+    const cause = reason ? ` reason=${reason}` : ''
+    this.logger.info(`target.reconnect target=${logId(id)} attempt=${attempt} delayMs=${delayMs}${cause}`)
   }
 
   mobileRecovery(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void {
