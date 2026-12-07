@@ -811,4 +811,5 @@ export default {
   '终端预热': 'Terminal prewarm',
   '在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。预热不会向程序发送任何内容。': 'Prepare a terminal for the current project in the background, and start the agents checked above ahead of time so they open faster. Prewarming never sends anything to the programs.',
   '开启': 'On',
+  '从终端会话分出对话失败。终端里还没发送过消息时，请先发送一条。': 'Could not branch a chat from the terminal session. If you haven’t sent a message in the terminal yet, send one first.',
 } satisfies Record<string, string>
