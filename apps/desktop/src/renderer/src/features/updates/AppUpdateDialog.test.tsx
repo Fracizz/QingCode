@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import type { AppUpdatesApi } from '../../../../shared/appUpdates'
+import { AppUpdateDialog, checkForAppUpdates } from './AppUpdateDialog'
+
+it('重新打开弹窗可接回下载，安装失败可用同一安装包重试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let finishDownload!: (ok: boolean) => void
+  const downloaded = new Promise<boolean>((resolve) => { finishDownload = resolve })
+  let failInstall!: (result: 'launch-failed') => void
+  const failed = new Promise<'launch-failed'>((resolve) => { failInstall = resolve })
+  let reportDownload!: Parameters<AppUpdatesApi['download']>[2]
+  let reportInstall!: Parameters<AppUpdatesApi['install']>[1]
+  const updates = {
+    check: vi.fn<AppUpdatesApi['check']>().mockResolvedValue({
+      version: '0.1.0',
+      notes: { zh: '升级说明' },
+      assets: [{ source: 'GitHub', name: 'setup.exe', url: 'https://example.test/setup.exe', size: 1024 }],
+    }),
+    download: vi.fn<AppUpdatesApi['download']>().mockImplementation((_version, _source, report) => {
+      reportDownload = report
+      return downloaded
+    }),
+    install: vi.fn<AppUpdatesApi['install']>().mockImplementationOnce((_version, report) => {
+      reportInstall = report
+      return failed
+    }).mockResolvedValueOnce('started'),
+  } satisfies AppUpdatesApi
+  vi.stubGlobal('qn', { updates })
+  const button = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === label)
+  const click = async (label: string) => {
+    const target = button(label)
+    expect(target).toBeDefined()
+    await act(() => target!.click())
+  }
+  const status = () => document.querySelector('[role="status"]')?.textContent
+
+  try {
+    await act(() => root.render(<AppUpdateDialog ready />))
+    await click('从 GitHub 下载')
+    await act(() => reportDownload({ stage: 'downloading', received: 512, total: 1024 }))
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50')
+    await click('后台下载')
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(() => checkForAppUpdates())
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50')
+    await act(() => reportDownload({ stage: 'verifying' }))
+    expect(status()).toBe('正在校验安装包…')
+    await act(() => finishDownload(true))
+    expect(status()).toBe('安装包已校验，可以安装')
+    await click('稍后')
+    await act(() => checkForAppUpdates())
+    expect(updates.check).toHaveBeenCalledOnce()
+
+    await click('安装并重启')
+    expect(status()).toBe('正在检查安装包…')
+    expect(document.querySelector('[aria-label="关闭"]')).toBeNull()
+    await act(() => reportInstall('starting'))
+    expect(status()).toBe('正在准备安装更新…')
+    await act(() => failInstall('launch-failed'))
+    expect(document.body.textContent).toContain('无法启动安装程序，请重试。')
+    await click('安装并重启')
+    expect(updates.install).toHaveBeenCalledTimes(2)
+    expect(updates.download).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

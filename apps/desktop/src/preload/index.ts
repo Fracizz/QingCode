@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../packages/protocol/src/appUpdates'
+import type { AppUpdatesApi } from '../shared/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
 
@@ -74,9 +74,9 @@ contextBridge.exposeInMainWorld('qn', {
   },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
   updates: {
-    check: (refresh = false): Promise<AppUpdate | null> => ipcRenderer.invoke('updates:check', refresh),
-    download: async (version: string, source: UpdateSource, onProgress: (progress: UpdateProgress) => void): Promise<boolean> => {
-      const report = (_event: IpcRendererEvent, progress: UpdateProgress) => onProgress(progress)
+    check: (refresh = false) => ipcRenderer.invoke('updates:check', refresh),
+    download: async (version, source, onProgress) => {
+      const report = (_event: IpcRendererEvent, progress: Parameters<typeof onProgress>[0]) => onProgress(progress)
       ipcRenderer.on('updates:progress', report)
       try {
         return await ipcRenderer.invoke('updates:download', version, source)
@@ -84,8 +84,16 @@ contextBridge.exposeInMainWorld('qn', {
         ipcRenderer.removeListener('updates:progress', report)
       }
     },
-    install: (version: string): Promise<boolean> => ipcRenderer.invoke('updates:install', version),
-  },
+    install: async (version, onProgress) => {
+      const report = (_event: IpcRendererEvent, stage: Parameters<typeof onProgress>[0]) => onProgress(stage)
+      ipcRenderer.on('updates:install-stage', report)
+      try {
+        return await ipcRenderer.invoke('updates:install', version)
+      } finally {
+        ipcRenderer.removeListener('updates:install-stage', report)
+      }
+    },
+  } satisfies AppUpdatesApi,
   smokeDone: (): void => ipcRenderer.send('app:smokeDone'),
   requestPort: (): void => ipcRenderer.send('backend-port-request'),
   setTheme: (theme: string): void => ipcRenderer.send('app:setTheme', theme),

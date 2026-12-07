@@ -2,7 +2,7 @@
 
 import type { FileDownloadProgress } from '../../shared/backendApi'
 import type { BrowserPreviewApi } from '../../shared/browserPreview'
-import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../../packages/protocol/src/appUpdates'
+import type { AppUpdatesApi } from '../../shared/appUpdates'
 
 declare global {
   interface Window {
@@ -14,11 +14,7 @@ declare global {
       downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>
       version(): Promise<string>
-      updates?: {
-        check(refresh?: boolean): Promise<AppUpdate | null>
-        download(version: string, source: UpdateSource, onProgress: (progress: UpdateProgress) => void): Promise<boolean>
-        install(version: string): Promise<boolean>
-      }
+      updates?: AppUpdatesApi
       smokeDone(): void
       requestPort(): void
       isSmoke: boolean

@@ -1,5 +1,14 @@
 // 键为中文原文，值为英文。
 export default {
+  // 软件更新
+  '升级说明语言': 'Release notes language',
+  '正在从 {source} 下载': 'Downloading from {source}',
+  '正在校验安装包…': 'Verifying the installer…',
+  '安装包已校验，可以安装': 'Update verified and ready to install',
+  '正在检查安装包…': 'Checking package…',
+  '正在准备安装更新…': 'Preparing to install the update…',
+  '覆盖安装完成后将自动打开新版。': 'The new version will open automatically after installation.',
+  '安装包不可用，请重新下载。': 'Download the update again to get a valid installer.',
   // 通用
   '取消': 'Cancel',
   '确认': 'Confirm',
