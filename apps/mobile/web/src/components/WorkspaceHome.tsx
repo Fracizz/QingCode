@@ -1,5 +1,5 @@
-import { compareProjectRecency, projectAvatarSlot, t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
+import { ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pageName } from '../names'
 import { useApp } from '../store'
@@ -26,6 +26,7 @@ import {
   visibleWorkspaceThreads,
   workspaceGroupKey,
   workspaceProjectKey,
+  workspaceProjectRecency,
   type WorkspaceTab,
   type WorkspaceThread,
   toggleProjectCollapse,
@@ -238,6 +239,7 @@ export function WorkspaceProjectRow({ project, target, onOpen, sortable = false,
 
 export function WorkspaceHome() {
   const tab = useWorkspace((s) => s.tab)
+  const isSessions = tab === 'sessions'
   const setTab = useWorkspace((s) => s.setTab)
   const desktopId = useApp((s) => s.activeId)
   const archived = useApp((s) => s.archivedThreads)
@@ -255,7 +257,6 @@ export function WorkspaceHome() {
   const [query, setQuery] = useState('')
   const [threadListExpanded, setThreadListExpanded] = useState(true)
   const threadListId = useId()
-  const projectOrderHintId = useId()
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
   const [attentionOpen, setAttentionOpen] = useState(false)
@@ -277,29 +278,36 @@ export function WorkspaceHome() {
       .filter(({ rows }) => rows.length > 0)
   }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
   const visibleThreads = useMemo(() => visibleWorkspaceThreads(threadList, desktopId, archived), [threadList, desktopId, archived])
-  // 会话按创建时间固定排序，运行状态和新结果不再触发重排。
-  const freshGroups = useMemo(() =>
-    groupWorkspaceThreads(visibleThreads, projects, query, preferences),
-  [visibleThreads, projects, query, preferences])
-  // 项目分组位置固定：只有新项目插到最前，已有项目不随会话状态重排。
+  const allGroups = useMemo(() => groupWorkspaceThreads(visibleThreads, projects, '', preferences), [visibleThreads, projects, preferences])
+  // 记录完整列表的手动顺序，搜索时隐藏的项目也保留原位。
   const baseOrder = useMemo(() => {
     const key = desktopId ?? ''
-    const next = stickyGroupOrder(freshGroups.map(workspaceGroupKey), projectGroupOrders.get(key) ?? [])
+    const next = stickyGroupOrder(allGroups.map(workspaceGroupKey), projectGroupOrders.get(key) ?? [])
     projectGroupOrders.set(key, next)
-    // 拖动保存过的顺序优先，之后新出现的项目仍插到最前。
     return preferences?.groupOrder ? stickyGroupOrder(next, preferences.groupOrder) : next
-  }, [freshGroups, desktopId, preferences])
+  }, [allGroups, desktopId, preferences?.groupOrder])
+  const latestRecency = useMemo(() => isSessions && sortByRecentUpdate
+    ? workspaceProjectRecency(visibleThreads, projects)
+    : undefined, [isSessions, sortByRecentUpdate, visibleThreads, projects])
   useLayoutEffect(() => {
-    // 还没有可见项目时等首批数据，之后仅在手动下拉时应用新顺序。
-    if (tab === 'sessions' && desktopId && sortByRecentUpdate && !appliedRecency && freshGroups.length) refreshWorkspaceProjectOrder(desktopId)
-  }, [tab, desktopId, sortByRecentUpdate, appliedRecency, freshGroups.length])
-  // 更新时间相同则沿用固定顺序，手动置顶始终在最前面。
-  const groups = useMemo(() => {
-    const order = sortByRecentUpdate && appliedRecency
-      ? [...baseOrder].sort((a, b) => compareProjectRecency(a, b, appliedRecency))
-      : baseOrder
-    return applyGroupOrder(freshGroups, pinnedFirst(order, preferences?.pinnedProjects, (item) => item))
-  }, [freshGroups, baseOrder, sortByRecentUpdate, appliedRecency, preferences])
+    // 等首批项目分组出现再保存本次顺序，后台更新只用来判断是否需要重排。
+    if (desktopId && latestRecency && !appliedRecency && allGroups.length) refreshWorkspaceProjectOrder(desktopId, latestRecency)
+  }, [desktopId, latestRecency, appliedRecency, allGroups.length])
+  const pinned = preferences?.pinnedProjects
+  const manualGroups = useMemo(() => pinnedFirst(applyGroupOrder(allGroups, baseOrder), pinned, workspaceGroupKey), [allGroups, baseOrder, pinned])
+  const orderedGroups = useMemo(() => sortByRecentUpdate && appliedRecency
+    ? sortProjectsByRecency(manualGroups, appliedRecency, pinned ?? [], workspaceGroupKey)
+    : manualGroups, [sortByRecentUpdate, appliedRecency, manualGroups, pinned])
+  const pendingRecency = useMemo(() => {
+    if (!appliedRecency || !latestRecency || appliedRecency === latestRecency) return undefined
+    const latestOrder = sortProjectsByRecency(manualGroups, latestRecency, pinned ?? [], workspaceGroupKey)
+    return latestOrder.some((group, index) => group !== orderedGroups[index]) ? latestRecency : undefined
+  }, [appliedRecency, latestRecency, manualGroups, orderedGroups, pinned])
+  const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : sortByRecentUpdate ? t('切回手动排序') : t('按最近更新排序')
+  const searching = query.trim().length > 0
+  const groups = useMemo(() => searching
+    ? applyGroupOrder(groupWorkspaceThreads(visibleThreads, projects, query, preferences), orderedGroups.map(workspaceGroupKey))
+    : orderedGroups, [searching, visibleThreads, projects, query, preferences, orderedGroups])
 
   const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
     if (desktopId) await Promise.all([loadTargets(reuse ? 'reuse' : 'refresh'), loadProjects(desktopId, { reuse, refreshSettings })])
@@ -307,7 +315,6 @@ export function WorkspaceHome() {
 
   useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
 
-  const isSessions = tab === 'sessions'
   const pullRefresh = async () => {
     await refresh(false, isSessions)
     const workspace = useWorkspace.getState()
@@ -315,7 +322,6 @@ export function WorkspaceHome() {
       && workspace.recentProjectRecency[desktopId] === appliedRecency) refreshWorkspaceProjectOrder(desktopId)
   }
   const showSearch = !isSessions || threadListExpanded
-  const searching = query.trim().length > 0
   const canSortGroups = !searching && !!desktopId && !sortByRecentUpdate
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
   const threadCount = groups.reduce((sum, group) => sum + group.threads.length, 0)
@@ -347,17 +353,15 @@ export function WorkspaceHome() {
           {isSessions && <div className="qn-list-label qn-session-toolbar">
             <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
               controls={threadListId} onToggle={toggleThreadList} />
-            {desktopId && <div className="qn-segment qn-workspace-sort" role="group" aria-label={t('项目排序')}>
-              <button type="button" aria-pressed={!sortByRecentUpdate}
-                onClick={() => setWorkspaceSortByRecentUpdate(desktopId, false)}>{t('固定顺序')}</button>
-              <button type="button" aria-pressed={sortByRecentUpdate}
-                aria-describedby={sortByRecentUpdate ? projectOrderHintId : undefined}
-                onClick={() => setWorkspaceSortByRecentUpdate(desktopId, true)}>{t('最近更新')}</button>
-            </div>}
+            {desktopId && <Button className="qn-workspace-sort" data-active={sortByRecentUpdate} onClick={() => {
+              if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
+              else setWorkspaceSortByRecentUpdate(desktopId, !sortByRecentUpdate)
+            }}>
+              <Clock size={17} className="shrink-0" aria-hidden />
+              {sortActionLabel}
+              {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
+            </Button>}
           </div>}
-          {isSessions && sortByRecentUpdate && <p id={projectOrderHintId} className="mb-2 px-1 text-compact text-qn-muted">
-            {t('项目顺序已固定，下拉刷新排序')}
-          </p>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
             {showSearch && <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')}
               query={query} onChange={setQuery} />}

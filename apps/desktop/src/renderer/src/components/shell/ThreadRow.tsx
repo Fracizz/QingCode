@@ -171,7 +171,7 @@ export function PendingThreadRow({ title }: { title: string }) {
     <div
       role="status"
       aria-busy="true"
-      className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
+      className="flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
     >
       <ThreadStatusIcon status="opening" label={t('正在创建对话')} />
       <span className="min-w-0 flex-1 truncate py-px">{title}</span>
@@ -300,7 +300,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   if (editing) {
     return (
-      <div className="flex min-h-8 items-center pl-(--qn-tree-title-start) pr-1">
+      <div className="flex min-h-(--qn-tree-row-height) items-center pl-(--qn-tree-title-start) pr-1">
         <input
           ref={inputRef}
           value={draft}
@@ -322,7 +322,7 @@ export const ThreadRow = memo(function ThreadRow({
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            className={cn('group/thread-row flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
+            className={cn('group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
               current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text',
               sortProps && 'select-none')}
             onPointerDown={sortProps?.onPointerDown}

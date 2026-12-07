@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -21,10 +22,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -322,6 +325,7 @@ public final class NativeBridge {
     }
     if ("clipboard.read".equals(method)) return readClipboard();
     if ("clipboard.write".equals(method)) return writeClipboard(params);
+    if ("table.saveCsv".equals(method)) return saveTableCsv(params);
     if ("images.pick".equals(method)) return inputs.pickImages(params);
     if ("download.start".equals(method)) {
       Object result = downloads.start(params);
@@ -567,6 +571,31 @@ public final class NativeBridge {
       clipboard.setPrimaryClip(clip);
       return new JSONObject().put("ok", true).put("systemFeedback", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU);
     });
+  }
+
+  private boolean saveTableCsv(JSONObject params) throws Exception {
+    Object raw = params.opt("csv");
+    if (!(raw instanceof String csv) || csv.length() > 16 * 1024 * 1024) {
+      throw new BridgeException("bad_request", "表格内容过长或格式不正确");
+    }
+    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+      .setType("text/csv")
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .putExtra(Intent.EXTRA_TITLE, "table.csv");
+    Intent result = activityRequests.choose(intent, "download", "当前设备无法打开系统文件保存界面");
+    if (result == null) return false;
+    Uri destination = result.getData();
+    if (destination == null || !ContentResolver.SCHEME_CONTENT.equals(destination.getScheme())) {
+      throw new BridgeException("download", "系统未返回可写入的位置");
+    }
+    try (OutputStream output = appContext.getContentResolver().openOutputStream(destination, "wt")) {
+      if (output == null) throw new IOException();
+      output.write(csv.getBytes(StandardCharsets.UTF_8));
+    } catch (IOException | RuntimeException error) {
+      ProjectDownloads.deleteDocument(appContext, destination);
+      throw new BridgeException("download", "下载失败");
+    }
+    return true;
   }
 
   private <T> T clipboardOnUi(Callable<T> operation) throws BridgeException {

@@ -104,6 +104,20 @@ export function workspaceGroupKey(group: WorkspaceGroup): string {
   return workspaceProjectKey(group.project)
 }
 
+/** 读取全部可见对话的更新时间，缺少对话时间时沿用项目上次打开时间。 */
+export function workspaceProjectRecency(threads: readonly WorkspaceThread[], projects: readonly Project[]): Map<string, number> {
+  const latest = new Map<string, number>()
+  for (const { targetId, projectId, updatedAt } of threads) {
+    const key = workspaceProjectKey({ targetId, id: projectId })
+    if (updatedAt > (latest.get(key) ?? 0)) latest.set(key, updatedAt)
+  }
+  for (const project of projects) {
+    const key = workspaceProjectKey(project)
+    if (!latest.has(key)) latest.set(key, project.lastOpenedAt)
+  }
+  return latest
+}
+
 /** 置顶项目排在最前（按置顶列表顺序），其余保持原顺序。 */
 export function pinnedFirst<T>(items: readonly T[], pinned: readonly string[] | undefined, keyOf: (item: T) => string): T[] {
   if (!pinned?.length) return [...items]

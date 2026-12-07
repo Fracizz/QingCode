@@ -746,37 +746,30 @@
   font-weight: 600;
 }
 
-.qn-workspace-sort {
-  --qn-segment-height: 36px;
-  margin-block: 2px;
-  margin-inline-start: auto;
-}
-
-.qn-workspace-sort > button {
+.qn-button.qn-workspace-sort {
   position: relative;
-  min-width: 72px;
-  padding-inline: 12px;
-  white-space: nowrap;
-}
-
-/* 触控区沿上下延伸至轨道边缘，覆盖全部 44px 高度。 */
-.qn-workspace-sort > button::after {
-  position: absolute;
-  inset: calc(-1 * var(--qn-segment-inset)) -1px;
-  content: '';
-}
-
-/* 窄屏为较长的英文排序文案和左侧对话列表按钮留出空间。 */
-@media (max-width: 420px) {
-  .qn-workspace-sort > button {
-    padding-inline: 4px;
-    font-size: var(--text-compact);
-  }
-}
-
-:where(:root[data-qn-narrow-viewport]) .qn-workspace-sort > button {
-  padding-inline: 4px;
+  min-height: 44px;
+  max-width: 100%;
+  margin-inline-start: auto;
+  padding-inline: 10px;
   font-size: var(--text-compact);
+}
+
+.qn-button.qn-workspace-sort[data-active="true"] {
+  background-color: var(--color-qn-nav-selected);
+}
+
+.qn-workspace-sort[data-active="true"] > svg { color: var(--color-qn-accent); }
+
+.qn-workspace-sort-dot {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-qn-accent);
+  pointer-events: none;
 }
 
 .qn-hint {

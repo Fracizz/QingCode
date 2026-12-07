@@ -9,7 +9,7 @@ import { observedFailureAt, startThreadAttention } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
 import type { AgentKind, Connection, Project } from './types'
 import {
-  parsePreferences, preferenceKey, visibleWorkspaceThreads, workspaceProjectKey,
+  parsePreferences, preferenceKey, visibleWorkspaceThreads, workspaceProjectKey, workspaceProjectRecency,
   workspaceThreadKey, type ThreadPreference, type WorkspacePreferences, type WorkspaceTab, type WorkspaceThread,
 } from './workspaceModel'
 
@@ -17,7 +17,7 @@ export { closeTopSheet, registerBackHandler } from './backStack'
 export {
   applyGroupOrder, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, orderWorkspaceProjects,
   orderWorkspaceThreads, pinnedFirst, recentThreadStatus, stickyGroupOrder, threadPreferenceKey, threadPreviewLine, visibleWorkspaceThreads,
-  workspaceGroupKey, workspaceProjectKey, workspaceThreadKey, type WorkspaceTab, type WorkspaceThread,
+  workspaceGroupKey, workspaceProjectKey, workspaceProjectRecency, workspaceThreadKey, type WorkspaceTab, type WorkspaceThread,
 } from './workspaceModel'
 
 type ProjectList = { items: Project[]; loading: boolean; error: boolean; loaded: boolean }
@@ -194,21 +194,15 @@ export function setWorkspaceSortByRecentUpdate(desktopId: string, enabled: boole
   persistWorkspace()
 }
 
-export function refreshWorkspaceProjectOrder(desktopId: string): void {
+export function refreshWorkspaceProjectOrder(desktopId: string, latest?: ReadonlyMap<string, number>): void {
   const { activeId, archivedThreads } = useApp.getState()
   const { threads, projects, sortByRecentUpdate } = useWorkspace.getState()
   if (activeId !== desktopId || !sortByRecentUpdate[desktopId]) return
-  // 读取全部可见对话，搜索结果和分组的折叠状态不影响排序。
-  const latest = new Map<string, number>()
-  for (const { targetId, projectId, updatedAt } of visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads)) {
-    const key = workspaceProjectKey({ targetId, id: projectId })
-    if (updatedAt > (latest.get(key) ?? 0)) latest.set(key, updatedAt)
-  }
-  for (const project of projects[desktopId]?.items ?? []) {
-    const key = workspaceProjectKey(project)
-    if (!latest.has(key)) latest.set(key, project.lastOpenedAt)
-  }
-  useWorkspace.setState(({ recentProjectRecency }) => ({ recentProjectRecency: { ...recentProjectRecency, [desktopId]: latest } }))
+  const recency = latest ?? workspaceProjectRecency(
+    visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads),
+    projects[desktopId]?.items ?? [],
+  )
+  useWorkspace.setState(({ recentProjectRecency }) => ({ recentProjectRecency: { ...recentProjectRecency, [desktopId]: recency } }))
 }
 
 function changePreferences(desktopId: string, change: (current: WorkspacePreferences) => WorkspacePreferences): void {

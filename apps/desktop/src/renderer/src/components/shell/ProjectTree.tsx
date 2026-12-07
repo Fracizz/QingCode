@@ -158,6 +158,8 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const select = useProjects((s) => s.select)
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
+  const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
+    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd)))
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
@@ -223,6 +225,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
         targetKind={target.kind}
         targetState={targetState}
         active={active}
+        highlighted={active && !hasConversation}
         expanded={expanded}
         listId={listId}
         hasRunningSessions={hasRunningSessions}
@@ -268,6 +271,7 @@ function ProjectRow({
   targetKind,
   targetState,
   active,
+  highlighted,
   expanded,
   listId,
   hasRunningSessions,
@@ -284,6 +288,7 @@ function ProjectRow({
   targetKind: Target['kind']
   targetState: TargetState
   active: boolean
+  highlighted: boolean
   expanded: boolean
   listId: string
   hasRunningSessions: boolean
@@ -326,7 +331,7 @@ function ProjectRow({
 
   if (editing) {
     return (
-      <div className="flex min-h-8 items-center gap-(--qn-tree-row-inset) pl-(--qn-tree-row-start) pr-1">
+      <div className="flex min-h-(--qn-tree-row-height) items-center gap-(--qn-tree-row-inset) pl-(--qn-tree-row-start) pr-1">
         <ProjectInitial name={project.name} />
         <input
           ref={inputRef}
@@ -362,8 +367,8 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-start) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
-        active ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
+      className={`group/project relative flex min-h-(--qn-tree-row-height) items-center rounded-lg pl-(--qn-tree-row-start) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover has-[>button[data-project-revealed]]:bg-qn-nav-selected has-[>button[data-project-revealed]]:text-qn-text ${
+        highlighted ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1 pr-2' : 'gap-(--qn-tree-row-inset) pr-(--qn-tree-status-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
@@ -605,7 +610,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
       {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && (
         <button
           type="button"
-          className="flex min-h-8 w-full items-center rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={onNewDraft}
         >
           {t('暂无对话，开始一个')}

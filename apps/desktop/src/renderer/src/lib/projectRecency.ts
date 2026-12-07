@@ -1,4 +1,4 @@
-import { compareProjectRecency, projectPathKey } from '@qn/codex-client'
+import { projectPathKey, sortProjectsByRecency } from '@qn/codex-client'
 import type { Project } from '../../../shared/backendApi'
 import type { ThreadSummary } from './threads'
 
@@ -23,14 +23,6 @@ export function projectRecency(projects: readonly Project[], lists: Iterable<Thr
   ]))
 }
 
-/** 按最近更新排序；置顶项目仍在最前，同一时间保持原顺序。 */
 export function sortByRecency(projects: readonly Project[], recency: ReadonlyMap<string, number>, pinned: readonly string[]): Project[] {
-  const pinnedIds = new Set(pinned)
-  return projects
-    .map((project, index) => ({ project, index }))
-    .sort((a, b) =>
-      Number(pinnedIds.has(b.project.id)) - Number(pinnedIds.has(a.project.id))
-      || compareProjectRecency(a.project.id, b.project.id, recency)
-      || a.index - b.index)
-    .map(({ project }) => project)
+  return sortProjectsByRecency(projects, recency, pinned, (project) => project.id)
 }

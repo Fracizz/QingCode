@@ -71,7 +71,7 @@ export function PreviewNotes({
                       {comment || t('未填写修改意见')}
                     </span>
                   </button>
-                  <IconButton size="sm" label={t('移除这处批注')} onClick={() => onRemove(note.id)}>
+                  <IconButton size="sm" label={t('移除这处批注')} tooltipSide="bottom" onClick={() => onRemove(note.id)}>
                     <X size={14} />
                   </IconButton>
                 </li>
@@ -94,19 +94,19 @@ export function PreviewNotes({
                       <code>{`<${note.selection.tag}>`}</code> · {note.selection.width} × {note.selection.height}
                     </div>
                   </div>
-                  {/* 截图开关放在标题行，条目保持紧凑；缩略图随开关显示或隐藏。 */}
-                  {capture && <IconButton size="sm" label={t('附上截图')} aria-pressed={note.includeScreenshot}
+                  {/* 提示向下展开，避开紧贴批注区上方的原生网页。 */}
+                  {capture && <IconButton size="sm" label={t('附上截图')} tooltipSide="bottom" aria-pressed={note.includeScreenshot}
                     className={note.includeScreenshot ? 'text-qn-text' : undefined}
                     onClick={() => onChange(note.id, { includeScreenshot: !note.includeScreenshot })}>
                     {note.includeScreenshot ? <ImageIcon size={14} /> : <ImageOff size={14} />}
                   </IconButton>}
-                  <IconButton size="sm" label={t('重新选取')} disabled={!canPick} onClick={() => onRepick(note.id)}>
+                  <IconButton size="sm" label={t('重新选取')} tooltipSide="bottom" disabled={!canPick} onClick={() => onRepick(note.id)}>
                     <SquareDashedMousePointer size={14} />
                   </IconButton>
-                  <IconButton size="sm" label={t('移除这处批注')} onClick={() => onRemove(note.id)}>
+                  <IconButton size="sm" label={t('移除这处批注')} tooltipSide="bottom" onClick={() => onRemove(note.id)}>
                     <X size={14} />
                   </IconButton>
-                  <IconButton size="sm" label={t('收起这处批注')} aria-expanded onClick={collapse}>
+                  <IconButton size="sm" label={t('收起这处批注')} tooltipSide="bottom" aria-expanded onClick={collapse}>
                     <ChevronUp size={14} />
                   </IconButton>
                 </div>

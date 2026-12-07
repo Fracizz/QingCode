@@ -989,6 +989,20 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(scrolled).toEqual([threadRow, projectRow, projectRow, projectRow])
     expect(scrollOptions.at(-1)?.block).toBe('center')
 
+    const nextThread = host.querySelector<HTMLButtonElement>('[data-sort-row="claude:new-0"] button')!
+    await act(() => {
+      nextThread.focus()
+      nextThread.click()
+    })
+    expect(open).toHaveBeenLastCalledWith(recent[0]!.id, older.agent)
+    expect(projectRow.hasAttribute('data-project-revealed')).toBe(false)
+    expect(projectRow.parentElement?.classList.contains('bg-qn-nav-selected')).toBe(false)
+
+    await act(() => useCodex.setState({ currentThreadId: recent[0]!.id, openingThread: null }))
+    expect(nextThread.getAttribute('aria-current')).toBe('true')
+    expect(nextThread.closest('[data-sort-row]')?.querySelector('.bg-qn-nav-selected')).toBeTruthy()
+    expect(projectRow.parentElement?.classList.contains('bg-qn-nav-selected')).toBe(false)
+
     // 同名项目跨主机时定位点击的那行，而不是保留在当前项目上。
     const localAlpha = { ...project, id: 'alpha-local', targetId: LOCAL_TARGET.id, path: '/local/Alpha' }
     await act(() => useProjects.setState(({ byTarget }) => ({
@@ -1455,7 +1469,7 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
     expect(targets()).toEqual(['本机', '远端'])
     expect(firstThread()).toBe('对话 0')
 
-    const projectRow = () => host.querySelector('.qn-project-tree [data-qn-tip="空闲项目"]')!.closest('.flex.min-h-8')!
+    const projectRow = () => host.querySelector('.qn-project-tree [data-qn-tip="空闲项目"]')!.parentElement!
     expect(projectRow().querySelector('[data-qn-tip="远端 · 已就绪"]')?.textContent).toBe('远端')
     expect(host.querySelector('.qn-project-tree [data-qn-tip="本机 · 未连接"]')?.textContent).toBe('本机')
     await pickFilter(host, '按主机分组')

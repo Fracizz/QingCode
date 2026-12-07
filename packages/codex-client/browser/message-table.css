@@ -1,0 +1,74 @@
+.qn-message-table {
+  max-width: 100%;
+  min-width: 0;
+  margin-block: 0.75em;
+  overflow: hidden;
+  border: 1px solid var(--color-qn-border);
+  border-radius: var(--radius-lg);
+}
+
+.qn-message-table-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 2px 6px 2px 12px;
+  border-block-end: 1px solid var(--color-qn-border);
+  background: var(--color-qn-panel);
+  color: var(--color-qn-muted);
+  font-size: 0.9em;
+  user-select: none;
+}
+
+.qn-message-table-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+
+.qn-message-table-scroll:focus-visible {
+  outline: 1px solid var(--color-qn-outline-hover);
+  outline-offset: -1px;
+}
+
+.qn-message-table-scroll > table {
+  display: table;
+  width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.93em;
+}
+
+.qn-message-table.qn-message-table-scroll {
+  margin-block: 0;
+}
+
+.qn-message-table-scroll :is(th, td) {
+  padding: 6px 12px;
+  border: 0;
+  border-inline-end: 1px solid var(--color-qn-border);
+  border-block-end: 1px solid var(--color-qn-border);
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.qn-message-table-scroll th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--color-qn-card);
+  text-align: start;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.qn-message-table-scroll :is(th, td):last-child {
+  border-inline-end: 0;
+}
+
+.qn-message-table-scroll tbody > tr:last-child > td,
+.qn-message-table-scroll thead:last-child > tr:last-child > th {
+  border-block-end: 0;
+}

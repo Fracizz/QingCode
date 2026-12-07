@@ -25,7 +25,7 @@ import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/browserPreview'
 
-it('网页批注和截图进入当前主对话草稿，由用户发送', async () => {
+it('网页批注在当前主对话草稿中管理截图，由用户发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   let pagePane: Element | null = null
   let syncPageBounds: (() => void) | undefined
@@ -106,21 +106,55 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
     await resize('Enter')
     expect(preview.style.width).toBe('450px')
     expect(useDock.getState().previewWidth).toBeNull()
-    await act(() => button('标注元素').click())
-    await act(() => notify({ owner, type: 'selection', selection: {
+    const selection = {
       url: 'http://127.0.0.1:5173/', selector: '#save', text: '保存', tag: 'button',
       width: 72, height: 24, styles: {}, screenshot: dataUrl,
-    } }))
+    }
+    const addNote = async (commentText: string) => {
+      await act(() => button('标注元素').click())
+      await act(() => notify({ owner, type: 'selection', selection }))
+      await act(() => {
+        const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="第 1 处修改意见"]')!
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, commentText)
+        comment.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      })
+      await act(() => button('添加到对话草稿').click())
+    }
+    const removeNote = async () => {
+      const disclosure = [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')]
+        .find((item) => item.textContent?.includes('1 条注释'))
+      if (disclosure) await act(() => disclosure.click())
+      await act(() => button('删除注释').click())
+    }
+    const composer = () => host.querySelector<HTMLTextAreaElement>('main textarea')!
+    const imagePreview = (name: string) => host.querySelector(`[aria-label="预览 ${name}"]`)
+    let finishReading!: (image: { dataUrl: string; size: number }) => void
+    readImage.mockImplementationOnce(() => new Promise((resolve) => { finishReading = resolve }))
+    await addNote('截图还在读取')
+    expect(composer().value).toContain('[element.png]')
+    await removeNote()
+    expect(composer().value).toBe('')
+    await act(() => finishReading({ dataUrl, size: 3 }))
+    expect(imagePreview('element.png')).toBeNull()
+
     await act(() => {
-      const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="第 1 处修改意见"]')!
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, '放大保存按钮')
-      comment.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      const file = new File(['png'], 'element.png', { type: 'image/png' })
+      Object.defineProperty(paste, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '' } })
+      composer().dispatchEvent(paste)
     })
-    await act(() => button('添加到对话草稿').click())
-    expect(readImage).toHaveBeenCalledOnce()
+    await addNote('移除这处批注和截图')
+    expect(imagePreview('element-2.png')).toBeTruthy()
+    await removeNote()
+    expect(composer().value).toBe('[element.png]')
+    expect(imagePreview('element.png')).toBeTruthy()
+    expect(imagePreview('element-2.png')).toBeNull()
+
+    await addNote('放大保存按钮')
     expect(host.textContent).toContain('1 条注释')
+    expect(imagePreview('element-2.png')).toBeTruthy()
     expect(send).not.toHaveBeenCalled()
-    await act(() => host.querySelector('main textarea')!.dispatchEvent(new KeyboardEvent('keydown', {
+    await act(() => composer().dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Enter', bubbles: true, cancelable: true,
     })))
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('放大保存按钮'), expect.objectContaining({

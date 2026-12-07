@@ -7,6 +7,7 @@ import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageLink } from './MessageLink'
+import { MessageTable } from './MessageTable'
 import { Badge, Button } from './ui'
 
 /** 消息里的路径按会话 cwd 解析，点击后在只读查看页打开；没有提供时路径只是普通文本。 */
@@ -121,7 +122,7 @@ function InlineCodeText({ text, actions }: { text: string; actions: FileActions 
   return preview || linked ? text : <PathText text={text} actions={actions} />
 }
 
-function markdownComponents(actions: FileActions | null): Components {
+function markdownComponents(actions: FileActions | null, interactiveTables: boolean): Components {
   return {
     // 空 href 会让 WebView 重新加载对话，因此只有能处理的地址才保留点击动作。
     a: ({ href, children }) => {
@@ -156,13 +157,17 @@ function markdownComponents(actions: FileActions | null): Components {
         {actions && typeof children === 'string' ? <InlineCodeText text={children} actions={actions} /> : children}
       </code>
     ),
-    table: ({ children }) => (
-      <div className="overflow-x-auto">
-        <table className="my-2 w-full border-collapse text-xs">{children}</table>
-      </div>
-    ),
-    th: ({ children }) => <th className="border border-qn-divider px-2 py-1 text-left">{children}</th>,
-    td: ({ children }) => <td className="border border-qn-divider px-2 py-1">{children}</td>,
+    ...(interactiveTables ? {
+      table: ({ children }) => <MessageTable>{children}</MessageTable>,
+    } : {
+      table: ({ children }) => (
+        <div className="overflow-x-auto">
+          <table className="my-2 w-full border-collapse text-xs">{children}</table>
+        </div>
+      ),
+      th: ({ children }) => <th className="border border-qn-divider px-2 py-1 text-left">{children}</th>,
+      td: ({ children }) => <td className="border border-qn-divider px-2 py-1">{children}</td>,
+    }),
   }
 }
 
@@ -210,7 +215,11 @@ function StreamingMarkdown({ blocks: { settled, tail }, components, actions }: {
 }
 
 /** 流式只格式化短块，长回复完成时在 Worker 中恢复整篇 Markdown 的语义。 */
-export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming: boolean }): ReactNode {
+export const Markdown = memo(function Markdown({ text, streaming, interactiveTables = true }: {
+  text: string
+  streaming: boolean
+  interactiveTables?: boolean
+}): ReactNode {
   const actions = useContext(FileActionsContext)
   const previous = useRef<MarkdownPreview>(undefined)
   const [parsed, setParsed] = useState<{ text: string; tree: MarkdownTree | null }>()
@@ -230,7 +239,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
     })
     return () => { active = false }
   }, [needsWorker, text])
-  const components = useMemo(() => markdownComponents(actions), [actions])
+  const components = useMemo(() => markdownComponents(actions, interactiveTables), [actions, interactiveTables])
   return (
     <ImagePreviewGroup>
       <MarkdownPreviewContext.Provider value={preview}>

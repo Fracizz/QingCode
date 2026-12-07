@@ -11,6 +11,7 @@ import { langFromClassName } from '../lib/highlight'
 import { CodeBlock } from './CodeBlock'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
+import { MessageTable } from './MessageTable'
 import { RenderBoundary } from './RenderBoundary'
 import { useMessageFileContext } from './useMessageFileContext'
 
@@ -120,13 +121,7 @@ function markdownComponents(context: LinkContext | null): Components {
         </code>
       )
     },
-    table: ({ children }) => (
-      <div className="qn-message-table qn-scroll my-3 overflow-x-auto rounded-lg border border-qn-border">
-        <table className="w-full border-collapse text-[0.93em]">{children}</table>
-      </div>
-    ),
-    th: ({ children }) => <th className="border-b border-qn-border bg-qn-fg/[0.03] px-3 py-1.5 text-left font-medium">{children}</th>,
-    td: ({ children }) => <td className="border-b border-qn-border/60 px-3 py-1.5">{children}</td>,
+    table: ({ children }) => <MessageTable>{children}</MessageTable>,
   }
 }
 
