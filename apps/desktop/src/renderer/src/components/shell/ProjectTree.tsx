@@ -622,7 +622,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
         const key = threadKey(thread.agent, thread.id)
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={thread} targetId={targetId} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} showAgent={mixedAgents} />
+            <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} showAgent={mixedAgents} />
           </div>
         )
       })}
