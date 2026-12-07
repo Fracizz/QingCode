@@ -148,6 +148,15 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   await act(() => link.click())
   expect(host.querySelector('iframe')?.srcdoc).not.toContain('<script>')
   expect(useBrowserPreview.getState().request).toBeNull()
+  // 停用脚本的提示条同样提供运行入口。
+  const note = host.querySelector('[role="note"]')!
+  expect(note.textContent).toContain('页面脚本已停用')
+  await act(() => note.querySelector('button')!.click())
+  expect(useBrowserPreview.getState().request).toMatchObject({
+    targetId: 'ssh-windows', document: { name: 'index.html', html: content + edit },
+  })
+  await act(() => previewLink!.click())
+  expect(useBrowserPreview.getState().request).toBeNull()
   await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="在网页预览中运行"]')!.click())
   expect(useDock.getState().view).toBe('preview')
   expect(useBrowserPreview.getState().request).toMatchObject({

@@ -13,6 +13,7 @@ import {
   GitBranch,
   GripVertical,
   MessageSquare,
+  PanelRightOpen,
   Pencil,
   Pin,
   PinOff,
@@ -25,7 +26,8 @@ import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { formatTime, threadKey, threadPreviewText, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
-import { useCodex } from '../../store/codex'
+import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
+import { currentSideChat, isMainChat, sideChatRunning, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
@@ -220,6 +222,10 @@ export const ThreadRow = memo(function ThreadRow({
   const status = activity === 'completed' ? 'idle' : activity
   const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
+  // 侧聊状态单独提示，行首状态位仍只表示主聊。
+  const sideRunning = useCodex((s) => sideChatRunning(s, { targetId, agent: thread.agent, threadId: thread.id }))
+  // 同一行最多一个转圈：主聊已在行首转圈时，侧聊只留面板图标。
+  const sideSpinner = !opening && status !== 'running'
   const awaitingResponse = status === 'pending' || status === 'input'
   const capabilities = AGENT_CAPABILITIES[thread.agent]
 
@@ -241,6 +247,20 @@ export const ThreadRow = memo(function ThreadRow({
   const open = (): void => {
     onActivate()
     void openThread(thread.id, thread.agent)
+  }
+
+  // 打开主聊后直接展开它的侧聊；期间切去别的对话则不再展开。
+  const openSide = async (): Promise<void> => {
+    onActivate()
+    await openThread(thread.id, thread.agent)
+    const state = useCodex.getState()
+    const side = currentSideChat(state)
+    if (state.openingThread || !isMainChat(state, { targetId, agent: thread.agent, threadId: thread.id })) return
+    // 只展开已有的那份侧聊，项目目录还没切过来时不新建空侧聊。
+    if (side?.parentThreadId !== thread.id || side.agent !== thread.agent) return
+    // 浏览器面板占着右侧时先关掉，侧聊才会露出。
+    if (useBrowserPreview.getState().request) closeBrowserPreview()
+    if (!side.open) state.openSideChat()
   }
 
   const beginRename = (): void => {
@@ -359,6 +379,19 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
+            {sideRunning && (
+              <span data-sort-actions className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
+                <IconButton
+                  label={t('侧聊运行中，点击展开')}
+                  size="sm"
+                  className={cn('w-auto gap-1 px-1 hover:bg-qn-nav-selected', !sideSpinner && 'text-qn-accent')}
+                  onClick={() => void openSide()}
+                >
+                  {sideSpinner && <LoadingIcon />}
+                  <PanelRightOpen size={12} aria-hidden />
+                </IconButton>
+              </span>
+            )}
             <span data-sort-actions className="hidden shrink-0 items-center gap-0.5 group-hover/thread-row:flex group-has-focus-visible/thread-row:flex group-has-[>button[data-state$=-open]]/thread-row:flex" onClick={(e) => e.stopPropagation()}>
               <IconButton
                 label={pinned ? t('取消置顶') : t('置顶')}

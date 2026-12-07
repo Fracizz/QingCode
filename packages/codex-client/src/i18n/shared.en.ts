@@ -98,6 +98,8 @@ export default {
   '查看预览': 'Open preview',
   '查看预览：{name}': 'Open preview: {name}',
   'HTML 预览': 'HTML preview',
+  '页面脚本已停用，交互和脚本生成的内容不会显示': 'Page scripts are disabled. Interactions and script-generated content are not shown',
+  '页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。': 'Page scripts are disabled. Interactions and script-generated content are not shown. To interact, run it in the web preview on desktop.',
   '发行版下载': 'Release downloads',
   '检查更新': 'Check for updates',
   '正在检查更新…': 'Checking for updates…',

@@ -53,11 +53,38 @@ const PREVIEW_STYLE = `
   }
 `
 
-/** 在惰性模板里清理标记。输出只交给禁用脚本的隔离 iframe。 */
-export function htmlPreviewDocument(html: string): string {
-  const template = document.createElement('template')
-  template.innerHTML = html
-  for (const element of template.content.querySelectorAll('*')) {
+// 根元素只保留影响样式的属性，页面常把主题 class 或变量写在 html/body 上。
+const ROOT_ATTRIBUTES = new Set(['class', 'style', 'lang', 'dir'])
+
+export type HtmlPreview = {
+  /** 交给禁用脚本的隔离 iframe 的 srcdoc。 */
+  document: string
+  /** 原文含脚本或事件处理属性，静态预览已停用，交互和脚本生成的内容不会出现。 */
+  scriptsRemoved: boolean
+}
+
+function keepAttribute(name: string, allowed: Set<string>): boolean {
+  return allowed.has(name) || /^(?:data|aria)-/.test(name)
+}
+
+function rootAttributes(element: Element): string {
+  const holder = document.createElement('div')
+  for (const { name, value } of Array.from(element.attributes)) {
+    if (keepAttribute(name, ROOT_ATTRIBUTES)) holder.setAttribute(name, value)
+  }
+  // 借 div 序列化属性，取 `<div` 与 `>` 之间的部分，转义交给浏览器。
+  return holder.outerHTML.slice(4, -'></div>'.length)
+}
+
+/**
+ * 在惰性文档里清理标记。DOMParser 产生的文档不执行脚本、不加载资源。
+ * 保留 html/body 的主题 class 和 head 里的样式；预览默认样式放进最低优先级的层，页面自己的样式总能覆盖。
+ */
+export function prepareHtmlPreview(html: string): HtmlPreview {
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  let scriptsRemoved = false
+  for (const element of parsed.querySelectorAll('head *, body *')) {
+    if (element.localName === 'script') scriptsRemoved = true
     const allowed = (element.namespaceURI === HTML_NAMESPACE && HTML_TAGS.has(element.localName)) ||
       (element.namespaceURI === SVG_NAMESPACE && SVG_TAGS.has(element.localName))
     if (!allowed) {
@@ -65,9 +92,8 @@ export function htmlPreviewDocument(html: string): string {
       continue
     }
     for (const attribute of Array.from(element.attributes)) {
-      if (!ATTRIBUTES.has(attribute.name) && !/^(?:data|aria)-/.test(attribute.name)) {
-        element.removeAttributeNode(attribute)
-      }
+      if (attribute.name.startsWith('on')) scriptsRemoved = true
+      if (!keepAttribute(attribute.name, ATTRIBUTES)) element.removeAttributeNode(attribute)
     }
     const src = element.getAttribute('src')
     if (src !== null && (element.localName !== 'img' || !RASTER_DATA.test(src))) element.removeAttribute('src')
@@ -76,8 +102,18 @@ export function htmlPreviewDocument(html: string): string {
       element.removeAttribute('hidden')
     }
   }
-  return `<!doctype html><html><head><meta charset="utf-8">
+  for (const root of [parsed.documentElement, parsed.body]) {
+    if (Array.from(root.attributes).some(({ name }) => name.startsWith('on'))) scriptsRemoved = true
+  }
+  // head 清理后只剩 style 等允许的元素。
+  const headStyles = Array.from(parsed.head.children, (element) => element.outerHTML).join('')
+  const srcdoc = `<!doctype html><html${rootAttributes(parsed.documentElement)}><head><meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>${PREVIEW_STYLE}</style></head><body>${template.innerHTML}</body></html>`
+  <style>@layer qn-preview {${PREVIEW_STYLE}}</style>${headStyles}</head><body${rootAttributes(parsed.body)}>${parsed.body.innerHTML}</body></html>`
+  return { document: srcdoc, scriptsRemoved }
+}
+
+export function htmlPreviewDocument(html: string): string {
+  return prepareHtmlPreview(html).document
 }
