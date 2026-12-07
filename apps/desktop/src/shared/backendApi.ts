@@ -266,6 +266,8 @@ export type AppSettings = {
   /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
   defaultAgents: DefaultAgents
   agentPresets?: AgentPresets
+  /** 按目标 id 开启终端预热：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
+  terminalPrewarm?: Record<string, true>
 }
 export type AppSettingsPatch = {
   general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
@@ -274,6 +276,8 @@ export type AppSettingsPatch = {
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
   /** null 清除该目标的默认项。 */
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+  /** false 关闭该目标的终端预热。 */
+  terminalPrewarm?: Record<string, boolean>
   /** 按目标替换该目标的预设，空数组表示清除。 */
   agentPresets?: AgentPresets
 }

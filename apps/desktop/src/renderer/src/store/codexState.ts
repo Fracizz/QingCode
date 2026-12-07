@@ -269,6 +269,8 @@ export type CodexState = {
   restoreProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
   /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
   startDraft: (agent?: AgentKind) => void
+  /** 目标上新对话的默认 Agent（设置里的默认项，不可用时自动挑选）。 */
+  defaultAgentFor: (targetId: string) => AgentKind
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
   setDraftAgent: (agent: AgentKind) => void
   setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection, sideKey?: string) => void

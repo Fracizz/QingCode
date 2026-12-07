@@ -121,17 +121,27 @@ export interface OpenRequest {
   backend: TermBackendPreference
 }
 
+/** 项目根按平台规整：term.open 与 term.prewarm 的 cwd 必须可比较。 */
+function parseCwd(
+  p: Record<string, unknown>,
+  platform: NodeJS.Platform,
+  message: string,
+): string {
+  // 项目根可能是 SFTP 风格 `/D:/code/repo`，Windows 上需转成盘符路径，否则 stat 会失败
+  const cwd = platform === 'win32' && typeof p.cwd === 'string' ? fromWindowsSftpPath(p.cwd) : p.cwd
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+  if (typeof cwd !== 'string' || cwd.length === 0 || hasNul(cwd) || !pathApi.isAbsolute(cwd)) {
+    throw paramsError(message)
+  }
+  return pathApi.normalize(cwd)
+}
+
 export function parseOpenParams(
   p: Record<string, unknown>,
   platform: NodeJS.Platform = process.platform,
 ): OpenRequest {
   const termId = p.termId === undefined ? undefined : parseTermId(p.termId, 'term.open')
-  // 项目根可能是 SFTP 风格 `/D:/code/repo`，Windows 上需转成盘符路径，否则 stat 会失败
-  const cwd = platform === 'win32' && typeof p.cwd === 'string' ? fromWindowsSftpPath(p.cwd) : p.cwd
-  const pathApi = platform === 'win32' ? path.win32 : path.posix
-  if (typeof cwd !== 'string' || cwd.length === 0 || hasNul(cwd) || !pathApi.isAbsolute(cwd)) {
-    throw paramsError('term.open 需要绝对路径 cwd')
-  }
+  const cwd = parseCwd(p, platform, 'term.open 需要绝对路径 cwd')
   let shell: string | undefined
   if (p.shell !== undefined) {
     if (typeof p.shell !== 'string' || p.shell.length === 0 || p.shell.length > MAX_ARG_LENGTH || hasNul(p.shell)) {
@@ -146,7 +156,7 @@ export function parseOpenParams(
   return {
     ...(termId !== undefined ? { termId } : {}),
     ...(p.agent !== undefined ? { agent: parseAgentLaunch(p.agent, platform) } : {}),
-    cwd: pathApi.normalize(cwd),
+    cwd,
     ...(shell !== undefined ? { shell } : {}),
     args: parseStringArray(p.args, 'args'),
     cols: clampSize(p.cols, DEFAULT_COLS),
@@ -154,6 +164,35 @@ export function parseOpenParams(
     env: parseEnv(p.env),
     backend: backend as TermBackendPreference,
   }
+}
+
+export interface PrewarmRequest {
+  cwd: string
+  shell: boolean
+  agents: TermAgentLaunch[]
+}
+
+const MAX_PREWARM_AGENTS = 8
+
+/** term.prewarm 是声明式：空集合清除声明；Agent 复用 term.open 的形状，但拒绝一次性启动参数。 */
+export function parsePrewarmParams(
+  p: Record<string, unknown>,
+  platform: NodeJS.Platform = process.platform,
+): PrewarmRequest {
+  const cwd = parseCwd(p, platform, 'term.prewarm 需要绝对路径 cwd')
+  if (typeof p.shell !== 'boolean') throw paramsError('term.prewarm 的 shell 必须是布尔值')
+  if (!Array.isArray(p.agents) || p.agents.length > MAX_PREWARM_AGENTS) {
+    throw paramsError('term.prewarm 的 agents 必须是最多 8 项的数组')
+  }
+  const agents = p.agents.map((item) => {
+    const launch = parseAgentLaunch(item, platform)
+    // 续接与分支是一次性启动，预热只保留常驻规格对应的启动计划。
+    if (launch.from !== undefined || launch.fork !== undefined) {
+      throw paramsError('term.prewarm 的 agent 不支持 from/fork')
+    }
+    return launch
+  })
+  return { cwd, shell: p.shell, agents }
 }
 
 /** 由 base64 长度推算原始字节数，避免先解码 1 MiB 以上的大串再判断超限。 */

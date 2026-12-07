@@ -761,4 +761,11 @@ export default {
   'agent.from 不是合法的会话 id': 'agent.from is not a valid session id',
   'agent.fork 必须是布尔值': 'agent.fork must be a boolean',
   'agent.fork 需要同时提供 agent.from': 'agent.fork requires agent.from',
+  '导出终端内容': 'Export terminal contents',
+  '文本文件': 'Text files',
+  // 终端预热
+  'term.prewarm 需要绝对路径 cwd': 'term.prewarm requires an absolute cwd',
+  'term.prewarm 的 shell 必须是布尔值': 'shell of term.prewarm must be a boolean',
+  'term.prewarm 的 agents 必须是最多 8 项的数组': 'agents of term.prewarm must be an array of at most 8 items',
+  'term.prewarm 的 agent 不支持 from/fork': 'term.prewarm agents do not support from/fork',
 } satisfies Record<string, string>

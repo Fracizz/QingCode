@@ -20,6 +20,7 @@ import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerSecretHandlers } from './secrets'
+import { registerTerminalClipboard } from './terminalClipboard'
 
 addEnglishMessages(nodeMessages)
 
@@ -266,12 +267,14 @@ function updateTrayMenu(): void {
 function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
   registerBrowserPreviewIpc(() => win, preloadDirectory)
-  ipcMain.handle('terminal:readClipboard', (event) => {
+  registerTerminalClipboard(() => win)
+  // Electron 45 的 clipboard.readText() 返回 Promise；ipcMain.handle 会等待它。
+  ipcMain.handle('terminal:readClipboard', async (event): Promise<string> => {
     const frame = event.senderFrame
     if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {
       throw new Error('Invalid terminal clipboard request')
     }
-    return clipboard.readText()
+    return await clipboard.readText()
   })
   ipcMain.handle('link:openExternal', async (event, href: unknown) => {
     const frame = event.senderFrame

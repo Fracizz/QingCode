@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Download, Monitor, Server } from 'lucide-react'
-import type { AgentInstallResult, AgentInstallSource, ServerParams, WorkspaceMethods } from '@qn/protocol'
+import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
 import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -425,6 +425,7 @@ function TargetCard({
   onInstallSourceChange,
   onUpdateDefault,
   onPatchAgent,
+  onUpdatePrewarm,
 }: {
   target: Target
   state: TargetState
@@ -438,6 +439,7 @@ function TargetCard({
   onInstallSourceChange: (source: AgentInstallSource) => void
   onUpdateDefault: (value: SettingsAgentKind | null) => void
   onPatchAgent: (agent: SettingsAgentKind, prefs: Partial<AgentPrefs>) => void
+  onUpdatePrewarm: (enabled: boolean) => void
 }) {
   const connect = useTargets((store) => store.connect)
   const connected = state === 'ready'
@@ -487,6 +489,34 @@ function TargetCard({
             }}
           />
         </SettingRow>
+      )}
+      {showDefault && (
+        <>
+          <SettingRow
+            title={t('在终端中打开')}
+            description={t('勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。')}
+          >
+            <div className="flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label={t('{target}在终端中打开的 Agent', { target: name })}>
+              {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode).map((info) => {
+                const prefs = agentPrefs(settings, target.id, info.id)
+                return (
+                  <Checkbox key={info.id} checked={prefs.conversationMode === 'terminal'} disabled={!settingsLoaded || !prefs.enabled}
+                    onChange={(value) => onPatchAgent(info.id, { conversationMode: value ? 'terminal' : 'chat' })}>
+                    {info.label}
+                  </Checkbox>
+                )
+              })}
+            </div>
+          </SettingRow>
+          <SettingRow
+            title={t('终端预热')}
+            description={t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。预热不会向程序发送任何内容。')}
+          >
+            <Checkbox checked={settings.terminalPrewarm?.[target.id] === true} disabled={!settingsLoaded} onChange={onUpdatePrewarm}>
+              {t('开启')}
+            </Checkbox>
+          </SettingRow>
+        </>
       )}
       {showPresets && <AgentPresetsSection targetId={target.id} />}
       {showAgents && (
@@ -619,6 +649,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
                 const entry = { [agent]: prefs } as Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>
                 void update({ agents: { [target.id]: entry } })
               }}
+              onUpdatePrewarm={(enabled) => void update({ terminalPrewarm: { [target.id]: enabled } })}
             />
           ) : (
             <p className="text-ui-sm text-qn-muted">{t('正在读取目标列表…')}</p>

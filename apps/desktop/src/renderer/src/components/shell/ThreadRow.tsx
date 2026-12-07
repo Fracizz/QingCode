@@ -18,6 +18,7 @@ import {
   Pin,
   PinOff,
   ShieldAlert,
+  SquareTerminal,
   Trash2,
 } from 'lucide-react'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -32,6 +33,7 @@ import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
+import { openAgentTerminal } from '../../features/terminal/agentConversation'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import type { SidebarSortProps } from './useSidebarSort'
@@ -452,6 +454,17 @@ export const ThreadRow = memo(function ThreadRow({
             }}
           >
             {t('创建聊天分支')}
+          </ShortcutItem>
+          <ShortcutItem
+            icon={<SquareTerminal size={14} />}
+            disabled={!capabilities.terminalMode}
+            onSelect={() => {
+              onActivate()
+              // 从该对话分出新会话在终端里继续，不与对话进程同写一个会话。
+              openAgentTerminal(targetId, thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
+            }}
+          >
+            {t('在终端中继续')}
           </ShortcutItem>
           <ContextMenu.Sub>
             <ContextMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text')}>

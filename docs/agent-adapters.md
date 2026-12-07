@@ -63,6 +63,7 @@
 - **不改用户配置**：不写入 `~/.claude/settings.json` 的 hooks 或 statusLine，不改目录信任文件，不解析 TUI 屏幕或会话文件来合成对话视图（R3）。状态只取终端自身信息（进程存活、退出码）。
 - **环境**：终端环境按名字剔除继承的 Agent 会话标记（`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等），避免 CLI 误判为嵌套会话或沿用父进程的入口标签。QingCode 不为终端里的 CLI 设置入口标签，由 CLI 使用自己的默认值。
 - **与对话互切**：对话转终端、终端转对话都从原会话分出新会话（Claude `--fork-session`、Codex `fork`、pi `--fork`，或对话侧的官方 `thread/fork`），不让终端与对话进程同时写同一个会话。Codex 无法预先指定新会话 id，终端转对话时用官方 `thread/list` 按目录和时间找到对应会话。
+- **预热**：用户开启「终端预热」后，daemon 只用同样的官方参数提前启动 CLI，在用户领取前不写入任何输入；未领取的进程在声明撤销或 10 分钟未续期时结束。
 - **附件**：粘贴或拖入的文件写到项目内 `.qingcode/terminal-paste/`（目录自带 `.gitignore`），再把路径粘贴进 CLI 输入框，由用户决定是否发送。
 
 ## 3. 身份与认证
