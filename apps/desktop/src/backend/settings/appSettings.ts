@@ -1,5 +1,5 @@
 import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
-import { isAgentInstallSource } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentConversationMode, isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -89,6 +89,8 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
   if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
+  // 缺省即对话模式，只保存终端模式。
+  if (record.conversationMode === 'terminal' && AGENT_CAPABILITIES[agent].terminalMode) prefs.conversationMode = 'terminal'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -189,6 +191,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
+      if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path

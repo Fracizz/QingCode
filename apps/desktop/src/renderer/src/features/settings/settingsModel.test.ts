@@ -85,6 +85,15 @@ describe('默认设置与白名单', () => {
     expect(result.agents['__proto__']).toBeUndefined()
   })
 
+  it('默认对话方式按目标和 Agent 保存，设回对话即清除', () => {
+    const updated = mergeAppSettings(defaultAppSettings(), { agents: { ssh1: { pi: { conversationMode: 'terminal' } } } })
+    expect(agentPrefs(updated, 'ssh1', 'pi').conversationMode).toBe('terminal')
+    expect(agentPrefs(updated, 'local', 'pi').conversationMode).toBeUndefined()
+    const reverted = mergeAppSettings(updated, { agents: { ssh1: { pi: { conversationMode: 'chat' } } } })
+    expect(agentPrefs(reverted, 'ssh1', 'pi').conversationMode).toBeUndefined()
+    expect(sanitizeSettingsPatch({ agents: { ssh1: { pi: { conversationMode: 1 } } } }).agents).toBeUndefined()
+  })
+
   it('补丁只保留已知字段，空字符串用于清空路径', () => {
     expect(filterSettings('每个项目默认显示的对话数').itemIds).toContain('sessionPreviewCount')
     expect(mergeAppSettings(defaultAppSettings(), { general: { sessionPreviewCount: 20 } }).general.sessionPreviewCount).toBe(20)

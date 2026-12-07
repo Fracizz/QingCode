@@ -190,6 +190,9 @@ function ownRecord(value: unknown, key: string): JsonRecord | null {
   return isRecord(item) ? item : null
 }
 
+/** 手机可见的单个 Agent 偏好；conversationMode 只在设为终端时下发。 */
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: 'terminal' }
+
 export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
   defaultAgent: AgentKind
@@ -199,7 +202,7 @@ export type MobileAgentsResult = {
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
   hiddenModels?: HiddenModels
-  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>>>
+  agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
 
 /** settings.get → 手机可见的 Agent 启用状态；刻意丢弃路径、配置目录等其余字段。 */
@@ -213,7 +216,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   for (const targetId of Object.keys(source)) {
     const prefs = ownRecord(source, targetId)
     if (!prefs) continue
-    const picked: Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>> = {}
+    const picked: Partial<Record<AgentKind, MobileAgentPrefs>> = {}
     for (const agent of AGENT_NAMES) {
       const item = ownRecord(prefs, agent)
       if (!item) continue
@@ -222,7 +225,11 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
         configDir: typeof item.configDir === 'string' ? item.configDir : undefined,
       })
       const runtimeId = Object.keys(runtime).length ? createHash('sha256').update(JSON.stringify(runtime)).digest('hex') : undefined
-      picked[agent] = { enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}) }
+      picked[agent] = {
+        enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
+        // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
+        ...(item.conversationMode === 'terminal' ? { conversationMode: 'terminal' as const } : {}),
+      }
     }
     agents[targetId] = picked
   }
