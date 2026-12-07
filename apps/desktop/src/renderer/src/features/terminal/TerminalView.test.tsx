@@ -10,6 +10,7 @@ import TerminalView from './TerminalView'
 const session = vi.hoisted(() => ({
   selection: vi.fn(() => ''),
   copy: vi.fn(async () => {}),
+  copyVisibleOutput: vi.fn(async () => true),
   paste: vi.fn(async () => {}),
   selectAll: vi.fn(),
   scrollToBottom: vi.fn(),
@@ -88,6 +89,10 @@ it('终端右键复制菜单打开时的选区，并按终端状态提供其他�
     await openMenu()
     expect(item('粘贴').getAttribute('aria-disabled')).toBe('true')
     expect(item('清屏').getAttribute('aria-disabled')).toBe('true')
+    await choose('复制可见输出')
+    expect(session.copyVisibleOutput).toHaveBeenCalledOnce()
+
+    await openMenu()
     await choose('全选')
     expect(session.selectAll).toHaveBeenCalledOnce()
 
