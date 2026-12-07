@@ -17,6 +17,7 @@ describe('终端预热声明', () => {
       cwd: '/srv/app', shell: true, agents: [{ kind: 'claude', runtime: { claudePath: '/opt/claude' } }],
     })
     expect(prewarmDeclaration(settings, 'local', '/srv/app').shell).toBe(false)
+    expect(prewarmDeclaration(settings, 'ssh1', '/srv/app', { claude: { state: 'unavailable' } }).agents).toEqual([])
   })
 
   it('设置里关闭后从持久化数据中移除', () => {

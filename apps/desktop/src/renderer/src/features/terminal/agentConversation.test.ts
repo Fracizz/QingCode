@@ -15,6 +15,8 @@ describe('终端对话入口', () => {
 
   it('只列出已启用的 Agent', () => {
     expect(terminalAgents(settings, 'ssh1')).toEqual(['codex', 'claude'])
+    // 探测确认未安装的 Agent 不出现在菜单里，状态未知时照常列出。
+    expect(terminalAgents(settings, 'ssh1', { codex: { state: 'unavailable' }, claude: { state: 'unknown' } })).toEqual(['claude'])
   })
 
   it('term.open 只带设置里的路径与配置目录及续接参数', () => {

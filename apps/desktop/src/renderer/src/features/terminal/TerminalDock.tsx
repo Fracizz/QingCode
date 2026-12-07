@@ -137,7 +137,8 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
 
   const disabled = !ready || busy || loading || unsupported
   const settings = useSettings((state) => state.settings)
-  const launchable = terminalAgents(settings, targetId)
+  const availability = useCodex((state) => state.agents[targetId])
+  const launchable = terminalAgents(settings, targetId, availability)
   const activeTab = state.tabs.find((tab) => tab.termId === state.activeId)
   const continueInChat = async (info: TermInfo) => {
     setWarning(null)
