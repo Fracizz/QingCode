@@ -33,7 +33,7 @@ export function sentMessageParts(text: string, skills: readonly string[], answer
 
 export type DraftQuote = { quote: string; comment: string }
 
-const SKILL_LEAD = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
+const SKILL_LEAD = /^([/$])([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
 
 /**
  * 编辑已发送消息时把开头的引用拆成卡片，编辑器只放剩余正文（含技能前缀），
@@ -61,8 +61,8 @@ export function joinDraftQuotes(quotes: readonly DraftQuote[], body: string, ski
   if (blocks.length === 0) return body
   let rest = body
   const lead: string[] = []
-  for (let match = SKILL_LEAD.exec(rest); match && skills.includes(match[1]!); match = SKILL_LEAD.exec(rest)) {
-    lead.push(`/${match[1]}`)
+  for (let match = SKILL_LEAD.exec(rest); match && skills.includes(match[2]!); match = SKILL_LEAD.exec(rest)) {
+    lead.push(`${match[1]}${match[2]}`)
     rest = rest.slice(match[0].length)
   }
   const prefix = blocks.join('\n\n')

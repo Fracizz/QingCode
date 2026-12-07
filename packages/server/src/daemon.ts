@@ -67,7 +67,7 @@ export interface DaemonOptions {
   idleTimeoutMs?: number
   idleCheckMs?: number
   /** 测试钩子：注入带假 query 工厂的 Claude host，避免在 e2e 里拉起真实 claude。 */
-  createClaudeHost?: (hub: AgentHostHub, version: string) => AgentHost
+  createClaudeHost?: (hub: AgentHostHub) => AgentHost
 }
 
 export type DaemonOutcome = 'started' | 'existing'
@@ -220,10 +220,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir }
-    if (agent === 'codex') return new CodexHost(hub, options.version, hostOptions)
-    if (agent === 'pi') return createPiHost(hub, options.version, hostOptions)
-    return options.createClaudeHost?.(hub, options.version)
-      ?? createClaudeHost(hub, options.version, { ...hostOptions, usageProbes: claudeUsageProbes })
+    if (agent === 'codex') return new CodexHost(hub, hostOptions)
+    if (agent === 'pi') return createPiHost(hub, hostOptions)
+    return options.createClaudeHost?.(hub)
+      ?? createClaudeHost(hub, { ...hostOptions, usageProbes: claudeUsageProbes })
   }
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),

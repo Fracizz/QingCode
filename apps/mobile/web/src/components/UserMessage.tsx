@@ -68,7 +68,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = parsed.skills.map((name) => ({ name }))
-  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens).map(({ text, kind }, index) => {
+  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens, true).map(({ text, kind }, index) => {
     if (kind === 'skill') {
       const name = text.slice(1)
       const skill = attachments.find((entry) => entry.type === 'skill' && entry.name === name)

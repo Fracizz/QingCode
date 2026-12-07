@@ -167,10 +167,11 @@ export function parseTargets(value: unknown): Array<Target & TargetListState> {
       targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status })
       continue
     }
+    const enabled = typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}
     if (entry.kind === 'direct') {
       const host = text(entry.host)
       const port = number(entry.port, 0)
-      if (host && Number.isInteger(port) && port > 0 && port <= 65535) targets.push({ id, kind: 'direct', name, host, port, ...status })
+      if (host && Number.isInteger(port) && port > 0 && port <= 65535) targets.push({ id, kind: 'direct', name, host, port, ...status, ...enabled })
       continue
     }
     if (entry.kind !== 'ssh') continue
@@ -183,6 +184,7 @@ export function parseTargets(value: unknown): Array<Target & TargetListState> {
       username: text(entry.username),
       auth: parseAuth(entry.auth),
       ...status,
+      ...enabled,
       ...(typeof entry.hasSavedSecret === 'boolean' ? { hasSavedSecret: entry.hasSavedSecret } : {}),
     })
   }

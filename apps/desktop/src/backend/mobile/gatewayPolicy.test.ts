@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest'
-import { checkRpcWhitelist, forwardRpcParams } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams, mobileEventFromRouter } from './gatewayPolicy'
+
+it('向手机同步远程目标启用状态，切换状态由电脑处理', () => {
+  const payload = { id: 'remote', enabled: false }
+  expect(mobileEventFromRouter('target.enabled', payload)).toEqual({ name: 'target.enabled', payload })
+  expect(checkRpcWhitelist('target.setEnabled', payload)).toMatchObject({ ok: false, code: 'forbidden' })
+})
 
 it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', () => {
   const params = { targetId: 'remote', agent: 'pi', text: '{}', preferLive: true, refresh: true, configDir: '/other', timeZone: 'Asia/Shanghai' }

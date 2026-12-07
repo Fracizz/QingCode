@@ -49,6 +49,7 @@ it('编辑草稿把开头的引用拆成卡片，拼回时与原文一致，技�
     body: '/deploy 请一起处理',
   })
   expect(joinDraftQuotes(split.quotes, split.body, ['deploy'])).toBe(`/deploy ${text}`)
+  expect(joinDraftQuotes(split.quotes, '$deploy 请一起处理', ['deploy'])).toBe(`$deploy ${text}`)
   expect(joinDraftQuotes([], 'only', [])).toBe('only')
   expect(joinDraftQuotes([{ quote: 'q', comment: ' c ' }], '', [])).toBe('> q\nc')
   expect(splitDraftQuotes('普通消息', [])).toEqual({ quotes: [], body: '普通消息' })

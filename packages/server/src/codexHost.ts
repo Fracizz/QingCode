@@ -21,7 +21,6 @@ import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codex
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
 import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
-import { VERSION } from './version'
 
 interface InitDeferred {
   id: string
@@ -141,8 +140,8 @@ export class CodexHost extends JsonRpcAgentHost {
     return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 172)
   }
 
-  constructor(hub: AgentHostHub, version: string = VERSION, options: { stateDir?: string } = {}) {
-    super(hub, version, 'codex app-server', 'codex', options.stateDir)
+  constructor(hub: AgentHostHub, options: { stateDir?: string } = {}) {
+    super(hub, 'codex app-server', 'codex', options.stateDir)
   }
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
@@ -378,7 +377,8 @@ export class CodexHost extends JsonRpcAgentHost {
       id: initId,
       method: 'initialize',
       params: {
-        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: this.version },
+        // 握手版本使用固定值，避免随 QingCode 发行版本和构建哈希变化。
+        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
         ...(this.experimentalSuggestions || this.experimentalBackgroundTerminals ? { capabilities: { experimentalApi: true } } : {}),
       },
     })

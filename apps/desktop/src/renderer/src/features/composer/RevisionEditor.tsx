@@ -28,7 +28,7 @@ export function RevisionEditor({ value, skills, label, className, disabled, auto
         wrap="soft" spellCheck={false} onChange={(event) => onChange(event.target.value)}
         onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
       <div ref={source} hidden>
-        {splitSkillTokens(value, skills).map(({ text, skill }, index) => (
+        {splitSkillTokens(value, skills, true).map(({ text, skill }, index) => (
           <span key={index} className={skill ? 'qn-composer-skill-reference' : undefined}
             data-inline-code={skill ? text : undefined}>{text}</span>
         ))}

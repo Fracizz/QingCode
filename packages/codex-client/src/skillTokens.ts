@@ -2,13 +2,15 @@
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-function tokenPattern(name: string): RegExp {
+type SkillPrefix = '/' | '$'
+
+function tokenPattern(name: string, prefix: SkillPrefix = '/'): RegExp {
   // 前面是开头或空白，后面是空白或结尾，才算完整的技能标记，避免误吞路径里的片段。
-  return new RegExp(`(^|\\s)/${escapeRegExp(name)}(?:[ \\t]+|(?=\\s)|$)`)
+  return new RegExp(`(^|\\s)${escapeRegExp(prefix + name)}(?:[ \\t]+|(?=\\s)|$)`)
 }
 
 /**
- * 用技能标记替换 [start, end) 这段斜杠查询，左右各留一个空格与正文隔开。
+ * 用技能标记替换 [start, end) 这段输入，左右与正文隔开。
  * 返回新文本和光标位置（落在标记后的空格之后，可直接继续输入）。
  */
 export function insertSkillToken(value: string, start: number, end: number, name: string): { text: string; caret: number } {
@@ -19,13 +21,13 @@ export function insertSkillToken(value: string, start: number, end: number, name
   return { text: head + right, caret: head.length }
 }
 
-export function hasSkillToken(text: string, name: string): boolean {
-  return Boolean(name) && tokenPattern(name).test(text)
+export function hasSkillToken(text: string, name: string, prefix: SkillPrefix = '/'): boolean {
+  return Boolean(name) && tokenPattern(name, prefix).test(text)
 }
 
 /** 标出技能名，分隔空白保留在标记外，拼接后仍是原文。 */
-export function splitSkillTokens(text: string, skills: readonly { name: string }[]): { text: string; skill: boolean }[] {
-  const tokens = new Set(skills.filter((skill) => skill.name).map((skill) => `/${skill.name}`))
+export function splitSkillTokens(text: string, skills: readonly { name: string }[], includeDollar = false): { text: string; skill: boolean }[] {
+  const tokens = new Set(skills.filter((skill) => skill.name).flatMap(({ name }) => includeDollar ? [`/${name}`, `$${name}`] : [`/${name}`]))
   const parts: { text: string; skill: boolean }[] = []
   let offset = 0
   if (tokens.size) {
@@ -42,11 +44,11 @@ export function splitSkillTokens(text: string, skills: readonly { name: string }
 
 type ComposerToken = { text: string; kind: 'attachment' | 'skill' | 'text' }
 
-export function splitComposerTokens(text: string, attachments: RegExp | null, skills: readonly { name: string }[]) {
+export function splitComposerTokens(text: string, attachments: RegExp | null, skills: readonly { name: string }[], includeDollar = false) {
   const segments = attachments ? text.split(attachments) : [text]
   return segments.flatMap<ComposerToken>((part, index) => {
     if (index % 2) return [{ text: part, kind: 'attachment' }]
-    const tokens = splitSkillTokens(part, skills)
+    const tokens = splitSkillTokens(part, skills, includeDollar)
     return tokens.map(({ text, skill }, position) => {
       // 拆开附件之后仍按完整草稿里的分隔符识别技能，紧挨着附件的片段不视作技能。
       const touchesAttachment = (index > 0 && position === 0) || (index < segments.length - 1 && position === tokens.length - 1)

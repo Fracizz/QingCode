@@ -110,7 +110,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))
-  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens).map(({ text, kind }, index) => {
+  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens, true).map(({ text, kind }, index) => {
     if (kind === 'skill') {
       const name = text.slice(1)
       // 历史里有结构化技能时使用发送时的路径；旧记录可按名称匹配当前项目的列表。

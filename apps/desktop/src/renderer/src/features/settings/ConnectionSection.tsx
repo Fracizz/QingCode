@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, Pencil, Trash2, Unplug, Wifi } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
 import { openForceUpdate } from '../../components/ForceUpdateDialog'
@@ -30,13 +30,30 @@ function AutoConnectCheckbox({ target }: { target: SshTarget }) {
   const [saving, setSaving] = useState(false)
 
   return (
-    <Checkbox checked={target.autoConnectOnStartup !== false} disabled={saving} onChange={(enabled) => {
+    <Checkbox checked={target.autoConnectOnStartup !== false} disabled={saving || isTargetDisabled(target)} onChange={(enabled) => {
       setSaving(true)
       void save(target.id, enabled).finally(() => setSaving(false))
     }}>
       <span className="sr-only">{targetDisplayName(target)} · </span>
       {t('启动时自动连接')}
     </Checkbox>
+  )
+}
+
+function ConnectionEnabledSwitch({ target }: { target: SshTarget | DirectTarget }) {
+  const save = useTargets((state) => state.setEnabled)
+  const [saving, setSaving] = useState(false)
+  const enabled = !isTargetDisabled(target)
+
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="text-ui-sm text-qn-muted" aria-hidden>{enabled ? t('已启用') : t('已禁用')}</span>
+      <Switch label={t('启用连接 {name}', { name: targetDisplayName(target) })} checked={enabled} disabled={saving}
+        onChange={(next) => {
+          setSaving(true)
+          void save(target.id, next).finally(() => setSaving(false))
+        }} />
+    </div>
   )
 }
 
@@ -103,6 +120,7 @@ function SavedConnections({
   return (
     <ul className="space-y-1.5">
       {targets.map((target) => {
+        const disabled = isTargetDisabled(target)
         const status = states[target.id]
         const state = status?.state ?? 'idle'
         const busy = isTargetBusy(state)
@@ -112,7 +130,7 @@ function SavedConnections({
           : state === 'error' ? t('重试连接') : t('连接')
         const reason = state === 'error' ? connectErrors[target.id] || status?.detail || '' : ''
         const needsNode = target.kind === 'ssh' && Boolean(sshNodeInstallCommand(reason))
-        const needsPassword = target.kind === 'ssh' && state === 'idle' &&
+        const needsPassword = !disabled && target.kind === 'ssh' && state === 'idle' &&
           target.autoConnectOnStartup !== false && needsSshPassword(target)
         return (
           <li key={target.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-qn-inset px-3 py-2">
@@ -132,12 +150,13 @@ function SavedConnections({
                 <p className="mt-0.5 wrap-anywhere whitespace-pre-wrap text-ui-sm text-qn-muted select-text">{target.note}</p>
               )}
             </div>
+            {target.kind !== 'local' && <ConnectionEnabledSwitch target={target} />}
             {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
             {target.kind !== 'local' && (connected || onConnectTarget) && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
-                disabled={busy}
+                disabled={disabled || busy}
                 onClick={() => {
                   if (connected) void disconnect(target.id)
                   else onConnectTarget?.(target.id)
@@ -147,7 +166,7 @@ function SavedConnections({
                 {connectionLabel}
               </button>
             )}
-            {!needsNode && canShowServerUpdate(target, status) && (
+            {!disabled && !needsNode && canShowServerUpdate(target, status) && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
@@ -175,7 +194,7 @@ function SavedConnections({
                 <Trash2 size={13} /> {t('删除')}
               </button>
             )}
-            {target.kind === 'ssh' && state === 'error' && (needsNode ? (
+            {!disabled && target.kind === 'ssh' && state === 'error' && (needsNode ? (
               <SshNodeInstallNotice message={reason} className="mt-1 basis-full"
                 onInstall={(event) => openSshNodeInstall({ target, trigger: event.currentTarget })} />
             ) : (

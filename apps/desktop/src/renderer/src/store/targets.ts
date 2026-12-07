@@ -1,4 +1,4 @@
-import { mergeTargetListStates, t, translateMessage } from '@qn/codex-client'
+import { isTargetDisabled, mergeTargetListStates, t, translateMessage } from '@qn/codex-client'
 import { create } from 'zustand'
 import { LOCAL_TARGET } from '../../../shared/backendApi'
 import type {
@@ -46,6 +46,7 @@ type TargetsState = {
   hideFromSidebar: (id: string) => void
   moveSidebarTarget: (id: string, anchorId: string, placement: ListPlacement) => void
   save: (input: SshTargetInput | DirectTargetInput) => Promise<SshTarget | DirectTarget>
+  setEnabled: (id: string, enabled: boolean) => Promise<void>
   setAutoConnectOnStartup: (id: string, enabled: boolean) => Promise<void>
   test: (input: SshTargetInput, credentials: ConnectCredentials) => Promise<TargetProbe>
   enableDirect: (params: EnableDirectParams) => Promise<SshTarget>
@@ -64,6 +65,7 @@ type TargetsState = {
 let subscribed = false
 const connecting = new Map<string, { startup: boolean }>()
 const startupQueue = new Set<string>()
+let enabledRevision = 0
 const STARTUP_BACKGROUND_CONNECTIONS = 3
 const LAST_TARGET_KEY = 'qn-last-target'
 const SIDEBAR_KEY = 'qn-sidebar-targets'
@@ -101,7 +103,7 @@ export function sidebarTargets(targets: Target[], sidebarIds: string[], selected
 }
 
 export function needsSshPassword(target: Target | undefined): boolean {
-  return target?.kind === 'ssh' && target.auth.kind === 'password' && !target.hasSavedSecret && !target.direct
+  return target?.kind === 'ssh' && target.enabled !== false && target.auth.kind === 'password' && !target.hasSavedSecret && !target.direct
 }
 
 /** 收到未连接的 RPC 后，等已有连接或用已配置的方式补连一次。 */
@@ -109,6 +111,7 @@ export function restoreTargetConnection(id: string, autoConnect: boolean): Promi
   const { targets, states, connect } = useTargets.getState()
   const busy = isTargetBusy(states[id]?.state ?? 'idle')
   const target = targets.find((item) => item.id === id)
+  if (isTargetDisabled(target)) return Promise.resolve(false)
   if (!busy && (!autoConnect || (id !== 'local' && (!target || needsSshPassword(target))))) {
     return Promise.resolve(false)
   }
@@ -131,7 +134,7 @@ export function restoreTargetConnection(id: string, autoConnect: boolean): Promi
 /** 侧栏红点：有未查看且仍会自动重连的 SSH 连接失败。关闭自动连接的目标不再主动提醒。 */
 export function hasUnseenSshFailure(s: Pick<TargetsState, 'targets' | 'states' | 'seenErrors'>): boolean {
   return s.targets.some((target) => {
-    if (target.kind !== 'ssh' || target.autoConnectOnStartup === false) return false
+    if (target.kind !== 'ssh' || !allowsStartup(target)) return false
     const status = s.states[target.id]
     return status?.state === 'error' && s.seenErrors[target.id] !== (status.detail ?? '')
   })
@@ -165,7 +168,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
         for (const item of active) void connect(item.id, undefined, item.startup)
       })
       on('target.state', (payload) => {
-        useTargets.setState((s) => ({
+        useTargets.setState((s) => payload.state !== 'idle' && isTargetDisabled(s.targets.find((target) => target.id === payload.id)) ? s : ({
           states: { ...s.states, [payload.id]: payload },
           connectErrors: payload.state === 'error'
             ? { ...s.connectErrors, [payload.id]: payload.detail || t('连接失败') }
@@ -174,6 +177,10 @@ export const useTargets = create<TargetsState>((set, get) => ({
           // 离开失败态后清掉已读记录，下次再失败会重新提醒。
           seenErrors: payload.state === 'error' ? s.seenErrors : omitKey(s.seenErrors, payload.id),
         }))
+      })
+      on('target.enabled', ({ id, enabled }) => {
+        enabledRevision++
+        applyEnabled(id, enabled)
       })
       on('hostKey.prompt', (prompt) => {
         useTargets.setState((s) => ({
@@ -185,7 +192,12 @@ export const useTargets = create<TargetsState>((set, get) => ({
     }
     try {
       const beforeRequest = get().states
-      const targets = await call('targets.list')
+      let revision = enabledRevision
+      let targets = await call('targets.list')
+      while (revision !== enabledRevision) {
+        revision = enabledRevision
+        targets = await call('targets.list')
+      }
       set((state) => ({ targets, loaded: true, error: null, states: mergeTargetListStates(state.states, beforeRequest, targets) }))
     } catch (err) {
       set({ error: friendlyError(err, t('加载目标列表失败')) })
@@ -263,6 +275,15 @@ export const useTargets = create<TargetsState>((set, get) => ({
     return target
   },
 
+  setEnabled: async (id, enabled) => {
+    try {
+      await call('target.setEnabled', { id, enabled })
+      applyEnabled(id, enabled)
+    } catch (err) {
+      set({ notice: friendlyError(err, t('保存连接失败')) })
+    }
+  },
+
   setAutoConnectOnStartup: async (id, enabled) => {
     try {
       await call('target.setAutoConnectOnStartup', { id, enabled })
@@ -308,6 +329,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
 
   connect: async (id, credentials, startup = false) => {
     startupQueue.delete(id)
+    if (isTargetDisabled(get().targets.find((target) => target.id === id))) return
     const attempt = { startup }
     connecting.set(id, attempt)
     set((s) => ({
@@ -394,7 +416,28 @@ export const useTargets = create<TargetsState>((set, get) => ({
 }))
 
 function allowsStartup(target: Target): boolean {
-  return target.kind !== 'ssh' || target.autoConnectOnStartup !== false
+  return !isTargetDisabled(target) && (target.kind !== 'ssh' || target.autoConnectOnStartup !== false)
+}
+
+function applyEnabled(id: string, enabled: boolean): void {
+  if (!enabled) {
+    startupQueue.delete(id)
+    connecting.delete(id)
+  }
+  useTargets.setState((state) => {
+    const index = state.targets.findIndex((target) => target.id === id)
+    const target = state.targets[index]
+    if (!target || target.kind === 'local' || (target.enabled !== false) === enabled) return state
+    const targets = [...state.targets]
+    targets[index] = { ...target, enabled }
+    return enabled ? { targets } : {
+      targets,
+      states: { ...state.states, [id]: { id, state: 'idle' } },
+      connectErrors: omitKey(state.connectErrors, id),
+      dismissedSidebarErrors: omitKey(state.dismissedSidebarErrors, id),
+      seenErrors: omitKey(state.seenErrors, id),
+    }
+  })
 }
 
 function upsertTarget(targets: Target[], target: SshTarget | DirectTarget): Target[] {

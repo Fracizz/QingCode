@@ -68,7 +68,7 @@ function pickFields(value: JsonRecord, fields: readonly string[]): JsonRecord {
   return Object.fromEntries(fields.filter((key) => hasOwn(value, key)).map((key) => [key, value[key]]))
 }
 
-const FORWARDED_EVENTS = new Set(['target.state', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
+const FORWARDED_EVENTS = new Set(['target.state', 'target.enabled', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
 
 export type RpcWhitelistResult =
   | { ok: true; method: MobileRpcMethod }

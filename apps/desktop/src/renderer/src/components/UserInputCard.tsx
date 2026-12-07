@@ -90,7 +90,7 @@ export function UserInputCard({
                             {option.description && <div className="mt-0.5 text-ui-sm text-qn-muted">{option.description}</div>}
                           </div>
                           {selected
-                            ? <Check size={14} className="mt-0.5 shrink-0 text-qn-text" aria-hidden />
+                            ? <Check size={14} strokeWidth={2.75} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
                             : <Unchecked size={14} className="mt-0.5 shrink-0 text-qn-muted" aria-hidden />}
                         </button>
                         {option.preview && (
@@ -133,7 +133,7 @@ export function UserInputCard({
                   />
                   {/* 有选项时右侧沿用选项的标记列：未填写显示笔形，已填写显示勾选 */}
                   {question.options.length > 0 && (draft.other.trim()
-                    ? <Check size={14} className="shrink-0 text-qn-text" aria-hidden />
+                    ? <Check size={14} strokeWidth={2.75} className="shrink-0 text-qn-ok" aria-hidden />
                     : <PenLine size={14} className="shrink-0 text-qn-muted" aria-hidden />)}
                 </label>
               )}

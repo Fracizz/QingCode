@@ -849,6 +849,21 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     await act(() => useUi.setState({ sidebarCollapsed: false }))
     expect(host.querySelector('[aria-label="远程连接 · Server 待更新"]')).toBeNull()
 
+    const enabledSwitch = remoteRow!.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(enabledSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(() => enabledSwitch.click())
+    expect(call).toHaveBeenCalledWith('target.setEnabled', { id: remote.id, enabled: false })
+    expect(enabledSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(remoteRow!.textContent).toContain('已禁用')
+    expect(autoConnect.disabled).toBe(true)
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(true)
+    await act(() => enabledSwitch.click())
+    expect(call).toHaveBeenCalledWith('target.setEnabled', { id: remote.id, enabled: true })
+    expect(autoConnect.disabled).toBe(false)
+    expect(autoConnect.getAttribute('aria-checked')).toBe('false')
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
+
+    await act(() => setRemoteVersion(true))
     await act(() => findButton(remoteRow!, '断开')!.click())
     expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
     expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)

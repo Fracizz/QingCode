@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { t } from '@qn/codex-client'
 import {
-  defaultScheduleAccess, scheduleAccessModes,
-  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleSummary,
+  defaultScheduleAccess, formatScheduleSkillTokens, scheduleAccessModes, scheduleSkillsInPrompt,
+  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleSkill, type ScheduleSummary,
 } from '@qn/protocol'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
@@ -16,6 +16,7 @@ import { AccessModeIcon } from '../access/accessIcons'
 import { accessHint, accessLabels, AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
 import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
+import { SchedulePrompt } from './SchedulePrompt'
 
 export function projectOption(project: ScheduleProject) {
   return {
@@ -33,7 +34,8 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   onSave: (project: ScheduleProject, input: ScheduleInput) => Promise<void>
 }) {
   const [name, setName] = useState(task?.name ?? '')
-  const [prompt, setPrompt] = useState(task?.prompt ?? '')
+  const [prompt, setPrompt] = useState(() => formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
+  const [pickedSkills, setPickedSkills] = useState<ScheduleSkill[]>(task?.skills ?? [])
   const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
   const project = projects.find(({ id }) => id === projectId)
   const targetId = project?.targetId ?? ''
@@ -130,6 +132,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     try {
       await onSave(project, {
         id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null,
+        skills: scheduleSkillsInPrompt(prompt, pickedSkills),
         cadence, enabled, access, model: model || null, effort: model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
       })
@@ -164,7 +167,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         <span>{t('项目')}</span>
         <Select aria-label={t('项目')} value={project?.id ?? ''} className="w-full"
           options={projects.map(projectOption)} placeholder={t('选择已信任的项目')} disabled={!!task || saving}
-          onValueChange={(value) => { setProjectId(value); setThreadId(''); setPiAcknowledged(false); setPreview([]); setPreviewError('') }} />
+          onValueChange={(value) => {
+            setProjectId(value); setThreadId(''); setPickedSkills([]); setPiAcknowledged(false); setPreview([]); setPreviewError('')
+          }} />
         {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
       </div>
       <label className="block space-y-1">
@@ -175,7 +180,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         <span>Agent</span>
         <Select value={agent} aria-label="Agent" className="w-full"
           onValueChange={(value) => {
-            setAgent(value as AgentKind); setThreadId(''); setModel(''); setEffort('')
+            setAgent(value as AgentKind); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
             setPiAcknowledged(false); setFullAccessAcknowledged(false)
           }}
           options={agents} />
@@ -251,12 +256,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           ? <p className="text-qn-warn">{t('所选对话已不可用，请重新选择。')}</p>
           : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
       </div>}
-      <label className="block space-y-1">
-        <span>{t('提示词')} <span aria-hidden="true">*</span></span>
-        <textarea className="qn-input min-h-24 w-full resize-y" value={prompt} maxLength={16_000} required
-          placeholder={t('输入每次运行时要发送给 Agent 的消息')}
-          onChange={(event) => setPrompt(event.target.value)} />
-      </label>
+      <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
+        value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
+        onPick={(skill) => setPickedSkills((current) => [...current.filter(({ name }) => name !== skill.name), skill])} />
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <span>{t('频率')}</span>

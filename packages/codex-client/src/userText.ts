@@ -10,9 +10,11 @@ const SKILL_PREFIX = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
 const IMAGE_LINE = /^(\d+)\. \[(.+)\]$/
 type FileRef = { name: string; path: string }
 
+const hasSentSkillToken = (text: string, name: string) => hasSkillToken(text, name) || hasSkillToken(text, name, '$')
+
 /** 原文已有标记时保留位置，只有缺少位置的技能才补在开头。 */
 export function formatSkillText(text: string, skills: readonly string[]): string {
-  const missing = [...new Set(skills)].filter((name) => name && !hasSkillToken(text, name))
+  const missing = [...new Set(skills)].filter((name) => name && !hasSentSkillToken(text, name))
   return [...missing.map((name) => `/${name}`), text].filter(Boolean).join(' ')
 }
 
@@ -140,6 +142,6 @@ export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft
   const suffix = item.text.slice(notes.body.length).trim()
   return {
     text: suffix ? `${body}\n\n${suffix}`.trim() : body,
-    attachments: attachments.filter((entry) => entry.type !== 'skill' || hasSkillToken(draft, entry.name)),
+    attachments: attachments.filter((entry) => entry.type !== 'skill' || hasSentSkillToken(draft, entry.name)),
   }
 }

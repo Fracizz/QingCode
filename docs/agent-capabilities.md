@@ -15,6 +15,8 @@
 
 客户端与桥之间统一使用 codex app-server v2 的 JSON-RPC 形状。Codex 由 daemon 原样转发，Claude、pi 由各自的桥翻译。
 
+Codex 握手使用固定客户端版本 `0.0.0`。Claude 和 pi 沿用各自的 SDK 或 RPC 接入。界面显示目标机上检测到的实际 Agent 版本。见 [客户端身份](agent-adapters.md#31-客户端身份)。
+
 ### 新增或修改能力
 
 1. 对照 Codex 官方 app-server 协议、Claude 官方 CLI/SDK 文档和 pi 随安装包提供的 RPC 文档，核对公开接口、最低支持版本及运行时条件。未开放的能力保持 `false`。

@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Folder, FolderPlus, PlugZap, ServerCog } from 'lucide-react'
-import { getLocale, t } from '@qn/codex-client'
+import { getLocale, isTargetDisabled, t } from '@qn/codex-client'
 import { useMemo } from 'react'
 import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
 import { recentThreads } from '../../lib/threadPrefs'
@@ -114,11 +114,12 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
           <p className="text-ui-lg text-qn-muted">
             {targetName}
             <span className="mx-1.5 text-qn-dim">·</span>
-            <span>{targetStateLabel[state]}</span>
+            <span>{isTargetDisabled(target) ? t('已禁用') : targetStateLabel[state]}</span>
           </p>
           <button
             type="button"
-            className="qn-button inline-flex items-center gap-2 px-4 py-2"
+            className="qn-button inline-flex items-center gap-2 px-4 py-2 disabled:opacity-40"
+            disabled={isTargetDisabled(target)}
             onClick={() => onConnect(selectedId)}
           >
             <PlugZap size={16} />

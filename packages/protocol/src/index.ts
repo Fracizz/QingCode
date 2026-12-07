@@ -126,9 +126,12 @@ export { redact } from './redact'
 
 export type {
   ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
-  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSummary,
+  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSkill, ScheduleSummary,
 } from './schedule'
-export { defaultScheduleAccess, parseScheduleAccess, parseScheduleModel, scheduleAccessModes, SCHEDULE_MODEL_MAX } from './schedule'
+export {
+  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleModel,
+  scheduleAccessModes, scheduleSkillsInPrompt, SCHEDULE_MODEL_MAX,
+} from './schedule'
 
 export {
   MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS,

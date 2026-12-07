@@ -57,7 +57,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
           {questions.map((question, position) => (
             <button key={question.id} type="button" role="tab" aria-selected={position === index}
               className={`qn-chip shrink-0${position === index ? ' qn-chip-active' : ''}`} onClick={() => setStep(position)}>
-              {answers[question.id]?.length ? <Check size={12} className="shrink-0 text-qn-accent" aria-label={t('已回答')} /> : null}
+              {answers[question.id]?.length ? <Check size={12} strokeWidth={2.75} className="shrink-0 text-qn-ok" aria-label={t('已回答')} /> : null}
               <span className="max-w-32 truncate">{question.header || t('第 {index} 题', { index: position + 1 })}</span>
             </button>
           ))}
@@ -91,7 +91,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
                           onClick={() => update(question, (value) => pickUserInputOption(question, value, option.label))}
                           className="qn-choice w-full"
                         >
-                          {selected && <Check size={14} strokeWidth={2.25} className="qn-choice-check" aria-hidden />}
+                          {selected && <Check size={14} strokeWidth={2.75} className="qn-choice-check" aria-hidden />}
                           <div className="text-compact break-words">{label}</div>
                           {/* 说明始终显示全文：选中时再展开会让卡片高度跳动。 */}
                           {option.description && <div className="text-xs text-qn-muted break-words">{option.description}</div>}

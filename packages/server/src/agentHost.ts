@@ -8,7 +8,6 @@ import { PendingRequests } from './pendingRequests'
 import { ReplayBuffer } from './replayBuffer'
 import { ThreadUsage } from './threadUsage'
 import { TurnTiming } from './turnTiming'
-import { VERSION } from './version'
 
 export interface AgentHostHub {
   replay?: ReplayBuffer
@@ -129,7 +128,6 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   constructor(
     protected readonly hub: AgentHostHub,
-    protected readonly version: string = VERSION,
     protected readonly agentLabel: string = 'codex app-server',
     protected readonly eventName: string = 'codex',
     /** 给出时会话用量落盘，daemon 重启后打开历史会话仍有读数。 */

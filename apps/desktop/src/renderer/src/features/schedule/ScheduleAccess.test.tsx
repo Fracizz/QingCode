@@ -70,6 +70,8 @@ it('完全访问需要勾选确认后才能保存，保存时带上档位、模�
   useModels.setState({ lists: { 'codex:local': { models: [model], loading: false, error: null } } })
   call.mockResolvedValue([])
   const onSave = vi.fn(async () => {})
+  const skill = { name: 'review', path: '/skills/review/SKILL.md' }
+  const previousTask = task({ prompt: '$review 检查进展 $PATH', skills: [skill] })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const dialog = () => document.querySelector('[role="dialog"]')!
@@ -86,7 +88,7 @@ it('完全访问需要勾选确认后才能保存，保存时带上档位、模�
   try {
     await act(async () => {
       root.render(<TooltipProvider>
-        <ScheduleEditor projects={[project]} initialProject={project} onClose={() => {}} onSave={onSave} />
+        <ScheduleEditor task={previousTask} projects={[project]} initialProject={project} onClose={() => {}} onSave={onSave} />
       </TooltipProvider>)
     })
     expect(trigger('权限').textContent).toContain('请求批准')
@@ -103,7 +105,7 @@ it('完全访问需要勾选确认后才能保存，保存时带上档位、模�
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     await choose('推理强度', '高')
     await enter(dialog().querySelector('input[maxlength="120"]')!, '巡检')
-    await enter(dialog().querySelector('textarea')!, '检查进展')
+    expect(dialog().querySelector('textarea')!.value).toBe('/review 检查进展 $PATH')
     const save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     const feedback = dialog().querySelector('[role="status"]')!
     expect(save.disabled).toBe(false)
@@ -116,6 +118,7 @@ it('完全访问需要勾选确认后才能保存，保存时带上档位、模�
     await act(async () => { save.click() })
     expect(onSave).toHaveBeenCalledWith(project, expect.objectContaining({
       access: 'fullAccess', fullAccessAcknowledged: true, model: 'gpt-5-codex', effort: 'high',
+      prompt: '/review 检查进展 $PATH', skills: [skill],
     }))
   } finally {
     await act(() => root.unmount())

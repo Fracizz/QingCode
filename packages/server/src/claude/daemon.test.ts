@@ -75,8 +75,8 @@ const stateDir = at >= 0 ? args[at + 1] : undefined
 const task = args[0] === 'claude-statusline' ? publishClaudeStatusLine(stateDir) : runDaemon({
   stateDir,
   version: '0.0.1',
-  createClaudeHost: (hub, version) =>
-    createClaudeHost(hub, version, {
+  createClaudeHost: (hub) =>
+    createClaudeHost(hub, {
       deps,
       resolve: () => ({ path: 'C:/fake/claude.exe', version: '2.1.331' }),
     }),

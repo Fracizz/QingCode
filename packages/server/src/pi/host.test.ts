@@ -99,7 +99,7 @@ function harness(sessions: PiSessionInfo[] = [], stateDir?: string, idleTimeoutM
   const state: FakeState = { commands: [], closed: false, cancelSwitch: false, cancelNew: false, messages: [] }
   let rpc = fakeRpc(state)
   const rpcOptions: PiRpcOptions[] = []
-  const host = createPiHost(hub, '0.0.1', {
+  const host = createPiHost(hub, {
     stateDir,
     idleTimeoutMs,
     resolve: () => ({ command: 'pi', args: [], shell: false, path: 'pi', version: '1.6.1' }),

@@ -61,6 +61,7 @@ export interface SshLinkContext extends SshTestContext {
   userData: string
   appVersion: string
   signal?: AbortSignal
+  startup?: boolean
   forceReplace?: boolean
   replaceWhenIdle?: boolean
 }
