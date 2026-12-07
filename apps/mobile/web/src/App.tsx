@@ -139,7 +139,7 @@ export function App() {
       {/* 背景挂在页面外层，页面切换动画不会带着它一起滑动。 */}
       {showConnections && <InkBloom />}
       {connectionWarning && page !== 'form' && (
-        <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
+        <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3" role="status">
           <Note message={connectionWarning} tone={versionWarning ? 'error' : 'warn'} actionLabel={t('立即重连')}
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
