@@ -3,7 +3,7 @@ import type {
   ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
   MessageRevisionMode, SendMode, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
-import { t } from '@qn/codex-client'
+import { t, threadDisplayStatus } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import type { AccessAddress, AccessMemory, SessionAccessSelection } from '../features/access/accessModel'
 import { sessionKey, type AgentAvailability } from '../lib/agents'
@@ -142,6 +142,14 @@ export function sidePromotionBlock(side: SideChatState | undefined): string | nu
   // 主聊草稿只在输入框组件内，侧聊草稿无法带过去。
   if (side.draft.trim() || side.attachments?.length || side.annotations.length) return t('请先发送或清空侧聊中未发送的内容')
   return null
+}
+
+/** 某条主聊名下的侧聊是否正在运行，只看侧聊自己的会话状态，与主聊状态无关。 */
+export function sideChatRunning(state: CodexState, { targetId, agent, threadId }: ChatAddress): boolean {
+  const threads = state.sessions[sessionKey(targetId, agent)]?.state.threads
+  return Object.values(state.sideChats).some((side) => side.targetId === targetId && side.agent === agent
+    && side.parentThreadId === threadId && !!side.threadId && !side.expired
+    && threadDisplayStatus(threads, side.threadId) === 'running')
 }
 
 export function parentAddress(side: SideChatState): ChatAddress {

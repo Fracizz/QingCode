@@ -422,6 +422,7 @@ export default {
   '项目名称': 'Project name',
   '已置顶': 'Pinned',
   '取消置顶': 'Unpin',
+  '侧聊运行中，点击展开': 'Side chat running. Click to expand',
   '置顶': 'Pin',
   '重命名': 'Rename',
   '复制路径': 'Copy path',

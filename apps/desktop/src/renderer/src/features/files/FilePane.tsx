@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
-import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
+import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
@@ -48,9 +48,23 @@ function canPreviewHtml(tab: Tab): boolean {
     tab.size <= MAX_HTML_PREVIEW_BYTES && tab.content.length <= MAX_HTML_PREVIEW_BYTES
 }
 
-function HtmlPreview({ content, title }: { content: string; title: string }) {
-  const srcDoc = useMemo(() => htmlPreviewDocument(content), [content])
-  return <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+function HtmlPreview({ content, title, onRun }: { content: string; title: string; onRun?: () => void }) {
+  const { document: srcDoc, scriptsRemoved } = useMemo(() => prepareHtmlPreview(content), [content])
+  return <>
+    {/* 原型页常靠脚本渲染，停用后页面可能是空的，说明原因并给出运行入口。 */}
+    {scriptsRemoved && (
+      <div role="note" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
+        <span className="min-w-0 flex-1">{t('页面脚本已停用，交互和脚本生成的内容不会显示')}</span>
+        {onRun && (
+          <button type="button" className="qn-button-subtle inline-flex min-h-6 items-center gap-1.5 px-2 text-ui-sm" onClick={onRun}>
+            <Globe size={13} aria-hidden />
+            {t('在网页预览中运行')}
+          </button>
+        )}
+      </div>
+    )}
+    <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+  </>
 }
 
 function TabBody({
@@ -134,7 +148,10 @@ function TabBody({
       <ImageView key={`${tab.id}:${tab.revision}`} content={tab.content} path={tab.path} onDownload={onDownload} />
     )
   } else if (tab.view === 'preview' && canPreviewHtml(tab)) {
-    body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} />
+    const run = window.qn?.browserPreview
+      ? () => openBrowserPreview(tab.targetId, project?.cwd ?? null, undefined, null, { name: basename(tab.path), html: tab.content })
+      : undefined
+    body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} onRun={run} />
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}

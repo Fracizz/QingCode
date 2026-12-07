@@ -418,3 +418,64 @@ it.each([
     vi.unstubAllGlobals()
   }
 })
+
+it.each([
+  { main: 'idle', spinners: 1, accent: false },
+  { main: 'running', spinners: 1, accent: true },
+  { main: 'pending', spinners: 1, accent: false },
+] as const)('主聊 $main 且侧聊运行时，行尾提示侧聊，同一行最多一个转圈，点击打开主聊并展开侧聊', async ({ main, spinners, accent }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const targetId = 'local'
+  const thread: ThreadSummary = { id: 'parent', title: '主聊', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  const view = (status: 'running' | 'idle', pending = false) => ({
+    status, pendingApprovals: pending ? [{ kind: 'command' }] : [],
+  })
+  const before = useCodex.getState()
+  const key = JSON.stringify([targetId, '/project', 'claude', 'parent'])
+  const side = {
+    targetId, agent: 'claude' as const, cwd: '/project', parentThreadId: 'parent', threadId: 'side', draft: '', draftId: Symbol(),
+    annotations: [], open: false, busy: false, firstMessage: '', expired: false, error: null,
+  }
+  const threads = { parent: view(main === 'running' ? 'running' : 'idle', main === 'pending'), side: view('running') }
+  const openSideChat = vi.fn()
+  const openThread = vi.fn(async () => {
+    useCodex.setState({ currentTargetId: targetId, currentCwd: '/project', currentAgent: 'claude', currentThreadId: 'parent', openingThread: null })
+  })
+  const onActivate = vi.fn()
+  useCodex.setState({
+    openThread, openSideChat, sideChats: { [key]: side },
+    sessions: { [sessionKey(targetId, 'claude')]: { state: { threads } } } as never,
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId={targetId} current={false} onActivate={onActivate} />
+    </TooltipProvider>))
+    const indicator = host.querySelector<HTMLButtonElement>('[aria-label="侧聊运行中，点击展开"]')!
+    expect(indicator).toBeTruthy()
+    expect(host.querySelectorAll('svg[class*="spin_2s"]')).toHaveLength(spinners)
+    expect(indicator.className.includes('text-qn-accent')).toBe(accent)
+    // 行首仍是主聊自己的状态。
+    expect(host.querySelector('[role="img"][aria-label="运行中"]') !== null).toBe(main === 'running')
+
+    await act(() => indicator.click())
+    expect(onActivate).toHaveBeenCalledOnce()
+    expect(openThread).toHaveBeenCalledExactlyOnceWith('parent', 'claude')
+    expect(openSideChat).toHaveBeenCalledOnce()
+
+    // 侧聊停下后提示消失。
+    await act(() => useCodex.setState({ sessions: { [sessionKey(targetId, 'claude')]: { state: { threads: { ...threads, side: view('idle') } } } } as never }))
+    expect(host.querySelector('[aria-label="侧聊运行中，点击展开"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({
+      openThread: before.openThread, openSideChat: before.openSideChat, sideChats: before.sideChats, sessions: before.sessions,
+      currentTargetId: before.currentTargetId, currentCwd: before.currentCwd, currentAgent: before.currentAgent,
+      currentThreadId: before.currentThreadId, openingThread: before.openingThread,
+    })
+    vi.unstubAllGlobals()
+  }
+})
