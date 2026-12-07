@@ -32,7 +32,6 @@ import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
-import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { parsePiDialog, piDialogQuestions, piDialogResponse, piErrorText, piNoticeText, PiExtensionUiState, type PiDialog } from './extensionUi'
@@ -112,10 +111,9 @@ const PENDING_PREFIX = 'qn-pi-pending-'
 
 export function createPiHost(
   hub: AgentHostHub,
-  version: string = VERSION,
   options: PiHostOptions = {},
 ): AgentHost {
-  return new PiHost(hub, version, options)
+  return new PiHost(hub, options)
 }
 
 export class PiHost extends JsonRpcAgentHost {
@@ -139,10 +137,9 @@ export class PiHost extends JsonRpcAgentHost {
 
   constructor(
     hub: AgentHostHub,
-    version: string = VERSION,
     private readonly options: PiHostOptions = {},
   ) {
-    super(hub, version, 'pi-rpc', 'pi')
+    super(hub, 'pi-rpc', 'pi')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.steerHistory = new SteerHistoryStore(options.stateDir, 'pi', parsePiSteer, (msg) => this.hub.log(msg))
     this.archives = new ArchiveStore(options.stateDir, 'pi', (msg) => this.hub.log(msg))

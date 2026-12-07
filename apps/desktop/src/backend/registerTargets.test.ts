@@ -36,6 +36,85 @@ async function call(router: BackendRouter, port: FakePort, method: string, param
 }
 
 describe('registerTargetMethods', () => {
+  it('禁用切断当前连接，取消已排队的重连并拒绝新的连接，启用后可手动连接', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-disabled-target-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const target: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22,
+      username: 'user', auth: { kind: 'agent' }, autoConnectOnStartup: true }
+    const direct = { id: 'direct', name: '直连', kind: 'direct', host: 'host', port: 47390, fingerprint: 'a'.repeat(64) } as const
+    const ssh = vi.mocked(connectSshTarget)
+    const close = vi.fn()
+    ssh.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close })
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    const id = target.id
+    try {
+      await writeTargets(userData, [target, direct])
+      await router.invoke('target.connect', { id })
+      const disabling = router.invoke('target.setEnabled', { id, enabled: false })
+      await expect(router.invoke('target.connect', { id, startup: true })).rejects.toMatchObject({ code: 'target_disabled' })
+      await disabling
+      expect(close).toHaveBeenCalledOnce()
+      expect(await readTargets(userData)).toContainEqual({ ...target, enabled: false })
+      expect(await router.invoke('targets.list', undefined)).toContainEqual({ ...target, enabled: false, connectionState: 'idle' })
+      await expect(router.invoke('target.connect', { id })).rejects.toMatchObject({ code: 'target_disabled' })
+      await expect(router.invoke('target.test', target)).rejects.toMatchObject({ code: 'target_disabled' })
+      expect(ssh).toHaveBeenCalledOnce()
+
+      await router.invoke('target.setEnabled', { id: direct.id, enabled: false })
+      await expect(router.invoke('target.connect', { id: direct.id })).rejects.toMatchObject({ code: 'target_disabled' })
+      await router.invoke('target.setEnabled', { id, enabled: true })
+      expect(ssh).toHaveBeenCalledOnce()
+      await router.invoke('target.connect', { id })
+      expect(ssh).toHaveBeenCalledTimes(2)
+
+      vi.useFakeTimers()
+      ssh.mock.calls[1]![0].hooks.onClose(new Error('连接中断'))
+      await router.invoke('target.setEnabled', { id, enabled: false })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(ssh).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+      await router.invoke('target.disconnect', { id })
+      ssh.mockReset()
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('禁用时中止手动拨号，迟到的连接不能恢复为就绪', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-disable-dial-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const target: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22,
+      username: 'user', auth: { kind: 'agent' } }
+    const ssh = vi.mocked(connectSshTarget)
+    const close = vi.fn()
+    let finish!: () => void
+    ssh.mockImplementation(() => new Promise((resolve) => {
+      finish = () => resolve({ request: vi.fn(), codexSend: vi.fn(), close })
+    }))
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    try {
+      await writeTargets(userData, [target])
+      const connecting = router.invoke('target.connect', { id: target.id })
+      await vi.waitFor(() => expect(ssh).toHaveBeenCalledOnce())
+      await router.invoke('target.setEnabled', { id: target.id, enabled: false })
+      expect(ssh.mock.calls[0]?.[0].signal?.aborted).toBe(true)
+      finish()
+      await connecting
+      expect(close).toHaveBeenCalledOnce()
+      expect(await router.invoke('targets.list', undefined)).toContainEqual({ ...target, enabled: false, connectionState: 'idle' })
+    } finally {
+      await router.invoke('target.disconnect', { id: target.id })
+      ssh.mockReset()
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   it('三种 Agent 共用项目 CLI，电脑项目登记和移除仅作用于授权的连接', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-agent-projects-'))
     const originalUserData = backendConfig.userData

@@ -244,18 +244,24 @@ export class TargetManager {
     session.link = null
     this.closeBrowserPreviews(session.id)
     previousLink?.close()
-    const controller = startup ? new AbortController() : null
+    const controller = new AbortController()
     session.connectController = controller
-    const signal = controller?.signal
+    const { signal } = controller
     const current = session
 
     const loadAndOpen = async (): Promise<void> => {
       const saved = target.kind === 'local' ? null : await this.readSecret(target.id, this.options.userData)
-      if (generation !== current.generation || signal?.aborted) return
+      if (generation !== current.generation || signal.aborted) return
       current.credentials = { ...saved, ...credentials }
-      await this.open(current, generation, { signal })
+      await this.open(current, generation, { signal, startup })
     }
-    if (!controller) return loadAndOpen()
+    if (!startup) {
+      try {
+        return await loadAndOpen()
+      } finally {
+        if (current.connectController === controller) current.connectController = null
+      }
+    }
 
     let stop!: () => void
     const stopped = new Promise<void>((resolve) => { stop = resolve })
@@ -659,11 +665,13 @@ export class TargetManager {
     }
   }
 
-  private async open(session: Session, generation: number, { signal, forceReplace, autoRetry }: {
+  private async open(session: Session, generation: number, { signal, forceReplace, autoRetry, startup }: {
     signal?: AbortSignal
     forceReplace?: boolean
     autoRetry?: boolean
+    startup?: boolean
   }): Promise<void> {
+    const retryOnFailure = !startup && !forceReplace
     const isCurrent = () => generation === session.generation && session.desired && !signal?.aborted
     let opened = false
     const connectedTarget = session.target
@@ -703,7 +711,7 @@ export class TargetManager {
           session.attempt = 0
         }
         session.readyAt = undefined
-        this.handleFailure(session, err ?? '连接已断开', wasReady || !signal, wasReady)
+        this.handleFailure(session, err ?? '连接已断开', wasReady || retryOnFailure, wasReady)
       },
     }
 
@@ -733,6 +741,7 @@ export class TargetManager {
             appVersion: this.options.appVersion,
             gate: this.gate,
             signal,
+            startup,
             ...(forceReplace ? { forceReplace } : {}),
           }, this.createSsh, this.createDirect)
 
@@ -792,7 +801,7 @@ export class TargetManager {
       }
     } catch (err) {
       if (!isCurrent() || session.retryTimer) return
-      this.handleFailure(session, err, !signal)
+      this.handleFailure(session, err, retryOnFailure)
     }
   }
 
@@ -881,7 +890,12 @@ export class TargetManager {
     const timer = setTimeout(() => {
       session.retryTimer = null
       if (!session.desired) return
-      const task = this.open(session, ++session.generation, { autoRetry: true }).finally(() => {
+      const controller = new AbortController()
+      session.connectController = controller
+      const task = this.open(session, ++session.generation, {
+        signal: controller.signal, autoRetry: true,
+      }).finally(() => {
+        if (session.connectController === controller) session.connectController = null
         if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
       })
       this.connecting.set(session.id, { target: session.target, credentials: session.credentials, remember: false, task })

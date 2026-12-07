@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { t } from '@qn/codex-client'
+import { isTargetDisabled, t } from '@qn/codex-client'
 import { LOCAL_TARGET, type AgentKind, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
@@ -278,6 +278,10 @@ export default function App() {
     const latest = useTargets.getState()
     const target = latest.targets.find((item) => item.id === id)
     if (!target) return
+    if (isTargetDisabled(target)) {
+      useTargets.setState({ notice: t('目标已禁用，请在电脑的连接设置中启用。') })
+      return
+    }
     const state = latest.states[id]?.state ?? 'idle'
     if (state === 'ready' || state === 'connecting' || state === 'deploying') return
     if (target.kind === 'ssh' && target.auth.kind !== 'agent') {
@@ -333,6 +337,7 @@ export default function App() {
   }
 
   const onSaved = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => {
+    if (isTargetDisabled(target)) return
     setRememberPrefs((prefs) => ({ ...prefs, [target.id]: credentials.remember === true }))
     if (targetForm.fromWizard && !targetForm.editing) setWizard({ step: 'project', targetId: target.id })
     else if (!targetForm.editing) finishFirstRun()

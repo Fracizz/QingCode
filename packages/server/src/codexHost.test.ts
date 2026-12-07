@@ -227,7 +227,7 @@ function harness() {
   return { host, request, messages, broadcasts, logs }
 }
 
-it('握手使用产品名，子进程 stderr 只记录固定摘要', async () => {
+it('握手使用产品名和固定版本，子进程 stderr 只记录固定摘要', async () => {
   const { host, logs } = harness()
   const codexPath = JSON.stringify([process.execPath, '-e', `
     const readline = require('node:readline');
@@ -239,7 +239,9 @@ it('握手使用产品名，子进程 stderr 只记录固定摘要', async () =>
   `])
   try {
     const opened = await host.open({ codexPath })
-    expect(opened.initialize).toMatchObject({ clientInfo: { name: 'qingcode-next', title: 'QingCode Next' } })
+    expect(opened.initialize).toMatchObject({
+      clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+    })
     await vi.waitFor(() => expect(logs).toContain('codex app-server 有诊断输出'))
     expect(logs.join('\n')).not.toContain('synthetic stderr marker')
   } finally {

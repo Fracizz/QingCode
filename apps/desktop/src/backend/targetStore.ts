@@ -50,6 +50,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
     port: x.port,
     username: x.username,
     auth,
+    ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
     ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
     ...(agentProjects ? { agentProjects } : {}),
@@ -89,7 +90,11 @@ function parseDirectTarget(x: unknown): DirectTarget | null {
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
   const note = isTargetNote(x.note) ? x.note.trim() : ''
   // token 只在 secrets 里，白名单重建避免写回磁盘。
-  return { id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint, ...(note ? { note } : {}) }
+  return {
+    id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint,
+    ...(note ? { note } : {}),
+    ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
+  }
 }
 
 function parseRemoteTarget(x: unknown): SshTarget | DirectTarget | null {
@@ -125,9 +130,9 @@ export function upsertTarget(
   newId: string
 ): { targets: Target[]; target: SshTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
-  // 编辑连接表单时保留单独管理的自动连接和直连设置。
+  // 编辑连接表单时保留单独管理的启用状态、自动连接和直连设置。
   const previous = targets.find((t) => t.id === id)
-  const { autoConnectOnStartup, direct, note: previousNote } = previous?.kind === 'ssh' ? previous : {}
+  const { enabled, autoConnectOnStartup, direct, note: previousNote } = previous?.kind === 'ssh' ? previous : {}
   const agentProjects = input.agentProjects ?? (previous?.kind === 'ssh' ? previous.agentProjects : undefined)
   const note = input.note ?? previousNote
   const next: SshTarget = {
@@ -139,6 +144,7 @@ export function upsertTarget(
     port: input.port,
     username: input.username,
     auth: input.auth,
+    ...(enabled !== undefined ? { enabled } : {}),
     ...(autoConnectOnStartup !== undefined ? { autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
     ...(agentProjects ? { agentProjects } : {}),
@@ -157,7 +163,8 @@ export function upsertDirectTarget(
 ): { targets: Target[]; target: DirectTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
   const previous = targets.find((t) => t.id === id)
-  const note = input.note ?? (previous?.kind === 'direct' ? previous.note : undefined)
+  const { enabled, note: previousNote } = previous?.kind === 'direct' ? previous : {}
+  const note = input.note ?? previousNote
   const next: DirectTarget = {
     id,
     kind: 'direct',
@@ -166,6 +173,7 @@ export function upsertDirectTarget(
     host: input.host,
     port: input.port,
     fingerprint: input.fingerprint,
+    ...(enabled !== undefined ? { enabled } : {}),
   }
   const list = [...targets]
   const existing = list.findIndex((t) => t.id === id)

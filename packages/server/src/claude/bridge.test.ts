@@ -184,7 +184,7 @@ function harness(options: {
     ]),
   }
   if (options.loadSdk) mockSdk.query.mockImplementation(deps.query)
-  const bridge = new ClaudeBridge(hub, '0.0.1', {
+  const bridge = new ClaudeBridge(hub, {
     deps: options.loadSdk ? undefined : deps,
     sessionReader: options.sessionReader,
     stateDir: options.stateDir,

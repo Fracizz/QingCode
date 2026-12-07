@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Download, Monitor, Server } from 'lucide-react'
 import type { AgentInstallResult, AgentInstallSource, ServerParams, WorkspaceMethods } from '@qn/protocol'
-import { agentAuthStatusLabel, agentCapabilityGuidance, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
+import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
   SettingsAgentKind,
@@ -447,7 +447,8 @@ function TargetCard({
   const chosen = settings.defaultAgents[target.id]
   const chosenInfo = chosen ? SETTINGS_AGENT_INFO.find((info) => info.id === chosen) : undefined
   const chosenDisabled = !!chosen && !agentPrefs(settings, target.id, chosen).enabled
-  const canConnect = !connected && !isTargetBusy(state)
+  const disabled = isTargetDisabled(target)
+  const canConnect = !disabled && !connected && !isTargetBusy(state)
 
   return (
     <section aria-label={name} className="space-y-2">
@@ -463,7 +464,7 @@ function TargetCard({
           </button>
         )}
         <span className="flex shrink-0 items-center gap-1.5 text-ui-xs text-qn-muted">
-          <StatusDot className={targetDotClass[state]} />{targetStateLabel[state]}
+          <StatusDot className={targetDotClass[state]} />{disabled ? t('已禁用') : targetStateLabel[state]}
         </span>
       </header>
       {showDefault && (

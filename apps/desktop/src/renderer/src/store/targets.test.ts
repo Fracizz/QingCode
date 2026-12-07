@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LOCAL_TARGET, type SshTarget, type TargetStateEvent } from '../../../shared/backendApi'
-import { hasUnseenSshFailure, useTargets } from './targets'
+import { hasUnseenSshFailure, restoreTargetConnection, useTargets } from './targets'
 
 const backend = vi.hoisted(() => ({ call: vi.fn(), on: vi.fn(), onBackendRestart: vi.fn() }))
 vi.mock('../lib/backend', async (importOriginal) => ({
@@ -75,6 +75,19 @@ it('先恢复上次目标和侧栏主机，后台有空位时再连接其他主�
   } finally {
     for (const resolve of pending.values()) resolve()
   }
+})
+
+it('已禁用的主机跳过上次目标恢复、后台连接和手动连接', async () => {
+  const target: SshTarget = { id: 'disabled', name: '远程', kind: 'ssh', host: 'host', port: 22,
+    username: 'user', auth: { kind: 'agent' }, enabled: false, autoConnectOnStartup: true }
+  vi.stubGlobal('localStorage', { getItem: () => target.id })
+  backend.call.mockClear()
+  useTargets.setState({ targets: [LOCAL_TARGET, target], sidebarIds: [target.id], states: { local: { id: 'local', state: 'ready' } } })
+  useTargets.getState().connectOnStartup(true)
+  await expect(restoreTargetConnection(target.id, true)).resolves.toBe(false)
+  await useTargets.getState().connect(target.id)
+  expect(useTargets.getState().selectedId).toBe('local')
+  expect(backend.call).not.toHaveBeenCalled()
 })
 
 it('SSH 连接失败的侧栏红点：查看后或关闭自动连接即熄灭，再次失败重新提醒', () => {

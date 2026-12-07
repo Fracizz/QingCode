@@ -20,6 +20,7 @@ import {
   interruptTurn,
   interruptTurnIdOf,
   isStreamDelta,
+  isTargetDisabled,
   isCodexHistoryMissing,
   isOversizeHistoryResponse,
   isMessageDeliveryUnconfirmed,
@@ -1808,6 +1809,10 @@ export const useApp = create<AppState>((set, get, api) => {
     requestConnect: (id) => {
       const target = get().targets.find((item) => item.id === id)
       if (!target) return
+      if (isTargetDisabled(target)) {
+        set({ notice: t('目标已禁用，请在电脑的连接设置中启用。') })
+        return
+      }
       if (target.kind === 'ssh' && target.auth.kind === 'password') {
         // 电脑上已保存密码时直接连（backend 合并已保存凭据）；认证失败再弹框让用户重输。
         if (!target.hasSavedSecret) {
@@ -1843,6 +1848,7 @@ export const useApp = create<AppState>((set, get, api) => {
     cancelCredentials: () => set({ credential: null }),
 
     connect: async (id, credentials) => {
+      if (isTargetDisabled(get().targets.find((target) => target.id === id))) return
       const conn = activeConnection(get())
       if (!conn) {
         set({ error: t('尚未选择电脑') })
@@ -1865,6 +1871,12 @@ export const useApp = create<AppState>((set, get, api) => {
       } catch (err) {
         if (epoch !== desktopConnection.desktopEpoch) return
         desktopConnection.markRepairError(conn, epoch, err)
+        if (errorCode(err) === 'target_disabled') {
+          set({ notice: friendlyError(err, t('目标已禁用，请在电脑的连接设置中启用。')) })
+          void get().loadTargets()
+          return
+        }
+        if (isTargetDisabled(get().targets.find((target) => target.id === id))) return
         const message = hostKeyMessage(err, t('连接失败'))
         set((state) => ({
           targetErrors: { ...state.targetErrors, [id]: message },
@@ -2616,7 +2628,7 @@ export const useApp = create<AppState>((set, get, api) => {
             session.resumedCodexThreads.clear()
             return { ...session, opened: false }
           })
-          await connectSavedTarget(conn, targetId)
+          await connectSavedTarget(conn, targetId, get().targets)
           return isCurrent() && !archived() ? loadHistory() : false
         }
       }
@@ -3110,6 +3122,30 @@ export const useApp = create<AppState>((set, get, api) => {
         case 'mobile.terminal': {
           const desktopId = get().activeId
           if (desktopId) deliverTerminalEvent(desktopId, event.payload)
+          return
+        }
+        case 'target.enabled': {
+          const payload = event.payload
+          if (!isRecord(payload) || typeof payload.id !== 'string' || typeof payload.enabled !== 'boolean') return
+          const { id, enabled } = payload
+          const needsRead = targetListRead?.pending || !get().targets.some((target) => target.id === id)
+          targetListRead = undefined
+          const update = (target: Target): Target => target.kind !== 'local' && target.id === id ? { ...target, enabled } : target
+          set((state) => {
+            const errors = { ...state.targetErrors }
+            delete errors[id]
+            return {
+              targets: state.targets.map(update),
+              cachedQuotaTargets: state.cachedQuotaTargets.map(update),
+              ...(!enabled ? {
+                targetErrors: errors,
+                targetStates: applyTargetState(state.targetStates, { id, state: 'idle' }),
+                connectingId: state.connectingId === id ? null : state.connectingId,
+                credential: state.credential?.targetId === id ? null : state.credential,
+              } : {}),
+            }
+          })
+          if (needsRead) void get().loadTargets()
           return
         }
         case 'target.state': {

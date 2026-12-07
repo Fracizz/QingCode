@@ -473,6 +473,18 @@ describe('模拟网关全链路', () => {
 
     state().requestConnect('ssh-93')
     expect(state().credential?.targetId).toBe('ssh-93')
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'ssh-93', enabled: false } })
+    expect(state().credential).toBeNull()
+    const disabledRpc = vi.spyOn(gateway, 'rpc')
+    state().requestConnect('ssh-93')
+    await state().connect('ssh-93', {})
+    expect(disabledRpc.mock.calls.some(([, method]) => method === 'target.connect')).toBe(false)
+    expect(state().notice).toContain('目标已禁用')
+    disabledRpc.mockRestore()
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'ssh-93', enabled: true } })
+
+    state().requestConnect('ssh-93')
+    expect(state().credential?.targetId).toBe('ssh-93')
     await state().submitCredentials('', false)
     await wait(320)
     expect(state().targetStates['ssh-93']?.state).toBe('ready')

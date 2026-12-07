@@ -17,12 +17,13 @@ export type SshTarget = {
   port: number
   username: string
   auth: SshAuth
+  enabled?: boolean
   /** 仅 targets.list 附带：电脑上是否已保存可用的密码/口令（只有布尔值，明文不出电脑） */
   hasSavedSecret?: boolean
 }
 
 export type LocalTarget = { id: 'local'; kind: 'local'; name: string }
-export type DirectTarget = { id: string; kind: 'direct'; name: string; host: string; port: number }
+export type DirectTarget = { id: string; kind: 'direct'; name: string; host: string; port: number; enabled?: boolean }
 export type Target = LocalTarget | SshTarget | DirectTarget
 
 export type { TargetState, TargetStateEvent } from '@qn/codex-client'

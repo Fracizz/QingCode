@@ -261,7 +261,7 @@
   position: absolute;
   top: 8px;
   right: 8px;
-  color: var(--color-qn-accent);
+  color: var(--color-qn-ok);
 }
 
 /* 工具步骤：一行紧凑摘要，点开看细节。 */

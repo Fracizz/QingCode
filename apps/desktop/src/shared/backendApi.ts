@@ -38,6 +38,8 @@ export type SshTarget = {
   username: string
   auth: SshAuth
   agentProjects?: AgentProjectAccess
+  /** 缺省为启用，兼容旧连接。 */
+  enabled?: boolean
   /** 旧连接未保存此项时默认开启。 */
   autoConnectOnStartup?: boolean
   /** 已经 SSH 开启的直连加速：连接时先试 TLS 直连，失败回退 SSH；授权 token 存 secrets（directToken） */
@@ -87,6 +89,7 @@ export type DirectTarget = {
   note?: string
   host: string
   port: number
+  enabled?: boolean
   /** 证书 DER 的 SHA-256，小写十六进制 */
   fingerprint: string
 }
@@ -291,6 +294,7 @@ export interface BackendMethods {
   'targets.list': { params: void; result: Array<Target & TargetListState> }
   'targets.save': { params: SshTargetInput | DirectTargetInput; result: SshTarget | DirectTarget }
   'targets.remove': { params: { id: string }; result: void }
+  'target.setEnabled': { params: { id: string; enabled: boolean }; result: void }
   'target.setAutoConnectOnStartup': { params: { id: string; enabled: boolean }; result: void }
   'target.connect': {
     params: { id: string; password?: string; passphrase?: string; remember?: boolean; startup?: boolean }
@@ -358,6 +362,7 @@ export interface BackendEvents {
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  'target.enabled': { id: string; enabled: boolean }
   'browserPreview.closed': { id: string }
   'target.nodeInstallProgress': { operationId: string; phase: SshNodeInstallPhase }
   'hostKey.prompt': HostKeyPrompt

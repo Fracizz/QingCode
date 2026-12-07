@@ -45,7 +45,7 @@ async function errorCodes(create: (hub: AgentHostHub) => AgentHost): Promise<Map
 }
 
 const hosts = {
-  claude: (hub: AgentHostHub) => new ClaudeBridge(hub, '0', {
+  claude: (hub: AgentHostHub) => new ClaudeBridge(hub, {
     resolve: () => ({ path: '/fake/claude', version: '0' }),
     deps: {
       query: () => { throw new Error('不应启动对话') },
@@ -53,7 +53,7 @@ const hosts = {
       getSessionMessages: async () => [],
     },
   }),
-  pi: (hub: AgentHostHub) => createPiHost(hub, '0', {
+  pi: (hub: AgentHostHub) => createPiHost(hub, {
     resolve: () => ({ command: 'pi', args: [], shell: false, path: 'pi', version: '0' }),
     listSessions: async () => [],
     createRpc: () => { throw new Error('不应启动进程') },

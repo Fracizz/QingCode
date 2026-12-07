@@ -58,10 +58,17 @@ function readCredentials(params: Record<string, unknown>): TargetCredentials {
 
 const DEFAULT_DIRECT_LISTEN = '47390'
 
+function assertTargetEnabled(target: Target | undefined): void {
+  if (target && target.kind !== 'local' && target.enabled === false) {
+    throw new RouterError('target_disabled', '目标已禁用，请在电脑的连接设置中启用。')
+  }
+}
+
 async function requireSshTarget(id: string): Promise<SshTarget> {
   const target = (await readTargets(backendConfig.userData)).find((item) => item.id === id)
   if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
   if (target.kind !== 'ssh') throw new RouterError('invalid_params', '此操作需要 SSH 目标')
+  assertTargetEnabled(target)
   return target
 }
 
@@ -87,7 +94,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
-  const nodeInstalls = new Map<string, { controller: AbortController; hostKey?: string; finishing: boolean }>()
+  const nodeInstalls = new Map<string, { controller: AbortController; targetId?: string; hostKey?: string; finishing: boolean }>()
   registerPluginMethods(router, manager, backendConfig.userData)
   registerUsageReportMethods(router, backendConfig.userData,
     (id, agent, configDir, refresh, timeZone) => manager.readCcusage(id, agent, configDir, refresh, timeZone),
@@ -121,41 +128,71 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     })
   })
 
+  router.register('target.setEnabled', (params) => {
+    const id = requireId(params)
+    const { enabled } = params
+    if (typeof enabled !== 'boolean') throw new RouterError('invalid_params', 'enabled 必须是布尔值')
+    return withTargetMutation(backendConfig.userData, async (current, write) => {
+      const target = current.find((item) => item.id === id)
+      if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
+      if (target.kind === 'local') throw new RouterError('invalid_params', '只有远程目标支持此设置')
+      if ((target.enabled !== false) === enabled) return
+      await write(current.map((item) => item.id === id ? { ...target, enabled } : item))
+      if (!enabled) {
+        manager.disconnect(id)
+        for (const job of nodeInstalls.values()) {
+          if (job.targetId === id && !job.finishing) job.controller.abort()
+        }
+      }
+      router.emit('target.enabled', { id, enabled })
+    })
+  })
+
   router.register('target.connect', async (params) => {
     const id = requireId(params)
     if (!isRecord(params)) throw new RouterError('invalid_params', '连接参数无效')
     const credentials = readCredentials(params)
     const remember = params.remember === true
 
+    const connect = (target: Target | undefined) => {
+      if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
+      const startup = target.kind !== 'local' && params.startup === true
+      if (target.kind === 'ssh') {
+        // 自动连接偏好单独管理，修改它不应让进行中的同一连接失去复用。
+        const { autoConnectOnStartup: _preference, ...transportTarget } = target
+        target = transportTarget
+      }
+      return manager.connect(target, credentials, remember, startup).catch((err: unknown) => {
+        emit('target.state', {
+          id,
+          state: 'error',
+          detail: redactToken(err instanceof Error ? err.message : String(err)),
+        })
+      })
+    }
+    if (id === LOCAL_TARGET.id) return connect(LOCAL_TARGET)
+
     const attempt = Symbol()
     connecting.set(id, attempt)
-    let target: Target | undefined
     try {
-      target = id === 'local' ? LOCAL_TARGET : (await readTargets(backendConfig.userData)).find((item) => item.id === id)
-      if (connecting.get(id) !== attempt) return
+      // 在同一队列检查启用状态并发起连接。拨号和凭据保存须在队列外等待。
+      const started = await withTargetMutation(backendConfig.userData, async (targets) => {
+        const target = targets.find((item) => item.id === id)
+        assertTargetEnabled(target)
+        if (connecting.get(id) !== attempt) return
+        connecting.delete(id)
+        return { task: connect(target) }
+      })
+      await started?.task
     } finally {
       if (connecting.get(id) === attempt) connecting.delete(id)
     }
-    if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
-
-    const startup = target.kind !== 'local' && params.startup === true
-    if (target.kind === 'ssh') {
-      // 这个偏好仅用于启动调度，修改它不应让进行中的同一连接失去复用。
-      const { autoConnectOnStartup: _preference, ...transportTarget } = target
-      target = transportTarget
-    }
-    await manager.connect(target, credentials, remember, startup).catch((err: unknown) => {
-      emit('target.state', {
-        id,
-        state: 'error',
-        detail: redactToken(err instanceof Error ? err.message : String(err)),
-      })
-    })
   })
 
   router.register('target.test', async (params) => {
     const input = validateTargetInput(params)
     const credentials = readCredentials(params)
+    if (input.id) await requireSshTarget(input.id)
     try {
       return await manager.test({ ...input, id: input.id ?? '', kind: 'ssh' }, credentials)
     } catch (err) {
@@ -169,7 +206,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     const operationId = requireOperationId(params)
     if (nodeInstalls.has(operationId)) throw new RouterError('target_busy', 'Node.js 安装正在进行')
     const credentials = readCredentials(params)
-    const job: { controller: AbortController; hostKey?: string; finishing: boolean } = {
+    const job: { controller: AbortController; targetId?: string; hostKey?: string; finishing: boolean } = {
       controller: new AbortController(), finishing: false,
     }
     // 读取已保存目标时也允许取消。
@@ -178,9 +215,12 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       let target: SshTarget
       if ('input' in params) {
         const input = validateTargetInput(params.input)
+        job.targetId = input.id
+        if (input.id) await requireSshTarget(input.id)
         target = { ...input, id: input.id ?? '', kind: 'ssh' }
       } else {
-        target = await requireSshTarget(requireId(params))
+        job.targetId = requireId(params)
+        target = await requireSshTarget(job.targetId)
       }
       job.controller.signal.throwIfAborted()
       const hostKey = JSON.stringify([target.host.toLowerCase(), target.port, target.username])
@@ -366,11 +406,16 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       }
     }
     const forward = async (value: unknown) => {
-      if (method === 'schedule.upsert' && isRecord(value) && typeof value.threadId === 'string') {
-        // 旧目标会忽略新增字段，必须在写入前确认它识别继续对话的任务。
-        const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
-        if (!isRecord(capabilities) || capabilities.continueThread !== true) {
-          throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
+      if (method === 'schedule.upsert' && isRecord(value)) {
+        const continuing = typeof value.threadId === 'string'
+        const hasSkills = Array.isArray(value.skills) && value.skills.length > 0
+        if (continuing || hasSkills) {
+          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话或技能。
+          const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
+          if (!isRecord(capabilities) || (continuing && capabilities.continueThread !== true) ||
+            (hasSkills && capabilities.skills !== true)) {
+            throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
+          }
         }
       }
       return manager.request(targetId, method, value)

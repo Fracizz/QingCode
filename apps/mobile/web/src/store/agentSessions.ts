@@ -1,4 +1,4 @@
-import { isMessageDeliveryUnconfirmed, loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
+import { isMessageDeliveryUnconfirmed, isTargetDisabled, loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../agents'
 import { getGateway, serverRpc } from '../client'
@@ -6,7 +6,7 @@ import { NativeRequestError } from '../native'
 import { agentOpenErrorText, errorCode, friendlyError, isRecord } from '../state'
 import type { AgentSession, AppState } from '../store'
 import { attachResult, maxSeq, openSeq, reconnectDelay } from '../transport'
-import type { AgentKind, Connection } from '../types'
+import type { AgentKind, Connection, Target } from '../types'
 import { activeConnection, isCachedAddress, sendKey, type SendAddress } from './chatState'
 
 const REPLAY_COMPLETION_TIMEOUT_MS = 10_000
@@ -39,13 +39,18 @@ export function isRetryableSessionRecovery(err: unknown): boolean {
 
 export function disconnectedHostMessage(state: AppState, targetId: string): string {
   const target = state.targets.find(({ id }) => id === targetId)
+  if (isTargetDisabled(target)) return t('目标已禁用，请在电脑的连接设置中启用。')
   return state.targetErrors[targetId] ?? (target
     ? t('主机「{name}」未连接', { name: target.kind === 'local' ? t('本机') : target.name })
     : t('项目主机未连接'))
 }
 
-export const connectSavedTarget = (conn: Connection, targetId: string): Promise<unknown> =>
-  getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
+export async function connectSavedTarget(conn: Connection, targetId: string, targets: Target[]): Promise<unknown> {
+  if (isTargetDisabled(targets.find(({ id }) => id === targetId))) {
+    throw new NativeRequestError(t('目标已禁用，请在电脑的连接设置中启用。'), 'target_disabled')
+  }
+  return getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
+}
 
 export type AgentSessionActions = {
   ensureOpen: (targetId: string, agent?: AgentKind, options?: { waitFor?: 'agent' | 'replay' }) => Promise<boolean>
@@ -512,7 +517,7 @@ export function createAgentSessions({
         attached = await attach()
       } catch (err) {
         if (!isCurrent() || !canReconnectTarget() || !isTargetDisconnected(err)) throw err
-        await connectSavedTarget(conn, session.targetId)
+        await connectSavedTarget(conn, session.targetId, get().targets)
         if (!isCurrent()) return
         attached = await attach()
       }

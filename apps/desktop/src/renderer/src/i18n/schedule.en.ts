@@ -1,5 +1,7 @@
 export default {
   '定时任务': 'Scheduled tasks',
+  '选择技能': 'Select skill',
+  '当前项目没有可选技能': 'No skills available in this project',
   '切换定时任务面板': 'Toggle scheduled tasks',
   '新建任务': 'New task',
   '新建定时任务': 'New scheduled task',

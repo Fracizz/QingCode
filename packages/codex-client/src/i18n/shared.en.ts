@@ -424,6 +424,7 @@ export default {
   '连接中': 'Connecting',
   '未启动': 'Not started',
   '已禁用': 'Disabled',
+  '目标已禁用，请在电脑的连接设置中启用。': 'This target is disabled. Enable it in the desktop connection settings.',
   '已取消': 'Cancelled',
   '（选填）': ' (optional)',
   '是': 'Yes',

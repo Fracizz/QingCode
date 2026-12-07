@@ -140,7 +140,7 @@ describe('readTargets / writeTargets', () => {
     }
   })
 
-  it('单独保存 SSH 自动连接偏好，编辑连接后仍可读回并重新开启', async () => {
+  it('单独保存 SSH 启用状态和自动连接偏好，编辑连接后仍可读回并重新开启', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-target-auto-connect-'))
     tempDirs.push(userData)
     const previous = backendConfig.userData
@@ -151,12 +151,15 @@ describe('readTargets / writeTargets', () => {
       expect(await readTargets(userData)).toContainEqual(target)
 
       await router.invoke('target.setAutoConnectOnStartup', { id: target.id, enabled: false })
+      await router.invoke('target.setEnabled', { id: target.id, enabled: false })
       await router.invoke('targets.save', { ...target, name: '新名称' })
-      const edited = { ...target, name: '新名称', autoConnectOnStartup: false }
+      const edited = { ...target, name: '新名称', autoConnectOnStartup: false, enabled: false }
       expect(await readTargets(userData)).toContainEqual(edited)
 
+      await router.invoke('target.setEnabled', { id: target.id, enabled: true })
+      expect(await readTargets(userData)).toContainEqual({ ...edited, enabled: true })
       await router.invoke('target.setAutoConnectOnStartup', { id: target.id, enabled: true })
-      expect(await readTargets(userData)).toContainEqual({ ...edited, autoConnectOnStartup: true })
+      expect(await readTargets(userData)).toContainEqual({ ...edited, autoConnectOnStartup: true, enabled: true })
     } finally {
       backendConfig.userData = previous
     }

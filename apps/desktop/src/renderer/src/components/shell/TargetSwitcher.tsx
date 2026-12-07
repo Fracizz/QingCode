@@ -19,7 +19,7 @@ import {
   Wifi,
   Zap,
 } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { canShowServerUpdate, isTargetActive, matchTarget, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { useProjects } from '../../store/projects'
@@ -217,6 +217,7 @@ export function ProjectHostPicker({
           {visible.length === 0 && <li><EmptyState className="py-4 leading-5">{t('没有匹配的目标')}</EmptyState></li>}
           {visible.map((target) => {
             const state = states[target.id]?.state ?? 'idle'
+            const stateLabel = isTargetDisabled(target) ? t('已禁用') : targetStateLabel[state]
             const inSidebar = shown.has(target.id)
             return (
               <li
@@ -237,14 +238,14 @@ export function ProjectHostPicker({
                     <span className="block truncate font-mono text-ui-xs leading-4 text-qn-muted">{targetSubtitle(target)}</span>
                   </span>
                   <span className={`shrink-0 text-ui-xs ${state === 'error' ? 'text-qn-danger' : 'text-qn-muted'}`}>
-                    {targetStateLabel[state]}
+                    {stateLabel}
                   </span>
                   {inSidebar && <Check size={14} className="shrink-0 text-qn-brand group-hover:hidden" aria-label={t('已在侧栏')} />}
                 </button>
                 <div className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex group-has-[[data-state=open]]:flex">
                   <TargetMenu target={target} actions={{ ...actions, onEdit: (edited) => run(() => actions.onEdit(edited)) }} inSidebar={false} />
                 </div>
-                <StatusDot className={targetDotClass[state]} title={targetStateLabel[state]} />
+                <StatusDot className={targetDotClass[state]} title={stateLabel} />
               </li>
             )
           })}
@@ -286,8 +287,9 @@ export function TargetSectionHeader({
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const [menuOpen, setMenuOpen] = useState(false)
   const active = isTargetActive(state)
+  const disabled = isTargetDisabled(target)
   const showState = collapsed || state !== 'ready'
-  const stateLabel = targetStateLabel[state]
+  const stateLabel = disabled ? t('已禁用') : targetStateLabel[state]
   const name = targetDisplayName(target)
   const connectionTip = [name, targetSubtitle(target), detail && state !== 'error' ? translateMessage(detail) : null]
     .filter(Boolean).join(' · ')
@@ -341,7 +343,7 @@ export function TargetSectionHeader({
           <IconButton label={addLabel} size="sm" tooltip={false} data-qn-tip={addLabel} onClick={() => openPicker(target.id)}>
             <FolderPlus size={14} />
           </IconButton>
-          {active ? (
+          {disabled ? null : active ? (
             target.kind !== 'local' && (
               <IconButton label={disconnectLabel} size="sm" tooltip={false} data-qn-tip={disconnectLabel} onClick={() => actions.onDisconnect(target.id)}>
                 <Unplug size={14} />
@@ -383,7 +385,7 @@ export function TargetConnectError({ targetId, withName, onRetry }: { targetId: 
     return () => window.clearTimeout(timer)
   }, [reconnectStartedAt])
 
-  if (!error || (reconnectStartedAt !== undefined && visibleSince !== reconnectStartedAt)) return null
+  if (isTargetDisabled(target) || !error || (reconnectStartedAt !== undefined && visibleSince !== reconnectStartedAt)) return null
   // 按项目显示时在错误前加主机名。先翻译错误再拼接，确保能匹配译文。
   const message = withName && target ? `${targetDisplayName(target)}: ${translateMessage(error)}` : error
   return <ErrorNote message={message} variant="compact" className="mx-1 mb-1 mt-0.5" onRetry={onRetry}

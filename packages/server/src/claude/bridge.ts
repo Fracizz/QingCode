@@ -19,7 +19,6 @@ import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
-import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
@@ -218,10 +217,9 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
 
 export function createClaudeHost(
   hub: AgentHostHub,
-  version: string = VERSION,
   options: ClaudeBridgeOptions = {},
 ): AgentHost {
-  return new ClaudeBridge(hub, version, options)
+  return new ClaudeBridge(hub, options)
 }
 
 export class ClaudeBridge extends JsonRpcAgentHost {
@@ -248,10 +246,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   constructor(
     hub: AgentHostHub,
-    version: string = VERSION,
     private readonly options: ClaudeBridgeOptions = {},
   ) {
-    super(hub, version, 'claude-bridge', 'claude')
+    super(hub, 'claude-bridge', 'claude')
     this.usageProbe = options.usageProbe ?? !options.deps
     this.usageProbes = options.usageProbes ?? new Map()
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
