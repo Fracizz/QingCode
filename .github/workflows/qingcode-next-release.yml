@@ -133,7 +133,8 @@ jobs:
           test "$(lipo -archs "$executable")" = "$expected_arch"
           test -s "$app/Contents/Resources/server/qn-server.cjs"
           codesign --verify --deep --strict "$app"
-          node -e 'require("node:child_process").execFileSync(process.argv[1], ["--smoke", "--user-data-dir=" + process.env.RUNNER_TEMP + "/qn-smoke"], { stdio: "inherit", timeout: 45000 })' "$executable"
+          # 托管 macOS runner 的 EGL 初始化可能失败，启动检查使用软件渲染。
+          node -e 'require("node:child_process").execFileSync(process.argv[1], ["--smoke", "--disable-gpu", "--enable-logging=stderr", "--user-data-dir=" + process.env.RUNNER_TEMP + "/qn-smoke"], { stdio: "inherit", timeout: 45000 })' "$executable"
           hdiutil verify "$output/$QN_ARTIFACT"
       - name: Build Android web assets
         if: matrix.platform == 'android'
