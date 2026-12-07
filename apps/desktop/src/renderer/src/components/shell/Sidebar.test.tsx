@@ -321,13 +321,13 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     const openMenu = () => act(() => button('更多工作区操作').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
 
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看最近更新', '展开全部对话', '筛选', '项目管理', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '展开全部对话', '筛选', '项目管理', '新增项目'])
     const toggle = button('展开全部对话')
     expect(toggle.disabled).toBe(true)
     await act(() => search.click())
     width = 196
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看最近更新', '展开全部对话', '更多工作区操作', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '展开全部对话', '更多工作区操作', '新增项目'])
     expect(button('展开全部对话')).toBe(toggle)
     expect(search.getAttribute('aria-expanded')).toBe('true')
     expect(header.lastElementChild).toBe(add)
@@ -352,7 +352,7 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('项目管理')
     titleWidth = 50
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看最近更新', '展开全部对话', '筛选', '项目管理', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '展开全部对话', '筛选', '项目管理', '新增项目'])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -670,8 +670,9 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
   }
 })
 
-it('最近更新只在手动刷新时重新排列项目，切换模式可恢复手动顺序', async () => {
+it('工作区时钟按提示点切换排序操作，后台更新期间项目保持原位', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
@@ -699,45 +700,73 @@ it('最近更新只在手动刷新时重新排列项目，切换模式可恢复�
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
-    const recent = host.querySelector<HTMLButtonElement>('button[aria-label="查看最近更新"]')!
+    const recent = host.querySelector<HTMLButtonElement>('button[aria-label="按最近更新排序"]')!
+    const action = () => recent.getAttribute('aria-label')
+    const tip = () => document.querySelector('[role="tooltip"]')?.textContent
+    const pendingDot = () => recent.querySelector('span[aria-hidden="true"]')
     const project = (name: string) => host.querySelector(`[data-qn-tip="${name}"]`)!.closest('button')!
     const projectOrder = () => [...host.querySelectorAll('.qn-project-tree > [data-sort-row]')].map((row) => row.getAttribute('data-sort-row'))
-    expect(recent.getAttribute('aria-pressed')).toBe('false')
+    const updateActivity = (updatedAt: number) => act(() => useCodex.setState({ threadLists: {
+      [JSON.stringify(['local', cwd])]: { targetId: 'local', cwd, loading: false, error: null,
+        threads: threads.map((thread, index) => index === 0 ? { ...thread, updatedAt } : thread) },
+    } }))
+    expect(recent.dataset.active).toBe('false')
     expect(projectOrder()).toEqual([first.id, second.id, third.id])
+    await act(() => {
+      recent.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      vi.advanceTimersByTime(tooltipDelay)
+    })
+    expect(tip()).toBe('按最近更新排序')
     await act(() => recent.click())
-    expect(recent.getAttribute('aria-pressed')).toBe('true')
+    expect(recent.dataset.active).toBe('true')
     expect(localStorage.getItem('qn-sidebar-project-sort')).toBe('recent')
     expect(projectOrder()).toEqual([third.id, second.id, first.id])
     expect(project(third.name).hasAttribute('aria-keyshortcuts')).toBe(false)
-    expect(host.textContent).toContain('项目顺序已固定')
+    expect(recent.parentElement?.parentElement?.childElementCount).toBe(1)
+    await act(() => recent.focus())
+    expect(tip()).toBe('切回手动排序')
 
-    await act(() => useCodex.setState({ threadLists: {
-      [JSON.stringify(['local', cwd])]: { targetId: 'local', cwd, loading: false, error: null,
-        threads: threads.map((thread, index) => index === 0 ? { ...thread, updatedAt: 100 } : thread) },
-    } }))
+    await updateActivity(15)
+    expect(pendingDot()).toBeNull()
+    expect(action()).toBe('切回手动排序')
+    await updateActivity(100)
     expect(projectOrder()).toEqual([third.id, second.id, first.id])
-    expect(host.textContent).toContain('项目顺序有更新')
-    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '刷新排序')!.click())
+    expect(pendingDot()).not.toBeNull()
+    expect(action()).toBe('按最新活动重新排序')
+    expect(tip()).toBe('按最新活动重新排序')
+    await act(() => recent.click())
     expect(projectOrder()).toEqual([first.id, third.id, second.id])
-    expect(host.textContent).toContain('项目顺序已固定')
+    expect(pendingDot()).toBeNull()
+    expect(recent.dataset.active).toBe('true')
+    expect(action()).toBe('切回手动排序')
+    expect(document.activeElement).toBe(recent)
 
+    await act(() => useCodex.setState((state) => ({ threadLists: {
+      ...state.threadLists,
+      [JSON.stringify(['local', second.path])]: { targetId: 'local', cwd: second.path, loading: false, error: null,
+        threads: [{ ...threads[0]!, id: 'second-project-thread', cwd: second.path, updatedAt: 120 }] },
+    } })))
+    expect(pendingDot()).not.toBeNull()
     await pickFilter(host, '手动排序')
-    expect(recent.getAttribute('aria-pressed')).toBe('false')
+    expect(pendingDot()).toBeNull()
+    expect(recent.dataset.active).toBe('false')
     expect(projectOrder()).toEqual([first.id, second.id, third.id])
     expect(project(third.name).hasAttribute('aria-keyshortcuts')).toBe(true)
     await act(() => { project(third.name).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })) })
     expect(useProjects.getState().mixedOrder).toEqual([first.id, third.id, second.id])
     expect(useProjects.getState().byTarget.local?.projects.map(({ id }) => id)).toEqual([first.id, second.id, third.id])
     await pickFilter(host, '最近更新')
-    expect(recent.getAttribute('aria-pressed')).toBe('true')
+    expect(recent.dataset.active).toBe('true')
+    expect(projectOrder()).toEqual([second.id, first.id, third.id])
+    expect(pendingDot()).toBeNull()
     await act(() => recent.click())
-    expect(recent.getAttribute('aria-pressed')).toBe('false')
+    expect(recent.dataset.active).toBe('false')
     expect(localStorage.getItem('qn-sidebar-project-sort')).toBe('manual')
     expect(projectOrder()).toEqual([first.id, third.id, second.id])
 
-    const rows = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-busy]')]
+    const rows = () => [...host.querySelectorAll<HTMLButtonElement>(`[data-sort-row="${first.id}"] button[aria-busy]`)]
     const titles = () => rows().map((row) => row.textContent)
     expect(titles()).toEqual(['空闲一', '运行一', '运行二', '空闲二'])
     const zones = rows().map((row) => row.closest<HTMLElement>('[data-sort-row]')!)
@@ -783,6 +812,7 @@ it('最近更新只在手动刷新时重新排列项目，切换模式可恢复�
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
     useUi.setState({ recentProjectRecency: originalRecency })
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

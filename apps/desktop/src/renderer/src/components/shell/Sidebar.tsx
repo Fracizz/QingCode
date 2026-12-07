@@ -168,18 +168,19 @@ export function Sidebar({
   useLayoutEffect(() => {
     if (recent && !appliedRecency && latestRecency?.size) useUi.setState({ recentProjectRecency: latestRecency })
   }, [recent, appliedRecency, latestRecency])
-  const orderChanged = useProjects((state) => {
-    if (!recent || !appliedRecency || !latestRecency || appliedRecency === latestRecency) return false
+  const pendingRecency = useProjects((state) => {
+    if (!recent || !appliedRecency || !latestRecency || appliedRecency === latestRecency) return undefined
     const lists = grouped
       ? visibleTargetIds.map((id) => projectListOf(state, id).projects)
       : [mixedProjectsOf(state, visibleTargetIds)]
-    return lists.some((projects) => {
+    const orderChanged = lists.some((projects) => {
       const visible = projects.filter(({ hidden }) => !hidden)
       const current = sortByRecency(visible, appliedRecency, state.pinned)
       return sortByRecency(visible, latestRecency, state.pinned).some(({ id }, index) => id !== current[index]?.id)
     })
+    return orderChanged ? latestRecency : undefined
   })
-  const recentOrderHintId = useId()
+  const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : recent ? t('切回手动排序') : t('按最近更新排序')
   const startDraft = useCodex((s) => s.startDraft)
   const schedulesView = useDock((s) => s.view === 'schedules')
   const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView
@@ -361,14 +362,16 @@ export function Sidebar({
             <Search size={15} aria-hidden />
           </IconButton>
           <IconButton
-            label={t('查看最近更新')}
-            className={`${workspaceButtonClass} relative aria-pressed:bg-qn-active aria-pressed:text-qn-text`}
-            aria-pressed={recent}
-            aria-describedby={recent ? recentOrderHintId : undefined}
-            onClick={() => changeSort(recent ? 'manual' : 'recent')}
+            label={sortActionLabel}
+            className={`${workspaceButtonClass} relative data-[active=true]:bg-qn-active data-[active=true]:text-qn-text`}
+            data-active={recent}
+            onClick={() => {
+              if (pendingRecency) useUi.setState({ recentProjectRecency: pendingRecency })
+              else changeSort(recent ? 'manual' : 'recent')
+            }}
           >
             <Clock size={15} aria-hidden />
-            {orderChanged && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
+            {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
           </IconButton>
           <IconButton
             label={anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
@@ -411,13 +414,6 @@ export function Sidebar({
             <Plus size={15} aria-hidden />
           </IconButton>
         </div>
-        {recent && <div className="flex items-center justify-between gap-2 text-ui-xs">
-          <span id={recentOrderHintId} role="status" className="min-w-0 truncate text-qn-muted">
-            {orderChanged ? t('项目顺序有更新') : t('项目顺序已固定')}
-          </span>
-          <button type="button" className="qn-press min-h-7 shrink-0 rounded-md px-1.5 whitespace-nowrap text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-            onClick={() => useUi.setState({ recentProjectRecency: latestRecency ?? null })}>{t('刷新排序')}</button>
-        </div>}
       </div>
 
       <div id={searchId} role="search" hidden={!searchOpen} className="shrink-0 px-2 pb-1 pt-1"
