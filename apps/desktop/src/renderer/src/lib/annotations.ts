@@ -4,6 +4,7 @@ export type Annotation = {
   id: string
   quote: string
   comment: string
+  screenshotId?: string
 }
 
 /** 引用逐行加 "> "，空行也保留，避免多行引用被 Markdown 合并。 */

@@ -380,6 +380,15 @@
   line-height: 1.5;
 }
 
+.qn-dialog.qn-table-preview[data-placement="full"] > .qn-dialog-panel {
+  overflow: hidden;
+}
+
+.qn-table-preview > .qn-dialog-panel > :first-child {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
 /* 消息区其余文字保持原有层级，按所选字号与默认 14px 的差值一起增减，最小 8px。 */
 .qn-chat-surface .qn-body {
   --qn-chat-delta: calc(var(--chat-font, 16px) - 16px);

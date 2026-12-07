@@ -2,6 +2,7 @@ export default {
   '浏览器': 'Browser',
   '调整浏览器宽度': 'Resize browser panel',
   '网页地址': 'Page address',
+  '视口与缩放': 'Viewport and zoom',
   '网页视口': 'Page viewport',
   '自适应网页宽度': 'Fit page to panel',
   '平板预览（最大 768 CSS 像素）': 'Tablet preview (up to 768 CSS pixels)',

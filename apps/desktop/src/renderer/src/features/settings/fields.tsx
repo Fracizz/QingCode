@@ -150,9 +150,9 @@ export function Switch({
       disabled={disabled}
       aria-label={label}
       onCheckedChange={onChange}
-      className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-qn-outline bg-qn-field outline-none transition-colors focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-55 data-[state=checked]:border-qn-outline-hover data-[state=checked]:bg-qn-accent"
+      className="qn-settings-switch inline-flex h-5 w-9 shrink-0 items-center rounded-full"
     >
-      <RadixSwitch.Thumb className="block h-3.5 w-3.5 translate-x-0.5 rounded-full bg-qn-muted transition-transform data-[state=checked]:translate-x-[1.125rem] data-[state=checked]:bg-white" />
+      <RadixSwitch.Thumb className="block size-3.5 rounded-full data-[state=checked]:translate-x-4 motion-safe:transition-transform" />
     </RadixSwitch.Root>
   )
 }

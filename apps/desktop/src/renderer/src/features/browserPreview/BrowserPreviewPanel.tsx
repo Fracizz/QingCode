@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Globe, KeyRound, MousePointer2, RotateCw, X } from 'lucide-react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Check, Globe, KeyRound, MousePointer2, RotateCw, SlidersHorizontal, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { browserPreviewZoomShortcut, type BrowserCredentialOffer, type BrowserPreviewEvent, type BrowserPreviewZoomAction } from '../../../../shared/browserPreview'
 import type { BrowserPreviewDocument } from '../../store/browserPreview'
+import { Collapse } from '../../components/Collapse'
 import { Tip } from '../../components/primitives'
 import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { useBrowserPreviewObscured } from '../../hooks/useBrowserPreviewObscured'
@@ -81,6 +82,8 @@ function BrowserPreviewSurface({
   const [owner, setOwner] = useState<string | null>(null)
   const [zoom, setZoom] = useState(100)
   const [viewportWidth, setViewportWidth] = useState<number | null>(null)
+  const [viewControlsOpen, setViewControlsOpen] = useState(false)
+  const viewControlsId = useId()
   const [status, setStatus] = useState<PageStatus>('empty')
   const [canGoBack, setCanGoBack] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -594,6 +597,9 @@ function BrowserPreviewSurface({
         </IconButton>
         {browser?.credentials && !previewDocument && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
           onClick={() => { cancelPicking(); setHistoryQuery(null); setAccountsOpen(true) }}><KeyRound size={14} /></IconButton>}
+        {owner && showPage && <IconButton size="sm" label={t('视口与缩放')} tooltipSide="top"
+          aria-expanded={viewControlsOpen} aria-controls={viewControlsId} className="aria-expanded:bg-qn-active aria-expanded:text-qn-text"
+          onClick={() => setViewControlsOpen((value) => !value)}><SlidersHorizontal size={14} /></IconButton>}
         {/* 提示沿工具栏向左展开，避免被网页的原生视图遮挡。 */}
         <Tip label={pickBlock ?? selectLabel} side="left">
           <IconButton size="sm" ref={selectButton} label={selectLabel} tooltip={false}
@@ -604,8 +610,10 @@ function BrowserPreviewSurface({
         </Tip>
         {onClose && <IconButton size="sm" label={t('关闭浏览器')} onClick={onClose}><X size={14} /></IconButton>}
       </form>
-      {owner && showPage && <PreviewViewControls zoom={zoom} viewportWidth={viewportWidth} disabled={pageCovered}
-        onZoom={changeZoom} onViewportChange={setViewportWidth} />}
+      {owner && showPage && <Collapse id={viewControlsId} open={viewControlsOpen} className="shrink-0">
+        <PreviewViewControls zoom={zoom} viewportWidth={viewportWidth} disabled={pageCovered}
+          onZoom={changeZoom} onViewportChange={setViewportWidth} />
+      </Collapse>}
       {accountsOpen && browser?.credentials && <BrowserCredentialsDialog key={target} api={browser.credentials} target={target}
         currentOrigin={status === 'ready' && pageUrl ? parsePreviewAddress(pageUrl)?.origin : undefined}
         owner={status === 'ready' ? owner : null} trigger={accountButton} onClose={() => setAccountsOpen(false)} />}

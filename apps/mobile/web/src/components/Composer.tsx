@@ -7,7 +7,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, CornerDownLeft, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, CornerDownLeft, FileText, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -502,25 +502,33 @@ export function Composer({
         </div>
       )}
       {annotations.length > 0 && (
-        <div className="mb-2">
-          <div className="flex justify-end">
-            <Button variant="ghost" className="px-2 text-xs" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
-              {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })} {showAnnotations ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-            </Button>
-          </div>
+        <div className="mb-2 rounded-lg bg-qn-card text-sm">
+          <Button variant="ghost" className="group min-h-[44px] w-full justify-between px-3 text-left" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
+            <span className="inline-flex items-center gap-1 font-medium">
+              <MessageSquareText size={14} className="shrink-0 text-qn-muted" aria-hidden />
+              {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })}
+            </span>
+            <ChevronDown size={14} className="shrink-0 text-qn-muted group-aria-expanded:rotate-180" aria-hidden />
+          </Button>
           {showAnnotations && (
-            <div className="mt-1 max-h-36 space-y-2 overflow-y-auto">
+            <ul className="max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pb-2">
               {annotations.map((annotation) => (
-                <div key={annotation.id} className="qn-surface p-2">
-                  <div className="mb-1 flex items-start gap-2">
-                    <div className="qn-mono min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-qn-muted">{annotation.quote}</div>
-                    <Button variant="ghost" onClick={() => onRemoveAnnotation(annotation.id)} aria-label={t('删除引用')}><X size={16} /></Button>
-                  </div>
-                  <input className="qn-input" value={annotation.comment} aria-label={t('引用评论')} placeholder={t('评论（可空）')}
-                    onChange={(event) => onUpdateAnnotation(annotation.id, event.target.value)} />
-                </div>
+                <li key={annotation.id}>
+                  <figure className="qn-sent-source relative pr-[48px]">
+                    <figcaption className="qn-sent-label text-xs"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                    <blockquote className="qn-sent-quote whitespace-pre-wrap">{annotation.quote}</blockquote>
+                    <Button variant="ghost" className="qn-icon-button absolute top-0 right-0 size-[44px]" aria-label={t('删除引用')} onClick={() => onRemoveAnnotation(annotation.id)}>
+                      <X size={16} aria-hidden />
+                    </Button>
+                  </figure>
+                  <label className="qn-sent-comment block">
+                    <span className="qn-sent-label text-xs">{t('评论')}</span>
+                    <input className="qn-input" value={annotation.comment} aria-label={t('引用评论')} placeholder={t('评论（可空）')}
+                      onChange={(event) => onUpdateAnnotation(annotation.id, event.target.value)} />
+                  </label>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       )}

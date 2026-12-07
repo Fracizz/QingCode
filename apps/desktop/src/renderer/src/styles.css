@@ -2,6 +2,7 @@
 @import "@qn/codex-client/browser/inline-code.css";
 @import "@qn/codex-client/browser/inline-attachment.css";
 @import "@qn/codex-client/browser/sent-message.css";
+@import "@qn/codex-client/browser/message-table.css";
 
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
@@ -442,6 +443,28 @@ button:disabled {
     outline-offset: 0;
   }
 
+  .qn-settings-switch {
+    --qn-switch-track: color-mix(in srgb, var(--color-qn-card), var(--color-qn-fg) 16%);
+    --qn-switch-thumb: var(--color-qn-muted);
+    padding-inline: 3px;
+    background-color: var(--qn-switch-track);
+  }
+
+  .qn-settings-switch[data-state="checked"] {
+    --qn-switch-track: color-mix(in srgb, var(--color-qn-card), var(--color-qn-accent) 72%);
+    --qn-switch-thumb: var(--color-qn-text);
+  }
+
+  .qn-settings-switch > span {
+    background-color: var(--qn-switch-thumb);
+  }
+
+  @media (hover: hover) and (forced-colors: none) {
+    .qn-settings-switch:enabled:hover {
+      background-color: color-mix(in srgb, var(--qn-switch-track), var(--color-qn-fg) 6%);
+    }
+  }
+
   .qn-draft-glow {
     background: radial-gradient(closest-side, color-mix(in srgb, var(--color-qn-brand) 14%, transparent), transparent);
   }
@@ -655,6 +678,29 @@ button:disabled {
       border: 1px solid CanvasText;
     }
 
+    .qn-settings-switch {
+      forced-color-adjust: none;
+      --qn-switch-track: ButtonFace;
+      --qn-switch-thumb: ButtonText;
+      border: 1px solid ButtonText;
+      padding-inline: 2px;
+    }
+
+    .qn-settings-switch[data-state="checked"] {
+      --qn-switch-track: Highlight;
+      --qn-switch-thumb: HighlightText;
+    }
+
+    .qn-settings-switch:disabled {
+      --qn-switch-track: ButtonFace;
+      --qn-switch-thumb: GrayText;
+      border-color: GrayText;
+    }
+
+    :where(:root:not([data-qn-pointer-focus])) .qn-settings-switch:focus-visible {
+      outline-color: Highlight;
+    }
+
     .qn-segment {
       outline: 1px solid ButtonText;
     }
@@ -743,6 +789,8 @@ button:disabled {
 
 .qn-project-tree,
 .qn-target-section {
+  /* 为两种标题中较大的字号预留 leading-tight 和上下各 1px 的内边距。 */
+  --qn-tree-row-height: max(calc(var(--spacing) * 8), calc(max(var(--qn-project-font-size), var(--qn-session-font-size)) * 1.25 + 2px));
   --qn-tree-row-inset: calc(var(--spacing) * 2);
   --qn-tree-status-inset: calc(var(--spacing) * 2.5);
   --qn-tree-icon-size: 18px;

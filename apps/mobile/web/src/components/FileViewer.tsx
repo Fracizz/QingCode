@@ -210,7 +210,7 @@ export function FileViewer() {
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
                 <div className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={file.content} streaming={false} />
+                  <Markdown text={file.content} streaming={false} interactiveTables={false} />
                 </div>
               </FileActionsContext.Provider>
             )}
