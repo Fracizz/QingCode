@@ -820,7 +820,15 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     await act(() => findButton(credentials, '连接')!.click())
     expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id, { password: 'test-password', remember: true })
     expect(useTargets.getState().selectedId).toBe(LOCAL_TARGET.id)
-    expect(findButton(remoteRow!, '连接中')?.disabled).toBe(true)
+    expect(remoteRow!.querySelector('[role="status"]')?.textContent).toBe('连接中')
+    await act(() => useTargets.setState(({ states }) => ({
+      states: { ...states, [remote.id]: { id: remote.id, state: 'deploying', detail: '检测远端环境' } },
+    })))
+    expect(remoteRow!.querySelector('[role="status"]')?.textContent).toBe('检测远端环境')
+    await act(() => findButton(remoteRow!, '取消连接')!.click())
+    expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
+    expect(remoteRow!.querySelector('[role="status"]')).toBeNull()
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
 
     await act(() => setRemoteVersion(false))
     expect(findButton(remoteRow!, '连接')).toBeUndefined()
@@ -872,7 +880,8 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     expect(call).toHaveBeenCalledWith('target.disconnect', { id: direct.id })
     await act(() => findButton(directRow!, '连接')!.click())
     expect(connect).toHaveBeenLastCalledWith(direct.id)
-    expect(findButton(directRow!, '连接中')?.disabled).toBe(true)
+    expect(directRow!.querySelector('[role="status"]')?.textContent).toBe('连接中')
+    expect(findButton(directRow!, '取消连接')?.disabled).toBe(false)
   } finally {
     await act(() => root.unmount())
     host.remove()

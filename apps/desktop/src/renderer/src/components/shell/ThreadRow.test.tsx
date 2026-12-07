@@ -9,7 +9,7 @@ import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/thre
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import piLogo from '../pi-logo.svg'
-import { TooltipProvider } from '../primitives'
+import { TooltipProvider, tooltipDelay } from '../primitives'
 import { ThreadRow } from './ThreadRow'
 
 it.each([
@@ -44,6 +44,78 @@ it.each([
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['悬停等待中', '失焦'],
+  ['已悬停显示', '失焦'],
+  ['键盘聚焦', '失焦'],
+  ['已悬停显示', '隐藏'],
+] as const)('%s 的对话提示在窗口%s时收起，返回后等待新操作', async (state, deactivation) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const thread: ThreadSummary = {
+    id: 'thread-preview', title: '对话标题', preview: '对话摘要', cwd: '/project', updatedAt: 0, agent: 'codex',
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    const title = host.querySelector('button')!
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
+    const move = () => title.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, cancelable: true }))
+    const focus = () => title.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+
+    await act(() => {
+      if (state === '键盘聚焦') title.focus()
+      else move()
+      if (state === '已悬停显示') vi.advanceTimersByTime(tooltipDelay)
+    })
+    if (state === '悬停等待中') expect(tooltip()).toBeUndefined()
+    else expect(tooltip()).toContain(thread.preview)
+
+    await act(() => {
+      if (deactivation === '隐藏') {
+        hidden.mockReturnValue(true)
+        document.dispatchEvent(new Event('visibilitychange'))
+      } else window.dispatchEvent(new Event('blur'))
+    })
+    expect(tooltip()).toBeUndefined()
+
+    await act(() => {
+      if (deactivation === '隐藏') {
+        hidden.mockReturnValue(false)
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      window.dispatchEvent(new Event('focus'))
+      if (state === '键盘聚焦') focus()
+      else move()
+      vi.advanceTimersByTime(tooltipDelay)
+    })
+    expect(tooltip()).toBeUndefined()
+
+    await act(() => {
+      if (state === '键盘聚焦') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+        focus()
+      } else {
+        title.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
+        move()
+        vi.advanceTimersByTime(tooltipDelay)
+      }
+    })
+    expect(tooltip()).toContain(thread.preview)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    hidden.mockRestore()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

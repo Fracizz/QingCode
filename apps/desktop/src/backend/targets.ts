@@ -61,6 +61,8 @@ export interface TargetManagerOptions {
 }
 
 const STARTUP_CONNECT_TIMEOUT_MS = 60_000
+// 手动连接时，首次确认 SSH 指纹最长可等待两分钟。
+const CONNECT_TIMEOUT_MS = 180_000
 const STABLE_CONNECTION_MS = 30_000
 
 export { directViewOf } from './sshFallback'
@@ -76,6 +78,12 @@ interface ConnectionAttempt {
   credentials: TargetCredentials
   remember: boolean
   task: Promise<void>
+}
+
+interface ConnectionOptions {
+  startup?: boolean
+  forceReplace?: boolean
+  autoRetry?: boolean
 }
 
 interface AuthProbeEntry {
@@ -239,48 +247,51 @@ export class TargetManager {
     this.cancelStartupUpgrade(target.id)
     this.cancelIdleUpgrade(session)
     const generation = ++session.generation
-    session.connectController?.abort()
     const previousLink = session.link
     session.link = null
     this.closeBrowserPreviews(session.id)
     previousLink?.close()
+    const current = session
+    if (startup) this.setState(current, 'connecting', '正在后台连接…')
+    else if (target.kind !== 'local') this.setState(current, 'connecting', '正在连接…')
+    await this.runConnectionAttempt(current, generation, { startup }, async (signal) => {
+      const saved = target.kind === 'local' ? null : await this.readSecret(target.id, this.options.userData)
+      if (!signal.aborted) current.credentials = { ...saved, ...credentials }
+    })
+  }
+
+  private async runConnectionAttempt(
+    session: Session, generation: number, options: ConnectionOptions,
+    prepare?: (signal: AbortSignal) => Promise<void>,
+  ): Promise<void> {
+    const { startup, forceReplace } = options
+    session.connectController?.abort()
     const controller = new AbortController()
     session.connectController = controller
     const { signal } = controller
-    const current = session
-
-    const loadAndOpen = async (): Promise<void> => {
-      const saved = target.kind === 'local' ? null : await this.readSecret(target.id, this.options.userData)
-      if (generation !== current.generation || signal.aborted) return
-      current.credentials = { ...saved, ...credentials }
-      await this.open(current, generation, { signal, startup })
-    }
-    if (!startup) {
-      try {
-        return await loadAndOpen()
-      } finally {
-        if (current.connectController === controller) current.connectController = null
-      }
-    }
-
     let stop!: () => void
     const stopped = new Promise<void>((resolve) => { stop = resolve })
-    controller.signal.addEventListener('abort', stop, { once: true })
+    signal.addEventListener('abort', stop, { once: true })
     const timer = setTimeout(() => {
+      if (generation !== session.generation || signal.aborted) return
       controller.abort()
-      if (generation !== current.generation) return
-      const link = current.link
-      current.link = null
+      const link = session.link
+      session.link = null
       link?.close()
-      this.handleFailure(current, new Error('启动时连接或更新远端 Server 超时，请手动重试'), false)
-    }, STARTUP_CONNECT_TIMEOUT_MS)
+      const detail = startup ? '启动时连接或更新远端 Server 超时，请手动重试' : '目标连接或 Server 更新超时，请重试'
+      this.handleFailure(session, detail, !startup && !forceReplace)
+    }, startup ? STARTUP_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS)
+    const open = async () => {
+      if (prepare) await prepare(signal)
+      if (signal.aborted) return
+      await this.open(session, generation, options, signal, () => clearTimeout(timer))
+    }
     try {
-      this.setState(current, 'connecting', '正在后台连接…')
-      await Promise.race([loadAndOpen(), stopped])
+      await Promise.race([open(), stopped])
     } finally {
       clearTimeout(timer)
-      controller.signal.removeEventListener('abort', stop)
-      if (current.connectController === controller) current.connectController = null
+      signal.removeEventListener('abort', stop)
+      if (session.connectController === controller) session.connectController = null
     }
   }
 
@@ -305,17 +316,14 @@ export class TargetManager {
     this.clearRetry(session)
     session.attempt = 0
     const generation = ++session.generation
-    session.connectController?.abort()
-    const controller = new AbortController()
-    session.connectController = controller
     const previousLink = session.link
     session.link = null
     this.closeBrowserPreviews(id)
     previousLink?.close()
     this.setState(session, 'deploying', '正在准备强制更新 Server')
     try {
-      await this.open(session, generation, { signal: controller.signal, forceReplace: true })
-      if (session.generation !== generation || controller.signal.aborted) {
+      await this.runConnectionAttempt(session, generation, { forceReplace: true })
+      if (session.generation !== generation) {
         throw new RouterError('update_cancelled', '已取消强制更新 Server')
       }
       const server = session.server
@@ -324,7 +332,6 @@ export class TargetManager {
       }
       return { version: server.version, updated: previousServer?.pid !== server.pid || previousServer?.version !== server.version }
     } finally {
-      if (session.connectController === controller) session.connectController = null
       this.updating.delete(id)
     }
   }
@@ -665,14 +672,12 @@ export class TargetManager {
     }
   }
 
-  private async open(session: Session, generation: number, { signal, forceReplace, autoRetry, startup }: {
-    signal?: AbortSignal
-    forceReplace?: boolean
-    autoRetry?: boolean
-    startup?: boolean
-  }): Promise<void> {
+  private async open(
+    session: Session, generation: number, { forceReplace, autoRetry, startup }: ConnectionOptions,
+    signal: AbortSignal, onReady: () => void,
+  ): Promise<void> {
     const retryOnFailure = !startup && !forceReplace
-    const isCurrent = () => generation === session.generation && session.desired && !signal?.aborted
+    const isCurrent = () => generation === session.generation && session.desired && !signal.aborted
     let opened = false
     const connectedTarget = session.target
     let connectedLink: TargetLink | undefined
@@ -730,7 +735,8 @@ export class TargetManager {
             electronPath: this.options.electronPath,
             serverScript: join(this.options.resourcesPath, 'server', 'qn-server.cjs'),
             appVersion: this.options.appVersion,
-            ...(forceReplace ? { forceReplace, signal } : {}),
+            forceReplace,
+            signal,
           })
         : await connectSshWithFallback({
             target: session.target,
@@ -768,6 +774,7 @@ export class TargetManager {
       }
       // server 只向调用过 attach 的客户端广播 codex.recv，重连必须按 agent 各补一次。
       for (const agent of session.codexOpened) {
+        if (!isCurrent() || !opened) break
         try {
           await link.request('codex.attach', agent === 'codex'
             ? { sinceSeq: session.lastSeq.codex }
@@ -780,6 +787,7 @@ export class TargetManager {
         link.close()
         return
       }
+      onReady()
       session.everReady = true
       session.readyAt = Date.now()
       this.setState(session, 'ready', link.notice)
@@ -890,12 +898,7 @@ export class TargetManager {
     const timer = setTimeout(() => {
       session.retryTimer = null
       if (!session.desired) return
-      const controller = new AbortController()
-      session.connectController = controller
-      const task = this.open(session, ++session.generation, {
-        signal: controller.signal, autoRetry: true,
-      }).finally(() => {
-        if (session.connectController === controller) session.connectController = null
+      const task = this.runConnectionAttempt(session, ++session.generation, { autoRetry: true }).finally(() => {
         if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
       })
       this.connecting.set(session.id, { target: session.target, credentials: session.credentials, remember: false, task })

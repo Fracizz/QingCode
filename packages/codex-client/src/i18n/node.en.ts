@@ -96,6 +96,7 @@ export default {
   'codex.send 需要 JSON-RPC 对象': 'codex.send requires a JSON-RPC object',
   '启动时连接或更新远端 Server 超时，请手动重试':
     'Timed out connecting to or updating the remote Server at startup. Retry manually',
+  '目标连接或 Server 更新超时，请重试': 'Timed out connecting to the target or updating its Server. Retry the connection.',
   '正在后台连接…': 'Connecting in the background…',
   '请先连接目标，再强制更新 Server': 'Connect to the target before forcing a Server update',
   '强制更新 Server 需要本机或 SSH 连接': 'Forcing a Server update requires a local or SSH connection',
