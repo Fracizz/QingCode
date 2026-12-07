@@ -20,9 +20,14 @@ export function prefersTerminal(settings: AppSettings, targetId: string, agent: 
   return AGENT_CAPABILITIES[agent].terminalMode && agentPrefs(settings, targetId, agent).conversationMode === 'terminal'
 }
 
-/** 目标上可以在终端里启动的 Agent：已启用且支持终端模式。 */
-export function terminalAgents(settings: AppSettings, targetId: string): AgentKind[] {
-  return AGENTS.filter((agent) => AGENT_CAPABILITIES[agent].terminalMode && agentPrefs(settings, targetId, agent).enabled)
+/** 目标上可以在终端里启动的 Agent：已启用、支持终端模式，且探测没有确认它在目标机上不可用（如未安装）。 */
+export function terminalAgents(
+  settings: AppSettings,
+  targetId: string,
+  availability?: Partial<Record<AgentKind, { state: string }>>,
+): AgentKind[] {
+  return AGENTS.filter((agent) => AGENT_CAPABILITIES[agent].terminalMode && agentPrefs(settings, targetId, agent).enabled
+    && availability?.[agent]?.state !== 'unavailable')
 }
 
 /** term.open 的 agent 参数：只带用户在设置里配置过的路径与配置目录。 */
