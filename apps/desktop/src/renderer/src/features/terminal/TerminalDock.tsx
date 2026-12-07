@@ -1,7 +1,9 @@
 import type { TermInfo } from '@qn/protocol'
-import { Maximize2, Minimize2, Plus, Terminal, X } from 'lucide-react'
+import { ChevronDown, Maximize2, MessageSquareShare, Minimize2, Plus, Terminal, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { t, translateMessage } from '@qn/codex-client'
+import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
+import { AgentIcon } from '../../components/AgentIcon'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
@@ -10,7 +12,9 @@ import { friendlyError } from '../../lib/errors'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
+import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
+import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
 import { restoreTerminalTabs } from './terminalModel'
 
@@ -83,11 +87,13 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
     }
   }, [targetId, cwd, scope, ready, open, reload])
 
-  const create = useCallback(async () => {
+  const create = useCallback(async (agent?: TerminalAgentRequest) => {
     setBusy(true)
     setWarning(null)
     try {
-      const info = await serverCall(targetId, 'term.open', { cwd })
+      // Agent 终端只传类型、续接会话与设置里的路径，启动命令由目标 server 按官方参数拼装。
+      const launch = agent ? terminalAgentLaunch(useSettings.getState().settings, targetId, agent) : undefined
+      const info = await serverCall(targetId, 'term.open', { cwd, ...(launch ? { agent: launch } : {}) })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
       if (mounted.current) {
@@ -109,7 +115,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
     // 先消费请求，避免同一次点击在重新运行 effect 时重复建终端。
     if (useTerminalDock.getState().newRequest !== newRequest) return
     useTerminalDock.setState({ newRequest: null })
-    if (ready && !unsupported) void create()
+    if (ready && !unsupported) void create(newRequest.agent)
   }, [open, newRequest, targetId, cwd, ready, loading, busy, unsupported, create])
 
   const close = async (termId: string) => {
@@ -130,6 +136,14 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   }
 
   const disabled = !ready || busy || loading || unsupported
+  const settings = useSettings((state) => state.settings)
+  const launchable = terminalAgents(settings, targetId)
+  const activeTab = state.tabs.find((tab) => tab.termId === state.activeId)
+  const continueInChat = async (info: TermInfo) => {
+    setWarning(null)
+    const error = await continueTerminalInChat(targetId, cwd, info)
+    if (error && mounted.current) setWarning(error)
+  }
 
   return (
     <>
@@ -138,7 +152,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
         <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {state.tabs.map((info, index) => {
-            const name = info.shell.split(/[\\/]/).at(-1) || t('终端')
+            const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
             const label = `${name} ${index + 1}`
             const active = info.termId === state.activeId
             return (
@@ -150,6 +164,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
                   data-qn-tip={label}
                   onClick={() => setState((previous) => ({ ...previous, activeId: info.termId }))}
                 >
+                  {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
                   {label}
                 </button>
                 <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
@@ -161,9 +176,32 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
           })}
         </div>
         <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
+        {activeTab?.agent && (
+          <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>
+            <MessageSquareShare size={14} />
+          </IconButton>
+        )}
         <IconButton size="sm" label={t('新建终端')} disabled={disabled} onClick={() => void create()}>
           <Plus size={15} />
         </IconButton>
+        {launchable.length > 0 && (
+          <Menu>
+            <MenuTrigger asChild>
+              <IconButton size="sm" label={t('在终端中启动 Agent')} disabled={disabled}>
+                <ChevronDown size={13} />
+              </IconButton>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem icon={<Terminal size={14} />} onSelect={() => void create()}>{t('新建终端')}</MenuItem>
+              <MenuSeparator />
+              {launchable.map((agent) => (
+                <MenuItem key={agent} icon={<AgentIcon agent={agent} size={14} />} onSelect={() => void create({ kind: agent })}>
+                  {t('在终端中启动 {agent}', { agent: AGENT_LABELS[agent] })}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        )}
         <IconButton
           size="sm"
           label={expanded ? t('还原终端面板') : t('最大化终端面板')}

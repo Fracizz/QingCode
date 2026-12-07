@@ -1,4 +1,5 @@
-import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
+import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
+import { canContinueInTerminal, launchTerminal } from '../terminalLaunch'
 import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -96,6 +97,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   switchSession: () => void
 }) {
   const activeId = useApp((s) => s.activeId)
+  const agentSettings = useApp((s) => s.agentSettings)
   const versionIncompatible = useApp((s) => !!(s.activeId && s.connectionVersionErrors[s.activeId]))
   const connection = useApp(activeConnection)
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
@@ -442,6 +444,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ...copyActions,
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
+    // 从当前对话分出新会话，在项目终端里用官方 CLI 继续；原对话不受影响。
+    ...(project && activeId && selectedThreadId && view && canContinueInTerminal(agentSettings, selectedAgent) ? [{
+      icon: SquareTerminal, label: t('在终端中继续'), disabled: syncing || !eventsConnected || !session?.opened,
+      onClick: () => launchTerminal(activeId, project, { kind: selectedAgent, from: selectedThreadId, fork: true }),
+    }] : []),
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
   const planBlocked = !eventsConnected || !session?.opened ? t('请先连接当前 Agent')

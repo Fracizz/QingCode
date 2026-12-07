@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { checkRpcWhitelist, forwardRpcParams, mobileEventFromRouter } from './gatewayPolicy'
 
 it('向手机同步远程目标启用状态，切换状态由电脑处理', () => {
@@ -57,4 +57,17 @@ it('手机 Claude 额度读取只转发缓存或详情模式', () => {
   expect(checkRpcWhitelist('codex.send', request('claude', { mode: 'manual' })).ok).toBe(false)
   expect(checkRpcWhitelist('codex.send', request('codex', { mode: 'cache' })).ok).toBe(false)
   expect(checkRpcWhitelist('codex.send', request('pi', { mode: 'cache' })).ok).toBe(false)
+})
+
+describe('手机 Agent 设置下发', () => {
+  it('只下发终端对话模式，不下发路径', async () => {
+    const { mobileAgentsFromSettings } = await import('./gatewayPolicy')
+    const result = mobileAgentsFromSettings({ agents: { local: {
+      claude: { enabled: true, path: '/opt/claude', conversationMode: 'terminal' },
+      codex: { enabled: true, conversationMode: 'chat' },
+    } } })
+    expect(result.agents.local?.claude).toMatchObject({ enabled: true, conversationMode: 'terminal' })
+    expect(result.agents.local?.claude).not.toHaveProperty('path')
+    expect(result.agents.local?.codex).toEqual({ enabled: true })
+  })
 })

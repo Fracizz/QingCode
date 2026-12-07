@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AGENTS, agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
+import { launchTerminal, newConversationRoute } from '../terminalLaunch'
 import { workspaceProject } from '../workspace'
 import { SearchField } from './SearchField'
 import { Button, Dialog, Loading, Note } from './ui'
@@ -116,6 +117,12 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   async function create(agent: AgentKind, preset?: AgentPreset) {
     const app = useApp.getState()
     if (creation.current || !app.activeId) return
+    // 电脑把该目标该 Agent 设为终端时改在项目终端里启动官方 CLI；预设只作用于对话。
+    if (!preset && connected && newConversationRoute(settings, targetId, agent) === 'terminal') {
+      launchTerminal(app.activeId, project, { kind: agent })
+      onCreated()
+      return
+    }
     const controller = new AbortController()
     creation.current = controller
     setCreating(true)
@@ -177,6 +184,10 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
                     ? t('上次检测：{status}', { status: agentAuthStatusLabel(reading.status) }) : agentAuthStatusLabel(reading.status)}</span>
                 )}
                 {agent === 'pi' && !reason && <span className="qn-subtitle block">{t('工具直接执行')}</span>}
+                {connected && newConversationRoute(settings, targetId, agent) === 'terminal' && <span className="qn-subtitle block">{t('在终端中打开')}</span>}
+                {connected && newConversationRoute(settings, targetId, agent) === 'fallback' && (
+                  <span className="qn-subtitle block">{t('电脑未开启手机终端，将以对话打开')}</span>
+                )}
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
             </button>

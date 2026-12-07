@@ -3,12 +3,16 @@
 import type { FileDownloadProgress } from '../../shared/backendApi'
 import type { BrowserPreviewApi } from '../../shared/browserPreview'
 import type { AppUpdatesApi } from '../../shared/appUpdates'
+import type { TerminalClipboardPayload, TerminalLocalFile } from '../../shared/terminalClipboard'
 
 declare global {
   interface Window {
     qn: {
       browserPreview?: BrowserPreviewApi
       readTerminalClipboard(): Promise<string>
+      readTerminalClipboardPayload?(): Promise<TerminalClipboardPayload>
+      readTerminalLocalFile?(path: string): Promise<TerminalLocalFile>
+      saveTerminalText?(name: string, text: string): Promise<boolean>
       openExternalLink(href: string): Promise<boolean>
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>
       downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,

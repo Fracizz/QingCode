@@ -32,6 +32,7 @@ import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
 import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
+import { startConversation } from '../../features/terminal/agentConversation'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -181,7 +182,6 @@ export function Sidebar({
     return orderChanged ? latestRecency : undefined
   })
   const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : recent ? t('切回手动排序') : t('按最近更新排序')
-  const startDraft = useCodex((s) => s.startDraft)
   const schedulesView = useDock((s) => s.view === 'schedules')
   const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView
   const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
@@ -301,7 +301,7 @@ export function Sidebar({
           className={`group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
             isDraft ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/90 hover:bg-qn-hover'
           }`}
-          onClick={() => startDraft()}
+          onClick={() => startConversation()}
         >
           <SquarePen size={16} className={isDraft ? 'text-qn-brand' : 'text-qn-muted'} />
           <span className="flex-1 text-left">{t('新对话')}</span>

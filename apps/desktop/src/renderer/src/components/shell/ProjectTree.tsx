@@ -26,6 +26,7 @@ import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { PendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
+import { startConversation } from '../../features/terminal/agentConversation'
 
 const noThreads: ThreadSummary[] = []
 
@@ -209,7 +210,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const newDraft = () => {
     // 先切到该项目再进入草稿态：会话在发第一条消息时才创建，不留空会话。
     activateProject()
-    useCodex.getState().startDraft()
+    startConversation({ targetId, cwd: project.path })
     setExpanded(project, true)
   }
 

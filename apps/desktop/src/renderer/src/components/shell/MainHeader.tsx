@@ -16,6 +16,7 @@ import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
+import { startConversation } from '../../features/terminal/agentConversation'
 
 const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
@@ -67,7 +68,6 @@ export function MainHeader({ subagents, previewOpen = false }: {
       : status === 'running' ? t('侧聊运行中') : null
   })
   const threads = useCodex(currentThreads)
-  const startDraft = useCodex((s) => s.startDraft)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const chatWidth = useUi((s) => s.chatWidth)
   const setChatWidth = useUi((s) => s.setChatWidth)
@@ -188,7 +188,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
             restoringMenuFocus.current = true
             queueMicrotask(() => { restoringMenuFocus.current = false })
           }}>
-            <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
+            <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startConversation()}>
               {t('新对话')}
             </MenuItem>
             {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>

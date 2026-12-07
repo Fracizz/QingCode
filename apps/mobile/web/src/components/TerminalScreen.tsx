@@ -1,9 +1,11 @@
 import { t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, Keyboard, Minus, Pencil, Plus, Search, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, Keyboard, Minus, Paperclip, Pencil, Plus, Search, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { copyWithFeedback } from '../clipboard'
+import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
+import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath } from '../terminalLaunch'
 import { useApp } from '../store'
 import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalFont, readTerminalQuickKeys, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
 import type { Project } from '../types'
@@ -54,6 +56,9 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [found, setFound] = useState(true)
   const [selectableText, setSelectableText] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
 
   useEffect(() => {
     if (!host.current) return
@@ -81,6 +86,30 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     const accepted = await controls.current?.write(text + '\r')
     if (accepted) setDraft((current) => current === text ? '' : current)
     setWriting(false)
+  }
+  /** 上传到项目 .qingcode/terminal-paste/ 后把路径追加到草稿，由用户确认后再发送。 */
+  const upload = async (files: File[]) => {
+    if (!files.length || uploading) return
+    setUploading(true)
+    try {
+      const parts: string[] = []
+      for (const file of files) {
+        if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
+          toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
+          continue
+        }
+        const data = await readBase64(file)
+        const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name: file.name, data }, desktopId)
+        const text = terminalPastePath(path, info.backend)
+        if (text) parts.push(text)
+        else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
+      }
+      if (parts.length) setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${parts.join(' ')}`)
+    } catch (error) {
+      toast(friendlyError(error, t('附件上传失败')), { tone: 'error' })
+    } finally {
+      setUploading(false)
+    }
   }
   const paste = () => {
     void controls.current?.paste().catch((error: unknown) => toast(friendlyError(error, t('无法粘贴剪贴板')), { tone: 'error' }))
@@ -127,6 +156,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
           <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>
           <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>
+          {canUpload && <SheetAction icon={Paperclip} disabled={!status.writable || uploading}
+            onClick={() => { onCloseMenu(); picker.current?.click() }}>{uploading ? t('正在上传附件…') : t('上传图片或文件')}</SheetAction>}
           <SheetAction icon={Search} onClick={() => { onCloseMenu(); setSearchOpen(true) }}>{t('搜索输出')}</SheetAction>
           <SheetAction icon={BookOpen} onClick={() => { onCloseMenu(); setSelectableText(controls.current?.readText() ?? '') }}>{t('阅读输出')}</SheetAction>
           <SheetAction icon={Type} onClick={() => { onCloseMenu(); setExtra('font') }}>{t('终端字号')}</SheetAction>
@@ -171,6 +202,11 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           <Button className="qn-terminal-keyboard size-[44px]" aria-label={t('终端键盘')} disabled={!status.writable} onClick={() => controls.current?.focus()}>
             <Keyboard size={20} strokeWidth={1.75} aria-hidden />
           </Button>
+          <input ref={picker} type="file" multiple hidden onChange={(event) => {
+            const files = Array.from(event.target.files ?? [])
+            event.target.value = ''
+            void upload(files)
+          }} />
           <textarea className="qn-textarea min-w-0 flex-1" rows={1} aria-label={t('终端草稿')} value={draft}
             onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
           <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
@@ -215,4 +251,13 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       </Dialog>}
     </>
   )
+}
+
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
+    reader.onerror = () => reject(reader.error ?? new Error(t('读取文件失败')))
+    reader.readAsDataURL(file)
+  })
 }
