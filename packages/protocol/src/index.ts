@@ -1,4 +1,6 @@
-export { PROTOCOL_VERSION, MAX_FRAME_BYTES } from './constants'
+export { PROTOCOL_VERSION, MIN_CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, MAX_FRAME_BYTES } from './constants'
+export { acceptServerProtocol, describeServerProtocolIssue, isProtocolNumber, negotiateClientProtocol } from './protocolCompat'
+export type { ProtocolCompat, ProtocolIssue } from './protocolCompat'
 export { FrameError, encodeFrame, FrameDecoder } from './frame'
 export {
   BINARY_SAMPLE_BYTES, MAX_BASE64_READ_BYTES, MAX_UTF8_READ_BYTES,

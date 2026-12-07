@@ -3,11 +3,12 @@ import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
 import type { PluginMethods } from './plugins'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
-import { PROTOCOL_VERSION } from './constants'
+import { isProtocolNumber } from './protocolCompat'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
 import type { JsonRpcId } from './jsonrpc'
 
-export type ClientInfo = { name: string; version: string }
+/** builtAt：客户端携带的 Server 构建时间（毫秒），供目标机判断替换请求的先后；旧客户端不带。 */
+export type ClientInfo = { name: string; version: string; builtAt?: number }
 export type WireError = { code: string | number; message: string }
 
 /** §11.2：缺省 agent 等同 codex，旧客户端不带该字段仍按 codex 处理。 */
@@ -28,15 +29,19 @@ export function parseAgent(x: unknown): AgentKind | null {
 
 export type Hello = {
   t: 'hello'
-  protocol: typeof PROTOCOL_VERSION
+  /** 客户端支持的最高协议号 */
+  protocol: number
   token: string
   client: ClientInfo
 }
 
 export type Welcome = {
   t: 'welcome'
-  protocol: typeof PROTOCOL_VERSION
+  /** 本连接协商后的协议号 */
+  protocol: number
   serverVersion: string
+  /** Server 构建时间（毫秒）；旧 Server 不带 */
+  builtAt?: number
   pid: number
 }
 
@@ -84,7 +89,7 @@ export type WireMessage = ClientMessage | ServerMessage
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 
 export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, PluginMethods {
-  ping: { params: void; result: { serverVersion: string; protocol: number } }
+  ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
   'system.metrics': {
     params: void
     result: {
@@ -184,7 +189,8 @@ export function parseClientMessage(x: unknown): ClientMessage | null {
   if (!isRecord(x)) return null
   switch (x.t) {
     case 'hello':
-      if (x.protocol !== PROTOCOL_VERSION) return null
+      // 是否兼容由协商决定，这里只校验形状。
+      if (!isProtocolNumber(x.protocol)) return null
       if (!isString(x.token)) return null
       if (!isRecord(x.client) || !isString(x.client.name) || !isString(x.client.version)) {
         return null
@@ -207,7 +213,7 @@ export function parseServerMessage(x: unknown): ServerMessage | null {
   if (!isRecord(x)) return null
   switch (x.t) {
     case 'welcome':
-      if (x.protocol !== PROTOCOL_VERSION) return null
+      if (!isProtocolNumber(x.protocol)) return null
       if (!isString(x.serverVersion) || !isNumber(x.pid)) return null
       return x as unknown as ServerMessage
     case 'res':

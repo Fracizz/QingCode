@@ -1994,6 +1994,25 @@ describe('Claude 会话空闲状态', () => {
     }
   })
 
+  it('清除父会话标识且不另设入口标签，并禁用 Artifact 工具', async () => {
+    vi.stubEnv('CLAUDE_CODE_ENTRYPOINT', 'cli')
+    vi.stubEnv('CLAUDECODE', '1')
+    vi.stubEnv('CLAUDE_CODE_SSE_PORT', '12345')
+    vi.stubEnv('CLAUDE_AGENT_SDK_VERSION', '0.0.1')
+    const h = harness()
+    try {
+      const { query } = await startedTurn(h)
+      const env = query.options?.env ?? {}
+      for (const key of ['CLAUDE_CODE_ENTRYPOINT', 'CLAUDECODE', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']) {
+        expect(env).not.toHaveProperty(key)
+      }
+      expect(query.options?.disallowedTools).toEqual(['Artifact', 'ArtifactComments', 'ArtifactData'])
+    } finally {
+      h.bridge.shutdown()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('普通轮次等待结果，自行开始的轮次可由空闲状态收尾', async () => {
     const h = harness()
     try {

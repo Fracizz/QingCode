@@ -1,12 +1,14 @@
 import net from 'node:net'
 import {
   PROTOCOL_VERSION,
+  acceptServerProtocol,
   attachFramedStream,
+  describeServerProtocolIssue,
   type FramedConnection,
 } from '@qn/protocol'
 import { readToken, type ServerPaths } from './paths'
 import { SocketStream } from './socketStream'
-import { VERSION } from './version'
+import { BUILT_AT, VERSION } from './version'
 
 interface Waiter {
   resolve(value: unknown): void
@@ -93,7 +95,7 @@ export class IpcClient {
         t: 'hello',
         protocol: PROTOCOL_VERSION,
         token,
-        client: { name: 'qingcode-next-ensure', version: VERSION },
+        client: { name: 'qingcode-next-ensure', version: VERSION, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) },
       })
     })
   }
@@ -104,6 +106,11 @@ export class IpcClient {
       const waiter = this.welcomeWaiter
       this.welcomeWaiter = null
       clearTimeout(waiter.timer)
+      const compat = acceptServerProtocol(raw.protocol)
+      if (!compat.ok) {
+        waiter.reject(new Error(describeServerProtocolIssue(compat)))
+        return
+      }
       this.welcomeValue = {
         pid: typeof raw.pid === 'number' ? raw.pid : 0,
         serverVersion: typeof raw.serverVersion === 'string' ? raw.serverVersion : VERSION,

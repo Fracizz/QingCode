@@ -63,7 +63,7 @@
 - Codex 下一条提示词建议可按目标显式启用，默认关闭。在 0.172.0 及以上使用官方公开的 [`thread/sample` 和 `thread/sample/cancel`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)。用户开启后随进程初始化协商 `experimentalApi`，在 `codex.open.capabilities.promptSuggestions` 回传实际可用性。采样只随用户消息完成的成功轮次触发一次，继承当前提供方并计入其额度。官方采样不执行工具调用，建议只供用户填入草稿。超时、新一轮开始或会话结束时取消，无自动重试。
 - Codex 后台任务可在电脑上按目标显式启用，默认关闭。Codex 0.172.0 及以上协商 `experimentalApi` 后使用官方 [`thread/backgroundTerminals/list` 和 `thread/backgroundTerminals/terminate`](https://developers.openai.com/codex/app-server#clean-background-terminals)。`codex.open.capabilities.backgroundTasks` 回传当前进程能力。daemon 读取现有会话的后台终端并同步任务快照，用户点按后按官方进程标识逐项停止。版本过旧或列表接口不可用时隐藏任务入口。pi 的[官方 RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)没有对应的后台任务列表与逐项停止接口。
 - 若面向企业分发：先联系 OpenAI 加入 known clients list（官方文档要求）。
-- Claude 沿用官方 SDK 和 CLI 自带的标识。桥向 QingCode 客户端报告实际 Claude CLI 版本。
+- Claude 沿用官方 SDK 的默认入口标签 `sdk-ts`，不自设也不冒用其他客户端标签。与 Paseo 一致，启动 CLI 前清除可能从父 Claude Code 会话继承的 `CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SSE_PORT` 和 `CLAUDE_AGENT_SDK_VERSION`。非 SDK 入口标签下，CLI 会开放向 claude.ai 发布内容的 `Artifact`、`ArtifactComments`、`ArtifactData` 工具，QingCode 用 `disallowedTools` 预先禁用。桥向 QingCode 客户端报告实际 Claude CLI 版本。
 - pi 使用官方 RPC，协议没有 `clientInfo` 握手。桥向 QingCode 客户端报告实际 pi CLI 版本。
 
 ### 3.2 认证归属

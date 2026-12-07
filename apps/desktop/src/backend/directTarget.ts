@@ -71,7 +71,7 @@ export async function connectDirectTarget(context: DirectLinkContext): Promise<T
     })
     return {
       viaDirect: true,
-      server: { pid: server.pid, version: server.serverVersion },
+      server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {

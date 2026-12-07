@@ -155,6 +155,11 @@ interface ClaudeScope {
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
+// 从 Claude Code 会话里启动 daemon 时，这些父会话标识会漏进子进程，导致入口标签被冒用或 CLI 拒绝嵌套启动。
+// 与 Paseo 一致，启动前清除且不另设入口标签，由 SDK 按默认值标记。
+const PARENT_SESSION_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']
+// 非 SDK 入口标签下 CLI 会开放 Artifact 工具，把内容发布到 claude.ai。QingCode 没有对应界面，且这属于对外发布，显式禁用。
+export const CLAUDE_DISALLOWED_TOOLS: readonly string[] = ['Artifact', 'ArtifactComments', 'ArtifactData']
 // 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
 const MODEL_CACHE_FORMAT_VERSION = 2
 
@@ -423,7 +428,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const deps = this.requireDeps()
     void readClaudeUsage((params) => deps.query(params), {
       executable: this.claude.path,
-      env: agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', scope.directory),
+      env: claudeProcessEnv(scope.directory),
     }).then((windows) => {
       if (windows && this.opened && this.scopes.get(scope.directory) === scope) scope.quota.ingestUsage(windows)
     }, (err: unknown) => {
@@ -1103,6 +1108,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       permissionMode,
       ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
       persistSession: !session.meta.ephemeral,
+      disallowedTools: [...CLAUDE_DISALLOWED_TOOLS],
       canUseTool: (toolName, toolInput, extra) =>
         this.requests.canUseTool(session, toolName, toolInput, {
           suggestions: extra.suggestions,
@@ -1114,7 +1120,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       pathToClaudeCodeExecutable: this.claude?.path ?? '',
       env: {
         // 由目标机上的官方 CLI 复用用户已有登录状态，认证优先级由 CLI 决定。
-        ...agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', session.scope.directory),
+        ...claudeProcessEnv(session.scope.directory),
         // 官方环境变量推送 session_state_changed，用于收尾自发轮次和空闲时仍未开始的引导轮次。
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
       },
@@ -1627,6 +1633,13 @@ function envStrings(): Record<string, string> {
     if (typeof value === 'string') out[key] = value
   }
   return out
+}
+
+/** 启动 Claude CLI 的环境：继承用户环境，按目标切换配置目录，去掉父会话标识。 */
+function claudeProcessEnv(directory: string | undefined): Record<string, string> {
+  const env = agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', directory)
+  for (const key of PARENT_SESSION_ENV) delete env[key]
+  return env
 }
 
 function describe(err: unknown): string {

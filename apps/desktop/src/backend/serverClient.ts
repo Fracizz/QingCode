@@ -1,7 +1,9 @@
 import type { AgentKind } from '../shared/backendApi'
 import {
   PROTOCOL_VERSION,
+  acceptServerProtocol,
   attachFramedStream,
+  describeServerProtocolIssue,
   parseServerMessage,
   type FramedConnection,
   type FramedStream,
@@ -55,9 +57,11 @@ export class ServerClient {
   private readonly pending = new Map<number, Pending>()
   private readonly handshake: Promise<ServerClient>
   private handshakeWaiter: HandshakeWaiter | null = null
-  private welcome: { serverVersion: string; pid: number } | null = null
+  private welcome: { serverVersion: string; pid: number; protocol: number; builtAt?: number } | null = null
   private nextId = 1
   private closed = false
+  /** server 主动发 error 帧后关闭时，把原因交给 onClose，供重连提示和日志使用。 */
+  private closeReason: Error | null = null
 
   private constructor(private readonly options: ServerClientOptions) {
     this.conn = attachFramedStream(options.stream, {
@@ -102,6 +106,16 @@ export class ServerClient {
     return this.welcome?.pid ?? 0
   }
 
+  /** Server 构建时间（毫秒）；旧 Server 不带 */
+  get builtAt(): number | undefined {
+    return this.welcome?.builtAt
+  }
+
+  /** 本连接协商后的协议号 */
+  get protocol(): number {
+    return this.welcome?.protocol ?? PROTOCOL_VERSION
+  }
+
   request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
     if (this.closed) {
       return Promise.reject(new ServerClientError('closed', 'server 连接已关闭'))
@@ -141,7 +155,16 @@ export class ServerClient {
         this.handshakeWaiter = null
         if (waiter) {
           clearTimeout(waiter.timer)
-          this.welcome = { serverVersion: msg.serverVersion, pid: msg.pid }
+          const compat = acceptServerProtocol(msg.protocol)
+          if (!compat.ok) {
+            // 明确拒绝，避免表现为等待 welcome 超时；connect() 会释放底层连接。
+            waiter.reject(new ServerClientError('protocol', describeServerProtocolIssue(compat)))
+            return
+          }
+          this.welcome = {
+            serverVersion: msg.serverVersion, pid: msg.pid, protocol: compat.protocol,
+            ...(typeof msg.builtAt === 'number' && Number.isSafeInteger(msg.builtAt) ? { builtAt: msg.builtAt } : {}),
+          }
           waiter.resolve(this)
         }
         return
@@ -164,6 +187,7 @@ export class ServerClient {
         return
       case 'error': {
         const err = new ServerClientError(String(msg.code), msg.message)
+        this.closeReason = err
         this.failAll(err)
         this.conn.close()
         return
@@ -174,8 +198,9 @@ export class ServerClient {
   private onClose(err?: Error): void {
     if (this.closed) return
     this.closed = true
-    this.failAll(err ?? new ServerClientError('closed', 'server 连接已关闭'))
-    this.options.handlers.onClose(err)
+    const reason = err ?? this.closeReason ?? undefined
+    this.failAll(reason ?? new ServerClientError('closed', 'server 连接已关闭'))
+    this.options.handlers.onClose(reason)
   }
 
   private failAll(err: Error): void {

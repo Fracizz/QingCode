@@ -44,6 +44,7 @@ import {
 import { SocketStream } from './socketStream'
 import { readSystemMetrics } from './systemMetrics'
 import { checkHello } from './validation'
+import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
 import { createWorktreeHandlers } from './workspace/git/worktree'
@@ -64,6 +65,8 @@ import { installProjectSkill } from './projectSkill'
 export interface DaemonOptions {
   stateDir?: string
   version: string
+  /** 构建时间（毫秒）；源码直跑时没有 */
+  builtAt?: number
   idleTimeoutMs?: number
   idleCheckMs?: number
   /** 测试钩子：注入带假 query 工厂的 Claude host，避免在 e2e 里拉起真实 claude。 */
@@ -87,6 +90,11 @@ interface ClientSession {
   origin: 'ipc' | 'direct'
   peer?: string
   grantId?: string
+  /** hello 中声明的客户端版本与构建时间，用于拒绝旧版发起的降级替换。 */
+  clientVersion?: string
+  clientBuiltAt?: number
+  /** 本连接协商后的协议号；以后升协议时按它决定对旧客户端的行为。 */
+  protocol?: number
 }
 
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
@@ -96,6 +104,12 @@ const ADMIN_METHODS = new Set([
   'agent.restart', 'agent.install',
   PROJECT_BRIDGE.installSkill,
 ])
+
+interface ShutdownFarewell {
+  /** 发起替换的连接，已经收到 res，不再重复通知。 */
+  requester: number
+  notice: string
+}
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_CHECK_MS = 5_000
@@ -326,7 +340,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     try {
       switch (method) {
         case 'ping':
-          return sendOk(session, id, { serverVersion: options.version, protocol: PROTOCOL_VERSION })
+          return sendOk(session, id, {
+            serverVersion: options.version, protocol: PROTOCOL_VERSION,
+            ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
+          })
         case PROJECT_BRIDGE.open:
           return sendOk(session, id, projectBridge.open(session.id, (frame) => session.conn.send(frame), paths.stateDir))
         case PROJECT_BRIDGE.installSkill:
@@ -559,12 +576,26 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'direct.status':
           return sendOk(session, id, direct.status())
         case 'server.shutdown': {
+          const requester = session.clientVersion
+          // 多台电脑版本不同时，旧版会把新版 daemon 降级，双方随后来回替换，所有连接反复断开。
+          const self: BuildInfo = options.builtAt === undefined
+            ? { version: options.version } : { version: options.version, builtAt: options.builtAt }
+          const candidate: BuildInfo = session.clientBuiltAt === undefined
+            ? { version: requester ?? '' } : { version: requester ?? '', builtAt: session.clientBuiltAt }
+          if (requester && isOlderBuild(candidate, self)) {
+            logger.info(`拒绝 v${requester} 替换当前 Server`) // i18n-ignore: 仅进日志
+            return sendErr(session, id, 'server_newer', `目标机 Server v${options.version} 比请求方 v${requester} 新，已拒绝降级`)
+          }
           const whenIdle = p?.whenIdle === true
           if (whenIdle && hasActiveWork()) {
             return sendErr(session, id, 'server_busy', '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级')
           }
           sendOk(session, id, {})
-          scheduleShutdown('server.shutdown', whenIdle)
+          const notice = requester && requester !== options.version
+            ? `目标机 Server 正在从 v${options.version} 切换到 v${requester}`
+            : '目标机 Server 正在重启'
+          // i18n-ignore: 退出原因仅进日志
+          scheduleShutdown(`server.shutdown${requester ? ` 请求方 v${requester}` : ''}`, whenIdle, { requester: session.id, notice })
           return
         }
         default: {
@@ -591,10 +622,18 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     removeDaemonJson(paths)
   }
 
-  const shutdown = async (reason: string): Promise<void> => {
+  const shutdown = async (reason: string, farewell?: ShutdownFarewell): Promise<void> => {
     if (shuttingDown) return
     shuttingDown = true
     logger.info(`daemon 退出: ${reason}`) // i18n-ignore: 仅进日志
+    if (farewell) {
+      // 先告知其他客户端断开原因，后面的清理留出写出时间；请求方已收到 res，无需再通知。
+      for (const session of clients.values()) {
+        if (session.hello && session.id !== farewell.requester) {
+          session.conn.send({ t: 'error', code: 'server_restart', message: farewell.notice })
+        }
+      }
+    }
     clearInterval(idleTimer)
     stopLogMaintenance()
     schedule.stop()
@@ -629,10 +668,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
   terminalManager().setWorkEndedListener(notifyIdleWaiters)
 
-  const scheduleShutdown = (reason: string, whenIdle = false): void => {
+  const scheduleShutdown = (reason: string, whenIdle = false, farewell?: ShutdownFarewell): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。
     setTimeout(() => {
-      if (!whenIdle || !hasActiveWork()) void shutdown(reason)
+      if (!whenIdle || !hasActiveWork()) void shutdown(reason, farewell)
     }, 100).unref()
   }
 
@@ -679,12 +718,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return
           }
           if (grantId) session.grantId = grantId
+          session.clientVersion = check.client.version
+          if (check.client.builtAt !== undefined) session.clientBuiltAt = check.client.builtAt
+          session.protocol = check.protocol
           if (origin === 'direct') logger.info(`直连 ${peer ?? '?'} 已接入（授权 ${grantId ?? '?'}）`) // i18n-ignore: 仅进日志
           session.hello = true
           session.conn.send({
             t: 'welcome',
-            protocol: PROTOCOL_VERSION,
+            protocol: check.protocol,
             serverVersion: options.version,
+            ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
             pid: process.pid,
           })
           return

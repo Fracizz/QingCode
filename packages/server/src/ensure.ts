@@ -8,7 +8,10 @@ import {
   resolvePaths,
   type ServerPaths,
 } from './paths'
-import { VERSION } from './version'
+import { BUILD_INFO, VERSION } from './version'
+import { tryAcquireReplaceLock, type ReplaceLock } from './replaceLock'
+import { replaceDecision, serverNeedsReplace, type BuildInfo } from './versionOrder'
+import { readReplaceRecord, replaceCooling, writeReplaceRecord } from './replaceRecord'
 import { needsJobBreakaway, spawnOutsideJob } from './windowsDetach'
 
 export interface EnsureOptions {
@@ -35,7 +38,11 @@ export interface EnsureResult {
 interface Probe {
   client: IpcClient
   serverVersion: string
+  builtAt?: number
 }
+
+const runningBuild = (probe: Probe): BuildInfo =>
+  probe.builtAt === undefined ? { version: probe.serverVersion } : { version: probe.serverVersion, builtAt: probe.builtAt }
 
 const PROBE_TIMEOUT_MS = 700
 const RETRY_INTERVAL_MS = 100
@@ -48,51 +55,80 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
   void readDaemonJson(paths)
 
   let probe = await probeDaemon(paths)
-  if (probe) {
-    const stale = probe.serverVersion !== VERSION
-    if ((options.replace || options.forceReplace) && stale) {
-      if (options.forceReplace) {
-        try {
-          await probe.client.request('server.shutdown', undefined, PROBE_TIMEOUT_MS)
-        } finally {
+  let lock: ReplaceLock | null = null
+  let replacedFrom: string | undefined
+  try {
+    if (probe) {
+      const stale = serverNeedsReplace(runningBuild(probe), BUILD_INFO)
+      if (!(options.replace || options.forceReplace) || !stale) {
+        return finish(probe, paths, false, undefined, stale)
+      }
+      lock = tryAcquireReplaceLock(paths.runDir)
+      if (!lock) {
+        // 另一台电脑正在替换：保持现状，普通替换稍后由空闲升级重试。
+        if (options.forceReplace) {
+          probe.client.close()
+          throw new Error('另一台电脑正在更新目标机 Server，请稍后重试')
+        }
+        return finish(probe, paths, false, undefined, true)
+      }
+      // 拿锁前别的电脑可能刚换上更新的版本，锁内重新确认。
+      probe.client.close()
+      probe = await probeDaemon(paths)
+      if (probe && !serverNeedsReplace(runningBuild(probe), BUILD_INFO)) return finish(probe, paths, false)
+      // 分不出先后的两份构建刚互相替换过时先冷却，避免多台电脑轮流替换；强制更新不受限。
+      if (probe && !options.forceReplace && replaceDecision(runningBuild(probe), BUILD_INFO) === 'unordered' &&
+          replaceCooling(readReplaceRecord(paths.runDir), probe.serverVersion, Date.now())) {
+        return finish(probe, paths, false, undefined, true)
+      }
+      replacedFrom = probe?.serverVersion
+      if (probe) {
+        if (options.forceReplace) {
+          try {
+            await probe.client.request('server.shutdown', undefined, PROBE_TIMEOUT_MS)
+          } finally {
+            probe.client.close()
+          }
+        } else {
+          if (!(await requestIdleShutdown(probe.client))) {
+            return finish(probe, paths, false, undefined, true)
+          }
           probe.client.close()
         }
-      } else {
-        if (!(await requestIdleShutdown(probe.client))) {
-          return finish(probe, paths, false, undefined, true)
-        }
-        probe.client.close()
+        probe = await waitForExit(paths)
+        if (probe) return finishReplacement(probe, paths, false, options.forceReplace)
+        // Windows 命名管道实例释放会略晚于进程退出。
+        await sleep(RETRY_INTERVAL_MS)
       }
-      probe = await waitForExit(paths)
-      if (probe) return finishReplacement(probe, paths, false, options.forceReplace)
-      // Windows 命名管道实例释放会略晚于进程退出。
-      await sleep(RETRY_INTERVAL_MS)
-    } else {
-      return finish(probe, paths, false, undefined, stale)
     }
-  }
 
-  spawnDaemon(paths, options)
-  const deadline = Date.now() + (options.timeoutMs ?? 10_000)
-  while (Date.now() < deadline) {
-    const ready = await probeDaemon(paths)
-    if (ready) {
-      const token = readToken(paths)
-      if (token) {
-        if (options.forceReplace) return finishReplacement(ready, paths, true, true, token)
-        return finishReplacement(ready, paths, true, false, token)
+    spawnDaemon(paths, options)
+    const deadline = Date.now() + (options.timeoutMs ?? 10_000)
+    while (Date.now() < deadline) {
+      const ready = await probeDaemon(paths)
+      if (ready) {
+        const token = readToken(paths)
+        if (token) {
+          if (lock && ready.serverVersion === VERSION) {
+            writeReplaceRecord(paths.runDir, { from: replacedFrom ?? '', to: VERSION, at: Date.now() })
+          }
+          if (options.forceReplace) return finishReplacement(ready, paths, true, true, token)
+          return finishReplacement(ready, paths, true, false, token)
+        }
+        ready.client.close()
       }
-      ready.client.close()
+      await sleep(RETRY_INTERVAL_MS)
     }
-    await sleep(RETRY_INTERVAL_MS)
+    throw new Error('daemon 启动超时')
+  } finally {
+    lock?.release()
   }
-  throw new Error('daemon 启动超时')
 }
 
 function finishReplacement(
   probe: Probe, paths: ServerPaths, started: boolean, forceReplace?: boolean, token?: string,
 ): EnsureResult {
-  const stale = probe.serverVersion !== VERSION
+  const stale = serverNeedsReplace(runningBuild(probe), BUILD_INFO)
   if (stale && forceReplace) {
     probe.client.close()
     throw new Error('旧版 Server 仍在运行，强制更新未完成')
@@ -127,9 +163,11 @@ async function probeDaemon(paths: ServerPaths): Promise<Probe | null> {
     client = await IpcClient.connect(paths, token, PROBE_TIMEOUT_MS)
     const ping = (await client.request('ping', undefined, PROBE_TIMEOUT_MS)) as {
       serverVersion?: unknown
+      builtAt?: unknown
     } | null
     const serverVersion = typeof ping?.serverVersion === 'string' ? ping.serverVersion : VERSION
-    return { client, serverVersion }
+    const builtAt = typeof ping?.builtAt === 'number' ? ping.builtAt : undefined
+    return builtAt === undefined ? { client, serverVersion } : { client, serverVersion, builtAt }
   } catch {
     client?.close()
     return null

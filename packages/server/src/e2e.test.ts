@@ -96,8 +96,8 @@ class Bridge {
     })
   }
 
-  async hello(token: string, protocol = PROTOCOL_VERSION, timeoutMs = 8000): Promise<Frame> {
-    this.send({ t: 'hello', protocol, token, client: { name: 'e2e', version: '0.0.1' } })
+  async hello(token: string, protocol = PROTOCOL_VERSION, timeoutMs = 8000, clientVersion = '0.0.1'): Promise<Frame> {
+    this.send({ t: 'hello', protocol, token, client: { name: 'e2e', version: clientVersion } })
     return this.take((f) => f.t === 'welcome' || f.t === 'error', timeoutMs)
   }
 
@@ -741,8 +741,13 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     badToken.close()
 
     const badProtocol = new Bridge(bundle, stateDir)
-    expect(await badProtocol.hello(token, 2)).toMatchObject({ t: 'error', code: 'protocol' })
+    expect(await badProtocol.hello(token, 0)).toMatchObject({ t: 'error', code: 'protocol' })
     badProtocol.close()
+
+    // 协议按范围协商：更新的客户端得到双方都支持的最高协议号。
+    const newerProtocol = new Bridge(bundle, stateDir)
+    expect(await newerProtocol.hello(token, PROTOCOL_VERSION + 1)).toMatchObject({ t: 'welcome', protocol: PROTOCOL_VERSION })
+    newerProtocol.close()
 
     const second = spawnSync(
       process.execPath,
@@ -751,10 +756,22 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     )
     expect(second.status).toBe(0)
 
+    // 旧版客户端不能把较新的 daemon 降级，否则多台电脑会来回替换。
+    const older = new Bridge(bundle, stateDir)
+    expect((await older.hello(token, PROTOCOL_VERSION, 8000, '0.0.0')).t).toBe('welcome')
+    await expect(older.req('server.shutdown')).rejects.toThrow('已拒绝降级')
+    expect(await older.req('ping')).toMatchObject({ serverVersion: '0.0.1' })
+
     const bridge = new Bridge(bundle, stateDir)
     expect((await bridge.hello(token)).t).toBe('welcome')
     expect(await bridge.req('server.shutdown')).toEqual({})
+    // 其他连接在断开前收到原因；请求方已收到 res，不再重复通知。
+    expect(await older.take((frame) => frame.t === 'error')).toMatchObject({
+      code: 'server_restart', message: '目标机 Server 正在重启',
+    })
     await until(() => !alive(daemonPid), 5_000)
+    expect(bridge.all.some((frame) => frame.t === 'error')).toBe(false)
+    older.close()
     bridge.close()
   }, 60_000)
 })

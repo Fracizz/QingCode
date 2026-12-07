@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
 import type { connectSshPreview } from './sshPreview'
-import { TargetManager, retryDelay } from './targets'
+import { TargetManager, retryDelay, type TargetManagerOptions } from './targets'
 import type { DirectLinkContext, LinkHooks, LocalLinkContext, OpenSshPreview, SshLinkContext, TargetLink } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
@@ -38,7 +38,7 @@ interface Harness {
   responded: Array<[string, boolean]>
 }
 
-function harness(createLink = () => new FakeLink()): Harness {
+function harness(createLink = () => new FakeLink(), extra: Partial<TargetManagerOptions> = {}): Harness {
   const links: FakeLink[] = []
   const hooks: LinkHooks[] = []
   const emitted: Array<{ name: string; payload: unknown }> = []
@@ -71,6 +71,7 @@ function harness(createLink = () => new FakeLink()): Harness {
       },
       close: () => {},
     },
+    ...extra,
   })
   return { manager, links, hooks, emitted, responded }
 }
@@ -369,7 +370,7 @@ describe('TargetManager', () => {
       expect(manager.getState('local')).toBe('connecting')
       expect(emitted.at(-1)).toEqual({
         name: 'target.state',
-        payload: { id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' },
+        payload: { id: 'local', state: 'connecting', detail: '重新连接（第 1 次，上次断开：连接中断）' },
       })
 
       await vi.advanceTimersByTimeAsync(1000)
@@ -378,9 +379,31 @@ describe('TargetManager', () => {
       expect(manager.getState('local')).toBe('ready')
       expect(emitted.filter((e) => e.name === 'target.state').map((e) => e.payload)).toEqual([
         { id: 'local', state: 'ready' },
-        { id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' },
+        { id: 'local', state: 'connecting', detail: '重新连接（第 1 次，上次断开：连接中断）' },
         { id: 'local', state: 'ready' },
       ])
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('断线重连提示与诊断带上对端给出的原因，普通断线只显示次数', async () => {
+    vi.useFakeTimers()
+    const retries: Array<[number, string]> = []
+    const { manager, hooks, emitted } = harness(undefined, {
+      onRetry: (_id, attempt, _delay, reason) => retries.push([attempt, reason]),
+    })
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      hooks[0]?.onClose()
+      expect(emitted.at(-1)?.payload).toEqual({ id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' })
+      await vi.advanceTimersByTimeAsync(1000)
+      hooks[1]?.onClose(new ServerClientError('server_restart', '目标机 Server 正在从 v1 切换到 v2'))
+      expect(emitted.at(-1)?.payload).toEqual({
+        id: 'local', state: 'connecting', detail: '重新连接（第 2 次，上次断开：目标机 Server 正在从 v1 切换到 v2）',
+      })
+      expect(retries).toEqual([[1, 'closed'], [2, 'server_restart']])
     } finally {
       manager.shutdown()
       vi.useRealTimers()

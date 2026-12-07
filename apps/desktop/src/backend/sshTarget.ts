@@ -113,7 +113,7 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
     })
 
     return {
-      server: { pid: server.pid, version: server.serverVersion },
+      server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
       ...(deployed.ensure.stale && deployed.ensure.version === server.serverVersion ? {
         notice: STALE_SERVER_NOTICE,
         retryUpgrade: async (upgradeSignal: AbortSignal) => {
