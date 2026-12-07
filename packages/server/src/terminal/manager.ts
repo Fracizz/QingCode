@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import type {
+  TermAgentInfo,
   TermAttachResult,
   TermDataEvt,
   TermErrorEvt,
@@ -24,6 +25,7 @@ import {
   type OpenRequest,
 } from './logic'
 import { createDefaultResolver } from './posix'
+import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from './agentLaunch'
 
 const FLUSH_DELAY_MS = 8
 const EXITED_RETENTION_MS = 10 * 60 * 1000
@@ -42,6 +44,8 @@ export interface TerminalManagerOptions {
   bufferBytes?: number
   /** cwd 不存在或不是目录时抛 WorkspaceError */
   checkCwd?: (cwd: string) => Promise<void>
+  /** 终端对话模式的可执行文件解析与会话 id 生成（测试注入） */
+  agentLaunch?: Partial<AgentLaunchDeps>
 }
 
 interface Terminal {
@@ -65,6 +69,7 @@ interface Terminal {
   exit: TermExitInfo | null
   exitedAt: number | null
   snapshot: TermSnapshot | null
+  agent?: TermAgentInfo
 }
 
 async function defaultCheckCwd(cwd: string): Promise<void> {
@@ -90,6 +95,7 @@ export class TerminalManager {
   private readonly maxTerminals: number
   private readonly bufferBytes: number | undefined
   private readonly checkCwd: (cwd: string) => Promise<void>
+  private readonly agentLaunch: Partial<AgentLaunchDeps>
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -103,6 +109,11 @@ export class TerminalManager {
     this.maxTerminals = options.maxTerminals ?? MAX_TERMINALS
     this.bufferBytes = options.bufferBytes
     this.checkCwd = options.checkCwd ?? defaultCheckCwd
+    this.agentLaunch = options.agentLaunch ?? {}
+  }
+
+  private agentLaunchDeps(): AgentLaunchDeps {
+    return { ...defaultAgentLaunchDeps(this.env, defaultShell(this.env)), ...this.agentLaunch }
   }
 
   /** T31：Windows 上换成 ConPTY 解析器（可在内部回退到默认解析器）。 */
@@ -236,14 +247,16 @@ export class TerminalManager {
   private async spawn(id: string, req: OpenRequest): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
-    const shell = req.shell ?? defaultShell(this.env)
+    const plan = req.agent ? planAgentLaunch(req.agent, this.agentLaunchDeps()) : null
+    const shell = plan?.shell ?? req.shell ?? defaultShell(this.env)
+    const args = plan?.args ?? req.args
     const proc = await backend.spawn({
       shell,
-      args: req.args,
+      args,
       cwd: req.cwd,
       cols: req.cols,
       rows: req.rows,
-      env: buildEnv(this.env, req.env, req.cols, req.rows),
+      env: buildEnv(this.env, { ...req.env, ...plan?.env }, req.cols, req.rows),
     })
     if (this.stopped) {
       proc.kill()
@@ -253,7 +266,8 @@ export class TerminalManager {
       id,
       cwd: req.cwd,
       shell,
-      args: req.args,
+      args,
+      ...(plan ? { agent: plan.info } : {}),
       backend: proc.backend,
       supportsResize: proc.supportsResize,
       pid: proc.pid,
@@ -372,6 +386,7 @@ export class TerminalManager {
       rows: term.rows,
       startedAt: term.startedAt,
       ...(term.exitedAt !== null ? { exitedAt: term.exitedAt } : {}),
+      ...(term.agent ? { agent: { ...term.agent } } : {}),
     }
   }
 }

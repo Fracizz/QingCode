@@ -56,6 +56,8 @@ export type AgentCapabilities = {
   mcpReload: boolean
   /** 发布版可能在请求失败后静默等待首轮重试。 */
   silentFirstRetry: boolean
+  /** 可在终端里运行官方交互式 CLI（终端对话模式），并与对话互相分支接续。 */
+  terminalMode: boolean
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
@@ -68,19 +70,19 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
-    sideChatFork: 'temporary', silentFirstRetry: true,
+    sideChatFork: 'temporary', silentFirstRetry: true, terminalMode: true,
   },
   claude: {
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false,
+    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true,
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false,
+    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true,
   },
 }
 
