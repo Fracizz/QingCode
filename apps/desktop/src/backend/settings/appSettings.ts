@@ -1,5 +1,5 @@
 import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
-import { isAgentInstallSource } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentConversationMode, isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -12,6 +12,7 @@ import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontS
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
+import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
 // 只保存路径字符串，不读取 CODEX_HOME / CLAUDE_CONFIG_DIR 的内容（合规 §3.2）。
@@ -89,6 +90,8 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
   if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
+  // 缺省即对话模式，只保存终端模式。
+  if (record.conversationMode === 'terminal' && AGENT_CAPABILITIES[agent].terminalMode) prefs.conversationMode = 'terminal'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -138,6 +141,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
+    ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
   }
 }
 
@@ -189,6 +193,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
+      if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -211,6 +216,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
+  const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
+  if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
   return patch
 }
 
@@ -239,5 +246,6 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     agents[targetId] = merged
   }
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
-    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets },
+    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm } })
 }

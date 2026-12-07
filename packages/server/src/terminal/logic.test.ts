@@ -13,6 +13,7 @@ import {
   parseAttachParams,
   parseEnv,
   parseOpenParams,
+  parsePrewarmParams,
   parsePythonProbe,
   parseResizeParams,
   parseScriptProbe,
@@ -227,5 +228,26 @@ describe('控制通道', () => {
     expect(normalizeSignal('SIGTERM')).toBe('SIGTERM')
     expect(normalizeSignal(null)).toBeNull()
     expect(normalizeSignal(0)).toBeNull()
+  })
+})
+
+describe('term.prewarm 参数校验', () => {
+  it('cwd 与 term.open 同一套平台规整，shell 必须是布尔值', () => {
+    expect(parsePrewarmParams({ cwd: '/work/./a/../a', shell: true, agents: [] }, 'linux'))
+      .toEqual({ cwd: '/work/a', shell: true, agents: [] })
+    expect(parsePrewarmParams({ cwd: '/D:/code/repo', shell: false, agents: [] }, 'win32').cwd).toBe('D:\\code\\repo')
+    expect(codeOf(() => parsePrewarmParams({ cwd: 'rel', shell: true, agents: [] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', agents: [] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: 1, agents: [] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true }, 'linux'))).toBe('params')
+  })
+
+  it('agent 复用 parseAgentLaunch，出现 from/fork 一律拒绝', () => {
+    const parsed = parsePrewarmParams({ cwd: '/work', shell: false, agents: [{ kind: 'claude', runtime: { claudePath: ' /opt/claude ' } }] }, 'linux')
+    expect(parsed.agents).toEqual([{ kind: 'claude', runtime: { claudePath: '/opt/claude' } }])
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: [{ kind: 'claude', from: 'session-1' }] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: [{ kind: 'claude', from: 'session-1', fork: true }] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: [{ kind: 'unknown' }] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: Array(9).fill({ kind: 'pi' }) }, 'linux'))).toBe('params')
   })
 })

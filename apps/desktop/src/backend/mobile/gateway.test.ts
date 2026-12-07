@@ -786,7 +786,8 @@ describe('手机网关 HTTPS 集成', () => {
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
     expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true,
-      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true })
+      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true,
+      agentTerminals: true, terminalEnabled: false })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(

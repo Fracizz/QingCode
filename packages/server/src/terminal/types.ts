@@ -14,3 +14,4 @@ export type {
   TermResizedEvt,
   TermSnapshot,
 } from '@qn/protocol/src/workspace'
+export type { TermAgentInfo, TermAgentLaunch } from '@qn/protocol/src/agentTerminal'

@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 
@@ -240,6 +240,8 @@ export type AgentPrefs = {
   promptSuggestions?: boolean
   /** 仅 Codex：启动时协商官方实验后台终端接口。 */
   backgroundTasks?: boolean
+  /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
+  conversationMode?: AgentConversationMode
 }
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
@@ -264,6 +266,8 @@ export type AppSettings = {
   /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
   defaultAgents: DefaultAgents
   agentPresets?: AgentPresets
+  /** 按目标 id 开启终端预热：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
+  terminalPrewarm?: Record<string, true>
 }
 export type AppSettingsPatch = {
   general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
@@ -272,6 +276,8 @@ export type AppSettingsPatch = {
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
   /** null 清除该目标的默认项。 */
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+  /** false 关闭该目标的终端预热。 */
+  terminalPrewarm?: Record<string, boolean>
   /** 按目标替换该目标的预设，空数组表示清除。 */
   agentPresets?: AgentPresets
 }

@@ -1,3 +1,4 @@
+import type { AgentKind } from '@qn/protocol'
 import { create } from 'zustand'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
@@ -8,7 +9,8 @@ export const MIN_TERMINAL_HEIGHT = 152
 export const MAX_TERMINAL_HEIGHT = 640
 const PREFS_KEY = 'qn-terminal-layout'
 
-type TerminalProject = { targetId: string; cwd: string }
+/** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
+type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string }
 
 export function terminalScope(targetId: string | null, cwd: string | null): string {

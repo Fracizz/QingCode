@@ -1,5 +1,5 @@
 import { AGENT_LABELS, DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
-import { isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentConversationMode, isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -13,6 +13,7 @@ import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontS
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
+import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
 // 界面元数据与搜索索引也放这里，便于单测覆盖合规文案与过滤规则。
@@ -86,6 +87,8 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
   if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
+  // 缺省即对话模式，只保存终端模式。
+  if (record.conversationMode === 'terminal' && AGENT_CAPABILITIES[agent].terminalMode) prefs.conversationMode = 'terminal'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -133,6 +136,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
+    ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
   }
 }
 
@@ -183,6 +187,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
+      if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -205,6 +210,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
+  const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
+  if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
   return patch
 }
 
@@ -231,7 +238,8 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     agents[targetId] = merged
   }
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
-    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets },
+    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm } })
 }
 
 /** 未配置过的 agent 默认启用；关闭后不应出现在新建对话的选择器里。 */
@@ -458,7 +466,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'defaultAgent',
     section: 'agents',
     title: t('新对话默认 Agent'),
-    keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions', '终端', '在终端中打开', '终端预热', 'terminal', 'prewarm'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'agentPresets',

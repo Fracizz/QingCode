@@ -1,0 +1,68 @@
+import type { AgentKind } from './messages'
+import type { ScheduleRuntime } from './schedule'
+
+/**
+ * 对话默认入口：chat 经结构化协议驱动 Agent；terminal 在 daemon 托管的终端里运行用户自己的官方交互式 CLI。
+ * 终端模式只负责按官方参数启动 CLI，之后的全部输入都由用户在终端里发起（docs/agent-adapters.md §2.4）。
+ */
+export type AgentConversationMode = 'chat' | 'terminal'
+export const AGENT_CONVERSATION_MODES: readonly AgentConversationMode[] = ['chat', 'terminal']
+
+export function isAgentConversationMode(value: unknown): value is AgentConversationMode {
+  return value === 'chat' || value === 'terminal'
+}
+
+/** term.open 的 agent 参数：由 server 解析可执行文件并拼装启动命令，客户端不拼命令行。 */
+export type TermAgentLaunch = {
+  kind: AgentKind
+  /** 与 codex.open 同形的目标机路径与配置目录 */
+  runtime?: ScheduleRuntime
+  /** 接续的原会话 id */
+  from?: string
+  /** 为 true 时从原会话分出新会话，避免终端与对话进程同时写同一个会话 */
+  fork?: boolean
+}
+
+/** 终端信息里的 Agent 元数据，供电脑和手机识别、接管与转回对话。 */
+export type TermAgentInfo = {
+  kind: AgentKind
+  /** 终端里会话的 id；Codex 新建或分支时官方 CLI 不能预先指定，为空 */
+  sessionId?: string
+  from?: string
+  fork?: boolean
+}
+
+// 会话 id 会拼进 Shell 命令行，只接受字母、数字与少量分隔符，杜绝注入。
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+
+export function isAgentSessionId(value: unknown): value is string {
+  return typeof value === 'string' && SESSION_ID_RE.test(value)
+}
+
+/** 官方 CLI 能否在启动时指定新会话的 id（Claude `--session-id`、pi `--session-id`）。 */
+export function agentTerminalPresetsSessionId(kind: AgentKind, launch: { from?: string; fork?: boolean } = {}): boolean {
+  if (kind === 'claude') return true
+  // pi 的 --fork 不接受新 id；接续原会话时 id 就是原 id。
+  if (kind === 'pi') return !(launch.from && launch.fork)
+  return false
+}
+
+/**
+ * 交互式 CLI 的官方参数。新建会话时 sessionId 由调用方生成；接续时 from 为原会话。
+ * Claude：--session-id / --resume / --fork-session；Codex：resume / fork 子命令；pi：--session-id / --session / --fork。
+ */
+export function agentTerminalArgs(kind: AgentKind, launch: { sessionId?: string; from?: string; fork?: boolean }): string[] {
+  const { sessionId, from, fork } = launch
+  switch (kind) {
+    case 'claude':
+      if (!from) return sessionId ? ['--session-id', sessionId] : []
+      if (!fork) return ['--resume', from]
+      return [...(sessionId ? ['--session-id', sessionId] : []), '--fork-session', '--resume', from]
+    case 'codex':
+      if (!from) return []
+      return fork ? ['fork', from] : ['resume', from]
+    case 'pi':
+      if (!from) return sessionId ? ['--session-id', sessionId] : []
+      return fork ? ['--fork', from] : ['--session', from]
+  }
+}

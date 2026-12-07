@@ -1,5 +1,6 @@
 // 文件、Git、终端与运行配置的 server 协议契约。
 // server 实现与渲染进程调用都以此为准；改字段需同时改两侧。
+import type { TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 
 /** 文件/Git 方法统一错误码；server 以 res.error.code 返回。 */
 export type WorkspaceErrorCode =
@@ -280,6 +281,8 @@ export type TermOpenParams = {
   /** 叠加到 daemon 环境上；LD_*、DYLD_*、PYTHON*、QN_* 等被拒绝 */
   env?: Record<string, string>
   backend?: TermBackendPreference
+  /** 终端对话模式：在登录 Shell 里启动该 Agent 的官方交互式 CLI，退出后留在 Shell；忽略 shell/args */
+  agent?: TermAgentLaunch
 }
 
 export type TermExitInfo = {
@@ -305,9 +308,24 @@ export type TermInfo = {
   /** 毫秒时间戳 */
   startedAt: number
   exitedAt?: number
+  /** 以终端对话模式启动时的 Agent 信息 */
+  agent?: TermAgentInfo
+  /** 由预热条目领取而来，便于客户端标识（非必须） */
+  prewarmed?: true
 }
 
 export type TermOpenResult = TermInfo & { created: boolean }
+
+/** 声明某项目希望保持的预热终端；空集合表示清除该目录的预热。 */
+export type TermPrewarmParams = {
+  cwd: string
+  /** 预热一个普通 Shell（默认 Shell，无自定义 shell/args/env） */
+  shell: boolean
+  /** 预热这些 Agent 的终端（只允许 kind 与 runtime，不允许 from/fork） */
+  agents: TermAgentLaunch[]
+}
+
+export type TermPrewarmResult = { ready: number; preparing: number }
 
 export type TermOutputChunk = { seq: number; data: string }
 
@@ -344,6 +362,8 @@ export type TermErrorEvt = { termId: string; code: TermErrorCode | 'internal'; m
 // 用接口合并追加 term.* 条目，避免与其他任务在同一接口体内交叉编辑。
 export interface WorkspaceMethods {
   'term.open': { params: TermOpenParams; result: TermOpenResult }
+  /** 声明式：对 cwd 计算规格差集，异步补齐隐藏终端；返回该 cwd 当前就绪与准备中的数量 */
+  'term.prewarm': { params: TermPrewarmParams; result: TermPrewarmResult }
   /** data 为 base64；返回实际接受的原始字节数 */
   'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */

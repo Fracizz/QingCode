@@ -7,6 +7,7 @@ import { useLegacy } from '../../store/legacy'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
 import type { DefaultCommandDeps } from './defaultCommands'
+import { startConversation } from '../terminal/agentConversation'
 
 /**
  * 把全局 store 里现成的动作接成 defaultCommands 的依赖，App 只需再补上自己局部 state 管的
@@ -30,7 +31,7 @@ export function storeCommandDeps(): DefaultCommandDeps<SettingsSectionId> {
       if (project) useTerminalDock.getState().openNew(project)
     },
     addProject: () => useUi.getState().openDirectoryPicker(),
-    newThread: () => useCodex.getState().startDraft(),
+    newThread: () => { startConversation() },
     interrupt: () => useCodex.getState().interrupt(),
     openSettings: (section) => openSettings(section),
     settingsSections: SETTINGS_SECTIONS,

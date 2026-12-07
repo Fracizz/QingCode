@@ -25,6 +25,7 @@ import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
 import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { useScheduleSync } from './features/schedule/scheduleStore'
+import { useTerminalPrewarm } from './features/terminal/terminalPrewarm'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
@@ -41,6 +42,7 @@ import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
 import { needsSshPassword, useTargets, type ConnectCredentials } from './store/targets'
 import { useUi } from './store/ui'
+import { startConversation } from './features/terminal/agentConversation'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -153,6 +155,7 @@ export default function App() {
 
   useWorkspaceWatch()
   useScheduleSync()
+  useTerminalPrewarm()
 
   useLayoutEffect(() => {
     if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()
@@ -252,7 +255,7 @@ export default function App() {
         useUi.getState().toggleSidebar()
       } else if (key === 'n') {
         event.preventDefault()
-        useCodex.getState().startDraft()
+        startConversation()
       }
     }
     const onTerminalShortcut = (event: KeyboardEvent) => {
