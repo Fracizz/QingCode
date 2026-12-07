@@ -330,7 +330,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     // 关停期间升级器仍用 ping 等待旧实例退出。
     if (shuttingDown && method !== 'ping') return sendErr(session, id, 'server_busy', 'daemon 正在退出')
     const p = asRecord(params)
-    const agent = parseAgent(p?.agent)
+    // term.* 的 agent 是终端里要启动的 Agent 描述（对象），由终端模块自行校验，不参与 Agent 路由。
+    const agent = method.startsWith('term.') ? parseAgent(undefined) : parseAgent(p?.agent)
     if (agent === null) {
       return sendErr(session, id, 'params', 'agent 只能是 codex、claude 或 pi')
     }
