@@ -245,6 +245,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
 
     expect(await bridge.req('ping')).toMatchObject({ protocol: PROTOCOL_VERSION })
     expect((await bridge.req('fs.home')).path).toBeTypeOf('string')
+    // term.open 的 agent 是对象，应交给终端模块校验，而不是被当作 Agent 路由参数拒绝。
+    await expect(bridge.req('term.open', { cwd: root, agent: { kind: 'other' } })).rejects.toThrow(/agent\.kind/)
     bridge.close()
 
     for (const flag of ['--replace', '--force-replace']) {
