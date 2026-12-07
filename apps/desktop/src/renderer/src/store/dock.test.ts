@@ -24,8 +24,9 @@ describe('停靠栏偏好解析', () => {
     expect(parseDockPrefs(JSON.stringify({ tool: 'terminal' })).tool).toBeNull()
   })
 
-  it('固定面板过滤未知项并按清单顺序保存', () => {
-    expect(parseDockPrefs(JSON.stringify({ pinned: ['sideChat', 'terminal', 'run'] })).pinned).toEqual(['run', 'sideChat'])
+  it('固定面板过滤旧版侧边对话和未知项，并按清单顺序保存', () => {
+    expect(parseDockPrefs(null).pinned).toEqual(['preview', 'explorer', 'git'])
+    expect(parseDockPrefs(JSON.stringify({ pinned: ['sideChat', 'terminal', 'run', 'git'] })).pinned).toEqual(['git', 'run'])
     expect(parseDockPrefs(JSON.stringify({ pinned: [] })).pinned).toEqual([])
     const original = useDock.getState().pinned
     try {

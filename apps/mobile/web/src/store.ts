@@ -87,6 +87,7 @@ import {
   mergeThreadSummaries,
   parseMobileAgents,
   pickDefaultAgent,
+  recvAgent,
   recvSessionKey,
   sessionKey,
   hasListedTitle,
@@ -332,7 +333,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   chooseDirectory: () => Promise<void>
   /** skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。 */
   refreshThreads: (options?: { skipFailed?: boolean }) => Promise<void>
-  discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean) => Promise<DiscoveredThread[]>
+  discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean, onlyAgent?: AgentKind) => Promise<DiscoveredThread[]>
   newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openLocalDraft: (agent: AgentKind, workspace: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openSavedLocalDraft: (id: string, workspace: WorkspaceProject) => boolean
@@ -448,6 +449,14 @@ const serverEvtListeners = new Set<ServerEvtListener>()
 export function onServerEvt(listener: ServerEvtListener): () => void {
   serverEvtListeners.add(listener)
   return () => { serverEvtListeners.delete(listener) }
+}
+
+type WorkspaceActivityListener = (desktopId: string, targetId: string, agent: AgentKind) => void
+const workspaceActivityListeners = new Set<WorkspaceActivityListener>()
+
+export function onWorkspaceActivity(listener: WorkspaceActivityListener): () => void {
+  workspaceActivityListeners.add(listener)
+  return () => { workspaceActivityListeners.delete(listener) }
 }
 
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
@@ -2174,7 +2183,7 @@ export const useApp = create<AppState>((set, get, api) => {
       return promise
     },
 
-    discoverWorkspaceSessions: async (projects, refreshSettings = false) => {
+    discoverWorkspaceSessions: async (projects, refreshSettings = false, onlyAgent) => {
       const conn = activeConnection(get())
       if (!conn || get().page !== 'workspace' || !get().eventsConnected || !projects.length) return []
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return []
@@ -2198,12 +2207,13 @@ export const useApp = create<AppState>((set, get, api) => {
         const linkEpoch = targetLinkEpochs.get(targetId)
         const pathKeys = [...paths.keys()].sort()
         const cwds = [...paths.values()].map((project) => project.path)
-        return targetAgents(get(), targetId).map(async (agent) => {
+        return targetAgents(get(), targetId).filter((agent) => !onlyAgent || agent === onlyAgent).map(async (agent) => {
           const key = sessionKey(targetId, agent)
           const restartEpoch = get().sessions[key]?.restartEpoch
           const isTargetCurrent = () => isCurrent() && linkEpoch === targetLinkEpochs.get(targetId)
             && restartEpoch === get().sessions[key]?.restartEpoch && targetAgents(get(), targetId).includes(agent)
-          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch, pathKeys])
+          // 活动触发的读取独立于进入工作台时已发出的查询，后者可能在新轮次保存前取到了旧时间。
+          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch, pathKeys, onlyAgent])
           let pending = workspaceDiscoveries.get(scope)
           if (!pending) {
             // 项目列表返回后仍可触发刷新，同范围的会话查找共用已发出的请求。
@@ -3226,8 +3236,16 @@ export const useApp = create<AppState>((set, get, api) => {
           return
         }
         case 'codex.recv': {
-          const key = recvSessionKey(event.payload)
-          if (key) get().sessions[key]?.transport.handleRecv(event.payload)
+          const { payload } = event
+          const key = recvSessionKey(payload)
+          if (key) get().sessions[key]?.transport.handleRecv(payload)
+          const desktopId = get().activeId
+          if (desktopId && isRecord(payload) && typeof payload.targetId === 'string' && typeof payload.seq === 'number'
+            && payload.replay !== true && isRecord(payload.msg)
+            && (payload.msg.method === 'thread/started' || payload.msg.method === 'turn/completed')) {
+            // 工作台也需要知道没有在本机打开过的会话有新活动。
+            for (const listener of workspaceActivityListeners) listener(desktopId, payload.targetId, recvAgent(payload))
+          }
           return
         }
         case 'mobile.replay.complete': {

@@ -2,10 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createGateway, setGateway } from '../client'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
-import { useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
+import { startWorkspaceObserver, useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
 import { ChatPage } from './ChatPage'
 import { ConnectionsPage } from './ConnectionPages'
 import { PullToRefresh } from './PullToRefresh'
@@ -404,4 +405,69 @@ it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排'
   expect(clock().dataset.active).toBe('false')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   expect(useWorkspace.getState().preferences[desktopId]).toBe(preferences)
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手机时钟显示待重排提示点', async (agent) => {
+  const desktopId = `activity-desktop-${agent}`
+  const connection: Connection = {
+    id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
+  }
+  const items = ['本机会话', '远程会话'].map((name, i) => ({
+    id: String(i), targetId: i === 0 ? 'local' : 'remote', name, path: `/project/${i}`, lastOpenedAt: 0,
+  }))
+  const rows: WorkspaceThread[] = items.map((project, i) => ({
+    id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path,
+    agent, title: project.name, preview: '', updatedAt: 2_000 - i * 1_000,
+  }))
+  let finishFirstList!: () => void
+  const firstList = new Promise<WorkspaceThread[]>((resolve) => { finishFirstList = () => resolve(rows.slice(1)) })
+  const discoverWorkspaceSessions = vi.fn()
+    .mockReturnValueOnce(firstList)
+    .mockResolvedValue([{ ...rows[1], updatedAt: 3_000 }])
+  const loadProjects = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({
+    page: 'workspace', activeId: desktopId, connections: [connection], eventsConnected: true, sessions: {},
+    selectedTargetId: 'local', selectedProjectId: '0', selectedThreadId: null,
+    targets: [
+      { id: 'local', name: '本机', kind: 'local' },
+      { id: 'remote', name: '远程', kind: 'ssh', host: '192.0.2.123', port: 22, username: 'user', auth: { kind: 'agent' } },
+    ],
+    loadTargets: vi.fn().mockResolvedValue(undefined), discoverWorkspaceSessions,
+  })
+  useWorkspace.setState({
+    tab: 'sessions', loadProjects, sortByRecentUpdate: { [desktopId]: true },
+    projects: { [desktopId]: { items, loaded: true, loading: false, error: false } },
+    threads: { [desktopId]: rows },
+  })
+  setGateway(createGateway())
+  const stop = startWorkspaceObserver()
+  const projectOrder = () => [...host.querySelectorAll('.qn-group-title h2')].map((heading) => heading.textContent)
+  const dot = () => host.querySelector('.qn-workspace-sort-clock .qn-workspace-sort-dot')
+  const complete = (seq: number, replay: boolean) => useApp.getState().handleGatewayEvent({
+    name: 'codex.recv', payload: {
+      targetId: 'remote', ...(agent === 'codex' ? {} : { agent }), seq, replay,
+      msg: { method: 'turn/completed', params: { threadId: '1', turn: { id: `turn-${seq}`, status: 'completed' } } },
+    },
+  })
+  try {
+    await act(() => root.render(<WorkspaceHome />))
+    await act(() => complete(1, true))
+    expect(discoverWorkspaceSessions).not.toHaveBeenCalled()
+    expect(dot()).toBeNull()
+
+    await act(() => complete(2, false))
+    await act(() => complete(3, false))
+    expect(discoverWorkspaceSessions).toHaveBeenCalledExactlyOnceWith([items[1]], false, agent)
+    expect(dot()).toBeNull()
+    await act(() => finishFirstList())
+    expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(2)
+    expect(dot()).not.toBeNull()
+    expect(projectOrder()).toEqual(['本机会话', '远程会话'])
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!.click())
+    expect(projectOrder()).toEqual(['远程会话', '本机会话'])
+    expect(dot()).toBeNull()
+  } finally {
+    stop()
+    setGateway(null)
+  }
 })

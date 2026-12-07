@@ -203,7 +203,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     for (const key of addressKeys) localStorage.removeItem(key)
     useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: 'parent', currentCwd: '/project', sideChats: {} })
-    useDock.setState({ view: 'chat', tool: null, pinned: ['preview', 'sideChat'] })
+    useDock.setState({ view: 'chat', tool: null, pinned: ['preview'] })
     const tab = createTab({ kind: 'file', targetId: 'local', path: '/project/notes.txt' }, 'file')
     useFiles.setState({ tabs: [tab], activeId: tab.id, open: false })
     await act(() => root.render(<App />))

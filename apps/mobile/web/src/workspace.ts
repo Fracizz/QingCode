@@ -4,7 +4,7 @@ import { hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
-import { onServerEvt, onThreadArchived, onThreadForked, useApp } from './store'
+import { onServerEvt, onThreadArchived, onThreadForked, onWorkspaceActivity, useApp } from './store'
 import { observedFailureAt, startThreadAttention } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
 import type { AgentKind, Connection, Project, Target } from './types'
@@ -133,6 +133,22 @@ function persistWorkspace() {
   }).catch(() => undefined)
 }
 
+async function refreshWorkspaceSessions(connection: Connection, items: Project[], refreshSettings: boolean, agent?: AgentKind): Promise<void> {
+  const { id: desktopId } = connection
+  const discovered = await useApp.getState().discoverWorkspaceSessions(items, refreshSettings, agent)
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  if (app.activeId !== desktopId || app.page !== 'workspace' || workspace.tab !== 'sessions' || !app.connections.includes(connection)) return
+  // 会话查询期间刷新项目后，只归入当前仍存在且目录相符的项目。
+  const paths = new Map(workspace.projects[desktopId]?.items.map((project) => [workspaceProjectKey(project), projectPathKey(project.path)]))
+  const current = discovered.filter((thread) => paths.get(workspaceProjectKey({ targetId: thread.targetId, id: thread.projectId })) === projectPathKey(thread.cwd))
+  if (!current.length) return
+  useWorkspace.setState((state) => ({
+    threads: { ...state.threads, [desktopId]: mergeThreads(desktopId, state.threads[desktopId] ?? [], current, app.archivedThreads) },
+  }))
+  persistWorkspace()
+}
+
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   tab: 'sessions',
   setTab: (tab) => {
@@ -175,19 +191,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         persistWorkspace()
       }
       if (get().tab !== 'sessions' || useApp.getState().activeId !== desktopId) return
-      const discovered = await useApp.getState().discoverWorkspaceSessions(items, refreshSettings)
-      const app = useApp.getState()
-      if (app.activeId === desktopId && app.page === 'workspace' && get().tab === 'sessions' && app.connections.includes(connection) && discovered.length) {
-        // 会话查询期间刷新项目后，只归入当前仍存在且目录相符的项目。
-        const paths = new Map(get().projects[desktopId]?.items.map((project) => [workspaceProjectKey(project), projectPathKey(project.path)]))
-        const current = discovered.filter((thread) => paths.get(workspaceProjectKey({ targetId: thread.targetId, id: thread.projectId })) === projectPathKey(thread.cwd))
-        if (!current.length) return
-        const archived = app.archivedThreads
-        set((state) => ({
-          threads: { ...state.threads, [desktopId]: mergeThreads(desktopId, state.threads[desktopId] ?? [], current, archived) },
-        }))
-        persistWorkspace()
-      }
+      await refreshWorkspaceSessions(connection, items, refreshSettings)
     } catch {
       if (get().projects[desktopId]) patch({ loading: false, error: true })
     }
@@ -471,6 +475,39 @@ export function startWorkspaceObserver(): () => void {
     ))
   })
 
+  const canRefreshRecentOrder = (desktopId: string) => {
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    return !stop && app.activeId === desktopId && app.eventsConnected && app.page === 'workspace'
+      && workspace.tab === 'sessions' && !!workspace.sortByRecentUpdate[desktopId]
+  }
+  const activityRefreshes = new WeakMap<Connection, Map<string, boolean>>()
+  const stopActivity = onWorkspaceActivity((desktopId, targetId, agent) => {
+    if (!canRefreshRecentOrder(desktopId)) return
+    const connection = useApp.getState().connections.find(({ id }) => id === desktopId)
+    if (!connection) return
+    const refreshes = activityRefreshes.get(connection) ?? new Map<string, boolean>()
+    activityRefreshes.set(connection, refreshes)
+    const key = sessionKey(targetId, agent)
+    if (refreshes.has(key)) {
+      refreshes.set(key, true)
+      return
+    }
+    void (async () => {
+      try {
+        // 同一目标和 Agent 的刷新串行。查询途中还有轮次完成时，再读一次最新列表。
+        do {
+          refreshes.set(key, false)
+          const projects = useWorkspace.getState().projects[desktopId]?.items.filter((project) => project.targetId === targetId)
+          if (!projects?.length) return
+          await refreshWorkspaceSessions(connection, projects, false, agent).catch(() => undefined)
+        } while (refreshes.get(key) && canRefreshRecentOrder(desktopId) && useApp.getState().connections.includes(connection))
+      } finally {
+        refreshes.delete(key)
+      }
+    })()
+  })
+
   const clearViewed = () => {
     syncViewed()
     const state = useApp.getState()
@@ -487,7 +524,10 @@ export function startWorkspaceObserver(): () => void {
   }
   const onVisibility = () => {
     clearViewed()
-    if (document.visibilityState !== 'hidden') pullThreadsUnread()
+    if (document.visibilityState === 'hidden') return
+    pullThreadsUnread()
+    const { activeId } = useApp.getState()
+    if (activeId && canRefreshRecentOrder(activeId)) void useWorkspace.getState().loadProjects(activeId, { reuse: true })
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
 
@@ -598,6 +638,7 @@ export function startWorkspaceObserver(): () => void {
     stopArchive()
     stopFork()
     stopServerEvt()
+    stopActivity()
     stopNewThreads()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
   }
