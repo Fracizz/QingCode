@@ -20,6 +20,7 @@ import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerSecretHandlers } from './secrets'
+import { registerTerminalClipboard } from './terminalClipboard'
 
 addEnglishMessages(nodeMessages)
 
@@ -266,6 +267,7 @@ function updateTrayMenu(): void {
 function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
   registerBrowserPreviewIpc(() => win, preloadDirectory)
+  registerTerminalClipboard(() => win)
   ipcMain.handle('terminal:readClipboard', (event) => {
     const frame = event.senderFrame
     if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {

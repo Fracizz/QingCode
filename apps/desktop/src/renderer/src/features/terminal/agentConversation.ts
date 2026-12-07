@@ -1,0 +1,94 @@
+// 终端对话模式的桌面入口：按“目标 × Agent”的默认对话方式决定新建对话走草稿还是终端，
+// 以及对话与终端之间的分支接续。终端里的输入全部由用户发起，这里只负责按官方参数启动 CLI。
+import { t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
+import type { AppSettings } from '../../../../shared/backendApi'
+import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
+import { useCodex } from '../../store/codex'
+import { currentThreads } from '../../store/codexState'
+import { useDock } from '../../store/dock'
+import { agentPrefs } from '../settings/settingsModel'
+import { useSettings } from '../settings/settingsStore'
+import { terminalScope, useTerminalDock } from './dockState'
+
+/** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
+export type TerminalAgentRequest = { kind: AgentKind; from?: string; fork?: boolean }
+
+const AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
+
+export function prefersTerminal(settings: AppSettings, targetId: string, agent: AgentKind): boolean {
+  return AGENT_CAPABILITIES[agent].terminalMode && agentPrefs(settings, targetId, agent).conversationMode === 'terminal'
+}
+
+/** 目标上可以在终端里启动的 Agent：已启用且支持终端模式。 */
+export function terminalAgents(settings: AppSettings, targetId: string): AgentKind[] {
+  return AGENTS.filter((agent) => AGENT_CAPABILITIES[agent].terminalMode && agentPrefs(settings, targetId, agent).enabled)
+}
+
+/** term.open 的 agent 参数：只带用户在设置里配置过的路径与配置目录。 */
+export function terminalAgentLaunch(settings: AppSettings, targetId: string, request: TerminalAgentRequest): TermAgentLaunch {
+  const runtime = configuredAgentRuntime(request.kind, agentPrefs(settings, targetId, request.kind))
+  return {
+    kind: request.kind,
+    ...(Object.keys(runtime).length ? { runtime } : {}),
+    ...(request.from ? { from: request.from } : {}),
+    ...(request.fork ? { fork: true } : {}),
+  }
+}
+
+/** 打开终端面板并在其中启动 Agent；终端全屏界面较大，默认最大化面板，用户可以还原。 */
+export function openAgentTerminal(targetId: string, cwd: string, agent: TerminalAgentRequest): void {
+  const dock = useTerminalDock.getState()
+  dock.remember(terminalScope(targetId, cwd), { expanded: true })
+  dock.openNew({ targetId, cwd, agent })
+}
+
+/**
+ * 新建对话的统一入口：默认对话方式为终端时改为打开终端对话，否则进入草稿。
+ * 项目切换是异步的，调用方可显式传入目标与目录，避免用到切换前的旧项目。
+ */
+export function startConversation(options: { agent?: AgentKind; targetId?: string | null; cwd?: string | null } = {}): 'terminal' | 'draft' {
+  const codex = useCodex.getState()
+  const targetId = options.targetId ?? codex.currentTargetId
+  const cwd = options.cwd ?? codex.currentCwd
+  const agent = options.agent ?? (targetId ? codex.defaultAgentFor(targetId) : codex.currentAgent)
+  if (targetId && cwd && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
+    openAgentTerminal(targetId, cwd, { kind: agent })
+    return 'terminal'
+  }
+  codex.startDraft(options.agent)
+  return 'draft'
+}
+
+/**
+ * 在终端里会话对应的对话 id：Claude、pi 启动时已指定；Codex 不能预先指定，
+ * 取同一目录下在终端启动后更新过的最新 Codex 会话（官方 thread/list 的结果）。
+ */
+export function terminalSessionId(
+  agent: TermAgentInfo,
+  startedAt: number,
+  threads: readonly { id: string; agent: AgentKind; updatedAt: number }[],
+): string | null {
+  if (agent.sessionId) return agent.sessionId
+  const candidates = threads
+    .filter((thread) => thread.agent === agent.kind && thread.updatedAt >= startedAt)
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+  return candidates[0]?.id ?? null
+}
+
+/** 终端→对话：从终端里的会话分出新对话，避免与仍在运行的 CLI 同写一个会话。 */
+export async function continueTerminalInChat(targetId: string, cwd: string, info: TermInfo): Promise<string | null> {
+  const agent = info.agent
+  if (!agent) return t('这个终端没有运行 Agent')
+  if (!AGENT_CAPABILITIES[agent.kind].fork) return t('当前 Agent 不支持从终端会话分出对话')
+  const codex = useCodex.getState()
+  if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) return t('请先切换到终端所在的项目')
+  if (!agent.sessionId) await codex.refreshThreads({ targetId, cwd })
+  const sessionId = terminalSessionId(agent, info.startedAt, currentThreads(useCodex.getState()))
+  if (!sessionId) return t('还没有找到终端里的会话，请先在终端里发送一条消息')
+  const forked = await useCodex.getState().forkThread(sessionId, agent.kind)
+  if (!forked) return useCodex.getState().error ?? t('从终端会话分出对话失败')
+  const dock = useDock.getState()
+  if (dock.view !== 'preview') dock.setView('chat')
+  return null
+}
