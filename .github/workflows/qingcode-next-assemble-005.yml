@@ -1,0 +1,63 @@
+name: Assemble QingCode Next 0.0.5
+
+on:
+  push:
+    branches: [test]
+    paths: ['.github/workflows/qingcode-next-assemble-005.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      QN_TAG: next-v0.0.5
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 9a8eaeb0e942c0b22e008dd557c51be2eef3ca85
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47767303793
+          pattern: package-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47768142194
+          pattern: package-macos-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify and upload the complete draft
+        shell: bash
+        run: |
+          draft=$(gh release view "$QN_TAG" --json isDraft --jq '.isDraft')
+          test "$draft" = true
+          gh release download "$QN_TAG" --pattern QingCode-Next-0.0.5-android.apk --dir release-assets
+          (
+            cd release-assets
+            sha256sum -c <<'SUMS'
+          dfd29e159d89f0d4e2cf48f13878ad18544d36cb83077c3ab6fb9a4e5f18b842  QingCode-Next-0.0.5-android.apk
+          d6a55db38a137be37e9dbd3bf4b2408fb2d0cd9ced6f487036cc335fe0e9b842  QingCode-Next-0.0.5-linux-x64.tar.gz
+          c27d4e7a6ef67b7ab73c9aaeb34674e977711d6813bd3bc02f644bfb3a58ada8  QingCode-Next-0.0.5-x64.exe
+          SUMS
+            for suffix in android.apk linux-x64.tar.gz macos-arm64.dmg macos-x64.dmg x64.exe; do
+              asset="QingCode-Next-0.0.5-$suffix"
+              test -s "$asset"
+              sha256sum "$asset"
+            done > SHA256SUMS-0.0.5.txt
+            sha256sum -c SHA256SUMS-0.0.5.txt
+          )
+          uploaded=$(gh release view "$QN_TAG" --json assets --jq '.assets[].name')
+          files=()
+          for asset in release-assets/QingCode-Next-0.0.5-* release-assets/SHA256SUMS-0.0.5.txt; do
+            if ! grep -Fxq "$(basename "$asset")" <<< "$uploaded"; then files+=("$asset"); fi
+          done
+          if (( ${#files[@]} )); then gh release upload "$QN_TAG" "${files[@]}"; fi
