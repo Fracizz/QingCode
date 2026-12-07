@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Download, Monitor, Server } from 'lucide-react'
-import type { AgentInstallResult, AgentInstallSource, ServerParams, WorkspaceMethods } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentConversationMode, type AgentInstallResult, type AgentInstallSource, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
 import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -210,6 +210,26 @@ function AgentRow({
         <Checkbox checked={prefs.enabled} onChange={(value) => onPatch({ enabled: value })}>
           {t('在新建对话里显示')}
         </Checkbox>
+        {AGENT_CAPABILITIES[info.id].terminalMode && (
+          <div className="max-w-80">
+            <FieldLabel>{t('默认对话方式')}</FieldLabel>
+            <Select
+              aria-label={t('{agent} 默认对话方式', { agent: info.label })}
+              disabled={!settingsLoaded}
+              value={prefs.conversationMode ?? 'chat'}
+              options={[
+                { value: 'chat', label: t('对话') },
+                { value: 'terminal', label: t('终端（官方 CLI）') },
+              ]}
+              onValueChange={(value) => {
+                if (isAgentConversationMode(value)) onPatch({ conversationMode: value })
+              }}
+            />
+            <p className="mt-1 text-ui-sm leading-5 text-qn-muted">
+              {t('终端方式在项目终端里运行目标机上的官方 {agent} 程序，输入与审批都在终端里完成。', { agent: info.label })}
+            </p>
+          </div>
+        )}
 
         <div className="grid gap-3 @min-[32rem]:grid-cols-2">
           <div>
