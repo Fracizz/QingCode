@@ -81,7 +81,7 @@ function InlineCodeText({ text, context }: { text: string; context: LinkContext 
 }
 
 function markdownComponents(context: LinkContext | null): Components {
-  const MarkdownLink = createMarkdownLink(() => context)
+  const MarkdownLink = createMarkdownLink(() => context, { previewHtml: true })
   return {
     // 沙箱图片由当前目标读取，其他链接统一使用文件和外链操作。
     a: (props) => {

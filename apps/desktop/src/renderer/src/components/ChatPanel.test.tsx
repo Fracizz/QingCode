@@ -648,7 +648,7 @@ it('Claude 用 /plan 切换计划模式，盾牌菜单只显示权限档位', as
   }
 })
 
-it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存或取消后恢复草稿', async (panel) => {
+it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑的排队消息后恢复草稿', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -682,6 +682,7 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await act(() => root.render(<TooltipProvider>{panel === '主对话'
       ? <ChatPanel onConnect={() => {}} onAddTarget={() => {}} /> : <SideChat />}</TooltipProvider>))
     const area = host.querySelector('textarea')!
+    const remove = () => host.querySelector<HTMLButtonElement>('button[aria-label="移除排队消息"]')
     const editText = (value: string) => act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
       area.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -703,10 +704,11 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
       expect(host.querySelector('textarea')).toBe(area)
       expect(area.getAttribute('aria-label')).toBe('排队消息正文')
       expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(useCodex.getState().holdPendingSend(chat, 1)).toBeNull()
+      expect(useCodex.getState().holdPendingSend(chat, queued().id)).toBeNull()
     }
 
     await editText('原来的草稿')
+    expect(remove()).toBeNull()
     await act(() => { area.focus(); area.setSelectionRange(1, 3) })
     await openEdit()
     expect(area.value).toBe(`/review-docs ${body}`)
@@ -718,6 +720,7 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await editText('取消这次修改')
     await press('Escape')
     expect(area.value).toBe('原来的草稿')
+    expect(remove()).toBeNull()
     expect([area.selectionStart, area.selectionEnd]).toEqual([1, 3])
     expect(queued().text).toBe(text)
     expect(queued().input).toContainEqual(skill)
@@ -741,12 +744,22 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     const withoutImage = '新正文\n第二行'
     expect(queued()).toMatchObject({ text: withoutImage, input: [{ type: 'text', text: withoutImage }] })
 
+    const nextItem = { id: 2, text: '下一条消息', overrides: {}, input: [] }
+    await act(() => useCodex.setState({ pendingSends: { [queueKey]: [queued(), nextItem] } }))
+    await openEdit()
+    await editText('删除前未保存的改动')
+    await act(() => remove()!.click())
+    expect(useCodex.getState().pendingSends[queueKey]).toEqual([nextItem])
+    expect(remove()).toBeNull()
+    expect(area.value).toBe('原来的草稿')
+    expect(document.activeElement).toBe(area)
+
     await openEdit()
     await editText('切换会话时丢弃未保存修改')
     await act(() => useCodex.setState({ currentThreadId: 'another-chat' }))
     expect(host.querySelector('[aria-label="排队消息正文"]')).toBeNull()
-    expect(queued().text).toBe(withoutImage)
-    const release = useCodex.getState().holdPendingSend(chat, 1)
+    expect(queued()).toEqual(nextItem)
+    const release = useCodex.getState().holdPendingSend(chat, 2)
     expect(release).toBeTypeOf('function')
     release?.(false)
   } finally {

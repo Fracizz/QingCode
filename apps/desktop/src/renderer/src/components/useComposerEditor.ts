@@ -50,7 +50,7 @@ export type SlashProps = {
   onOpen?: () => void
 }
 
-export type QueuedEditActions = { id: number; canSave: boolean; save: () => void; cancel: () => void }
+export type QueuedEditActions = { id: number; canSave: boolean; save: () => void; cancel: () => void; remove: () => void }
 
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,

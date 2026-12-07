@@ -221,7 +221,7 @@ it('编辑排队消息时 Enter 保存，并兼容 Ctrl+Enter 换行设置', asy
   function Harness() {
     const [value, onChange] = useState('第一行待替换第二行')
     return <Composer agent="codex" suggestionBoundaryRef={boundary} value={value} onChange={onChange}
-      queuedEdit={{ id: 1, canSave: true, save, cancel: vi.fn() }} onSend={onSend}
+      queuedEdit={{ id: 1, canSave: true, save, cancel: vi.fn(), remove: vi.fn() }} onSend={onSend}
       onInterrupt={vi.fn()} running sending={false} error={null} onClearError={vi.fn()} />
   }
   try {
