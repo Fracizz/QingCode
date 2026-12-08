@@ -98,8 +98,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const loading = eventsConnected && (opening || list?.loading || (open && !error && (!opened || !list)))
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
-  const effort = selection.model ? effortLabel(selection.effort) : ''
-  const { name, tooltip } = modelPickerLabels(selection.model, hidden, effort)
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
   const close = () => {
     setOpen(false)
     setQuery('')

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, CornerDownLeft, Ellipsis, Plus, Settings2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Ellipsis, Plus, Settings2 } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import {
   fitTerminalKeyCount,
@@ -13,21 +13,18 @@ import { cn } from '../../lib/cn'
 import { openSettings } from '../settings/dialogState'
 import { setTerminalShortcutBarCollapsed, useTerminalShortcutBar } from './terminalShortcutBarState'
 
-const GAP = 4
-const keyClass = 'inline-flex h-6 max-w-40 shrink-0 items-center gap-1 rounded-md border border-qn-border px-2 text-ui-xs text-qn-text hover:bg-qn-hover disabled:opacity-40'
+const GAP = 6
+// 无边框的浅底胶囊：一排键不再是一串描边方框，视觉上更轻；悬停加深底色。
+const keyClass = 'qn-press inline-flex h-6 max-w-40 shrink-0 items-center rounded-md bg-qn-hover px-2.5 text-ui-xs text-qn-text enabled:hover:bg-qn-active disabled:opacity-40'
 
 function keyTip(key: TerminalCustomKey) {
   const detail = terminalKeyDetail(key)
   return key.shortcut ? `${detail}（${key.shortcut}）` : detail
 }
 
+// 是否回车已写在悬停提示与读屏标签里（terminalKeyDetail 末尾的 ↵），每个键都挂回车图标只会添噪。
 function KeyContent({ item }: { item: TerminalCustomKey }) {
-  return (
-    <>
-      <span className="truncate">{terminalKeyLabel(item)}</span>
-      {item.enter && <CornerDownLeft size={11} className="shrink-0 text-qn-muted" aria-hidden />}
-    </>
-  )
+  return <span className="truncate">{terminalKeyLabel(item)}</span>
 }
 
 /**
@@ -74,7 +71,7 @@ export function TerminalShortcutBar({ disabled, onKey }: {
     <div
       role="toolbar"
       aria-label={t('终端快捷键栏')}
-      className="relative flex h-7 shrink-0 items-center gap-1 border-t border-qn-border px-2"
+      className="relative flex h-8 shrink-0 items-center gap-1 border-t border-qn-border px-2"
       onContextMenu={(event) => {
         // 栏内右键打开「⋯」菜单，而不是终端右键菜单。
         event.preventDefault()
@@ -82,7 +79,7 @@ export function TerminalShortcutBar({ disabled, onKey }: {
         setMenuOpen(true)
       }}
     >
-      <div ref={keysRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+      <div ref={keysRef} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         {bar.keys.length === 0 && (
           <button type="button" className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-qn-muted hover:bg-qn-hover hover:text-qn-text"
             onMouseDown={(event) => event.preventDefault()} onClick={() => openSettings('general')}>
@@ -138,7 +135,7 @@ export function TerminalShortcutBar({ disabled, onKey }: {
         </IconButton>
       </div>
       <div aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
-        <div ref={probeRef} className="flex w-max gap-1">
+        <div ref={probeRef} className="flex w-max gap-1.5">
           {shownKeys.map((item) => <span key={item.id} className={keyClass}><KeyContent item={item} /></span>)}
         </div>
       </div>

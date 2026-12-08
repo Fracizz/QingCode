@@ -7,14 +7,18 @@ const legacyClaudeAlias = /^(?:default|opus(?:plan)?|fable|sonnet|haiku)(?:\[1m\
 const CLAUDE_DEFAULT_MODEL = 'default'
 const legacyClaudeName = /^(claude-[a-z0-9][a-z0-9.-]*(?:\[[a-z0-9]+\])?) \((.+)\)$/i
 
-/** 按钮与提示共用名称，当前模型被隐藏时只显示通用名称。 */
+/**
+ * 按钮与提示共用名称，当前模型被隐藏时只显示通用名称。
+ * 没有解析出模型（列表加载失败或为空）时强度只是本机偏好残留，不显示，免得出现“模型 · 中”。
+ */
 export function modelPickerLabels(
   selected: { model: string; displayName: string } | undefined,
   hidden: readonly string[] | undefined,
-  effort: string,
+  effortText: string,
 ) {
+  const effort = selected ? effortText : ''
   const name = selected && !hidden?.includes(selected.model) ? translateMessage(selected.displayName) : t('模型')
-  return { name, tooltip: effort ? `${name} · ${effort}` : name }
+  return { name, effort, tooltip: effort ? `${name} · ${effort}` : name }
 }
 
 export function modelDisplayFields(model: string, entry: Record<string, unknown>, agent?: AgentKind): {
