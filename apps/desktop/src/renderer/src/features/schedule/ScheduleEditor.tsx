@@ -146,8 +146,6 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     value: String(day),
     label: new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + day)),
   }))
-  const mode = agent === 'codex' ? t('Codex 使用只读沙箱。')
-    : agent === 'claude' ? t('Claude 使用计划模式。') : t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
     description={t('每次运行都会消耗你的 Agent 额度。')}
@@ -184,7 +182,8 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
             setPiAcknowledged(false); setFullAccessAcknowledged(false)
           }}
           options={agents} />
-        <p className={agent === 'pi' ? 'text-qn-warn' : 'text-qn-muted'}>{mode}</p>
+        {/* 有权限档位的 Agent 由下方「权限」说明；这里只提示没有档位的 pi。 */}
+        {accessModes.length === 0 && <p className="text-qn-warn">{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</p>}
         {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
       </div>
       <div className="grid grid-cols-2 gap-2">

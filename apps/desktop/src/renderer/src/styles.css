@@ -126,23 +126,24 @@
   --qn-syn-deleted: #ffa198;
   --qn-syn-changed: #e2b55d;
   --qn-syn-invalid: #ff6b63;
-  /* 终端与运行输出的 16 色（参考 VS Code 终端默认配色） */
-  --qn-ansi-0: #5c5c5c;
-  --qn-ansi-1: #f14c4c;
-  --qn-ansi-2: #23d18b;
-  --qn-ansi-3: #f5f543;
-  --qn-ansi-4: #3b8eea;
-  --qn-ansi-5: #d670d6;
-  --qn-ansi-6: #29b8db;
-  --qn-ansi-7: #e5e5e5;
-  --qn-ansi-8: #808080;
-  --qn-ansi-9: #ff6b63;
-  --qn-ansi-10: #6fcf8f;
-  --qn-ansi-11: #ffe36b;
-  --qn-ansi-12: #5fa8ff;
-  --qn-ansi-13: #e48ee4;
-  --qn-ansi-14: #5fd7f0;
-  --qn-ansi-15: #ffffff;
+  /* 终端与运行输出的 16 色：低饱和配色（参考 One Dark），彩色在深色与灰色背景上对比度 ≥ 4.5:1。
+     ansi-8 兼作 Claude Code ANSI 主题的输入条底色，取中间灰，避免底色发亮、白字看不清。 */
+  --qn-ansi-0: #5c6370;
+  --qn-ansi-1: #e06c75;
+  --qn-ansi-2: #98c379;
+  --qn-ansi-3: #d7ba7d;
+  --qn-ansi-4: #61afef;
+  --qn-ansi-5: #c678dd;
+  --qn-ansi-6: #56b6c2;
+  --qn-ansi-7: #d4d4d4;
+  --qn-ansi-8: #737882;
+  --qn-ansi-9: #ea8a91;
+  --qn-ansi-10: #b5d69a;
+  --qn-ansi-11: #e5c890;
+  --qn-ansi-12: #82c0f5;
+  --qn-ansi-13: #d49bea;
+  --qn-ansi-14: #7ccbd5;
+  --qn-ansi-15: #e8e8e8;
   --qn-ui-font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-family: var(--qn-ui-font-family);
   /* 保持浏览器默认 16px 根字号：Tailwind 尺寸全是 rem，根字号缩小会让 text-xs 只剩 10.5px。 */

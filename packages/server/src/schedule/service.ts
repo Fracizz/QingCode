@@ -271,12 +271,13 @@ export class ScheduleService {
   }
 
   private dispatch(task: Task, scheduledAt: number | null): string {
-    const run = this.makeRun(task.agent, scheduledAt, 'running')
+    const access = parseScheduleAccess(task.agent, task.access)
+    const run = { ...this.makeRun(task.agent, scheduledAt, 'running'), access }
     // 游标和运行记录先在同一原子写入里落盘，再调用 Agent。
     this.put({ ...this.withRun(task, run), nextRunAt: scheduledAt === null ? task.nextRunAt : this.next(task) })
     this.runner.start({
       taskId: task.id, agent: task.agent, cwd: task.realCwd, continueThreadId: task.threadId,
-      prompt: task.prompt, skills: task.skills, runtime: task.runtime, access: parseScheduleAccess(task.agent, task.access),
+      prompt: task.prompt, skills: task.skills, runtime: task.runtime, access,
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false

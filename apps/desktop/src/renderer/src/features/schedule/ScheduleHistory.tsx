@@ -1,11 +1,13 @@
 import { CalendarClock } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
-import type { AgentKind, ScheduleRun, ScheduleSummary } from '@qn/protocol'
+import { defaultScheduleAccess, scheduleAccessModes, type ScheduleRun, type ScheduleSummary } from '@qn/protocol'
 import { Modal } from '../../components/ui'
 import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
+import { getAccessMode } from '../access/accessModel'
+import { useSettings } from '../settings/settingsStore'
 import { onServerEvt } from '../workspace/serverCall'
 import { AGENTS, formatTime, reasons, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
 
@@ -41,7 +43,8 @@ export function HistoryDialog({ targetId, project, task, close }: {
   const cwd = project?.path ?? task.cwd
   const load = useCallback(() => scheduleCall(targetId, 'schedule.runs', { id: task.id, cwd }), [targetId, task.id, cwd])
   const { data, error } = useScheduleData(targetId, load)
-  const openRun = (threadId: string, agent: AgentKind) => {
+  const openRun = (run: ScheduleRun & { threadId: string }) => {
+    const { threadId, agent } = run
     close()
     const targets = useTargets.getState()
     if (targets.selectedId !== targetId) targets.select(targetId)
@@ -50,7 +53,17 @@ export function HistoryDialog({ targetId, project, task, close }: {
       if (project) void useProjects.getState().select(project)
       else codex.setContext(targetId, cwd)
     }
-    void codex.openThread(threadId, agent)
+    // 对话里的权限显示本次运行实际使用的档位：Codex 会话沿用定时运行时的沙箱与审批，
+    // 显示成「请求批准」会让用户误以为后续发送受审批保护。旧记录按任务当前档位。
+    const access = run.access ?? task.access ?? defaultScheduleAccess(agent)
+    void codex.openThread(threadId, agent).then(() => {
+      const state = useCodex.getState()
+      if (!scheduleAccessModes(agent).includes(access)) return
+      if (state.currentTargetId !== targetId || state.currentAgent !== agent || state.currentThreadId !== threadId) return
+      const address = { targetId, agent, threadId }
+      if (getAccessMode(state.access, address, useSettings.getState().settings.general.globalAccessModes) === access) return
+      state.setAccessMode(address, state.access.draftRevision, access)
+    })
   }
   return <Modal title={t('运行记录')} description={task.name} onClose={close}>
     {error && <p role="alert" className="text-qn-danger">{error}</p>}
@@ -66,7 +79,7 @@ export function HistoryDialog({ targetId, project, task, close }: {
           </p>
         </div>
         {run.threadId && <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5"
-          onClick={() => openRun(run.threadId!, run.agent)}><CalendarClock size={14} />{t('打开对话')}</button>}
+          onClick={() => openRun({ ...run, threadId: run.threadId! })}><CalendarClock size={14} />{t('打开对话')}</button>}
       </li>)}
     </ul>}
   </Modal>

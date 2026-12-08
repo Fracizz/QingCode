@@ -16,6 +16,7 @@ const session = vi.hoisted(() => ({
   scrollToBottom: vi.fn(),
   canClearOutput: vi.fn(() => true),
   clearOutput: vi.fn(() => true),
+  fillText: vi.fn((_text: string) => true),
   setVisible() {},
   setFont() {},
   dispose() {},
@@ -116,6 +117,40 @@ it('终端右键复制菜单打开时的选区，并按终端状态提供其他�
     expect(document.querySelector('[role="menu"]')).toBeNull()
   } finally {
     stopReceiving()
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Agent 终端的「添加到对话」把选区填入该终端的输入框，不进主对话草稿', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'agent', cwd: '/work', shell: '/bin/sh', args: [], pid: 2,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude' },
+  }
+  const quote = vi.fn()
+  const stopReceiving = receiveProjectMentions('host', info.cwd, { mention() {}, quote })
+  session.fillText.mockClear()
+  try {
+    await act(() => root.render(
+      <TooltipProvider>
+        <TerminalView targetId="host" cwd={info.cwd} info={info} ready visible actionsHost={null} />
+      </TooltipProvider>,
+    ))
+    session.selection.mockReturnValue('  第一行\n第二行  ')
+    const input = host.querySelector<HTMLTextAreaElement>('[aria-label="终端输入"]')!
+    await act(() => input.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent?.startsWith('添加到对话'))!
+    await act(() => item.click())
+    expect(session.fillText).toHaveBeenCalledExactlyOnceWith('第一行\n第二行')
+    expect(quote).not.toHaveBeenCalled()
+  } finally {
+    stopReceiving()
+    session.selection.mockReturnValue('')
     await act(() => root.unmount())
     host.remove()
     vi.unstubAllGlobals()

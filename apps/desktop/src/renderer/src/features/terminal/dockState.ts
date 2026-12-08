@@ -11,6 +11,8 @@ const PREFS_KEY = 'qn-terminal-layout'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
+/** 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。 */
+export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string }
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string }
 
 export function terminalScope(targetId: string | null, cwd: string | null): string {
@@ -41,7 +43,9 @@ export const useTerminalDock = create<{
   open: boolean
   preferences: Record<string, TerminalPreferences>
   newRequest: TerminalProject | null
+  focusRequest: TerminalFocusRequest | null
   openNew: (project: TerminalProject) => void
+  focus: (request: TerminalFocusRequest) => void
   remember: (scope: string, patch: TerminalPreferences) => void
   toggle: () => void
   close: () => void
@@ -49,8 +53,16 @@ export const useTerminalDock = create<{
   open: false,
   preferences: readPreferences(),
   newRequest: null,
+  focusRequest: null,
   openNew: (project) => {
     const update = () => set({ open: true, newRequest: project })
+    if (get().open) update()
+    else transitionLayout('terminal', update)
+  },
+  focus: (request) => {
+    // 面板按项目恢复上次的标签：先记下目标标签，项目切换后新挂载的面板直接选中它。
+    get().remember(terminalScope(request.targetId, request.cwd), { activeId: request.termId })
+    const update = () => set({ open: true, focusRequest: request })
     if (get().open) update()
     else transitionLayout('terminal', update)
   },
@@ -64,8 +76,8 @@ export const useTerminalDock = create<{
       try { localStorage.setItem(PREFS_KEY, JSON.stringify(preferences)) } catch { /* 当前窗口仍保留面板状态。 */ }
     }, 100)
   },
-  toggle: () => transitionLayout('terminal', () => set((state) => ({ open: !state.open, newRequest: null }))),
-  close: () => transitionLayout('terminal', () => set({ open: false, newRequest: null })),
+  toggle: () => transitionLayout('terminal', () => set((state) => ({ open: !state.open, newRequest: null, focusRequest: null }))),
+  close: () => transitionLayout('terminal', () => set({ open: false, newRequest: null, focusRequest: null })),
 }))
 
 export function useTerminalDockExpanded(): boolean {
