@@ -66,6 +66,11 @@ describe('planAgentLaunch', () => {
     expect(plan.env).toEqual({ CODEX_HOME: '/h/.codex' })
   })
 
+  it('pi 用进程级开关直接自报 OSC 7501 状态，不依赖终端应答查询', () => {
+    expect(planAgentLaunch({ kind: 'pi' }, deps()).env).toEqual({ PI_PROGRAM_STATUS: '1' })
+    expect(planAgentLaunch({ kind: 'pi' }, deps({ platform: 'win32', env: { SystemRoot: 'C:\\Windows' } })).env).toEqual({ PI_PROGRAM_STATUS: '1' })
+  })
+
   it('Windows 经 PowerShell 的 & 调用并保留 Shell', () => {
     const plan = planAgentLaunch({ kind: 'pi', from: 'abc' }, deps({
       platform: 'win32',

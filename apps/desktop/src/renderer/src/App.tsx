@@ -26,6 +26,7 @@ import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, to
 import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { useScheduleSync } from './features/schedule/scheduleStore'
 import { useTerminalPrewarm } from './features/terminal/terminalPrewarm'
+import { useKeepAwake } from './lib/keepAwake'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { currentTerminalScope, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
@@ -156,6 +157,7 @@ export default function App() {
   useWorkspaceWatch()
   useScheduleSync()
   useTerminalPrewarm()
+  useKeepAwake()
 
   useLayoutEffect(() => {
     if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()

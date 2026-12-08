@@ -10,7 +10,7 @@ import { currentChatKey, currentSideChat, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { MenuItem } from '../primitives'
 import { DOCK_TOOLS } from './dockTools'
-import { showBrowser, showChat } from './rightPanelActions'
+import { showBrowser, showChat, showWorkspaceDock } from './rightPanelActions'
 import type { RightPanel } from './rightPanelLayout'
 
 export type RightPanelItem = {
@@ -79,7 +79,9 @@ export function useRightPanels() {
         else showBrowser(targetId, cwd)
         return
       }
-      if (view !== 'chat' || terminalExpanded) showChat()
+      // 侧聊挂在主聊区里，必须还原终端；工具与文件在终端旁，保持终端最大化。
+      if (panel === 'sideChat' && (view !== 'chat' || terminalExpanded)) showChat()
+      else if (view !== 'chat') showWorkspaceDock()
       // 选择页与工具同宽，选工具时由 showTool 原位替换；其他面板先关掉选择页。
       if (panel === 'files' || panel === 'sideChat') useDock.getState().hidePicker()
       if (panel === 'sideChat') {

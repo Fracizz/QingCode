@@ -3,6 +3,7 @@ import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
 import type { PluginMethods } from './plugins'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
+import type { AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
 import { isProtocolNumber } from './protocolCompat'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
 import type { JsonRpcId } from './jsonrpc'
@@ -156,6 +157,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }
+  /** Agent CLI 新版本提示：本地 --version 加 registry 查询（每天最多联网一次），不启动会话、不自动升级。 */
+  'agent.updates': { params: AgentUpdatesParams; result: AgentUpdatesResult }
   'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */

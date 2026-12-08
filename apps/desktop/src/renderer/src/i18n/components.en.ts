@@ -840,5 +840,6 @@ export default {
   '在终端中继续': 'Continue in terminal',
   '正在终端中运行': 'Running in terminal',
   '正在终端中运行，点击转到终端': 'Running in terminal. Click to go to the terminal.',
+  '终端对话，CLI 已关闭': 'Terminal conversation. The CLI has exited.',
   '转到终端': 'Go to terminal',
 } satisfies Record<string, string>

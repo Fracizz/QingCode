@@ -3,6 +3,7 @@ import type { TermInfo } from '@qn/protocol'
 import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { openAgentTerminal } from './agentConversation'
@@ -10,7 +11,7 @@ import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
 const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
-vi.mock('../workspace/serverCall', () => ({ serverCall: request }))
+vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: () => () => undefined }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
   mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, dispose() {} }),
@@ -61,7 +62,7 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
   const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
 
   try {
-    await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
     // 面板收起时只在后台读终端列表（侧栏标记 Agent 终端），不新建也不接入终端。
     expect(request.mock.calls.every(([, method]) => method === 'term.list')).toBe(true)
     await act(() => dock.toggle())
@@ -174,7 +175,7 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
   const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
 
   try {
-    await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
     await act(() => openAgentTerminal(project.targetId, project.cwd, { kind: 'codex' }))
     expect(request).toHaveBeenCalledWith('host', 'term.open', {
       cwd: '/work', termId: expect.any(String), agent: { kind: 'codex' },
@@ -221,6 +222,69 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
     localStorage.removeItem('qn-terminal-owners')
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('分屏组同时显示多块终端，可移出分屏，关闭一块时焦点交给相邻块', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const scope = terminalScope(project.targetId, project.cwd)
+  const make = (termId: string, startedAt: number): TermInfo => ({
+    termId, cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt,
+  })
+  const tabs = [make('a', 1), make('b', 2), make('c', 3)]
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.close') {
+      const index = tabs.findIndex((tab) => tab.termId === (params as { termId: string }).termId)
+      if (index !== -1) tabs.splice(index, 1)
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  // 保存的布局里还有已关闭的终端 gone，读取列表后应被清理。
+  useTerminalDock.setState({ preferences: { [scope]: { activeId: 'c', splits: [{ ids: ['c', 'a', 'gone'], direction: 'row' }] } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
+  const shownPanes = () => host.querySelectorAll('div[data-terminal-input][aria-hidden="false"]').length
+
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.toggle())
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(useTerminalDock.getState().preferences[scope]?.splits).toEqual([{ ids: ['c', 'a'], direction: 'row' }])
+    const group = host.querySelector('[role="group"][aria-label="分屏组"]')!
+    expect(Array.from(group.querySelectorAll('button[data-qn-tip]'), (item) => item.textContent)).toEqual(['sh 3', 'sh 1'])
+    expect(selectedTab()).toBe('sh 3')
+    expect(shownPanes()).toBe(2)
+
+    // 切到组外的标签只显示它一块。
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="sh 2"]')!.click())
+    expect(shownPanes()).toBe(1)
+    expect(host.querySelector('[aria-label="将当前终端移出分屏"]')).toBeNull()
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="sh 3"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="改为上下排列"]')!.click())
+    expect(useTerminalDock.getState().preferences[scope]?.splits?.[0]?.direction).toBe('column')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 3"]')!.click())
+    expect(selectedTab()).toBe('sh 1')
+    expect(useTerminalDock.getState().preferences[scope]?.splits).toEqual([])
+    expect(host.querySelector('[role="group"]')).toBeNull()
+    expect(shownPanes()).toBe(1)
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
     request.mockReset()
     vi.unstubAllGlobals()
   }

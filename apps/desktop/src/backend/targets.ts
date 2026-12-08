@@ -114,6 +114,10 @@ interface Session {
   lastSeq: Record<AgentKind, number>
   lastError: string
   readyWaiters: ReadyWaiter[]
+  /** 最近一次 open 的断线入口；唤醒探测失败时直接走断线路径，不依赖可能迟迟不触发的底层 close 事件。 */
+  linkClosed?: (err?: Error) => void
+  /** 唤醒探测失败后的第一次重连立即发起，不等退避。 */
+  resumeRetry?: boolean
 }
 
 function requireToken(token: string | undefined): string {
@@ -135,6 +139,8 @@ function describe(err: unknown): string {
 }
 
 const DISCONNECTED = '连接已断开'
+const RESUME_DISCONNECTED = '系统唤醒后连接已失效'
+const RESUME_PING_TIMEOUT_MS = 5_000
 
 /** 诊断日志只记失败类别，不记原文：原文可能带地址等目标信息。 */
 function failureCode(err: unknown): string {
@@ -743,6 +749,7 @@ export class TargetManager {
       },
     }
 
+    session.linkClosed = hooks.onClose
     try {
       const link = session.target.kind === 'direct'
         ? await this.createDirect({
@@ -918,19 +925,60 @@ export class TargetManager {
 
   private scheduleRetry(session: Session, reason: string): void {
     if (!session.desired || !session.everReady || session.retryTimer) return
-    const delay = retryDelay(session.attempt++)
+    // 唤醒后探测失败的第一次重连不等退避。
+    const delay = session.resumeRetry ? 0 : retryDelay(session.attempt)
+    session.attempt++
+    session.resumeRetry = false
     this.options.onRetry?.(session.id, session.attempt, delay, reason)
     const timer = setTimeout(() => {
       session.retryTimer = null
-      if (!session.desired) return
-      const task = this.runConnectionAttempt(session, ++session.generation, { autoRetry: true }).finally(() => {
-        if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
-      })
-      this.connecting.set(session.id, { target: session.target, credentials: session.credentials, remember: false, task })
-      void task
+      this.startRetryAttempt(session)
     }, delay)
     timer.unref?.()
     session.retryTimer = timer
+  }
+
+  private startRetryAttempt(session: Session): void {
+    if (!session.desired) return
+    const task = this.runConnectionAttempt(session, ++session.generation, { autoRetry: true }).finally(() => {
+      if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
+    })
+    this.connecting.set(session.id, { target: session.target, credentials: session.credentials, remember: false, task })
+    void task
+  }
+
+  /**
+   * 系统从休眠唤醒后调用：休眠期间 TCP 多半已失效，但心跳要等数十秒才会发现。
+   * 重连中的立即重试（跳过退避），已连接的发一次 ping，没响应就按断线处理并立即重连。
+   */
+  async checkAfterResume(pingTimeoutMs = RESUME_PING_TIMEOUT_MS): Promise<void> {
+    await Promise.all([...this.sessions.values()].map(async (session) => {
+      if (!session.desired || !session.everReady || this.updating.has(session.id)) return
+      const link = session.link
+      if (!link) {
+        // 退避等待中，或休眠前发起的尝试可能卡在已失效的套接字上：废弃并立即重来。
+        if (session.retryTimer || session.connectController) {
+          this.clearRetry(session)
+          session.attempt = 0
+          this.startRetryAttempt(session)
+        }
+        return
+      }
+      if (session.state !== 'ready') return
+      try {
+        await link.request('ping', undefined, pingTimeoutMs)
+        return
+      } catch (err) {
+        // 对端回了业务错误说明连接还活着；只有超时、关闭或非协议错误才算失效。
+        if (err instanceof ServerClientError && err.code !== 'timeout' && err.code !== 'closed') return
+      }
+      if (session.link !== link || !session.desired) return
+      // 下一次重连不沿用旧的退避档位。
+      session.attempt = 0
+      session.resumeRetry = true
+      link.close()
+      session.linkClosed?.(new Error(RESUME_DISCONNECTED))
+    }))
   }
 
   private clearRetry(session: Session): void {

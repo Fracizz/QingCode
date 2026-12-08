@@ -431,6 +431,111 @@ describe('TargetManager', () => {
     }
   })
 
+  describe('checkAfterResume', () => {
+    class SilentLink extends FakeLink {
+      // 模拟真实连接：对端无响应时由请求超时兜底。
+      override async request(method: string, params?: unknown, timeoutMs = 30_000): Promise<unknown> {
+        this.requests.push({ method, params })
+        return await new Promise<never>((_resolve, reject) => {
+          setTimeout(() => reject(new ServerClientError('timeout', `等待 ${method} 响应超时`)), timeoutMs)
+        })
+      }
+    }
+
+    it('唤醒后 ping 正常则保持连接', async () => {
+      vi.useFakeTimers()
+      const { manager, links } = harness()
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        await manager.checkAfterResume()
+        expect(links).toHaveLength(1)
+        expect(links[0]?.requests).toEqual([{ method: 'ping', params: undefined }])
+        expect(links[0]?.closed).toBe(false)
+        expect(manager.getState('local')).toBe('ready')
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('ping 超时按断线处理，立即重连而不等退避', async () => {
+      vi.useFakeTimers()
+      let created = 0
+      const retries: number[] = []
+      const { manager, links, emitted } = harness(() => (created++ === 0 ? new SilentLink() : new FakeLink()), {
+        onRetry: (_id, _attempt, delay) => retries.push(delay),
+      })
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        const check = manager.checkAfterResume(5000)
+        await vi.advanceTimersByTimeAsync(5000)
+        await check
+        expect(links[0]?.closed).toBe(true)
+        expect(emitted.at(-1)?.payload).toMatchObject({ state: 'connecting' })
+        // 延迟为 0：只需让定时器队列跑一轮，而不是等 1s 起步的退避。
+        await vi.advanceTimersByTimeAsync(1)
+        expect(retries).toEqual([0])
+        expect(links).toHaveLength(2)
+        expect(manager.getState('local')).toBe('ready')
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('ping 收到业务错误说明连接仍然活着', async () => {
+      vi.useFakeTimers()
+      class BusyLink extends FakeLink {
+        override async request(): Promise<unknown> {
+          throw new ServerClientError('server_busy', 'daemon 正在退出')
+        }
+      }
+      const { manager, links } = harness(() => new BusyLink())
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        await manager.checkAfterResume()
+        expect(links[0]?.closed).toBe(false)
+        expect(links).toHaveLength(1)
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('重连退避等待中会跳过剩余等待立即重试', async () => {
+      vi.useFakeTimers()
+      const { manager, links, hooks } = harness()
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        hooks[0]?.onClose()
+        await vi.advanceTimersByTimeAsync(1000)
+        hooks[1]?.onClose()
+        // 第二次退避为 2s，唤醒后不必等。
+        expect(links).toHaveLength(2)
+        await manager.checkAfterResume()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(links).toHaveLength(3)
+        expect(manager.getState('local')).toBe('ready')
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(links).toHaveLength(3)
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('未连接或已断开的目标不受影响', async () => {
+      const { manager, links } = harness()
+      await manager.checkAfterResume()
+      await manager.connect(LOCAL_TARGET, {})
+      manager.disconnect('local')
+      await manager.checkAfterResume()
+      expect(links).toHaveLength(1)
+      expect(manager.getState('local')).toBe('idle')
+      manager.shutdown()
+    })
+  })
+
   it('未连接时请求报 not_connected，hostKey.respond 转给 gate', async () => {
     const { manager, responded } = harness()
     await expect(manager.request('missing', 'ping')).rejects.toMatchObject({ code: 'not_connected' })

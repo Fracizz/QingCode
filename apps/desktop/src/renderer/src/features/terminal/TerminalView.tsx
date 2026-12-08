@@ -27,6 +27,8 @@ export default function TerminalView({
   info,
   ready,
   visible,
+  focused = visible,
+  onFocusPane,
   actionsHost,
 }: {
   targetId: string
@@ -34,6 +36,10 @@ export default function TerminalView({
   info: TermInfo
   ready: boolean
   visible: boolean
+  /** 分屏时同时显示多块，只有当前块挂出操作按钮并获得键盘焦点 */
+  focused?: boolean
+  /** 用户点进这一块时通知面板切换当前块 */
+  onFocusPane?: () => void
   actionsHost: HTMLDivElement | null
 }) {
   const host = useRef<HTMLDivElement>(null)
@@ -84,13 +90,19 @@ export default function TerminalView({
     }
   }, [targetId])
   useEffect(() => session.current?.setReady(ready), [ready])
+  const focusedRef = useRef(focused)
+  focusedRef.current = focused
   useEffect(() => {
-    session.current?.setVisible(visible)
+    session.current?.setVisible(visible, focusedRef.current)
     if (!visible) {
       setMenu(null)
       setDropActive(false)
     }
   }, [visible])
+  // 分屏里切换当前块（键盘切换标签或点选）时把焦点交给它。
+  useEffect(() => {
+    if (visible && focused) session.current?.focus?.()
+  }, [visible, focused])
   // 卸载或切走时未回答的大段粘贴按取消处理。
   useEffect(() => () => largePaste?.resolve('cancel'), [largePaste])
   useEffect(() => session.current?.setFont(fontSize, fontFamily), [fontSize, fontFamily, targetId])
@@ -171,14 +183,15 @@ export default function TerminalView({
   )
 
   return (
-    <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} data-terminal-input>
+    <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} data-terminal-input
+      onFocusCapture={() => { if (visible && !focused) onFocusPane?.() }}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
         {exitLabel && <span>{exitLabel}</span>}
         {status.attaching && <span>{t('正在接回终端…')}</span>}
         {status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
         {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
-      {visible && actionsHost && createPortal(<>
+      {visible && focused && actionsHost && createPortal(<>
         <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} disabled={!hasSelection}
           onMouseDown={(event) => event.preventDefault()} onClick={() => void session.current?.copy()}>
           <Copy size={13} />
@@ -309,7 +322,7 @@ export default function TerminalView({
             {remote ? t('松开以上传文件并粘贴路径') : t('松开以粘贴文件路径')}
           </div>
         )}
-        {composerOpen && visible && (
+        {composerOpen && visible && focused && (
           <TerminalComposer
             termId={info.termId}
             onClose={() => {

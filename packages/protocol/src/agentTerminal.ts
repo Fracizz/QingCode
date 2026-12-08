@@ -12,6 +12,16 @@ export function isAgentConversationMode(value: unknown): value is AgentConversat
   return value === 'chat' || value === 'terminal'
 }
 
+/** 未设置时各 Agent 的默认入口：Claude 默认在终端里运行官方 CLI，其余默认对话。设置里只保存与默认不同的值。 */
+export const DEFAULT_AGENT_CONVERSATION_MODES: Readonly<Record<AgentKind, AgentConversationMode>> = {
+  codex: 'chat', claude: 'terminal', pi: 'chat',
+}
+
+/** 保存值合法时用保存值，否则回到该 Agent 的默认入口。 */
+export function agentConversationMode(agent: AgentKind, stored: unknown): AgentConversationMode {
+  return isAgentConversationMode(stored) ? stored : DEFAULT_AGENT_CONVERSATION_MODES[agent]
+}
+
 /** term.open 的 agent 参数：由 server 解析可执行文件并拼装启动命令，客户端不拼命令行。 */
 export type TermAgentLaunch = {
   kind: AgentKind

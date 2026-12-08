@@ -3,9 +3,10 @@ import { TerminalPasteConflictError, joinTargetPath, safeUploadName, uniqueUploa
 
 type Call = { method: string; params: Record<string, unknown> }
 
-/** 复刻 server 的 fs 语义：stat 缺失报错、mkdir 建模目录、write 的 create:true 覆盖已存在文件。 */
-function fakeFs(existing: readonly string[] = []) {
-  const present = new Set(existing)
+/** 复刻 server 的 fs 语义：stat 缺失报错、非递归 mkdir 遇已存在或父目录缺失报错、write 的 create:true 覆盖已存在文件。 */
+function fakeFs(existing: readonly string[] = [], dirs: readonly string[] = ['/work/demo', 'D:\\code\\demo']) {
+  const present = new Set([...dirs, ...existing])
+  const parent = (path: string) => path.replace(/[\\/][^\\/]+$/, '')
   const calls: Call[] = []
   const writes = new Map<string, string>()
   const req = async (method: string, params: Record<string, unknown>) => {
@@ -16,7 +17,11 @@ function fakeFs(existing: readonly string[] = []) {
       return { size: 0 }
     }
     if (method === 'fs.mkdir') {
-      present.add(path)
+      if (params.recursive !== true) {
+        if (present.has(path)) throw Object.assign(new Error('exists'), { code: 'exists' })
+        if (!present.has(parent(path))) throw Object.assign(new Error('not_found'), { code: 'not_found' })
+      }
+      for (let dir = path; dir && !present.has(dir); dir = parent(dir)) present.add(dir)
       return {}
     }
     if (method === 'fs.write') {
@@ -52,15 +57,51 @@ describe('终端粘贴路径纯逻辑', () => {
 describe('uploadTerminalPaste', () => {
   const now = new Date(2026, 11, 7, 9, 5, 3, 42)
 
-  it('单文件按 stat → mkdir → .gitignore → 文件 顺序写入并返回绝对路径', async () => {
+  it('首次上传补建父目录，再并发写 .gitignore 与文件', async () => {
     const fs = fakeFs()
     const paths = await uploadTerminalPaste(fs.req, '/work/demo', [{ name: '../截图 (1).png', data: 'aGVsbG8=' }], now)
     expect(paths).toEqual(['/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1_.png'])
-    expect(fs.calls.map((call) => call.method)).toEqual(['fs.stat', 'fs.mkdir', 'fs.write', 'fs.write'])
-    expect(fs.calls[2]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste/.gitignore', content: '*\n', create: true })
-    expect(fs.calls[3]!.params).toEqual({
+    expect(fs.calls.map((call) => call.method)).toEqual(['fs.mkdir', 'fs.mkdir', 'fs.mkdir', 'fs.write', 'fs.write'])
+    expect(fs.calls[1]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste', recursive: true })
+    expect(fs.calls[3]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste/.gitignore', content: '*\n', create: true })
+    expect(fs.calls[4]!.params).toEqual({
       path: paths[0], content: 'aGVsbG8=', encoding: 'base64', create: true,
     })
+  })
+
+  it('父目录已存在时只需两轮往返：建批次目录，再并发写入', async () => {
+    const fs = fakeFs(['/work/demo/.qingcode/terminal-paste'])
+    let inFlight = 0
+    let peak = 0
+    const req = async (method: string, params: Record<string, unknown>) => {
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      try {
+        return await fs.req(method, params)
+      } finally {
+        inFlight--
+      }
+    }
+    const files = Array.from({ length: 6 }, (_, index) => ({ name: `${index}.txt`, data: 'YQ==' }))
+    expect(await uploadTerminalPaste(req, '/work/demo', files, now)).toHaveLength(6)
+    expect(fs.calls.filter((call) => call.method === 'fs.mkdir')).toHaveLength(1)
+    expect(fs.calls.filter((call) => call.method === 'fs.stat')).toHaveLength(0)
+    // .gitignore 加 4 路文件写入同时在途。
+    expect(peak).toBe(5)
+  })
+
+  it('.gitignore 写入失败不影响附件，其它错误照常抛出', async () => {
+    const fs = fakeFs()
+    const ignoreDenied = async (method: string, params: Record<string, unknown>) => {
+      if (String(params.path).endsWith('.gitignore')) throw Object.assign(new Error('denied'), { code: 'permission' })
+      return fs.req(method, params)
+    }
+    await expect(uploadTerminalPaste(ignoreDenied, '/work/demo', [{ name: 'a.txt', data: 'YQ==' }], now)).resolves.toHaveLength(1)
+    const denied = async () => {
+      throw Object.assign(new Error('denied'), { code: 'permission' })
+    }
+    await expect(uploadTerminalPaste(denied, '/work/demo', [{ name: 'a.txt', data: 'YQ==' }], now)).rejects.toMatchObject({ code: 'permission' })
   })
 
   it('同一批多文件共用一个时间戳目录，只写一次 .gitignore', async () => {

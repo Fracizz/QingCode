@@ -36,6 +36,7 @@ describe('默认设置与白名单', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
@@ -67,6 +68,7 @@ describe('默认设置与白名单', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'dark',
@@ -173,7 +175,7 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'appearance', 'agents', 'connections', 'plugins', 'usage', 'mobile', 'about',
+      'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -210,6 +212,8 @@ describe('filterSettings', () => {
     expect(filterSettings('interface font size').itemIds).toEqual(['uiFontSize'])
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
     expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
+    expect(filterSettings('终端预热').sections).toEqual([{ id: 'terminal', itemIds: ['terminalPrewarm'] }])
+    expect(filterSettings('在终端中打开').sections).toEqual([{ id: 'terminal', itemIds: ['terminalMode'] }])
   })
 
   it('中文界面下也能用英文叫法搜到，语言项两种写法都可搜', () => {

@@ -4,7 +4,9 @@ import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
+  TermActivityEvt,
   TermAgentInfo,
+  TermAgentStatus,
   TermAgentLaunch,
   TermAttachResult,
   TermDataEvt,
@@ -15,10 +17,14 @@ import type {
   TermOpenResult,
   TermResizedEvt,
   TermSnapshot,
+  TermUrlEvt,
 } from './types'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
+import { TerminalActivity } from './activity'
+import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
+import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
@@ -38,10 +44,13 @@ import {
   ROAMING_MIN_AGE_MS,
   ROAMING_QUIET_MS,
   ROAMING_SUBMIT_DELAY_MS,
+  ROAMING_WAIT_MS,
+  ROAMING_WAIT_POLL_MS,
   agentSpec,
   claimSpec,
   desiredSpecs,
   diffSpecs,
+  hasVisibleText,
   isExpired,
   isRoamingAgent,
   isTrustPrompt,
@@ -60,6 +69,8 @@ import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from '.
 const FLUSH_DELAY_MS = 8
 const EXITED_RETENTION_MS = 10 * 60 * 1000
 const MAX_TERMINALS = 32
+/** 有 Agent 终端运行中时，按此间隔检查是否转为空闲。 */
+const ACTIVITY_TICK_MS = 1000
 
 /** 声明里的一个规格：普通 Shell 或某 Agent 的常驻启动计划。 */
 interface PrewarmTarget {
@@ -148,6 +159,14 @@ interface Terminal {
   prewarmed?: true
   /** 跨项目领取切换目录期间观察输出 */
   watcher?: (text: string) => void
+  /** Agent 终端的运行状态（按输出节奏推断） */
+  activity: TerminalActivity
+  /** CLI 自报的 OSC 7501 根记录；有记录时以它为准 */
+  program: ProgramStatusTracker
+  /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
+  statusKey: string
+  /** 输出里发现的本地服务地址（非隐藏终端） */
+  urls: LocalUrlTracker
 }
 
 async function defaultEnsureRoamingDir(dir: string): Promise<void> {
@@ -167,12 +186,20 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
   if (!stat.isDirectory()) throw termError('params', 'cwd 不是目录')
 }
 
+/** 状态的比较键；无状态为空串。 */
+function statusKey(status: TermAgentStatus | undefined): string {
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source]) : ''
+}
+
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>()
   private readonly opening = new Map<string, Promise<Terminal>>()
   private readonly prewarmDeclarations = new Map<string, PrewarmDeclaration>()
   private readonly prewarmEntries = new Map<string, Map<string, PrewarmEntry>>()
   private readonly watchedContexts = new WeakSet<WorkspaceContext>()
+  /** 关心终端列表的连接：运行状态变化要让侧栏等未接回终端的界面也能看到。 */
+  private readonly listeners = new Set<WorkspaceContext>()
+  private activityTimer: ReturnType<typeof setInterval> | null = null
   private resolveBackend: PtyBackendResolver
   private readonly env: NodeJS.ProcessEnv
   private readonly now: () => number
@@ -246,7 +273,9 @@ export class TerminalManager {
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
     const roaming = this.reserveRoaming(req)
-    const pending = roaming ? this.relocateOrSpawn(id, req, roaming) : this.spawn(id, req)
+    const pending = roaming
+      ? this.relocateOrSpawn(id, req, roaming)
+      : this.roamingPending(req) ? this.awaitRoamingOrSpawn(id, req) : this.spawn(id, req)
     this.opening.set(id, pending)
     let term: Terminal
     try {
@@ -266,6 +295,7 @@ export class TerminalManager {
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
+    term.activity.input(this.now())
     term.proc.write(data)
     return { acceptedBytes: data.byteLength }
   }
@@ -323,7 +353,8 @@ export class TerminalManager {
     return { stored: true }
   }
 
-  list(): { terminals: TermInfo[] } {
+  list(ctx?: WorkspaceContext): { terminals: TermInfo[] } {
+    if (ctx) this.listen(ctx)
     // 主动关闭后仍等进程退出以发送 term.exit，但终端列表已无需恢复它。
     return { terminals: [...this.terminals.values()].filter((term) => !term.closing).map((term) => this.info(term)) }
   }
@@ -331,6 +362,8 @@ export class TerminalManager {
   /** daemon 退出时调用：结束全部终端与全部预热条目（PTY 宿主在控制通道断开时也会自行收尾）。 */
   shutdown(): void {
     this.stopped = true
+    if (this.activityTimer) clearInterval(this.activityTimer)
+    this.activityTimer = null
     for (const term of this.terminals.values()) {
       if (term.flushTimer) clearTimeout(term.flushTimer)
       if (term.retentionTimer) clearTimeout(term.retentionTimer)
@@ -383,7 +416,12 @@ export class TerminalManager {
       snapshot: null,
       hidden: prewarmEntry !== null,
       prewarmEntry,
+      activity: new TerminalActivity(),
+      program: new ProgramStatusTracker(),
+      statusKey: '',
+      urls: new LocalUrlTracker(),
     }
+    term.statusKey = statusKey(this.status(term))
     // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
     if (!term.hidden) this.terminals.set(id, term)
     proc.onData((chunk) => this.onData(term, chunk))
@@ -395,6 +433,7 @@ export class TerminalManager {
     if (term.watcher) term.watcher(chunk.toString('utf8'))
     const entry = term.prewarmEntry
     if (term.hidden && entry?.key === ROAMING_KEY) this.observeRoaming(entry, term, chunk)
+    this.observeOutput(term, chunk)
     for (const ready of term.coalescer.push(chunk)) this.emitChunk(term, ready)
     if (term.coalescer.pendingBytes > 0 && !term.flushTimer) {
       term.flushTimer = setTimeout(() => {
@@ -403,6 +442,51 @@ export class TerminalManager {
       }, this.flushDelayMs)
       term.flushTimer.unref?.()
     }
+  }
+
+  /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
+  private observeOutput(term: Terminal, chunk: Buffer): void {
+    const text = chunk.toString('utf8')
+    const seen = term.program.feed(text)
+    if (seen.query) this.answerProgramQuery(term)
+    let changed = seen.changed
+    if (!term.hidden) {
+      if (term.agent) {
+        if (term.activity.output(this.now()) !== null) changed = true
+        if (term.activity.busy) this.ensureActivityTimer()
+      }
+      for (const found of term.urls.feed(text)) this.emitUrl(term, found)
+    }
+    if (changed) this.refreshStatus(term)
+  }
+
+  /** 应答终端能力查询。直接写 PTY，不经 write()：应答不是用户输入，不能计入 activity.input。 */
+  private answerProgramQuery(term: Terminal): void {
+    const proc = term.proc
+    const reply = Buffer.from(PROGRAM_STATUS_QUERY_REPLY)
+    if (!proc || term.closing || proc.pendingWriteBytes() + reply.byteLength > MAX_WRITE_QUEUE_BYTES) return
+    try {
+      proc.write(reply)
+    } catch {
+      // PTY 刚好退出：onExit 会收尾，应答丢失无碍
+    }
+  }
+
+  /** 状态合并：有 CLI 自报的记录以它为准；否则 Agent 终端退回输出节奏推断，普通终端无状态。 */
+  private status(term: Terminal): TermAgentStatus | undefined {
+    const root = term.program.root
+    if (root) return { state: root.state, ...(root.kind ? { kind: root.kind } : {}), ...(root.msg ? { msg: root.msg } : {}), source: 'program' }
+    if (term.agent) return { state: term.activity.busy ? 'working' : 'idle', source: 'output' }
+    return undefined
+  }
+
+  /** state/kind/msg/source 任一变化才发 term.activity；隐藏终端只同步键，不对外发。 */
+  private refreshStatus(term: Terminal): void {
+    const status = this.status(term)
+    const key = statusKey(status)
+    if (key === term.statusKey) return
+    term.statusKey = key
+    if (!term.hidden) this.emitActivity(term, status)
   }
 
   private flush(term: Terminal): void {
@@ -424,6 +508,10 @@ export class TerminalManager {
   private onExit(term: Terminal, exit: PtyExit): void {
     this.flush(term)
     term.proc = null
+    // 进程已退出：自报状态与忙闲都作废
+    term.program.reset()
+    term.activity.busy = false
+    this.refreshStatus(term)
     term.watcher?.('')
     term.exit = { code: exit.code, signal: exit.signal }
     term.exitedAt = this.now()
@@ -466,7 +554,58 @@ export class TerminalManager {
     if (this.terminals.get(term.id) === term) this.terminals.delete(term.id)
   }
 
+  private listen(ctx: WorkspaceContext): void {
+    if (this.listeners.has(ctx)) return
+    this.listeners.add(ctx)
+    ctx.onClose(() => this.listeners.delete(ctx))
+  }
+
+  /** 发给调用过 term.list/open/attach 的全部连接，连接已断开时静默跳过。 */
+  private emitToListeners(name: string, payload: TermActivityEvt | TermUrlEvt): void {
+    for (const ctx of this.listeners) {
+      try {
+        ctx.emit(name, payload)
+      } catch {
+        // 连接已断开：onClose 会把它移出集合。
+      }
+    }
+  }
+
+  private emitUrl(term: Terminal, found: LocalUrl): void {
+    this.emitToListeners('term.url', { termId: term.id, url: found.url, host: found.host, port: found.port })
+  }
+
+  private emitActivity(term: Terminal, status: TermAgentStatus | undefined = this.status(term)): void {
+    const evt: TermActivityEvt = {
+      termId: term.id,
+      busy: status?.state === 'working',
+      ...(status ? { status } : {}),
+    }
+    this.emitToListeners('term.activity', evt)
+  }
+
+  /** 输出节奏判定为忙时才需要定时检查静默；与是否发事件无关（有自报状态时事件不变，但推断状态仍要收尾）。 */
+  private ensureActivityTimer(): void {
+    if (this.activityTimer) return
+    this.activityTimer = setInterval(() => this.tickActivity(), ACTIVITY_TICK_MS)
+    this.activityTimer.unref?.()
+  }
+
+  private tickActivity(): void {
+    const now = this.now()
+    let busy = false
+    for (const term of this.terminals.values()) {
+      if (term.activity.tick(now) !== null) this.refreshStatus(term)
+      busy ||= term.activity.busy
+    }
+    if (!busy && this.activityTimer) {
+      clearInterval(this.activityTimer)
+      this.activityTimer = null
+    }
+  }
+
   private subscribe(term: Terminal, ctx: WorkspaceContext): void {
+    this.listen(ctx)
     term.subscribers.add(ctx)
     if (this.watchedContexts.has(ctx)) return
     this.watchedContexts.add(ctx)
@@ -493,6 +632,8 @@ export class TerminalManager {
   }
 
   private info(term: Terminal): TermInfo {
+    const status = this.status(term)
+    const urls = term.urls.recent()
     return {
       termId: term.id,
       cwd: term.cwd,
@@ -509,6 +650,8 @@ export class TerminalManager {
       startedAt: term.startedAt,
       ...(term.exitedAt !== null ? { exitedAt: term.exitedAt } : {}),
       ...(term.agent ? { agent: { ...term.agent } } : {}),
+      ...(status ? { status, busy: status.state === 'working' } : {}),
+      ...(urls.length > 0 ? { urls } : {}),
       ...(term.prewarmed ? { prewarmed: true as const } : {}),
     }
   }
@@ -869,8 +1012,8 @@ export class TerminalManager {
     if (needsUser(entry.tail)) entry.blocked = true
   }
 
-  /** 取出一个已就绪的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
-  private reserveRoaming(req: OpenRequest): { term: Terminal; command: string } | null {
+  /** 可用于本次打开的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
+  private roamingCandidate(req: OpenRequest): { entries: Map<string, PrewarmEntry>; entry: PrewarmEntry; spec: string; command: string } | null {
     if (this.stopped || !this.roamingDir || !isRoamingAgent(req.agent)) return null
     if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
     const spec = claimSpec(req.agent)
@@ -878,10 +1021,41 @@ export class TerminalManager {
     if (!spec || !command) return null
     const entries = this.prewarmEntries.get(ROAMING_KEY)
     const entry = entries?.get(spec)
-    const term = entry?.term
-    if (!entries || !entry || entry.spawning || entry.blocked || !term?.proc || term.closing) return null
+    if (!entries || !entry || entry.blocked) return null
+    return { entries, entry, spec, command }
+  }
+
+  /** 跨项目条目仍在启动（刚领取后补位、或输出未静止）：值得等它就绪，而不是另起一个冷启动。 */
+  private roamingPending(req: OpenRequest): boolean {
+    const entry = this.roamingCandidate(req)?.entry
+    if (!entry) return false
+    return entry.spawning || (!!entry.term?.proc && !entry.term.closing)
+  }
+
+  /** 连续打开同一 Agent 时补位条目尚未就绪：限时等待后领取，超时或条目失效再正常启动。 */
+  private async awaitRoamingOrSpawn(id: string, req: OpenRequest): Promise<Terminal> {
+    for (let waited = 0; waited < ROAMING_WAIT_MS && this.roamingPending(req); waited += ROAMING_WAIT_POLL_MS) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, ROAMING_WAIT_POLL_MS)
+        timer.unref?.()
+      })
+      const reserved = this.reserveRoaming(req)
+      if (reserved) return this.relocateOrSpawn(id, req, reserved)
+    }
+    return this.spawn(id, req)
+  }
+
+  /** 取出一个已就绪的跨项目条目。 */
+  private reserveRoaming(req: OpenRequest): { term: Terminal; command: string } | null {
+    const candidate = this.roamingCandidate(req)
+    if (!candidate) return null
+    const { entries, entry, spec, command } = candidate
+    const term = entry.term
+    if (entry.spawning || !term?.proc || term.closing) return null
     const now = this.now()
+    // 启动初期只有控制序列、界面未渲染时也会短暂静止，此时输入的 /cd 会丢失，必须等到有可见文字。
     if (entry.lastOutputAt === undefined || now - entry.lastOutputAt < ROAMING_QUIET_MS || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
+    if (!hasVisibleText(entry.tail ?? '')) return null
     entries.delete(spec)
     if (entries.size === 0) this.prewarmEntries.delete(ROAMING_KEY)
     if (entry.retryTimer) clearTimeout(entry.retryTimer)

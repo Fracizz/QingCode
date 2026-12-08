@@ -1,7 +1,7 @@
 // 终端对话模式的桌面入口：按“目标 × Agent”的默认对话方式决定新建对话走草稿还是终端，
 // 以及对话与终端之间的分支接续。终端里的输入全部由用户发起，这里只负责按官方参数启动 CLI。
 import { t } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentConversationMode, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
 import { useCodex } from '../../store/codex'
@@ -17,7 +17,7 @@ export type TerminalAgentRequest = { kind: AgentKind; from?: string; fork?: bool
 const AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 
 export function prefersTerminal(settings: AppSettings, targetId: string, agent: AgentKind): boolean {
-  return AGENT_CAPABILITIES[agent].terminalMode && agentPrefs(settings, targetId, agent).conversationMode === 'terminal'
+  return AGENT_CAPABILITIES[agent].terminalMode && agentConversationMode(agent, agentPrefs(settings, targetId, agent).conversationMode) === 'terminal'
 }
 
 /** 目标上可以在终端里启动的 Agent：已启用、支持终端模式，且探测没有确认它在目标机上不可用（如未安装）。 */
@@ -39,6 +39,18 @@ export function terminalAgentLaunch(settings: AppSettings, targetId: string, req
     ...(request.from ? { from: request.from } : {}),
     ...(request.fork ? { fork: true } : {}),
   }
+}
+
+/**
+ * 侧栏里没有运行中终端的对话在终端里怎么接续。默认对话方式为终端、且该会话没有在对话里打开或运行时，
+ * 直接续接原会话（关闭终端后再点该行即回到同一会话）；否则分出新会话，避免与对话进程同写一个会话。
+ */
+export function terminalResumeRequest(
+  agent: AgentKind,
+  threadId: string,
+  state: { terminalMode: boolean; inChat: boolean },
+): TerminalAgentRequest {
+  return state.terminalMode && !state.inChat ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true }
 }
 
 /** 打开终端面板并在其中启动 Agent；终端全屏界面较大，默认最大化面板，用户可以还原。 */

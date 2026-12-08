@@ -1,5 +1,5 @@
 import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, isAgentConversationMode, isAgentInstallSource } from '@qn/protocol'
+import { AGENT_CAPABILITIES, DEFAULT_AGENT_CONVERSATION_MODES, isAgentConversationMode, isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -49,6 +49,7 @@ export function defaultAppSettings(): AppSettings {
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
@@ -90,8 +91,9 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
   if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
-  // 缺省即对话模式，只保存终端模式。
-  if (record.conversationMode === 'terminal' && AGENT_CAPABILITIES[agent].terminalMode) prefs.conversationMode = 'terminal'
+  // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
+  if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
+    && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -128,6 +130,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
+      keepAwake: general.keepAwake !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
@@ -169,6 +172,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density

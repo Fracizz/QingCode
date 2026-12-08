@@ -20,6 +20,14 @@ describe('新建对话入口', () => {
     expect(newConversationRoute(null, 'ssh1', 'claude')).toBe('chat')
   })
 
+  it('电脑未保存时按网关下发的默认入口，显式保存优先', () => {
+    const defaults = { conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' } } as const
+    expect(newConversationRoute(settings(defaults), 'local', 'claude')).toBe('terminal')
+    expect(newConversationRoute(settings(defaults), 'local', 'codex')).toBe('chat')
+    const chat = settings({ ...defaults, agents: { ssh1: { claude: { enabled: true, conversationMode: 'chat' } } } })
+    expect(newConversationRoute(chat, 'ssh1', 'claude')).toBe('chat')
+  })
+
   it('电脑未开启手机终端时退回对话', () => {
     expect(newConversationRoute(settings({ terminalEnabled: false }), 'ssh1', 'claude')).toBe('fallback')
   })

@@ -1,6 +1,6 @@
 import type { TermInfo } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import { planTerminalReplay, restoreTerminalTabs } from './terminalModel'
+import { moveTerminalTab, planTerminalReplay, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
 
 const chunk = (seq: number) => ({ seq, data: btoa(String(seq)) })
 
@@ -60,5 +60,33 @@ describe('恢复项目终端标签', () => {
     const backslash = terminal('backslash', '/work\\app', 310)
     expect(restoreTerminalTabs([other, stopped, active, backslash], '/work/app', other.termId))
       .toEqual({ tabs: [stopped, active], activeId: active.termId })
+  })
+
+  it('按保存的拖动顺序排列，未排序的终端按启动时间排在后面', () => {
+    const a = terminal('a', '/work/app', 100)
+    const b = terminal('b', '/work/app', 200)
+    const c = terminal('c', '/work/app', 300)
+    const d = terminal('d', '/work/app', 400)
+    expect(restoreTerminalTabs([a, b, c, d], '/work/app', 'a', ['c', 'gone', 'a']).tabs).toEqual([c, a, b, d])
+  })
+})
+
+describe('终端标签拖动排序', () => {
+  const tabs = ['a', 'b', 'c'].map((termId) => ({ termId }))
+
+  it('移到目标之前或之后', () => {
+    expect(moveTerminalTab(tabs, 'a', 'c', true).map((tab) => tab.termId)).toEqual(['b', 'c', 'a'])
+    expect(moveTerminalTab(tabs, 'c', 'a', false).map((tab) => tab.termId)).toEqual(['c', 'a', 'b'])
+  })
+
+  it('无变化或目标不存在时返回原数组', () => {
+    expect(moveTerminalTab(tabs, 'a', 'b', false)).toBe(tabs)
+    expect(moveTerminalTab(tabs, 'a', 'a', true)).toBe(tabs)
+    expect(moveTerminalTab(tabs, 'a', 'x', true)).toBe(tabs)
+  })
+
+  it('默认序号按启动时间固定，不随排序变化', () => {
+    const numbers = terminalTabNumbers([terminal('late', '/w', 300), terminal('early', '/w', 100)])
+    expect(Object.fromEntries(numbers)).toEqual({ early: 1, late: 2 })
   })
 })

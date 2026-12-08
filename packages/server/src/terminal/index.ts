@@ -58,5 +58,5 @@ export const terminalHandlers: WorkspaceHandlers = {
     const { termId, ...snapshot } = parseSnapshotParams(p)
     return terminalManager().snapshot(termId, snapshot)
   },
-  'term.list': async () => terminalManager().list(),
+  'term.list': async (_p, ctx) => terminalManager().list(ctx),
 }

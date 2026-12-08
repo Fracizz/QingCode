@@ -1,5 +1,4 @@
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { Folder, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
@@ -11,13 +10,11 @@ import { getAccessMode } from '../features/access/accessModel'
 import { appendProjectFileReference } from '../features/composer/projectMention'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
-import { GitBranchBadge } from '../features/git'
 import { useSetting } from '../features/settings/settingsStore'
 import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
-import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
@@ -42,14 +39,12 @@ import { RewindDialog } from './RewindDialog'
 import { ResizeHandle } from './ResizeHandle'
 import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
-import { StatusDot } from './StatusDot'
-import { TargetMetrics } from './TargetMetrics'
+import { TargetStatusItems } from './TargetStatusItems'
 import { MainHeader } from './shell/MainHeader'
 import { RightPanelTabs } from './shell/RightPanelTabs'
 import { WelcomePane } from './shell/WelcomePane'
 import { SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
-import { targetDisplayName } from './targetName'
 import { TurnNavigation } from './TurnNavigation'
 import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
@@ -287,9 +282,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     }
   }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey])
 
-  const target = targets.find((item) => item.id === currentTargetId)
   const project = projects.find((item) => item.id === selectedProjectId)
-  const TargetIcon = target && target.kind !== 'local' ? Server : Monitor
   const isDraft = !currentThreadId
 
   const skillRpc = opened ? rpc : undefined
@@ -487,24 +480,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <span className="flex min-w-0 max-w-40 items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? targetDisplayName(target) : undefined}>
-              <StatusDot className={`self-center ${targetDotClass[targetState]}`} title={targetStateLabel[targetState]} />
-              <TargetIcon size={13} className="shrink-0 self-center" aria-hidden />
-              <span className="truncate text-qn-text">{target ? targetDisplayName(target) : t('未选择目标')}</span>
-            </span>
-            {project && (
-              <span className="flex min-w-0 items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={project.path}>
-                <Folder size={13} className="shrink-0 self-center" aria-hidden />
-                <span className="truncate font-mono @max-[30rem]:hidden">{project.path}</span>
-                <span className="hidden truncate @max-[30rem]:inline">{project.name}</span>
-              </span>
-            )}
-            {visible && currentTargetId && project?.targetId === currentTargetId && targetState === 'ready' && (
-              <GitBranchBadge targetId={currentTargetId} cwd={project.path} />
-            )}
-            {visible && currentTargetId && targetState === 'ready' && (
-              <TargetMetrics key={currentTargetId} targetId={currentTargetId} />
-            )}
+            <TargetStatusItems targetId={currentTargetId} project={project} active={visible} />
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }

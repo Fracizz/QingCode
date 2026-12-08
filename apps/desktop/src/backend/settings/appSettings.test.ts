@@ -28,15 +28,17 @@ it('Codex 建议默认关闭，按目标保存并由电脑向手机网关注入'
   expect(injectAgentPath(request, disabled)).toEqual({ ...request, params: { agent: 'codex' } })
 })
 
-it('按目标和 Agent 保存默认对话方式，缺省为对话', () => {
+it('按目标和 Agent 保存默认对话方式，只存与默认不同的值', () => {
   const updated = mergeAppSettings(defaultAppSettings(), { agents: { local: {
-    claude: { conversationMode: 'terminal' }, codex: { conversationMode: 'chat' },
+    claude: { conversationMode: 'chat' }, codex: { conversationMode: 'terminal' }, pi: { conversationMode: 'chat' },
   } } })
-  expect(updated.agents.local?.claude?.conversationMode).toBe('terminal')
-  expect(updated.agents.local?.codex?.conversationMode).toBeUndefined()
+  // Claude 默认终端，Codex 与 pi 默认对话。
+  expect(updated.agents.local?.claude?.conversationMode).toBe('chat')
+  expect(updated.agents.local?.codex?.conversationMode).toBe('terminal')
+  expect(updated.agents.local?.pi?.conversationMode).toBeUndefined()
   expect(sanitizeAgentPrefs('pi', { conversationMode: 'shell' }).conversationMode).toBeUndefined()
   expect(sanitizeSettingsPatch({ agents: { local: { pi: { conversationMode: 'nope' } } } }).agents).toBeUndefined()
-  const reverted = mergeAppSettings(updated, { agents: { local: { claude: { conversationMode: 'chat' } } } })
+  const reverted = mergeAppSettings(updated, { agents: { local: { claude: { conversationMode: 'terminal' } } } })
   expect(reverted.agents.local?.claude?.conversationMode).toBeUndefined()
 })
 
@@ -63,6 +65,7 @@ describe('defaultAppSettings', () => {
         sessionPreviewCount: 10,
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
+        keepAwake: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
@@ -123,6 +126,7 @@ describe('sanitizeAppSettings', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'light',
@@ -226,6 +230,7 @@ describe('mergeAppSettings', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      keepAwake: true,
       globalAccessModes: { codex: 'auto', claude: 'default' },
       density: 'compact',
       theme: 'dark',

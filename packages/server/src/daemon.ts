@@ -57,6 +57,9 @@ import { RgPlugin } from './rgPlugin'
 import { AgentInstallError, installAgent } from './workspace/agents/install'
 import { createAgentAuthProbe } from './workspace/agents/authStatus'
 import { parseInstallParams } from './workspace/agents/installLogic'
+import { createUpdatesChecker, defaultUpdatesDeps } from './workspace/agents/updates'
+import { parseUpdatesParams } from './workspace/agents/updatesLogic'
+import { startEventLoopProbe } from './eventLoopProbe'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
 import { ProjectBridge, resolveBridgeDirectory } from './projectBridge'
@@ -127,6 +130,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const server = await listenSingleInstance(paths)
   if (!server) return 'existing'
   const stopLogMaintenance = logger.startMaintenance()
+  const stopEventLoopProbe = startEventLoopProbe({ warn: (message) => logger.warn(message) })
 
   writeDaemonJson(paths, { pid: process.pid, version: options.version, startedAt: Date.now() })
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
@@ -166,6 +170,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const restarting = new Set<AgentKind>()
   // 同一 Agent 同时只跑一次 npm 安装，避免两个客户端并发写同一全局目录。
   const installing = new Set<AgentKind>()
+  // agent.updates 的最新版本缓存落盘在状态目录，同一 daemon 内共用并合并并发查询。
+  const agentUpdates = createUpdatesChecker(defaultUpdatesDeps(paths.stateDir, (message) => logger.info(message)))
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
     replay: replay[agent],
@@ -428,6 +434,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             notifyIdleWaiters()
           }
         }
+        case 'agent.updates': {
+          const params = parseUpdatesParams(p)
+          if (!params) return sendErr(session, id, 'params', 'agent.updates 参数无效')
+          // 与 agent.authStatus 一致：直连客户端不能指定要运行的程序路径。
+          if (session.origin === 'direct' && Object.keys(params.paths).length > 0) {
+            return sendErr(session, id, 'forbidden', '直连客户端不能指定 Agent 程序路径')
+          }
+          return sendOk(session, id, await agentUpdates.check(params))
+        }
         case 'agent.restart':
         case 'codex.open': {
           const restart = method === 'agent.restart'
@@ -637,6 +652,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }
     clearInterval(idleTimer)
     stopLogMaintenance()
+    stopEventLoopProbe()
     schedule.stop()
     runner.stop()
     for (const host of Object.values(hosts)) host.shutdown()

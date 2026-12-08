@@ -93,7 +93,7 @@ const notImplemented: BackendMethod[] = [
   'codex.send',
 ]
 // 各模块在自己的文件里注册，避免并行开发时同时改本文件。
-registerTargetMethods(router, diagnostics)
+const targetManager = registerTargetMethods(router, diagnostics)
 registerDataMethods(router)
 registerMobileMethods(router)
 registerSettingsMethods(router)
@@ -113,6 +113,12 @@ function adaptPort(port: Electron.MessagePortMain): WirePort {
 if (parent) {
   parent.on('message', (event) => {
     const data: unknown = event.data
+    // 系统唤醒消息不带 port，须先于下面的 port 校验处理。
+    if (data && typeof data === 'object' && 'type' in data && data.type === 'resume') {
+      logger?.info('power.resume')
+      void targetManager.checkAfterResume().catch(() => undefined)
+      return
+    }
     const port = event.ports[0]
     if (!port || !data || typeof data !== 'object' || !('type' in data)) return
     if (data.type === 'download' && 'targetId' in data && 'root' in data && 'path' in data &&

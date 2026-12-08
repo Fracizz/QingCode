@@ -68,6 +68,7 @@ export function ConnectionSection({
   onRemoveTarget?: (id: string) => void
 }) {
   const restore = useSettings((state) => state.settings.general.restoreLastTargetOnStartup)
+  const keepAwake = useSettings((state) => state.settings.general.keepAwake)
   const update = useSettings((state) => state.update)
   return (
     <div className="space-y-3">
@@ -77,6 +78,15 @@ export function ConnectionSection({
             label={settingText('restoreLastTargetOnStartup').title}
             checked={restore}
             onChange={(value) => void update({ general: { restoreLastTargetOnStartup: value } })}
+          />
+        </SettingRow>
+      )}
+      {visible('keepAwake') && (
+        <SettingRow {...settingText('keepAwake')} controlClassName="sm:w-auto">
+          <Switch
+            label={settingText('keepAwake').title}
+            checked={keepAwake}
+            onChange={(value) => void update({ general: { keepAwake: value } })}
           />
         </SettingRow>
       )}

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, CircleAlert, Download, Monitor, Server } from 'lucide-react'
-import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronRight, CircleAlert, Copy, Download, Monitor, Server } from 'lucide-react'
+import { type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesResult, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
 import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -19,6 +19,7 @@ import { useModels } from '../../store/models'
 import { sessionKey } from '../../lib/agents'
 import { BackendCallError, call } from '../../lib/backend'
 import { queryAgentAuth } from '../../lib/agentAuth'
+import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { isTargetBusy, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { WebLink } from '../files/LinkMenu'
@@ -65,10 +66,16 @@ function AgentRow({
   installSource,
   onInstallSourceChange,
   onPatch,
+  update,
+  onUpdated,
 }: {
   targetId: string
   targetName: string
   info: SettingsAgentInfo
+  /** 目标机上该 Agent CLI 的新版本信息 */
+  update?: AgentUpdateInfo
+  /** 升级完成后重新读取版本信息 */
+  onUpdated?: () => void
   prefs: AgentPrefs
   connected: boolean
   restartAllowed: boolean
@@ -136,6 +143,7 @@ function AgentRow({
   const handleInstalled = (result: AgentInstallResult) => {
     setInstallOpen(false)
     setInstalled(true)
+    onUpdated?.()
     setProbe({ busy: false, result: { found: true, path: result.path, ...(result.version ? { version: result.version } : {}) } })
     // 自动解析不到，或原来填的路径无效时，保存刚装好的可执行文件路径。
     if (!result.autoResolved || pathDraft.trim()) {
@@ -181,6 +189,9 @@ function AgentRow({
           <span className="shrink-0 font-medium text-qn-text">{info.label}</span>
           {!probe.busy && probe.result?.found && probe.result.version && (
             <span className="min-w-0 truncate text-ui-sm text-qn-muted">{probe.result.version}</span>
+          )}
+          {update?.updateAvailable && update.latest && (
+            <span className="shrink-0 rounded bg-qn-active px-1.5 text-ui-xs text-qn-text">{t('可升级到 {version}', { version: update.latest })}</span>
           )}
         </span>
         {notInstalled && restartAllowed && connected && !open && (
@@ -323,6 +334,23 @@ function AgentRow({
               {t('已找到 · {version} · {path}', { version: probe.result.version || t('未返回版本号'), path: probe.result.path ?? '' })}
             </span>
           )}
+          {!probe.busy && connected && update?.updateAvailable && update.latest && (
+            <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
+              {t('有新版本 {latest}（当前 {installed}）', { latest: update.latest, installed: update.installed ?? '' })}
+              {update.method === 'npm' && restartAllowed ? (
+                <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" disabled={restart.busy}
+                  onClick={() => setInstallOpen(true)}>{t('升级')}</button>
+              ) : update.command ? (
+                <>
+                  <code className="wrap-anywhere text-qn-text">{update.command}</code>
+                  <button type="button" className="qn-button-subtle flex items-center gap-1 px-2 py-0.5 text-ui-sm"
+                    onClick={(event) => void copyText(update.command!, event.currentTarget)}>
+                    <Copy size={12} aria-hidden />{t('复制命令')}
+                  </button>
+                </>
+              ) : null}
+            </span>
+          )}
           {!checkingAuth && connected && auth && auth.connection === connection && auth.key === authKey && (
             <span className="mt-1 block text-ui-sm text-qn-muted">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(auth.status)}</span>
           )}
@@ -412,6 +440,34 @@ function AgentRow({
 
 type SectionSettings = ReturnType<typeof useSettings.getState>['settings']
 
+/**
+ * 目标上各 Agent CLI 的新版本信息。daemon 每天最多联网查询一次并缓存，
+ * 这里在设置页显示该目标时读取；已安装版本每次都会重新读取，升级后提示随即消失。
+ */
+function useAgentUpdates(target: Target, enabled: boolean, source: AgentInstallSource, settings: SectionSettings) {
+  const [result, setResult] = useState<AgentUpdatesResult | null>(null)
+  const [revision, setRevision] = useState(0)
+  // 直连目标不接受自定义路径（与认证状态检测一致），只检查自动解析到的程序。
+  const paths = target.kind === 'direct' ? {} : Object.fromEntries(SETTINGS_AGENT_INFO.flatMap((info) => {
+    const path = agentPrefs(settings, target.id, info.id).path?.trim()
+    return path ? [[`${info.id}Path`, path]] : []
+  }))
+  const pathsKey = JSON.stringify(paths)
+  useEffect(() => {
+    if (!enabled) return
+    let current = true
+    const params: ServerParams<'agent.updates'> = { ...(source === 'official' ? {} : { source }), ...JSON.parse(pathsKey) }
+    call('server.req', { targetId: target.id, method: 'agent.updates', params })
+      .then((value) => { if (current) setResult(value as AgentUpdatesResult) })
+      // 旧版 Server 没有该方法或查询失败时不提示，不影响其他设置。
+      .catch(() => undefined)
+    return () => { current = false }
+  }, [target.id, enabled, source, pathsKey, revision])
+  const byAgent = useMemo(() => Object.fromEntries((result?.agents ?? []).map((item) => [item.agent, item])) as
+    Partial<Record<SettingsAgentKind, AgentUpdateInfo>>, [result])
+  return { byAgent, refresh: () => setRevision((value) => value + 1) }
+}
+
 function TargetCard({
   target,
   state,
@@ -425,7 +481,6 @@ function TargetCard({
   onInstallSourceChange,
   onUpdateDefault,
   onPatchAgent,
-  onUpdatePrewarm,
 }: {
   target: Target
   state: TargetState
@@ -439,7 +494,6 @@ function TargetCard({
   onInstallSourceChange: (source: AgentInstallSource) => void
   onUpdateDefault: (value: SettingsAgentKind | null) => void
   onPatchAgent: (agent: SettingsAgentKind, prefs: Partial<AgentPrefs>) => void
-  onUpdatePrewarm: (enabled: boolean) => void
 }) {
   const connect = useTargets((store) => store.connect)
   const connected = state === 'ready'
@@ -451,6 +505,7 @@ function TargetCard({
   const chosenDisabled = !!chosen && !agentPrefs(settings, target.id, chosen).enabled
   const disabled = isTargetDisabled(target)
   const canConnect = !disabled && !connected && !isTargetBusy(state)
+  const updates = useAgentUpdates(target, connected && showAgents, installSource, settings)
 
   return (
     <section aria-label={name} className="space-y-2">
@@ -490,34 +545,6 @@ function TargetCard({
           />
         </SettingRow>
       )}
-      {showDefault && (
-        <>
-          <SettingRow
-            title={t('在终端中打开')}
-            description={t('勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。')}
-          >
-            <div className="flex flex-wrap gap-x-4 gap-y-2" role="group" aria-label={t('{target}在终端中打开的 Agent', { target: name })}>
-              {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode).map((info) => {
-                const prefs = agentPrefs(settings, target.id, info.id)
-                return (
-                  <Checkbox key={info.id} checked={prefs.conversationMode === 'terminal'} disabled={!settingsLoaded || !prefs.enabled}
-                    onChange={(value) => onPatchAgent(info.id, { conversationMode: value ? 'terminal' : 'chat' })}>
-                    {info.label}
-                  </Checkbox>
-                )
-              })}
-            </div>
-          </SettingRow>
-          <SettingRow
-            title={t('终端预热')}
-            description={t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。')}
-          >
-            <Checkbox checked={settings.terminalPrewarm?.[target.id] === true} disabled={!settingsLoaded} onChange={onUpdatePrewarm}>
-              {t('开启')}
-            </Checkbox>
-          </SettingRow>
-        </>
-      )}
       {showPresets && <AgentPresetsSection targetId={target.id} />}
       {showAgents && (
         // 目标级设置与逐个 Agent 设置分组，用分隔线和小标题区分层级。
@@ -540,6 +567,8 @@ function TargetCard({
                 installSource={installSource}
                 onInstallSourceChange={onInstallSourceChange}
                 onPatch={(prefs) => onPatchAgent(info.id, prefs)}
+                update={updates.byAgent[info.id]}
+                onUpdated={updates.refresh}
               />
             ))}
           </div>
@@ -649,7 +678,6 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
                 const entry = { [agent]: prefs } as Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>
                 void update({ agents: { [target.id]: entry } })
               }}
-              onUpdatePrewarm={(enabled) => void update({ terminalPrewarm: { [target.id]: enabled } })}
             />
           ) : (
             <p className="text-ui-sm text-qn-muted">{t('正在读取目标列表…')}</p>

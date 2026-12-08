@@ -156,6 +156,16 @@ describe('环境与 shell', () => {
     })
     expect(buildEnv({ TERM: 'screen' }, { COLORTERM: '24bit' }, 80, 24)).toMatchObject({ TERM: 'screen', COLORTERM: '24bit' })
   })
+
+  it('Windows 目标剔除继承的 SSH 会话变量，POSIX 保留', () => {
+    const base = { SSH_CONNECTION: '1 2 3 4', SSH_CLIENT: '1 2 3', SSH_TTY: '/dev/pts/1', PATH: 'C:\\bin' }
+    const win = buildEnv(base, {}, 80, 24, 'win32')
+    expect(win.SSH_CONNECTION).toBeUndefined()
+    expect(win.SSH_CLIENT).toBeUndefined()
+    expect(win.SSH_TTY).toBeUndefined()
+    expect(win.PATH).toBe('C:\\bin')
+    expect(buildEnv(base, {}, 80, 24, 'linux')).toMatchObject({ SSH_CONNECTION: '1 2 3 4', SSH_TTY: '/dev/pts/1' })
+  })
 })
 
 describe('后端选择与探测解析', () => {

@@ -33,8 +33,10 @@ import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
-import { openAgentTerminal } from '../../features/terminal/agentConversation'
-import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
+import { openAgentTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
+import { useSettings } from '../../features/settings/settingsStore'
+import { useAgentTerminalBusy, useAgentTerminalLink, useTerminalStatus } from '../../features/terminal/agentTerminals'
+import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { useTerminalDock } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
@@ -219,14 +221,21 @@ export const ThreadRow = memo(function ThreadRow({
   const now = useMinuteNow()
   const pinned = prefs?.pinned[key] !== undefined
   const forked = Boolean(thread.forkedFrom || prefs?.forkedFrom?.[key])
+  const ranInTerminal = prefs?.terminal?.[key] === true
   const unread = prefs?.unread[key] === true && !current
   // 会话行只显示状态，正文增量无需重绘这一行。
   const attention = useAttention((snapshot) => snapshot[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id))
   const activity = attentionStatus(attention, useCodex((s) => threadDisplayStatus(
     s.sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity, unread,
   )))
+  // 会话仍在终端里运行时，点击转到该终端，不在对话中续用同一会话，避免与 CLI 同写。
+  const terminalLink = useAgentTerminalLink(targetId, thread.agent, thread.id)
+  // 终端里的 CLI 不经对话协议上报状态，按 daemon 观察到的终端输出显示运行中。
+  const terminalBusy = useAgentTerminalBusy(targetId, terminalLink?.termId)
+  // 终端里的 CLI 自报等待审批、提问或出错时，侧栏与对话里的待处理状态一致。
+  const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId)) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
-  const status = activity === 'completed' ? 'idle' : activity
+  const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
   const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
   // 侧聊状态单独提示，行首状态位仍只表示主聊。
@@ -235,8 +244,6 @@ export const ThreadRow = memo(function ThreadRow({
   const sideSpinner = !opening && status !== 'running'
   const awaitingResponse = status === 'pending' || status === 'input'
   const capabilities = AGENT_CAPABILITIES[thread.agent]
-  // 会话仍在终端里运行时，点击转到该终端，不在对话中续用同一会话，避免与 CLI 同写。
-  const terminalLink = useAgentTerminalLink(targetId, thread.agent, thread.id)
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(thread.title)
@@ -257,9 +264,17 @@ export const ThreadRow = memo(function ThreadRow({
     useTerminalDock.getState().focus({ targetId, cwd: projectCwd ?? thread.cwd, termId })
   }
 
+  // 默认对话方式为终端时，关闭终端后再点该行在终端里续接原会话；正在对话中查看或运行时仍留在对话。
+  const terminalMode = useSettings((s) => prefersTerminal(s.settings, targetId, thread.agent))
+  const inChat = current || running
+  const resumeInTerminal = (): void => {
+    openAgentTerminal(targetId, projectCwd ?? thread.cwd, terminalResumeRequest(thread.agent, thread.id, { terminalMode, inChat }))
+  }
+
   const open = (): void => {
     onActivate()
     if (terminalLink) focusTerminal(terminalLink.termId)
+    else if (terminalMode && !inChat) resumeInTerminal()
     else void openThread(thread.id, thread.agent)
   }
 
@@ -433,8 +448,13 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </span>
             )}
-            {terminalLink && (
-              <span role="img" className="flex shrink-0 text-qn-muted" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+            {terminalLink ? (
+              <span role="img" className="flex shrink-0 text-qn-text opacity-85" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+                <SquareTerminal size={12} aria-hidden />
+              </span>
+            ) : ranInTerminal && (
+              // CLI 已关闭：灰色图标只表示会话来自终端。
+              <span role="img" className="flex shrink-0 text-qn-muted" aria-label={t('终端对话，CLI 已关闭')} data-qn-tip={t('终端对话，CLI 已关闭')}>
                 <SquareTerminal size={12} aria-hidden />
               </span>
             )}
@@ -478,8 +498,7 @@ export const ThreadRow = memo(function ThreadRow({
             onSelect={() => {
               onActivate()
               if (terminalLink) focusTerminal(terminalLink.termId)
-              // 从该对话分出新会话在终端里继续，不与对话进程同写一个会话。
-              else openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
+              else resumeInTerminal()
             }}
           >
             {terminalLink ? t('转到终端') : t('在终端中继续')}

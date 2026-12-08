@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
@@ -190,8 +190,8 @@ function ownRecord(value: unknown, key: string): JsonRecord | null {
   return isRecord(item) ? item : null
 }
 
-/** 手机可见的单个 Agent 偏好；conversationMode 只在设为终端时下发。 */
-export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: 'terminal' }
+/** 手机可见的单个 Agent 偏好；conversationMode 只在电脑保存过时下发，缺省按 conversationDefaults。 */
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: AgentConversationMode }
 
 export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
@@ -228,7 +228,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
       picked[agent] = {
         enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
         // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
-        ...(item.conversationMode === 'terminal' ? { conversationMode: 'terminal' as const } : {}),
+        ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
       }
     }
     agents[targetId] = picked

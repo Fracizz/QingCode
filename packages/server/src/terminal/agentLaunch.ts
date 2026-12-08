@@ -113,6 +113,9 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps):
   if (kind === 'codex' && runtime.codexHome) {
     Object.assign(configEnv, agentConfigEnv({}, 'CODEX_HOME', runtime.codexHome, deps.platform))
   }
+  // pi 默认要等终端应答 OSC 7501 查询才自报状态；Windows ConPTY 会丢弃输入里的 OSC 应答，
+  // 用 pi 官方的进程级开关直接开启自报（只作用于本进程，不改用户配置）。
+  if (kind === 'pi') configEnv.PI_PROGRAM_STATUS = '1'
   const info: TermAgentInfo = {
     kind,
     ...(sessionId ? { sessionId } : {}),

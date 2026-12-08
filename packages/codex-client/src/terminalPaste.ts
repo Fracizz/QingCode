@@ -57,9 +57,69 @@ export class TerminalPasteConflictError extends Error {
   }
 }
 
+/** 同时在途的写入数：小文件一轮往返即可完成，大文件也不会一次把多帧堆进内存。 */
+const PASTE_WRITE_CONCURRENCY = 4
+const MAX_BATCH_ATTEMPTS = 20
+
+function errorCode(err: unknown): string | undefined {
+  const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined
+  return typeof code === 'string' ? code : undefined
+}
+
+/**
+ * 原子地占用一个批次目录：直接非递归 mkdir，已存在就换序号，父目录缺失时补建一次。
+ * 常见情况只需一次往返，取代原先「stat 探测 → mkdir」两次串行往返。
+ */
+export async function createPasteBatchDir(
+  req: TerminalPasteRequest,
+  base: string,
+  candidate: (attempt: number) => string,
+): Promise<string> {
+  let baseReady = false
+  for (let attempt = 0; attempt <= MAX_BATCH_ATTEMPTS;) {
+    const directory = candidate(attempt)
+    try {
+      await req('fs.mkdir', { path: directory, recursive: false })
+      return directory
+    } catch (err) {
+      const code = errorCode(err)
+      if (code === 'exists') {
+        attempt++
+      } else if (code === 'not_found' && !baseReady) {
+        await req('fs.mkdir', { path: base, recursive: true })
+        baseReady = true
+      } else {
+        throw err
+      }
+    }
+  }
+  throw new TerminalPasteConflictError()
+}
+
+/**
+ * 并发写入一批文件，同时尽力写 .gitignore（失败不影响附件本身）。
+ * 结果顺序与输入一致；任一文件失败即整体失败。
+ */
+export async function writePasteFiles(
+  req: TerminalPasteRequest,
+  gitignore: string,
+  entries: ReadonlyArray<{ path: string; data: string }>,
+): Promise<void> {
+  // 粘贴的临时文件不应进入版本库。create:true 是覆盖语义，已存在时不会报冲突。
+  const ignore = req('fs.write', { path: gitignore, content: '*\n', create: true }).catch(() => undefined)
+  let next = 0
+  const worker = async () => {
+    while (next < entries.length) {
+      const entry = entries[next++]!
+      await req('fs.write', { path: entry.path, content: entry.data, encoding: 'base64', create: true })
+    }
+  }
+  await Promise.all([ignore, ...Array.from({ length: Math.min(PASTE_WRITE_CONCURRENCY, entries.length) }, worker)])
+}
+
 /**
  * 把同一批文件写到项目 .qingcode/terminal-paste/<时间戳>/，返回目标机绝对路径（顺序与输入一致）。
- * 一批只建一次目录、写一次 .gitignore；文件逐个写入，单个文件过大由调用方按各自上限拦截。
+ * 远程目标每次请求都是一次网络往返，所以只做两轮：建批次目录，再并发写 .gitignore 与全部文件。
  */
 export async function uploadTerminalPaste(
   req: TerminalPasteRequest,
@@ -70,26 +130,10 @@ export async function uploadTerminalPaste(
   if (!files.length) return []
   const base = joinTargetPath(root, '.qingcode', 'terminal-paste')
   const stamp = uploadStamp(now)
-  let directory = joinTargetPath(base, stamp)
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await req('fs.stat', { path: directory })
-    } catch {
-      break
-    }
-    // 同一毫秒的批次加序号，避免覆盖。
-    if (attempt > 20) throw new TerminalPasteConflictError()
-    directory = joinTargetPath(base, `${stamp}-${attempt}`)
-  }
-  await req('fs.mkdir', { path: directory, recursive: true })
-  // 粘贴的临时文件不应进入版本库。create:true 允许在已存在的 .gitignore 上覆盖写，不会因二次上传失败。
-  await req('fs.write', { path: joinTargetPath(base, '.gitignore'), content: '*\n', create: true })
+  // 同一毫秒的批次加序号，避免覆盖。
+  const directory = await createPasteBatchDir(req, base, (attempt) => joinTargetPath(base, attempt ? `${stamp}-${attempt}` : stamp))
   const names = uniqueUploadNames(files.map((file) => safeUploadName(file.name)))
-  const paths: string[] = []
-  for (const [index, file] of files.entries()) {
-    const path = joinTargetPath(directory, names[index]!)
-    await req('fs.write', { path, content: file.data, encoding: 'base64', create: true })
-    paths.push(path)
-  }
-  return paths
+  const entries = files.map((file, index) => ({ path: joinTargetPath(directory, names[index]!), data: file.data }))
+  await writePasteFiles(req, joinTargetPath(base, '.gitignore'), entries)
+  return entries.map((entry) => entry.path)
 }

@@ -1,28 +1,49 @@
 import type { TermInfo } from '@qn/protocol'
-import { ChevronDown, Maximize2, MessageSquareShare, Minimize2, Plus, Terminal, X, Zap } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X, Zap } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
+import { LoadingIcon } from '../../components/LoadingIcon'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
-import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
+import { TargetStatusItems } from '../../components/TargetStatusItems'
+import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
+import { openBrowserPreviewLink } from '../../lib/browserPreview'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
+import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
-import { restoreTerminalTabs } from './terminalModel'
+import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
+import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
+import {
+  addSplitPane,
+  equalizeSplitPair,
+  MAX_SPLIT_PANES,
+  MIN_SPLIT_FRACTION,
+  normalizeSplits,
+  removeSplitPane,
+  resizeSplitPair,
+  setSplitDirection,
+  splitGroupOf,
+  splitSizes,
+  terminalTabUnits,
+  type SplitGroup,
+} from './terminalSplit'
 
 const TerminalView = lazy(() => import('./TerminalView'))
+const DRAG_TYPE = 'application/x-qingcode-terminal-tab'
 
 function TerminalTab({ visible, ...props }: {
-  visible: boolean; ready: boolean; targetId: string; cwd: string; info: TermInfo; actionsHost: HTMLDivElement | null
+  visible: boolean; focused: boolean; onFocusPane: () => void
+  ready: boolean; targetId: string; cwd: string; info: TermInfo; actionsHost: HTMLDivElement | null
 }) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => {
@@ -45,10 +66,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const focusRequest = useTerminalDock((state) => state.focusRequest)
   const owners = useTerminalDock((state) => state.owners[targetId])
   const rememberedTab = useTerminalDock((state) => state.preferences[scope]?.activeId)
+  const order = useTerminalDock((state) => state.preferences[scope]?.order)
   const [terminals, setTerminals] = useState<TermInfo[]>([])
   const { tabs, activeId } = restoreTerminalTabs(
     terminals.filter(({ termId }) => (owners?.[termId] ?? projectScope) === scope
-      || (scope === projectScope && termId === rememberedTab)), cwd, rememberedTab ?? null,
+      || (scope === projectScope && termId === rememberedTab)), cwd, rememberedTab ?? null, order,
   )
   const [loading, setLoading] = useState(ready)
   const [busy, setBusy] = useState(false)
@@ -56,9 +78,28 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
+  // Agent 正在工作时关闭会中断它，先确认；记下要关闭的终端与标签名。
+  const [confirmClose, setConfirmClose] = useState<{ termId: string; label: string } | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
   const changes = useRef(0)
+  // 拖动排序：被拖动的标签与当前落点（落在目标标签左侧或右侧）。
+  const dragId = useRef<string | null>(null)
+  const [drop, setDrop] = useState<{ termId: string; after: boolean } | null>(null)
+  // 分屏布局按聊天存在本机；只按当前存在的标签显示，已关闭的终端在下次读取列表后移除。
+  const savedSplits = useTerminalDock((dock) => dock.preferences[scope]?.splits)
+  const splits = normalizeSplits(savedSplits, new Set(tabs.map((tab) => tab.termId)))
+  const saveSplits = (next: SplitGroup[]) => useTerminalDock.getState().remember(scope, { splits: next })
+  const [paneBox, setPaneBox] = useState<HTMLDivElement | null>(null)
+  const [boxSize, setBoxSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    if (!paneBox || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setBoxSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(paneBox)
+    return () => observer.disconnect()
+  }, [paneBox])
 
   useEffect(() => {
     mounted.current = true
@@ -78,6 +119,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       // 同一份列表也用于侧栏标出在终端中运行的对话。
       if (!current || version !== changes.current) return
       useAgentTerminals.getState().setEntries(targetId, agentTerminalEntries(terminals))
+      useAgentTerminals.getState().syncTerminals(targetId, terminals)
+      const dock = useTerminalDock.getState()
+      const savedLayout = dock.preferences[scope]?.splits
+      if (savedLayout?.length) dock.remember(scope, { splits: normalizeSplits(savedLayout, new Set(terminals.map((item) => item.termId))) })
       setTerminals(terminals)
     }).catch((err: unknown) => {
       if (!current) return
@@ -97,7 +142,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     }
   }, [targetId, scope, ready, open, reload])
 
-  const create = useCallback(async (agent?: TerminalAgentRequest) => {
+  /** splitFrom 不为空时，新终端与该终端分屏并排。 */
+  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null) => {
     setBusy(true)
     setWarning(null)
     const dock = useTerminalDock.getState()
@@ -113,6 +159,13 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
       useAgentTerminals.getState().bump()
+      if (splitFrom) {
+        const dock = useTerminalDock.getState()
+        const current = normalizeSplits(dock.preferences[scope]?.splits)
+        const next = addSplitPane(current, splitFrom, info.termId, splitGroupOf(current, splitFrom)?.direction)
+        // 组已满时（其他入口并发加入）新终端作为普通标签打开。
+        if (next) dock.remember(scope, { splits: next })
+      }
       if (mounted.current) {
         setTerminals((previous) => [...previous.filter((tab) => tab.termId !== info.termId), info])
       }
@@ -147,7 +200,15 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       await serverCall(targetId, 'term.close', { termId })
       changes.current++
       useAgentTerminals.getState().bump()
+      // 关闭分屏里的一块时，焦点交给同组相邻的块。
+      const dock = useTerminalDock.getState()
+      const layout = normalizeSplits(dock.preferences[scope]?.splits)
+      const group = splitGroupOf(layout, termId)
+      const at = group?.ids.indexOf(termId) ?? -1
+      const neighbor = group ? group.ids[at - 1] ?? group.ids[at + 1] ?? null : null
+      if (group) dock.remember(scope, { splits: removeSplitPane(layout, termId) })
       if (mounted.current) {
+        if (activeId === termId && neighbor) useTerminalDock.getState().remember(scope, { activeId: neighbor })
         setTerminals((previous) => previous.filter((tab) => tab.termId !== termId))
       }
       useTerminalDock.getState().rememberOwner(targetId, termId)
@@ -167,10 +228,151 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const quickAgent = launchable.includes(defaultAgent) ? defaultAgent : null
   const activeTab = tabs.find((tab) => tab.termId === activeId)
   const titles = useAgentTerminalTitles(targetId)
+  const agentBusy = useAgentTerminals((state) => state.busy[targetId])
+  const termStatus = useAgentTerminals((state) => state.status[targetId])
+  const termUrls = useAgentTerminals((state) => state.urls[targetId])
+  // 当前块最近发现的本地服务地址，一键在内置浏览器预览（SSH 目标由预览面板自动转发端口）。
+  const activeUrl = activeId ? termUrls?.[activeId]?.at(-1) : undefined
+  // Agent 正在工作或在等用户回应时，关闭前先确认。
+  const agentEngaged = (termId: string) => agentBusy?.[termId] === true || termStatus?.[termId]?.state === 'blocked'
+  const numbers = terminalTabNumbers(tabs)
+  const move = (termId: string, anchorId: string, after: boolean) => {
+    const next = moveTerminalTab(tabs, termId, anchorId, after)
+    if (next === tabs) return
+    // 顺序按聊天保存在本机；已关闭的终端随下次排序自然移出。
+    useTerminalDock.getState().remember(scope, { order: next.map((tab) => tab.termId) })
+  }
+  const clearDrag = () => {
+    dragId.current = null
+    setDrop(null)
+  }
+  const locateDrop = (event: DragEvent<HTMLDivElement>, termId: string) => {
+    if (!dragId.current || dragId.current === termId || !event.dataTransfer.types.includes(DRAG_TYPE)) return null
+    const rect = event.currentTarget.getBoundingClientRect()
+    return { termId, after: event.clientX >= rect.left + rect.width / 2 }
+  }
   const continueInChat = async (info: TermInfo) => {
     setWarning(null)
     const error = await continueTerminalInChat(targetId, cwd, info)
     if (error && mounted.current) setWarning({ scope, message: error })
+  }
+  const activeGroup = splitGroupOf(splits, activeId)
+  // 当前可见的块里有 Agent 终端时显示资源底栏；分屏按整组判断，避免切换焦点时底栏忽隐忽现。
+  const showsAgent = (activeGroup?.ids ?? [activeId]).some((id) => tabs.some((tab) => tab.termId === id && tab.agent))
+  // 终端按目标与工作目录划分，底栏优先显示对应项目的名称，没有登记的目录直接显示路径。
+  const registered = useProjects((s) => s.projects.find((item) => item.targetId === targetId && item.path === cwd))
+  const footerProject = registered ?? { path: cwd, name: cwd.split(/[\/]/).filter(Boolean).at(-1) ?? cwd, targetId }
+  const focusPane = (termId: string) => useTerminalDock.getState().remember(scope, { activeId: termId })
+  // 当前组各块的位置：按占比绝对定位，切换组时终端不重新挂载，xterm 与订阅保持不变。
+  const paneLayout = useMemo(() => {
+    const layout = new Map<string, { index: number; style: CSSProperties }>()
+    if (!activeGroup) return layout
+    const sizes = splitSizes(activeGroup)
+    let offset = 0
+    activeGroup.ids.forEach((id, index) => {
+      const size = sizes[index] ?? 0
+      layout.set(id, {
+        index,
+        style: activeGroup.direction === 'row'
+          ? { left: `${offset * 100}%`, width: `${size * 100}%`, top: 0, bottom: 0 }
+          : { top: `${offset * 100}%`, height: `${size * 100}%`, left: 0, right: 0 },
+      })
+      offset += size
+    })
+    return layout
+  }, [activeGroup])
+  const replaceGroup = (group: SplitGroup, next: SplitGroup) => saveSplits(splits.map((item) => item === group ? next : item))
+  const renderTab = (info: TermInfo) => {
+    const index = tabs.indexOf(info)
+    const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
+    // Agent 终端优先显示关联会话的标题，随 CLI 里的重命名更新。
+    const label = titles[info.termId] ?? `${name} ${numbers.get(info.termId) ?? index + 1}`
+    const active = info.termId === activeId
+    return (
+      <div
+        key={info.termId}
+        className={cn('relative flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : activeGroup?.ids.includes(info.termId) ? 'text-qn-text' : 'text-qn-muted')}
+        draggable={tabs.length > 1}
+        onDragStart={(event) => {
+          dragId.current = info.termId
+          event.dataTransfer.effectAllowed = 'move'
+          event.dataTransfer.setData(DRAG_TYPE, info.termId)
+        }}
+        onDragEnd={clearDrag}
+        onDragOver={(event) => {
+          const target = locateDrop(event, info.termId)
+          if (target) {
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+          }
+          setDrop((current) => current?.termId === target?.termId && current?.after === target?.after ? current : target)
+        }}
+        onDragLeave={(event) => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+          setDrop((current) => current?.termId === info.termId ? null : current)
+        }}
+        onDrop={(event) => {
+          const target = locateDrop(event, info.termId)
+          if (target && dragId.current && event.dataTransfer.getData(DRAG_TYPE) === dragId.current) {
+            event.preventDefault()
+            move(dragId.current, target.termId, target.after)
+          }
+          clearDrag()
+        }}
+      >
+        {drop?.termId === info.termId && (
+          <span aria-hidden className={cn('pointer-events-none absolute inset-y-1 z-10 w-0.5 rounded-full bg-qn-accent', drop.after ? '-right-0.5' : '-left-0.5')} />
+        )}
+        <button
+          type="button"
+          className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
+          aria-pressed={active}
+          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+          data-qn-tip={info.prewarmed ? t('{name}（由预热终端打开）', { name: label }) : label}
+          onClick={() => focusPane(info.termId)}
+          onKeyDown={(event) => {
+            // 键盘排序：聚焦标签后按 Alt+←/→ 与相邻标签交换。
+            if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+            const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+            const anchor = tabs[index + direction]
+            if (!direction || !anchor) return
+            event.preventDefault()
+            move(info.termId, anchor.termId, direction > 0)
+          }}
+        >
+          {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
+          {label}
+          {/* prewarmed 只由 daemon 在领取到已启动、仍存活的预热终端时置位，未领取或回退为正常启动时不会出现。 */}
+          {info.prewarmed && (
+            <Zap size={11} className="ml-1 inline align-[-1px] text-qn-ok" role="img" aria-label={t('预热')} />
+          )}
+        </button>
+        {(() => {
+          // 有 CLI 自报的状态时按它显示；否则沿用按输出节奏推断的运行中。
+          const status = termStatus?.[info.termId]
+          const mark = status ? terminalStatusMark(status, active) : agentBusy?.[info.termId] ? 'working' : null
+          if (!mark) return null
+          const tip = terminalStatusLabel(status) ?? t('运行中')
+          return (
+            <span role="img" className="flex shrink-0 px-0.5" aria-label={tip} data-qn-tip={tip}>
+              {mark === 'working' ? <LoadingIcon />
+                : mark === 'blocked' ? (status?.kind === 'permission'
+                  ? <ShieldAlert size={12} className="text-qn-warn" aria-hidden />
+                  : <MessageSquare size={12} className="text-qn-warn" aria-hidden />)
+                  : mark === 'error' ? <CircleAlert size={12} className="text-qn-danger" aria-hidden />
+                    : <CircleCheck size={12} className="text-qn-ok" aria-hidden />}
+            </span>
+          )
+        })()}
+        <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
+          onClick={() => {
+            if (agentEngaged(info.termId)) setConfirmClose({ termId: info.termId, label })
+            else void close(info.termId)
+          }}>
+          <X size={12} />
+        </IconButton>
+      </div>
+    )
   }
 
   return (
@@ -179,40 +381,58 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         <Terminal size={14} className="ml-1 shrink-0 text-qn-muted" aria-hidden />
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
         <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {tabs.map((info, index) => {
-            const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
-            // Agent 终端优先显示关联会话的标题，随 CLI 里的重命名更新。
-            const label = titles[info.termId] ?? `${name} ${index + 1}`
-            const active = info.termId === activeId
-            return (
-              <div key={info.termId} className={cn('flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : 'text-qn-muted')}>
-                <button
-                  type="button"
-                  className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
-                  aria-pressed={active}
-                  data-qn-tip={info.prewarmed ? t('{name}（由预热终端打开）', { name: label }) : label}
-                  onClick={() => useTerminalDock.getState().remember(scope, { activeId: info.termId })}
-                >
-                  {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
-                  {label}
-                  {/* prewarmed 只由 daemon 在领取到已启动、仍存活的预热终端时置位，未领取或回退为正常启动时不会出现。 */}
-                  {info.prewarmed && (
-                    <Zap size={11} className="ml-1 inline align-[-1px] text-qn-ok" role="img" aria-label={t('预热')} />
-                  )}
-                </button>
-                <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
-                  onClick={() => void close(info.termId)}>
-                  <X size={12} />
-                </IconButton>
-              </div>
-            )
-          })}
+          {terminalTabUnits(tabs, splits).map((unit) => unit.group ? (
+            <div key={unit.group.ids.join('|')} role="group" aria-label={t('分屏组')}
+              className="flex shrink-0 items-center gap-0.5 rounded-md border border-qn-border px-0.5">
+              {unit.group.direction === 'row'
+                ? <Columns2 size={12} className="mx-0.5 shrink-0 text-qn-muted" aria-hidden />
+                : <Rows2 size={12} className="mx-0.5 shrink-0 text-qn-muted" aria-hidden />}
+              {unit.tabs.map(renderTab)}
+            </div>
+          ) : unit.tabs.map(renderTab))}
         </div>
+        {activeUrl && (
+          <button type="button" className="flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md border border-qn-border px-1.5 text-ui-xs text-qn-muted hover:text-qn-text focus-visible:outline-qn-outline-hover"
+            data-qn-tip={t('在内置浏览器预览 {url}', { url: terminalPreviewUrl(activeUrl) })}
+            aria-label={t('在内置浏览器预览 {url}', { url: terminalPreviewUrl(activeUrl) })}
+            onClick={() => openBrowserPreviewLink(terminalPreviewUrl(activeUrl))}>
+            <Globe size={12} className="shrink-0" aria-hidden />
+            <span className="truncate">{terminalUrlLabel(activeUrl)}</span>
+          </button>
+        )}
         <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
         {activeTab?.agent && (
           <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>
             <MessageSquareShare size={14} />
           </IconButton>
+        )}
+        <Menu>
+          <MenuTrigger asChild>
+            <IconButton size="sm" label={t('拆分终端')}
+              disabled={disabled || !activeTab || (activeGroup?.ids.length ?? 1) >= MAX_SPLIT_PANES}>
+              <Columns2 size={14} />
+            </IconButton>
+          </MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem icon={<Terminal size={14} />} onSelect={() => void create(undefined, activeId)}>{t('拆分并新建终端')}</MenuItem>
+            {launchable.length > 0 && <MenuSeparator />}
+            {launchable.map((agent) => (
+              <MenuItem key={agent} icon={<AgentIcon agent={agent} size={14} />} onSelect={() => void create({ kind: agent }, activeId)}>
+                {t('拆分并启动 {agent}', { agent: AGENT_LABELS[agent] })}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+        {activeGroup && activeId && (
+          <>
+            <IconButton size="sm" label={activeGroup.direction === 'row' ? t('改为上下排列') : t('改为左右排列')}
+              onClick={() => saveSplits(setSplitDirection(splits, activeId!, activeGroup.direction === 'row' ? 'column' : 'row'))}>
+              {activeGroup.direction === 'row' ? <Rows2 size={14} /> : <Columns2 size={14} />}
+            </IconButton>
+            <IconButton size="sm" label={t('将当前终端移出分屏')} onClick={() => saveSplits(removeSplitPane(splits, activeId!))}>
+              <Ungroup size={14} />
+            </IconButton>
+          </>
         )}
         <IconButton size="sm"
           label={quickAgent ? t('在终端中启动 {agent}', { agent: AGENT_LABELS[quickAgent] }) : t('新建终端')}
@@ -261,16 +481,71 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           />
         </div>
       )}
-      <div className="relative min-h-0 flex-1">
+      {confirmClose && (
+        <Modal title={t('关闭终端？')} onClose={() => setConfirmClose(null)} width="max-w-md"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(null)}>{t('取消')}</button>
+              <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+                onClick={() => {
+                  const { termId } = confirmClose
+                  setConfirmClose(null)
+                  void close(termId)
+                }}>{t('关闭')}</button>
+            </div>
+          )}>
+          <p className="text-qn-muted">{t('「{name}」中的 Agent 正在工作，关闭会结束它。对话记录会保留，之后可从侧栏继续。', { name: confirmClose.label })}</p>
+        </Modal>
+      )}
+      <div ref={setPaneBox} className="relative min-h-0 flex-1">
         {ready && loading && !tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
         {!tabs.length && !(ready && loading) && !unsupported && (
           <EmptyState>{ready ? t('点击新建终端，在当前项目中启动 shell。') : t('连接目标后可打开终端。')}</EmptyState>
         )}
-        {tabs.map((info) => (
-          <TerminalTab key={`${info.termId}:${info.startedAt}`} targetId={targetId} cwd={cwd} info={info} ready={ready}
-            visible={open && info.termId === activeId} actionsHost={actionsHost} />
-        ))}
+        {tabs.map((info) => {
+          const pane = paneLayout.get(info.termId)
+          const focused = info.termId === activeId
+          return (
+            <div key={`${info.termId}:${info.startedAt}`} style={pane?.style}
+              className={cn('absolute', !pane && 'inset-0', pane && pane.index > 0
+                && (activeGroup?.direction === 'row' ? 'border-l border-qn-border' : 'border-t border-qn-border'))}>
+              {pane && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-qn-accent" />}
+              <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
+                visible={open && (pane !== undefined || focused)} focused={focused}
+                onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost} />
+            </div>
+          )
+        })}
+        {open && activeGroup && (() => {
+          const sizes = splitSizes(activeGroup)
+          const row = activeGroup.direction === 'row'
+          const total = row ? boxSize.width : boxSize.height
+          let offset = 0
+          return sizes.slice(0, -1).map((size, index) => {
+            offset += size
+            const pair = size + (sizes[index + 1] ?? 0)
+            const min = Math.min(MIN_SPLIT_FRACTION, pair / 2) * total
+            return (
+              <div key={`${activeGroup.ids[index]}|${activeGroup.ids[index + 1]}`}
+                className={cn('absolute z-20 flex', row ? 'inset-y-0 -translate-x-1/2' : 'inset-x-0 -translate-y-1/2 flex-col')}
+                style={row ? { left: `${offset * 100}%` } : { top: `${offset * 100}%` }}>
+                <ResizeHandle orientation={row ? 'vertical' : 'horizontal'} label={t('调整分屏大小')}
+                  value={size * total} min={min} max={Math.max(min, pair * total - min)}
+                  onChange={(next) => { if (total > 0) replaceGroup(activeGroup, resizeSplitPair(activeGroup, index, next / total)) }}
+                  onReset={() => replaceGroup(activeGroup, equalizeSplitPair(activeGroup, index))} />
+              </div>
+            )
+          })
+        })()}
       </div>
+      {open && showsAgent && (
+        // 终端对话底栏照搬主聊底栏：CLI 自带的快捷键提示留在终端内，这里补目标、项目、分支和资源占用。
+        <div className="@container shrink-0 border-t border-qn-border">
+          <div className="flex min-h-6 items-baseline gap-x-2 px-3 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
+            <TargetStatusItems targetId={targetId} project={footerProject} active={open} />
+          </div>
+        </div>
+      )}
     </>
   )
 }

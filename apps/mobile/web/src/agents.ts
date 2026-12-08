@@ -59,13 +59,16 @@ export type MobileAgentSettings = {
   hiddenModels?: HiddenModels
   /** 网关支持终端对话模式：带 Agent 启动终端、接管同项目 Agent 终端、上传附件。 */
   agentTerminals?: true
+  /** 各 Agent 未设置时的默认入口；旧网关不下发，一律视为对话。 */
+  conversationDefaults?: Partial<Record<AgentKind, ConversationMode>>
   /** 电脑已开启手机终端。 */
   terminalEnabled?: boolean
   agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
 
-/** 电脑按“目标 × Agent”保存的偏好；conversationMode 缺省为对话。 */
-export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: 'terminal' }
+/** 电脑按“目标 × Agent”保存的偏好；conversationMode 缺省时按网关下发的各 Agent 默认入口。 */
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode }
+type ConversationMode = 'chat' | 'terminal'
 
 export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   if (!isRecord(value)) return null
@@ -79,7 +82,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
       if (isRecord(item) && typeof item.enabled === 'boolean') {
         prefs[agent] = {
           enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}),
-          ...(item.conversationMode === 'terminal' ? { conversationMode: 'terminal' as const } : {}),
+          ...(item.conversationMode === 'terminal' || item.conversationMode === 'chat' ? { conversationMode: item.conversationMode } : {}),
         }
       }
     }
@@ -94,6 +97,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   const hiddenModels = sanitizeHiddenModels(value.hiddenModels)
   const agentPresets = sanitizeAgentPresets(value.agentPresets)
   const globalAccessModes = readGlobalAccessModes(value.globalAccessModes, value.globalAccessMode)
+  const conversationDefaults = parseConversationDefaults(value.conversationDefaults)
   return {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
     ...(isRecord(value.defaultAgents) ? { defaultAgents } : {}),
@@ -106,6 +110,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
+    ...(conversationDefaults ? { conversationDefaults } : {}),
     ...(typeof value.terminalEnabled === 'boolean' ? { terminalEnabled: value.terminalEnabled } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
@@ -167,5 +172,16 @@ export function archivedThreadKey(desktopId: string, targetId: string, thread: P
  */
 export function agentConversationMode(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' {
   if (!settings?.agentTerminals || !AGENT_CAPABILITIES[agent].terminalMode) return 'chat'
-  return settings.agents[targetId]?.[agent]?.conversationMode === 'terminal' ? 'terminal' : 'chat'
+  const mode = settings.agents[targetId]?.[agent]?.conversationMode ?? settings.conversationDefaults?.[agent]
+  return mode === 'terminal' ? 'terminal' : 'chat'
+}
+
+function parseConversationDefaults(value: unknown): MobileAgentSettings['conversationDefaults'] | undefined {
+  if (!isRecord(value)) return undefined
+  const defaults: NonNullable<MobileAgentSettings['conversationDefaults']> = {}
+  for (const agent of AGENTS) {
+    const mode = value[agent]
+    if (mode === 'chat' || mode === 'terminal') defaults[agent] = mode
+  }
+  return Object.keys(defaults).length ? defaults : undefined
 }

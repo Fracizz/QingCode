@@ -781,4 +781,17 @@ export default {
   'term.prewarm 的 shell 必须是布尔值': 'shell of term.prewarm must be a boolean',
   'term.prewarm 的 agents 必须是最多 8 项的数组': 'agents of term.prewarm must be an array of at most 8 items',
   'term.prewarm 的 agent 不支持 from/fork': 'term.prewarm agents do not support from/fork',
+  // 桌面可靠性：崩溃自愈与唤醒重连
+  '界面进程反复崩溃': 'The UI process keeps crashing',
+  '界面进程在短时间内连续崩溃，已停止自动重载。后台会话不受影响，可重新加载界面再试。': 'The UI process crashed several times in a short period, so automatic reloading has stopped. Background sessions are not affected. Reload the UI to try again.',
+  '重新加载': 'Reload',
+  '退出 QingCode': 'Quit QingCode',
+  '系统唤醒后连接已失效': 'The connection was lost while the computer was asleep',
+  // Agent CLI 新版本提示
+  'agent.updates 参数无效': 'Invalid agent.updates parameters',
+  '直连客户端不能指定 Agent 程序路径': 'Direct clients cannot specify an agent executable path',
+  '查询超时': 'The query timed out',
+  '无法连接 registry': 'Cannot reach the registry',
+  'registry 返回 {0}': 'The registry returned {0}',
+  'registry 响应中没有有效版本号': 'The registry response has no valid version',
 } satisfies Record<string, string>

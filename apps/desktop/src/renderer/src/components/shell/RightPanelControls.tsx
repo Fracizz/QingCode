@@ -8,7 +8,7 @@ import { currentSideChat, useCodex } from '../../store/codex'
 import { useDock, type DockTool } from '../../store/dock'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
-import { showChat } from './rightPanelActions'
+import { showChat, showWorkspaceDock } from './rightPanelActions'
 import { rightPanelMeta, RightPanelMenuItem, useRightPanels } from './useRightPanels'
 
 type PanelLayout = {
@@ -61,7 +61,9 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
       updateLayout(collapseTerminal)
     } else if (canRestore) {
       updateLayout(() => {
-        showChat()
+        // 只有侧聊和预览需要主聊区；仅恢复工具或文件时保持终端最大化。
+        if (recentSideChat || recentPreview) showChat()
+        else showWorkspaceDock()
         if (recentTool) useDock.getState().showTool(recentTool)
         if (recentFiles) useFiles.getState().setOpen(true)
         if (recentSideChat && currentSideChat(useCodex.getState())?.draftId === recent?.sideDraftId) useCodex.getState().openSideChat()
@@ -70,7 +72,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
     } else {
       // 没有可恢复的面板时以工具列宽度展开选择页，在侧栏里挑功能。
       updateLayout(() => {
-        showChat()
+        showWorkspaceDock()
         useDock.getState().showPicker()
       })
     }

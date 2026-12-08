@@ -256,6 +256,8 @@ export type AppSettings = {
     sessionPreviewCount: number
     codexQuotaRefreshMinutes: number
     showTurnDelivery: boolean
+    /** 有对话轮次在运行或 Agent 终端在工作时阻止系统休眠 */
+    keepAwake: boolean
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
     hiddenModels?: HiddenModels
     /** 设置页一键安装 Agent 用的 npm 源；缺省为官方源，选过中国镜像才写入。 */
