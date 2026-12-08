@@ -1,6 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDownToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser, FileDown, MessageSquarePlus, ScanText, Search, SquarePen, X } from 'lucide-react'
+import { ArrowDownToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, ScanText, Search, SquarePen, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -13,13 +13,18 @@ import { cn } from '../../lib/cn'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { addProjectTerminalQuote } from '../composer/projectMention'
-import { useSetting } from '../settings/settingsStore'
+import { useSetting, useSettings } from '../settings/settingsStore'
 import { openFile } from '../workspace/openers'
 import { collapseTerminal } from './dockState'
+import { resolveTerminalGpuAcceleration } from './terminalGpu'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
 import { TerminalComposer } from './TerminalComposer'
+import { TerminalShortcutBar, TerminalShortcutBarExpand } from './TerminalShortcutBar'
+import { terminalKeyForEvent, useTerminalShortcutBar } from './terminalShortcutBarState'
 import { formatTerminalPaths, terminalExportName, terminalShell } from './terminalAttachments'
 import { prepareTerminalAttachments, TerminalAttachmentError } from './terminalAttachmentUpload'
+import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
+import { TerminalAttachmentsButton } from './TerminalAttachmentsButton'
 
 export default function TerminalView({
   targetId,
@@ -47,6 +52,7 @@ export default function TerminalView({
   const original = useRef(info)
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
+  const gpuAcceleration = useSetting((settings) => resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration))
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
   const [searchOpen, setSearchOpen] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
@@ -58,6 +64,7 @@ export default function TerminalView({
   const [composerOpen, setComposerOpen] = useState(false)
   const [dropActive, setDropActive] = useState(false)
   const [largePaste, setLargePaste] = useState<{ lines: number; size: string; resolve: (choice: LargePasteChoice) => void } | null>(null)
+  const shortcutBarCollapsed = useTerminalShortcutBar().collapsed
   const isMac = window.qn?.platform === 'darwin'
   const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V'
 
@@ -66,14 +73,19 @@ export default function TerminalView({
     searchInput.current?.focus()
   }
 
+  const attachmentKey = terminalAttachmentKey(targetId, info.termId)
+  /** 在文件查看面板打开目标机上的文件；与 Ctrl+单击终端链接相同的面板切换。 */
+  const previewFile = (location: { path: string; line?: number; column?: number }) => {
+    const { view } = useDock.getState()
+    if (view === 'chat' || view === 'files') collapseTerminal()
+    else showChat()
+    openFile({ targetId, ...location })
+  }
+
   useEffect(() => {
     if (!host.current) return
-    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection, (location) => {
-      const { view } = useDock.getState()
-      if (view === 'chat' || view === 'files') collapseTerminal()
-      else showChat()
-      openFile({ targetId, ...location })
-    }, {
+    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection, previewFile, {
+      onAttachmentsPasted: (items) => useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, original.current.termId), items),
       confirmLargePaste: (text) => new Promise<LargePasteChoice>((resolve) => {
         const bytes = new TextEncoder().encode(text).length
         setLargePaste({
@@ -82,6 +94,9 @@ export default function TerminalView({
           resolve,
         })
       }),
+      onClearOutput: () => setQuery(''),
+      displayServer: () => useSettings.getState().appInfo?.displayServer,
+      customKey: (event) => terminalKeyForEvent(event),
     })
     session.current = mounted
     return () => {
@@ -106,6 +121,7 @@ export default function TerminalView({
   // 卸载或切走时未回答的大段粘贴按取消处理。
   useEffect(() => () => largePaste?.resolve('cancel'), [largePaste])
   useEffect(() => session.current?.setFont(fontSize, fontFamily), [fontSize, fontFamily, targetId])
+  useEffect(() => session.current?.setGpuAcceleration(gpuAcceleration), [gpuAcceleration, targetId])
 
   useEffect(() => {
     if (searchOpen && visible) searchInput.current?.focus()
@@ -166,10 +182,11 @@ export default function TerminalView({
   }
   const attachForComposer = async (files: File[]) => {
     try {
-      const { paths, skipped } = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
+      const { paths, skipped, pasted } = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
       if (skipped.length) useTargets.setState({ notice: t('已跳过无法上传的项目（如文件夹）：{names}', { names: skipped.join(', ') }) })
       const text = paths.length ? formatTerminalPaths(paths, terminalShell(info)) : null
       if (paths.length && text === null) useTargets.setState({ notice: t('附件路径包含无法安全粘贴的字符') })
+      if (text) useTerminalAttachments.getState().record(attachmentKey, paths.map((path, index) => ({ path, pasted: pasted[index] === true })))
       return text
     } catch (err) {
       useTargets.setState({ notice: err instanceof TerminalAttachmentError ? err.message : t('附件上传失败') })
@@ -192,6 +209,9 @@ export default function TerminalView({
         {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
       {visible && focused && actionsHost && createPortal(<>
+        <TerminalAttachmentsButton targetId={targetId} termKey={attachmentKey} canPaste={status.writable}
+          onPreview={(path) => previewFile({ path })}
+          onPaste={(path) => session.current?.pastePaths([path]) ?? false} />
         <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} disabled={!hasSelection}
           onMouseDown={(event) => event.preventDefault()} onClick={() => void session.current?.copy()}>
           <Copy size={13} />
@@ -293,11 +313,13 @@ export default function TerminalView({
             onCloseAutoFocus={(event) => {
               if (!visible || keepActionFocus.current) event.preventDefault()
             }}>
-            <ContextMenuItem icon={<Copy size={14} />} hint={isMac ? '⌘⇧C' : 'Ctrl+Shift+C'} disabled={!menu?.selection}
+            <ContextMenuItem icon={<Copy size={14} />} hint={isMac ? '⌘C' : 'Ctrl+C'} disabled={!menu?.selection}
               onSelect={() => { if (menu) void session.current?.copy(menu.selection) }}>{t('复制')}</ContextMenuItem>
             <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyVisibleOutput()}>{t('复制可见输出')}</ContextMenuItem>
             <ContextMenuItem icon={<ClipboardPaste size={14} />} hint={pasteShortcut} disabled={!status.writable}
               onSelect={() => void session.current?.paste()}>{t('粘贴')}</ContextMenuItem>
+            <ContextMenuItem icon={<CornerDownLeft size={14} />} hint={isMac ? '⌘↵' : 'Ctrl+Enter'} disabled={!status.writable}
+              onSelect={() => session.current?.insertNewline()}>{t('换行')}</ContextMenuItem>
             <ContextMenuItem icon={<ScanText size={14} />} onSelect={() => session.current?.selectAll()}>{t('全选')}</ContextMenuItem>
             <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menu?.selection.trim()}
               onSelect={() => { if (menu) keepActionFocus.current = quoteSelection(menu.selection) }}>{t('添加到对话')}</ContextMenuItem>
@@ -306,13 +328,13 @@ export default function TerminalView({
               setComposerOpen(true)
             }}>{t('编辑长文本')}</ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem icon={<Search size={14} />} hint={isMac ? '⌘⇧F' : 'Ctrl+Shift+F'} onSelect={() => {
+            <ContextMenuItem icon={<Search size={14} />} hint={isMac ? '⌘F' : 'Ctrl+F'} onSelect={() => {
               keepActionFocus.current = true
               openSearch()
             }}>{t('搜索终端输出')}</ContextMenuItem>
             <ContextMenuItem icon={<ArrowDownToLine size={14} />}
               onSelect={() => session.current?.scrollToBottom()}>{t('回到最新输出')}</ContextMenuItem>
-            <ContextMenuItem icon={<Eraser size={14} />} disabled={!menu?.canClear || status.attaching}
+            <ContextMenuItem icon={<Eraser size={14} />} hint={isMac ? '⌘⇧K' : 'Ctrl+Shift+K'} disabled={!menu?.canClear || status.attaching}
               onSelect={() => { if (session.current?.clearOutput()) setQuery('') }}>{t('清屏')}</ContextMenuItem>
             <ContextMenuItem icon={<FileDown size={14} />} onSelect={() => void exportOutput()}>{t('导出终端内容…')}</ContextMenuItem>
           </ContextMenuContent>
@@ -322,6 +344,7 @@ export default function TerminalView({
             {remote ? t('松开以上传文件并粘贴路径') : t('松开以粘贴文件路径')}
           </div>
         )}
+        {shortcutBarCollapsed && <TerminalShortcutBarExpand />}
         {composerOpen && visible && focused && (
           <TerminalComposer
             termId={info.termId}
@@ -335,6 +358,11 @@ export default function TerminalView({
           />
         )}
       </div>
+      {!shortcutBarCollapsed && (
+        <TerminalShortcutBar disabled={!status.writable} onKey={(item) => {
+          if (session.current?.sendKey(item)) session.current.focus()
+        }} />
+      )}
       {largePaste && (
         <Modal
           title={t('粘贴大段文本？')}

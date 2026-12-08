@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkRpcWhitelist, forwardRpcParams, mobileEventFromRouter } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
 
 it('向手机同步远程目标启用状态，切换状态由电脑处理', () => {
   const payload = { id: 'remote', enabled: false }
@@ -70,5 +70,23 @@ describe('手机 Agent 设置下发', () => {
     expect(result.agents.local?.claude).not.toHaveProperty('path')
     expect(result.agents.local?.codex).toEqual({ enabled: true, conversationMode: 'chat' })
     expect(result.agents.local?.pi).toBeUndefined()
+  })
+
+  it('只下发电脑自定义键的名称、文本与回车设置', () => {
+    const result = mobileAgentsFromSettings({ agents: {}, terminalShortcuts: {
+      keys: [
+        { id: 'a', name: '压缩', text: '/compact', enter: true, shortcut: 'Ctrl+Alt+1' },
+        { id: 'b', name: 'x', text: 'a\nb', enter: false, shortcut: 'F2' },
+        { id: 'c', name: '', text: 'ls' },
+      ],
+      hidden: ['a'], collapsed: true,
+    } })
+    expect(result.terminalKeys).toEqual([
+      { name: '压缩', text: '/compact', enter: true },
+      { name: '', text: 'ls', enter: true },
+    ])
+    expect(JSON.stringify(result)).not.toContain('Ctrl+Alt+1')
+    expect(JSON.stringify(result)).not.toContain('hidden')
+    expect('terminalKeys' in mobileAgentsFromSettings({ agents: {}, terminalShortcuts: { keys: [], hidden: [], collapsed: false } })).toBe(false)
   })
 })

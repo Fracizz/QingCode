@@ -5,11 +5,13 @@ import type { AgentPrefs, SettingsAgentKind } from '../../../../shared/backendAp
 import { Checkbox } from '../../components/ui'
 import { targetDisplayName } from '../../components/targetName'
 import { useTargets } from '../../store/targets'
-import { SETTINGS_AGENT_INFO, agentPrefs, settingText } from './settingsModel'
+import { resolveTerminalGpuAcceleration } from '../terminal/terminalGpu'
+import { SETTINGS_AGENT_INFO, TERMINAL_GPU_OPTIONS, agentPrefs, isTerminalGpuAcceleration, settingText, terminalGpuDescription } from './settingsModel'
 import { useSettings } from './settingsStore'
-import { SettingRow, TargetPicker, useSettingsTarget } from './fields'
+import { Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
+import { TerminalShortcutsSetting } from './TerminalShortcutsSetting'
 
-// 终端相关的目标级设置：哪些 Agent 新建对话时在终端里打开、是否在后台预热终端。
+// 终端设置：全局的 GPU 渲染档位与快捷键栏，以及目标级的「在终端中打开」与终端预热。
 // 字体与字号仍在「外观」里与其他区域统一调整。
 export function TerminalSection({ visible }: { visible: (itemId: string) => boolean }) {
   const settings = useSettings((state) => state.settings)
@@ -28,10 +30,27 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
     void update({ agents: { [targetId]: entry } })
   }
 
+  const gpu = resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration)
+  const showTargetRows = visible('terminalMode') || visible('terminalPrewarm')
+
   return (
     <div className="space-y-3">
-      <TargetPicker targets={targets} value={target?.id} onChange={select} />
-      {target ? (
+      {/* GPU 加速对所有目标生效，放在目标选择器之上，避免误以为按目标保存。 */}
+      {visible('terminalGpuAcceleration') && (
+        <SettingRow title={settingText('terminalGpuAcceleration').title} description={terminalGpuDescription(gpu)} controlClassName="sm:w-auto">
+          <Segmented
+            ariaLabel={settingText('terminalGpuAcceleration').title}
+            value={gpu}
+            options={TERMINAL_GPU_OPTIONS}
+            onChange={(value) => {
+              if (isTerminalGpuAcceleration(value)) void update({ general: { terminalGpuAcceleration: value } })
+            }}
+          />
+        </SettingRow>
+      )}
+      {visible('terminalShortcuts') && <TerminalShortcutsSetting />}
+      {showTargetRows && <TargetPicker targets={targets} value={target?.id} onChange={select} />}
+      {!showTargetRows ? null : target ? (
         <div>
           {visible('terminalMode') && (
             <SettingRow {...settingText('terminalMode')}>

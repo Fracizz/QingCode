@@ -190,62 +190,62 @@
  * 浅色主题：白底，层级改为 chrome < sidebar < bg，用填充与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
  * 对比度实测见 docs/design/contrast.md §2.1。
  */
-/* 灰色（护眼）：蓝灰低对比底色（参考 GitHub Dark Dimmed），正文不用纯白、彩色降饱和，长时间看不刺眼。 */
+/* 灰色（护眼）：中性灰低对比底色（去掉 GitHub Dark Dimmed 的蓝色偏色，亮度按原值保持），正文不用纯白、彩色降饱和，长时间看不刺眼。 */
 html[data-theme="gray"] {
-  --color-qn-chrome: #1c2128;
-  --color-qn-bg: #22272e;
-  --color-qn-sidebar: #252a31;
-  --color-qn-panel: #282e36;
-  --color-qn-card: #2a3038;
-  --color-qn-elevated: #2d333b;
-  --color-qn-float: #2d333b;
-  --color-qn-hover: #2d333b;
-  --color-qn-active: #343b44;
-  --color-qn-nav-selected: #3b434d;
-  --color-qn-segment-track: #343b44;
-  --color-qn-segment-thumb: #4a535e;
-  --color-qn-segment-text: #e6edf3;
-  --color-qn-border: #3d444d;
-  --color-qn-border-strong: #4b535d;
-  --color-qn-outline: #768390;
-  --color-qn-outline-hover: #8b97a3;
-  --color-qn-composer: #2d333b;
-  --color-qn-composer-control: #424a54;
-  --color-qn-text: #cdd9e5;
-  --color-qn-prose: #c5d1dc;
-  --color-qn-bubble: #353d47;
-  --color-qn-muted: #9aa6b2;
-  --color-qn-dim: #8b96a2;
+  --color-qn-chrome: #202020;
+  --color-qn-bg: #262626;
+  --color-qn-sidebar: #292929;
+  --color-qn-panel: #2d2d2d;
+  --color-qn-card: #2f2f2f;
+  --color-qn-elevated: #323232;
+  --color-qn-float: #323232;
+  --color-qn-hover: #323232;
+  --color-qn-active: #3a3a3a;
+  --color-qn-nav-selected: #424242;
+  --color-qn-segment-track: #3a3a3a;
+  --color-qn-segment-thumb: #525252;
+  --color-qn-segment-text: #ececec;
+  --color-qn-border: #434343;
+  --color-qn-border-strong: #525252;
+  --color-qn-outline: #808080;
+  --color-qn-outline-hover: #959595;
+  --color-qn-composer: #323232;
+  --color-qn-composer-control: #494949;
+  --color-qn-text: #d7d7d7;
+  --color-qn-prose: #cfcfcf;
+  --color-qn-bubble: #3c3c3c;
+  --color-qn-muted: #a4a4a4;
+  --color-qn-dim: #949494;
   --color-qn-brand: #5fd0b8;
   --color-qn-accent: #539bf5;
   --color-qn-inset: rgb(0 0 0 / 0.16);
-  --color-qn-code: #1c2128;
-  --color-qn-field: #1e232a;
-  --qn-float-hover: #353c45;
-  --qn-float-active: #3b434d;
-  --qn-float-border: #444c56;
-  --qn-scrollbar: #444c56;
-  --qn-strong: #e6edf3;
+  --color-qn-code: #202020;
+  --color-qn-field: #222222;
+  --qn-float-hover: #3b3b3b;
+  --qn-float-active: #424242;
+  --qn-float-border: #4b4b4b;
+  --qn-scrollbar: #4b4b4b;
+  --qn-strong: #ececec;
   --qn-selection: #2e4c73;
   --qn-term-selection: rgba(83, 155, 245, 0.28);
-  /* 终端 16 色：Dimmed 配色。ansi-8 兼作 Claude Code 输入条底色，取 #56606c：
+  /* 终端 16 色：Dimmed 配色，灰阶改为中性。ansi-8 兼作 Claude Code 输入条底色，取 #5e5e5e：
      底色不发亮、上面的浅色字对比度 ≥ 4.5:1；作为次要文字仍能辨认。 */
-  --qn-ansi-0: #545d68;
+  --qn-ansi-0: #5b5b5b;
   --qn-ansi-1: #f47067;
   --qn-ansi-2: #57ab5a;
   --qn-ansi-3: #c69026;
   --qn-ansi-4: #539bf5;
   --qn-ansi-5: #b083f0;
   --qn-ansi-6: #39c5cf;
-  --qn-ansi-7: #909dab;
-  --qn-ansi-8: #56606c;
+  --qn-ansi-7: #9b9b9b;
+  --qn-ansi-8: #5e5e5e;
   --qn-ansi-9: #ff938a;
   --qn-ansi-10: #6bc46d;
   --qn-ansi-11: #daaa3f;
   --qn-ansi-12: #6cb6ff;
   --qn-ansi-13: #dcbdfb;
   --qn-ansi-14: #56d4dd;
-  --qn-ansi-15: #cdd9e5;
+  --qn-ansi-15: #d7d7d7;
 }
 
 html[data-theme="light"] {

@@ -15,6 +15,7 @@ vi.mock('@xterm/xterm', () => ({
     options = { disableStdin: true }
     unicode = { activeVersion: '' }
     modes = { applicationCursorKeysMode: true }
+    parser = { registerOscHandler() { return { dispose() {} } } }
     loadAddon() {}
     open() {}
     dispose() {}
@@ -55,18 +56,19 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
   const host = document.createElement('div')
   const root = createRoot(host)
   const picker = () => host.querySelector<HTMLButtonElement>('button[aria-label="切换终端"]')!
+  const pickerName = () => picker().querySelector('.qn-terminal-picker-label > .truncate')?.textContent
 
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>)
+      root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>)
     })
-    expect(picker().textContent).toBe('终端 1')
+    expect(pickerName()).toBe('终端 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(0)
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
-    expect(picker().textContent).toBe('终端 2')
+    expect(pickerName()).toBe('终端 2')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'new', sinceSeq: 0 }, 'desktop')
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送 上方向键"]')!.click())
@@ -79,18 +81,18 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     ])
     await act(() => options[0]!.click())
     expect(host.querySelector('dialog')).toBeNull()
-    expect(picker().textContent).toBe('终端 1')
+    expect(pickerName()).toBe('终端 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
 
     await act(() => useApp.setState({ eventsConnected: false }))
     await act(() => useApp.setState({ eventsConnected: true }))
-    expect(picker().textContent).toBe('终端 1')
+    expect(pickerName()).toBe('终端 1')
     await act(() => picker().click())
     await act(() => host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')[1]!.click())
     await act(() => root.render(null))
-    await act(() => root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>))
+    await act(() => root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>))
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(1)
-    expect(picker().textContent).toBe('终端 2')
+    expect(pickerName()).toBe('终端 2')
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial, true)
@@ -118,7 +120,7 @@ it('新建失败后点重试，会再次请求新建终端', async () => {
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} />)
+      root.render(<TerminalPanel project={project} onClose={() => {}} />)
     })
     expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
@@ -152,7 +154,7 @@ it.each([
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} />)
+      root.render(<TerminalPanel project={project} onClose={() => {}} />)
     })
     expect(host.textContent).toContain(hint)
     expect(host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')?.disabled).toBe(true)

@@ -53,9 +53,10 @@ export async function prepareTerminalAttachments(
   targetId: string,
   info: Pick<TermInfo, 'cwd' | 'backend'>,
   sources: TerminalAttachmentSource[],
-): Promise<{ paths: string[]; skipped: string[] }> {
+): Promise<{ paths: string[]; skipped: string[]; pasted: boolean[] }> {
   const local = targetId === LOCAL_TARGET
-  const resolved: Array<{ path: string } | { upload: Upload }> = []
+  // pasted 标记剪贴板截图、大段文本等没有原始文件的内容，附件列表据此显示为「粘贴的…」。
+  const resolved: Array<{ path: string } | { upload: Upload; pasted?: boolean }> = []
   const skipped: string[] = []
   // 远程目标时剪贴板里的本机文件经 IPC 读取，提前并发发起，下面按原顺序取结果。
   const reads = new Map(local ? [] : sources.flatMap((source) => {
@@ -68,7 +69,7 @@ export async function prepareTerminalAttachments(
   for (const source of sources) {
     if (source.kind === 'bytes') {
       if (source.data.length * 3 / 4 > MAX_TERMINAL_ATTACHMENT_BYTES) throw tooLarge(source.name)
-      resolved.push({ upload: { name: source.name, data: source.data } })
+      resolved.push({ upload: { name: source.name, data: source.data }, pasted: true })
     } else if (source.kind === 'path') {
       if (local) {
         resolved.push({ path: source.path })
@@ -100,5 +101,9 @@ export async function prepareTerminalAttachments(
   const uploads = resolved.flatMap((item) => 'upload' in item ? [item.upload] : [])
   const uploaded = uploads.length ? await uploadBatch(targetId, info, uploads) : []
   let next = 0
-  return { paths: resolved.map((item) => 'path' in item ? item.path : uploaded[next++]!), skipped }
+  return {
+    paths: resolved.map((item) => 'path' in item ? item.path : uploaded[next++]!),
+    skipped,
+    pasted: resolved.map((item) => 'upload' in item && item.pasted === true),
+  }
 }

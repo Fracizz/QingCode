@@ -1,10 +1,11 @@
 @layer components {
 .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
   background: var(--color-qn-bg);
-  padding-block-start: calc(var(--qn-top) + 8px);
-  padding-block-end: max(18px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
-  padding-inline: max(16px, env(safe-area-inset-left), calc((100% - 760px) / 2))
-    max(16px, env(safe-area-inset-right), calc((100% - 760px) / 2));
+  /* 终端优先给输出区留高度：四周只留窄边。 */
+  padding-block-start: calc(var(--qn-top) + 4px);
+  padding-block-end: max(6px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
+  padding-inline: max(8px, env(safe-area-inset-left), calc((100% - 760px) / 2))
+    max(8px, env(safe-area-inset-right), calc((100% - 760px) / 2));
 }
 
 .qn-terminal-page > .qn-dialog-panel > :first-child > .qn-title {
@@ -29,7 +30,7 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -40,32 +41,66 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
+  min-height: 44px;
 }
 
+/* 标题栏一行：左侧终端名（下附项目名）兼作切换入口，右侧新建、操作、关闭。 */
 .qn-terminal-picker.qn-button {
+  justify-content: flex-start;
+  flex: 0 1 auto;
   min-width: 0;
   min-height: 44px;
-  border-radius: 999px;
-  padding-inline: 12px;
+  gap: 6px;
+  border-radius: 12px;
+  padding-inline: 6px 8px;
   font-weight: 600;
 }
 
 .qn-terminal-picker svg { flex-shrink: 0; }
+
+.qn-terminal-picker-label {
+  display: grid;
+  min-width: 0;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.qn-terminal-picker-project {
+  overflow: hidden;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qn-terminal-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.qn-terminal-actions .qn-header-icon.qn-button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
 
 .qn-terminal-surface {
   position: relative;
   /* 键盘弹出时优先缩小输出区，极矮的窗口仍可滚动到输入栏。 */
   flex: 1 0 64px;
   overflow: hidden;
-  border-radius: var(--qn-float-radius);
+  border-radius: 12px;
   background: var(--color-qn-panel);
-  box-shadow: var(--qn-float-shadow);
 }
 
 .qn-terminal-host {
   position: absolute;
-  inset: 8px;
+  inset: 6px 4px 4px 6px;
   background: inherit;
   color: var(--color-qn-text);
   caret-color: var(--color-qn-accent);
@@ -105,11 +140,13 @@
 .qn-terminal-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 
+/* 单行按键条：键盘、可横滑的快捷键、草稿开关、更多；扁平小圆角键，高度对齐 orca 的 40px。 */
 .qn-terminal-keys {
   display: flex;
+  align-items: center;
   gap: 4px;
 }
 
@@ -132,41 +169,40 @@
 .qn-terminal-keys .qn-button,
 .qn-terminal-extra-keys .qn-button {
   flex-shrink: 0;
-  min-width: 44px;
-  min-height: 44px;
-  padding-inline: 6px;
-  border-radius: 999px;
+  min-width: 40px;
+  min-height: 40px;
+  padding-inline: 8px;
+  border-radius: 8px;
   font-size: 13px;
   white-space: nowrap;
+}
+
+.qn-terminal-keys .qn-terminal-key-icon.qn-button { padding: 0; }
+
+.qn-terminal-keys .qn-terminal-key-icon[aria-pressed="true"] {
+  background: var(--color-qn-control-active);
+  color: var(--color-qn-accent);
 }
 
 .qn-terminal-composer {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px;
-  border-radius: var(--qn-float-radius);
+  padding: 2px;
+  border-radius: 22px;
   background: var(--color-qn-composer);
-  box-shadow: 0 6px 24px var(--qn-composer-shadow);
+  box-shadow: 0 4px 16px var(--qn-composer-shadow);
 }
 
-.qn-terminal-composer:focus-within { box-shadow: 0 8px 30px var(--qn-composer-shadow-focus); }
+.qn-terminal-composer:focus-within { box-shadow: 0 6px 20px var(--qn-composer-shadow-focus); }
 
-.qn-terminal-composer .qn-textarea { padding-inline: 8px; }
-
-.qn-terminal-keyboard.qn-button {
-  flex-shrink: 0;
-  padding: 0;
-  border-radius: 50%;
-}
+.qn-terminal-composer .qn-textarea { min-height: 40px; padding-inline: 12px; }
 
 @media (max-height: 420px) {
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
     padding-block-start: calc(var(--qn-top) + 4px);
     padding-block-end: max(8px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
   }
-
-  .qn-terminal-page > .qn-dialog-panel > :first-child { margin-block-end: 4px; }
 
   .qn-terminal-footer {
     position: sticky;

@@ -9,6 +9,8 @@ import { currentThreads } from '../../store/codexState'
 import { useDock } from '../../store/dock'
 import { agentPrefs } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
+import { serverCall } from '../workspace/serverCall'
+import { useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
 
 /** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
@@ -108,4 +110,18 @@ export async function continueTerminalInChat(targetId: string, cwd: string, info
   const dock = useDock.getState()
   if (dock.view !== 'preview') dock.setView('chat')
   return null
+}
+
+/**
+ * 在面板外（侧栏对话行）结束 Agent 终端：会话记录保留在目标机，侧栏随即改为灰色图标，
+ * 终端面板同步移除这个标签。失败时抛出，由调用方提示。
+ */
+export async function endAgentTerminal(targetId: string, termId: string): Promise<void> {
+  await serverCall(targetId, 'term.close', { termId })
+  const terminals = useAgentTerminals.getState()
+  terminals.setEntries(targetId, (terminals.entries[targetId] ?? []).filter((entry) => entry.termId !== termId))
+  terminals.bump()
+  const dock = useTerminalDock.getState()
+  dock.drop(targetId, termId)
+  dock.rememberOwner(targetId, termId)
 }

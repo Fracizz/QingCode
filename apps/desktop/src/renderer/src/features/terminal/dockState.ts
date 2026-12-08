@@ -70,8 +70,11 @@ export const useTerminalDock = create<{
   owners: TerminalOwners
   newRequest: (TerminalProject & { scope: string }) | null
   focusRequest: (TerminalFocusRequest & { scope: string }) | null
+  /** 面板外（如侧栏）结束的终端，面板据此移除标签与分屏位置。 */
+  dropped: { targetId: string; termId: string } | null
   openNew: (project: TerminalProject) => void
   focus: (request: TerminalFocusRequest) => void
+  drop: (targetId: string, termId: string) => void
   remember: (scope: string, patch: TerminalPreferences) => void
   rememberOwner: (targetId: string, termId: string, scope?: string) => void
   toggle: () => void
@@ -82,6 +85,7 @@ export const useTerminalDock = create<{
   owners: readOwners(),
   newRequest: null,
   focusRequest: null,
+  dropped: null,
   openNew: (project) => {
     const state = useCodex.getState()
     const scope = project.targetId === state.currentTargetId && project.cwd === state.currentCwd
@@ -109,6 +113,7 @@ export const useTerminalDock = create<{
     if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
     else transitionLayout('terminal', update)
   },
+  drop: (targetId, termId) => set({ dropped: { targetId, termId } }),
   remember: (scope, patch) => {
     const { [scope]: current, ...other } = get().preferences
     if (Object.entries(patch).every(([key, value]) => current?.[key as keyof TerminalPreferences] === value)) return

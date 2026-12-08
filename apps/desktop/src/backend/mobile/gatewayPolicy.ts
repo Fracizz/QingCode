@@ -4,6 +4,7 @@ import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, i
 import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
+import { terminalKeysForMobile, type MobileTerminalKey } from '../../shared/terminalShortcuts'
 import { RouterError } from '../router'
 import type { GatewayEvent } from './gatewayEvents'
 
@@ -202,10 +203,12 @@ export type MobileAgentsResult = {
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
   hiddenModels?: HiddenModels
+  /** 电脑终端快捷键栏的自定义键；只下发名称、单行文本与回车设置。 */
+  terminalKeys?: MobileTerminalKey[]
   agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
 
-/** settings.get → 手机可见的 Agent 启用状态；刻意丢弃路径、配置目录等其余字段。 */
+/** settings.get → 手机可见的 Agent 启用状态与只读快捷键栏；刻意丢弃路径、配置目录和终端内组合键。 */
 export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult {
   const general = ownRecord(settings, 'general')
   const defaultAgent = isAgentKind(general?.defaultAgent) ? general.defaultAgent : 'codex'
@@ -236,6 +239,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   const globalAccessModes = readGlobalAccessModes(general?.globalAccessModes, general?.globalAccessMode)
   const globalAccessMode = legacyGlobalAccessMode(globalAccessModes)
   const hiddenModels = sanitizeHiddenModels(general?.hiddenModels)
+  const terminalKeys = terminalKeysForMobile(ownRecord(settings, 'terminalShortcuts'))
   return {
     defaultAgent,
     ...(defaultAgents ? { defaultAgents: sanitizeDefaultAgents(defaultAgents) } : {}),
@@ -244,6 +248,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(globalAccessMode ? { globalAccessMode } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
+    ...(terminalKeys.length ? { terminalKeys } : {}),
   }
 }
 

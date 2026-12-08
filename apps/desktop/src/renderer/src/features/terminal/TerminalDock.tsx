@@ -1,10 +1,11 @@
 import type { TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X, Zap } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
@@ -34,6 +35,7 @@ import {
   setSplitDirection,
   splitGroupOf,
   splitSizes,
+  terminalStripUnits,
   terminalTabUnits,
   type SplitGroup,
 } from './terminalSplit'
@@ -78,8 +80,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
-  // Agent 正在工作时关闭会中断它，先确认；记下要关闭的终端与标签名。
-  const [confirmClose, setConfirmClose] = useState<{ termId: string; label: string } | null>(null)
+  // Agent 正在工作时关闭会中断它，先确认；记下要关闭的终端与正在工作的标签名。
+  const [confirmClose, setConfirmClose] = useState<{ termIds: string[]; label: string } | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
   const changes = useRef(0)
@@ -158,7 +160,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       dock.remember(scope, { activeId: info.termId })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
-      useAgentTerminals.getState().bump()
+      // 先把新终端记进侧栏，不等下一次 term.list：新的终端对话立即以占位行进入对话列表。
+      const agentTerminals = useAgentTerminals.getState()
+      const added = agentTerminalEntries([info])
+      if (added.length) agentTerminals.setEntries(targetId, [...(agentTerminals.entries[targetId] ?? []).filter((entry) => entry.termId !== info.termId), ...added])
+      agentTerminals.bump()
       if (splitFrom) {
         const dock = useTerminalDock.getState()
         const current = normalizeSplits(dock.preferences[scope]?.splits)
@@ -193,25 +199,36 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     if (!tabs.some((tab) => tab.termId === focusRequest.termId)) useAgentTerminals.getState().bump()
   }, [open, focusRequest, scope, loading, tabs])
 
+  /** 终端已结束后移除标签；关闭分屏里的一块时，焦点交给同组相邻的块。 */
+  const forgetTab = (termId: string) => {
+    changes.current++
+    const dock = useTerminalDock.getState()
+    const layout = normalizeSplits(dock.preferences[scope]?.splits)
+    const group = splitGroupOf(layout, termId)
+    const at = group?.ids.indexOf(termId) ?? -1
+    const neighbor = group ? group.ids[at - 1] ?? group.ids[at + 1] ?? null : null
+    if (group) dock.remember(scope, { splits: removeSplitPane(layout, termId) })
+    if (mounted.current) {
+      if (activeId === termId && neighbor) useTerminalDock.getState().remember(scope, { activeId: neighbor })
+      setTerminals((previous) => previous.filter((tab) => tab.termId !== termId))
+    }
+    useTerminalDock.getState().rememberOwner(targetId, termId)
+  }
+  // 侧栏对话行结束了终端：同步移除标签。
+  const dropped = useTerminalDock((state) => state.dropped)
+  useEffect(() => {
+    if (!dropped || dropped.targetId !== targetId || !terminals.some((tab) => tab.termId === dropped.termId)) return
+    forgetTab(dropped.termId)
+    // forgetTab 每次渲染重建，只按信号触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dropped, targetId])
   const close = async (termId: string) => {
     setBusy(true)
     setWarning(null)
     try {
       await serverCall(targetId, 'term.close', { termId })
-      changes.current++
       useAgentTerminals.getState().bump()
-      // 关闭分屏里的一块时，焦点交给同组相邻的块。
-      const dock = useTerminalDock.getState()
-      const layout = normalizeSplits(dock.preferences[scope]?.splits)
-      const group = splitGroupOf(layout, termId)
-      const at = group?.ids.indexOf(termId) ?? -1
-      const neighbor = group ? group.ids[at - 1] ?? group.ids[at + 1] ?? null : null
-      if (group) dock.remember(scope, { splits: removeSplitPane(layout, termId) })
-      if (mounted.current) {
-        if (activeId === termId && neighbor) useTerminalDock.getState().remember(scope, { activeId: neighbor })
-        setTerminals((previous) => previous.filter((tab) => tab.termId !== termId))
-      }
-      useTerminalDock.getState().rememberOwner(targetId, termId)
+      forgetTab(termId)
     } catch (err) {
       if (mounted.current) setWarning({ scope, message: translateMessage(friendlyError(err, t('关闭终端失败'))) })
     } finally {
@@ -227,6 +244,14 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const defaultAgent = useCodex((state) => state.defaultAgentFor(targetId))
   const quickAgent = launchable.includes(defaultAgent) ? defaultAgent : null
   const activeTab = tabs.find((tab) => tab.termId === activeId)
+  // 运行中的 Agent 终端由侧栏对话列表切换，标签栏不再逐个列出。
+  const agentEntries = useAgentTerminals((state) => state.entries[targetId])
+  const listed = useMemo(() => new Set((agentEntries ?? []).map((entry) => entry.termId)), [agentEntries])
+  const stripUnits = terminalStripUnits(terminalTabUnits(tabs, splits), listed)
+  // 当前显示的 Agent 终端不在标签栏时，标签栏开头单独显示它，标明正在看哪个对话，也保留关闭入口。
+  const activeChip = activeTab && !stripUnits.some((unit) => unit.tabs.includes(activeTab)) ? activeTab : null
+  // 键盘换位与批量关闭只作用于标签栏上看得见的终端，不波及侧栏里运行的对话。
+  const stripTabs = [...(activeChip ? [activeChip] : []), ...stripUnits.flatMap((unit) => unit.tabs)]
   const titles = useAgentTerminalTitles(targetId)
   const agentBusy = useAgentTerminals((state) => state.busy[targetId])
   const termStatus = useAgentTerminals((state) => state.status[targetId])
@@ -236,6 +261,22 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   // Agent 正在工作或在等用户回应时，关闭前先确认。
   const agentEngaged = (termId: string) => agentBusy?.[termId] === true || termStatus?.[termId]?.state === 'blocked'
   const numbers = terminalTabNumbers(tabs)
+  const tabLabel = (info: TermInfo) => {
+    const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
+    // Agent 终端优先显示关联会话的标题，随 CLI 里的重命名更新。
+    return titles[info.termId] ?? `${name} ${numbers.get(info.termId) ?? tabs.indexOf(info) + 1}`
+  }
+  /** 批量关闭（右键菜单）逐个结束；其中有 Agent 在工作时先统一确认一次。 */
+  const closeAll = async (termIds: string[]) => {
+    for (const termId of termIds) await close(termId)
+  }
+  const requestClose = (targets: TermInfo[]) => {
+    if (!targets.length) return
+    const engaged = targets.filter((info) => agentEngaged(info.termId))
+    const termIds = targets.map((info) => info.termId)
+    if (engaged.length) setConfirmClose({ termIds, label: engaged.map(tabLabel).join('、') })
+    else void closeAll(termIds)
+  }
   const move = (termId: string, anchorId: string, after: boolean) => {
     const next = moveTerminalTab(tabs, termId, anchorId, after)
     if (next === tabs) return
@@ -283,16 +324,16 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   }, [activeGroup])
   const replaceGroup = (group: SplitGroup, next: SplitGroup) => saveSplits(splits.map((item) => item === group ? next : item))
   const renderTab = (info: TermInfo) => {
-    const index = tabs.indexOf(info)
-    const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
-    // Agent 终端优先显示关联会话的标题，随 CLI 里的重命名更新。
-    const label = titles[info.termId] ?? `${name} ${numbers.get(info.termId) ?? index + 1}`
+    const index = stripTabs.indexOf(info)
+    const label = tabLabel(info)
     const active = info.termId === activeId
+    const group = splitGroupOf(splits, info.termId)
     return (
+      <ContextMenu.Root key={info.termId}>
+      <ContextMenu.Trigger asChild>
       <div
-        key={info.termId}
         className={cn('relative flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : activeGroup?.ids.includes(info.termId) ? 'text-qn-text' : 'text-qn-muted')}
-        draggable={tabs.length > 1}
+        draggable={stripTabs.length > 1}
         onDragStart={(event) => {
           dragId.current = info.termId
           event.dataTransfer.effectAllowed = 'move'
@@ -334,7 +375,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
             // 键盘排序：聚焦标签后按 Alt+←/→ 与相邻标签交换。
             if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
             const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
-            const anchor = tabs[index + direction]
+            const anchor = stripTabs[index + direction]
             if (!direction || !anchor) return
             event.preventDefault()
             move(info.termId, anchor.termId, direction > 0)
@@ -365,13 +406,33 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           )
         })()}
         <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
-          onClick={() => {
-            if (agentEngaged(info.termId)) setConfirmClose({ termId: info.termId, label })
-            else void close(info.termId)
-          }}>
+          onClick={() => requestClose([info])}>
           <X size={12} />
         </IconButton>
       </div>
+      </ContextMenu.Trigger>
+      <ContextMenuContent aria-label={t('终端标签操作')}>
+        <ContextMenuItem icon={<Columns2 size={14} />} disabled={disabled || (group?.ids.length ?? 1) >= MAX_SPLIT_PANES}
+          onSelect={() => { focusPane(info.termId); void create(undefined, info.termId) }}>{t('拆分并新建终端')}</ContextMenuItem>
+        {group && (
+          <ContextMenuItem icon={<Ungroup size={14} />} onSelect={() => saveSplits(removeSplitPane(splits, info.termId))}>
+            {t('移出分屏')}
+          </ContextMenuItem>
+        )}
+        {info.agent && (
+          <ContextMenuItem icon={<MessageSquareShare size={14} />} disabled={disabled} onSelect={() => void continueInChat(info)}>
+            {t('在对话中继续')}
+          </ContextMenuItem>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem icon={<X size={14} />} disabled={disabled} onSelect={() => requestClose([info])}>{t('关闭终端')}</ContextMenuItem>
+        <ContextMenuItem disabled={disabled || stripTabs.length < 2}
+          onSelect={() => requestClose(stripTabs.filter((tab) => tab !== info))}>{t('关闭其他终端')}</ContextMenuItem>
+        <ContextMenuItem disabled={disabled || index === stripTabs.length - 1}
+          onSelect={() => requestClose(stripTabs.slice(index + 1))}>{t('关闭右侧终端')}</ContextMenuItem>
+        <ContextMenuItem danger disabled={disabled} onSelect={() => requestClose(stripTabs)}>{t('关闭全部终端')}</ContextMenuItem>
+      </ContextMenuContent>
+      </ContextMenu.Root>
     )
   }
 
@@ -381,7 +442,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         <Terminal size={14} className="ml-1 shrink-0 text-qn-muted" aria-hidden />
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
         <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {terminalTabUnits(tabs, splits).map((unit) => unit.group ? (
+          {activeChip && renderTab(activeChip)}
+          {stripUnits.map((unit) => unit.group ? (
             <div key={unit.group.ids.join('|')} role="group" aria-label={t('分屏组')}
               className="flex shrink-0 items-center gap-0.5 rounded-md border border-qn-border px-0.5">
               {unit.group.direction === 'row'
@@ -488,9 +550,9 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(null)}>{t('取消')}</button>
               <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
                 onClick={() => {
-                  const { termId } = confirmClose
+                  const { termIds } = confirmClose
                   setConfirmClose(null)
-                  void close(termId)
+                  void closeAll(termIds)
                 }}>{t('关闭')}</button>
             </div>
           )}>

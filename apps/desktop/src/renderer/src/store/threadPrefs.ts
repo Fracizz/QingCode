@@ -27,6 +27,8 @@ type ThreadPrefsState = {
   dropSideBranches: (targetId: string, agent: AgentKind, threadId: string) => void
   /** 记录在 Agent 终端里运行过的会话；已全部记录时不写存储。 */
   markTerminal: (targetId: string, keys: readonly string[]) => void
+  /** 用户选择在对话中继续终端会话后清除标记，之后按普通对话打开。 */
+  unmarkTerminal: (targetId: string, key: string) => void
   /** 会话被永久删除后清掉它的所有本地偏好。 */
   forget: (targetId: string, key: string) => void
 }
@@ -119,6 +121,10 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       const added = keys.filter((key) => !current[key])
       if (!added.length) return
       patch(targetId, (prefs) => ({ ...prefs, terminal: { ...prefs.terminal, ...Object.fromEntries(added.map((key) => [key, true as const])) } }))
+    },
+    unmarkTerminal: (targetId, key) => {
+      if (!get().byTarget[targetId]?.terminal?.[key]) return
+      patch(targetId, (prefs) => ({ ...prefs, terminal: toggleKey(prefs.terminal ?? {}, key, undefined) }))
     },
     forget: (targetId, key) =>
       patch(targetId, (prefs) => ({

@@ -50,6 +50,8 @@ import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
+import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
+import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
 const noItems: ItemView[] = []
 const noFlow: TurnEntry[] = []
@@ -284,6 +286,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
   const project = projects.find((item) => item.id === selectedProjectId)
   const isDraft = !currentThreadId
+  // 终端对话在这里只读：CLI 仍在运行时避免同写，CLI 已退出时由用户选择续接方式。
+  const terminalLock = useTerminalChatLock(currentTargetId, currentAgent, currentThreadId)
 
   const skillRpc = opened ? rpc : undefined
   const showDeliveryCard = visible && showTurnDelivery && deliveryFits && !!messageChat && !openingThread
@@ -427,6 +431,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       {commandMessage && !activeCommand && (
         <div role="status" className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`}>{commandMessage}</div>
       )}
+      {terminalLock && currentTargetId && currentCwd && currentThreadId && (
+        <div className={`mx-auto w-full ${contentWidthClassName} px-4`}>
+          <TerminalChatNote lock={terminalLock} targetId={currentTargetId} cwd={currentCwd} agent={currentAgent} threadId={currentThreadId} />
+        </div>
+      )}
       <Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
@@ -436,13 +445,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         contentWidthClassName={contentWidthClassName}
         onSend={submit}
         onInterrupt={() => void interrupt()}
-        continueAction={editing ? undefined : continueAction}
+        continueAction={editing || terminalLock ? undefined : continueAction}
         running={running}
         compacting={compacting}
         compactionStarting={compactionStarting}
         steerBlocked={running && turnSteerBlock(currentAgent, view) !== null}
         sending={sending}
-        disabled={!currentTargetId || confirmingCurrentThread}
+        disabled={!currentTargetId || confirmingCurrentThread || !!terminalLock}
+        placeholder={terminalLock ? t('终端对话只读') : undefined}
         error={editing ? editing.error : error}
         onClearError={editing ? queueEdit.clearError : clearError}
         value={editing?.value ?? draft}

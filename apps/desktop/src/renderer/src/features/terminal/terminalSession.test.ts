@@ -17,7 +17,22 @@ const mocked = vi.hoisted(() => {
     linkProvider?: ILinkProvider
     linkHandler?: { activate: (event: MouseEvent, uri: string) => void }
     hasSelection = vi.fn(() => false)
+    oscHandlers = new Map<number, (data: string) => boolean>()
+    parser = {
+      registerOscHandler: (ident: number, handler: (data: string) => boolean) => {
+        this.oscHandlers.set(ident, handler)
+        return { dispose() {} }
+      },
+    }
     paste = vi.fn()
+    clear = vi.fn()
+    buffer = { active: { type: 'normal' } }
+    modes = { mouseTrackingMode: 'none', sendFocusMode: false, bracketedPasteMode: false }
+    onTitle = (_title: string) => {}
+    onTitleChange(listener: (title: string) => void) {
+      this.onTitle = listener
+    }
+    clearSelection() {}
     loadAddon() {}
     open() {}
     dispose() {}
@@ -177,6 +192,24 @@ describe('桌面终端连接', () => {
     session.dispose()
   })
 
+  it('OSC 52 写剪贴板：接回完成后才写入，查询不应答', async () => {
+    const writeText = vi.fn(async (_text: string) => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    let completeAttach: ((result: TermAttachResult) => void) | undefined
+    mocked.request.mockImplementationOnce(() => new Promise((resolve) => { completeAttach = resolve }))
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {})
+    session.setReady(true)
+    const osc52 = mocked.state.current!.oscHandlers.get(52)!
+    // 接回期间的回放不写入
+    expect(osc52(`c;${btoa('old')}`)).toBe(true)
+    completeAttach?.(replay(1, [[1, 'prompt']]))
+    await Promise.resolve()
+    await Promise.resolve()
+    osc52('c;?')
+    osc52(`c;${btoa(String.fromCharCode(...new TextEncoder().encode('复制 all')))}`)
+    expect(writeText.mock.calls).toEqual([['复制 all']])
+  })
+
   it('断线时保留屏幕并停用输入，接回后合并回放和实时输出', async () => {
     let completeAttach: ((result: TermAttachResult) => void) | undefined
     mocked.request.mockResolvedValueOnce(replay(1, [[1, 'prompt']]))
@@ -293,6 +326,46 @@ describe('桌面终端连接', () => {
     expect(readTerminalClipboard).toHaveBeenCalledTimes(2)
     expect(terminal.paste.mock.calls).toEqual([['中文\r\n下一行'], ['中文\r\n下一行']])
     session.dispose()
+  })
+
+  it('换行与清屏快捷键：普通 Shell 的 Shift+Enter 保持原样，TUI 与 Agent 终端里换行', async () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' } })
+    const press = (terminal: NonNullable<typeof mocked.state.current>, modifiers: Partial<KeyboardEvent>, k = 'Enter') => {
+      const event = { type: 'keydown', key: k, preventDefault: vi.fn(), ...modifiers } as unknown as KeyboardEvent
+      return terminal.onKey(event)
+    }
+    const writes = () => mocked.request.mock.calls.filter(([, method]) => method === 'term.write')
+      .map(([, , params]) => atob((params as { data: string }).data))
+
+    mocked.request.mockResolvedValueOnce(replay(0, []))
+    const onClearOutput = vi.fn()
+    const plain = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {}, undefined, undefined, { onClearOutput })
+    plain.setReady(true)
+    await Promise.resolve()
+    const shell = mocked.state.current!
+    expect(press(shell, { shiftKey: true })).toBe(true)
+    expect(press(shell, { ctrlKey: true })).toBe(false)
+    expect(press(shell, { ctrlKey: true, repeat: true })).toBe(false)
+    shell.buffer.active.type = 'alternate'
+    expect(press(shell, { shiftKey: true })).toBe(false)
+    shell.buffer.active.type = 'normal'
+    shell.onTitle('✳ Claude Code')
+    expect(press(shell, { shiftKey: true })).toBe(false)
+    expect(writes()).toEqual(['\n', '\n', '\n'])
+    expect(press(shell, { ctrlKey: true, shiftKey: true }, 'K')).toBe(false)
+    expect(shell.clear).toHaveBeenCalledOnce()
+    expect(onClearOutput).toHaveBeenCalledOnce()
+    plain.dispose()
+
+    mocked.request.mockReset().mockResolvedValue({}).mockResolvedValueOnce(replay(0, []))
+    const agent = mountTerminalSession({} as HTMLElement, 'host', { ...info, agent: { kind: 'pi' } }, () => {}, () => {})
+    agent.setReady(true)
+    await Promise.resolve()
+    const pi = mocked.state.current!
+    expect(press(pi, { shiftKey: true })).toBe(false)
+    agent.insertNewline()
+    expect(writes()).toEqual(['\x1b[13;2u', '\x1b[13;2u'])
+    agent.dispose()
   })
 
   it('切换标签或断线时丢弃未完成的粘贴', async () => {

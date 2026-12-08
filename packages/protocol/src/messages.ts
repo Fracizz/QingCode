@@ -161,6 +161,10 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   'agent.updates': { params: AgentUpdatesParams; result: AgentUpdatesResult }
   'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
+  /** Agent 经 `qn notify` 请求提醒用户；daemon 广播 evt `ui.notify`。 */
+  'ui.notify': { params: UiNotifyParams; result: { delivered: number } }
+  /** Agent 经 `qn open` 请求在编辑器中打开文件；daemon 广播 evt `ui.open`。 */
+  'ui.open': { params: UiOpenParams; result: { delivered: number } }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
   'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }
   'thread.unread.set': {
@@ -183,6 +187,12 @@ export type ThreadAttentionEntry = {
   failedAt?: number
 }
 export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { entry: ThreadAttentionEntry | null }
+
+export type UiNotifyParams = { title?: string; body: string }
+export type UiOpenParams = { path: string; line?: number; column?: number }
+/** evt `ui.notify` / `ui.open` 的载荷与请求参数相同。 */
+export type UiNotifyEvt = UiNotifyParams
+export type UiOpenEvt = UiOpenParams
 
 export type ServerMethod = keyof ServerMethods
 export type ServerParams<M extends ServerMethod> = ServerMethods[M]['params']

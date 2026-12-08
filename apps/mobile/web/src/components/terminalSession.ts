@@ -1,14 +1,16 @@
-import { t } from '@qn/codex-client'
+import { parseOsc52, t } from '@qn/codex-client'
 import '@xterm/xterm/css/xterm.css'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import type { TermAttachResult, TermExitInfo, TermInfo, TermOutputChunk } from '@qn/protocol'
-import { getGateway } from '../client'
+import { copyText, getGateway } from '../client'
+import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
 import { subscribeTerminalEvents } from '../terminalEvents'
+import { createTerminalWebgl } from '../terminalGpu'
 import { readTerminalFont } from '../terminalPreferences'
 import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
 import type { Project } from '../types'
@@ -79,6 +81,13 @@ export function mountTerminal(
   terminal.loadAddon(new Unicode11Addon())
   terminal.unicode.activeVersion = '11'
   terminal.open(host)
+  // WebGL 在 open 之后加载；单元格尺寸随渲染器变化，切换后重新适配行列数。
+  const webgl = createTerminalWebgl(terminal, { onRendererChange: () => scheduleFit() })
+  webgl.setMode(useMobilePreferences.getState().terminalGpu)
+  // 设置页改动对已打开的终端立即生效。
+  const unsubscribeGpu = useMobilePreferences.subscribe((state, previous) => {
+    if (state.terminalGpu !== previous.terminalGpu) webgl.setMode(state.terminalGpu)
+  })
   const themeObserver = new MutationObserver(() => { terminal.options.theme = terminalTheme(host) })
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
@@ -93,6 +102,14 @@ export function mountTerminal(
   let dimensions = { cols: info.cols, rows: info.rows }
   let pendingDimensions: typeof dimensions | undefined
   let drawingSnapshot = false
+  /** 接回时回放的历史里可能有旧的 OSC 52，回放解析完之前不写剪贴板 */
+  let replaying = false
+  // OSC 52：CLI 请求写剪贴板；xterm 默认不处理，查询不应答。
+  terminal.parser.registerOscHandler(52, (body) => {
+    const text = replaying ? null : parseOsc52(body)
+    if (text) void copyText(text).catch(() => update({ error: t('复制失败') }))
+    return true
+  })
   let inputQueue: Promise<unknown> = Promise.resolve()
   let fitTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -177,7 +194,11 @@ export function mountTerminal(
       } else {
         applyDimensions(dimensions)
       }
-      for (const chunk of replay.chunks) output(chunk)
+      if (replay.chunks.length) {
+        replaying = true
+        for (const chunk of replay.chunks) output(chunk)
+        terminal.write('', () => { replaying = false })
+      }
       const missing = overflow || replay.gap
       const exit = status.exit ?? result.exit
       update({
@@ -295,6 +316,8 @@ export function mountTerminal(
     binary.dispose()
     scroll.dispose()
     parsed.dispose()
+    unsubscribeGpu()
+    webgl.dispose()
     terminal.dispose()
     void rpc('detach').catch(() => undefined)
   }

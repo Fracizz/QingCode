@@ -898,10 +898,15 @@ export default {
   '终端字号': 'Terminal font size',
   '缩小终端字号': 'Decrease terminal font size',
   '放大终端字号': 'Increase terminal font size',
+  '终端 GPU 加速': 'Terminal GPU acceleration',
+  '自动': 'Auto',
+  '用 WebGL 绘制终端，输出多时滚动更流畅。自动：能识别硬件显卡时启用，软件渲染或无法识别时用普通渲染。开：始终尝试 WebGL。关：普通渲染，兼容性最好。WebGL 失败或切到后台丢失时，该终端自动回退普通渲染，重新打开终端后再试。':
+    'Draws the terminal with WebGL for smoother scrolling under heavy output. Auto: on when a hardware GPU is detected; standard rendering for software or unknown GPUs. On: always try WebGL. Off: standard rendering, most compatible. If WebGL fails or is lost in the background, that terminal falls back to standard rendering until reopened.',
   '回到最新输出': 'Jump to latest output',
   '发送 {key}': 'Send {key}',
   '终端键盘': 'Terminal keyboard',
   '终端草稿': 'Terminal draft',
+  '草稿输入框': 'Draft input',
   '输入命令后发送': 'Type a command',
   '发送命令': 'Send command',
   '请在电脑「设置 → 手机连接」中启用项目终端，然后重试。': 'Enable project terminals in Settings → Mobile Connection on your computer, then retry.',
@@ -1030,4 +1035,5 @@ export default {
   '附件上传失败': 'Could not upload the attachment',
   '正在上传附件…': 'Uploading attachments…',
   '上传图片或文件': 'Upload image or file',
+  '电脑终端快捷键': 'Computer terminal keys',
 } satisfies Record<string, string>

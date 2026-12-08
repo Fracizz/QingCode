@@ -24,9 +24,10 @@ import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
-import { PendingThreadRow, ThreadRow } from './ThreadRow'
+import { PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
+import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
 
 const noThreads: ThreadSummary[] = []
 
@@ -559,16 +560,24 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
   const openError = useCodex((s) => active ? s.sessions[sessionKey(targetId, s.currentAgent)]?.openError ?? null : null)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
+  // 列表按原始会话比对：被偏好隐藏的会话也算已在列表中，不再占位。
+  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [showAll, setShowAll] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
 
+  // 终端标签栏不再列出运行中的 Agent 终端，侧栏是它们的入口：收起时这些会话也不折进「显示更多」。
+  const terminalLinks = useAgentTerminals((s) => s.links[targetId])
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
-  const remaining = threads.length - previewCount
-  const shown = showAll ? threads : threads.slice(0, previewCount)
-  const mixedAgents = new Set(threads.map((thread) => thread.agent)).size > 1
+  const collapsed = threads.slice(0, previewCount)
+  const mixedAgents = new Set([...threads, ...pendingTerminals.map((entry) => ({ agent: entry.kind }))].map((thread) => thread.agent)).size > 1
   // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
-  if (!showAll && currentIndex >= previewCount) shown[previewCount - 1] = threads[currentIndex]!
+  if (currentIndex >= previewCount) collapsed[previewCount - 1] = threads[currentIndex]!
+  for (const thread of threads) {
+    if (terminalLinks?.[agentThreadKey(thread.agent, thread.id)] && !collapsed.includes(thread)) collapsed.push(thread)
+  }
+  const remaining = threads.length - collapsed.length
+  const shown = showAll ? threads : collapsed
   const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
@@ -601,14 +610,17 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
+      {pendingTerminals.map((entry) => (
+        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} showAgent={mixedAgents} />
+      ))}
 
-      {threadsLoading && threads.length === 0 && !pendingDraft && (
+      {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && (
         <div className="py-1.5 pl-(--qn-tree-title-start)">
           <Spinner label={t('加载对话…')} />
         </div>
       )}
 
-      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && (
+      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && !pendingTerminals.length && (
         <button
           type="button"
           className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"

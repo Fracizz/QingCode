@@ -1,6 +1,6 @@
 import type { TermInfo } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, hasUnlistedAgentTerminal, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, hasUnlistedAgentTerminal, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -22,6 +22,12 @@ describe('侧栏对话与 Agent 终端的关联', () => {
     expect(hasUnlistedAgentTerminal([entry({ kind: 'codex' })], listed, {})).toBe(true)
     expect(hasUnlistedAgentTerminal([entry({ kind: 'codex' })], listed, { t1: 'c1' })).toBe(false)
     expect(hasUnlistedAgentTerminal([], listed, {})).toBe(false)
+  })
+
+  it('列出会话尚未进入列表的终端，供侧栏占位', () => {
+    const listed = [{ id: 's1', agent: 'claude' as const }]
+    const fresh = entry({ termId: 't2', sessionId: 's2' })
+    expect(unlistedAgentTerminals([entry({ sessionId: 's1' }), fresh], listed, {})).toEqual([fresh])
   })
 
   it('只收录仍在运行的 Agent 终端', () => {

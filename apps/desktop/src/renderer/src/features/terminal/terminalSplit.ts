@@ -129,3 +129,14 @@ export function terminalTabUnits<T extends { termId: string }>(tabs: readonly T[
   }
   return units
 }
+
+/**
+ * 标签栏实际列出的单元：运行中的 Agent 终端已在侧栏对话列表里，由列表切换，不再重复占标签；
+ * 普通终端、已退出的 Agent 终端和分屏组仍显示标签，保留切换、关闭与分屏入口。
+ */
+export function terminalStripUnits<T extends { termId: string }>(
+  units: readonly TerminalTabUnit<T>[],
+  listed: ReadonlySet<string>,
+): TerminalTabUnit<T>[] {
+  return units.filter((unit) => unit.group || !unit.tabs.every((tab) => listed.has(tab.termId)))
+}

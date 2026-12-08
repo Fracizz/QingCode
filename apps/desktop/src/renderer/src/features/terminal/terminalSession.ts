@@ -4,25 +4,41 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import type { TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
-import { t, translateMessage, type FileLocation } from '@qn/codex-client'
+import { parseOsc52, t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
+import type { TerminalGpuAcceleration } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
 import { fontFamilyStack } from '../../../../shared/fontFamilies'
+import { TERMINAL_KEY_ENTER_DELAY_MS } from '../../../../shared/terminalShortcuts'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
 import { terminalBufferText, terminalFileLinks, terminalOscFileLocation, visibleTerminalOutput } from './terminalOutput'
-import { agentShiftEnterSequence, formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
+import { formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
+import { isTerminalAgentForeground, terminalKeyAction, terminalNewlineSequence } from './terminalKeys'
 import { prepareTerminalAttachments, TerminalAttachmentError, type TerminalAttachmentSource } from './terminalAttachmentUpload'
+import { createTerminalWebgl } from './terminalWebgl'
+import { createTerminalKeySender, type TerminalKeyInput } from './terminalKeySender'
+import { terminalSnapshotModeTail } from './terminalSnapshotModes'
 
 export type LargePasteChoice = 'paste' | 'file' | 'cancel'
 
 export type TerminalSessionHooks = {
   /** 大段文本粘贴前询问用户；缺省直接粘贴。 */
   confirmLargePaste?: (text: string) => Promise<LargePasteChoice>
+  /** 快捷键清屏后通知界面重置查找状态。 */
+  onClearOutput?: () => void
+  /** Linux 图形会话类型，自动 GPU 模式在 Wayland 下回退 DOM；缺省视为未知。 */
+  displayServer?: () => 'wayland' | 'x11' | undefined
+  /** 终端内快捷键命中的自定义键；返回非空时由会话发送并吞掉这次按键。 */
+  customKey?: (event: KeyboardEvent) => TerminalKeyInput | null
+  /** 附件路径成功粘贴进终端后通知界面记入附件列表。 */
+  onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>) => void
 }
+
+export type { TerminalKeyInput } from './terminalKeySender'
 
 export type TerminalStatus = {
   writable: boolean
@@ -143,8 +159,29 @@ export function mountTerminalSession(
     terminal.options.theme = terminalTheme(host)
   }
   globalThis.addEventListener?.(THEME_CHANGE_EVENT, onThemeChange)
+  // 标注当前渲染器，便于排查与界面验收。
+  const markRenderer = (renderer: 'webgl' | 'dom') => {
+    if (host.dataset) host.dataset.renderer = renderer
+  }
+  markRenderer('dom')
+  // GPU 渲染在 open 之后按设置挂载；切换渲染器后单元格尺寸不同，需要重新适配行列。
+  const webgl = createTerminalWebgl(terminal, {
+    platform: globalThis.window?.qn?.platform,
+    displayServer: () => hooks.displayServer?.(),
+    onRendererChange: (renderer) => {
+      markRenderer(renderer)
+      scheduleFit()
+    },
+  })
 
   let status = initialTerminalStatus(info)
+  // OSC 52：CLI（如 Claude Code 选中即复制）请求写剪贴板。接回时回放的历史不重复写入，xterm 默认不处理该序列。
+  terminal.parser.registerOscHandler(52, (body) => {
+    if (status.attaching) return true
+    const text = parseOsc52(body)
+    if (text) void copyText(text).then((ok) => { if (!ok) update({ error: t('无法复制终端选中的内容') }) })
+    return true
+  })
   let lastSeq = 0
   let renderedSeq = 0
   let savedSnapshot = { seq: 0, cols: 0, rows: 0 }
@@ -170,8 +207,10 @@ export function mountTerminalSession(
     const point = { seq: renderedSeq, cols, rows }
     let bytes: Uint8Array
     try {
-      bytes = encoder.encode(serialize.serialize({ scrollback: 120 }))
-      if (bytes.length > MAX_SNAPSHOT_BYTES) bytes = encoder.encode(serialize.serialize({ scrollback: 0 }))
+      // 序列化插件漏掉的鼠标编码与光标隐藏补在末尾，全屏 TUI 接回后滚轮和点击才能照常上报。
+      const tail = terminalSnapshotModeTail(terminal)
+      bytes = encoder.encode(serialize.serialize({ scrollback: 120 }) + tail)
+      if (bytes.length > MAX_SNAPSHOT_BYTES) bytes = encoder.encode(serialize.serialize({ scrollback: 0 }) + tail)
       if (bytes.length > MAX_SNAPSHOT_BYTES) return
     } catch {
       // 快照失败时仍按现有的输出环形缓冲接回。
@@ -274,8 +313,17 @@ export function mountTerminalSession(
     }, 80)
   }
 
+  /** 快捷键栏发送：按键盘输入写入（不走粘贴），回车单独延迟发送并按顺序排队，避免 TUI 把它当作同一次粘贴。 */
+  const keySender = createTerminalKeySender({
+    write: (text) => write(encoder.encode(text)),
+    canWrite: () => !disposed && status.writable,
+    enterDelayMs: TERMINAL_KEY_ENTER_DELAY_MS,
+  })
+  const sendKey = (input: TerminalKeyInput) => keySender.send(input)
+
   const stopListening = () => {
     activeConnection += 1
+    keySender.cancel()
     for (const unsubscribe of off) unsubscribe()
     off = []
     clearTimeout(fitTimer)
@@ -393,6 +441,15 @@ export function mountTerminalSession(
 
   const canClearOutput = () => !status.attaching && terminal.buffer.active.type === 'normal'
 
+  const clearOutput = () => {
+    // 保留当前输入行，备用屏交给正在运行的全屏程序管理。
+    if (!canClearOutput()) return false
+    terminal.clearSelection()
+    search.clearDecorations()
+    terminal.clear()
+    return true
+  }
+
   const pasteGuard = () => {
     const connection = activeConnection
     const version = visibilityVersion
@@ -403,7 +460,7 @@ export function mountTerminalSession(
   const pasteAttachments = async (sources: TerminalAttachmentSource[], current = pasteGuard()) => {
     if (!sources.length || !status.writable) return false
     try {
-      const { paths, skipped } = await prepareTerminalAttachments(targetId, info, sources)
+      const { paths, skipped, pasted } = await prepareTerminalAttachments(targetId, info, sources)
       if (!current()) return false
       if (skipped.length) update({ error: t('已跳过无法上传的项目（如文件夹）：{names}', { names: skipped.join(', ') }) })
       if (!paths.length) return false
@@ -413,6 +470,7 @@ export function mountTerminalSession(
         return false
       }
       terminal.paste(text)
+      hooks.onAttachmentsPasted?.(paths.map((path, index) => ({ path, pasted: pasted[index] === true })))
       return true
     } catch (err) {
       if (current()) {
@@ -470,21 +528,40 @@ export function mountTerminalSession(
   terminal.onData((data) => write(encoder.encode(data)))
   terminal.onBinary((data) => write(rawBytes(data)))
   terminal.onSelectionChange(() => onSelection(terminal.hasSelection()))
+  let title = ''
+  terminal.onTitleChange((next) => { title = next })
+  const agentForeground = () => info.agent !== undefined || isTerminalAgentForeground({
+    alternateBuffer: terminal.buffer.active.type === 'alternate',
+    mouseTracking: terminal.modes.mouseTrackingMode !== 'none',
+    focusReporting: terminal.modes.sendFocusMode,
+    title,
+  })
+  const insertNewline = () => {
+    if (status.writable) write(encoder.encode(terminalNewlineSequence(info.agent)))
+  }
   terminal.attachCustomKeyEventHandler((event) => {
-    // Agent 终端里 Shift+Enter 换行不提交；普通 Shell 保持原样。
-    if (info.agent && event.key === 'Enter' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
-      if (event.type === 'keydown') write(encoder.encode(agentShiftEnterSequence(info.agent.kind)))
+    // 自定义键的组合只在终端内生效，优先于终端自身处理；按住不放不重复发送。
+    const custom = hooks.customKey?.(event)
+    if (custom) {
+      if (event.type === 'keydown' && !event.repeat) sendKey(custom)
       event.preventDefault()
       return false
     }
-    if (event.type !== 'keydown' || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return true
-    const key = event.key.toLowerCase()
-    const platformModifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
-    if (key === 'v' && (platformModifier || event.shiftKey)) void paste()
-    else if (event.shiftKey && key === 'c') void copy()
-    else if (event.shiftKey && key === 'f') onSearch()
-    else return true
+    const action = terminalKeyAction(event, {
+      mac: window.qn?.platform === 'darwin',
+      hasSelection: terminal.hasSelection(),
+      // 只有 Shift+Enter 依赖前台判定，其余按键不必读终端模式。
+      agentForeground: event.key === 'Enter' && agentForeground(),
+    })
+    if (!action) return true
+    // keyup 等事件也一并拦下，避免 xterm 或浏览器再处理一次；长按不重复执行。
     event.preventDefault()
+    if (event.type !== 'keydown' || event.repeat) return false
+    if (action === 'newline') insertNewline()
+    else if (action === 'copy') void copy()
+    else if (action === 'paste') void paste()
+    else if (action === 'search') onSearch()
+    else if (clearOutput()) hooks.onClearOutput?.()
     return false
   })
 
@@ -497,6 +574,10 @@ export function mountTerminalSession(
       terminal.options.fontFamily = fontFamilyStack(fontFamily, DEFAULT_TERMINAL_FONT)
       scheduleFit()
     },
+    setGpuAcceleration(mode: TerminalGpuAcceleration) {
+      webgl.setMode(mode)
+    },
+    renderer: () => webgl.renderer(),
     setReady(next: boolean) {
       if (ready === next) return
       ready = next
@@ -526,6 +607,18 @@ export function mountTerminalSession(
     },
     paste,
     pasteAttachments: (sources: TerminalAttachmentSource[]) => pasteAttachments(sources),
+    /** 把目标机上已有的路径按终端类型转义后粘贴，不附带回车。 */
+    pastePaths(paths: string[]) {
+      if (!status.writable || !paths.length) return false
+      const text = formatTerminalPaths(paths, terminalShell(info))
+      if (text === null) {
+        update({ error: t('附件路径包含无法安全粘贴的字符') })
+        return false
+      }
+      terminal.focus()
+      terminal.paste(text)
+      return true
+    },
     fillText,
     canFillMultiline: () => terminal.modes.bracketedPasteMode,
     exportText: () => terminalBufferText(terminal),
@@ -534,14 +627,9 @@ export function mountTerminalSession(
     selectAll: () => terminal.selectAll(),
     scrollToBottom: () => terminal.scrollToBottom(),
     canClearOutput,
-    clearOutput() {
-      // 保留当前输入行，备用屏交给正在运行的全屏程序管理。
-      if (!canClearOutput()) return false
-      terminal.clearSelection()
-      search.clearDecorations()
-      terminal.clear()
-      return true
-    },
+    clearOutput,
+    insertNewline,
+    sendKey,
     find(query: string, backward: boolean, incremental: boolean) {
       if (!query) {
         search.clearDecorations()
@@ -562,6 +650,7 @@ export function mountTerminalSession(
       observer.disconnect()
       stopListening()
       if (ready) void serverCall(targetId, 'term.detach', { termId }).catch(() => {})
+      webgl.dispose()
       terminal.dispose()
     },
   }
