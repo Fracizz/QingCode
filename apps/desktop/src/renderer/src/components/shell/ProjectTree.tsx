@@ -584,7 +584,6 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
   const terminalLinks = useAgentTerminals((s) => s.links[targetId])
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
   const collapsed = threads.slice(0, previewCount)
-  const mixedAgents = new Set([...threads, ...pendingTerminals.map((entry) => ({ agent: entry.kind }))].map((thread) => thread.agent)).size > 1
   // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
   if (currentIndex >= previewCount) collapsed[previewCount - 1] = threads[currentIndex]!
   for (const thread of threads) {
@@ -625,7 +624,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
       {pendingTerminals.map((entry) => (
-        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} showAgent={mixedAgents} />
+        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
       ))}
 
       {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && (
@@ -648,7 +647,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
         const key = threadKey(thread.agent, thread.id)
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} showAgent={mixedAgents} />
+            <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}
