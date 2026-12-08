@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
-import { prefersTerminal, terminalAgentLaunch, terminalAgents, terminalSessionId } from './agentConversation'
+import { prefersTerminal, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId } from './agentConversation'
 
 describe('终端对话入口', () => {
   const settings = mergeAppSettings(defaultAppSettings(), {
@@ -9,8 +9,11 @@ describe('终端对话入口', () => {
 
   it('默认对话方式按目标 × Agent 区分', () => {
     expect(prefersTerminal(settings, 'ssh1', 'claude')).toBe(true)
-    expect(prefersTerminal(settings, 'local', 'claude')).toBe(false)
+    // 未设置时 Claude 默认走终端，Codex 默认对话。
+    expect(prefersTerminal(settings, 'local', 'claude')).toBe(true)
     expect(prefersTerminal(settings, 'ssh1', 'codex')).toBe(false)
+    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'chat' } } } })
+    expect(prefersTerminal(chat, 'local', 'claude')).toBe(false)
   })
 
   it('只列出已启用的 Agent', () => {
@@ -24,6 +27,12 @@ describe('终端对话入口', () => {
       kind: 'claude', runtime: { claudePath: '/opt/claude', claudeConfigDir: '/home/u/.claude-work' }, from: 'abc', fork: true,
     })
     expect(terminalAgentLaunch(settings, 'local', { kind: 'codex' })).toEqual({ kind: 'codex' })
+  })
+
+  it('终端模式下直接续接原会话，对话里已打开或运行时改为分出', () => {
+    expect(terminalResumeRequest('claude', 't1', { terminalMode: true, inChat: false })).toEqual({ kind: 'claude', from: 't1' })
+    expect(terminalResumeRequest('claude', 't1', { terminalMode: true, inChat: true })).toEqual({ kind: 'claude', from: 't1', fork: true })
+    expect(terminalResumeRequest('codex', 't2', { terminalMode: false, inChat: false })).toEqual({ kind: 'codex', from: 't2', fork: true })
   })
 })
 

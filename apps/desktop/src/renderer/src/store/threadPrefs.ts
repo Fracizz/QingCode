@@ -25,6 +25,8 @@ type ThreadPrefsState = {
   setSideBranch: (targetId: string, key: string, branchThreadId: string | null) => void
   /** 会话被移除后，清掉以它为主聊或分支的侧聊记录。 */
   dropSideBranches: (targetId: string, agent: AgentKind, threadId: string) => void
+  /** 记录在 Agent 终端里运行过的会话；已全部记录时不写存储。 */
+  markTerminal: (targetId: string, keys: readonly string[]) => void
   /** 会话被永久删除后清掉它的所有本地偏好。 */
   forget: (targetId: string, key: string) => void
 }
@@ -112,6 +114,12 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       if (Object.keys(sideBranches).length === Object.keys(current).length) return
       patch(targetId, (prefs) => ({ ...prefs, sideBranches }))
     },
+    markTerminal: (targetId, keys) => {
+      const current = get().byTarget[targetId]?.terminal ?? {}
+      const added = keys.filter((key) => !current[key])
+      if (!added.length) return
+      patch(targetId, (prefs) => ({ ...prefs, terminal: { ...prefs.terminal, ...Object.fromEntries(added.map((key) => [key, true as const])) } }))
+    },
     forget: (targetId, key) =>
       patch(targetId, (prefs) => ({
         pinned: toggleKey(prefs.pinned, key, undefined),
@@ -122,6 +130,7 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
         revisionTurns: toggleKey(prefs.revisionTurns, key, undefined),
         ...(prefs.forkedFrom && { forkedFrom: toggleKey(prefs.forkedFrom, key, undefined) }),
         ...(prefs.sideBranches && { sideBranches: toggleKey(prefs.sideBranches, key, undefined) }),
+        ...(prefs.terminal && { terminal: toggleKey(prefs.terminal, key, undefined) }),
         ...(prefs.orderByProject && { orderByProject: Object.fromEntries(Object.entries(prefs.orderByProject)
           .map(([id, order]) => [id, order.filter((entry) => entry !== key)] as const)
           .filter(([, order]) => order.length)) }),

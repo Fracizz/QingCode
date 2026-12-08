@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
 import type { OpenRequest, PrewarmRequest } from './logic'
+import type { TermOpenResult } from './types'
 import { TerminalManager } from './manager'
 import {
   ROAMING_CD_TIMEOUT_MS,
   ROAMING_GRACE_MS,
+  ROAMING_WAIT_MS,
+  ROAMING_WAIT_POLL_MS,
+  hasVisibleText,
   isTrustPrompt,
   needsUser,
   roamingCdCommand,
@@ -15,6 +19,11 @@ import {
 } from './prewarm'
 
 describe('跨项目预热的纯逻辑', () => {
+  it('只有控制序列时视为界面尚未渲染', () => {
+    expect(hasVisibleText(terminalPlainText('\x1b[?25l\x1b[2J\x1b[H \r\n'))).toBe(false)
+    expect(hasVisibleText(terminalPlainText('\x1b[1mClaude Code\x1b[0m'))).toBe(true)
+  })
+
   it('去掉控制序列，光标右移按空格计', () => {
     expect(terminalPlainText('\x1b[1mMoved\x1b[1Cto\x1b[0m \x1b]0;title\x07D:\\a')).toBe('Moved to D:\\a')
   })
@@ -191,13 +200,54 @@ describe('TerminalManager 跨项目预热', () => {
     expect(ptys.at(-1)!.options.cwd).toBe('/other')
   })
 
-  it('尚未静止、目录含空格或带 from 时不领取', async () => {
+  it('连续打开时补位条目尚未就绪，等它就绪后领取而不是冷启动', async () => {
     const m = makeManager()
     m.prewarm(declare())
     await advance(0)
-    ptys[0]!.emitData('loading')
-    const early = await m.open(req({ cwd: '/a' }), makeCtx())
-    expect(early.prewarmed).toBeUndefined()
+    const reply = (typed: string) => typed.startsWith('/cd ') ? `\r\n  ⎿  Moved to ${typed.slice(4)}\r\n` : null
+    ptys[0]!.onSubmit = reply
+    await warmUp(ptys[0]!)
+    const first = m.open(req({ cwd: '/a' }), makeCtx())
+    await advance(300)
+    expect((await first).prewarmed).toBe(true)
+    await advance(0)
+    const refill = ptys[1]!
+    expect(refill.options.cwd).toBe(DIR)
+    refill.onSubmit = reply
+
+    // 补位条目刚启动、尚无输出：第二次打开不另起冷启动，等它静止后领取。
+    let second: TermOpenResult | undefined
+    void m.open(req({ cwd: '/a' }), makeCtx()).then((opened) => { second = opened })
+    await advance(ROAMING_WAIT_POLL_MS)
+    expect(ptys).toHaveLength(2)
+    await warmUp(refill)
+    await advance(300)
+    expect(second).toMatchObject({ prewarmed: true, cwd: '/a' })
+    expect(refill.written).toEqual(['/cd /a', '\r'])
+  })
+
+  it('等待补位超时则在目标目录正常启动', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    let opened: TermOpenResult | undefined
+    void m.open(req({ cwd: '/a' }), makeCtx()).then((result) => { opened = result })
+    // 一直有输出、从不静止。
+    for (let waited = 0; waited < ROAMING_WAIT_MS; waited += 500) {
+      ptys[0]!.emitData('loading')
+      await advance(500)
+    }
+    await advance(ROAMING_WAIT_POLL_MS)
+    expect(opened?.prewarmed).toBeUndefined()
+    expect(opened?.cwd).toBe('/a')
+    expect(ptys.at(-1)!.options.cwd).toBe('/a')
+    expect(ptys[0]!.written).toEqual([])
+  })
+
+  it('目录含空格或带 from 时不领取，也不等待', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
     await warmUp(ptys[0]!)
     expect((await m.open(req({ cwd: '/my repo' }), makeCtx())).prewarmed).toBeUndefined()
     expect((await m.open(req({ cwd: '/a', agent: { kind: 'claude', from: 'session-9' } }), makeCtx())).prewarmed).toBeUndefined()

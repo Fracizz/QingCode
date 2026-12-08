@@ -291,6 +291,17 @@ export type TermExitInfo = {
   signal: string | null
 }
 
+export type TermAgentState = 'idle' | 'working' | 'blocked' | 'done' | 'error'
+export type TermAgentBlockKind = 'permission' | 'question' | 'auth'
+/** 终端里 Agent 的运行状态；program 来自 CLI 自报的 OSC 7501，output 来自输出节奏推断 */
+export type TermAgentStatus = {
+  state: TermAgentState
+  kind?: TermAgentBlockKind
+  /** CLI 自报的一行说明，已去控制字符，最长 200 字 */
+  msg?: string
+  source: 'program' | 'output'
+}
+
 export type TermInfo = {
   termId: string
   cwd: string
@@ -310,6 +321,12 @@ export type TermInfo = {
   exitedAt?: number
   /** 以终端对话模式启动时的 Agent 信息 */
   agent?: TermAgentInfo
+  /** 是否正在工作：等价于 status.state === 'working'，保留给旧客户端；变化经 evt term.activity 推送 */
+  busy?: boolean
+  /** 终端里 Agent 的运行状态；Agent 终端恒有，普通终端只在程序自报（OSC 7501）后才有 */
+  status?: TermAgentStatus
+  /** 该终端输出里最近发现的本地服务地址，去重、旧的在前，最多 5 个；新增经 evt term.url 推送 */
+  urls?: string[]
   /** 由预热条目领取而来，便于客户端标识（非必须） */
   prewarmed?: true
 }
@@ -356,6 +373,10 @@ export type TermDataEvt = { termId: string; seq: number; data: string }
 export type TermExitEvt = { termId: string } & TermExitInfo
 /** evt `term.resized`：by 为发起改尺寸的连接 clientId */
 export type TermResizedEvt = { termId: string; cols: number; rows: number; by: number | null }
+/** evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除 */
+export type TermActivityEvt = { termId: string; busy: boolean; status?: TermAgentStatus }
+/** evt `term.url`：终端输出里新出现的本地服务地址，发送范围同 term.activity；url 保留原始 host（0.0.0.0 由客户端换成 localhost），host 为 URL 形式（IPv6 带方括号） */
+export type TermUrlEvt = { termId: string; url: string; host: string; port: number }
 /** evt `term.error`：终端运行中的异步错误（同步错误走 res.error） */
 export type TermErrorEvt = { termId: string; code: TermErrorCode | 'internal'; message: string }
 

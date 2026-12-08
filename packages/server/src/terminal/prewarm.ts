@@ -147,6 +147,9 @@ export const ROAMING_MIN_AGE_MS = 2000
 export const ROAMING_SUBMIT_DELAY_MS = 300
 /** 等待切换确认的上限，超时结束该进程并在目标目录正常启动。 */
 export const ROAMING_CD_TIMEOUT_MS = 5000
+/** 跨项目条目正在启动（如刚被领取后补位）时，打开终端最多等它就绪这么久，再回退为正常启动。 */
+export const ROAMING_WAIT_MS = 10 * 1000
+export const ROAMING_WAIT_POLL_MS = 200
 
 export function isRoamingAgent(agent: TermAgentLaunch | undefined): boolean {
   return !!agent && ROAMING_AGENT_KINDS.has(agent.kind)
@@ -170,6 +173,11 @@ function compact(text: string): string {
 export function roamingCdCommand(cwd: string): string | null {
   if (!cwd || /[\s"'`\x00-\x1f\x7f]/.test(cwd)) return null
   return `/cd ${cwd}`
+}
+
+/** CLI 界面是否已渲染出可见文字（输出里除控制序列外还有内容）。 */
+export function hasVisibleText(plain: string): boolean {
+  return compact(plain).length > 0
 }
 
 /** 专用空目录的首次信任提示；只在该目录自动确认，目标项目的信任提示交给用户。 */

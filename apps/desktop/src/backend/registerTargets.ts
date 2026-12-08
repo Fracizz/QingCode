@@ -81,7 +81,7 @@ function grantName(): string {
   return `QingCode Next @ ${hostname()}`.slice(0, 80)
 }
 
-export function registerTargetMethods(router: BackendRouter, diagnostics?: BackendDiagnostics): void {
+export function registerTargetMethods(router: BackendRouter, diagnostics?: BackendDiagnostics): TargetManager {
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
@@ -433,4 +433,5 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     }
     return manager.codexSend(params.targetId, params.msg, params.agent === 'claude' || params.agent === 'pi' ? params.agent : 'codex')
   })
+  return manager
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride } from '@qn/codex-client'
-import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
+import { DEFAULT_AGENT_CONVERSATION_MODES, agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
@@ -209,7 +209,7 @@ export class MobileRpc {
           ...(this.options.operations ? { operationReceipts: true } : {}),
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
           // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
-          agentTerminals: true, terminalEnabled: this.options.terminals.terminalEnabled })
+          agentTerminals: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
       }
       if (method === 'mobile.operation.get') {
         if (!this.options.operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')

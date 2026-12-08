@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import {
+  rememberTerminalUrl,
+  terminalPreviewUrl,
+  terminalStatusLabel,
+  terminalStatusMark,
+  terminalThreadStatus,
+  terminalUrlLabel,
+} from './terminalStatus'
+
+describe('terminalStatus', () => {
+  it('标签标记：完成只在非当前标签上提示', () => {
+    expect(terminalStatusMark({ state: 'working', source: 'output' }, true)).toBe('working')
+    expect(terminalStatusMark({ state: 'blocked', kind: 'permission', source: 'program' }, true)).toBe('blocked')
+    expect(terminalStatusMark({ state: 'done', source: 'program' }, true)).toBeNull()
+    expect(terminalStatusMark({ state: 'done', source: 'program' }, false)).toBe('done')
+    expect(terminalStatusMark({ state: 'idle', source: 'program' }, false)).toBeNull()
+    expect(terminalStatusMark(undefined, false)).toBeNull()
+  })
+
+  it('说明文字带上 CLI 自报的一行说明', () => {
+    expect(terminalStatusLabel({ state: 'blocked', kind: 'permission', msg: 'approve Write: a.ts', source: 'program' })).toBe('等待审批：approve Write: a.ts')
+    expect(terminalStatusLabel({ state: 'blocked', kind: 'question', source: 'program' })).toBe('等待回答')
+    expect(terminalStatusLabel({ state: 'blocked', kind: 'auth', source: 'program' })).toBe('需要登录')
+    expect(terminalStatusLabel({ state: 'idle', source: 'program' })).toBeNull()
+  })
+
+  it('侧栏状态映射', () => {
+    expect(terminalThreadStatus({ state: 'blocked', kind: 'permission', source: 'program' })).toBe('pending')
+    expect(terminalThreadStatus({ state: 'blocked', source: 'program' })).toBe('input')
+    expect(terminalThreadStatus({ state: 'error', source: 'program' })).toBe('failed')
+    expect(terminalThreadStatus({ state: 'done', source: 'program' })).toBeNull()
+  })
+
+  it('本地地址：0.0.0.0 换成 localhost，保留最近 5 个', () => {
+    expect(terminalPreviewUrl('http://0.0.0.0:5173/app')).toBe('http://localhost:5173/app')
+    expect(terminalPreviewUrl('http://[::1]:3000/')).toBe('http://[::1]:3000/')
+    expect(terminalUrlLabel('http://0.0.0.0:5173/')).toBe('localhost:5173')
+    expect(terminalUrlLabel('http://127.0.0.1:8000/docs')).toBe('127.0.0.1:8000/docs')
+    const urls = ['1', '2', '3', '4', '5'].map((port) => `http://localhost:${port}/`)
+    expect(rememberTerminalUrl(urls, 'http://localhost:6/')).toEqual([...urls.slice(1), 'http://localhost:6/'])
+    expect(rememberTerminalUrl(urls, urls[0]!)).toEqual([...urls.slice(1), urls[0]])
+  })
+})

@@ -67,6 +67,7 @@
 - **环境**：终端环境按名字剔除继承的 Agent 会话标记（`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等），避免 CLI 误判为嵌套会话或沿用父进程的入口标签。QingCode 不为终端里的 CLI 设置入口标签，由 CLI 使用自己的默认值。
 - **与对话互切**：对话转终端、终端转对话都从原会话分出新会话（Claude `--fork-session`、Codex `fork`、pi `--fork`，或对话侧的官方 `thread/fork`），不让终端与对话进程同时写同一个会话。Codex 无法预先指定新会话 id，终端转对话时用官方 `thread/list` 按目录和时间找到对应会话。
 - **预热**：用户开启「终端预热」后，daemon 可提前启动 CLI。可以在项目目录启动，也可以在 QingCode 专用空目录（如 `~/.qingcode/cli-prewarm`）启动，并只为该目录附加进程级信任覆盖（如 Codex 的 `-c projects=...`）或确认该目录的信任提示。领取时可用 CLI 的切换目录命令切到目标项目并核对当前目录，核对失败就结束该进程，在目标目录正常启动。遇到登录、升级或目标项目信任提示时，交给用户处理或回退为正常启动，不代答。未领取的进程在声明撤销或过期时结束。
+- **状态识别**：daemon 读取终端输出中的 [OSC 7501 Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)，CLI 发出能力查询 `OSC 7501;?` 时只回答终端支持的状态与类型，不写入其他输入。CLI 自报的运行中、等待审批、等待回答、需要登录、完成与出错用于标签和侧栏提示，不代答审批（R7），说明文字不写日志。Windows ConPTY 会丢弃输入中的 OSC 应答，pi 终端因此设置官方的进程级环境变量 `PI_PROGRAM_STATUS=1` 直接自报。没有自报时 Agent 终端按输出节奏推断运行中。实现见 [programStatus.ts](../packages/server/src/terminal/programStatus.ts)。
 - **附件**：粘贴或拖入的文件写到项目内 `.qingcode/terminal-paste/`（目录自带 `.gitignore`），再把路径粘贴进 CLI 输入框，由用户决定是否发送。
 
 ## 3. 身份与认证
@@ -147,6 +148,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 
 - 可执行文件只做**解析**（参数 → PATH → 常见安装目录），不自动下载、不自动安装、不自动升级。升级只提示用户用其原安装方式（npm / 官方安装器 / brew 等）执行。
 - 例外：「设置 → Agent」在检测到未安装时提供用户确认后的一次性安装（`agent.install`，仅本机 IPC 与 SSH）。只运行 `npm install --global <官方包>@latest --registry=<官方源或 npmmirror 镜像>`，包名与源地址为常量（`packages/protocol/src/agentInstall.ts`），确认框展示完整命令；不改包内容、不打包分发二进制（R5）、不安装后自动登录或开会话（R2、R9）。npm 原始输出不进日志，只把裁剪后的错误行返回发起方。
+- 新版本提示（`agent.updates`）：读取已安装程序的 `--version`，再用 `npm view <官方包> version` 或 registry 的公开 `latest` 接口查询最新版本，每个 Agent 与源每天最多联网一次，失败缓存一小时。按程序真实路径识别安装方式：npm 全局安装可走上面的确认安装流程升级，Claude 官方安装器提示 `claude update`，Homebrew 提示对应的 `brew upgrade` 命令，其余只显示版本。不开会话、不触发 hooks（R9），不自动升级（R5）。
 - 安装检测只检查文件是否存在或运行官方 CLI 的 `--version`。认证状态由目标机按需查询，沿用对话的运行用户、程序路径、配置目录和环境。同一个 Agent、程序路径、配置目录和 pi 提供方的结果可供各端复用一分钟。手动检测可跳过已有结果，并发的同一探测共用在途查询。配对手机可保存状态枚举和 pi 提供方，按电脑和目标隔离。打开新建对话时核对电脑的上次检测结果，缺少匹配记录时才探测相应 Agent。检测失败可手动重试。
 - Codex 优先复用相同配置的现有 app-server，调用 [`account/read`](https://learn.chatgpt.com/docs/app-server#1-check-auth-state) 并设置 `refreshToken: false`，其余情况运行 [`codex login status`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-login)。pi 1.6.0 及以上按指定提供方运行 [`pi auth check --provider <id> --json --no-refresh --offline`](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md#authentication-commands)。
 - Claude 2.1.268 及以上通过官方 `claude auth status --json` 只读查询认证状态，按 §3.2 处理结果。见 [认证检测代码](../packages/server/src/workspace/agents/authStatus.ts)。

@@ -1,6 +1,6 @@
 import type { TermInfo } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, hasUnlistedAgentTerminal, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -14,6 +14,16 @@ const entry = (patch: Partial<AgentTerminalEntry>): AgentTerminalEntry => ({
 const thread = (id: string, createdAt: number, agent: 'codex' | 'claude' = 'codex', cwd = '/repo') => ({ id, agent, cwd, createdAt })
 
 describe('侧栏对话与 Agent 终端的关联', () => {
+  it('终端会话还没进入对话列表时需要加快刷新', () => {
+    const listed = [{ id: 's1', agent: 'claude' as const }, { id: 'c1', agent: 'codex' as const }]
+    expect(hasUnlistedAgentTerminal([entry({ sessionId: 's1' })], listed, {})).toBe(false)
+    expect(hasUnlistedAgentTerminal([entry({ sessionId: 's2' })], listed, {})).toBe(true)
+    // Codex 新会话未认领前 id 未知，认领后按绑定判断。
+    expect(hasUnlistedAgentTerminal([entry({ kind: 'codex' })], listed, {})).toBe(true)
+    expect(hasUnlistedAgentTerminal([entry({ kind: 'codex' })], listed, { t1: 'c1' })).toBe(false)
+    expect(hasUnlistedAgentTerminal([], listed, {})).toBe(false)
+  })
+
   it('只收录仍在运行的 Agent 终端', () => {
     const entries = agentTerminalEntries([
       term({ termId: 'shell' }),
@@ -21,6 +31,18 @@ describe('侧栏对话与 Agent 终端的关联', () => {
       term({ termId: 'win', backend: 'conpty', cwd: 'D:\\repo', agent: { kind: 'claude', sessionId: 's1' } }),
     ])
     expect(entries).toEqual([{ termId: 'win', cwd: 'D:\\repo', windows: true, kind: 'claude', sessionId: 's1', startedAt: 10_000 }])
+  })
+
+  it('运行状态取 term.list 的初值，再随 term.activity 更新', () => {
+    const store = useAgentTerminals.getState()
+    store.setEntries('target', agentTerminalEntries([
+      term({ termId: 'a', agent: { kind: 'claude', sessionId: 's1' }, busy: true }),
+      term({ termId: 'b', agent: { kind: 'claude', sessionId: 's2' }, busy: false }),
+    ]))
+    expect(useAgentTerminals.getState().busy.target).toEqual({ a: true })
+    store.setBusy('target', 'a', false)
+    store.setBusy('target', 'b', true)
+    expect(useAgentTerminals.getState().busy.target).toEqual({ a: false, b: true })
   })
 
   it('预设会话 id 与 Codex 直接续接按 id 关联', () => {

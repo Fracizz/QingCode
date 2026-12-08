@@ -1,14 +1,16 @@
 // 侧栏对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，
 // 但点击时聚焦它所在的终端，不在对话里续用同一会话，避免与仍在运行的 CLI 同写。
-import type { AgentKind, TermInfo } from '@qn/protocol'
+import type { AgentKind, TermActivityEvt, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { sessionKey } from '../../lib/agents'
 import type { ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
+import { useThreadPrefs } from '../../store/threadPrefs'
 import { useTargets } from '../../store/targets'
-import { serverCall } from '../workspace/serverCall'
+import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { terminalPathKey } from './terminalModel'
+import { rememberTerminalUrl } from './terminalStatus'
 
 /** 目标上一个仍在运行的 Agent 终端。 */
 export type AgentTerminalEntry = {
@@ -21,6 +23,8 @@ export type AgentTerminalEntry = {
   from?: string
   fork?: boolean
   startedAt: number
+  /** CLI 正在工作 */
+  busy?: true
 }
 
 /** 终端在列表里对应的会话：键为 `${agent}:${threadId}`。 */
@@ -30,8 +34,23 @@ export type AgentTerminalLinks = Record<string, { termId: string; cwd: string }>
 const START_SKEW_MS = 2000
 /** 有 Agent 终端在运行时，按此间隔同步终端列表并刷新对话列表。 */
 export const AGENT_TERMINAL_POLL_MS = 15_000
+/** 有终端的会话还没出现在对话列表里（刚启动、刚发出第一条消息）时，改用这个更短的间隔，让新对话及时进入列表。 */
+export const AGENT_TERMINAL_FAST_POLL_MS = 3_000
 
 export const agentThreadKey = (agent: AgentKind, threadId: string) => `${agent}:${threadId}`
+
+/** 是否有 Agent 终端的会话尚未出现在对话列表中（会话 id 未知，或已知但列表里还没有）。 */
+export function hasUnlistedAgentTerminal(
+  entries: readonly AgentTerminalEntry[],
+  threads: readonly Pick<ThreadSummary, 'id' | 'agent'>[],
+  bindings: Readonly<Record<string, string>>,
+): boolean {
+  const listed = new Set(threads.map((thread) => agentThreadKey(thread.agent, thread.id)))
+  return entries.some((entry) => {
+    const id = entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+    return !id || !listed.has(agentThreadKey(entry.kind, id))
+  })
+}
 
 export function agentTerminalEntries(terminals: readonly TermInfo[]): AgentTerminalEntry[] {
   return terminals.flatMap((info) => info.agent && info.alive ? [{
@@ -43,6 +62,7 @@ export function agentTerminalEntries(terminals: readonly TermInfo[]): AgentTermi
     ...(info.agent.from ? { from: info.agent.from } : {}),
     ...(info.agent.fork ? { fork: true } : {}),
     startedAt: info.startedAt,
+    ...(info.busy ? { busy: true as const } : {}),
   }] : [])
 }
 
@@ -96,40 +116,85 @@ type AgentTerminalsState = {
   bindings: Record<string, Record<string, string>>
   /** 目标 → 列表行与终端的关联 */
   links: Record<string, AgentTerminalLinks>
+  /** 目标 → 正在工作的终端；term.list 给初值，evt term.activity 实时更新 */
+  busy: Record<string, Record<string, boolean>>
+  /** 目标 → 终端里 Agent 的状态（含普通终端里手动运行、会自报状态的 CLI） */
+  status: Record<string, Record<string, TermAgentStatus>>
+  /** 目标 → 终端输出里发现的本地服务地址，旧的在前 */
+  urls: Record<string, Record<string, string[]>>
   /** 递增后立即重新同步，用于终端面板新建或关闭标签之后 */
   revision: number
   setEntries: (targetId: string, entries: AgentTerminalEntry[]) => void
   relink: (targetId: string) => void
+  setBusy: (targetId: string, termId: string, busy: boolean) => void
+  /** 用 term.list 的结果整体替换该目标的状态与地址 */
+  syncTerminals: (targetId: string, terminals: readonly TermInfo[]) => void
+  setStatus: (targetId: string, termId: string, status: TermAgentStatus | undefined) => void
+  addUrl: (targetId: string, termId: string, url: string) => void
   bump: () => void
 }
 
 /** 目标上已加载的会话；本客户端在对话里创建或打开过的 Codex 会话不参与终端认领。 */
 function targetThreads(targetId: string): ThreadSummary[] {
-  const { threadLists, sessions } = useCodex.getState()
+  const opened = useCodex.getState().sessions[sessionKey(targetId, 'codex')]?.state.threads ?? {}
+  return loadedThreads(targetId).filter((thread) => thread.agent !== 'codex' || !(thread.id in opened))
+}
+
+/** 目标上各对话列表已加载的全部会话。 */
+function loadedThreads(targetId: string): ThreadSummary[] {
   const prefix = JSON.stringify([targetId]).slice(0, -1) + ','
-  const opened = sessions[sessionKey(targetId, 'codex')]?.state.threads ?? {}
-  return Object.entries(threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
-    .filter((thread) => thread.agent !== 'codex' || !(thread.id in opened))
+  return Object.entries(useCodex.getState().threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
 }
 
 export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   entries: {},
   bindings: {},
   links: {},
+  busy: {},
+  status: {},
+  urls: {},
   revision: 0,
   setEntries: (targetId, entries) => {
-    set((state) => ({ entries: { ...state.entries, [targetId]: entries } }))
+    const busy = Object.fromEntries(entries.filter((entry) => entry.busy).map((entry) => [entry.termId, true]))
+    set((state) => ({ entries: { ...state.entries, [targetId]: entries }, busy: { ...state.busy, [targetId]: busy } }))
     get().relink(targetId)
   },
   relink: (targetId) => {
     const state = get()
     const { links, bindings } = bindAgentTerminals(state.entries[targetId] ?? [], targetThreads(targetId), state.bindings[targetId] ?? {})
+    // 记住在终端里运行过的会话，CLI 关闭后侧栏仍保留灰色终端图标。
+    useThreadPrefs.getState().markTerminal(targetId, Object.keys(links))
     if (JSON.stringify(links) === JSON.stringify(state.links[targetId] ?? {})
       && JSON.stringify(bindings) === JSON.stringify(state.bindings[targetId] ?? {})) return
     set({ links: { ...state.links, [targetId]: links }, bindings: { ...state.bindings, [targetId]: bindings } })
   },
+  setBusy: (targetId, termId, busy) => {
+    if ((get().busy[targetId]?.[termId] === true) === busy) return
+    set((state) => ({ busy: { ...state.busy, [targetId]: { ...state.busy[targetId], [termId]: busy } } }))
+  },
+  syncTerminals: (targetId, terminals) => set((state) => ({
+    busy: { ...state.busy, [targetId]: Object.fromEntries(terminals.filter((info) => info.busy).map((info) => [info.termId, true])) },
+    status: { ...state.status, [targetId]: Object.fromEntries(terminals.flatMap((info) => info.status ? [[info.termId, info.status]] : [])) },
+    urls: { ...state.urls, [targetId]: Object.fromEntries(terminals.flatMap((info) => info.urls?.length ? [[info.termId, info.urls]] : [])) },
+  })),
+  setStatus: (targetId, termId, status) => {
+    const current = get().status[targetId]?.[termId]
+    if (JSON.stringify(current) === JSON.stringify(status)) return
+    set((state) => {
+      const { [termId]: _previous, ...rest } = state.status[targetId] ?? {}
+      return { status: { ...state.status, [targetId]: status ? { ...rest, [termId]: status } : rest } }
+    })
+  },
+  addUrl: (targetId, termId, url) => set((state) => ({
+    urls: { ...state.urls, [targetId]: { ...state.urls[targetId], [termId]: rememberTerminalUrl(state.urls[targetId]?.[termId], url) } },
+  })),
   bump: () => set((state) => ({ revision: state.revision + 1 })),
 }))
+
+/** 终端里 Agent 的状态；没有时为 undefined。 */
+export function useTerminalStatus(targetId: string, termId: string | undefined): TermAgentStatus | undefined {
+  return useAgentTerminals((state) => termId ? state.status[targetId]?.[termId] : undefined)
+}
 
 /**
  * 终端 → 关联会话的标题。会话在 CLI 里重命名（如 Claude 的 /rename）后，
@@ -165,6 +230,11 @@ export function useAgentTerminalLink(targetId: string, agent: AgentKind, threadI
   return useAgentTerminals((state) => state.links[targetId]?.[agentThreadKey(agent, threadId)] ?? null)
 }
 
+/** 终端里的 CLI 是否正在工作。 */
+export function useAgentTerminalBusy(targetId: string, termId: string | undefined): boolean {
+  return useAgentTerminals((state) => termId ? state.busy[targetId]?.[termId] === true : false)
+}
+
 /**
  * 当前目标的 Agent 终端同步：切换项目、终端面板变化或窗口回到前台时读取终端列表；
  * 当前项目有 Agent 终端在运行时定期刷新对话列表，让 CLI 新写的会话出现在侧栏。
@@ -174,6 +244,20 @@ export function useAgentTerminalSync(): void {
   const cwd = useCodex((state) => state.currentCwd)
   const ready = useTargets((state) => (targetId ? state.states[targetId]?.state === 'ready' : false))
   const revision = useAgentTerminals((state) => state.revision)
+
+  useEffect(() => {
+    const stopActivity = onServerEvt<TermActivityEvt>('term.activity', (eventTargetId, { termId, busy, status }) => {
+      useAgentTerminals.getState().setBusy(eventTargetId, termId, busy)
+      useAgentTerminals.getState().setStatus(eventTargetId, termId, status)
+    })
+    const stopUrl = onServerEvt<TermUrlEvt>('term.url', (eventTargetId, { termId, url }) => {
+      useAgentTerminals.getState().addUrl(eventTargetId, termId, url)
+    })
+    return () => {
+      stopActivity()
+      stopUrl()
+    }
+  }, [])
 
   useEffect(() => {
     // 对话列表更新后重新认领 Codex 终端的会话。
@@ -193,6 +277,7 @@ export function useAgentTerminalSync(): void {
       try {
         const { terminals } = await serverCall(targetId, 'term.list', {})
         entries = agentTerminalEntries(terminals)
+        useAgentTerminals.getState().syncTerminals(targetId, terminals)
       } catch {
         // 旧版 Server 不支持终端或连接中断：保留上次结果，下次同步再试。
       }
@@ -200,8 +285,12 @@ export function useAgentTerminalSync(): void {
       if (entries) useAgentTerminals.getState().setEntries(targetId, entries)
       const active = (entries ?? useAgentTerminals.getState().entries[targetId] ?? [])
         .filter((entry) => !cwd || samePath(entry, cwd))
-      if (refresh && active.length && cwd) void useCodex.getState().refreshThreads({ targetId, cwd })
-      if (active.length && !document.hidden) timer = setTimeout(() => void sync(true), AGENT_TERMINAL_POLL_MS)
+      if (refresh && active.length && cwd) await useCodex.getState().refreshThreads({ targetId, cwd }).catch(() => undefined)
+      if (!current) return
+      if (active.length && !document.hidden) {
+        const unlisted = hasUnlistedAgentTerminal(active, loadedThreads(targetId), useAgentTerminals.getState().bindings[targetId] ?? {})
+        timer = setTimeout(() => void sync(true), unlisted ? AGENT_TERMINAL_FAST_POLL_MS : AGENT_TERMINAL_POLL_MS)
+      }
     }
     const onVisible = () => {
       if (!document.hidden) void sync(true)

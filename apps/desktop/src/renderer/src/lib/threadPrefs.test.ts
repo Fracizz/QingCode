@@ -98,6 +98,11 @@ describe('parseThreadPrefs', () => {
     expect(parsed.local?.revisionTurns).toEqual({ 'codex:fork': 'revised-turn' })
   })
 
+  it('恢复在终端里运行过的会话', () => {
+    const parsed = parseThreadPrefs('{"local":{"terminal":{"claude:a":true,"claude:b":1}}}')
+    expect(parsed.local?.terminal).toEqual({ 'claude:a': true })
+  })
+
   it('损坏的 JSON 返回空', () => {
     expect(parseThreadPrefs('{')).toEqual({})
     expect(parseThreadPrefs(null)).toEqual({})

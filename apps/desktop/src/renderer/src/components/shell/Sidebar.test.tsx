@@ -823,12 +823,16 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
   const originalUi = useUi.getState()
+  const originalSettings = useSettings.getState().settings
   const collapsedKey = 'qn-sidebar-collapsed-targets'
   const layoutKey = 'qn-sidebar-workspace-layout'
   const originalCollapsed = localStorage.getItem(collapsedKey)
   const originalLayout = localStorage.getItem(layoutKey)
   const remote: SshTarget = { id: 'search-remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
   const project: Project = { id: 'alpha', targetId: remote.id, name: 'Alpha', path: '/D:/Work/Alpha', lastOpenedAt: 0, trusted: true }
+  // Claude 默认在终端中打开；这里验证对话内打开，显式设为对话模式。
+  useSettings.setState({ settings: { ...originalSettings, agents: { ...originalSettings.agents,
+    [remote.id]: { claude: { enabled: true, conversationMode: 'chat' } } } } })
   const projectTreeKey = `qn.projects.tree.${remote.id}`
   const originalProjectTree = localStorage.getItem(projectTreeKey)
   const hidden = { ...project, id: 'hidden', name: '隐藏项目', path: '/hidden', hidden: true }
@@ -1039,6 +1043,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScroll)
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
     useUi.setState(originalUi, true)
+    useSettings.setState({ settings: originalSettings })
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)

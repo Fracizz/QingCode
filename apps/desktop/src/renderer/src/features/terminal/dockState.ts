@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import type { CodexState } from '../../store/codexState'
+import { normalizeSplits, type SplitGroup } from './terminalSplit'
 
 export const TERMINAL_SHORTCUT = 'Ctrl+`'
 export const DEFAULT_TERMINAL_HEIGHT = 264
@@ -15,7 +16,8 @@ const OWNERS_KEY = 'qn-terminal-owners'
 type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
 /** 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。 */
 export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string }
-type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string }
+/** order 为拖动排序后的标签 termId 顺序；splits 为分屏组。 */
+type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
 
 export function terminalScope(targetId: string | null, cwd: string | null): string {
@@ -44,12 +46,15 @@ function readPreferences(): Record<string, TerminalPreferences> {
     const saved: Record<string, TerminalPreferences> = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')
     return Object.fromEntries(Object.entries(saved).slice(-100).flatMap(([scope, value]) => {
       if (!value || typeof value !== 'object') return []
-      const { height, expanded, activeId } = value
+      const { height, expanded, activeId, order, splits } = value
       return [[scope, {
         height: typeof height === 'number' && Number.isFinite(height)
           ? Math.max(MIN_TERMINAL_HEIGHT, Math.min(MAX_TERMINAL_HEIGHT, height)) : undefined,
         expanded: expanded === true,
         activeId: typeof activeId === 'string' ? activeId : undefined,
+        order: Array.isArray(order)
+          ? order.filter((termId): termId is string => typeof termId === 'string').slice(0, 100) : undefined,
+        splits: Array.isArray(splits) ? normalizeSplits(splits.slice(0, 50)) : undefined,
       }]]
     }))
   } catch {

@@ -509,13 +509,14 @@ export function mountTerminalSession(
         update({ writable: false, attaching: false })
       }
     },
-    setVisible(next: boolean) {
+    /** focus 为 false 时只显示不抢焦点：分屏里同时显示多块，只有当前块获得键盘焦点。 */
+    setVisible(next: boolean, focus = true) {
       if (visible && !next) {
         visibilityVersion += 1
         publishSnapshot()
       }
       visible = next
-      if (visible) terminal.focus()
+      if (visible && focus) terminal.focus()
       scheduleFit()
     },
     copy,

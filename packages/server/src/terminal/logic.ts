@@ -262,17 +262,27 @@ export function defaultShell(env: NodeJS.ProcessEnv, platform = process.platform
   return typeof shell === 'string' && shell.startsWith('/') && !hasNul(shell) ? shell : '/bin/sh'
 }
 
+/**
+ * Windows 目标的 daemon 经 SSH 拉起时会继承这些变量。终端由 daemon 自己的 ConPTY 承载，输出经 exec 管道回传，
+ * 不经过 sshd 的会话 ConPTY；留着它们会让 Claude Code 误判为「Windows over SSH」而关掉全屏渲染，
+ * 进而 /focus、viewMode=focus 都无法生效。
+ */
+const WINDOWS_SSH_SESSION_ENV = new Set(['SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'])
+
 /** 子进程环境：daemon 环境 + 客户端 env，再补终端必需变量。 */
 export function buildEnv(
   base: NodeJS.ProcessEnv,
   extra: Record<string, string>,
   cols: number,
   rows: number,
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const out: Record<string, string> = {}
+  const windows = platform === 'win32'
   for (const [key, value] of Object.entries(base)) {
     // ELECTRON_RUN_AS_NODE 会让终端里启动的 electron 程序退化成 node。
-    if (typeof value === 'string' && !DAEMON_ENV_RE.test(key) && !isInheritedAgentSessionEnv(key)) {
+    if (typeof value === 'string' && !DAEMON_ENV_RE.test(key) && !isInheritedAgentSessionEnv(key)
+      && !(windows && WINDOWS_SSH_SESSION_ENV.has(key.toUpperCase()))) {
       out[key] = value
     }
   }

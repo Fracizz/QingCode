@@ -59,13 +59,15 @@ export type {
 
 export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities, PiExtensionUi } from './agents'
-export { AGENT_CONVERSATION_MODES, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId } from './agentTerminal'
+export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId } from './agentTerminal'
 export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 export {
   AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
   agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
 } from './agentInstall'
 export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
+export { AGENT_UPDATES_CACHE_MS, AGENT_UPDATES_FAILURE_CACHE_MS } from './agentUpdates'
+export type { AgentUpdateInfo, AgentUpdateMethod, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
 export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 export * from './usageReports'
@@ -109,6 +111,11 @@ export type {
   TermSnapshot,
   TermAttachParams,
   TermAttachResult,
+  TermActivityEvt,
+  TermAgentState,
+  TermAgentBlockKind,
+  TermAgentStatus,
+  TermUrlEvt,
   TermDataEvt,
   TermExitEvt,
   TermResizedEvt,

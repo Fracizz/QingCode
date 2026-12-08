@@ -26,6 +26,9 @@ it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才�
     const method = (args as { method?: string })?.method
     if (method === 'agent.probe') return { found: true, path: 'C:\\bin\\claude.exe' }
     if (method === 'agent.authStatus') return { status: 'loggedIn' }
+    if (method === 'agent.updates') return { checkedAt: 1, agents: [
+      { agent: 'claude', installed: '1.0.0', latest: '2.0.0', updateAvailable: true, method: 'native', command: 'claude update' },
+    ] }
     return {}
   })
   const previousTargets = useTargets.getState()
@@ -55,8 +58,11 @@ it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才�
     expect(host.querySelector('[aria-label="目标机"]')?.textContent).toBe('WinDev')
     const target = host.querySelector<HTMLElement>('section[aria-label="WinDev"]')!
     expect(target).toBeTruthy()
-    // 选中的目标已连接时自动检测三个 Agent，折叠行显示版本和安装状态。
-    expect(call).toHaveBeenCalledTimes(3)
+    // 选中的目标已连接时自动检测三个 Agent，并读取一次新版本信息（daemon 每天最多联网一次）。
+    expect(call).toHaveBeenCalledTimes(4)
+    expect(call).toHaveBeenCalledWith('server.req', {
+      targetId: 'remote', method: 'agent.updates', params: { claudePath: 'C:\\bin\\claude.exe' },
+    })
     expect(call).toHaveBeenCalledWith('server.req', {
       targetId: 'remote', method: 'agent.probe', params: { agent: 'claude', path: 'C:\\bin\\claude.exe' },
     })
@@ -64,6 +70,7 @@ it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才�
     const summary = Array.from(target.querySelectorAll('summary'))
       .find((item) => item.textContent?.startsWith('Claude'))!
     const row = summary.parentElement!
+    expect(summary.textContent).toContain('可升级到 2.0.0')
     expect(row).toHaveProperty('open', false)
     await act(() => summary.click())
     expect(row).toHaveProperty('open', true)

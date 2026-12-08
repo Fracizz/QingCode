@@ -5,7 +5,7 @@
 ## 实现范围
 
 - **协议与 server**：`term.open` 可带 `agent`（类型、设置里的路径与配置目录、`from` 续接、`fork` 分支），`TermInfo.agent` 回报 Agent 类型和预设会话 id。官方参数集中在 `packages/protocol/src/agentTerminal.ts`，启动计划在 `packages/server/src/terminal/agentLaunch.ts`。POSIX 在登录 Shell 里运行，Windows 用 PowerShell `-NoExit` 的 `&` 调用，CLI 退出后留在 Shell。所有终端剔除继承的 Agent 会话环境变量。
-- **设置**：「设置 → Agent」每个连接两行。「在终端中打开」勾选 Agent（`AgentPrefs.conversationMode`，只存 `terminal`）；「终端预热」开关（`AppSettings.terminalPrewarm[targetId]`，只存开启）。
+- **设置**：「设置 → 终端」按目标机两行。「在终端中打开」勾选 Agent（`AgentPrefs.conversationMode`，只存与默认不同的值；默认 Claude 为终端、Codex 与 pi 为对话，见 `DEFAULT_AGENT_CONVERSATION_MODES`）；「终端预热」开关（`AppSettings.terminalPrewarm[targetId]`，只存开启）。
 - **电脑入口**：`features/terminal/agentConversation.ts` 的 `startConversation` 统一分流 Ctrl+N、侧栏、顶栏菜单、项目「新对话」和命令面板。终端面板「＋」旁下拉菜单启动任一已启用 Agent，标签显示 Agent。侧栏对话菜单「在终端中继续」以 `from` + `fork` 打开终端；Agent 终端标签栏「在对话中继续」调用官方 `thread/fork`，Codex 按终端启动后更新的最新同类会话匹配。
 - **电脑终端增强**：粘贴剪贴板文件或截图、拖入文件（远程目标上传到 `.qingcode/terminal-paste/<批次>/`，本机直接用原路径），大段粘贴询问，长文本面板，导出纯文本，Agent 终端 `Shift+Enter` 换行（Claude、Codex 发 `Esc+CR`，pi 发 CSI-u）。
 - **终端预热**：桌面 `useTerminalPrewarm` 在当前项目、设置或连接变化时调用 `term.prewarm` 声明一个 Shell 加勾选的 Agent，每 5 分钟续期，离开项目或关闭时撤销。daemon（`packages/server/src/terminal/prewarm.ts`、`manager.ts`）维护隐藏终端：不出现在 `term.list`、不可按 id 操作；`term.open` 规格一致时直接领取（沿用调用方指定的 `termId`，按请求尺寸 resize，`startedAt` 取领取时刻，保留 Claude 预设会话 id），随后补位；最多 2 个项目，10 分钟未续期过期，异常退出按 30 秒、2 分钟、5 分钟重试。任何领取失败都回退为正常启动。Claude 改为跨项目预热：daemon 在 `~/.qingcode/cli-prewarm` 启动（专用目录首次信任提示自动确认一次，登录类提示不代答），输出静止 1 秒且启动满 2 秒后可领取；任一项目的 Claude 终端领取时先输入 `/cd <目录>` 再回车，见到「Moved to <目录>」才交给用户，5 秒未确认就结束该进程在目标目录正常启动。目录含空白或引号时不走跨项目领取。所有项目撤销声明 15 秒后才结束，切换项目不重启。Codex、pi 仍按项目预热。
