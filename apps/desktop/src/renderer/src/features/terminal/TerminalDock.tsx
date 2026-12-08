@@ -15,7 +15,7 @@ import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
-import { DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
+import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
 import { restoreTerminalTabs } from './terminalModel'
 
 const TerminalView = lazy(() => import('./TerminalView'))
@@ -35,19 +35,27 @@ function TerminalTab({ visible, ...props }: {
   )
 }
 
-function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cwd: string; open: boolean; expanded: boolean }) {
-  const scope = terminalScope(targetId, cwd)
+function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
+  targetId: string; cwd: string; scope: string; open: boolean; expanded: boolean
+}) {
+  const projectScope = terminalScope(targetId, cwd)
   const ready = useTargets((state) => state.states[targetId]?.state === 'ready')
   const newRequest = useTerminalDock((state) => state.newRequest)
-  const [state, setState] = useState<{ tabs: TermInfo[]; activeId: string | null }>({ tabs: [], activeId: null })
+  const owners = useTerminalDock((state) => state.owners[targetId])
+  const rememberedTab = useTerminalDock((state) => state.preferences[scope]?.activeId)
+  const [terminals, setTerminals] = useState<TermInfo[]>([])
+  const { tabs, activeId } = restoreTerminalTabs(
+    terminals.filter(({ termId }) => (owners?.[termId] ?? projectScope) === scope), cwd, rememberedTab ?? null,
+  )
   const [loading, setLoading] = useState(ready)
   const [busy, setBusy] = useState(false)
-  const [warning, setWarning] = useState<string | null>(null)
+  const [warning, setWarning] = useState<{ scope: string; message: string } | null>(null)
   const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
+  const changes = useRef(0)
 
   useEffect(() => {
     mounted.current = true
@@ -55,26 +63,22 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   }, [])
 
   useEffect(() => {
-    if (state.activeId) useTerminalDock.getState().remember(scope, { activeId: state.activeId })
-  }, [scope, state.activeId])
-
-  useEffect(() => {
     if (!ready || !open) return
     // 收起时保留屏幕，重新展开时从目标同步其他客户端对标签的改动。
     let current = true
+    const version = changes.current
     listing.current = true
     setLoading(true)
     setWarning(null)
     setUnsupported(false)
     void serverCall(targetId, 'term.list', {}).then(({ terminals }) => {
-      if (current) setState((previous) => restoreTerminalTabs(terminals, cwd,
-        previous.activeId ?? useTerminalDock.getState().preferences[scope]?.activeId ?? null))
+      if (current && version === changes.current) setTerminals(terminals)
     }).catch((err: unknown) => {
       if (!current) return
       const olderServer = err instanceof BackendCallError && err.code === 'method'
       setUnsupported(olderServer)
-      setWarning(olderServer ? t('此目标的 Server 版本不支持终端，请更新目标 Server 后重新连接。')
-        : translateMessage(friendlyError(err, t('读取终端列表失败'))))
+      setWarning({ scope, message: olderServer ? t('此目标的 Server 版本不支持终端，请更新目标 Server 后重新连接。')
+        : translateMessage(friendlyError(err, t('读取终端列表失败'))) })
     }).finally(() => {
       if (current) {
         listing.current = false
@@ -85,51 +89,54 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
       current = false
       listing.current = false
     }
-  }, [targetId, cwd, scope, ready, open, reload])
+  }, [targetId, scope, ready, open, reload])
 
   const create = useCallback(async (agent?: TerminalAgentRequest) => {
     setBusy(true)
     setWarning(null)
+    const dock = useTerminalDock.getState()
+    const termId = scope === projectScope ? undefined : crypto.randomUUID()
+    // 先登记归属，切换对话后并行返回的 term.list 也能正确识别新标签。
+    if (termId) dock.rememberOwner(targetId, termId, scope)
     try {
       // Agent 终端只传类型、续接会话与设置里的路径，启动命令由目标 server 按官方参数拼装。
       const launch = agent ? terminalAgentLaunch(useSettings.getState().settings, targetId, agent) : undefined
-      const info = await serverCall(targetId, 'term.open', { cwd, ...(launch ? { agent: launch } : {}) })
+      const info = await serverCall(targetId, 'term.open', { cwd, ...(termId ? { termId } : {}), ...(launch ? { agent: launch } : {}) })
+      changes.current++
+      dock.remember(scope, { activeId: info.termId })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
       if (mounted.current) {
-        setState((previous) => ({
-          tabs: [...previous.tabs.filter((tab) => tab.termId !== info.termId), info],
-          activeId: info.termId,
-        }))
+        setTerminals((previous) => [...previous.filter((tab) => tab.termId !== info.termId), info])
       }
     } catch (err) {
-      if (mounted.current) setWarning(translateMessage(friendlyError(err, t('新建终端失败'))))
+      if (mounted.current) setWarning({ scope, message: translateMessage(friendlyError(err, t('新建终端失败'))) })
     } finally {
       if (mounted.current) setBusy(false)
     }
-  }, [targetId, cwd])
+  }, [targetId, cwd, scope, projectScope])
 
   useEffect(() => {
-    if (!open || !newRequest || newRequest.targetId !== targetId || newRequest.cwd !== cwd) return
+    if (!open || newRequest?.scope !== scope) return
     if (ready && (listing.current || loading || busy)) return
     // 先消费请求，避免同一次点击在重新运行 effect 时重复建终端。
     if (useTerminalDock.getState().newRequest !== newRequest) return
     useTerminalDock.setState({ newRequest: null })
     if (ready && !unsupported) void create(newRequest.agent)
-  }, [open, newRequest, targetId, cwd, ready, loading, busy, unsupported, create])
+  }, [open, newRequest, scope, ready, loading, busy, unsupported, create])
 
   const close = async (termId: string) => {
     setBusy(true)
     setWarning(null)
     try {
       await serverCall(targetId, 'term.close', { termId })
+      changes.current++
       if (mounted.current) {
-        setState((previous) => restoreTerminalTabs(
-          previous.tabs.filter((tab) => tab.termId !== termId), cwd, previous.activeId,
-        ))
+        setTerminals((previous) => previous.filter((tab) => tab.termId !== termId))
       }
+      useTerminalDock.getState().rememberOwner(targetId, termId)
     } catch (err) {
-      if (mounted.current) setWarning(translateMessage(friendlyError(err, t('关闭终端失败'))))
+      if (mounted.current) setWarning({ scope, message: translateMessage(friendlyError(err, t('关闭终端失败'))) })
     } finally {
       if (mounted.current) setBusy(false)
     }
@@ -139,11 +146,11 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   const settings = useSettings((state) => state.settings)
   const availability = useCodex((state) => state.agents[targetId])
   const launchable = terminalAgents(settings, targetId, availability)
-  const activeTab = state.tabs.find((tab) => tab.termId === state.activeId)
+  const activeTab = tabs.find((tab) => tab.termId === activeId)
   const continueInChat = async (info: TermInfo) => {
     setWarning(null)
     const error = await continueTerminalInChat(targetId, cwd, info)
-    if (error && mounted.current) setWarning(error)
+    if (error && mounted.current) setWarning({ scope, message: error })
   }
 
   return (
@@ -152,10 +159,10 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
         <Terminal size={14} className="ml-1 shrink-0 text-qn-muted" aria-hidden />
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
         <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {state.tabs.map((info, index) => {
+          {tabs.map((info, index) => {
             const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
             const label = `${name} ${index + 1}`
-            const active = info.termId === state.activeId
+            const active = info.termId === activeId
             return (
               <div key={info.termId} className={cn('flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : 'text-qn-muted')}>
                 <button
@@ -163,7 +170,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
                   className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
                   aria-pressed={active}
                   data-qn-tip={label}
-                  onClick={() => setState((previous) => ({ ...previous, activeId: info.termId }))}
+                  onClick={() => useTerminalDock.getState().remember(scope, { activeId: info.termId })}
                 >
                   {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
                   {label}
@@ -218,23 +225,23 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
         </IconButton>
       </div>
       {!ready && <div className="shrink-0 px-3 py-1 text-ui-sm text-qn-warn" role="status">{t('目标未连接')}</div>}
-      {warning && (
+      {warning?.scope === scope && (
         <div className="shrink-0 px-2 pt-2">
           <ErrorNote
-            message={warning}
+            message={warning.message}
             onRetry={ready && !busy ? () => setReload((previous) => previous + 1) : undefined}
             onClose={() => setWarning(null)}
           />
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        {ready && loading && !state.tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
-        {!state.tabs.length && !(ready && loading) && !unsupported && (
+        {ready && loading && !tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
+        {!tabs.length && !(ready && loading) && !unsupported && (
           <EmptyState>{ready ? t('点击新建终端，在当前项目中启动 shell。') : t('连接目标后可打开终端。')}</EmptyState>
         )}
-        {state.tabs.map((info) => (
+        {tabs.map((info) => (
           <TerminalTab key={`${info.termId}:${info.startedAt}`} targetId={targetId} cwd={cwd} info={info} ready={ready}
-            visible={open && info.termId === state.activeId} actionsHost={actionsHost} />
+            visible={open && info.termId === activeId} actionsHost={actionsHost} />
         ))}
       </div>
     </>
@@ -242,26 +249,27 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
 }
 
 export function TerminalDock() {
-  const open = useTerminalDock((state) => state.open)
   const targetId = useCodex((state) => state.currentTargetId)
   const cwd = useCodex((state) => state.currentCwd)
-  const scope = terminalScope(targetId, cwd)
+  const projectScope = terminalScope(targetId, cwd)
+  const scope = useCodex(currentTerminalScope)
+  const open = useTerminalDock((state) => state.openScopes.has(scope))
   const prefs = useTerminalDock((state) => state.preferences[scope])
   const expanded = open && prefs?.expanded === true
   const height = prefs?.height ?? DEFAULT_TERMINAL_HEIGHT
-  const [visitedScope, setVisitedScope] = useState<string | null>(null)
+  const [visitedProject, setVisitedProject] = useState<string | null>(null)
 
   useEffect(() => {
     const { newRequest } = useTerminalDock.getState()
-    if (newRequest && (newRequest.targetId !== targetId || newRequest.cwd !== cwd)) {
+    if (newRequest && newRequest.scope !== scope) {
       useTerminalDock.setState({ newRequest: null })
     }
-  }, [targetId, cwd])
+  }, [scope])
 
   useEffect(() => {
-    if (open) setVisitedScope(scope)
-  }, [open, scope])
-  if (!open && visitedScope !== scope) return null
+    if (open) setVisitedProject(projectScope)
+  }, [open, projectScope])
+  if (!open && visitedProject !== projectScope) return null
 
   return (
     <section
@@ -283,7 +291,7 @@ export function TerminalDock() {
         className="absolute inset-x-0 -top-1 z-10"
       />}
       {targetId && cwd ? (
-        <TerminalPanel key={scope} targetId={targetId} cwd={cwd} open={open} expanded={expanded} />
+        <TerminalPanel key={projectScope} targetId={targetId} cwd={cwd} scope={scope} open={open} expanded={expanded} />
       ) : (
         <>
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-qn-border px-3 text-ui-sm text-qn-muted">

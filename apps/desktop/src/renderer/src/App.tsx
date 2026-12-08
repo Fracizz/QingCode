@@ -27,7 +27,7 @@ import { closeSettings, openSettings, useSettings, useSettingsDialog } from './f
 import { useScheduleSync } from './features/schedule/scheduleStore'
 import { useTerminalPrewarm } from './features/terminal/terminalPrewarm'
 import { TerminalDock } from './features/terminal/TerminalDock'
-import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
+import { currentTerminalScope, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
 import { call, on } from './lib/backend'
@@ -264,7 +264,8 @@ export default function App() {
       event.stopPropagation()
       if (event.repeat) return
       const dock = useTerminalDock.getState()
-      if (dock.open && event.target instanceof Element && event.target.closest('#qn-terminal-panel')) {
+      if (dock.openScopes.has(currentTerminalScope(useCodex.getState())) &&
+        event.target instanceof Element && event.target.closest('#qn-terminal-panel')) {
         document.getElementById('qn-terminal-toggle')?.focus()
       }
       dock.toggle()

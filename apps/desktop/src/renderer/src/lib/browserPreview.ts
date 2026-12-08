@@ -1,6 +1,6 @@
 import { isWebLink, t } from '@qn/codex-client'
 import { closeSettings } from '../features/settings/dialogState'
-import { terminalScope, useTerminalDock } from '../features/terminal/dockState'
+import { collapseTerminal } from '../features/terminal/dockState'
 import { openBrowserPreview, type BrowserPreviewContext } from '../store/browserPreview'
 import { useCodex } from '../store/codex'
 import { call, on, onBackendRestart } from './backend'
@@ -14,9 +14,7 @@ const loopback: Readonly<Record<string, 'localhost' | '127.0.0.1' | '::1'>> = {
 export function openBrowserPreviewLink(href: string, source?: BrowserPreviewContext | null): boolean {
   if (!window.qn?.browserPreview || !isWebLink(href)) return false
   const { currentTargetId, currentCwd } = useCodex.getState()
-  const terminal = useTerminalDock.getState()
-  const scope = terminalScope(currentTargetId, currentCwd)
-  if (terminal.open && terminal.preferences[scope]?.expanded) terminal.remember(scope, { expanded: false })
+  collapseTerminal()
   closeSettings()
   openBrowserPreview(currentTargetId, currentCwd, href, source)
   return true

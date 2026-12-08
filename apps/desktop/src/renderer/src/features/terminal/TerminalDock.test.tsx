@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
+import { openAgentTerminal } from './agentConversation'
 import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
@@ -50,7 +51,7 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     }
     return {}
   })
-  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
   useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -90,6 +91,8 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="最大化终端面板"]')!.click())
     expect(host.querySelector('section')?.style.height).toBe('')
     await act(() => useCodex.setState({ currentCwd: '/another-project' }))
+    expect(host.querySelector('section')).toBeNull()
+    await act(() => dock.toggle())
     expect(host.querySelector('section')?.style.height).toBe('264px')
     await act(() => useCodex.setState({ currentCwd: project.cwd }))
     expect(host.querySelector('section')?.style.height).toBe('')
@@ -117,6 +120,82 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('同项目的聊天各自保留终端，切换时不会接回另一聊天正在启动的标签', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const existing: TermInfo = {
+    termId: 'project-shell', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs = [existing]
+  let finishStarting = () => {}
+  const starting = new Promise<void>((resolve) => { finishStarting = resolve })
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.open') {
+      const { termId, agent } = params as { termId: string; agent?: TermInfo['agent'] }
+      const info = { ...existing, termId, shell: '/bin/bash', agent, startedAt: tabs.length + 1 }
+      tabs.push(info)
+      if (agent) await starting
+      return info
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd,
+    currentThreadId: 'thread-a', currentAgent: 'codex', openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const pane = () => host.querySelector('section')
+  const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
+
+  try {
+    await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
+    await act(() => openAgentTerminal(project.targetId, project.cwd, { kind: 'codex' }))
+    expect(request).toHaveBeenCalledWith('host', 'term.open', {
+      cwd: '/work', termId: expect.any(String), agent: { kind: 'codex' },
+    })
+    expect(pane()?.style.height).toBe('')
+
+    await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
+    expect(pane()?.classList.contains('hidden')).toBe(true)
+    await act(() => dock.toggle())
+    expect(pane()?.style.height).toBe('264px')
+    expect(selectedTab()).toBeUndefined()
+    await act(finishStarting)
+    expect(selectedTab()).toBeUndefined()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
+    expect(selectedTab()).toBe('bash 1')
+
+    await act(() => useCodex.setState({ currentThreadId: 'thread-a' }))
+    expect(pane()?.classList.contains('hidden')).toBe(false)
+    expect(selectedTab()).toBe('Codex 1')
+    expect(host.textContent).not.toContain('bash 1')
+    await act(() => useCodex.setState({ currentAgent: 'claude' }))
+    expect(pane()?.classList.contains('hidden')).toBe(true)
+    await act(() => useCodex.setState({ currentThreadId: null }))
+    await act(() => dock.toggle())
+    expect(selectedTab()).toBe('sh 1')
+    expect(host.textContent).not.toContain('Codex 1')
+    expect(host.textContent).not.toContain('bash 1')
+    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
+    expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
+  } finally {
+    finishStarting()
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    localStorage.removeItem('qn-terminal-owners')
     request.mockReset()
     vi.unstubAllGlobals()
   }

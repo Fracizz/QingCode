@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { SearchField } from '../../components/SearchField'
-import { collapseTerminal, showChat } from '../../components/shell/rightPanelActions'
+import { showChat } from '../../components/shell/rightPanelActions'
 import { ErrorNote, IconButton, Modal } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { useDock } from '../../store/dock'
@@ -15,7 +15,7 @@ import { useTargets } from '../../store/targets'
 import { addProjectTerminalQuote } from '../composer/projectMention'
 import { useSetting } from '../settings/settingsStore'
 import { openFile } from '../workspace/openers'
-import { terminalScope, useTerminalDock } from './dockState'
+import { collapseTerminal } from './dockState'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
 import { TerminalComposer } from './TerminalComposer'
 import { formatTerminalPaths, terminalExportName, terminalShell } from './terminalAttachments'
@@ -122,7 +122,7 @@ export default function TerminalView({
       return false
     }
     if (addProjectTerminalQuote(targetId, cwd, selected)) {
-      useTerminalDock.getState().remember(terminalScope(targetId, cwd), { expanded: false })
+      collapseTerminal()
       return true
     }
     useTargets.setState({ notice: t('请先打开当前项目的对话') })
