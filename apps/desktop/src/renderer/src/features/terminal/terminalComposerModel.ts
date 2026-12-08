@@ -37,3 +37,16 @@ export function saveComposerRect(rect: ComposerRect): void {
     // 无法保存时下次打开回到默认位置。
   }
 }
+
+/**
+ * 把终端里选中的文字带进长文本草稿：草稿为空时直接用选区，已有内容时空一行接在后面，不覆盖用户写了一半的内容。
+ * 选区末尾的空白去掉，行首缩进保留。
+ */
+export function appendComposerSeed(draft: string, selection: string): string {
+  const seed = selection.replace(/\s+$/, '')
+  if (!seed.trim()) return draft
+  if (!draft.trim()) return seed
+  return `${draft.replace(/\s+$/, '')}
+
+${seed}`
+}

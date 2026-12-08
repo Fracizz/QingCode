@@ -32,6 +32,7 @@ import { useKeepAwake } from './lib/keepAwake'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { currentTerminalScope, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
+import { TerminalShortcutManagerHost } from './features/settings/TerminalShortcutManager'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
 import { call, on } from './lib/backend'
 import { friendlyError } from './lib/errors'
@@ -659,6 +660,7 @@ export default function App() {
       <CommandPalette onError={(message) => useCodex.setState({ notice: message })} />
       <Notice />
       <AppUpdateDialog ready={entered} />
+      <TerminalShortcutManagerHost />
     </div>
     </TooltipProvider>
   )

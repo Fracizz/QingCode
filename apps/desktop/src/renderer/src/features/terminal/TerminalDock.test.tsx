@@ -137,7 +137,7 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     expect(request).toHaveBeenCalledWith('host', 'term.open', { cwd: '/work', agent: { kind: 'codex' } })
     const marks = host.querySelectorAll('[role="img"][aria-label="预热"]')
     expect(marks).toHaveLength(1)
-    expect(marks[0]?.closest('button')?.getAttribute('data-qn-tip')).toMatch(/^Codex \d+（由预热终端打开）$/)
+    expect(marks[0]?.closest('button')?.getAttribute('data-qn-tip')).toBe('新对话（由预热终端打开）')
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)
@@ -201,14 +201,14 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
 
     await act(() => useCodex.setState({ currentThreadId: 'thread-a' }))
     expect(pane()?.classList.contains('hidden')).toBe(false)
-    expect(selectedTab()).toBe('Codex 1')
+    expect(selectedTab()).toBe('新对话')
     expect(host.textContent).not.toContain('bash 1')
     await act(() => useCodex.setState({ currentAgent: 'claude' }))
     expect(pane()?.classList.contains('hidden')).toBe(true)
     await act(() => useCodex.setState({ currentThreadId: null }))
     await act(() => dock.toggle())
     expect(selectedTab()).toBe('sh 1')
-    expect(host.textContent).not.toContain('Codex 1')
+    expect(host.textContent).not.toContain('新对话')
     expect(host.textContent).not.toContain('bash 1')
 
     // 显式从侧栏转到聊天 A 的终端时，只在项目草稿页接回该标签。
@@ -216,7 +216,7 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
     await act(() => useCodex.setState({ currentThreadId: 'thread-b', currentAgent: 'codex' }))
     await act(() => dock.focus({ ...project, termId: agentTab.termId }))
     expect(useCodex.getState().currentThreadId).toBeNull()
-    expect(selectedTab()).toBe('Codex 2')
+    expect(selectedTab()).toBe('新对话')
     await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
     expect(selectedTab()).toBe('bash 1')
     expect(host.textContent).not.toContain('Codex')
@@ -378,13 +378,13 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
     await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
     await act(() => dock.focus({ ...project, termId: 'a1' }))
     // 当前显示的 Agent 终端排在开头，另一个运行中的 Agent 终端只在侧栏出现。
-    expect(tabLabels()).toEqual(['Claude 2', 'sh 1'])
+    expect(tabLabels()).toEqual(['新对话', 'sh 1'])
     await act(() => dock.focus({ ...project, termId: 'shell' }))
     expect(tabLabels()).toEqual(['sh 1'])
     await act(() => dock.focus({ ...project, termId: 'a2' }))
-    expect(tabLabels()).toEqual(['Claude 3', 'sh 1'])
+    expect(tabLabels()).toEqual(['新对话', 'sh 1'])
     await act(() => useTerminalDock.getState().drop('host', 'a2'))
-    expect(host.querySelector('button[data-qn-tip="Claude 3"]')).toBeNull()
+    expect(tabLabels()).toEqual(['sh 1'])
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)

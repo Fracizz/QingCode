@@ -244,6 +244,17 @@ export function keepSeen(seen: Readonly<Record<string, true>> | undefined, termi
   return Object.fromEntries(Object.keys(seen ?? {}).filter((termId) => done.has(termId)).map((termId) => [termId, true as const]))
 }
 
+/** 内容相同时沿用旧引用：定时同步多数时候没有变化，换新对象会让订阅者整片重绘、卡住终端输入。 */
+function keepIfEqual<T>(previous: T | undefined, next: T): T {
+  return previous !== undefined && JSON.stringify(previous) === JSON.stringify(next) ? previous : next
+}
+
+/** 按目标替换一项；值未变化时返回原对象，便于 set 跳过。 */
+function withTarget<T>(map: Record<string, T>, targetId: string, next: T): Record<string, T> {
+  const value = keepIfEqual(map[targetId], next)
+  return value === map[targetId] ? map : { ...map, [targetId]: value }
+}
+
 /** 目标上已加载的会话；本客户端在对话里创建或打开过的 Codex 会话不参与终端认领。 */
 function targetThreads(targetId: string): ThreadSummary[] {
   const opened = useCodex.getState().sessions[sessionKey(targetId, 'codex')]?.state.threads ?? {}
@@ -267,8 +278,17 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   seen: {},
   revision: 0,
   setEntries: (targetId, entries) => {
-    const busy = Object.fromEntries(entries.filter((entry) => entry.busy).map((entry) => [entry.termId, true]))
-    set((state) => ({ entries: { ...state.entries, [targetId]: entries }, busy: { ...state.busy, [targetId]: busy } }))
+    set((state) => {
+      // 只改 Agent 终端的忙碌标记；普通终端里自报状态的 CLI 由 syncTerminals 与 term.activity 维护，
+      // 否则两处每轮互相覆盖，状态来回变化引起整片重绘。
+      const agentIds = new Set([...(state.entries[targetId] ?? []), ...entries].map((entry) => entry.termId))
+      const busy = {
+        ...Object.fromEntries(Object.entries(state.busy[targetId] ?? {}).filter(([termId]) => !agentIds.has(termId))),
+        ...Object.fromEntries(entries.filter((entry) => entry.busy).map((entry) => [entry.termId, true])),
+      }
+      const next = { entries: withTarget(state.entries, targetId, entries), busy: withTarget(state.busy, targetId, busy) }
+      return next.entries === state.entries && next.busy === state.busy ? state : next
+    })
     get().relink(targetId)
   },
   relink: (targetId) => {
@@ -298,16 +318,20 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     if ((get().busy[targetId]?.[termId] === true) === busy) return
     set((state) => ({ busy: { ...state.busy, [targetId]: { ...state.busy[targetId], [termId]: busy } } }))
   },
-  syncTerminals: (targetId, terminals) => set((state) => ({
-    hibernated: { ...state.hibernated, [targetId]: {
-      ...state.hibernated[targetId],
-      ...Object.fromEntries(hibernatedThreadKeys(terminals, state.bindings[targetId] ?? {}).map((key) => [key, true as const])),
-    } },
-    busy: { ...state.busy, [targetId]: Object.fromEntries(terminals.filter((info) => info.busy).map((info) => [info.termId, true])) },
-    status: { ...state.status, [targetId]: Object.fromEntries(terminals.flatMap((info) => info.status ? [[info.termId, info.status]] : [])) },
-    seen: { ...state.seen, [targetId]: keepSeen(state.seen[targetId], terminals) },
-    urls: { ...state.urls, [targetId]: Object.fromEntries(terminals.flatMap((info) => info.urls?.length ? [[info.termId, info.urls]] : [])) },
-  })),
+  syncTerminals: (targetId, terminals) => set((state) => {
+    const next = {
+      hibernated: withTarget(state.hibernated, targetId, {
+        ...state.hibernated[targetId],
+        ...Object.fromEntries(hibernatedThreadKeys(terminals, state.bindings[targetId] ?? {}).map((key) => [key, true as const])),
+      }),
+      busy: withTarget(state.busy, targetId, Object.fromEntries(terminals.filter((info) => info.busy).map((info) => [info.termId, true]))),
+      status: withTarget(state.status, targetId, Object.fromEntries(terminals.flatMap((info) => info.status ? [[info.termId, info.status]] : []))),
+      seen: withTarget(state.seen, targetId, keepSeen(state.seen[targetId], terminals)),
+      urls: withTarget(state.urls, targetId, Object.fromEntries(terminals.flatMap((info) => info.urls?.length ? [[info.termId, info.urls]] : []))),
+    }
+    // 全部未变时不发新状态。
+    return (Object.keys(next) as Array<keyof typeof next>).every((key) => next[key] === state[key]) ? state : next
+  }),
   setStatus: (targetId, termId, status) => {
     const current = get().status[targetId]?.[termId]
     if (JSON.stringify(current) === JSON.stringify(status)) return
@@ -369,6 +393,25 @@ export function useAgentTerminalTitles(targetId: string): Record<string, string>
     const threads = Object.entries(threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
     return agentTerminalTitles(links, threads)
   }, [targetId, links, threadLists])
+}
+
+/**
+ * 需要随 Agent 终端刷新的对话列表目录：目标上已加载、且有 Agent 终端在其中运行的项目列表，
+ * 外加有终端在运行的当前项目（列表可能还没加载）。按列表自己的 cwd 写法返回，刷新时命中同一份缓存。
+ */
+export function agentTerminalListScopes(
+  entries: readonly Pick<AgentTerminalEntry, 'cwd' | 'windows'>[],
+  lists: readonly { targetId: string; cwd: string | null }[],
+  targetId: string,
+  currentCwd: string | null,
+): string[] {
+  const scopes: string[] = []
+  const add = (path: string) => {
+    if (!scopes.includes(path) && entries.some((entry) => samePath(entry, path))) scopes.push(path)
+  }
+  if (currentCwd) add(currentCwd)
+  for (const list of lists) if (list.targetId === targetId && list.cwd) add(list.cwd)
+  return scopes
 }
 
 const noEntries: AgentTerminalEntry[] = []
@@ -458,12 +501,17 @@ export function useAgentTerminalSync(): void {
       }
       if (!current) return
       if (entries) useAgentTerminals.getState().setEntries(targetId, entries)
-      const active = (entries ?? useAgentTerminals.getState().entries[targetId] ?? [])
-        .filter((entry) => !cwd || samePath(entry, cwd))
-      if (refresh && active.length && cwd) await useCodex.getState().refreshThreads({ targetId, cwd }).catch(() => undefined)
+      const active = entries ?? useAgentTerminals.getState().entries[targetId] ?? []
+      // 刷新所有运行着 Agent 终端的项目列表，不只当前项目：否则别的项目里的新终端会话一直停在「新对话」，点进去才更新。
+      const scopes = agentTerminalListScopes(active, Object.values(useCodex.getState().threadLists), targetId, cwd)
+      if (refresh && scopes.length) {
+        await Promise.all(scopes.map((path) => useCodex.getState().refreshThreads({ targetId, cwd: path }, { quiet: true }).catch(() => undefined)))
+      }
       if (!current) return
       if (active.length && !document.hidden) {
-        const unlisted = hasUnlistedAgentTerminal(active, loadedThreads(targetId), useAgentTerminals.getState().bindings[targetId] ?? {})
+        // 只看列表已加载的项目里的终端：没有列表的项目不会显示占位行，不必为它加快轮询。
+        const watched = active.filter((entry) => scopes.some((path) => samePath(entry, path)))
+        const unlisted = hasUnlistedAgentTerminal(watched, loadedThreads(targetId), useAgentTerminals.getState().bindings[targetId] ?? {})
         timer = setTimeout(() => void sync(true), unlisted ? AGENT_TERMINAL_FAST_POLL_MS : AGENT_TERMINAL_POLL_MS)
       }
     }

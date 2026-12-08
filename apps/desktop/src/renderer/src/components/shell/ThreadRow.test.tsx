@@ -11,6 +11,7 @@ import { useThreadPrefs } from '../../store/threadPrefs'
 import piLogo from '../pi-logo.svg'
 import { TooltipProvider, tooltipDelay } from '../primitives'
 import { useAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { useTerminalDock } from '../../features/terminal/dockState'
 import { TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
 it.each([
@@ -161,6 +162,39 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({ openThread })
+    useThreadPrefs.setState(prefs)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端对话的右键分支在新终端里分出会话，不走对话分支', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = { id: 'cli-thread', title: '终端对话', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  const before = useCodex.getState()
+  const prefs = useThreadPrefs.getState()
+  const dock = useTerminalDock.getState()
+  const forkThread = vi.fn(async () => true)
+  const openNew = vi.fn()
+  useCodex.setState({ forkThread })
+  useTerminalDock.setState({ openNew })
+  useThreadPrefs.getState().markTerminal('local', [threadKey(thread.agent, thread.id)])
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const menu = document.querySelector('[role="menu"]')!
+    expect(menu.textContent).toContain('在终端中创建分支')
+    await act(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true })))
+    expect(forkThread).not.toHaveBeenCalled()
+    expect(openNew).toHaveBeenCalledExactlyOnceWith({ targetId: 'local', cwd: '/project', agent: { kind: 'claude', from: 'cli-thread', fork: true } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({ forkThread: before.forkThread })
+    useTerminalDock.setState({ openNew: dock.openNew })
     useThreadPrefs.setState(prefs)
     vi.unstubAllGlobals()
   }

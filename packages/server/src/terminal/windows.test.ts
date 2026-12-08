@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { PtyExit } from './backend'
 import { buildEnv } from './logic'
 import { createConPtyBackend, resolveWindowsPty } from './windows'
-import { windowsSystemPty } from './windowsSystemPty'
+import { createWindowsSystemPty, windowsSystemPty } from './windowsSystemPty'
 
 const options = {
   shell: 'C:/Windows/System32/cmd.exe',
@@ -25,7 +25,9 @@ describe('Windows ConPTY 适配', () => {
   })
 
   it.skipIf(process.platform !== 'win32')('系统 ConPTY 隔离宿主管道并传递终端输入和退出码', async () => {
-    const proc = await windowsSystemPty.spawn({
+    // 固定走 PowerShell 桥，不在测试里编译宿主 exe（见 windowsConptyHost.test.ts）。
+    const powershellOnly = createWindowsSystemPty(() => ({ ready: () => null, prepare: async () => null, markBroken() {} }))
+    const proc = await powershellOnly.spawn({
       ...options,
       cwd: process.cwd(),
       env: buildEnv(process.env, {}, 80, 24),

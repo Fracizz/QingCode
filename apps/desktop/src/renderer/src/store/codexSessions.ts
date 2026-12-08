@@ -315,8 +315,10 @@ export function createCodexSessions({ get, set }: CodexStore, {
         })
         return
       }
+      // 已有探测结果时静默复查，不先切回“检查中”：列表刷新每轮都会探测，来回切换会让订阅界面整片重绘。
+      const recheckQuietly = !force && statusFor(targetId, agent) !== undefined
       if (agent === 'codex') {
-        patchAgent(targetId, agent, { state: 'checking' })
+        if (!recheckQuietly) patchAgent(targetId, agent, { state: 'checking' })
         let status: AgentAvailability
         try {
           const { codexPath } = openParams(targetId, agent)
@@ -338,7 +340,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         Date.now() - session.openFailedAt < OPEN_RETRY_COOLDOWN_MS &&
         (status?.state === 'unavailable' || status?.state === 'error')
       ) return
-      patchAgent(targetId, agent, { state: 'checking' })
+      if (!recheckQuietly) patchAgent(targetId, agent, { state: 'checking' })
       const ok = await ensureOpen(targetId, agent, false)
       const after = get().sessions[key]
       patchAgent(

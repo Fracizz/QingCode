@@ -18,7 +18,7 @@ import { openFile } from '../workspace/openers'
 import { collapseTerminal, isTerminalDockExpanded } from './dockState'
 import { resolveTerminalGpuAcceleration } from './terminalGpu'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
-import { TerminalComposer } from './TerminalComposer'
+import { TerminalComposer, type ComposerSeed } from './TerminalComposer'
 import { TerminalShortcutBar, TerminalShortcutBarExpand } from './TerminalShortcutBar'
 import { terminalKeyForEvent, useTerminalShortcutBar } from './terminalShortcutBarState'
 import { formatTerminalPaths, terminalExportName, terminalShell } from './terminalAttachments'
@@ -65,6 +65,7 @@ export default function TerminalView({
   const searchInput = useRef<HTMLInputElement>(null)
   const keepActionFocus = useRef(false)
   const [composerOpen, setComposerOpen] = useState(false)
+  const [composerSeed, setComposerSeed] = useState<ComposerSeed | null>(null)
   const [dropActive, setDropActive] = useState(false)
   const [largePaste, setLargePaste] = useState<{ lines: number; size: string; resolve: (choice: LargePasteChoice) => void } | null>(null)
   const shortcutBarCollapsed = useTerminalShortcutBar().collapsed
@@ -353,6 +354,8 @@ export default function TerminalView({
               onSelect={() => { if (menu) keepActionFocus.current = quoteSelection(menu.selection) }}>{t('添加到对话')}</ContextMenuItem>
             <ContextMenuItem icon={<SquarePen size={14} />} onSelect={() => {
               keepActionFocus.current = true
+              // 有选中文字时一并带进长文本草稿，方便引用终端输出后补充说明。
+              if (menu?.selection.trim()) setComposerSeed({ id: Date.now(), text: menu.selection })
               setComposerOpen(true)
             }}>{t('编辑长文本')}</ContextMenuItem>
             <ContextMenuSeparator />
@@ -376,6 +379,7 @@ export default function TerminalView({
         {composerOpen && visible && focused && (
           <TerminalComposer
             termId={info.termId}
+            seed={composerSeed}
             onClose={() => {
               setComposerOpen(false)
               session.current?.focus()

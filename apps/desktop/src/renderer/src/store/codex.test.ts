@@ -385,6 +385,42 @@ describe('归档会话', () => {
     ])
   })
 
+  it('后台静默刷新已加载的列表时不切换 loading，内容不变不发新状态', async () => {
+    const store = useCodex.getState
+    const scope = { targetId: 'local', cwd: '/quiet' }
+    const kept = oldThread('kept')
+    useCodex.setState({
+      currentCwd: scope.cwd,
+      threadLists: { [threadListKey(scope)]: { ...scope, threads: toThreadSummaries([kept]), loading: false, error: null } },
+    })
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method !== 'thread/list' || params?.agent !== 'codex') return fakeCall(method, params)
+      emitRecv({ id: msg.id, result: { data: [kept] } }, params.agent, params.targetId)
+      return {}
+    })
+    await store().refreshThreads(scope)
+    const list = threadListFor(store(), scope.targetId, scope.cwd)
+    const loading: boolean[] = []
+    const unsubscribe = useCodex.subscribe((next, previous) => {
+      if (next.threadLists !== previous.threadLists) loading.push(threadListFor(next, scope.targetId, scope.cwd)?.loading ?? false)
+    })
+    await store().refreshThreads(scope, { quiet: true })
+    unsubscribe()
+    expect(loading).toEqual([])
+    expect(threadListFor(store(), scope.targetId, scope.cwd)).toBe(list)
+
+    // 非静默刷新照常显示加载中
+    const visible: boolean[] = []
+    const stop = useCodex.subscribe((next, previous) => {
+      if (next.threadLists !== previous.threadLists) visible.push(threadListFor(next, scope.targetId, scope.cwd)?.loading ?? false)
+    })
+    await store().refreshThreads(scope)
+    stop()
+    expect(visible[0]).toBe(true)
+    expect(visible.at(-1)).toBe(false)
+  })
+
   it('归档前发出的列表请求晚到时，不把已归档的对话加回侧栏', async () => {
     const store = useCodex.getState
     const scope = { targetId: 'local', cwd: '/work' }

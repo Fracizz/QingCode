@@ -259,7 +259,8 @@ export type CodexState = {
   ensureOpen: (targetId: string, agent?: AgentKind) => Promise<boolean>
   /** force 为 true（用户点"重新检测"）时忽略失败冷却，重新打开所有 Agent。 */
   probeAgents: (targetId: string, force?: boolean) => Promise<void>
-  refreshThreads: (scope?: ThreadListScope) => Promise<void>
+  /** quiet：后台定期刷新已加载的列表时不切换 loading，内容不变就不发新状态。 */
+  refreshThreads: (scope?: ThreadListScope, options?: { quiet?: boolean }) => Promise<void>
   listArchivedThreads: (targetId: string, options?: {
     cwd?: string
     signal?: AbortSignal

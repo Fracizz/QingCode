@@ -360,6 +360,13 @@ body,
   cursor: default;
 }
 
+/* 终端标签切换时底色与文字柔和过渡，档位同可点元素的统一颜色过渡。 */
+.qn-terminal-tab {
+  transition-property: color, background-color;
+  transition-duration: var(--qn-motion-short);
+  transition-timing-function: var(--qn-ease-out);
+}
+
 #qn-terminal-panel .xterm .xterm-scrollable-element > .scrollbar > .slider {
   border-radius: 9999px;
 }
