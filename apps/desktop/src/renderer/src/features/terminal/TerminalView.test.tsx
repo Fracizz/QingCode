@@ -4,9 +4,14 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
+import { useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
 import { receiveProjectMentions } from '../composer/projectMention'
+import { subscribeOpen, type OpenRequest } from '../workspace/openers'
+import { currentTerminalScope, useTerminalDock } from './dockState'
 import TerminalView from './TerminalView'
 
+const mounted = vi.hoisted(() => ({ previewFile: null as null | ((location: { path: string }) => void) }))
 const session = vi.hoisted(() => ({
   selection: vi.fn(() => ''),
   copy: vi.fn(async () => {}),
@@ -28,7 +33,9 @@ vi.mock('./terminalSession', async (importOriginal) => {
   const original = await importOriginal<typeof import('./terminalSession')>()
   return {
     ...original,
-    mountTerminalSession: (host: HTMLDivElement, _targetId: string, info: TermInfo, onStatus: (status: ReturnType<typeof original.initialTerminalStatus>) => void) => {
+    mountTerminalSession: (host: HTMLDivElement, _targetId: string, info: TermInfo, onStatus: (status: ReturnType<typeof original.initialTerminalStatus>) => void,
+      _search: unknown, _selection: unknown, previewFile: (location: { path: string }) => void) => {
+      mounted.previewFile = previewFile
       const textarea = host.appendChild(document.createElement('textarea'))
       textarea.setAttribute('aria-label', '终端输入')
       return { ...session, setReady: (writable: boolean) => onStatus({ ...original.initialTerminalStatus(info), writable }) }
@@ -157,6 +164,40 @@ it('Agent 终端的「添加到对话」把选区填入该终端的输入框，�
   } finally {
     stopReceiving()
     session.selection.mockReturnValue('')
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端最大化（终端对话）时预览文件在终端旁打开，不还原终端露出主聊', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'agent', cwd: '/work', shell: '/bin/sh', args: [], pid: 3,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude' },
+  }
+  const scope = currentTerminalScope(useCodex.getState())
+  const dock = useTerminalDock.getState()
+  useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { ...dock.preferences, [scope]: { expanded: true } } })
+  useDock.getState().setView('files')
+  const opened: OpenRequest[] = []
+  const stop = subscribeOpen((req) => { opened.push(req) })
+  try {
+    await act(() => root.render(
+      <TooltipProvider>
+        <TerminalView targetId="host" cwd={info.cwd} info={info} ready visible actionsHost={null} />
+      </TooltipProvider>,
+    ))
+    await act(() => mounted.previewFile!({ path: '/work/a.png' }))
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+    expect(useDock.getState().view).toBe('chat')
+    expect(opened).toContainEqual(expect.objectContaining({ kind: 'file', targetId: 'host', path: '/work/a.png' }))
+  } finally {
+    stop()
+    useTerminalDock.setState({ openScopes: dock.openScopes, preferences: dock.preferences })
     await act(() => root.unmount())
     host.remove()
     vi.unstubAllGlobals()
