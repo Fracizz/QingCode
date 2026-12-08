@@ -9,7 +9,7 @@ import { currentThreads } from '../../store/codexState'
 import { useDock } from '../../store/dock'
 import { agentPrefs } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
-import { terminalScope, useTerminalDock } from './dockState'
+import { useTerminalDock } from './dockState'
 
 /** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
 export type TerminalAgentRequest = { kind: AgentKind; from?: string; fork?: boolean }
@@ -43,9 +43,7 @@ export function terminalAgentLaunch(settings: AppSettings, targetId: string, req
 
 /** 打开终端面板并在其中启动 Agent；终端全屏界面较大，默认最大化面板，用户可以还原。 */
 export function openAgentTerminal(targetId: string, cwd: string, agent: TerminalAgentRequest): void {
-  const dock = useTerminalDock.getState()
-  dock.remember(terminalScope(targetId, cwd), { expanded: true })
-  dock.openNew({ targetId, cwd, agent })
+  useTerminalDock.getState().openNew({ targetId, cwd, agent })
 }
 
 /**

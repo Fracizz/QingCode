@@ -1,6 +1,6 @@
 import { FolderOpen, MessageSquare, PanelLeft, Terminal } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { TERMINAL_SHORTCUT, terminalScope, useTerminalDock, useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { collapseTerminal, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
@@ -23,7 +23,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
   const toggleSidebar = useUi((s) => s.toggleSidebar)
   const selectedId = useTargets((s) => s.selectedId)
   const agent = useCodex((s) => s.currentAgent)
-  const terminalOpen = useTerminalDock((s) => s.open)
+  const terminalOpen = useTerminalDockOpen()
   const terminalExpanded = useTerminalDockExpanded()
 
   const side = windowControlsSide(window.qn?.platform)
@@ -59,8 +59,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
               className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
               onClick={() => transitionLayout('view', () => {
                 if (terminalExpanded) {
-                  const { currentTargetId, currentCwd } = useCodex.getState()
-                  useTerminalDock.getState().remember(terminalScope(currentTargetId, currentCwd), { expanded: false })
+                  collapseTerminal()
                   useDock.getState().setView(mode)
                 } else {
                   useDock.getState().toggleView(mode)

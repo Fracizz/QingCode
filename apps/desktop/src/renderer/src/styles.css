@@ -336,6 +336,10 @@ body,
   cursor: default;
 }
 
+#qn-terminal-panel .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: 9999px;
+}
+
 /* 代码块 token：shiki 同时给出深浅两套颜色，按主题取用，切换主题不必重新着色。 */
 .qn-tk {
   color: var(--qn-tk-dark);
