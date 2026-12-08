@@ -86,12 +86,26 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     if (open && agent === 'codex' && !rpc) void ensureOpen(targetId, agent)
   }, [open, agent, rpc, targetId, ensureOpen])
 
+  // 会话切换中途的 model/list 偶尔失败且之后没有依赖变化触发重拉，按钮会一直停在通用名称；打开选择器时自动重试。
+  // 每次打开只重试一次，仍失败就交给列表里的“重试”，避免失败与重拉来回循环。
+  const failedEmpty = !!list?.error && !list.loading && list.models.length === 0
+  const retriedOnOpen = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      retriedOnOpen.current = false
+      return
+    }
+    if (rpc && failedEmpty && !retriedOnOpen.current) {
+      retriedOnOpen.current = true
+      void load(targetId, agent, rpc, true)
+    }
+  }, [open, rpc, failedEmpty, load, targetId, agent])
+
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
-  const effort = effortLabel(selection.effort)
-  const { name, tooltip } = modelPickerLabels(selection.model, hiddenList, effort)
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
   const filtered = useMemo(() => filterModels(models, query), [models, query])
   const visible = useMemo(
     () => managing ? filtered : withoutHiddenModels(filtered, hiddenList),
