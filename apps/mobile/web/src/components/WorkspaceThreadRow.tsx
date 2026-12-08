@@ -1,17 +1,21 @@
-import { AGENT_CAPABILITIES, attentionStatus, sessionStatusLabels, t, translateMessage, type SessionStatus } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Archive, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
+import { focusTerminal } from '../terminalLaunch'
 import { toast } from '../toast'
+import type { Project } from '../types'
 import {
   changeThreadPreference, recentThreadStatus, renameCachedThread, threadPreferenceKey,
   threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
 } from '../workspace'
+import { TerminalIcon } from './TerminalIcon'
 import { AgentTag, Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
 const statusTone: Record<SessionStatus, 'muted' | 'accent' | 'warn' | 'danger'> = {
@@ -81,10 +85,12 @@ type WorkspaceThreadRowProps = {
   thread: WorkspaceThread
   onOpen: () => void
   selected?: boolean
+  /** 会话所在项目；有它时，正在 Agent 终端里运行的会话点开转到终端 */
+  project?: Project
 }
 
-export function WorkspaceThreadRow({ thread, onOpen, selected }: WorkspaceThreadRowProps) {
-  if (!thread.localDraftId) return <RemoteThreadRow thread={thread} onOpen={onOpen} selected={selected} />
+export function WorkspaceThreadRow({ thread, onOpen, selected, project }: WorkspaceThreadRowProps) {
+  if (!thread.localDraftId) return <RemoteThreadRow thread={thread} onOpen={onOpen} selected={selected} project={project} />
   return (
     <div className="qn-thread-row">
       <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined} onClick={onOpen}>
@@ -98,8 +104,9 @@ export function WorkspaceThreadRow({ thread, onOpen, selected }: WorkspaceThread
   )
 }
 
-function RemoteThreadRow({ thread, onOpen, selected = false }: WorkspaceThreadRowProps) {
+function RemoteThreadRow({ thread, onOpen, selected = false, project }: WorkspaceThreadRowProps) {
   const desktopId = useApp((s) => s.activeId)
+  const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
   const archiveConversation = useApp((s) => s.archiveConversation)
@@ -111,10 +118,14 @@ function RemoteThreadRow({ thread, onOpen, selected = false }: WorkspaceThreadRo
   // 只订阅派生出的状态字符串：订阅整个线程视图时，流式增量每次都会让这一行重渲染。
   const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, thread.targetId)]
     ?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id) : undefined)
-  const status = attentionStatus(attention, useApp((s) => {
+  const chatStatus = attentionStatus(attention, useApp((s) => {
     const threads = s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
     return recentThreadStatus({ ...thread, unread: unread ?? thread.unread }, threads)
   }))
+  // 在终端里运行时按终端状态显示；手机不跟踪终端是否看过，完成后不另标「有新结果」。
+  const status: SessionStatus = terminal
+    ? terminalThreadStatus(terminal.status, true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
+    : chatStatus
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
   const row = useRef<HTMLDivElement>(null)
@@ -206,6 +217,8 @@ function RemoteThreadRow({ thread, onOpen, selected = false }: WorkspaceThreadRo
 
   function activate() {
     if (revealed) setRevealedDesktop(null)
+    // 会话仍在终端里运行：转到该终端，不在对话里续用同一会话。
+    else if (terminal && project && desktopId) focusTerminal(desktopId, project, terminal.termId)
     else if (!opening) onOpen()
   }
 
@@ -331,6 +344,8 @@ function RemoteThreadRow({ thread, onOpen, selected = false }: WorkspaceThreadRo
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <AgentTag agent={thread.agent} />
                 <span className="qn-subtitle qn-thread-time">{formatTime(thread.updatedAt)}</span>
+                {terminal && <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
+                  <TerminalIcon /></span>}
                 {(thread.forkedFrom || preference?.forked) && (
                   <GitBranch size={12} className="shrink-0 text-qn-muted" role="img" aria-hidden={false} aria-label={t('聊天分支')} />
                 )}

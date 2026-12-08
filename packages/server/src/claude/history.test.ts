@@ -49,6 +49,13 @@ describe('SDKSessionInfo → Thread 元数据', () => {
     })
   })
 
+  it('标题跳过 /clear 等本地命令：退回首个提问，都没有时留空', () => {
+    expect(sessionInfoToMeta({ sessionId: 'a', summary: '/clear', firstPrompt: '/clear' }, '/p').preview).toBe('')
+    expect(sessionInfoToMeta({ sessionId: 'a', summary: '/model sonnet', firstPrompt: '拖动排序' }, '/p').preview).toBe('拖动排序')
+    // 自定义命令与技能是真实输入
+    expect(sessionInfoToMeta({ sessionId: 'a', summary: '/review PR 12' }, '/p').preview).toBe('/review PR 12')
+  })
+
   it('thread/list 响应按 lastModified 降序，且不含无 id 的条目', () => {
     const response = threadListResponse(
       [

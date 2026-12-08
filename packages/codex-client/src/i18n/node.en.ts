@@ -566,6 +566,7 @@ export default {
   'term.resize 需要正数 cols/rows': 'term.resize requires positive cols/rows',
   'term.attach 的 sinceSeq 必须是非负数': 'sinceSeq of term.attach must be a non-negative number',
   'term.snapshot 需要非负整数 seq': 'term.snapshot requires a non-negative integer seq',
+  'term.agentSession 的 sessionId 不合法': 'sessionId of term.agentSession is invalid',
   'python3 PTY 桥不可用：{detail}': 'The python3 PTY bridge is unavailable: {detail}',
   '需要 POSIX + python3 标准库 pty': 'requires POSIX + the python3 standard library pty',
   'script 兜底不可用：{detail}': 'The script fallback is unavailable: {detail}',

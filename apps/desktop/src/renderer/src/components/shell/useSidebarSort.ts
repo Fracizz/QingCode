@@ -164,8 +164,18 @@ export function useSidebarSort(rows: readonly Row[], move: Move) {
   // 后台状态刷新可能改变优先级；已经变动的列表不能沿用旧落点。
   const layout = JSON.stringify(rows)
   useLayoutEffect(() => () => cleanup.current?.(), [layout])
+  // 列表布局不变时沿用同一份事件属性：行组件用 memo，每次渲染都换新对象会让整列行跟着重绘，
+  // Agent 终端运行时侧栏定期刷新，整列重绘会占住主线程，终端输入随之卡顿。
+  const cache = useRef<{ layout: string; props: Map<number, SidebarSortProps | undefined> }>({ layout, props: new Map() })
+  if (cache.current.layout !== layout) cache.current = { layout, props: new Map() }
 
   function handle(index: number): SidebarSortProps | undefined {
+    const props = cache.current.props
+    if (!props.has(index)) props.set(index, createHandle(index))
+    return props.get(index)
+  }
+
+  function createHandle(index: number): SidebarSortProps | undefined {
     const { id, group } = rows[index]!
     const previous = rows[index - 1]
     const next = rows[index + 1]
@@ -196,10 +206,10 @@ export function useSidebarSort(rows: readonly Row[], move: Move) {
         if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         if (event.key === 'ArrowUp' && previous?.group === group) {
           event.preventDefault()
-          move(id, previous.id, 'before')
+          latestMove.current(id, previous.id, 'before')
         } else if (event.key === 'ArrowDown' && next?.group === group) {
           event.preventDefault()
-          move(id, next.id, 'after')
+          latestMove.current(id, next.id, 'after')
         }
       },
     }

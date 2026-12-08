@@ -16,7 +16,7 @@ export function TerminalLauncher() {
   return (
     <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={closeTerminalLaunch}>
       <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
-        <TerminalPanel key={`${request.desktopId}:${project.id}:${request.id}`} project={project} launch={request.launch} onClose={closeTerminalLaunch} />
+        <TerminalPanel key={`${request.desktopId}:${project.id}:${request.id}`} project={project} launch={request.launch} focus={request.focus} onClose={closeTerminalLaunch} />
       </Suspense>
     </Dialog>
   )

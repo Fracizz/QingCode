@@ -10,7 +10,8 @@ import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import piLogo from '../pi-logo.svg'
 import { TooltipProvider, tooltipDelay } from '../primitives'
-import { ThreadRow } from './ThreadRow'
+import { useAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
 it.each([
   { agent: 'codex', label: 'Codex' },
@@ -476,6 +477,35 @@ it.each([
       currentTargetId: before.currentTargetId, currentCwd: before.currentCwd, currentAgent: before.currentAgent,
       currentThreadId: before.currentThreadId, openingThread: before.openingThread,
     })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([false, true])('终端里还没进入列表的对话可归档，归档即关闭终端（工作中=%s 时先确认）', async (busy) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useAgentTerminals.getState()
+  const entry: AgentTerminalEntry = { termId: 't1', cwd: '/project', windows: false, kind: 'claude', startedAt: Date.now() }
+  useAgentTerminals.setState({ entries: { local: [entry] }, busy: busy ? { local: { t1: true } } : {} })
+  const call = vi.spyOn(backend, 'call').mockResolvedValue(undefined as never)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const activate = vi.fn()
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="归档"]')!.click())
+    expect(activate).not.toHaveBeenCalled()
+    if (busy) {
+      expect(call).not.toHaveBeenCalled()
+      const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === '归档')!
+      await act(() => confirm.click())
+    }
+    expect(call).toHaveBeenCalledWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 't1' } })
+    expect(useAgentTerminals.getState().entries.local).toEqual([])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useAgentTerminals.setState(original, true)
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
 })

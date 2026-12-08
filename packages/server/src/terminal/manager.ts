@@ -2,7 +2,7 @@
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
-import { TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId } from '@qn/protocol'
+import { TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -26,7 +26,8 @@ import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
 import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
-import { ClaudeHookTracker, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
+import { ClaudeHookTracker, claudeHookCwd, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
+import { createClaudeVersionProbe } from './claudeVersion'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
@@ -137,6 +138,8 @@ export interface TerminalManagerOptions {
   ensureRoamingDir?: (dir: string) => Promise<void>
   /** Claude 终端的状态 Hook 通道；不设则只靠 OSC 7501 与输出推断 */
   claudeHooks?: ClaudeHookChannel
+  /** 读取 Claude CLI 版本，决定登记哪些 Hook（测试注入）；缺省按可执行文件探测并缓存 */
+  claudeVersion?: (file: string | null) => Promise<string | undefined>
 }
 
 interface Terminal {
@@ -184,6 +187,10 @@ interface Terminal {
   lastActiveAt: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
   hibernating?: true
+  /** CLI 里 /clear、/resume 结束了 agent 记录的会话、新 id 还没到：期间不休眠，免得接回旧会话 */
+  sessionStale?: true
+  /** Claude 在 CLI 里 /cd 后的当前目录（由 Hook 上报），与 cwd 相同时不记录 */
+  agentCwd?: string
   /** 输出里发现的本地服务地址（非隐藏终端） */
   urls: LocalUrlTracker
 }
@@ -235,6 +242,7 @@ export class TerminalManager {
   private readonly ensureRoamingDir: (dir: string) => Promise<void>
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private readonly claudeHooks: ClaudeHookChannel | null
+  private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -252,6 +260,7 @@ export class TerminalManager {
     this.roamingDir = options.roamingDir
     this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
     this.claudeHooks = options.claudeHooks ?? null
+    this.claudeVersion = options.claudeVersion ?? createClaudeVersionProbe()
     this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
   }
 
@@ -417,13 +426,17 @@ export class TerminalManager {
   private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
-    // Claude 的 Hook 事件先于终端对象到达也无妨：只有 SessionStart，绑定后再处理。
+    // Claude 的 Hook 事件先于终端对象到达也无妨：只有启动时的 SessionStart，会话 id 与启动时一致，丢弃即可。
     let hookTarget: Terminal | null = null
     const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
-      ? await this.claudeHooks.lease((event) => {
+      ? await this.leaseClaudeHooks(req.agent, (event) => {
         if (hookTarget?.proc) this.onClaudeHook(hookTarget, event)
-      }).catch(() => null)
-      : null
+      })
+      : req.agent?.kind === 'pi' && this.claudeHooks?.leasePi
+        ? await this.claudeHooks.leasePi((event) => {
+          if (hookTarget?.proc) this.followAgentSession(hookTarget, 'pi', event.sessionId)
+        }).catch(() => null)
+        : null
     let plan
     try {
       plan = req.agent ? planAgentLaunch(req.agent, this.agentLaunchDeps(), hookLease ?? undefined) : null
@@ -560,22 +573,76 @@ export class TerminalManager {
     return undefined
   }
 
+  /** 按本次启动的 CLI 版本领取 Hook 登记；版本探测或登记失败都不影响启动。 */
+  private async leaseClaudeHooks(agent: TermAgentLaunch, onEvent: (event: ClaudeHookEvent) => void): Promise<ClaudeHookLease | null> {
+    if (!this.claudeHooks) return null
+    try {
+      const file = this.agentLaunchDeps().resolveExecutable('claude', agent.runtime ?? {})
+      const version = await this.claudeVersion(file).catch(() => undefined)
+      return await this.claudeHooks.lease(onEvent, version ? { version } : {})
+    } catch {
+      return null
+    }
+  }
+
   /**
    * Claude Hook 事件：先跟随会话切换，再更新状态。
-   * CLI 里 /clear、/resume 会换成另一个会话 id（Claude 不对 SessionStart 发 HTTP Hook，新 id 随下一次提交等事件到达）；
+   * CLI 里 /clear、/resume 会换成另一个会话 id，新 id 由 command 形式的 SessionStart 立即带来（旧版 CLI 随下一次提交等事件到达）；
    * 不跟随的话侧栏仍把终端关联在旧会话上，休眠后也会续接旧会话。SessionEnd 属于被结束的旧会话，不据此切换。
    */
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
+    this.followAgentCwd(term, event)
     const changed = term.hooks.event(event)
     const id = event.sessionId
-    if (event.name !== 'SessionEnd' && term.agent?.kind === 'claude' && isAgentSessionId(id) && id !== term.agent.sessionId) {
-      term.agent = { kind: 'claude', sessionId: id }
-      const status = this.status(term)
-      term.statusKey = statusKey(status)
-      if (!term.hidden) this.emitActivity(term, status, true)
-      return
-    }
+    // /clear、/resume 结束了当前会话：新 id 由随后的 SessionStart（或旧版 CLI 的下一次提交）带来。
+    if (event.name === 'SessionEnd' && (event.reason === 'clear' || event.reason === 'resume') && id === term.agent?.sessionId) term.sessionStale = true
+    if (event.name !== 'SessionEnd' && this.followAgentSession(term, 'claude', id)) return
     if (changed) this.refreshStatus(term)
+  }
+
+  /**
+   * Codex 终端的当前会话由客户端按对话列表推断后告知（Codex 交互式 CLI 不能预先指定会话 id，也没有不改用户配置的 Hook）。
+   * 只改仍在运行的 Codex 终端。
+   */
+  setCodexSession(termId: string, sessionId: string): { applied: boolean } {
+    const term = this.terminals.get(termId)
+    if (!term?.proc || term.hidden) return { applied: false }
+    return { applied: this.followAgentSession(term, 'codex', sessionId) }
+  }
+
+  /**
+   * 终端里的 CLI 换到另一个会话（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork）：改关联到新会话并随状态下发，
+   * 客户端据此移动侧栏标记，空闲休眠后也接续新会话。换绑后不再沿用启动时的 from 与 fork。返回是否换绑。
+   */
+  private followAgentSession(term: Terminal, kind: AgentKind, id: string | undefined): boolean {
+    if (term.agent?.kind !== kind || !isAgentSessionId(id) || id === term.agent.sessionId) return false
+    term.agent = { kind, sessionId: id }
+    delete term.sessionStale
+    const status = this.status(term)
+    term.statusKey = statusKey(status)
+    if (!term.hidden) this.emitActivity(term, status, true)
+    return true
+  }
+
+  /**
+   * 跟随 CLI 里的 /cd：记下 Claude 上报的当前目录，供客户端解析输出里的相对路径。
+   * 只改 agentCwd，不改 cwd：终端仍归属启动它的项目，休眠接续也仍在启动目录。
+   */
+  private followAgentCwd(term: Terminal, event: ClaudeHookEvent): void {
+    const cwd = claudeHookCwd(event)
+    if (!cwd) return
+    const next = prewarmPathKey(cwd) === prewarmPathKey(term.cwd) ? undefined : cwd
+    if (next === term.agentCwd) return
+    if (next === undefined) delete term.agentCwd
+    else term.agentCwd = next
+    if (term.hidden) return
+    const status = this.status(term)
+    this.emitToListeners('term.activity', {
+      termId: term.id,
+      busy: status?.state === 'working',
+      ...(status ? { status } : {}),
+      agentCwd: next ?? term.cwd,
+    })
   }
 
   /** state/kind/msg/source 任一变化才发 term.activity；隐藏终端只同步键，不对外发。 */
@@ -733,6 +800,10 @@ export class TerminalManager {
     let live = false
     for (const term of this.terminals.values()) {
       if (!term.agent || !term.proc) continue
+      if (term.sessionStale) {
+        live = true
+        continue
+      }
       const candidate = {
         agent: true,
         hidden: term.hidden,
@@ -798,6 +869,7 @@ export class TerminalManager {
       ...(status ? { status, busy: status.state === 'working' } : {}),
       ...(urls.length > 0 ? { urls } : {}),
       ...(term.prewarmed ? { prewarmed: true as const } : {}),
+      ...(term.agentCwd ? { agentCwd: term.agentCwd } : {}),
     }
   }
 
@@ -1227,6 +1299,8 @@ export class TerminalManager {
       term.hidden = false
       term.id = id
       term.cwd = req.cwd
+      // 预热目录里上报的目录不属于目标项目；之后的 Hook 会带来切换后的目录。
+      delete term.agentCwd
       term.cols = req.cols
       term.rows = req.rows
       term.startedAt = this.now()

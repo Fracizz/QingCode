@@ -6,7 +6,7 @@ import {
 import type { AgentKind } from '../../../shared/backendApi'
 import { friendlyError, isActiveWriterError } from '../lib/errors'
 import {
-  mergeThreadSummaries, refreshThreadOrder, threadKey, toThreadSummaries, withLocalThreads,
+  mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, toThreadSummaries, withLocalThreads,
   type ThreadSummary,
 } from '../lib/threads'
 import { archivedThreadSummaries, isInactiveForArchive } from '../lib/threadPrefs'
@@ -279,9 +279,13 @@ export function createCodexThreads({ get, set }: CodexStore, {
       const existing = threadListRequests.get(key)
       if (existing) return existing
       const update = (threads: ThreadSummary[], loading: boolean, error: string | null) => {
-        set((state) => ({
-          threadLists: { ...state.threadLists, [key]: { targetId, cwd, threads, loading, error } },
-        }))
+        set((state) => {
+          const current = state.threadLists[key]
+          const rows = reuseThreadSummaries(current?.threads ?? noThreads, threads)
+          // 内容没变时不发新状态：Agent 终端运行时会定期刷新列表，每次都换引用会让侧栏整树重绘。
+          if (current && current.threads === rows && current.loading === loading && current.error === error) return state
+          return { threadLists: { ...state.threadLists, [key]: { targetId, cwd, threads: rows, loading, error } } }
+        })
       }
       const since = removalSeq
       const request = Promise.resolve().then(async () => {

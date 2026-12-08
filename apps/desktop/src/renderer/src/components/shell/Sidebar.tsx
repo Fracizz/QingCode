@@ -493,6 +493,7 @@ export function Sidebar({
                     onSelectTarget={targetActions.onSelect}
                     onOpenProject={onSearchProject}
                     recency={recency}
+                    onManualSort={() => changeSort('manual')}
                     hostGuide
                   />
                 )}
@@ -506,7 +507,7 @@ export function Sidebar({
                   <ProjectTreeStatus target={target} showHost />
                 </section>
               ))}
-              <MixedProjectTree targets={shown} hostActions={targetActions} recency={recency} onOpenProject={onSearchProject} />
+              <MixedProjectTree targets={shown} hostActions={targetActions} recency={recency} onManualSort={() => changeSort('manual')} onOpenProject={onSearchProject} />
             </div>
           )}
           <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />

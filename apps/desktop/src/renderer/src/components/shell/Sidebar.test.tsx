@@ -723,7 +723,7 @@ it('工作区时钟按提示点切换排序操作，后台更新期间项目保�
     expect(recent.dataset.active).toBe('true')
     expect(localStorage.getItem('qn-sidebar-project-sort')).toBe('recent')
     expect(projectOrder()).toEqual([third.id, second.id, first.id])
-    expect(project(third.name).hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(project(third.name).hasAttribute('aria-keyshortcuts')).toBe(true)
     expect(recent.parentElement?.parentElement?.childElementCount).toBe(1)
     await act(() => recent.focus())
     expect(tip()).toBe('切回手动排序')
@@ -800,6 +800,15 @@ it('工作区时钟按提示点切换排序操作，后台更新期间项目保�
       .toEqual(['codex:0', 'codex:2', 'codex:1', 'codex:3'])
     await act(() => rows()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
     expect(titles()).toEqual(['运行二', '空闲一', '运行一', '空闲二'])
+
+    // 最近更新排序下移动项目：沿用当前显示顺序写成手动顺序，并切回手动排序。
+    await act(() => recent.click())
+    expect(projectOrder()).toEqual([second.id, first.id, third.id])
+    await act(() => { project(first.name).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })) })
+    expect(recent.dataset.active).toBe('false')
+    expect(localStorage.getItem('qn-sidebar-project-sort')).toBe('manual')
+    expect(useProjects.getState().mixedOrder).toEqual([first.id, second.id, third.id])
+    expect(projectOrder()).toEqual([first.id, second.id, third.id])
   } finally {
     await act(() => root.unmount())
     host.remove()

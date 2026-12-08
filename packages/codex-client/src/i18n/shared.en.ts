@@ -534,4 +534,9 @@ export default {
   '新版本第 {line} 行': 'New version, line {line}',
   '点同一侧的首行和末行可选择连续多行。': 'Tap the first and last line on the same side to select a range.',
   '对话已切换，请返回原对话后添加批注': 'Return to the original conversation to add this annotation',
+  // 终端里 Agent 的状态说明，电脑标签栏与手机终端列表共用。
+  '等待审批': 'Waiting for approval',
+  '需要登录': 'Sign-in required',
+  '出错': 'Error',
+  '{label}：{message}': '{label}: {message}',
 } satisfies Record<string, string>

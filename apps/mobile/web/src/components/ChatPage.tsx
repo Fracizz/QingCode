@@ -1,5 +1,6 @@
 import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
-import { canContinueInTerminal, launchTerminal } from '../terminalLaunch'
+import { useProjectTerminalSync, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
+import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
 import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -328,6 +329,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }, [chatKey])
 
   const project = projects.find((item) => item.id === selectedProjectId)
+  // 会话仍在 Agent 终端里运行时对话只读，输入转到终端；终端因空闲休眠结束时「在终端中继续」按原会话续接。
+  useProjectTerminalSync(project)
+  const terminalLink = useTerminalThreadLink(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
+  const terminalHibernated = useTerminalThreadHibernated(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
   // 冷启动恢复会话时列表可能还没加载，先用首条用户消息顶上，避免标题只剩项目名。
   const firstUser = items.find((item) => item.kind === 'user')
   // 冷启动直接恢复到对话页时会话列表为空：补拉一次，让标题换成真正的会话名。
@@ -444,10 +449,15 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ...copyActions,
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
-    // 从当前对话分出新会话，在项目终端里用官方 CLI 继续；原对话不受影响。
-    ...(project && activeId && selectedThreadId && view && canContinueInTerminal(agentSettings, selectedAgent) ? [{
-      icon: SquareTerminal, label: t('在终端中继续'), disabled: syncing || !eventsConnected || !session?.opened,
-      onClick: () => launchTerminal(activeId, project, { kind: selectedAgent, from: selectedThreadId, fork: true }),
+    // 会话已在终端运行时转到该终端；终端休眠过的会话按原 id 续接；其余从当前对话分出新会话，原对话不受影响。
+    ...(project && activeId && selectedThreadId && terminalLink ? [{
+      icon: SquareTerminal, label: t('转到终端'), disabled: !eventsConnected,
+      onClick: () => focusTerminal(activeId, project, terminalLink.termId),
+    }] : project && activeId && selectedThreadId && view && canContinueInTerminal(agentSettings, selectedAgent, !terminalHibernated) ? [{
+      icon: SquareTerminal, label: t('在终端中继续'), disabled: syncing || !eventsConnected || (!terminalHibernated && !session?.opened),
+      onClick: () => launchTerminal(activeId, project, terminalHibernated
+        ? { kind: selectedAgent, from: selectedThreadId }
+        : { kind: selectedAgent, from: selectedThreadId, fork: true }),
     }] : []),
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
@@ -699,6 +709,12 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 ? useApp.getState().continueLocalDraftConversation() : cancelLocalDraftSend())} />
           </div>
         )}
+        {terminalLink && project && activeId && (
+          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
+            <Note message={t('该对话正在终端中运行，请在终端里继续输入。')} actionLabel={t('转到终端')}
+              onAction={() => focusTerminal(activeId, project, terminalLink.termId)} />
+          </div>
+        )}
         <ChatComposer
           key={chatKey}
           piExtensionUi={view?.piExtensionUi}
@@ -718,7 +734,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           running={running}
           sending={sending}
           compacting={compacting}
-          disabled={!selectedTargetId || !!localDraft?.pending || !!needsRepair}
+          disabled={!selectedTargetId || !!localDraft?.pending || !!needsRepair || !!terminalLink}
           imageUnavailable={imageUnavailable}
           project={project}
           onUpdateAnnotation={updateAnnotation}
