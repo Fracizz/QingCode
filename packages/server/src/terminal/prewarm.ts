@@ -129,3 +129,74 @@ export function planDeclarations(
 export function prewarmRetryDelay(failures: number): number | null {
   return PREWARM_RETRY_DELAYS_MS[failures - 1] ?? null
 }
+
+// ---- 跨项目 CLI 预热（docs/agent-adapters.md §2.2）----
+// 支持会话内切换目录的 CLI 在 QingCode 专用空目录预先启动，领取时用 `/cd` 切到目标项目并核对。
+// Claude Code 的 `/cd` 会把会话连同记录一起移到新目录（2.1.337 实测）；Codex、pi 未确认有等价命令，仍按项目预热。
+
+/** 可跨项目预热的 Agent。 */
+export const ROAMING_AGENT_KINDS: ReadonlySet<string> = new Set(['claude'])
+/** 跨项目条目的内部键，不会与规整后的路径冲突。 */
+export const ROAMING_KEY = '\0roaming'
+/** 所有项目都撤销声明后，跨项目条目再保留这么久：切换项目时先撤旧声明再发新声明，不应杀掉已就绪的 CLI。 */
+export const ROAMING_GRACE_MS = 15 * 1000
+/** 输出静止这么久且启动满 ROAMING_MIN_AGE_MS 才视为可输入。 */
+export const ROAMING_QUIET_MS = 1000
+export const ROAMING_MIN_AGE_MS = 2000
+/** 输入 `/cd` 与回车之间的间隔：一次写入会被 CLI 当作粘贴，回车只换行不提交。 */
+export const ROAMING_SUBMIT_DELAY_MS = 300
+/** 等待切换确认的上限，超时结束该进程并在目标目录正常启动。 */
+export const ROAMING_CD_TIMEOUT_MS = 5000
+
+export function isRoamingAgent(agent: TermAgentLaunch | undefined): boolean {
+  return !!agent && ROAMING_AGENT_KINDS.has(agent.kind)
+}
+
+/** 去掉终端控制序列；光标右移按空格计，保留可读文本供提示识别。 */
+export function terminalPlainText(text: string): string {
+  return text
+    .replace(/\x1b\[(\d*)C/g, (_, n: string) => ' '.repeat(Math.min(Number(n || 1), 200)))
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_()][0-9A-Za-z]?/g, '')
+}
+
+/** 去掉空白并转小写：TUI 重绘会把空格换成光标移动，比较前统一压平。 */
+function compact(text: string): string {
+  return text.replace(/\s+/g, '').toLowerCase()
+}
+
+/** 切换命令里的目录：含引号、空白或控制字符时不走跨项目领取，回退为正常启动。 */
+export function roamingCdCommand(cwd: string): string | null {
+  if (!cwd || /[\s"'`\x00-\x1f\x7f]/.test(cwd)) return null
+  return `/cd ${cwd}`
+}
+
+/** 专用空目录的首次信任提示；只在该目录自动确认，目标项目的信任提示交给用户。 */
+export function isTrustPrompt(plain: string): boolean {
+  const text = compact(plain)
+  return text.includes('trustthisfolder') || text.includes('trustthefilesinthisfolder')
+}
+
+/** 登录、升级等需要用户处理的提示：遇到就不领取，也不代答。 */
+export function needsUser(plain: string): boolean {
+  const text = compact(plain)
+  return text.includes('/login') || text.includes('selectloginmethod') || text.includes('invalidapikey')
+}
+
+function cwdForCompare(cwd: string, platform: NodeJS.Platform): string {
+  const value = compact(cwd).replace(/[\\/]+$/, '')
+  return platform === 'win32' ? value.replace(/\\/g, '/') : value
+}
+
+/** CLI 回显「Moved to <目录>」且目录与目标一致才算切换成功。 */
+export function roamingMoveConfirmed(plain: string, cwd: string, platform: NodeJS.Platform = process.platform): boolean {
+  let text = compact(plain)
+  if (platform === 'win32') text = text.replace(/\\/g, '/')
+  const index = text.lastIndexOf('movedto')
+  if (index < 0) return false
+  const rest = text.slice(index + 'movedto'.length)
+  const target = cwdForCompare(cwd, platform)
+  // 目标之后紧跟路径字符说明是另一个更长的目录（/work/repo 与 /work/repo2）。
+  return rest.startsWith(target) && !/^[\p{L}\p{N}._~+@#$%&-]/u.test(rest.slice(target.length))
+}
