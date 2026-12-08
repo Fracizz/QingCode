@@ -15,6 +15,7 @@ const mocked = vi.hoisted(() => {
     onInput = (_data: string) => {}
     onKey = (_event: KeyboardEvent) => true
     linkProvider?: ILinkProvider
+    linkHandler?: { activate: (event: MouseEvent, uri: string) => void }
     hasSelection = vi.fn(() => false)
     paste = vi.fn()
     loadAddon() {}
@@ -48,8 +49,9 @@ const mocked = vi.hoisted(() => {
   const state = { current: null as FakeTerminal | null }
   return {
     Terminal: class extends FakeTerminal {
-      constructor() {
+      constructor(options: { linkHandler?: { activate: (event: MouseEvent, uri: string) => void } }) {
         super()
+        this.linkHandler = options.linkHandler
         state.current = this
       }
     },
@@ -148,6 +150,30 @@ describe('桌面终端连接', () => {
     session.setVisible(false)
     await Promise.resolve()
     expect(open).toHaveBeenCalledOnce()
+    session.dispose()
+  })
+
+  it('OSC 8 file: 超链接按修饰键打开到文件面板，网址仍交给浏览器', async () => {
+    const windowOpen = vi.fn()
+    vi.stubGlobal('window', { qn: { platform: 'win32' }, open: windowOpen })
+    const open = vi.fn<(location: FileLocation) => void>()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, () => {}, () => {}, undefined, open)
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    const activate = (uri: string, ctrlKey: boolean) =>
+      terminal.linkHandler?.activate({ button: 0, ctrlKey, preventDefault: vi.fn() } as unknown as MouseEvent, uri)
+
+    activate('file:///tmp/claude/images/1.png', false)
+    expect(mocked.request).not.toHaveBeenCalled()
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    activate('file:///tmp/claude/images/1.png', true)
+    expect(mocked.request).toHaveBeenLastCalledWith('ssh', 'fs.stat', { path: '/tmp/claude/images/1.png' })
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ path: '/tmp/claude/images/1.png' })
+
+    activate('https://example.com', false)
+    expect(windowOpen).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer')
     session.dispose()
   })
 

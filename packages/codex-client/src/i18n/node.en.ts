@@ -584,6 +584,7 @@ export default {
   'cwd 不存在': 'cwd does not exist',
   'cwd 不是目录': 'cwd is not a directory',
   'daemon 正在退出': 'The daemon is shutting down',
+  '预热目录不是普通目录': 'The prewarm path must be a regular directory',
   '终端已关闭: {id}': 'Terminal closed: {id}',
   '同时运行的终端已达上限 {max}': 'The limit of {max} concurrent terminals has been reached',
   '终端已退出': 'The terminal has exited',

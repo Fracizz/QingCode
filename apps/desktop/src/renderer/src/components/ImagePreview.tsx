@@ -16,13 +16,13 @@ const MIN_PANEL_HEIGHT = 160
 
 const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
 
-export function ImagePreviewGroup({ children, copyable }: { children: ReactNode; copyable?: boolean }) {
+export function ImagePreviewGroup({ children }: { children: ReactNode }) {
   const [preview, setPreview] = useState<ImagePreviewSelection<PreviewImage> | null>(null)
   const [group] = useState(() => createImagePreviewGroup(setPreview))
   return (
     <PreviewGroup.Provider value={group}>
       {children}
-      {preview && <ImagePreviewDialog {...preview} copyable={copyable} onClose={() => setPreview(null)}
+      {preview && <ImagePreviewDialog {...preview} onClose={() => setPreview(null)}
         onStep={(direction) => setPreview((current) => stepImagePreview(current, direction))} />}
     </PreviewGroup.Provider>
   )
@@ -37,10 +37,9 @@ export function useImagePreview(image: PreviewImage, buttonRef?: ImageButtonRef)
   }
 }
 
-function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
+function ImagePreviewDialog({ images, index, onClose, onStep }: {
   images: PreviewImage[]
   index: number
-  copyable?: boolean
   onClose: () => void
   onStep: (direction: -1 | 1) => void
 }) {
@@ -123,7 +122,7 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
           </span>
           <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-qn-text" data-qn-tip={image.alt}>{image.alt}</h2>
           {size && <span className="hidden shrink-0 text-ui-xs text-qn-muted tabular-nums sm:inline">{size.width} × {size.height}</span>}
-          {copyable && <CopyPreviewButton key={index} imageRef={imageRef} />}
+          <CopyPreviewButton key={index} imageRef={imageRef} />
           <IconButton label={resizeLabel} tooltip={false} data-qn-tip={resizeLabel} onClick={() => setExpanded((value) => !value)}>
             {expanded ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
           </IconButton>
@@ -185,11 +184,11 @@ function CopyPreviewButton({ imageRef }: { imageRef: RefObject<HTMLImageElement 
   }
   return (
     <>
-      <button type="button" aria-label={t('复制图片')} disabled={state === 'copying'} onClick={() => void copy()}
-        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-qn-hover px-2.5 text-ui text-qn-text outline-none hover:bg-qn-active focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
-        {state === 'copied' ? <Check size={14} /> : <Copy size={14} />}
-        {label}
-      </button>
+      {/* 与最大化、关闭按钮并列的图标按钮，复制结果通过提示文案与读屏状态反馈。 */}
+      <IconButton label={t('复制图片')} tooltip={false} data-qn-tip={label} aria-busy={state === 'copying'}
+        className={state === 'error' ? 'text-qn-danger' : undefined} onClick={() => void copy()}>
+        {state === 'copied' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+      </IconButton>
       <span className="sr-only" role="status">{state === 'idle' ? '' : label}</span>
     </>
   )

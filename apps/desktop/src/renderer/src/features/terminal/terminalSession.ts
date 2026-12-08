@@ -13,7 +13,7 @@ import { friendlyError } from '../../lib/errors'
 import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
-import { terminalBufferText, terminalFileLinks, visibleTerminalOutput } from './terminalOutput'
+import { terminalBufferText, terminalFileLinks, terminalOscFileLocation, visibleTerminalOutput } from './terminalOutput'
 import { agentShiftEnterSequence, formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
 import { prepareTerminalAttachments, TerminalAttachmentError, type TerminalAttachmentSource } from './terminalAttachmentUpload'
 
@@ -83,10 +83,11 @@ function encodeBytes(data: Uint8Array): string {
   return btoa(parts.join(''))
 }
 
-function openLink(event: MouseEvent, url: string): void {
-  if (!/^https?:\/\//i.test(url)) return
+function openLink(event: MouseEvent, url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return false
   event.preventDefault()
   window.open(url, '_blank', 'noopener,noreferrer')
+  return true
 }
 
 function canSerializeTerminal(terminal: Terminal): boolean {
@@ -120,7 +121,12 @@ export function mountTerminalSession(
     fontSize: DEFAULT_FONT_SIZES.terminalFontSize,
     scrollback: 3000,
     theme: terminalTheme(host),
-    linkHandler: { activate: openLink },
+    // OSC 8 超链接：网址照旧打开；file: 目标（如 Claude Code 的 `[Image #1]`）交给文件查看面板。
+    linkHandler: {
+      activate: (event, uri) => {
+        if (!openLink(event, uri)) openOscFileLink(event, uri)
+      },
+    },
   })
   const fit = new FitAddon()
   const search = new SearchAddon()
@@ -202,24 +208,33 @@ export function mountTerminalSession(
 
   const reportError = (err: unknown, fallback: string) => update({ error: translateMessage(friendlyError(err, fallback)) })
 
+  let latestClick = 0
+  /** Ctrl/Cmd+单击打开终端里的文件；与正文路径识别共用同一手势与目录检查。 */
+  const openTerminalFile = (event: MouseEvent, location: FileLocation) => {
+    if (!onOpenFile) return
+    const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
+    if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
+    event.preventDefault()
+    const click = ++latestClick
+    const version = visibilityVersion
+    const current = () => !disposed && visible && click === latestClick && version === visibilityVersion
+    void serverCall(targetId, 'fs.stat', { path: location.path }).then(({ kind }) => {
+      if (!current()) return
+      if (kind === 'dir') update({ error: t('终端路径指向目录：{path}', { path: location.path }) })
+      else onOpenFile(location)
+    }).catch((err: unknown) => {
+      if (current()) reportError(err, t('无法打开终端中的文件：{path}', { path: location.path }))
+    })
+  }
+
+  function openOscFileLink(event: MouseEvent, uri: string) {
+    const location = terminalOscFileLocation(uri, info.cwd)
+    if (location) openTerminalFile(event, location)
+  }
+
   if (onOpenFile) {
-    let latestClick = 0
     terminal.registerLinkProvider({
-      provideLinks: (row, callback) => callback(terminalFileLinks(terminal, row, info.cwd, (event, location) => {
-        const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
-        if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
-        event.preventDefault()
-        const click = ++latestClick
-        const version = visibilityVersion
-        const current = () => !disposed && visible && click === latestClick && version === visibilityVersion
-        void serverCall(targetId, 'fs.stat', { path: location.path }).then(({ kind }) => {
-          if (!current()) return
-          if (kind === 'dir') update({ error: t('终端路径指向目录：{path}', { path: location.path }) })
-          else onOpenFile(location)
-        }).catch((err: unknown) => {
-          if (current()) reportError(err, t('无法打开终端中的文件：{path}', { path: location.path }))
-        })
-      })),
+      provideLinks: (row, callback) => callback(terminalFileLinks(terminal, row, info.cwd, openTerminalFile)),
     })
   }
 

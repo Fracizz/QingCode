@@ -1,6 +1,6 @@
 # Agent 适配规范（Codex / Claude / 后续 Agent）
 
-> 状态：v1（2026-11-26）。适用于 `packages/server` 内所有 Agent host / bridge、`packages/codex-client`、桌面端与手机端涉及 Agent 的界面。
+> 状态：v1（2026-11-26），2026-12-08 放宽终端对话模式的自动化输入（§2.2）。适用于 `packages/server` 内所有 Agent host / bridge、`packages/codex-client`、桌面端与手机端涉及 Agent 的界面。
 > 与 `docs/mvp.md` 冲突时，**合规条款以本文为准**，功能与接口以 mvp 为准；发现冲突须报告总管，不得自行绕过。
 > 各 Agent 已接入哪些能力见 [能力矩阵](agent-capabilities.md)。
 > 依据：各厂商官方文档（见 §9），并参考 t3code（pingdotgg/t3code）`AGENTS.md` 与 `docs/internals/03_providers.md` 的适配约束。本文不是法律意见。
@@ -58,12 +58,15 @@
 
 终端对话模式在 daemon 托管的终端里运行用户自己安装的官方交互式 CLI（`claude`、`codex`、`pi`），界面由 CLI 自己绘制。它是「预设了启动命令的终端」，不是新的驱动通道。实现见 [启动计划](../packages/server/src/terminal/agentLaunch.ts) 与 [官方参数](../packages/protocol/src/agentTerminal.ts)。
 
-- **启动**：server 按 §7 的规则解析可执行文件，在登录 Shell 里运行 CLI，Windows 用 PowerShell `-NoExit` 的 `&` 调用，CLI 退出后留在 Shell。只用官方公开参数：Claude [`--session-id`、`--resume`、`--fork-session`](https://code.claude.com/docs/en/cli-reference)，Codex `resume`、`fork` 子命令，pi `--session-id`、`--session`、`--fork`。配置目录沿用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`。
-- **输入归属**：启动后的全部输入由用户在终端里发起，包括键盘、粘贴和用户点选的附件路径。禁止程序化注入 prompt、代按回车、逐键发送斜杠命令，禁止经 hooks 或按键代答审批（R7），禁止默认附带 `--dangerously-*`、`bypassPermissions` 一类参数。
-- **不改用户配置**：不写入 `~/.claude/settings.json` 的 hooks 或 statusLine，不改目录信任文件，不解析 TUI 屏幕或会话文件来合成对话视图（R3）。状态只取终端自身信息（进程存活、退出码）。
+- **启动**：server 按 §7 的规则解析可执行文件，在登录 Shell 里运行 CLI，Windows 用 PowerShell `-NoExit` 的 `&` 调用，CLI 退出后留在 Shell。可使用 CLI 的公开命令行参数和 `-c` 一类只作用于本进程的配置覆盖，常用的有：Claude [`--session-id`、`--resume`、`--fork-session`](https://code.claude.com/docs/en/cli-reference)，Codex `resume`、`fork` 子命令，pi `--session-id`、`--session`、`--fork`。配置目录沿用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`。
+- **自动化输入（适度开放）**：终端是 CLI 的普通交互界面，QingCode 可以为便利功能向 CLI 写入输入，例如把用户选中或指定的内容填入输入框、发送切换目录或查询状态的斜杠命令（如 `/cd`、`/pwd`、`/status`）、在 QingCode 专用空目录里确认目录信任提示。用户可见的提示词默认只填入不提交，由用户按回车；用户明确发起的功能（如一键继续、定时任务）可以代为提交。
+- **自动化红线**：只要不触及以下两类，就不需要逐条审批。
+  - 危险操作：代答工具审批或权限请求（R7），附带 `--dangerously-*`、`bypassPermissions` 一类放权参数，确认用户项目或用户主目录的信任提示，为放权改写 Agent 配置（R8）。
+  - 鉴权：代发 `/login`、`/logout` 等认证命令、代答登录或账号选择提示，以及读写凭据（R1、R2、R12）。
+- **用户配置**：不持久写入 `~/.claude/settings.json`、`~/.codex/config.toml` 等用户配置和目录信任文件；只作用于本进程的覆盖不算改写。可以读取终端输出判断就绪、当前目录或提示类型，不解析 Agent 私有会话文件来合成对话视图（R3）。
 - **环境**：终端环境按名字剔除继承的 Agent 会话标记（`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等），避免 CLI 误判为嵌套会话或沿用父进程的入口标签。QingCode 不为终端里的 CLI 设置入口标签，由 CLI 使用自己的默认值。
 - **与对话互切**：对话转终端、终端转对话都从原会话分出新会话（Claude `--fork-session`、Codex `fork`、pi `--fork`，或对话侧的官方 `thread/fork`），不让终端与对话进程同时写同一个会话。Codex 无法预先指定新会话 id，终端转对话时用官方 `thread/list` 按目录和时间找到对应会话。
-- **预热**：用户开启「终端预热」后，daemon 只用同样的官方参数提前启动 CLI，在用户领取前不写入任何输入；未领取的进程在声明撤销或 10 分钟未续期时结束。
+- **预热**：用户开启「终端预热」后，daemon 可提前启动 CLI。可以在项目目录启动，也可以在 QingCode 专用空目录（如 `~/.qingcode/cli-prewarm`）启动，并只为该目录附加进程级信任覆盖（如 Codex 的 `-c projects=...`）或确认该目录的信任提示。领取时可用 CLI 的切换目录命令切到目标项目并核对当前目录，核对失败就结束该进程，在目标目录正常启动。遇到登录、升级或目标项目信任提示时，交给用户处理或回退为正常启动，不代答。未领取的进程在声明撤销或过期时结束。
 - **附件**：粘贴或拖入的文件写到项目内 `.qingcode/terminal-paste/`（目录自带 `.gitignore`），再把路径粘贴进 CLI 输入框，由用户决定是否发送。
 
 ## 3. 身份与认证

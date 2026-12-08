@@ -34,6 +34,8 @@ import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
 import { openAgentTerminal } from '../../features/terminal/agentConversation'
+import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
+import { useTerminalDock } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import type { SidebarSortProps } from './useSidebarSort'
@@ -233,6 +235,8 @@ export const ThreadRow = memo(function ThreadRow({
   const sideSpinner = !opening && status !== 'running'
   const awaitingResponse = status === 'pending' || status === 'input'
   const capabilities = AGENT_CAPABILITIES[thread.agent]
+  // 会话仍在终端里运行时，点击转到该终端，不在对话中续用同一会话，避免与 CLI 同写。
+  const terminalLink = useAgentTerminalLink(targetId, thread.agent, thread.id)
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(thread.title)
@@ -249,9 +253,14 @@ export const ThreadRow = memo(function ThreadRow({
     return () => clearTimeout(timer)
   }, [editing])
 
+  const focusTerminal = (termId: string): void => {
+    useTerminalDock.getState().focus({ targetId, cwd: projectCwd ?? thread.cwd, termId })
+  }
+
   const open = (): void => {
     onActivate()
-    void openThread(thread.id, thread.agent)
+    if (terminalLink) focusTerminal(terminalLink.termId)
+    else void openThread(thread.id, thread.agent)
   }
 
   // 打开主聊后直接展开它的侧聊；期间切去别的对话则不再展开。
@@ -424,6 +433,11 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </span>
             )}
+            {terminalLink && (
+              <span role="img" className="flex shrink-0 text-qn-muted" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+                <SquareTerminal size={12} aria-hidden />
+              </span>
+            )}
             {showAgent && <AgentIcon agent={thread.agent} size={12} />}
           </div>
         </ContextMenu.Trigger>
@@ -463,11 +477,12 @@ export const ThreadRow = memo(function ThreadRow({
             disabled={!capabilities.terminalMode}
             onSelect={() => {
               onActivate()
+              if (terminalLink) focusTerminal(terminalLink.termId)
               // 从该对话分出新会话在终端里继续，不与对话进程同写一个会话。
-              openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
+              else openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
             }}
           >
-            {t('在终端中继续')}
+            {terminalLink ? t('转到终端') : t('在终端中继续')}
           </ShortcutItem>
           <ContextMenu.Sub>
             <ContextMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text')}>
