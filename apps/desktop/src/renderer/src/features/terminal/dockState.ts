@@ -13,6 +13,8 @@ const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
+/** 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。 */
+export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string }
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string }
 type TerminalOwners = Record<string, Record<string, string>>
 
@@ -62,7 +64,9 @@ export const useTerminalDock = create<{
   preferences: Record<string, TerminalPreferences>
   owners: TerminalOwners
   newRequest: (TerminalProject & { scope: string }) | null
+  focusRequest: (TerminalFocusRequest & { scope: string }) | null
   openNew: (project: TerminalProject) => void
+  focus: (request: TerminalFocusRequest) => void
   remember: (scope: string, patch: TerminalPreferences) => void
   rememberOwner: (targetId: string, termId: string, scope?: string) => void
   toggle: () => void
@@ -72,6 +76,7 @@ export const useTerminalDock = create<{
   preferences: readPreferences(),
   owners: readOwners(),
   newRequest: null,
+  focusRequest: null,
   openNew: (project) => {
     const state = useCodex.getState()
     const scope = project.targetId === state.currentTargetId && project.cwd === state.currentCwd
@@ -81,6 +86,22 @@ export const useTerminalDock = create<{
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope } }))
     }
     if (get().openScopes.has(scope)) update()
+    else transitionLayout('terminal', update)
+  },
+  focus: (request) => {
+    const state = useCodex.getState()
+    const currentScope = currentTerminalScope(state)
+    const owner = get().owners[request.targetId]?.[request.termId]
+    const scope = owner === currentScope ? currentScope : terminalScope(request.targetId, request.cwd)
+    const sameProject = state.currentTargetId === request.targetId && state.currentCwd === request.cwd
+    const update = () => {
+      // 显式打开别处的终端时，在项目草稿页显示这一个标签，避免带进正在看的聊天。
+      const latest = useCodex.getState()
+      if (sameProject && scope !== currentScope && currentTerminalScope(latest) === currentScope) latest.startDraft()
+      get().remember(scope, { activeId: request.termId })
+      set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), focusRequest: { ...request, scope } }))
+    }
+    if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
     else transitionLayout('terminal', update)
   },
   remember: (scope, patch) => {
@@ -111,7 +132,11 @@ export const useTerminalDock = create<{
     transitionLayout('terminal', () => set((dock) => {
       const openScopes = new Set(dock.openScopes)
       openScopes.delete(scope)
-      return { openScopes, newRequest: dock.newRequest?.scope === scope ? null : dock.newRequest }
+      return {
+        openScopes,
+        newRequest: dock.newRequest?.scope === scope ? null : dock.newRequest,
+        focusRequest: dock.focusRequest?.scope === scope ? null : dock.focusRequest,
+      }
     }))
   },
 }))

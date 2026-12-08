@@ -132,6 +132,8 @@ describe('目标机定时任务', () => {
 
     service.request('schedule.runNow', { cwd, id: full.id })
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ access: 'fullAccess' }))
+    // 运行记录带上实际档位，打开对话时据此显示权限。
+    expect(history(full.id)[0]).toMatchObject({ status: 'running', access: 'fullAccess' })
   })
 
   it('保存模型与推理强度，没选模型时强度也跟随 Agent 配置', () => {

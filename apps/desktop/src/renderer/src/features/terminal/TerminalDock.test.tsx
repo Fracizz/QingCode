@@ -40,7 +40,10 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
   request.mockImplementation(async (_targetId, method, params) => {
     if (method === 'term.list') return { terminals: [...tabs] }
     if (method === 'term.open') {
-      const info = { ...existing, termId: `new-${tabs.length}`, shell: '/bin/bash', startedAt: tabs.length + 1 }
+      const { agent } = params as { agent?: { kind: 'codex' } }
+      // Agent 终端模拟 daemon 领取到预热终端：只有返回 prewarmed 时标签才显示预热标记。
+      const info: TermInfo = { ...existing, termId: `new-${tabs.length}`, shell: '/bin/bash', startedAt: tabs.length + 1,
+        ...(agent ? { agent: { kind: agent.kind }, prewarmed: true as const } : {}) }
       tabs.push(info)
       return info
     }
@@ -59,7 +62,8 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
 
   try {
     await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
-    expect(request).not.toHaveBeenCalled()
+    // 面板收起时只在后台读终端列表（侧栏标记 Agent 终端），不新建也不接入终端。
+    expect(request.mock.calls.every(([, method]) => method === 'term.list')).toBe(true)
     await act(() => dock.toggle())
     expect(selectedTab()).toBe('sh 1')
     expect(request.mock.calls.some(([, method]) => method === 'term.open')).toBe(false)
@@ -75,7 +79,8 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
 
     await act(async () => { await vi.dynamicImportSettled() })
     const search = host.querySelectorAll<HTMLButtonElement>('[aria-label="搜索终端（Ctrl Shift F）"]')
-    const newTerminal = host.querySelector('[aria-label="新建终端"]')!
+    // 「＋」跟随新对话默认 Agent（默认 Codex，已启用且未确认不可用），普通 shell 改由下拉菜单新建。
+    const newTerminal = host.querySelector('[aria-label="在终端中启动 Codex"]')!
     expect(search).toHaveLength(1)
     expect(search[0]?.parentElement?.parentElement).toBe(newTerminal.parentElement)
     await act(() => search[0]?.click())
@@ -84,6 +89,10 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     await act(() => firstTab.click())
     expect(host.querySelectorAll('[aria-label="搜索终端（Ctrl Shift F）"]')).toHaveLength(1)
     expect(host.querySelector('[aria-label="搜索终端（Ctrl Shift F）"]')?.getAttribute('aria-expanded')).toBe('false')
+    // 侧栏点击在终端中运行的对话：选中对应标签。
+    await act(() => dock.focus({ ...project, termId: 'old' }))
+    expect(selectedTab()).toBe('sh 1')
+    expect(useTerminalDock.getState().focusRequest).toBeNull()
     await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="bash 3"]')!.click())
 
     const scope = terminalScope(project.targetId, project.cwd)
@@ -115,6 +124,12 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     expect(host.querySelector('button[data-qn-tip="sh 1"]')).toBeNull()
     expect(host.querySelector('button[data-qn-tip="zsh 2"]')).not.toBeNull()
     expect(selectedTab()).toBe('bash 1')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="在终端中启动 Codex"]')!.click())
+    expect(request).toHaveBeenCalledWith('host', 'term.open', { cwd: '/work', agent: { kind: 'codex' } })
+    const marks = host.querySelectorAll('[role="img"][aria-label="预热"]')
+    expect(marks).toHaveLength(1)
+    expect(marks[0]?.closest('button')?.getAttribute('data-qn-tip')).toMatch(/^Codex \d+（由预热终端打开）$/)
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)
@@ -173,7 +188,7 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
     expect(selectedTab()).toBeUndefined()
     await act(finishStarting)
     expect(selectedTab()).toBeUndefined()
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
+    await act(() => dock.openNew(project))
     expect(selectedTab()).toBe('bash 1')
 
     await act(() => useCodex.setState({ currentThreadId: 'thread-a' }))
@@ -187,6 +202,16 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
     expect(selectedTab()).toBe('sh 1')
     expect(host.textContent).not.toContain('Codex 1')
     expect(host.textContent).not.toContain('bash 1')
+
+    // 显式从侧栏转到聊天 A 的终端时，只在项目草稿页接回该标签。
+    const agentTab = tabs.find((tab) => tab.agent)!
+    await act(() => useCodex.setState({ currentThreadId: 'thread-b', currentAgent: 'codex' }))
+    await act(() => dock.focus({ ...project, termId: agentTab.termId }))
+    expect(useCodex.getState().currentThreadId).toBeNull()
+    expect(selectedTab()).toBe('Codex 2')
+    await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
+    expect(selectedTab()).toBe('bash 1')
+    expect(host.textContent).not.toContain('Codex')
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
     expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
   } finally {

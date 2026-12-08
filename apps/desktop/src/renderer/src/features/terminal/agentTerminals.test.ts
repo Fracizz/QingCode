@@ -1,0 +1,72 @@
+import type { TermInfo } from '@qn/protocol'
+import { describe, expect, it } from 'vitest'
+import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+
+const term = (patch: Partial<TermInfo>): TermInfo => ({
+  termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
+  alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 10_000, ...patch,
+})
+
+const entry = (patch: Partial<AgentTerminalEntry>): AgentTerminalEntry => ({
+  termId: 't1', cwd: '/repo', windows: false, kind: 'claude', startedAt: 10_000, ...patch,
+})
+
+const thread = (id: string, createdAt: number, agent: 'codex' | 'claude' = 'codex', cwd = '/repo') => ({ id, agent, cwd, createdAt })
+
+describe('侧栏对话与 Agent 终端的关联', () => {
+  it('只收录仍在运行的 Agent 终端', () => {
+    const entries = agentTerminalEntries([
+      term({ termId: 'shell' }),
+      term({ termId: 'dead', alive: false, agent: { kind: 'claude', sessionId: 's0' } }),
+      term({ termId: 'win', backend: 'conpty', cwd: 'D:\\repo', agent: { kind: 'claude', sessionId: 's1' } }),
+    ])
+    expect(entries).toEqual([{ termId: 'win', cwd: 'D:\\repo', windows: true, kind: 'claude', sessionId: 's1', startedAt: 10_000 }])
+  })
+
+  it('预设会话 id 与 Codex 直接续接按 id 关联', () => {
+    const { links } = bindAgentTerminals([
+      entry({ termId: 'a', sessionId: 's1' }),
+      entry({ termId: 'b', kind: 'codex', from: 'c1' }),
+    ], [], {})
+    expect(links).toEqual({ 'claude:s1': { termId: 'a', cwd: '/repo' }, 'codex:c1': { termId: 'b', cwd: '/repo' } })
+  })
+
+  it('Codex 新会话取终端启动后同目录最早新建、未被认领的会话', () => {
+    const threads = [
+      thread('old', 5_000),
+      thread('other-dir', 11_000, 'codex', '/elsewhere'),
+      thread('first', 12_000),
+      thread('second', 13_000),
+      thread('claude', 11_000, 'claude'),
+    ]
+    const { links, bindings } = bindAgentTerminals([
+      entry({ termId: 'late', kind: 'codex', startedAt: 12_500 }),
+      entry({ termId: 'early', kind: 'codex', startedAt: 10_000 }),
+    ], threads, {})
+    expect(bindings).toEqual({ early: 'first', late: 'second' })
+    expect(links['codex:first']?.termId).toBe('early')
+    expect(links['codex:old']).toBeUndefined()
+  })
+
+  it('已认领的 Codex 会话保持不变，分支终端不认领来源会话', () => {
+    const threads = [thread('newer', 11_000), thread('bound', 15_000), thread('source', 12_000)]
+    expect(bindAgentTerminals([entry({ kind: 'codex' })], threads, { t1: 'bound' }).bindings).toEqual({ t1: 'bound' })
+    expect(bindAgentTerminals([entry({ kind: 'codex', from: 'newer', fork: true })], threads, {}).bindings)
+      .toEqual({ t1: 'source' })
+  })
+
+  it('Windows 终端目录不区分大小写和分隔符', () => {
+    const { links } = bindAgentTerminals([entry({ kind: 'codex', cwd: 'D:\\Repo', windows: true })], [thread('w', 11_000, 'codex', 'd:/repo')], {})
+    expect(links['codex:w']?.termId).toBe('t1')
+  })
+
+  it('终端标签取关联会话的标题，跟随 CLI 重命名', () => {
+    const links = { 'claude:s1': { termId: 't1', cwd: '/repo' }, 'codex:x': { termId: 't2', cwd: '/repo' } }
+    expect(agentTerminalTitles(links, [
+      { id: 's1', agent: 'claude', title: ' 修复终端标签 ' },
+      { id: 's1', agent: 'pi', title: '同 id 的其他 Agent' },
+      { id: 'x', agent: 'codex', title: '  ' },
+    ])).toEqual({ t1: '修复终端标签' })
+    expect(agentTerminalTitles(undefined, [{ id: 's1', agent: 'claude', title: 'a' }])).toEqual({})
+  })
+})

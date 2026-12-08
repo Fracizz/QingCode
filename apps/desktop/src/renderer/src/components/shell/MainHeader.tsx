@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -16,7 +16,9 @@ import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
-import { startConversation } from '../../features/terminal/agentConversation'
+import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
+import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
+import { useTerminalDock } from '../../features/terminal/dockState'
 
 const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
@@ -79,6 +81,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
     ? threadDisplayStatus(s.sessions[sessionKey(targetId, agent)]?.state.threads, threadId, thread?.activity)
     : 'idle')
   const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
+  const terminalLink = useAgentTerminalLink(targetId ?? '', agent, threadId ?? '')
   const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
 
   async function copyConversation(format: 'markdown' | 'storagePath') {
@@ -118,6 +121,13 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const showSideChat = () => {
     if (previewOpen) closeBrowserPreview()
     if (!side?.open) useCodex.getState().toggleSideChat()
+  }
+
+  // 与侧栏右键菜单一致：会话已在终端运行时转过去，否则分出新会话在终端里继续，不与对话进程同写一个会话。
+  const continueInTerminal = () => {
+    if (!targetId || !cwd || !threadId) return
+    if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
+    else openAgentTerminal(targetId, cwd, { kind: agent, from: threadId, fork: true })
   }
 
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
@@ -172,6 +182,12 @@ export function MainHeader({ subagents, previewOpen = false }: {
             onClick={showSideChat}
           >
             <PanelRightOpen size={15} aria-hidden />
+          </IconButton>
+        )}
+        {/* 常驻在顶栏，与终端标签栏的「在对话中继续」对应，方便来回切换。 */}
+        {threadId && AGENT_CAPABILITIES[agent].terminalMode && (
+          <IconButton label={terminalLink ? t('转到终端') : t('在终端中继续')} tooltipSide="bottom" onClick={continueInTerminal}>
+            <SquareTerminal size={15} aria-hidden />
           </IconButton>
         )}
         <Menu>

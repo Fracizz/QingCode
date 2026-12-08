@@ -121,6 +121,14 @@ export default function TerminalView({
       useTargets.setState({ notice: t('所选终端输出超过 16000 字符，请缩小选区。') })
       return false
     }
+    // Agent 终端本身就是对话：选区填入该 CLI 的输入框，不附带回车，由用户决定是否发送。
+    if (info.agent) {
+      if (session.current?.fillText(selected)) return true
+      useTargets.setState({ notice: status.writable
+        ? t('终端当前程序未开启括号粘贴，多行内容会被逐行执行。请复制后在终端中手动粘贴。')
+        : t('终端当前无法输入') })
+      return false
+    }
     if (addProjectTerminalQuote(targetId, cwd, selected)) {
       collapseTerminal()
       return true

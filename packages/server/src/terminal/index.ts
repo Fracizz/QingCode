@@ -1,4 +1,6 @@
 // term.* 处理函数登记与 daemon 级终端管理器单例。
+import os from 'node:os'
+import path from 'node:path'
 import type { WorkspaceHandlers } from '../workspace/registry'
 import type { PtyBackendResolver } from './backend'
 import {
@@ -20,7 +22,8 @@ let manager: TerminalManager | null = null
 
 /** 一个 daemon 进程一份：终端跨连接存活，必须挂在进程级而不是连接级。 */
 export function terminalManager(): TerminalManager {
-  manager ??= new TerminalManager()
+  // 可切换目录的 CLI 在专用空目录预热，领取时切到目标项目（docs/agent-adapters.md §2.2）。
+  manager ??= new TerminalManager({ roamingDir: path.join(os.homedir(), '.qingcode', 'cli-prewarm') })
   return manager
 }
 

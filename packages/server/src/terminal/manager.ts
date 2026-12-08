@@ -32,14 +32,26 @@ import {
 } from './logic'
 import {
   PREWARM_TTL_MS,
+  ROAMING_CD_TIMEOUT_MS,
+  ROAMING_GRACE_MS,
+  ROAMING_KEY,
+  ROAMING_MIN_AGE_MS,
+  ROAMING_QUIET_MS,
+  ROAMING_SUBMIT_DELAY_MS,
   agentSpec,
   claimSpec,
   desiredSpecs,
   diffSpecs,
   isExpired,
+  isRoamingAgent,
+  isTrustPrompt,
+  needsUser,
   planDeclarations,
   prewarmPathKey,
   prewarmRetryDelay,
+  roamingCdCommand,
+  roamingMoveConfirmed,
+  terminalPlainText,
   type PrewarmDeclarationState,
 } from './prewarm'
 import { createDefaultResolver } from './posix'
@@ -63,6 +75,12 @@ interface PrewarmDeclaration {
   expireTimer: ReturnType<typeof setTimeout> | null
 }
 
+/** 跨项目条目的声明：由哪些项目声明过，全部撤销后延迟关闭。 */
+interface RoamingState {
+  owners: Set<string>
+  graceTimer: ReturnType<typeof setTimeout> | null
+}
+
 interface PrewarmEntry {
   key: string
   spec: string
@@ -72,6 +90,12 @@ interface PrewarmEntry {
   spawning: boolean
   failures: number
   retryTimer: ReturnType<typeof setTimeout> | null
+  /** 跨项目条目：最近一次输出时刻、是否已确认专用目录的信任提示、是否卡在需要用户处理的提示 */
+  lastOutputAt?: number
+  trustAnswered?: boolean
+  blocked?: boolean
+  /** 最近输出的纯文本尾部，用于识别提示 */
+  tail?: string
 }
 
 export interface TerminalManagerOptions {
@@ -89,6 +113,10 @@ export interface TerminalManagerOptions {
   checkCwd?: (cwd: string) => Promise<void>
   /** 终端对话模式的可执行文件解析与会话 id 生成（测试注入） */
   agentLaunch?: Partial<AgentLaunchDeps>
+  /** 跨项目 CLI 预热的专用空目录；不设则所有 Agent 都按项目预热 */
+  roamingDir?: string
+  /** 确保专用目录存在（测试注入） */
+  ensureRoamingDir?: (dir: string) => Promise<void>
 }
 
 interface Terminal {
@@ -118,6 +146,15 @@ interface Terminal {
   prewarmEntry: PrewarmEntry | null
   /** 由预热领取而来 */
   prewarmed?: true
+  /** 跨项目领取切换目录期间观察输出 */
+  watcher?: (text: string) => void
+}
+
+async function defaultEnsureRoamingDir(dir: string): Promise<void> {
+  await fsp.mkdir(dir, { recursive: true })
+  const stat = await fsp.lstat(dir)
+  // 专用目录必须是真实目录：链接可能指向用户项目，CLI 会在那里启动。
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw termError('params', '预热目录不是普通目录')
 }
 
 async function defaultCheckCwd(cwd: string): Promise<void> {
@@ -146,6 +183,9 @@ export class TerminalManager {
   private readonly bufferBytes: number | undefined
   private readonly checkCwd: (cwd: string) => Promise<void>
   private readonly agentLaunch: Partial<AgentLaunchDeps>
+  private readonly roamingDir: string | undefined
+  private readonly ensureRoamingDir: (dir: string) => Promise<void>
+  private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -160,6 +200,8 @@ export class TerminalManager {
     this.bufferBytes = options.bufferBytes
     this.checkCwd = options.checkCwd ?? defaultCheckCwd
     this.agentLaunch = options.agentLaunch ?? {}
+    this.roamingDir = options.roamingDir
+    this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
   }
 
   private agentLaunchDeps(): AgentLaunchDeps {
@@ -203,7 +245,8 @@ export class TerminalManager {
     }
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
-    const pending = this.spawn(id, req)
+    const roaming = this.reserveRoaming(req)
+    const pending = roaming ? this.relocateOrSpawn(id, req, roaming) : this.spawn(id, req)
     this.opening.set(id, pending)
     let term: Terminal
     try {
@@ -349,6 +392,9 @@ export class TerminalManager {
   }
 
   private onData(term: Terminal, chunk: Buffer): void {
+    if (term.watcher) term.watcher(chunk.toString('utf8'))
+    const entry = term.prewarmEntry
+    if (term.hidden && entry?.key === ROAMING_KEY) this.observeRoaming(entry, term, chunk)
     for (const ready of term.coalescer.push(chunk)) this.emitChunk(term, ready)
     if (term.coalescer.pendingBytes > 0 && !term.flushTimer) {
       term.flushTimer = setTimeout(() => {
@@ -378,6 +424,7 @@ export class TerminalManager {
   private onExit(term: Terminal, exit: PtyExit): void {
     this.flush(term)
     term.proc = null
+    term.watcher?.('')
     term.exit = { code: exit.code, signal: exit.signal }
     term.exitedAt = this.now()
     if (term.hidden) {
@@ -471,7 +518,10 @@ export class TerminalManager {
     if (this.stopped) return { ready: 0, preparing: 0 }
     const key = prewarmPathKey(req.cwd)
     const at = this.now()
-    const targets = this.prewarmTargets(req)
+    const all = this.prewarmTargets(req)
+    // 可切换目录的 CLI 交给跨项目条目，其余仍按项目预热。
+    const roamingTargets = this.roamingDir ? all.filter((target) => isRoamingAgent(target.agent)) : []
+    const targets = this.roamingDir ? all.filter((target) => !isRoamingAgent(target.agent)) : all
     const plan = planDeclarations(this.declarationStates(), {
       key,
       cwd: req.cwd,
@@ -484,7 +534,7 @@ export class TerminalManager {
     for (const decl of this.prewarmDeclarations.values()) plansByKey.set(decl.key, decl.plans)
     const nextKeys = new Set(plan.declarations.map((decl) => decl.key))
     for (const stored of [...this.prewarmDeclarations.keys()]) {
-      if (!nextKeys.has(stored)) this.closePrewarmCwd(stored)
+      if (stored !== ROAMING_KEY && !nextKeys.has(stored)) this.closePrewarmCwd(stored)
     }
     for (const state of plan.declarations) {
       const previous = this.prewarmDeclarations.get(state.key)
@@ -501,8 +551,16 @@ export class TerminalManager {
         expireTimer,
       })
     }
+    this.declareRoaming(key, roamingTargets, at)
     // 空集合已清除该 cwd 的声明与全部条目。
-    if (!nextKeys.has(key)) return { ready: 0, preparing: 0 }
+    if (nextKeys.has(key)) this.syncPrewarmEntries(key, req.cwd, targets)
+    const local = nextKeys.has(key) ? this.prewarmCounts(key) : { ready: 0, preparing: 0 }
+    const roaming = roamingTargets.length ? this.prewarmCounts(ROAMING_KEY) : { ready: 0, preparing: 0 }
+    return { ready: local.ready + roaming.ready, preparing: local.preparing + roaming.preparing }
+  }
+
+  /** 按声明对某个键的条目算差集：结束多余的，重试失败的，补齐缺少的。 */
+  private syncPrewarmEntries(key: string, cwd: string, targets: PrewarmTarget[]): void {
     const wanted = targets.map((target) => target.spec)
     const existing = [...(this.prewarmEntries.get(key)?.keys() ?? [])]
     const diff = diffSpecs(wanted, existing)
@@ -523,9 +581,48 @@ export class TerminalManager {
     }
     for (const target of targets) {
       if (!diff.add.includes(target.spec)) continue
-      this.startPrewarm(this.createPrewarmEntry(key, target, req.cwd))
+      this.startPrewarm(this.createPrewarmEntry(key, target, cwd))
     }
-    return this.prewarmCounts(key)
+  }
+
+  private roamingDirReady: Promise<boolean> | null = null
+
+  /** 跨项目条目随任一项目的声明续期；全部项目撤销后宽限一段时间再结束。 */
+  private declareRoaming(ownerKey: string, targets: PrewarmTarget[], at: number): void {
+    const dir = this.roamingDir
+    if (!dir) return
+    if (targets.length === 0) {
+      this.releaseRoaming(ownerKey)
+      return
+    }
+    this.roaming.owners.add(ownerKey)
+    if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
+    this.roaming.graceTimer = null
+    const previous = this.prewarmDeclarations.get(ROAMING_KEY)
+    if (previous?.expireTimer) clearTimeout(previous.expireTimer)
+    const expireTimer = setTimeout(() => this.expirePrewarm(ROAMING_KEY, at), PREWARM_TTL_MS)
+    expireTimer.unref?.()
+    this.prewarmDeclarations.set(ROAMING_KEY, { key: ROAMING_KEY, cwd: dir, plans: targets, declaredAt: at, expireTimer })
+    this.roamingDirReady ??= this.ensureRoamingDir(dir).then(() => true, () => false)
+    void this.roamingDirReady.then((ok) => {
+      if (!ok) {
+        // 目录不可用时下次声明再试。
+        this.roamingDirReady = null
+        return
+      }
+      if (this.stopped || this.prewarmDeclarations.get(ROAMING_KEY)?.declaredAt !== at) return
+      this.syncPrewarmEntries(ROAMING_KEY, dir, targets)
+    })
+  }
+
+  private releaseRoaming(ownerKey: string): void {
+    this.roaming.owners.delete(ownerKey)
+    if (this.roaming.owners.size > 0 || this.roaming.graceTimer || !this.prewarmDeclarations.has(ROAMING_KEY)) return
+    this.roaming.graceTimer = setTimeout(() => {
+      this.roaming.graceTimer = null
+      if (this.roaming.owners.size === 0) this.closePrewarmCwd(ROAMING_KEY)
+    }, ROAMING_GRACE_MS)
+    this.roaming.graceTimer.unref?.()
   }
 
   private prewarmTargets(req: PrewarmRequest): PrewarmTarget[] {
@@ -537,7 +634,8 @@ export class TerminalManager {
   }
 
   private declarationStates(): PrewarmDeclarationState[] {
-    return [...this.prewarmDeclarations.values()].map((decl) => ({
+    // 跨项目条目不占项目数量上限，单独续期。
+    return [...this.prewarmDeclarations.values()].filter((decl) => decl.key !== ROAMING_KEY).map((decl) => ({
       key: decl.key,
       cwd: decl.cwd,
       specs: decl.plans.map((plan) => plan.spec),
@@ -652,6 +750,13 @@ export class TerminalManager {
   }
 
   private closePrewarmCwd(key: string): void {
+    if (key === ROAMING_KEY) {
+      this.roaming.owners.clear()
+      if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
+      this.roaming.graceTimer = null
+    } else {
+      this.releaseRoaming(key)
+    }
     const decl = this.prewarmDeclarations.get(key)
     if (decl?.expireTimer) clearTimeout(decl.expireTimer)
     this.prewarmDeclarations.delete(key)
@@ -667,6 +772,9 @@ export class TerminalManager {
   }
 
   private clearPrewarm(): void {
+    this.roaming.owners.clear()
+    if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
+    this.roaming.graceTimer = null
     for (const decl of this.prewarmDeclarations.values()) {
       if (decl.expireTimer) clearTimeout(decl.expireTimer)
     }
@@ -742,5 +850,111 @@ export class TerminalManager {
     } catch {
       return null
     }
+  }
+
+  /** 跨项目条目的启动输出：记录静止时刻；专用目录的信任提示自动确认一次，登录类提示标记为需用户处理。 */
+  private observeRoaming(entry: PrewarmEntry, term: Terminal, chunk: Buffer): void {
+    entry.lastOutputAt = this.now()
+    entry.tail = `${entry.tail ?? ''}${terminalPlainText(chunk.toString('utf8'))}`.slice(-4000)
+    if (!entry.trustAnswered && isTrustPrompt(entry.tail)) {
+      entry.trustAnswered = true
+      entry.tail = ''
+      // 等提示渲染完成再回车，确认的是 QingCode 专用空目录，不是用户项目。
+      const timer = setTimeout(() => {
+        if (term.proc && !term.closing && term.prewarmEntry === entry) term.proc.write(Buffer.from('\r'))
+      }, ROAMING_SUBMIT_DELAY_MS)
+      timer.unref?.()
+      return
+    }
+    if (needsUser(entry.tail)) entry.blocked = true
+  }
+
+  /** 取出一个已就绪的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
+  private reserveRoaming(req: OpenRequest): { term: Terminal; command: string } | null {
+    if (this.stopped || !this.roamingDir || !isRoamingAgent(req.agent)) return null
+    if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
+    const spec = claimSpec(req.agent)
+    const command = roamingCdCommand(req.cwd)
+    if (!spec || !command) return null
+    const entries = this.prewarmEntries.get(ROAMING_KEY)
+    const entry = entries?.get(spec)
+    const term = entry?.term
+    if (!entries || !entry || entry.spawning || entry.blocked || !term?.proc || term.closing) return null
+    const now = this.now()
+    if (entry.lastOutputAt === undefined || now - entry.lastOutputAt < ROAMING_QUIET_MS || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
+    entries.delete(spec)
+    if (entries.size === 0) this.prewarmEntries.delete(ROAMING_KEY)
+    if (entry.retryTimer) clearTimeout(entry.retryTimer)
+    entry.retryTimer = null
+    // 断开关联：之后的退出不再触发预热重试。
+    term.prewarmEntry = null
+    if (this.hasValidDeclaration(ROAMING_KEY)) {
+      this.startPrewarm(this.createPrewarmEntry(ROAMING_KEY, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
+    }
+    return { term, command }
+  }
+
+  /** 切到目标目录并确认；失败则结束该进程，在目标目录正常启动。 */
+  private async relocateOrSpawn(id: string, req: OpenRequest, reserved: { term: Terminal; command: string }): Promise<Terminal> {
+    const { term } = reserved
+    let moved = false
+    try {
+      moved = await this.relocate(term, reserved.command, req)
+    } catch {
+      moved = false
+    }
+    term.watcher = undefined
+    if (moved && term.proc && !term.closing && !this.stopped) {
+      term.hidden = false
+      term.id = id
+      term.cwd = req.cwd
+      term.cols = req.cols
+      term.rows = req.rows
+      term.startedAt = this.now()
+      term.prewarmed = true
+      this.terminals.set(id, term)
+      return term
+    }
+    if (term.proc) {
+      term.closing = true
+      term.proc.kill()
+    }
+    this.dispose(term)
+    return this.spawn(id, req)
+  }
+
+  private async relocate(term: Terminal, command: string, req: OpenRequest): Promise<boolean> {
+    const proc = term.proc
+    if (!proc) return false
+    if (term.supportsResize ? proc.resize(req.cols, req.rows) : term.cols === req.cols && term.rows === req.rows) {
+      term.cols = req.cols
+      term.rows = req.rows
+    }
+    let text = ''
+    const confirmed = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), ROAMING_CD_TIMEOUT_MS)
+      timer.unref?.()
+      term.watcher = (chunk) => {
+        if (!term.proc) {
+          clearTimeout(timer)
+          resolve(false)
+          return
+        }
+        text = `${text}${terminalPlainText(chunk)}`.slice(-20000)
+        if (roamingMoveConfirmed(text, req.cwd)) {
+          clearTimeout(timer)
+          resolve(true)
+        }
+      }
+    })
+    // 命令与回车分两次写：同一块写入会被当成粘贴，回车只换行不提交。
+    proc.write(Buffer.from(command))
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, ROAMING_SUBMIT_DELAY_MS)
+      timer.unref?.()
+    })
+    if (!term.proc || term.closing) return false
+    term.proc.write(Buffer.from('\r'))
+    return confirmed
   }
 }

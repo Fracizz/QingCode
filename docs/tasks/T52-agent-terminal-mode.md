@@ -8,7 +8,7 @@
 - **设置**：「设置 → Agent」每个连接两行。「在终端中打开」勾选 Agent（`AgentPrefs.conversationMode`，只存 `terminal`）；「终端预热」开关（`AppSettings.terminalPrewarm[targetId]`，只存开启）。
 - **电脑入口**：`features/terminal/agentConversation.ts` 的 `startConversation` 统一分流 Ctrl+N、侧栏、顶栏菜单、项目「新对话」和命令面板。终端面板「＋」旁下拉菜单启动任一已启用 Agent，标签显示 Agent。侧栏对话菜单「在终端中继续」以 `from` + `fork` 打开终端；Agent 终端标签栏「在对话中继续」调用官方 `thread/fork`，Codex 按终端启动后更新的最新同类会话匹配。
 - **电脑终端增强**：粘贴剪贴板文件或截图、拖入文件（远程目标上传到 `.qingcode/terminal-paste/<批次>/`，本机直接用原路径），大段粘贴询问，长文本面板，导出纯文本，Agent 终端 `Shift+Enter` 换行（Claude、Codex 发 `Esc+CR`，pi 发 CSI-u）。
-- **终端预热**：桌面 `useTerminalPrewarm` 在当前项目、设置或连接变化时调用 `term.prewarm` 声明一个 Shell 加勾选的 Agent，每 5 分钟续期，离开项目或关闭时撤销。daemon（`packages/server/src/terminal/prewarm.ts`、`manager.ts`）维护隐藏终端：不出现在 `term.list`、不可按 id 操作；`term.open` 规格一致时直接领取（沿用调用方指定的 `termId`，按请求尺寸 resize，`startedAt` 取领取时刻，保留 Claude 预设会话 id），随后补位；最多 2 个项目，10 分钟未续期过期，异常退出按 30 秒、2 分钟、5 分钟重试。任何领取失败都回退为正常启动。
+- **终端预热**：桌面 `useTerminalPrewarm` 在当前项目、设置或连接变化时调用 `term.prewarm` 声明一个 Shell 加勾选的 Agent，每 5 分钟续期，离开项目或关闭时撤销。daemon（`packages/server/src/terminal/prewarm.ts`、`manager.ts`）维护隐藏终端：不出现在 `term.list`、不可按 id 操作；`term.open` 规格一致时直接领取（沿用调用方指定的 `termId`，按请求尺寸 resize，`startedAt` 取领取时刻，保留 Claude 预设会话 id），随后补位；最多 2 个项目，10 分钟未续期过期，异常退出按 30 秒、2 分钟、5 分钟重试。任何领取失败都回退为正常启动。Claude 改为跨项目预热：daemon 在 `~/.qingcode/cli-prewarm` 启动（专用目录首次信任提示自动确认一次，登录类提示不代答），输出静止 1 秒且启动满 2 秒后可领取；任一项目的 Claude 终端领取时先输入 `/cd <目录>` 再回车，见到「Moved to <目录>」才交给用户，5 秒未确认就结束该进程在目标目录正常启动。目录含空白或引号时不走跨项目领取。所有项目撤销声明 15 秒后才结束，切换项目不重启。Codex、pi 仍按项目预热。
 - **手机**：网关 `mobile.term.open` 可带 `agent`，`mobile.term.list` 与后续操作可接管同项目 Agent 终端，`mobile.term.upload` 写入同一粘贴目录（单文件 700 KB）。新建对话按默认方式分流，根部 `TerminalLauncher` 打开全屏终端页；对话操作「在终端中继续」；终端「＋」可选 Agent；终端操作「上传图片或文件」把路径追加到草稿。
 
 ## 已知限制与假设
@@ -16,6 +16,7 @@
 - 新建对话的草稿里切换 Agent 不会改走终端，需要在终端面板「＋」菜单里启动。
 - 手机终端里没有「在对话中继续」，从终端转对话只在电脑上提供。
 - Codex 终端转对话靠时间匹配：同一项目里终端启动后又有其他 Codex 会话更新时可能选错，界面以新对话的内容为准。
+- 侧栏只标出当前连接上的 Agent 终端，并且只定期刷新当前项目的对话列表；其他项目的终端会话在切换到该项目后出现。CLI 退出后 Shell 仍在时，该行仍按「在终端中运行」处理，关闭终端标签后恢复为普通对话。Codex 终端按「终端启动后同目录最早新建、未被认领、且本客户端未在对话中打开过」的会话认领，认领后不变。
 - 长文本面板只在终端开启括号粘贴（bracketed paste）时填入多行；普通 Shell 不支持时提示复制后手动粘贴。
 
 ## 自动化验收
@@ -70,7 +71,8 @@
    - 预热的 Claude 终端里发第一条消息后，「在对话中继续」能找到对应会话。
    - 手机在该项目新建 Claude 终端，同样立即可用，电脑在项目草稿页的终端列表能看到并接管。
    - 切换到其他项目或关闭开关后，目标机上原项目的预热进程在几秒内结束；只开桌面不操作 10 分钟后也结束。
-   - 预热进程从未收到任何输入：领取前 CLI 输入框为空，没有自动提交。
+   - 切换到另一个项目后立即新建 Claude 终端，仍是预热终端（闪电标记），标题栏目录为新项目；`/cd` 之后发第一条消息，「在对话中继续」能在新项目下找到该会话。
+   - 预热进程除专用目录的信任确认和领取时的 `/cd` 外不收到任何输入，领取后输入框为空，没有提交提示词。
    - 旧版目标 Server 上开启预热不报错，终端照常打开。
 9. **合规核对**
    - 全程确认 QingCode 没有代按回车或注入提示词：启动、续接、粘贴、填入后都需用户自己在 CLI 里提交。
