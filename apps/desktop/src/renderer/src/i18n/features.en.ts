@@ -824,6 +824,7 @@ export default {
   'Ctrl+Enter 填入，不会自动发送': 'Ctrl+Enter fills it in without sending',
   '填入终端': 'Fill into terminal',
   '在对话中继续': 'Continue in chat',
+  '在侧栏定位': 'Locate in sidebar',
   '在终端中启动 Agent': 'Start an agent in the terminal',
   '在终端中启动 {agent}': 'Start {agent} in the terminal',
   '{name}（由预热终端打开）': '{name} (opened from a prewarmed terminal)',

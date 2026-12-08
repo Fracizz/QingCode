@@ -189,14 +189,41 @@
   align-items: center;
   gap: 4px;
   padding: 2px;
-  border-radius: 22px;
+  /* 外框画在胶囊本身；输入框不再自带矩形框，避免直角露出胶囊的圆弧。 */
+  border: 1px solid var(--color-qn-outline);
+  border-radius: 999px;
   background: var(--color-qn-composer);
   box-shadow: 0 4px 16px var(--qn-composer-shadow);
 }
 
-.qn-terminal-composer:focus-within { box-shadow: 0 6px 20px var(--qn-composer-shadow-focus); }
+.qn-terminal-composer:focus-within {
+  border-color: var(--color-qn-outline-hover);
+  box-shadow: 0 6px 20px var(--qn-composer-shadow-focus);
+}
 
-.qn-terminal-composer .qn-textarea { min-height: 40px; padding-inline: 12px; }
+.qn-terminal-composer .qn-textarea {
+  min-height: 40px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.qn-terminal-composer .qn-textarea:focus-visible { outline: none; }
+
+/* 有上传按钮时输入区左侧留白交给按钮，文字与胶囊圆弧保持距离。 */
+.qn-terminal-composer-attach + .qn-textarea { padding-inline-start: 4px; }
+
+.qn-terminal-composer-attach {
+  flex-shrink: 0;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--color-qn-muted);
+}
 
 @media (max-height: 420px) {
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {

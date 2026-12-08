@@ -231,6 +231,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
   return (
     <>
     <div
+      data-term-row={entry.termId}
       className="group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text/80 hover:bg-qn-hover hover:text-qn-text"
       onClick={open}
     >

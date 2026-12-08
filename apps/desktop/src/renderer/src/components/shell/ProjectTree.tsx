@@ -626,6 +626,19 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   useEffect(() => {
     if (!reveal) return
     const finish = useUi.getState().finishThreadListReveal
+    if (reveal.termId) {
+      if (!active) return finish(reveal)
+      const container = listRef.current
+      if (!container) return
+      // 已进入列表的会话按会话行定位，尚未进入列表的按终端占位行定位。
+      const key = Object.entries(terminalLinks ?? {}).find(([, link]) => link.termId === reveal.termId)?.[0]
+      const row = container.querySelector<HTMLButtonElement>(key ? `[data-sort-row="${CSS.escape(key)}"] button` : `[data-term-row="${CSS.escape(reveal.termId)}"] button`)
+      if (!row && threadsLoading) return
+      const element = row ?? container
+      element.focus({ preventScroll: true })
+      element.scrollIntoView({ block: row ? 'nearest' : 'start', inline: 'nearest' })
+      return finish(reveal)
+    }
     if (!active || reveal.threadKey !== currentKey) {
       if (active && reveal.threadKey && reveal.threadKey === openingKey) return
       finish(reveal)
@@ -640,7 +653,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
     element.focus({ preventScroll: true })
     element.scrollIntoView({ block: row ? 'nearest' : 'start', inline: 'nearest' })
     finish(reveal)
-  }, [reveal, active, currentKey, openingKey, threads, threadsLoading])
+  }, [reveal, active, currentKey, openingKey, threads, threadsLoading, terminalLinks])
 
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
