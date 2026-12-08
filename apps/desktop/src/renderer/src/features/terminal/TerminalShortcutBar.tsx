@@ -10,7 +10,7 @@ import {
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
-import { openSettings } from '../settings/dialogState'
+import { openTerminalShortcutManager } from '../settings/terminalShortcutManagerState'
 import { setTerminalShortcutBarCollapsed, useTerminalShortcutBar } from './terminalShortcutBarState'
 
 const GAP = 6
@@ -82,7 +82,7 @@ export function TerminalShortcutBar({ disabled, onKey }: {
       <div ref={keysRef} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         {bar.keys.length === 0 && (
           <button type="button" className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-qn-muted hover:bg-qn-hover hover:text-qn-text"
-            onMouseDown={(event) => event.preventDefault()} onClick={() => openSettings('general')}>
+            onMouseDown={(event) => event.preventDefault()} onClick={() => openTerminalShortcutManager('new')}>
             <Plus size={12} aria-hidden />{t('添加终端快捷键')}
           </button>
         )}
@@ -125,7 +125,7 @@ export function TerminalShortcutBar({ disabled, onKey }: {
               </MenuItem>
             ))}
             {spilled.length > 0 && <MenuSeparator />}
-            <MenuItem icon={<Settings2 size={14} />} onSelect={() => openSettings('general')}>{t('配置快捷键栏…')}</MenuItem>
+            <MenuItem icon={<Settings2 size={14} />} onSelect={() => openTerminalShortcutManager()}>{t('配置快捷键栏…')}</MenuItem>
             <MenuItem icon={<ChevronDown size={14} />} onSelect={() => void setTerminalShortcutBarCollapsed(true)}>{t('收起快捷键栏')}</MenuItem>
           </MenuContent>
         </Menu>

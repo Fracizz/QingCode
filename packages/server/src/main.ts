@@ -59,7 +59,7 @@ async function main(): Promise<void> {
       print(await ensure({ stateDir: args.stateDir, replace: args.replace, forceReplace: args.forceReplace }))
       return
     case 'daemon':
-      await runDaemon({ stateDir: args.stateDir, version: VERSION, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) })
+      await runDaemon({ stateDir: args.stateDir, version: VERSION, prepareTerminalHost: true, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) })
       return
     case 'connect':
       await runConnect({ stateDir: args.stateDir })

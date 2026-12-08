@@ -290,6 +290,9 @@ export function buildEnv(
   // daemon 由 ssh exec 拉起时常没有 TERM / 是 dumb，全屏程序会退化。
   if (!out.TERM || out.TERM === 'dumb') out.TERM = 'xterm-256color'
   out.COLORTERM ??= 'truecolor'
+  // 终端由 xterm 渲染并处理 OSC 8 超链接；Claude Code 等只在识别出 WT_SESSION、TERM_PROGRAM 等时才输出链接，
+  // 安装版从开始菜单启动时没有这些变量，`[Image #1]` 便不可点击，因此显式声明。
+  out.FORCE_HYPERLINK ??= '1'
   out.COLUMNS = String(cols)
   out.LINES = String(rows)
   return out

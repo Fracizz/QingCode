@@ -4,13 +4,19 @@ import { t } from '@qn/codex-client'
 import { IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { copyText } from '../../lib/clipboard'
-import { clampComposerRect, readComposerRect, saveComposerRect, type ComposerRect } from './terminalComposerModel'
+import { appendComposerSeed, clampComposerRect, readComposerRect, saveComposerRect, type ComposerRect } from './terminalComposerModel'
 
 // 草稿只在本次运行内按终端保留，关闭面板不丢。
 const drafts = new Map<string, string>()
+// 已带入草稿的选区按终端记下，面板因切换标签等原因重新挂载时不重复追加。
+const appliedSeeds = new Map<string, number>()
 
-export function TerminalComposer({ termId, onClose, onFill, canFillMultiline, onAttach }: {
+export type ComposerSeed = { id: number; text: string }
+
+export function TerminalComposer({ termId, seed, onClose, onFill, canFillMultiline, onAttach }: {
   termId: string
+  /** 从右键菜单打开时终端里选中的文字，id 变化即追加一次 */
+  seed?: ComposerSeed | null
   onClose: () => void
   /** 返回 false 表示终端当前不适合直接填入 */
   onFill: (text: string) => boolean
@@ -31,6 +37,19 @@ export function TerminalComposer({ termId, onClose, onFill, canFillMultiline, on
     drafts.set(termId, text)
   }, [termId, text])
   useEffect(() => input.current?.focus(), [])
+  useEffect(() => {
+    if (!seed || appliedSeeds.get(termId) === seed.id) return
+    appliedSeeds.set(termId, seed.id)
+    setText((current) => appendComposerSeed(current, seed.text))
+    // 光标放到末尾并滚到底，接着写补充说明。
+    requestAnimationFrame(() => {
+      const element = input.current
+      if (!element) return
+      element.focus()
+      element.setSelectionRange(element.value.length, element.value.length)
+      element.scrollTop = element.scrollHeight
+    })
+  }, [termId, seed])
 
   // 容器尺寸变化时把面板拉回可见范围。
   useLayoutEffect(() => {

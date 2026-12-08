@@ -103,6 +103,11 @@ function useMinuteNow(): number {
   return useSyncExternalStore(subscribeMinute, () => minuteNow)
 }
 
+/** 相对时间单独订阅时钟：每分钟只重绘这段文字，不让整棵会话行一起重绘而卡住终端输入。 */
+function RelativeTime({ at }: { at: number }) {
+  return <>{formatRelative(at, useMinuteNow())}</>
+}
+
 function ThreadPreview({ thread, status, statusLabel, sortable }: {
   thread: ThreadSummary
   status: ThreadRowStatus | 'idle'
@@ -203,7 +208,6 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
   onActivate: () => void
   showAgent?: boolean
 }) {
-  const now = useMinuteNow()
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
   const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
@@ -243,7 +247,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
         </IconButton>
       </span>
       <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
-        {formatRelative(entry.startedAt, now)}
+        <RelativeTime at={entry.startedAt} />
       </span>
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
@@ -299,7 +303,6 @@ export const ThreadRow = memo(function ThreadRow({
   const setPinned = useThreadPrefs((s) => s.setPinned)
   const forget = useThreadPrefs((s) => s.forget)
 
-  const now = useMinuteNow()
   const pinned = prefs?.pinned[key] !== undefined
   const forked = Boolean(thread.forkedFrom || prefs?.forkedFrom?.[key])
   const ranInTerminal = prefs?.terminal?.[key] === true
@@ -366,6 +369,16 @@ export const ThreadRow = memo(function ThreadRow({
     openAgentTerminal(targetId, projectCwd ?? thread.cwd, ranInTerminal && !running
       ? { kind: thread.agent, from: thread.id }
       : terminalResumeRequest(thread.agent, thread.id, { terminalMode, inChat }))
+  }
+
+  // 终端对话（终端仍在运行，或会话由终端里的 CLI 写出）的分支也开在新终端里，
+  // 由 CLI 自己分出会话，与原终端各写各的；普通对话仍在对话中分支。
+  const terminalConversation = Boolean(terminalLink) || ranInTerminal
+  const branchInTerminal = terminalConversation && capabilities.terminalMode
+  const branch = (): void => {
+    onActivate()
+    if (branchInTerminal) openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
+    else void forkThread(thread.id, thread.agent)
   }
 
   const open = (): void => {
@@ -549,7 +562,7 @@ export const ThreadRow = memo(function ThreadRow({
               <span className={cn('flex shrink-0 items-center gap-(--qn-tree-row-inset) text-qn-muted', HIDE_ON_ROW_ACTIONS)}>
                 {thread.updatedAt > 0 && (
                   <span className="text-[length:calc(var(--qn-session-font-size)_-_1px)]" aria-hidden="true">
-                    {formatRelative(thread.updatedAt, now)}
+                    <RelativeTime at={thread.updatedAt} />
                   </span>
                 )}
                 {forked && (
@@ -599,12 +612,9 @@ export const ThreadRow = memo(function ThreadRow({
             icon={<GitBranch size={14} />}
             hint="X"
             disabled={!capabilities.fork}
-            onSelect={() => {
-              onActivate()
-              void forkThread(thread.id, thread.agent)
-            }}
+            onSelect={branch}
           >
-            {t('创建聊天分支')}
+            {branchInTerminal ? t('在终端中创建分支') : t('创建聊天分支')}
           </ShortcutItem>
           <ShortcutItem
             icon={<SquareTerminal size={14} />}

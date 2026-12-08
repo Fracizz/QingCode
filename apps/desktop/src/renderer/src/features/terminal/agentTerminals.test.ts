@@ -10,7 +10,7 @@ vi.mock('../workspace/serverCall', () => ({
   onServerEvt: vi.fn(() => () => undefined),
 }))
 import { useCodex } from '../../store/codex'
-import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -201,5 +201,54 @@ describe('完成结果是否看过', () => {
     store.markSeen('s', ['a'])
     store.syncTerminals('s', [term({ termId: 'a', status: { state: 'idle', source: 'hook' } })])
     expect(useAgentTerminals.getState().seen.s).toEqual({})
+  })
+})
+
+describe('随 Agent 终端刷新的对话列表', () => {
+  const entry = (cwd: string, windows = false) => ({ cwd, windows })
+
+  it('刷新所有运行着 Agent 终端的已加载项目，不只当前项目', () => {
+    const lists = [
+      { targetId: 'h', cwd: '/a' },
+      { targetId: 'h', cwd: '/b' },
+      { targetId: 'h', cwd: '/idle' },
+      { targetId: 'other', cwd: '/b' },
+      { targetId: 'h', cwd: null },
+    ]
+    expect(agentTerminalListScopes([entry('/a'), entry('/b')], lists, 'h', '/a')).toEqual(['/a', '/b'])
+    expect(agentTerminalListScopes([entry('/b')], lists, 'h', null)).toEqual(['/b'])
+    expect(agentTerminalListScopes([], lists, 'h', '/a')).toEqual([])
+  })
+
+  it('当前项目列表未加载时也刷新；Windows 路径按列表自己的写法返回', () => {
+    expect(agentTerminalListScopes([entry('/new')], [], 'h', '/new')).toEqual(['/new'])
+    expect(agentTerminalListScopes([entry('D:\\code\\repo', true)], [{ targetId: 'h', cwd: 'd:/code/repo' }], 'h', null))
+      .toEqual(['d:/code/repo'])
+  })
+})
+
+describe('定期同步不重复发状态', () => {
+  it('终端列表与 Agent 终端内容未变时不发新状态，变化时只换对应目标', () => {
+    const store = useAgentTerminals.getState()
+    const terminals = [term({ termId: 'q', busy: true, status: { state: 'working', source: 'hook' }, urls: ['http://localhost:5173'] })]
+    store.syncTerminals('quiet', terminals)
+    store.setEntries('quiet', agentTerminalEntries(terminals))
+    const before = useAgentTerminals.getState()
+    const notify = vi.fn()
+    const unsubscribe = useAgentTerminals.subscribe(notify)
+    store.syncTerminals('quiet', terminals.map((info) => ({ ...info })))
+    store.setEntries('quiet', agentTerminalEntries(terminals))
+    expect(notify).not.toHaveBeenCalled()
+    expect(useAgentTerminals.getState()).toBe(before)
+    // 普通终端里自报状态的 CLI 忙碌标记不被 Agent 终端列表覆盖
+    expect(before.busy.quiet).toEqual({ q: true })
+
+    store.syncTerminals('quiet', [term({ termId: 'q', status: { state: 'idle', source: 'hook' } })])
+    unsubscribe()
+    const after = useAgentTerminals.getState()
+    expect(after.busy.quiet).toEqual({})
+    expect(after.status.quiet).toEqual({ q: { state: 'idle', source: 'hook' } })
+    // 其他目标的记录保持原引用
+    expect(after.hibernated).toBe(before.hibernated)
   })
 })

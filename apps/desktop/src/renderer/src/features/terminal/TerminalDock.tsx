@@ -1,7 +1,7 @@
 import type { TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X, Zap } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
@@ -13,6 +13,7 @@ import { BackendCallError } from '../../lib/backend'
 import { openBrowserPreviewLink } from '../../lib/browserPreview'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
+import { MOTION_MEDIUM, playEnter } from '../../lib/motion'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
@@ -263,9 +264,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const agentEngaged = (termId: string) => agentBusy?.[termId] === true || termStatus?.[termId]?.state === 'blocked'
   const numbers = terminalTabNumbers(tabs)
   const tabLabel = (info: TermInfo) => {
-    const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
-    // Agent 终端优先显示关联会话的标题，随 CLI 里的重命名更新。
-    return titles[info.termId] ?? `${name} ${numbers.get(info.termId) ?? tabs.indexOf(info) + 1}`
+    // Agent 终端显示关联会话的标题，随 CLI 里的重命名更新；会话尚未进入列表时与侧栏占位行一样叫「新对话」。
+    if (info.agent) return titles[info.termId] ?? t('新对话')
+    const name = info.shell.split(/[\\/]/).at(-1) || t('终端')
+    return `${name} ${numbers.get(info.termId) ?? tabs.indexOf(info) + 1}`
   }
   /** 批量关闭（右键菜单）逐个结束；其中有 Agent 在工作时先统一确认一次。 */
   const closeAll = async (termIds: string[]) => {
@@ -312,6 +314,19 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const registered = useProjects((s) => s.projects.find((item) => item.targetId === targetId && item.path === cwd))
   const footerProject = registered ?? { path: cwd, name: cwd.split(/[\/]/).filter(Boolean).at(-1) ?? cwd, targetId }
   const focusPane = (termId: string) => useTerminalDock.getState().remember(scope, { activeId: termId })
+  // 面板已展开时切换标签或分屏组：新出现的终端淡入并上浮 4px，与切换会话的手感一致但更轻。
+  // 展开面板、跨项目打开终端由布局转场负责，这里跳过，避免两段动画叠加；同组内移焦点不播。
+  const paneNodes = useRef(new Map<string, HTMLDivElement>())
+  const shownIds = useRef<string[]>([])
+  useLayoutEffect(() => {
+    const previous = shownIds.current
+    const current = visibleKey ? visibleKey.split(' ') : []
+    shownIds.current = current
+    if (!previous.length || !current.length || document.documentElement.dataset.qnVt) return
+    for (const id of current) {
+      if (!previous.includes(id)) playEnter(paneNodes.current.get(id) ?? null, { distance: 4, scale: 1, duration: MOTION_MEDIUM, ease: '--qn-ease-out' })
+    }
+  }, [visibleKey])
   // 当前组各块的位置：按占比绝对定位，切换组时终端不重新挂载，xterm 与订阅保持不变。
   const paneLayout = useMemo(() => {
     const layout = new Map<string, { index: number; style: CSSProperties }>()
@@ -340,7 +355,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       <ContextMenu.Root key={info.termId}>
       <ContextMenu.Trigger asChild>
       <div
-        className={cn('relative flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : activeGroup?.ids.includes(info.termId) ? 'text-qn-text' : 'text-qn-muted')}
+        className={cn('qn-terminal-tab relative flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : activeGroup?.ids.includes(info.termId) ? 'text-qn-text' : 'text-qn-muted')}
         draggable={stripTabs.length > 1}
         onDragStart={(event) => {
           dragId.current = info.termId
@@ -578,6 +593,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           const visible = open && (pane !== undefined || focused)
           return (
             <div key={`${info.termId}:${info.startedAt}`} style={pane?.style}
+              ref={(node) => { if (node) paneNodes.current.set(info.termId, node); else paneNodes.current.delete(info.termId) }}
               // 隐藏的标签页外壳也铺满整块区域，不关掉命中会盖住排在它前面的当前终端，快捷键栏和终端都点不动。
               className={cn('absolute', !pane && 'inset-0', !visible && 'pointer-events-none', pane && pane.index > 0
                 && (activeGroup?.direction === 'row' ? 'border-l border-qn-border' : 'border-t border-qn-border'))}>

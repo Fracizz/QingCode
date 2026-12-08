@@ -1,5 +1,5 @@
 import { isTerminalRunning, t, terminalStatusLabel } from '@qn/codex-client'
-import { Check, ChevronDown, Ellipsis, Plus, Terminal as TerminalIcon, X } from 'lucide-react'
+import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { publishProjectTerminals } from '../agentTerminals'
@@ -46,6 +46,11 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const pendingLaunch = useRef(launch)
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
+  // 待确认关闭的终端；从切换列表发起时取消后回到列表，保留批量勾选。
+  const [closing, setClosing] = useState<string[]>([])
+  const [closeReturn, setCloseReturn] = useState(false)
+  const [managing, setManaging] = useState(false)
+  const [picked, setPicked] = useState<string[]>([])
 
   useEffect(() => saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names }), [preferenceKey, termId, names])
   // 新建、关闭或读到列表后同步对话列表里的终端关联，不必等下一次轮询。
@@ -142,24 +147,51 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     setList((items) => items?.map((item) => item.termId === id && item.alive ? { ...item, alive: false, busy: false, exit } : item) ?? null)
   }, [])
 
+  /** 逐个请求关闭，成功的从列表移除；有失败时确认弹窗只保留失败项并显示错误，便于重试。 */
   const terminate = async () => {
-    if (!selected || busy) return
+    if (!closing.length || busy) return
     setError(null)
     setBusy(true)
     try {
-      await projectRpc(project, 'mobile.term.close', { termId: selected.termId }, desktopId)
-      setList((items) => (items ?? []).filter((item) => item.termId !== selected.termId))
-      setTermId(list?.find((item) => item.termId !== selected.termId && item.alive)?.termId
-        ?? list?.find((item) => item.termId !== selected.termId)?.termId ?? null)
-      const { [selected.termId]: _name, ...remainingNames } = names
-      setNames(remainingNames)
-      setDrafts(({ [selected.termId]: _draft, ...remaining }) => remaining)
-      setSheet(null)
-    } catch (error) {
-      setError({ message: friendlyError(error, t('关闭终端失败')), action: 'close' })
+      const ids = closing
+      const results = await Promise.allSettled(ids.map((id) => projectRpc(project, 'mobile.term.close', { termId: id }, desktopId)))
+      const closed = new Set(ids.filter((_, index) => results[index]?.status === 'fulfilled'))
+      const failed = ids.filter((id) => !closed.has(id))
+      const remaining = (list ?? []).filter((item) => !closed.has(item.termId))
+      setList(remaining)
+      if (termId && closed.has(termId)) setTermId(remaining.find((item) => item.alive)?.termId ?? remaining[0]?.termId ?? null)
+      setNames((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !closed.has(id))))
+      setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !closed.has(id))))
+      setPicked((current) => current.filter((id) => !closed.has(id)))
+      if (failed.length) {
+        const reason = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')?.reason
+        setClosing(failed)
+        setError({ message: friendlyError(reason, t('关闭终端失败')), action: 'close' })
+        return
+      }
+      setClosing([])
+      setManaging(false)
+      // 从列表单个关闭且还有剩余终端时回到列表继续管理，其余情况回到终端页。
+      setSheet(closeReturn && ids.length === 1 && remaining.length > 1 ? 'switch' : null)
     } finally {
       setBusy(false)
     }
+  }
+
+  function requestClose(ids: string[], fromList: boolean) {
+    if (!ids.length || busy) return
+    if (error?.action === 'close') setError(null)
+    setClosing(ids)
+    setCloseReturn(fromList)
+    setSheet('close')
+  }
+
+  function openSwitch() {
+    setSearch('')
+    setManaging(false)
+    setPicked([])
+    setSheet('switch')
+    setRefresh((attempt) => attempt + 1)
   }
 
   const retry = () => {
@@ -184,16 +216,22 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
 
   function dismissClose() {
     if (busy) return
-    setSheet(null)
+    setSheet(closeReturn && (list?.length ?? 0) > 0 ? 'switch' : null)
+    setClosing([])
     if (error?.action === 'close') setError(null)
   }
+
+  const closingTerms = (list ?? []).flatMap((item, index) => closing.includes(item.termId) ? [{ item, title: label(item, index) }] : [])
+  const closingRunning = closingTerms.filter(({ item }) => item.alive && isTerminalRunning(item.status, item.busy)).length
+  const visibleIds = visibleTerms.map(({ item }) => item.termId)
+  const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.includes(id))
 
   return (
     <section className="qn-terminal-panel">
       <div className="qn-terminal-toolbar" role="group" aria-label={t('项目终端')}>
         {selected
           ? <Button variant="ghost" className="qn-terminal-picker" aria-label={t('切换终端')} aria-haspopup="dialog" aria-expanded={sheet === 'switch'}
-            disabled={busy} onClick={() => { setSearch(''); setSheet('switch'); setRefresh((attempt) => attempt + 1) }}>
+            disabled={busy} onClick={openSwitch}>
             {selected.alive && isTerminalRunning(selected.status, selected.busy)
               ? <LoadingIcon size={16} className="text-qn-accent" role="img" aria-hidden={false} aria-label={t('运行中')} />
               : <TerminalIcon size={16} strokeWidth={1.75} aria-hidden />}
@@ -215,19 +253,48 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
       {sheet === 'switch' && selected && <Dialog title={t('切换终端')} onClose={() => setSheet(null)}>
         <div className="grid gap-2">
           {(list?.length ?? 0) > 1 && <SearchField label={t('搜索终端会话')} query={search} onChange={setSearch} />}
-          {visibleTerms.map(({ item, title, shell }) => (
-            <button key={item.termId} type="button" className="qn-row qn-surface gap-3 px-3 py-2" aria-pressed={item.termId === termId}
-              disabled={busy} onClick={() => { setTermId(item.termId); setSheet(null) }}>
-              {item.alive && isTerminalRunning(item.status, item.busy) ? <LoadingIcon size={18} className="text-qn-accent" />
-                : <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block truncate text-sm">{title}</span>
-                <span className="block truncate text-xs text-qn-muted">{shell}{!item.alive ? t(' · 已退出') : termStatusText(item) ? ` · ${termStatusText(item)}` : ''}</span>
-              </span>
-              {item.termId === termId && <Check size={18} className="shrink-0 text-qn-accent" aria-hidden />}
-            </button>
-          ))}
+          <div className="qn-terminal-manage-head">
+            <span className="text-xs text-qn-muted">{managing ? t('已选 {count} 个', { count: picked.length }) : t('共 {count} 个终端', { count: list?.length ?? 0 })}</span>
+            <Button variant="ghost" className="qn-terminal-manage" disabled={busy}
+              onClick={() => { setManaging((value) => !value); setPicked([]) }}>{managing ? t('完成') : t('管理')}</Button>
+          </div>
+          {visibleTerms.map(({ item, title, shell }) => {
+            const running = item.alive && isTerminalRunning(item.status, item.busy)
+            const checked = picked.includes(item.termId)
+            const copy = <span className="min-w-0 flex-1 text-left">
+              <span className="block truncate text-sm">{title}</span>
+              <span className="block truncate text-xs text-qn-muted">{shell}{!item.alive ? t(' · 已退出') : termStatusText(item) ? ` · ${termStatusText(item)}` : ''}</span>
+            </span>
+            // 管理模式整行是勾选框；普通模式整行切换，右侧单独的关闭按钮先弹确认再终止。
+            return managing
+              ? <button key={item.termId} type="button" role="checkbox" aria-checked={checked} className="qn-row qn-surface gap-3 px-3 py-2"
+                disabled={busy} onClick={() => setPicked((current) => checked ? current.filter((id) => id !== item.termId) : [...current, item.termId])}>
+                {checked ? <SquareCheck size={18} className="shrink-0 text-qn-accent" aria-hidden />
+                  : <Square size={18} className="shrink-0 text-qn-muted" aria-hidden />}
+                {copy}
+              </button>
+              : <div key={item.termId} className="qn-row qn-surface qn-terminal-option">
+                <button type="button" className="qn-row min-w-0 flex-1 gap-3 py-2 pl-3" aria-pressed={item.termId === termId}
+                  disabled={busy} onClick={() => { setTermId(item.termId); setSheet(null) }}>
+                  {running ? <LoadingIcon size={18} className="text-qn-accent" />
+                    : <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
+                  {copy}
+                  {item.termId === termId && <Check size={18} className="shrink-0 text-qn-accent" aria-hidden />}
+                </button>
+                <Button variant="ghost" className="qn-icon-button qn-terminal-option-close" aria-label={t('关闭 {name}', { name: title })}
+                  disabled={busy} onClick={() => requestClose([item.termId], true)}><X size={18} aria-hidden /></Button>
+              </div>
+          })}
           {!visibleTerms.length && <p role="status" className="text-sm text-qn-muted">{t('无匹配')}</p>}
+          {managing
+            ? <div className="qn-terminal-manage-bar">
+              <Button disabled={busy || !visibleIds.length}
+                onClick={() => setPicked(allPicked ? [] : visibleIds)}>{allPicked ? t('取消全选') : t('全选')}</Button>
+              <Button variant="danger" disabled={busy || !connected || !picked.length}
+                onClick={() => requestClose(picked, true)}>{t('关闭所选（{count}）', { count: picked.length })}</Button>
+            </div>
+            : (list?.length ?? 0) > 1 && <Button variant="danger" className="qn-terminal-close-all" disabled={busy || !connected}
+              onClick={() => requestClose((list ?? []).map((item) => item.termId), true)}>{t('全部关闭')}</Button>}
         </div>
       </Dialog>}
       {sheet === 'new' && <Dialog title={t('新建终端')} onClose={() => setSheet(null)}>
@@ -255,12 +322,20 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
           <Button variant="primary" type="submit" disabled={!name.trim()}>{t('保存')}</Button>
         </form>
       </Dialog>}
-      {sheet === 'close' && selected && <Dialog title={t('关闭终端')} onClose={dismissClose}>
-        <p className="mb-3 text-sm text-qn-muted">{t('关闭会终止该终端。')}</p>
+      {sheet === 'close' && closingTerms.length > 0 && <Dialog title={closingTerms.length > 1 ? t('关闭 {count} 个终端', { count: closingTerms.length }) : t('关闭终端')} onClose={dismissClose}>
+        <p className="mb-2 text-sm text-qn-muted">{closingTerms.length > 1
+          ? t('将终止以下终端，未保存的输入会丢失。')
+          : t('关闭会终止「{name}」。', { name: closingTerms[0]!.title })}</p>
+        {closingTerms.length > 1 && <ul className="qn-terminal-close-list">
+          {closingTerms.map(({ item, title }) => <li key={item.termId} className="truncate">{title}</li>)}
+        </ul>}
+        {closingRunning > 0 && <Note message={closingTerms.length > 1
+          ? t('其中 {count} 个仍在运行，关闭会中断当前任务。', { count: closingRunning })
+          : t('该终端仍在运行，关闭会中断当前任务。')} tone="warn" />}
         {error?.action === 'close' && <Note message={error.message} tone="error" />}
         <div className="flex justify-end gap-2">
           <Button disabled={busy} onClick={dismissClose}>{t('取消')}</Button>
-          <Button variant="danger" disabled={busy || !connected} onClick={() => void terminate()}>{t('关闭')}</Button>
+          <Button variant="danger" disabled={busy || !connected} onClick={() => void terminate()}>{busy ? t('正在关闭…') : t('关闭')}</Button>
         </div>
       </Dialog>}
       {error && !(sheet === 'close' && error.action === 'close') && <Note message={error.message} tone="error" actionLabel={needsTarget ? t('连接目标') : t('重试')} onAction={retry} />}
@@ -273,7 +348,7 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
           onClick={() => launchable.length ? setSheet('new') : void open()}><Plus size={18} aria-hidden />{t('新建终端')}</Button>
       </div>}
       {desktopId && selected && <TerminalScreen key={`${desktopId}:${selected.termId}`} desktopId={desktopId} project={project} info={selected}
-        menu={sheet === 'actions'} busy={busy} onCloseMenu={() => setSheet(null)} onCloseTerminal={() => setSheet('close')}
+        menu={sheet === 'actions'} busy={busy} onCloseMenu={() => setSheet(null)} onCloseTerminal={() => requestClose([selected.termId], false)}
         onRename={() => { setName(label(selected, selectedIndex)); setSheet('rename') }} onExit={onExit} draft={drafts[selected.termId] ?? ''}
         setDraft={(update) => setDrafts((current) => ({ ...current, [selected.termId]: typeof update === 'function' ? update(current[selected.termId] ?? '') : update }))} />}
     </section>

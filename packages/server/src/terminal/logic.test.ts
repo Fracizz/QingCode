@@ -138,7 +138,7 @@ describe('环境与 shell', () => {
     expect(defaultShell({ SHELL: '/bin/zsh' }, 'win32')).toBe('cmd.exe')
   })
 
-  it('buildEnv 去掉 daemon 自身变量，补 TERM/COLORTERM/COLUMNS/LINES', () => {
+  it('buildEnv 去掉 daemon 自身变量，补 TERM/COLORTERM/FORCE_HYPERLINK/COLUMNS/LINES', () => {
     const env = buildEnv(
       { PATH: '/usr/bin', TERM: 'dumb', QN_STATE: 'x', ELECTRON_RUN_AS_NODE: '1', LD_LIBRARY_PATH: '/opt/lib', U: undefined },
       { FOO: 'bar' },
@@ -150,11 +150,12 @@ describe('环境与 shell', () => {
       LD_LIBRARY_PATH: '/opt/lib',
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
+      FORCE_HYPERLINK: '1',
       FOO: 'bar',
       COLUMNS: '120',
       LINES: '40',
     })
-    expect(buildEnv({ TERM: 'screen' }, { COLORTERM: '24bit' }, 80, 24)).toMatchObject({ TERM: 'screen', COLORTERM: '24bit' })
+    expect(buildEnv({ TERM: 'screen' }, { COLORTERM: '24bit', FORCE_HYPERLINK: '0' }, 80, 24)).toMatchObject({ TERM: 'screen', COLORTERM: '24bit', FORCE_HYPERLINK: '0' })
   })
 
   it('Windows 目标剔除继承的 SSH 会话变量，POSIX 保留', () => {

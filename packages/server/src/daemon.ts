@@ -52,6 +52,7 @@ import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from '
 import { RunManager } from './workspace/run/manager'
 import { createWorktreeHandlers } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
+import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
@@ -63,6 +64,7 @@ import { parseInstallParams } from './workspace/agents/installLogic'
 import { createUpdatesChecker, defaultUpdatesDeps } from './workspace/agents/updates'
 import { parseUpdatesParams } from './workspace/agents/updatesLogic'
 import { startEventLoopProbe } from './eventLoopProbe'
+import { raiseInteractivePriority } from './processPriority'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
 import { ProjectBridge, resolveBridgeDirectory } from './projectBridge'
@@ -77,6 +79,8 @@ export interface DaemonOptions {
   idleCheckMs?: number
   /** 测试钩子：注入带假 query 工厂的 Claude host，避免在 e2e 里拉起真实 claude。 */
   createClaudeHost?: (hub: AgentHostHub) => AgentHost
+  /** Windows 上启动后在后台编译终端宿主 exe，让首次打开终端也不必等 PowerShell 编译；测试不开启。 */
+  prepareTerminalHost?: boolean
 }
 
 export type DaemonOutcome = 'started' | 'existing'
@@ -135,6 +139,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
 
   const server = await listenSingleInstance(paths)
   if (!server) return 'existing'
+  // 终端按键经 daemon 转发：CPU 满载时也要及时处理。
+  raiseInteractivePriority(process.pid)
   const stopLogMaintenance = logger.startMaintenance()
   const stopEventLoopProbe = startEventLoopProbe({ warn: (message) => logger.warn(message) })
 
@@ -725,6 +731,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     idleWaiters.clear()
   }
   terminalManager().setWorkEndedListener(notifyIdleWaiters)
+  if (options.prepareTerminalHost && process.platform === 'win32') void conptyHost().prepare()
 
   const scheduleShutdown = (reason: string, whenIdle = false, farewell?: ShutdownFarewell): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。

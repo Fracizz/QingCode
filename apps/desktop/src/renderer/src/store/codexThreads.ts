@@ -272,7 +272,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
   const actions: Pick<CodexState, 'refreshThreads' | 'listArchivedThreads' | 'restoreThread' | 'restoreProjectThreads' |
     'openThread' | 'loadEarlierHistory'> = {
-    refreshThreads: (scope) => {
+    refreshThreads: (scope, options) => {
       const { targetId, cwd } = scope ?? { targetId: get().currentTargetId, cwd: get().currentCwd }
       if (!targetId) return Promise.resolve()
       const key = threadListKey({ targetId, cwd })
@@ -289,7 +289,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
       }
       const since = removalSeq
       const request = Promise.resolve().then(async () => {
-        update(get().threadLists[key]?.threads ?? noThreads, true, null)
+        const loaded = get().threadLists[key]
+        // 后台刷新已正常加载的列表时保持 loading 为 false：每轮切一次会让侧栏与欢迎页整片重绘，打断终端输入。
+        const showLoading = !(options?.quiet && loaded && !loaded.loading && loaded.error === null)
+        update(loaded?.threads ?? noThreads, showLoading, null)
         // 同一目标多个项目同时展开时，限制查历史的并发，给进行中的对话留出带宽。
         const slots = threadListSlots.get(targetId) ?? { active: 0, waiting: [] }
         threadListSlots.set(targetId, slots)
@@ -300,7 +303,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           const probing = get().probeAgents(targetId)
           const listing = loadThreadList(targetId, cwd, (page) => {
             const previous = get().threadLists[key]?.threads ?? noThreads
-            update(refreshThreadOrder(previous, withoutRemoved(targetId, page, since), { partial: true }), true, null)
+            update(refreshThreadOrder(previous, withoutRemoved(targetId, page, since), { partial: true }), showLoading, null)
           })
           const [{ threads, error }] = await Promise.all([listing, probing])
           const listed = withoutRemoved(targetId, threads, since)
