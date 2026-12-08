@@ -125,7 +125,7 @@ export function createTerminalWebgl(terminal: Terminal, deps: TerminalWebglDeps)
       const created = next
       created.onContextLoss(() => {
         // 切到后台或内存紧张时 WebView 会回收上下文；本终端留在 DOM，重开终端或改设置后再试。
-        console.warn('[terminal] WebGL 上下文丢失，回退到 DOM 渲染')
+        console.warn('[terminal] WebGL context lost, falling back to DOM rendering')
         contextLost = true
         if (addon === created) detach()
       })
@@ -135,7 +135,7 @@ export function createTerminalWebgl(terminal: Terminal, deps: TerminalWebglDeps)
       deps.onRendererChange('webgl')
     } catch (error) {
       if (mode === 'auto') autoFailed = true
-      console.warn('[terminal] WebGL 不可用，使用 DOM 渲染', error)
+      console.warn('[terminal] WebGL unavailable, using DOM rendering', error)
       if (next) releaseWebglContext(next)
     }
   }
@@ -153,7 +153,7 @@ export function createTerminalWebgl(terminal: Terminal, deps: TerminalWebglDeps)
       if (!disposed && requested === version && !addon) attach(module)
     }, (error: unknown) => {
       if (mode === 'auto') autoFailed = true
-      console.warn('[terminal] WebGL 插件加载失败，使用 DOM 渲染', error)
+      console.warn('[terminal] Failed to load the WebGL addon, using DOM rendering', error)
     })
   }
 
