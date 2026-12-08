@@ -275,6 +275,8 @@ export type AppSettings = {
   agentPresets?: AgentPresets
   /** 按目标 id 开启终端预热：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
   terminalPrewarm?: Record<string, true>
+  /** 按目标 id 设置 Agent 终端空闲休眠的分钟数，0 关闭；缺省 30 分钟，默认值不写入。 */
+  terminalHibernate?: Record<string, number>
   /** 电脑终端快捷键栏的自定义键；默认空栏不写入文件，手机经网关只读名称与文本。 */
   terminalShortcuts?: TerminalShortcutBar
 }
@@ -287,6 +289,8 @@ export type AppSettingsPatch = {
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
   /** false 关闭该目标的终端预热。 */
   terminalPrewarm?: Record<string, boolean>
+  /** 目标 id → 空闲休眠分钟数，0 关闭；写入 30 即恢复默认。 */
+  terminalHibernate?: Record<string, number>
   /** 按目标替换该目标的预设，空数组表示清除。 */
   agentPresets?: AgentPresets
   /** 整份替换快捷键栏；默认空栏表示清除所有自定义键。 */

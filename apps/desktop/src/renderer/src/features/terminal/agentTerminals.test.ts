@@ -1,6 +1,6 @@
 import type { TermInfo } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, hasUnlistedAgentTerminal, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, hasUnlistedAgentTerminal, hibernatedThreadKeys, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -96,5 +96,47 @@ describe('侧栏对话与 Agent 终端的关联', () => {
       { id: 'x', agent: 'codex', title: '  ' },
     ])).toEqual({ t1: '修复终端标签' })
     expect(agentTerminalTitles(undefined, [{ id: 's1', agent: 'claude', title: 'a' }])).toEqual({})
+  })
+})
+
+describe('空闲休眠的终端', () => {
+  it('只取因休眠退出的 Agent 终端，Codex 新会话按认领结果取 id', () => {
+    const exit = { code: null, signal: 'SIGTERM', reason: 'hibernated' as const }
+    const terminals = [
+      term({ termId: 'a', alive: false, exit, agent: { kind: 'claude', sessionId: 's1' } }),
+      term({ termId: 'b', alive: false, exit, agent: { kind: 'codex' } }),
+      term({ termId: 'c', alive: false, exit, agent: { kind: 'pi', from: 'p1' } }),
+      term({ termId: 'd', alive: false, exit: { code: 0, signal: null }, agent: { kind: 'claude', sessionId: 's2' } }),
+      term({ termId: 'e', alive: true, agent: { kind: 'claude', sessionId: 's3' } }),
+      term({ termId: 'f', alive: false, exit, agent: { kind: 'codex' } }),
+    ]
+    expect(hibernatedThreadKeys(terminals, { b: 'x1' })).toEqual(['claude:s1', 'codex:x1', 'pi:p1'])
+  })
+
+  it('同步列表时记下休眠会话，重新在终端中打开后清除', () => {
+    const exit = { code: null, signal: 'SIGTERM', reason: 'hibernated' as const }
+    const store = useAgentTerminals.getState()
+    store.syncTerminals('h', [term({ termId: 'a', alive: false, exit, agent: { kind: 'claude', sessionId: 's1' } })])
+    expect(useAgentTerminals.getState().hibernated.h).toEqual({ 'claude:s1': true })
+    store.setEntries('h', [entry({ termId: 'z', sessionId: 's1' })])
+    expect(useAgentTerminals.getState().hibernated.h).toEqual({})
+  })
+})
+
+describe('完成结果是否看过', () => {
+  it('只有完成状态可记为看过；开始新一轮后重新提示，同步列表时丢弃已不再完成的记录', () => {
+    const store = useAgentTerminals.getState()
+    store.setStatus('s', 'a', { state: 'working', source: 'hook' })
+    store.markSeen('s', ['a'])
+    expect(useAgentTerminals.getState().seen.s?.a).toBeUndefined()
+    store.setStatus('s', 'a', { state: 'done', source: 'hook' })
+    store.markSeen('s', ['a'])
+    expect(useAgentTerminals.getState().seen.s).toEqual({ a: true })
+    store.setStatus('s', 'a', { state: 'working', source: 'hook' })
+    expect(useAgentTerminals.getState().seen.s).toEqual({})
+    store.setStatus('s', 'a', { state: 'done', source: 'hook' })
+    store.markSeen('s', ['a'])
+    store.syncTerminals('s', [term({ termId: 'a', status: { state: 'idle', source: 'hook' } })])
+    expect(useAgentTerminals.getState().seen.s).toEqual({})
   })
 })

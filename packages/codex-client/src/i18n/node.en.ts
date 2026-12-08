@@ -779,6 +779,7 @@ export default {
   // 终端预热
   'term.prewarm 需要绝对路径 cwd': 'term.prewarm requires an absolute cwd',
   'term.prewarm 的 shell 必须是布尔值': 'shell of term.prewarm must be a boolean',
+  'term.hibernate 的 idleMs 必须是非负毫秒数': 'idleMs of term.hibernate must be a non-negative number of milliseconds',
   'term.prewarm 的 agents 必须是最多 8 项的数组': 'agents of term.prewarm must be an array of at most 8 items',
   'term.prewarm 的 agent 不支持 from/fork': 'term.prewarm agents do not support from/fork',
   // 桌面可靠性：崩溃自愈与唤醒重连

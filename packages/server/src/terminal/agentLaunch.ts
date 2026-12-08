@@ -99,12 +99,15 @@ function windowsPowerShell(env: NodeJS.ProcessEnv): string {
   return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 }
 
-export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps): AgentLaunchPlan {
+/** 追加到 CLI 的参数与环境，如 Claude 状态 Hook 的 `--settings`（见 claudeHookServer.ts）。 */
+export type AgentLaunchExtras = { args: string[]; env: Record<string, string> }
+
+export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras): AgentLaunchPlan {
   const { kind, from, fork } = launch
   const runtime = launch.runtime ?? {}
   const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
   const executable = deps.resolveExecutable(kind, runtime) ?? kind
-  const cliArgs = agentTerminalArgs(kind, { sessionId: from && !fork ? undefined : sessionId, from, fork })
+  const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, { sessionId: from && !fork ? undefined : sessionId, from, fork })]
 
   const configEnv: Record<string, string> = {}
   if (kind === 'claude' && runtime.claudeConfigDir) {
@@ -116,6 +119,7 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps):
   // pi 默认要等终端应答 OSC 7501 查询才自报状态；Windows ConPTY 会丢弃输入里的 OSC 应答，
   // 用 pi 官方的进程级开关直接开启自报（只作用于本进程，不改用户配置）。
   if (kind === 'pi') configEnv.PI_PROGRAM_STATUS = '1'
+  if (extras) Object.assign(configEnv, extras.env)
   const info: TermAgentInfo = {
     kind,
     ...(sessionId ? { sessionId } : {}),

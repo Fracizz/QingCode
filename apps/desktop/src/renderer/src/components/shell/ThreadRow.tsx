@@ -36,7 +36,7 @@ import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
 import { endAgentTerminal, openAgentTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
 import { useSettings } from '../../features/settings/settingsStore'
-import { useAgentTerminalBusy, useAgentTerminalLink, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { useTerminalDock } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
@@ -74,6 +74,9 @@ function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus | 'idle';
     </Tip>
   )
 }
+
+// 行内操作（悬停、键盘聚焦、菜单打开）出现时让位的行尾元素。
+const HIDE_ON_ROW_ACTIONS = 'group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden'
 
 // 所有会话行共用一个每分钟触发的时钟，避免每行各开一个定时器。
 let minuteNow = Date.now()
@@ -201,7 +204,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
 }) {
   const now = useMinuteNow()
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
-  const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
+  const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
   const open = (): void => {
     onActivate()
@@ -273,10 +276,12 @@ export const ThreadRow = memo(function ThreadRow({
   )))
   // 会话仍在终端里运行时，点击转到该终端，不在对话中续用同一会话，避免与 CLI 同写。
   const terminalLink = useAgentTerminalLink(targetId, thread.agent, thread.id)
+  const terminalHibernated = useAgentTerminalHibernated(targetId, thread.agent, thread.id)
   // 终端里的 CLI 不经对话协议上报状态，按 daemon 观察到的终端输出显示运行中。
   const terminalBusy = useAgentTerminalBusy(targetId, terminalLink?.termId)
   // 终端里的 CLI 自报等待审批、提问或出错时，侧栏与对话里的待处理状态一致。
-  const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId)) ?? (terminalBusy ? 'running' : null)
+  // 一轮完成且终端还没被看到时显示「有新结果」，与对话里的完成提示一致。
+  const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), useTerminalSeen(targetId, terminalLink?.termId)) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
   const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
@@ -494,7 +499,7 @@ export const ThreadRow = memo(function ThreadRow({
             </span>
             {/* 时间和分支标记一起给行内操作让位。 */}
             {(thread.updatedAt > 0 || forked) && (
-              <span className="flex shrink-0 items-center gap-(--qn-tree-row-inset) text-qn-muted group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden">
+              <span className={cn('flex shrink-0 items-center gap-(--qn-tree-row-inset) text-qn-muted', HIDE_ON_ROW_ACTIONS)}>
                 {thread.updatedAt > 0 && (
                   <span className="text-[length:calc(var(--qn-session-font-size)_-_1px)]" aria-hidden="true">
                     {formatRelative(thread.updatedAt, now)}
@@ -509,12 +514,14 @@ export const ThreadRow = memo(function ThreadRow({
             )}
             {terminalLink ? (
               // CLI 仍在运行：用状态绿标明存活，点击转到终端。
-              <span role="img" className="flex shrink-0 text-qn-ok" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+              <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
                 <SquareTerminal size={12} aria-hidden />
               </span>
             ) : ranInTerminal && (
-              // CLI 已退出：灰色图标表示会话来自终端，点击只在对话中阅读记录。
-              <span role="img" className="flex shrink-0 text-qn-muted" aria-label={t('终端对话，CLI 已退出')} data-qn-tip={t('CLI 已退出，点击只读查看记录')}>
+              // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
+              <span role="img" className={cn('flex shrink-0 text-qn-muted', HIDE_ON_ROW_ACTIONS)}
+                aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
+                data-qn-tip={terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
                 <SquareTerminal size={12} aria-hidden />
               </span>
             )}

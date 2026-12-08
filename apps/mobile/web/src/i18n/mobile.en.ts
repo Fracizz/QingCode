@@ -876,6 +876,7 @@ export default {
   '目标连接已中断。': 'Target disconnected.',
   '正在接回终端…': 'Reattaching terminal…',
   '终端已退出': 'The terminal has exited',
+  '终端已因空闲休眠，会话已保存。': 'The terminal hibernated after being idle. The session is saved.',
   '部分历史超出目标的输出缓冲，已显示剩余记录。': 'Some history exceeded the target’s buffer. Showing the rest.',
   '重试接回': 'Reattach',
   '终端操作': 'Terminal actions',

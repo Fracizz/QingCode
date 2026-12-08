@@ -6,6 +6,8 @@ import type { OpenRequest } from './logic'
 import { TerminalManager } from './manager'
 import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
+import type { ClaudeHookChannel } from './claudeHookServer'
+import type { ClaudeHookEvent } from './claudeHookStatus'
 
 class FakePty implements PtyProcess {
   readonly backend = 'python' as const
@@ -304,5 +306,83 @@ describe('本地地址检测', () => {
     const opened = await m.open(req(), c.ctx)
     expect(opened.urls).toBeUndefined()
     expect(c.urls()).toEqual([])
+  })
+})
+
+describe('Claude 状态 Hook', () => {
+  function hookManager() {
+    const handlers: Array<(event: ClaudeHookEvent) => void> = []
+    const released: number[] = []
+    const channel: ClaudeHookChannel = {
+      async lease(onEvent) {
+        const index = handlers.push(onEvent) - 1
+        return { args: ['--settings', '/tmp/hooks.json'], env: { QINGCODE_HOOK_TOKEN: `t${index}` }, release: () => released.push(index) }
+      },
+      close() {},
+    }
+    const backend: PtyBackendImpl = {
+      name: 'python',
+      supportsResize: true,
+      async spawn(options) {
+        const pty = new FakePty(options)
+        ptys.push(pty)
+        return pty
+      },
+    }
+    const manager = new TerminalManager({
+      resolveBackend: async () => backend,
+      env: { SHELL: '/bin/bash', PATH: '/usr/bin' },
+      randomId: () => String(++ids),
+      checkCwd: async () => {},
+      flushDelayMs: 5,
+      now: () => clock,
+      agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => null },
+      claudeHooks: channel,
+    })
+    return { manager, handlers, released }
+  }
+
+  it('Claude 启动参数带 --settings，令牌进环境；Hook 事件立即发出状态，退出后注销', async () => {
+    const { manager, handlers, released } = hookManager()
+    const c = makeCtx(1)
+    const opened = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const pty = ptys[0]!
+    // 引号随平台的 Shell 不同，只比较参数顺序
+    expect(pty.options.args.at(-1)?.replace(/['&]/g, '').trim()).toMatch(/^claude --settings \/tmp\/hooks\.json --session-id session-1/)
+    expect(pty.options.env.QINGCODE_HOOK_TOKEN).toBe('t0')
+
+    handlers[0]!({ name: 'UserPromptSubmit' })
+    handlers[0]!({ name: 'PreToolUse', toolName: 'AskUserQuestion' })
+    expect(c.activity().map((evt) => evt.status)).toEqual([
+      { state: 'working', source: 'hook' },
+      { state: 'blocked', kind: 'question', source: 'hook' },
+    ])
+    // 标题仍是空闲标记也不影响 Hook 给出的等待状态
+    pty.emitData('\x1b]0;✳ q\x07')
+    handlers[0]!({ name: 'Stop' })
+    expect(c.activity().at(-1)).toEqual({ termId: opened.termId, busy: false, status: { state: 'done', source: 'hook' } })
+    pty.emitExit()
+    expect(released).toEqual([0])
+    expect(c.activity().at(-1)?.status).toEqual({ state: 'idle', source: 'output' })
+  })
+
+  it('运行中按 Esc、标题转为空闲后回到空闲', async () => {
+    const { manager, handlers } = hookManager()
+    const c = makeCtx(1)
+    const opened = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const pty = ptys[0]!
+    handlers[0]!({ name: 'UserPromptSubmit' })
+    pty.emitData('\x1b]0;◐ hi\x07')
+    manager.write(opened.termId, Buffer.from('\x1b'))
+    expect(c.activity().at(-1)?.status).toEqual({ state: 'working', source: 'hook' })
+    pty.emitData('\x1b]0;✳ hi\x07')
+    expect(c.activity().at(-1)?.status).toEqual({ state: 'idle', source: 'hook' })
+  })
+
+  it('Codex 与 pi 不登记 Hook', async () => {
+    const { manager, handlers } = hookManager()
+    await manager.open(req({ agent: { kind: 'codex' } }), makeCtx(1).ctx)
+    expect(handlers).toHaveLength(0)
+    expect(ptys[0]!.options.args.at(-1)).not.toContain('--settings')
   })
 })

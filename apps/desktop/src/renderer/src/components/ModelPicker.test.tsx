@@ -180,6 +180,34 @@ it('Claude 模型按钮从首次渲染就隐藏模型名，候选和搜索也遵
   }
 })
 
+it('模型列表加载失败后不打开选择器也会自动重拉一次', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const original = useModels.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  useModels.setState({ lists: {} })
+  session.rpc.request.mockReset()
+  session.rpc.request.mockRejectedValueOnce(new Error('连接中断'))
+  session.rpc.request.mockResolvedValueOnce({ data: [{ model: 'opus', displayName: 'Opus 5.5', isDefault: true,
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium' }] })
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="claude" threadId="thread" />))
+    const trigger = () => host.querySelector('[aria-label="选择模型与推理强度"]')!
+    expect(session.rpc.request).toHaveBeenCalledTimes(1)
+    expect(trigger().textContent).toBe('模型')
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(session.rpc.request).toHaveBeenCalledTimes(2)
+    expect(trigger().querySelector('.truncate')?.textContent).toBe('Opus 5.5')
+  } finally {
+    await act(() => root.unmount())
+    session.rpc.request.mockReset()
+    useModels.setState(original)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('模型按钮区分三种速度，发送时保留所选档位 ID', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useModels.getState()

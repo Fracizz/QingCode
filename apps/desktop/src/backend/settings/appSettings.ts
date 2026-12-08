@@ -13,6 +13,7 @@ import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontS
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
+import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../shared/terminalHibernate'
 import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
 import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../shared/terminalShortcuts'
 
@@ -154,6 +155,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
     ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
+    ...terminalHibernateField(readTerminalHibernate(root.terminalHibernate)),
     ...terminalShortcutsField(sanitizeTerminalShortcutBar(root.terminalShortcuts)),
   }
 }
@@ -239,6 +241,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
   if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
+  const terminalHibernate = sanitizeTerminalHibernatePatch(root.terminalHibernate)
+  if (Object.keys(terminalHibernate).length > 0) patch.terminalHibernate = terminalHibernate
   // 空栏也是有效补丁（清空所有自定义键），因此按字段是否出现判断，不能按对象内容过滤。
   if (Object.hasOwn(root, 'terminalShortcuts') && (isRecord(root.terminalShortcuts) || root.terminalShortcuts === null)) {
     patch.terminalShortcuts = sanitizeTerminalShortcutBar(root.terminalShortcuts)
@@ -273,6 +277,7 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
     agentPresets: { ...base.agentPresets, ...delta.agentPresets },
     terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm },
+    terminalHibernate: { ...base.terminalHibernate, ...delta.terminalHibernate },
     // 快捷键栏整份替换；补丁里的默认空栏会清掉旧键，再在落盘时省略字段。
     terminalShortcuts: delta.terminalShortcuts ?? base.terminalShortcuts })
 }

@@ -14,6 +14,7 @@ import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontS
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
+import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../../../shared/terminalHibernate'
 import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
 import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../../../shared/terminalShortcuts'
 
@@ -144,6 +145,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
     ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
+    ...terminalHibernateField(readTerminalHibernate(root.terminalHibernate)),
     ...terminalShortcutsField(sanitizeTerminalShortcutBar(root.terminalShortcuts)),
   }
 }
@@ -231,6 +233,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
   if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
+  const terminalHibernate = sanitizeTerminalHibernatePatch(root.terminalHibernate)
+  if (Object.keys(terminalHibernate).length > 0) patch.terminalHibernate = terminalHibernate
   // 空栏也是有效补丁（清空所有自定义键），因此按字段是否出现判断，不能按对象内容过滤。
   if (Object.hasOwn(root, 'terminalShortcuts') && (isRecord(root.terminalShortcuts) || root.terminalShortcuts === null)) {
     patch.terminalShortcuts = sanitizeTerminalShortcutBar(root.terminalShortcuts)
@@ -263,6 +267,7 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
     agentPresets: { ...base.agentPresets, ...delta.agentPresets },
     terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm },
+    terminalHibernate: { ...base.terminalHibernate, ...delta.terminalHibernate },
     // 快捷键栏整份替换；补丁里的默认空栏会清掉旧键，再在落盘时省略字段。
     terminalShortcuts: delta.terminalShortcuts ?? base.terminalShortcuts })
 }
@@ -396,7 +401,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: 'Agent', description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['agent'] },
-  { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent 与终端预热'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
@@ -551,6 +556,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('终端预热'),
     description: t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。'),
     keywords: ['预热', '启动', '加速', 'prewarm', 'warm up', 'startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'terminalHibernate',
+    section: 'terminal',
+    title: t('空闲终端自动休眠'),
+    description: t('终端里的 Agent 等待输入超过所选时长后自动结束，释放内存。正在工作或等待审批的不受影响。会话已保存，在对话列表中点开可查看，并可在终端中继续。'),
+    keywords: ['休眠', '空闲', '内存', '释放', '自动结束', 'hibernate', 'idle', 'memory', 'sleep'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'keepAwake',

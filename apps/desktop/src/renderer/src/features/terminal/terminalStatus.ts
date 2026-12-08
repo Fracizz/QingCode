@@ -3,14 +3,14 @@
 import type { TermAgentStatus } from '@qn/protocol'
 import { t } from '@qn/codex-client'
 
-/** 标签栏状态标记：working 转圈，blocked 提醒，done/error 只在非当前标签上提示结果。 */
+/** 标签栏状态标记：working 转圈，blocked 提醒，done 在看过之前提示结果，error 一直提示。 */
 export type TerminalStatusMark = 'working' | 'blocked' | 'done' | 'error' | null
 
-export function terminalStatusMark(status: TermAgentStatus | undefined, active: boolean): TerminalStatusMark {
+export function terminalStatusMark(status: TermAgentStatus | undefined, active: boolean, seen = false): TerminalStatusMark {
   switch (status?.state) {
     case 'working': return 'working'
     case 'blocked': return 'blocked'
-    case 'done': return active ? null : 'done'
+    case 'done': return active || seen ? null : 'done'
     case 'error': return 'error'
     default: return null
   }
@@ -30,11 +30,15 @@ export function terminalStatusLabel(status: TermAgentStatus | undefined): string
   return msg ? t('{label}：{message}', { label: base, message: msg }) : base
 }
 
-/** 侧栏行首状态：审批与提问沿用对话里的待处理图标，登录提示按需要回答处理。 */
-export function terminalThreadStatus(status: TermAgentStatus | undefined): 'running' | 'pending' | 'input' | 'failed' | null {
+/**
+ * 侧栏行首状态：审批与提问沿用对话里的待处理图标，登录提示按需要回答处理；
+ * 一轮完成后、终端被看到之前与对话一样显示「有新结果」。
+ */
+export function terminalThreadStatus(status: TermAgentStatus | undefined, seen = false): 'running' | 'pending' | 'input' | 'failed' | 'unread' | null {
   switch (status?.state) {
     case 'working': return 'running'
     case 'blocked': return status.kind === 'permission' ? 'pending' : 'input'
+    case 'done': return seen ? null : 'unread'
     case 'error': return 'failed'
     default: return null
   }

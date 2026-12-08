@@ -124,7 +124,9 @@ export type {
   TermExitEvt,
   TermResizedEvt,
   TermErrorEvt,
+  TermHibernateParams,
 } from './workspace'
+export { TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERM_HIBERNATE_MAX_MS } from './workspace'
 
 export {
   DIRECT_CODE_PREFIX,
