@@ -1,6 +1,6 @@
 // 侧栏对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，
 // 但点击时聚焦它所在的终端，不在对话里续用同一会话，避免与仍在运行的 CLI 同写。
-import type { AgentKind, TermActivityEvt, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
+import type { AgentKind, TermActivityEvt, TermAgentInfo, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { sessionKey } from '../../lib/agents'
@@ -87,6 +87,21 @@ export function agentTerminalEntries(terminals: readonly TermInfo[]): AgentTermi
   }] : [])
 }
 
+/** 终端里的会话换了 id（Claude 的 /clear、/resume）：改用新 id，不再沿用启动时的 from 与 fork。 */
+export function followAgentSession(entries: readonly AgentTerminalEntry[], termId: string, agent: TermAgentInfo): AgentTerminalEntry[] | null {
+  const index = entries.findIndex((entry) => entry.termId === termId)
+  const current = entries[index]
+  if (!current || current.kind !== agent.kind || current.sessionId === agent.sessionId) return null
+  const { sessionId: _sessionId, from: _from, fork: _fork, ...rest } = current
+  const next: AgentTerminalEntry = {
+    ...rest,
+    ...(agent.sessionId ? { sessionId: agent.sessionId } : {}),
+    ...(agent.from ? { from: agent.from } : {}),
+    ...(agent.fork ? { fork: true } : {}),
+  }
+  return entries.map((entry, i) => i === index ? next : entry)
+}
+
 export function samePath(entry: Pick<AgentTerminalEntry, 'cwd' | 'windows'>, cwd: string): boolean {
   return terminalPathKey(entry.cwd, entry.windows) === terminalPathKey(cwd, entry.windows)
 }
@@ -151,6 +166,8 @@ type AgentTerminalsState = {
   revision: number
   setEntries: (targetId: string, entries: AgentTerminalEntry[]) => void
   relink: (targetId: string) => void
+  /** 终端里的会话切换后立即改关联，侧栏与标签标题跟随新会话 */
+  followSession: (targetId: string, termId: string, agent: TermAgentInfo) => void
   setBusy: (targetId: string, termId: string, busy: boolean) => void
   /** 用 term.list 的结果整体替换该目标的状态与地址 */
   syncTerminals: (targetId: string, terminals: readonly TermInfo[]) => void
@@ -207,6 +224,12 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     if (JSON.stringify(links) === JSON.stringify(state.links[targetId] ?? {})
       && JSON.stringify(bindings) === JSON.stringify(state.bindings[targetId] ?? {})) return
     set({ links: { ...state.links, [targetId]: links }, bindings: { ...state.bindings, [targetId]: bindings } })
+  },
+  followSession: (targetId, termId, agent) => {
+    const next = followAgentSession(get().entries[targetId] ?? [], termId, agent)
+    if (!next) return
+    set((state) => ({ entries: { ...state.entries, [targetId]: next } }))
+    get().relink(targetId)
   },
   setBusy: (targetId, termId, busy) => {
     if ((get().busy[targetId]?.[termId] === true) === busy) return
@@ -331,9 +354,13 @@ export function useAgentTerminalSync(): void {
   const revision = useAgentTerminals((state) => state.revision)
 
   useEffect(() => {
-    const stopActivity = onServerEvt<TermActivityEvt>('term.activity', (eventTargetId, { termId, busy, status }) => {
+    const stopActivity = onServerEvt<TermActivityEvt>('term.activity', (eventTargetId, { termId, busy, status, agent }) => {
       useAgentTerminals.getState().setBusy(eventTargetId, termId, busy)
       useAgentTerminals.getState().setStatus(eventTargetId, termId, status)
+      if (!agent) return
+      useAgentTerminals.getState().followSession(eventTargetId, termId, agent)
+      // 新会话要等对话列表刷新才有正式行与标题：立即同步一次，之后按未入列表的短间隔轮询。
+      useAgentTerminals.getState().bump()
     })
     const stopUrl = onServerEvt<TermUrlEvt>('term.url', (eventTargetId, { termId, url }) => {
       useAgentTerminals.getState().addUrl(eventTargetId, termId, url)

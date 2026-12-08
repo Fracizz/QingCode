@@ -59,9 +59,11 @@ export type ClaudeHookEvent = {
   notificationType?: string
   /** SessionEnd 的原因：clear、logout、prompt_input_exit 等 */
   reason?: string
+  /** 事件所属会话；CLI 里 /clear、/resume 后换成新会话，据此让终端跟随 */
+  sessionId?: string
 }
 
-const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason' } as const
+const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', sessionId: 'session_id' } as const
 
 function stringField(value: unknown): string | undefined {
   return typeof value === 'string' && value && value.length <= 200 ? value : undefined

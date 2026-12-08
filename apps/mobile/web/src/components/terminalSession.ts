@@ -18,6 +18,8 @@ import type { Project } from '../types'
 const encoder = new TextEncoder()
 const MAX_INPUT = 128 * 1024
 const MAX_PENDING = 1_024
+/** 重绘时临时缩窄一列的停留时间，避免两次尺寸变化被目标控制台合并 */
+const REPAINT_NUDGE_MS = 120
 
 export type TerminalStatus = {
   attaching: boolean
@@ -142,6 +144,27 @@ export function mountTerminal(
       })
     }, 100)
   }
+  /**
+   * 历史输出被截断后屏幕只剩零散的差量绘制，Claude Code 等 TUI 不会自行补画；
+   * 缩窄一列再还原，让前台程序收到窗口变化后整屏重绘。与桌面端同一做法。
+   */
+  const repaint = (current: number) => {
+    const { cols, rows } = dimensions
+    const apply = (nextCols: number) => rpc<{ cols: number; rows: number }>('resize', { cols: nextCols, rows }).then((result) => {
+      if (!hasCurrentGeneration(current)) return false
+      dimensions = { cols: result.cols, rows: result.rows }
+      applyDimensions(dimensions)
+      return true
+    })
+    if (cols < 2) return scheduleFit()
+    void apply(cols - 1)
+      .then((ok) => ok && new Promise<boolean>((resolve) => setTimeout(() => resolve(true), REPAINT_NUDGE_MS)))
+      .then((ok) => (ok && hasCurrentGeneration(current) ? apply(cols) : false))
+      .then((ok) => { if (ok) scheduleFit() })
+      .catch((error: unknown) => {
+        if (hasCurrentGeneration(current)) update({ error: friendlyError(error, t('调整终端尺寸失败')) })
+      })
+  }
   const output = (chunk: TermOutputChunk) => {
     terminal.write(decodeTerminalOutput(chunk.data))
     lastSeq = chunk.seq
@@ -206,7 +229,8 @@ export function mountTerminal(
         historyLost: status.historyLost || replay.historyLost,
         error: missing ? t('终端输出出现缺口，请重试接回。') : status.error,
       })
-      scheduleFit()
+      if (replay.historyLost && status.writable && info.supportsResize) repaint(current)
+      else scheduleFit()
     }).catch((error: unknown) => {
       if (!hasCurrentGeneration(current)) return
       pending = null

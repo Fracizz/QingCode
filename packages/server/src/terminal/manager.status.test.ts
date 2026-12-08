@@ -379,6 +379,26 @@ describe('Claude 状态 Hook', () => {
     expect(c.activity().at(-1)?.status).toEqual({ state: 'idle', source: 'hook' })
   })
 
+  it('/clear 后 Hook 带来新会话 id：终端改关联到新会话并随事件下发', async () => {
+    const { manager, handlers } = hookManager()
+    const c = makeCtx(1)
+    const opened = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-1' })
+    expect(c.activity().at(-1)?.agent).toBeUndefined()
+    // SessionEnd 属于旧会话，不切换
+    handlers[0]!({ name: 'SessionEnd', reason: 'clear', sessionId: 'session-1' })
+    handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-2' })
+    expect(c.activity().at(-1)).toEqual({
+      termId: opened.termId, busy: true, status: { state: 'working', source: 'hook' }, agent: { kind: 'claude', sessionId: 'session-2' },
+    })
+    expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'session-2' })
+    // 同一会话的后续事件不再带 agent；非法 id 忽略
+    handlers[0]!({ name: 'Stop', sessionId: 'session-2' })
+    handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'bad id;rm' })
+    expect(c.activity().at(-2)?.agent).toBeUndefined()
+    expect(manager.list().terminals[0]?.agent?.sessionId).toBe('session-2')
+  })
+
   it('Codex 与 pi 不登记 Hook', async () => {
     const { manager, handlers } = hookManager()
     await manager.open(req({ agent: { kind: 'codex' } }), makeCtx(1).ctx)
