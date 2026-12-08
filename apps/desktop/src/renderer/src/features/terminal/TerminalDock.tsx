@@ -224,15 +224,17 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     // forgetTab 每次渲染重建，只按信号触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dropped, targetId])
-  const close = async (termId: string) => {
+  const close = async (termId: string): Promise<boolean> => {
     setBusy(true)
     setWarning(null)
     try {
       await serverCall(targetId, 'term.close', { termId })
       useAgentTerminals.getState().bump()
       forgetTab(termId)
+      return true
     } catch (err) {
       if (mounted.current) setWarning({ scope, message: translateMessage(friendlyError(err, t('关闭终端失败'))) })
+      return false
     } finally {
       if (mounted.current) setBusy(false)
     }
@@ -272,7 +274,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   }
   /** 批量关闭（右键菜单）逐个结束；其中有 Agent 在工作时先统一确认一次。 */
   const closeAll = async (termIds: string[]) => {
-    for (const termId of termIds) await close(termId)
+    // 关掉的是标签栏上仅剩的终端时，面板随之收起，不留空白面板（侧栏里运行的终端对话不受影响）。
+    const emptiesStrip = stripTabs.length > 0 && stripTabs.every((tab) => termIds.includes(tab.termId))
+    let closedAll = true
+    for (const termId of termIds) closedAll = await close(termId) && closedAll
+    if (emptiesStrip && closedAll) useTerminalDock.getState().close(scope)
   }
   const requestClose = (targets: TermInfo[]) => {
     if (!targets.length) return
@@ -564,7 +570,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         >
           {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
         </IconButton>
-        <IconButton size="sm" label={t('收起终端面板')} onClick={useTerminalDock.getState().close}>
+        <IconButton size="sm" label={t('收起终端面板')} onClick={() => useTerminalDock.getState().close()}>
           <X size={14} />
         </IconButton>
       </div>
@@ -698,7 +704,7 @@ export function TerminalDock() {
         <>
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-qn-border px-3 text-ui-sm text-qn-muted">
             <span>{t('终端')}</span>
-            <IconButton size="sm" label={t('收起终端面板')} onClick={useTerminalDock.getState().close}><X size={14} /></IconButton>
+            <IconButton size="sm" label={t('收起终端面板')} onClick={() => useTerminalDock.getState().close()}><X size={14} /></IconButton>
           </div>
           <EmptyState>{t('先在左侧选择一个项目。')}</EmptyState>
         </>
