@@ -78,7 +78,8 @@ export const useTerminalDock = create<{
   remember: (scope: string, patch: TerminalPreferences) => void
   rememberOwner: (targetId: string, termId: string, scope?: string) => void
   toggle: () => void
-  close: () => void
+  /** 收起终端面板；不传 scope 时收起当前聊天的面板。 */
+  close: (scope?: string) => void
 }>((set, get) => ({
   openScopes: new Set(),
   preferences: readPreferences(),
@@ -137,8 +138,8 @@ export const useTerminalDock = create<{
     if (get().openScopes.has(scope)) get().close()
     else transitionLayout('terminal', () => set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope) })))
   },
-  close: () => {
-    const scope = currentTerminalScope(useCodex.getState())
+  close: (target) => {
+    const scope = target ?? currentTerminalScope(useCodex.getState())
     transitionLayout('terminal', () => set((dock) => {
       const openScopes = new Set(dock.openScopes)
       openScopes.delete(scope)
