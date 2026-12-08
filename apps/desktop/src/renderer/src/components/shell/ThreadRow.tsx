@@ -323,7 +323,7 @@ export const ThreadRow = memo(function ThreadRow({
     }
   }
 
-  // 默认对话方式为终端时，关闭终端后再点该行在终端里续接原会话；正在对话中查看或运行时仍留在对话。
+  // 右键「在终端中继续」：默认对话方式为终端、且未在对话中查看或运行时续接原会话，否则分出新会话。
   const terminalMode = useSettings((s) => prefersTerminal(s.settings, targetId, thread.agent))
   const inChat = current || running
   const resumeInTerminal = (): void => {
@@ -337,8 +337,8 @@ export const ThreadRow = memo(function ThreadRow({
     onActivate()
     if (terminalLink) focusTerminal(terminalLink.termId)
     // 来自终端、CLI 已退出的会话只读打开，是否续接由用户在对话页选择，避免误点重新拉起 CLI。
-    else if (ranInTerminal && capabilities.terminalMode) void openThread(thread.id, thread.agent)
-    else if (terminalMode && !inChat) resumeInTerminal()
+    // 其余对话（含启用终端模式之前的历史对话）一律在对话中打开；默认对话方式只决定新建入口，
+    // 要在终端里接续由用户从右键「在终端中继续」或对话顶栏主动选择。
     else void openThread(thread.id, thread.agent)
   }
 

@@ -44,6 +44,15 @@ export function terminalThreadStatus(status: TermAgentStatus | undefined, seen =
   }
 }
 
+/**
+ * 终端里的 Agent 是否在运行，与侧栏行首转圈一致：没有待处理或未读结果时，按输出节奏的忙闲兜底。
+ * 项目行的状态点据此在收起或带目标标签时提示「有运行中的对话」。
+ */
+export function isTerminalRunning(status: TermAgentStatus | undefined, busy: boolean | undefined): boolean {
+  const mark = terminalThreadStatus(status, true)
+  return mark === 'running' || (mark === null && busy === true)
+}
+
 /** 0.0.0.0 是监听全部地址，浏览器里按本机回环访问。 */
 export function terminalPreviewUrl(url: string): string {
   try {
