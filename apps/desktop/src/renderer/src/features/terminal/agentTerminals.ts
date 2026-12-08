@@ -39,6 +39,12 @@ export const AGENT_TERMINAL_FAST_POLL_MS = 3_000
 
 export const agentThreadKey = (agent: AgentKind, threadId: string) => `${agent}:${threadId}`
 
+/** 终端当前关联的会话 id。Codex 的认领与跟随结果在 bindings 里，优先于启动时的 from。 */
+function knownSessionId(entry: Pick<AgentTerminalEntry, 'termId' | 'kind' | 'sessionId' | 'from' | 'fork'>, bindings: Readonly<Record<string, string>>): string | undefined {
+  if (entry.kind === 'codex') return bindings[entry.termId] ?? entry.sessionId ?? (entry.from && !entry.fork ? entry.from : undefined)
+  return entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+}
+
 /** 会话尚未出现在对话列表中的 Agent 终端（会话 id 未知，或已知但列表里还没有）。 */
 export function unlistedAgentTerminals(
   entries: readonly AgentTerminalEntry[],
@@ -47,7 +53,7 @@ export function unlistedAgentTerminals(
 ): AgentTerminalEntry[] {
   const listed = new Set(threads.map((thread) => agentThreadKey(thread.agent, thread.id)))
   return entries.filter((entry) => {
-    const id = entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+    const id = knownSessionId(entry, bindings)
     return !id || !listed.has(agentThreadKey(entry.kind, id))
   })
 }
@@ -68,7 +74,7 @@ export function hasUnlistedAgentTerminal(
 export function hibernatedThreadKeys(terminals: readonly TermInfo[], bindings: Readonly<Record<string, string>>): string[] {
   return terminals.flatMap((info) => {
     if (info.alive || info.exit?.reason !== 'hibernated' || !info.agent) return []
-    const id = info.agent.sessionId ?? (info.agent.from && !info.agent.fork ? info.agent.from : bindings[info.termId])
+    const id = knownSessionId({ termId: info.termId, ...info.agent }, bindings)
     return id ? [agentThreadKey(info.agent.kind, id)] : []
   })
 }
@@ -106,14 +112,39 @@ export function samePath(entry: Pick<AgentTerminalEntry, 'cwd' | 'windows'>, cwd
   return terminalPathKey(entry.cwd, entry.windows) === terminalPathKey(cwd, entry.windows)
 }
 
+type BindThread = Pick<ThreadSummary, 'id' | 'agent' | 'cwd' | 'createdAt' | 'source'>
+
+/**
+ * Codex 终端里 /new 等换了会话时的推断（Codex 交互式 CLI 没有不改用户配置的 Hook 能告知新 id）：
+ * 同目录只有这一个 Codex 终端时，取它启动后新建、比当前会话更新、来源为 `cli`（交互式终端）且未被认领的最新会话。
+ * 同目录有多个 Codex 终端时无法判断是哪个换了会话，不跟随；对话模式建的会话来源为 `appServer`，不会被误认。
+ */
+export function followCodexTerminal(
+  entry: AgentTerminalEntry,
+  current: string,
+  entries: readonly AgentTerminalEntry[],
+  threads: readonly BindThread[],
+  claimed: ReadonlySet<string>,
+): string | null {
+  if (entry.kind !== 'codex') return null
+  if (entries.some((other) => other.termId !== entry.termId && other.kind === 'codex' && samePath(other, entry.cwd))) return null
+  const currentCreated = threads.find((thread) => thread.agent === 'codex' && thread.id === current)?.createdAt ?? -Infinity
+  const match = threads
+    .filter((thread) => thread.agent === 'codex' && thread.source === 'cli' && thread.id !== current
+      && thread.createdAt !== undefined && thread.createdAt >= entry.startedAt - START_SKEW_MS && thread.createdAt > currentCreated
+      && !claimed.has(agentThreadKey('codex', thread.id)) && samePath(entry, thread.cwd))
+    .sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0))[0]
+  return match?.id ?? null
+}
+
 /**
  * 把终端对应到会话 id。Claude、pi 启动时已指定会话 id；Codex 直接续接时就是 from；
  * Codex 新建或分支时取同目录里终端启动后新建、且尚未被其他终端认领的最早会话。
- * 已认领的结果放在 bindings 里保持不变，避免之后出现的会话把它抢走。
+ * 已认领的结果放在 bindings 里保持不变，避免之后出现的会话把它抢走；Codex 换会话时按 followCodexTerminal 跟随。
  */
 export function bindAgentTerminals(
   entries: readonly AgentTerminalEntry[],
-  threads: readonly Pick<ThreadSummary, 'id' | 'agent' | 'cwd' | 'createdAt'>[],
+  threads: readonly BindThread[],
   bindings: Readonly<Record<string, string>>,
 ): { links: AgentTerminalLinks; bindings: Record<string, string> } {
   const links: AgentTerminalLinks = {}
@@ -124,9 +155,20 @@ export function bindAgentTerminals(
     claimed.add(key)
     links[key] = { termId: entry.termId, cwd: entry.cwd }
   }
+  // 先把各终端已知的会话记为认领，跟随时不会抢走别的终端的会话。
+  for (const entry of entries) {
+    const known = knownSessionId(entry, bindings)
+    if (known) claimed.add(agentThreadKey(entry.kind, known))
+  }
   const pending: AgentTerminalEntry[] = []
   for (const entry of entries) {
-    const known = entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+    let known = knownSessionId(entry, bindings)
+    const followed = known ? followCodexTerminal(entry, known, entries, threads, claimed) : null
+    if (followed && known) {
+      claimed.delete(agentThreadKey(entry.kind, known))
+      known = followed
+      nextBindings[entry.termId] = followed
+    }
     if (known) {
       link(entry, known)
       if (bindings[entry.termId] === known) nextBindings[entry.termId] = known
@@ -143,6 +185,24 @@ export function bindAgentTerminals(
     nextBindings[entry.termId] = match.id
   }
   return { links, bindings: nextBindings }
+}
+
+/** 已告知 daemon 的 Codex 会话，键为 [目标, 终端, 会话]，避免每次重新关联都重复请求。 */
+const reportedCodexSessions = new Set<string>()
+
+/**
+ * Codex 终端的会话由本端推断：推断结果与 daemon 记录不同时告知 daemon（term.agentSession），
+ * daemon 再经 term.activity 下发，其他电脑与手机随之关联，空闲休眠后也接续这个会话。旧 daemon 不支持时忽略。
+ */
+function reportCodexSessions(targetId: string, entries: readonly AgentTerminalEntry[], bindings: Readonly<Record<string, string>>): void {
+  for (const entry of entries) {
+    const sessionId = entry.kind === 'codex' ? bindings[entry.termId] : undefined
+    if (!sessionId || sessionId === entry.sessionId) continue
+    const key = JSON.stringify([targetId, entry.termId, sessionId])
+    if (reportedCodexSessions.has(key)) continue
+    reportedCodexSessions.add(key)
+    void serverCall(targetId, 'term.agentSession', { termId: entry.termId, sessionId }).catch(() => undefined)
+  }
 }
 
 type AgentTerminalsState = {
@@ -221,6 +281,7 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
       const rest = Object.fromEntries(Object.entries(asleep).filter(([key]) => !(key in links)))
       set({ hibernated: { ...state.hibernated, [targetId]: rest } })
     }
+    reportCodexSessions(targetId, state.entries[targetId] ?? [], bindings)
     if (JSON.stringify(links) === JSON.stringify(state.links[targetId] ?? {})
       && JSON.stringify(bindings) === JSON.stringify(state.bindings[targetId] ?? {})) return
     set({ links: { ...state.links, [targetId]: links }, bindings: { ...state.bindings, [targetId]: bindings } })
@@ -228,7 +289,9 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   followSession: (targetId, termId, agent) => {
     const next = followAgentSession(get().entries[targetId] ?? [], termId, agent)
     if (!next) return
-    set((state) => ({ entries: { ...state.entries, [targetId]: next } }))
+    // daemon 给出的会话为准：丢掉本端对该终端的认领，避免旧认领盖过其他电脑告知的结果。
+    const { [termId]: _binding, ...bindings } = get().bindings[targetId] ?? {}
+    set((state) => ({ entries: { ...state.entries, [targetId]: next }, bindings: { ...state.bindings, [targetId]: bindings } }))
     get().relink(targetId)
   },
   setBusy: (targetId, termId, busy) => {

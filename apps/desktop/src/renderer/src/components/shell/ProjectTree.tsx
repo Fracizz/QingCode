@@ -6,7 +6,7 @@ import { ManageThreadsDialog } from '../../features/thread-management/ManageThre
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
-import { moveId } from '../../lib/listOrder'
+import { moveId, type ListPlacement } from '../../lib/listOrder'
 import { sortByRecency } from '../../lib/projectRecency'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
@@ -33,13 +33,30 @@ import { isTerminalRunning } from '../../features/terminal/terminalStatus'
 const noThreads: ThreadSummary[] = []
 
 /** 同一主机下的项目沿用自己的手动顺序。 */
-export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, recency, hostGuide = false }: {
+/**
+ * 最近更新排序下拖动时，先把当前显示顺序写成手动顺序，再移动并切回手动排序，
+ * 落点与拖动时看到的位置一致。
+ */
+function useProjectMove(targetId: string | null, ordered: readonly Project[], recency: ReadonlyMap<string, number> | undefined,
+  move: (id: string, anchorId: string, placement: ListPlacement) => void, onManualSort: (() => void) | undefined) {
+  const adoptOrder = useProjects((s) => s.adoptOrder)
+  if (!recency) return move
+  return (id: string, anchorId: string, placement: ListPlacement) => {
+    adoptOrder(targetId, ordered.map((project) => project.id))
+    move(id, anchorId, placement)
+    onManualSort?.()
+  }
+}
+
+export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, recency, onManualSort, hostGuide = false }: {
   target: Target
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
-  /** 上一次应用的项目更新时间；此时不能手动拖动排序。 */
+  /** 上一次应用的项目更新时间；此时拖动会把显示顺序转为手动顺序。 */
   recency?: ReadonlyMap<string, number>
+  /** 最近更新排序下拖动后切回手动排序。 */
+  onManualSort?: () => void
   /** 按主机分组时缩进项目，并从主机图标下方画参考线。 */
   hostGuide?: boolean
 }) {
@@ -50,13 +67,13 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: pinned.includes(project.id) ? 1 : 0,
-  })), move)
+  })), useProjectMove(target.id, ordered, recency, move, onManualSort))
 
   return (
     <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`} data-host-guide={hostGuide && ordered.length > 0 ? '' : undefined}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={recency ? undefined : sort}
+        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
           onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -64,10 +81,11 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
 }
 
 /** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
-export function MixedProjectTree({ targets, hostActions, recency, onOpenProject }: {
+export function MixedProjectTree({ targets, hostActions, recency, onManualSort, onOpenProject }: {
   targets: readonly Target[]
   hostActions: TargetActions
   recency?: ReadonlyMap<string, number>
+  onManualSort?: () => void
   onOpenProject?: (project: Project) => void
 }) {
   const targetById = new Map(targets.map((target) => [target.id, target]))
@@ -79,12 +97,12 @@ export function MixedProjectTree({ targets, hostActions, recency, onOpenProject 
   const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: pinned.includes(project.id) ? 1 : 0,
-  })), move)
+  })), useProjectMove(null, ordered, recency, move, onManualSort))
 
   return (
     <div className="qn-project-tree pb-1">
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={recency ? undefined : sort}
+        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
           onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -552,7 +570,7 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, list, threads, prefs, reveal, onActivate, onNewDraft }: {
+function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
   list: ReturnType<typeof threadListFor>
@@ -563,6 +581,10 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate,
   onNewDraft: () => void
 }) {
   const { targetId, path: cwd } = project
+  // 传给 memo 行的回调保持同一引用，列表刷新时内容未变的行不重绘。
+  const latestActivate = useRef(activate)
+  latestActivate.current = activate
+  const onActivate = useMemo(() => () => latestActivate.current(), [])
   const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
   const threadsLoading = list?.loading ?? ready
   const threadsError = list?.error

@@ -1,7 +1,8 @@
-import { t } from '@qn/codex-client'
+import { isTerminalRunning, t, terminalStatusLabel } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Terminal as TerminalIcon, X } from 'lucide-react'
-import type { TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
+import type { TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { publishProjectTerminals } from '../agentTerminals'
 import { agentLabel, enabledAgents } from '../agents'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -14,8 +15,14 @@ import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
 
+/** 切换列表里的状态说明：等待审批、等待回答与出错带上 CLI 自报的说明，其余只标运行中。 */
+function termStatusText(item: TermInfo): string | null {
+  if (item.status?.state === 'blocked' || item.status?.state === 'error') return terminalStatusLabel(item.status)
+  return isTerminalRunning(item.status, item.busy) ? t('运行中') : null
+}
+
 /** 全屏终端页的内容：标题栏由本组件自绘，把终端切换、新建、操作与关闭合并成一行，给输出区腾出高度。 */
-export function TerminalPanel({ project, launch, onClose }: { project: Project; launch?: MobileTerminalLaunch; onClose: () => void }) {
+export function TerminalPanel({ project, launch, focus, onClose }: { project: Project; launch?: MobileTerminalLaunch; focus?: string; onClose: () => void }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useApp((s) => s.eventsError)
@@ -23,7 +30,7 @@ export function TerminalPanel({ project, launch, onClose }: { project: Project; 
   const preferenceKey = `qn.mobile.terminals:${JSON.stringify([desktopId, project.targetId, project.id, project.path])}`
   const [preferences] = useState(() => readTerminalPreferences(preferenceKey))
   const [list, setList] = useState<TermInfo[] | null>(null)
-  const [termId, setTermId] = useState<string | null>(preferences.selectedId ?? null)
+  const [termId, setTermId] = useState<string | null>(focus ?? preferences.selectedId ?? null)
   const [names, setNames] = useState(preferences.names)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [loadingList, setLoadingList] = useState(false)
@@ -41,6 +48,8 @@ export function TerminalPanel({ project, launch, onClose }: { project: Project; 
   const [name, setName] = useState('')
 
   useEffect(() => saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names }), [preferenceKey, termId, names])
+  // 新建、关闭或读到列表后同步对话列表里的终端关联，不必等下一次轮询。
+  useEffect(() => { if (desktopId && list) publishProjectTerminals(desktopId, project, list) }, [desktopId, project, list])
 
   const open = useCallback(async (agent?: MobileTerminalLaunch) => {
     setError(null)
@@ -95,11 +104,16 @@ export function TerminalPanel({ project, launch, onClose }: { project: Project; 
     if (!desktopId) return
     return subscribeTerminalEvents(desktopId, (event) => {
       if (event.name !== 'term.activity' || event.targetId !== project.targetId || event.projectId !== project.id) return
-      const payload = event.payload as { termId?: unknown; busy?: unknown } | null
+      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus } | null
       if (typeof payload?.termId !== 'string' || typeof payload.busy !== 'boolean') return
       const id = payload.termId
       const running = payload.busy
-      setList((items) => items?.map((item) => item.termId === id && (item.busy === true) !== running ? { ...item, busy: running } : item) ?? null)
+      const { status } = payload
+      setList((items) => items?.map((item) => {
+        if (item.termId !== id) return item
+        const { status: _status, ...rest } = item
+        return { ...rest, busy: running, ...(status ? { status } : {}) }
+      }) ?? null)
     })
   }, [desktopId, project.targetId, project.id])
 
@@ -180,7 +194,7 @@ export function TerminalPanel({ project, launch, onClose }: { project: Project; 
         {selected
           ? <Button variant="ghost" className="qn-terminal-picker" aria-label={t('切换终端')} aria-haspopup="dialog" aria-expanded={sheet === 'switch'}
             disabled={busy} onClick={() => { setSearch(''); setSheet('switch'); setRefresh((attempt) => attempt + 1) }}>
-            {selected.alive && selected.busy
+            {selected.alive && isTerminalRunning(selected.status, selected.busy)
               ? <LoadingIcon size={16} className="text-qn-accent" role="img" aria-hidden={false} aria-label={t('运行中')} />
               : <TerminalIcon size={16} strokeWidth={1.75} aria-hidden />}
             <span className="qn-terminal-picker-label">
@@ -204,11 +218,11 @@ export function TerminalPanel({ project, launch, onClose }: { project: Project; 
           {visibleTerms.map(({ item, title, shell }) => (
             <button key={item.termId} type="button" className="qn-row qn-surface gap-3 px-3 py-2" aria-pressed={item.termId === termId}
               disabled={busy} onClick={() => { setTermId(item.termId); setSheet(null) }}>
-              {item.alive && item.busy ? <LoadingIcon size={18} className="text-qn-accent" />
+              {item.alive && isTerminalRunning(item.status, item.busy) ? <LoadingIcon size={18} className="text-qn-accent" />
                 : <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate text-sm">{title}</span>
-                <span className="block truncate text-xs text-qn-muted">{shell}{!item.alive ? t(' · 已退出') : item.busy ? ` · ${t('运行中')}` : ''}</span>
+                <span className="block truncate text-xs text-qn-muted">{shell}{!item.alive ? t(' · 已退出') : termStatusText(item) ? ` · ${termStatusText(item)}` : ''}</span>
               </span>
               {item.termId === termId && <Check size={18} className="shrink-0 text-qn-accent" aria-hidden />}
             </button>

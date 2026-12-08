@@ -8,7 +8,7 @@ import type { AgentKind, Project } from './types'
 export type MobileTerminalLaunch = { kind: AgentKind; from?: string; fork?: boolean }
 
 type LaunchState = {
-  request: { desktopId: string; project: Project; launch?: MobileTerminalLaunch; id: number } | null
+  request: { desktopId: string; project: Project; launch?: MobileTerminalLaunch; focus?: string; id: number } | null
 }
 
 export const useTerminalLaunch = create<LaunchState>(() => ({ request: null }))
@@ -18,6 +18,11 @@ let nextId = 0
 /** 打开项目终端页；带 launch 时在其中新建该 Agent 的终端。 */
 export function launchTerminal(desktopId: string, project: Project, launch?: MobileTerminalLaunch): void {
   useTerminalLaunch.setState({ request: { desktopId, project, launch, id: ++nextId } })
+}
+
+/** 打开项目终端页并选中已有终端：在终端里运行的会话从对话列表或对话页转到这里。 */
+export function focusTerminal(desktopId: string, project: Project, termId: string): void {
+  useTerminalLaunch.setState({ request: { desktopId, project, focus: termId, id: ++nextId } })
 }
 
 export function closeTerminalLaunch(): void {
@@ -30,10 +35,13 @@ export function newConversationRoute(settings: MobileAgentSettings | null, targe
   return settings?.terminalEnabled === false ? 'fallback' : 'terminal'
 }
 
-/** 对话 → 终端：电脑网关支持 Agent 终端且该 Agent 能在终端运行、可分支。 */
-export function canContinueInTerminal(settings: MobileAgentSettings | null, agent: AgentKind): boolean {
+/**
+ * 对话 → 终端：电脑网关支持 Agent 终端且该 Agent 能在终端运行；分出新会话时还需可分支。
+ * 终端因空闲休眠结束的会话按原 id 续接，不分支。
+ */
+export function canContinueInTerminal(settings: MobileAgentSettings | null, agent: AgentKind, fork = true): boolean {
   return !!settings?.agentTerminals && settings.terminalEnabled !== false
-    && AGENT_CAPABILITIES[agent].terminalMode && AGENT_CAPABILITIES[agent].fork
+    && AGENT_CAPABILITIES[agent].terminalMode && (!fork || AGENT_CAPABILITIES[agent].fork)
 }
 
 /** 网关单个上传上限，与电脑端 MOBILE_UPLOAD_BYTES 一致。 */

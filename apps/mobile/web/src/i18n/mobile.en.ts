@@ -1037,4 +1037,7 @@ export default {
   '正在上传附件…': 'Uploading attachments…',
   '上传图片或文件': 'Upload image or file',
   '电脑终端快捷键': 'Computer terminal keys',
+  '转到终端': 'Go to terminal',
+  '在终端中运行，点按转到终端': 'Running in a terminal. Tap to go to the terminal',
+  '该对话正在终端中运行，请在终端里继续输入。': 'This conversation is running in a terminal. Continue typing there.',
 } satisfies Record<string, string>

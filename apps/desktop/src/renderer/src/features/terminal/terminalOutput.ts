@@ -53,6 +53,11 @@ export function terminalFileLinks(
   cwd: string,
   activate: (event: MouseEvent, location: FileLocation) => void,
   hover?: (event: MouseEvent, location: FileLocation | null) => void,
+  /**
+   * 不带行号的路径（如 Agent 回复里的 `docs/plan.md`）只有确认是现有文件才成链接，避免把普通文字当路径。
+   * 返回 true 表示已确认是文件；缺省时只识别 `路径:行[:列]`。
+   */
+  isFile?: (path: string) => boolean,
 ): ILink[] {
   const { cols } = terminal
   const buffer = terminal.buffer.active
@@ -92,13 +97,16 @@ export function terminalFileLinks(
   const style = pathStyle(cwd)
   const links: ILink[] = []
   for (const match of findPathsInText(text, true, { allowBareLocation: true })) {
-    if (!Number.isSafeInteger(match.line) || !/:[1-9][0-9]*(?::[1-9][0-9]*)?$/.test(match.raw) || match.raw.includes('#')) continue
+    if (match.raw.includes('#')) continue
+    const bare = match.line === undefined && match.column === undefined
+    if (bare ? !isFile : !Number.isSafeInteger(match.line) || !/:[1-9][0-9]*(?::[1-9][0-9]*)?$/.test(match.raw)) continue
     if (match.column !== undefined && !Number.isSafeInteger(match.column)) continue
     if (style === 'posix' && match.path.includes('\\')) continue
     const location = parseFileHref(match.raw, cwd, true)
     if (!location || !isAbsolutePath(location.path) || pathStyle(location.path) !== style) continue
     const key = projectPathKey(location.path)
     if (key === root || !key.startsWith(prefix)) continue
+    if (bare && !isFile?.(location.path)) continue
     const start = cells[match.start]
     const end = cells[match.end - 1]
     if (!start || !end || start.y > bufferLineNumber || end.y < bufferLineNumber) continue

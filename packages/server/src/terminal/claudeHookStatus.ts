@@ -4,9 +4,10 @@
 // 以及 claude-terminal-interrupt 的「Esc 后转为空闲即中断」，按本项目需要大幅简化。
 // 合规：Hook 只读取事件名与少量字段，响应永远为空，不做审批决定、不改输入（docs/agent-adapters.md §2.2 R7）。
 // 日志约束：Hook 负载含提示词、工具参数与输出，本文件不输出任何日志。
+import path from 'node:path'
 import type { TermAgentBlockKind, TermAgentState } from './types'
 
-/** 登记的 Hook 事件；工具相关事件用 `*` 匹配全部工具。Claude 不对 SessionStart 发 HTTP Hook，故不登记。 */
+/** 以 HTTP Hook 登记的事件；工具相关事件用 `*` 匹配全部工具。Claude 不对 SessionStart 发 HTTP Hook，它另走 command Hook（见 claudeSessionStartHook.ts）。 */
 export const CLAUDE_HOOK_EVENTS = [
   'SessionEnd',
   'UserPromptSubmit',
@@ -20,7 +21,45 @@ export const CLAUDE_HOOK_EVENTS = [
   'Stop',
   'StopFailure',
 ] as const
-export type ClaudeHookEventName = (typeof CLAUDE_HOOK_EVENTS)[number]
+type ClaudeHttpHookEventName = (typeof CLAUDE_HOOK_EVENTS)[number]
+export type ClaudeHookEventName = ClaudeHttpHookEventName | 'SessionStart'
+
+/**
+ * 各事件最早出现的 CLI 版本（取自 Orca 记录的 CLI 枚举，MIT）。
+ * 旧版 CLI 遇到不认识的事件会作废整份设置，连用户自己的 Hook 一起失效，因此知道版本时按此过滤。
+ */
+const CLAUDE_HOOK_EVENT_FIRST_VERSIONS: Record<ClaudeHookEventName, string> = {
+  PreToolUse: '1.0.23',
+  PostToolUse: '1.0.23',
+  Notification: '1.0.23',
+  Stop: '1.0.31',
+  UserPromptSubmit: '1.0.53',
+  SessionStart: '1.0.62',
+  SessionEnd: '1.0.85',
+  PermissionRequest: '2.0.45',
+  PostToolUseFailure: '2.0.56',
+  Elicitation: '2.1.63',
+  ElicitationResult: '2.1.63',
+  StopFailure: '2.1.78',
+}
+
+/** command Hook 的 exec 形式（command + args，不经 Shell）自此版本起可用；SessionStart 依赖它，避免各平台 Shell 引号差异。 */
+export const CLAUDE_HOOK_EXEC_FORM_FIRST_VERSION = '2.1.139'
+
+/** 解析 x.y.z；不是版本号时返回 null。 */
+function versionParts(version: string | undefined): [number, number, number] | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+/** version ≥ floor；版本未知时返回 null。 */
+export function claudeVersionReaches(version: string | undefined, floor: string): boolean | null {
+  const have = versionParts(version)
+  const need = versionParts(floor)
+  if (!have || !need) return null
+  for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return have[i]! > need[i]!
+  return true
+}
 
 const MATCHER_EVENTS = new Set<ClaudeHookEventName>(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Elicitation'])
 
@@ -30,10 +69,31 @@ export const CLAUDE_HOOK_HEADER = 'x-qingcode-hook'
 /** Claude 等待 Hook 响应的上限（秒）：daemon 卡住时也不拖慢 CLI。 */
 const HOOK_TIMEOUT_S = 3
 
-/** 生成传给 `claude --settings` 的设置：每个事件 POST 到本机 daemon 的 `/claude/<事件名>`。 */
-export function claudeHookSettings(port: number): { hooks: Record<string, unknown[]> } {
+/** SessionStart 的 command Hook（exec 形式）。 */
+export type ClaudeCommandHook = { type: 'command'; command: string; args: string[]; timeout: number }
+
+/**
+ * 本次启动的 CLI 登记哪些 Hook：
+ * - 版本未知（找不到可执行文件或探测失败）：维持原有 HTTP 事件，不登记 SessionStart；
+ * - 版本已知：只登记该版本认得的事件，达到 exec 形式版本且有可用命令时再登记 SessionStart。
+ */
+export function claudeHookPlan(version: string | undefined, sessionStartAvailable: boolean): { events: ClaudeHttpHookEventName[]; sessionStart: boolean } {
+  const known = versionParts(version) !== null
+  const events = known
+    ? CLAUDE_HOOK_EVENTS.filter((name) => claudeVersionReaches(version, CLAUDE_HOOK_EVENT_FIRST_VERSIONS[name]))
+    : [...CLAUDE_HOOK_EVENTS]
+  const sessionStart = sessionStartAvailable && claudeVersionReaches(version, CLAUDE_HOOK_EXEC_FORM_FIRST_VERSION) === true
+  return { events, sessionStart }
+}
+
+/** 生成传给 `claude --settings` 的设置：每个事件 POST 到本机 daemon 的 `/claude/<事件名>`；SessionStart 另用 command Hook。 */
+export function claudeHookSettings(
+  port: number,
+  options: { events?: readonly ClaudeHttpHookEventName[]; sessionStart?: ClaudeCommandHook } = {},
+): { hooks: Record<string, unknown[]> } {
   const hooks: Record<string, unknown[]> = {}
-  for (const name of CLAUDE_HOOK_EVENTS) {
+  if (options.sessionStart) hooks.SessionStart = [{ hooks: [options.sessionStart] }]
+  for (const name of options.events ?? CLAUDE_HOOK_EVENTS) {
     const hook = {
       type: 'http',
       url: `http://127.0.0.1:${port}/claude/${name}`,
@@ -47,7 +107,7 @@ export function claudeHookSettings(port: number): { hooks: Record<string, unknow
 }
 
 export function isClaudeHookEvent(name: string): name is ClaudeHookEventName {
-  return (CLAUDE_HOOK_EVENTS as readonly string[]).includes(name)
+  return name === 'SessionStart' || (CLAUDE_HOOK_EVENTS as readonly string[]).includes(name)
 }
 
 /** 状态判断需要的字段；其余负载（提示词、工具参数与输出）一律丢弃。 */
@@ -57,17 +117,26 @@ export type ClaudeHookEvent = {
   /** 子 Agent 的事件带 agent_id：它的工具调用不代表主会话的状态 */
   agentId?: string
   notificationType?: string
-  /** SessionEnd 的原因：clear、logout、prompt_input_exit 等 */
+  /** SessionEnd 的原因：clear、resume、logout、prompt_input_exit 等 */
   reason?: string
+  /** SessionStart 的来源：startup、resume、clear、compact */
+  source?: string
   /** 事件所属会话；CLI 里 /clear、/resume 后换成新会话，据此让终端跟随 */
   sessionId?: string
+  /** CLI 当前工作目录；CLI 里 /cd 后随之变化，客户端据此解析输出里的相对路径 */
+  cwd?: string
 }
 
-const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', sessionId: 'session_id' } as const
+const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
 
-function stringField(value: unknown): string | undefined {
-  return typeof value === 'string' && value && value.length <= 200 ? value : undefined
+function stringField(value: unknown, max = 200): string | undefined {
+  return typeof value === 'string' && value && value.length <= max ? value : undefined
 }
+
+/** 目录比其他字段长，单独放宽上限。 */
+const MAX_CWD_LENGTH = 4096
+// 截断时按 JSON 字符串字面量取 cwd：Windows 路径里的反斜杠是转义形式。
+const CWD_LITERAL_RE = /"cwd"\s*:\s*("(?:[^"\\\x00-\x1f]|\\.){1,4096}")/
 
 /**
  * 从 Hook 请求体取出需要的字段。完整收到的 JSON 直接解析；过大被截断时（如读取大文件后的 PostToolUse），
@@ -84,6 +153,8 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
           const value = stringField(record[field])
           if (value) event[key as keyof typeof FIELDS] = value
         }
+        const cwd = stringField(record.cwd, MAX_CWD_LENGTH)
+        if (cwd) event.cwd = cwd
       }
       return event
     } catch {
@@ -96,7 +167,27 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
     const match = new RegExp(`"${field}"\\s*:\\s*"([^"\\\\]{1,200})"`).exec(head)
     if (match?.[1]) event[key as keyof typeof FIELDS] = match[1]
   }
+  const literal = CWD_LITERAL_RE.exec(head)?.[1]
+  if (literal) {
+    try {
+      const cwd = stringField(JSON.parse(literal), MAX_CWD_LENGTH)
+      if (cwd) event.cwd = cwd
+    } catch {
+      // 转义不完整：忽略
+    }
+  }
   return event
+}
+
+/** 会话层面的事件才反映 /cd 后的目录；工具事件可能带着 Bash 里临时 cd 的目录，子 Agent 也有自己的目录。 */
+const CWD_EVENTS = new Set<ClaudeHookEventName>(['SessionStart', 'UserPromptSubmit', 'Stop'])
+
+/** 从 Hook 事件取 CLI 当前目录；不是会话层面事件、来自子 Agent 或不是目标机绝对路径时返回 undefined。 */
+export function claudeHookCwd(event: ClaudeHookEvent, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (!event.cwd || event.agentId || !CWD_EVENTS.has(event.name)) return undefined
+  if (/[\x00-\x1f]/.test(event.cwd)) return undefined
+  const p = platform === 'win32' ? path.win32 : path.posix
+  return p.isAbsolute(event.cwd) ? event.cwd : undefined
 }
 
 const ASK_USER_QUESTION = 'AskUserQuestion'
@@ -131,6 +222,10 @@ export class ClaudeHookTracker {
     const before = this.key()
     const sub = Boolean(event.agentId)
     switch (event.name) {
+      case 'SessionStart':
+        // 压缩在同一会话里继续，状态由后续事件决定；启动、/clear、/resume 后都在等输入。
+        if (event.source !== 'compact') this.set('idle')
+        break
       case 'SessionEnd':
         // /clear 结束旧会话后立即开始新会话，回到空闲。
         this.set('idle')

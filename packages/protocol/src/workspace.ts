@@ -302,6 +302,13 @@ export const TERM_HIBERNATE_MAX_MS = 7 * 24 * 60 * 60 * 1000
 /** term.hibernate：设置 daemon 的 Agent 终端空闲休眠时长（毫秒），0 关闭；daemon 未收到时按默认值 */
 export type TermHibernateParams = { idleMs: number }
 
+/**
+ * term.agentSession：客户端推断出 Codex 终端里的当前会话后告知 daemon（Codex 交互式 CLI 不能预先指定会话 id，
+ * 也没有只作用于本次启动的 Hook）。daemon 改关联并经 term.activity 的 agent 下发，其他电脑与手机随之跟随，
+ * 空闲休眠后也接续这个会话。只接受仍在运行的 Codex 终端；applied 为 false 表示未改动。
+ */
+export type TermAgentSessionParams = { termId: string; sessionId: string }
+
 export type TermAgentState = 'idle' | 'working' | 'blocked' | 'done' | 'error'
 export type TermAgentBlockKind = 'permission' | 'question' | 'auth'
 /** 终端里 Agent 的运行状态；hook 来自 Claude 的 HTTP Hook，program 来自 CLI 自报的 OSC 7501，output 来自输出节奏推断 */
@@ -340,6 +347,8 @@ export type TermInfo = {
   urls?: string[]
   /** 由预热条目领取而来，便于客户端标识（非必须） */
   prewarmed?: true
+  /** Agent 在 CLI 里切换后的当前目录（如 Claude 的 /cd），与 cwd 不同时才有；客户端据此解析输出里的相对路径。变化经 evt term.activity 推送 */
+  agentCwd?: string
 }
 
 export type TermOpenResult = TermInfo & { created: boolean }
@@ -386,9 +395,16 @@ export type TermExitEvt = { termId: string } & TermExitInfo
 export type TermResizedEvt = { termId: string; cols: number; rows: number; by: number | null }
 /**
  * evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除。
- * agent 只在终端里的会话换了 id 时带上（如 Claude 的 /clear、/resume），客户端据此把终端改关联到新会话。
+ * agent 只在终端里的会话换了 id 时带上（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork，或客户端经 term.agentSession 告知的 Codex 会话），客户端据此把终端改关联到新会话。
  */
-export type TermActivityEvt = { termId: string; busy: boolean; status?: TermAgentStatus; agent?: TermAgentInfo }
+export type TermActivityEvt = {
+  termId: string
+  busy: boolean
+  status?: TermAgentStatus
+  agent?: TermAgentInfo
+  /** Agent 当前目录变化时附带（回到启动目录时为启动目录） */
+  agentCwd?: string
+}
 /** evt `term.url`：终端输出里新出现的本地服务地址，发送范围同 term.activity；url 保留原始 host（0.0.0.0 由客户端换成 localhost），host 为 URL 形式（IPv6 带方括号） */
 export type TermUrlEvt = { termId: string; url: string; host: string; port: number }
 /** evt `term.error`：终端运行中的异步错误（同步错误走 res.error） */
@@ -417,6 +433,7 @@ export interface WorkspaceMethods {
   'term.list': { params: Record<string, never>; result: { terminals: TermInfo[] } }
   /** daemon 级设置，对全部 Agent 终端生效；返回生效值 */
   'term.hibernate': { params: TermHibernateParams; result: { idleMs: number } }
+  'term.agentSession': { params: TermAgentSessionParams; result: { applied: boolean } }
 }
 
 // ---- 运行配置 run.*（兼容旧版 .qingcode/run.json） ----

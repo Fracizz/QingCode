@@ -242,6 +242,45 @@ describe('桌面终端连接', () => {
     expect(writeText.mock.calls).toEqual([['复制 all']])
   })
 
+  it('TUI 自绘选区：拖选后的 OSC 52 当作选区，点击或按键后作废，命令触发的写入不算', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } })
+    vi.stubGlobal('window', { qn: { platform: 'win32' } })
+    mocked.request.mockResolvedValueOnce(replay(1, [[1, 'prompt']]))
+    const listeners = new Map<string, (event: MouseEvent) => void>()
+    const host = { addEventListener: (name: string, listener: (event: MouseEvent) => void) => listeners.set(name, listener), removeEventListener() {} }
+    const onSelection = vi.fn()
+    const session = mountTerminalSession(host as unknown as HTMLElement, 'host', info, () => {}, () => {}, onSelection)
+    session.setReady(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    const terminal = mocked.state.current! as unknown as { getSelection: () => string, oscHandlers: Map<number, (data: string) => boolean>, onKey: (event: KeyboardEvent) => boolean }
+    terminal.getSelection = () => ''
+    const osc52 = terminal.oscHandlers.get(52)!
+
+    // 未经鼠标拖选（如 /copy）不算选区
+    osc52(`c;${btoa('reply')}`)
+    expect(session.selection()).toBe('')
+
+    listeners.get('mousedown')!({ button: 0 } as MouseEvent)
+    listeners.get('mouseup')!({ button: 0 } as MouseEvent)
+    osc52(`c;${btoa('picked')}`)
+    expect(session.selection()).toBe('picked')
+    expect(onSelection).toHaveBeenLastCalledWith(true)
+
+    // 右键不清除；左键点击清除
+    listeners.get('mousedown')!({ button: 2 } as MouseEvent)
+    expect(session.selection()).toBe('picked')
+    listeners.get('mousedown')!({ button: 0 } as MouseEvent)
+    expect(session.selection()).toBe('')
+    expect(onSelection).toHaveBeenLastCalledWith(false)
+
+    listeners.get('mouseup')!({ button: 0 } as MouseEvent)
+    osc52(`c;${btoa('again')}`)
+    terminal.onKey({ type: 'keydown', key: 'a', preventDefault: vi.fn() } as unknown as KeyboardEvent)
+    expect(session.selection()).toBe('')
+    session.dispose()
+  })
+
   it('断线时保留屏幕并停用输入，接回后合并回放和实时输出', async () => {
     let completeAttach: ((result: TermAttachResult) => void) | undefined
     mocked.request.mockResolvedValueOnce(replay(1, [[1, 'prompt']]))

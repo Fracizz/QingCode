@@ -17,6 +17,8 @@ export type ThreadSummary = {
   forkedFrom?: string
   /** 对话在目标机上的存储文件路径：仅 Codex 的 thread/list 提供（rollout 文件）。 */
   storagePath?: string
+  /** 会话来源：仅 Codex 提供，`cli` 为交互式终端建的会话，`appServer` 为对话模式建的会话；用于让 Codex 终端跟随 /new。 */
+  source?: string
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -46,6 +48,7 @@ export function toThreadSummaries(
     const activity = threadActivityFromStatus(entry.status)
     const forkedFrom = text(entry.forkedFromId)
     const storagePath = agent === 'codex' ? text(entry.path) : ''
+    const source = agent === 'codex' ? text(entry.source) : ''
     summaries.push({
       id,
       title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名对话'),
@@ -57,6 +60,7 @@ export function toThreadSummaries(
       ...(activity ? { activity } : {}),
       ...(forkedFrom ? { forkedFrom } : {}),
       ...(storagePath ? { storagePath } : {}),
+      ...(source ? { source } : {}),
     })
   }
   return summaries.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -98,6 +102,29 @@ export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadS
   return lists
     .flat()
     .sort((a, b) => b.updatedAt - a.updatedAt || a.agent.localeCompare(b.agent))
+}
+
+function sameThreadSummary(left: ThreadSummary, right: ThreadSummary): boolean {
+  const leftKeys = Object.keys(left) as Array<keyof ThreadSummary>
+  if (leftKeys.length !== Object.keys(right).length) return false
+  return leftKeys.every((key) => left[key] === right[key])
+}
+
+/**
+ * 列表定时刷新时沿用内容未变的旧行对象；整表未变时返回旧数组。
+ * 侧栏各行按引用跳过重绘，否则 Agent 终端运行期间每次轮询都会整树重绘，阻塞终端输入。
+ */
+export function reuseThreadSummaries(previous: ThreadSummary[], next: ThreadSummary[]): ThreadSummary[] {
+  if (previous === next || !previous.length) return next
+  const known = new Map(previous.map((thread) => [threadKey(thread.agent, thread.id), thread]))
+  let changed = previous.length !== next.length
+  const rows = next.map((thread, index) => {
+    const old = known.get(threadKey(thread.agent, thread.id))
+    const row = old && sameThreadSummary(old, thread) ? old : thread
+    if (row !== previous[index]) changed = true
+    return row
+  })
+  return changed ? rows : previous
 }
 
 // 用已有行原来的时间定位新行，避免补齐旧页或更新时间变化时重排已显示的对话。

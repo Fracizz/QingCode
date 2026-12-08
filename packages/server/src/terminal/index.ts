@@ -1,6 +1,7 @@
 // term.* 处理函数登记与 daemon 级终端管理器单例。
 import os from 'node:os'
 import path from 'node:path'
+import { isAgentSessionId } from '@qn/protocol'
 import type { WorkspaceHandlers } from '../workspace/registry'
 import type { PtyBackendResolver } from './backend'
 import {
@@ -70,5 +71,10 @@ export const terminalHandlers: WorkspaceHandlers = {
     const idleMs = normalizeHibernateMs(p.idleMs)
     if (idleMs === null) throw termError('params', 'term.hibernate 的 idleMs 必须是非负毫秒数')
     return terminalManager().setHibernate(idleMs)
+  },
+  'term.agentSession': async (p) => {
+    const termId = parseTermId(p.termId, 'term.agentSession')
+    if (!isAgentSessionId(p.sessionId)) throw termError('params', 'term.agentSession 的 sessionId 不合法')
+    return terminalManager().setCodexSession(termId, p.sessionId)
   },
 }

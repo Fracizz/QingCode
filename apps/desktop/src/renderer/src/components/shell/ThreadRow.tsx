@@ -193,7 +193,8 @@ export function PendingThreadRow({ title }: { title: string }) {
 
 /**
  * 终端里刚启动、会话还没进入对话列表的 Agent 对话：官方 CLI 写出会话记录、列表刷新到它之前先占位，
- * 点击转到该终端。会话进入列表后由正式的会话行取代，重命名、归档等操作届时才可用。
+ * 点击转到该终端。会话进入列表后由正式的会话行取代，重命名等操作届时才可用；
+ * 这里的「归档」只是关闭终端，没有会话记录可归档。
  */
 export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActivate, showAgent = true }: {
   entry: AgentTerminalEntry
@@ -206,13 +207,27 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
   const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
+  const [confirmClose, setConfirmClose] = useState(false)
   const open = (): void => {
     onActivate()
     useTerminalDock.getState().focus({ targetId, cwd: projectCwd, termId: entry.termId })
   }
+  const close = async (): Promise<void> => {
+    try {
+      await endAgentTerminal(targetId, entry.termId)
+    } catch (error) {
+      useTargets.setState({ notice: friendlyError(error, t('关闭终端失败')) })
+    }
+  }
+  // Agent 正在工作或在等用户回应时，关闭前先确认，与终端面板的关闭一致。
+  const archive = (): void => {
+    if (status === 'running' || status === 'pending' || status === 'input') setConfirmClose(true)
+    else void close()
+  }
   return (
+    <>
     <div
-      className="flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text/80 hover:bg-qn-hover hover:text-qn-text"
+      className="group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text/80 hover:bg-qn-hover hover:text-qn-text"
       onClick={open}
     >
       <ThreadStatusIcon status={status} label={statusLabel} />
@@ -222,14 +237,34 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
       >
         <span className="min-w-0 flex-1 truncate">{t('新对话')}</span>
       </button>
-      <span className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted" aria-hidden="true">
+      <span className="hidden shrink-0 items-center group-hover/thread-row:flex group-has-focus-visible/thread-row:flex" onClick={(e) => e.stopPropagation()}>
+        <IconButton label={t('归档')} size="sm" className="hover:bg-qn-archive-active hover:text-qn-archive-text" onClick={archive}>
+          <Archive size={13} />
+        </IconButton>
+      </span>
+      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
         {formatRelative(entry.startedAt, now)}
       </span>
-      <span role="img" className="flex shrink-0 text-qn-ok" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+      <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
       </span>
       {showAgent && <AgentIcon agent={entry.kind} size={12} />}
     </div>
+    {confirmClose && (
+      <Modal title={t('归档对话')} onClose={() => setConfirmClose(false)} width="max-w-md"
+        footer={(
+          <div className="flex justify-end gap-2">
+            <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(false)}>{t('取消')}</button>
+            <button type="button" className="qn-button qn-archive-action" onClick={() => {
+              setConfirmClose(false)
+              void close()
+            }}>{t('归档')}</button>
+          </div>
+        )}>
+        <p className="text-qn-muted">{t('这个对话还在终端中，{agent} 正在工作。归档会关闭终端并中断它；已发送过消息的对话之后仍会出现在列表中。', { agent: agentLabel(entry.kind) })}</p>
+      </Modal>
+    )}
+    </>
   )
 }
 
@@ -368,12 +403,24 @@ export const ThreadRow = memo(function ThreadRow({
     await renameThread(thread.id, thread.agent, name)
   }
 
+  // 会话仍在终端里运行时，归档先关闭终端，避免 CLI 继续写入已归档的会话。
+  const archiveNow = async (allowRunning: boolean): Promise<void> => {
+    if (terminalLink) {
+      try {
+        await endAgentTerminal(targetId, terminalLink.termId)
+      } catch (error) {
+        useTargets.setState({ notice: friendlyError(error, t('关闭终端失败')) })
+        return
+      }
+    }
+    await archiveThread(thread.id, thread.agent, { targetId, allowRunning })
+  }
   const archive = (): void => {
     if (running) {
       setConfirmArchive(true)
       return
     }
-    void archiveThread(thread.id, thread.agent, { targetId, allowRunning: false })
+    void archiveNow(false)
   }
 
   const remove = async (): Promise<void> => {
@@ -632,12 +679,14 @@ export const ThreadRow = memo(function ThreadRow({
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmArchive(false)}>{t('取消')}</button>
               <button type="button" className="qn-button qn-archive-action" onClick={() => {
                 setConfirmArchive(false)
-                void archiveThread(thread.id, thread.agent, { targetId, allowRunning: true })
+                void archiveNow(true)
               }}>{t('归档')}</button>
             </div>
           )}>
           <p className="text-qn-muted">
-            {thread.agent === 'codex'
+            {terminalLink
+              ? t('归档会关闭终端并中断 {agent} 当前的工作。对话可在已归档对话中恢复。', { agent: agentLabel(thread.agent) })
+              : thread.agent === 'codex'
               ? t('归档会结束 Codex 正在执行的工作。对话可在已归档对话中恢复。')
               : awaitingResponse
                 ? t('归档后，{agent} 仍会等待你的回应。可从已归档对话中恢复后处理。', { agent: agentLabel(thread.agent) })

@@ -288,6 +288,19 @@ it('按最近打开重排普通项目，置顶项目仍排在前面', async () =
   expect(localStorage.getItem('qn.projects.order.local')).toBe('["a","b","c"]')
 })
 
+it('把显示顺序写成手动顺序时，隐藏项目和置顶原位置保持不动', async () => {
+  save.mockResolvedValueOnce(['a', 'b', 'c', 'd', 'e'].map((id, index) => project(id, 5 - index)))
+  const { load, togglePin, adoptOrder } = useProjects.getState()
+  await load('local')
+  togglePin('d')
+  togglePin('e')
+  // b 已隐藏，不在显示顺序里。
+  adoptOrder('local', ['e', 'd', 'c', 'a'])
+  expect(useProjects.getState().pinned).toEqual(['e', 'd'])
+  expect(localStorage.getItem('qn.projects.order.local')).toBe('["c","b","a","d","e"]')
+  expect(projectIds()).toEqual(['e', 'd', 'c', 'b', 'a'])
+})
+
 it('混排按筛选主机重置最近顺序，保留置顶、其他主机和新项目的位置', async () => {
   const previous = useTargets.getState().targets
   const remote: SshTarget = { id: 'remote', kind: 'ssh', name: 'Remote', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }

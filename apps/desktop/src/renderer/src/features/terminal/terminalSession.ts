@@ -3,7 +3,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
-import type { TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
+import type { TermActivityEvt, TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
 import { parseOsc52, t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import type { TerminalGpuAcceleration } from '../../../../shared/backendApi'
@@ -15,6 +15,7 @@ import { friendlyError } from '../../lib/errors'
 import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
+import { createTerminalPathExistence } from './terminalPathExistence'
 import { terminalBufferText, terminalFileLinks, terminalOscFileLocation, visibleTerminalOutput } from './terminalOutput'
 import { formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
 import { isTerminalAgentForeground, terminalKeyAction, terminalNewlineSequence } from './terminalKeys'
@@ -89,10 +90,14 @@ export function initialTerminalStatus(info: TermInfo): TerminalStatus {
 }
 
 const MAX_INPUT_BYTES = 1024 * 1024
+/** 悬停一行时最多探测的未知路径数，避免长列表输出一次发出大量 fs.stat。 */
+const MAX_LINK_PROBES_PER_ROW = 8
 const MAX_SNAPSHOT_BYTES = 512 * 1024
 const SNAPSHOT_INTERVAL_MS = 500
 /** 重绘时临时缩窄一列的停留时间：太短时 Windows 控制台可能把两次尺寸变化合并成一次“无变化”。 */
 const REPAINT_NUDGE_MS = 120
+/** 鼠标松开后多久内收到的 OSC 52 视为程序内拖选的结果；远程目标留出往返延迟。 */
+const APP_SELECTION_WINDOW_MS = 3000
 const DEFAULT_TERMINAL_FONT = '"Cascadia Mono", Consolas, "Courier New", monospace'
 const encoder = new TextEncoder()
 const rawBytes = (data: string): Uint8Array => Uint8Array.from(data, (character) => character.charCodeAt(0))
@@ -132,6 +137,8 @@ export function mountTerminalSession(
   hooks: TerminalSessionHooks = {},
 ) {
   const { termId } = info
+  // 解析输出里相对路径的目录：跟随 Agent 在 CLI 里的 /cd（daemon 经 Hook 得知），否则用终端启动目录。
+  let linkCwd = info.agentCwd ?? info.cwd
   const terminal = new Terminal({
     cols: info.cols,
     rows: info.rows,
@@ -151,7 +158,7 @@ export function mountTerminalSession(
         if (!openLink(event, uri)) openOscFileLink(event, uri)
       },
       hover: (event, uri) => {
-        const location = terminalOscFileLocation(uri, info.cwd)
+        const location = terminalOscFileLocation(uri, linkCwd)
         if (location) hoverFileLink(event, location)
       },
       leave: (event) => hoverFileLink(event, null),
@@ -188,11 +195,35 @@ export function mountTerminalSession(
   })
 
   let status = initialTerminalStatus(info)
+  // 开启鼠标跟踪的 TUI（如 Claude Code）自己绘制选区，xterm 没有选区；拖选结束后程序经 OSC 52 送来选中文字。
+  // 记住这段文字当作“程序内选区”，供右键菜单与工具栏的复制、添加到对话使用；下次点击或按键即作废。
+  let appSelection = ''
+  let lastPointerUp = 0
+  const reportSelection = () => onSelection(terminal.hasSelection() || appSelection !== '')
+  const clearAppSelection = () => {
+    if (!appSelection) return
+    appSelection = ''
+    reportSelection()
+  }
+  const onPointerDown = (event: MouseEvent) => {
+    if (event.button === 0) clearAppSelection()
+  }
+  const onPointerUp = (event: MouseEvent) => {
+    if (event.button === 0) lastPointerUp = Date.now()
+  }
+  host.addEventListener?.('mousedown', onPointerDown, true)
+  host.addEventListener?.('mouseup', onPointerUp, true)
   // OSC 52：CLI（如 Claude Code 选中即复制）请求写剪贴板。接回时回放的历史不重复写入，xterm 默认不处理该序列。
   terminal.parser.registerOscHandler(52, (body) => {
     if (status.attaching) return true
     const text = parseOsc52(body)
-    if (text) void copyText(text).then((ok) => { if (!ok) update({ error: t('无法复制终端选中的内容') }) })
+    if (!text) return true
+    void copyText(text).then((ok) => { if (!ok) update({ error: t('无法复制终端选中的内容') }) })
+    // 只把紧跟鼠标拖选的写入当作选区；/copy 等命令触发的写入不算，避免菜单出现看不见的选区。
+    if (Date.now() - lastPointerUp <= APP_SELECTION_WINDOW_MS) {
+      appSelection = text
+      reportSelection()
+    }
     return true
   })
   let lastSeq = 0
@@ -292,13 +323,30 @@ export function mountTerminalSession(
   }
 
   function openOscFileLink(event: MouseEvent, uri: string) {
-    const location = terminalOscFileLocation(uri, info.cwd)
+    const location = terminalOscFileLocation(uri, linkCwd)
     if (location) openTerminalFile(event, location)
   }
 
   if (onOpenFile) {
+    const existence = createTerminalPathExistence((path) => serverCall(targetId, 'fs.stat', { path }))
     terminal.registerLinkProvider({
-      provideLinks: (row, callback) => callback(terminalFileLinks(terminal, row, info.cwd, openTerminalFile, hoverFileLink)),
+      provideLinks: (row, callback) => {
+        const unknown: string[] = []
+        const links = terminalFileLinks(terminal, row, linkCwd, openTerminalFile, hoverFileLink, (path) => {
+          const known = existence.read(path)
+          if (known === undefined) unknown.push(path)
+          return known === true
+        })
+        // 一行里的路径先探测（每行最多几个），确认后再给出完整链接；只带行号的路径不必等待。
+        if (!unknown.length) {
+          callback(links)
+          return
+        }
+        void existence.probe(unknown.slice(0, MAX_LINK_PROBES_PER_ROW)).then(() => {
+          callback(disposed ? undefined : terminalFileLinks(terminal, row, linkCwd, openTerminalFile, hoverFileLink,
+            (path) => existence.read(path) === true))
+        })
+      },
     })
   }
 
@@ -431,9 +479,14 @@ export function mountTerminalSession(
         if (!pending && !drawingSnapshot) resize(dimensions.cols, dimensions.rows)
       }),
       onTerminalEvent<TermErrorEvt>('term.error', ({ message }) => update({ error: translateMessage(message) })),
+      onTerminalEvent<TermActivityEvt>('term.activity', ({ agentCwd }) => {
+        if (agentCwd) linkCwd = agentCwd
+      }),
     ]
     void serverCall(targetId, 'term.attach', { termId, sinceSeq }).then((result) => {
       if (!current()) return
+      // 断线期间可能又 /cd 过：以接回时的目录为准。
+      linkCwd = result.agentCwd ?? result.cwd
       const applyReplay = () => {
         if (!current()) return
         try {
@@ -489,7 +542,9 @@ export function mountTerminalSession(
     }).catch(onAttachError)
   }
 
-  const copy = async (selection = terminal.getSelection()) => {
+  const currentSelection = () => terminal.getSelection() || appSelection
+
+  const copy = async (selection = currentSelection()) => {
     if (selection && !await copyText(selection)) update({ error: t('无法复制终端选中的内容') })
   }
 
@@ -581,7 +636,7 @@ export function mountTerminalSession(
 
   terminal.onData((data) => write(encoder.encode(data)))
   terminal.onBinary((data) => write(rawBytes(data)))
-  terminal.onSelectionChange(() => onSelection(terminal.hasSelection()))
+  terminal.onSelectionChange(reportSelection)
   let title = ''
   terminal.onTitleChange((next) => { title = next })
   const agentForeground = () => info.agent !== undefined || isTerminalAgentForeground({
@@ -594,6 +649,9 @@ export function mountTerminalSession(
     if (status.writable) write(encoder.encode(terminalNewlineSequence(info.agent)))
   }
   terminal.attachCustomKeyEventHandler((event) => {
+    // 按键（复制快捷键除外）多半会让程序取消选区或改写屏幕，程序内选区随之作废。
+    if (event.type === 'keydown' && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key) &&
+      !(event.key.toLowerCase() === 'c' && (event.ctrlKey || event.metaKey))) clearAppSelection()
     // 自定义键的组合只在终端内生效，优先于终端自身处理；按住不放不重复发送。
     const custom = hooks.customKey?.(event)
     if (custom) {
@@ -677,7 +735,7 @@ export function mountTerminalSession(
     canFillMultiline: () => terminal.modes.bracketedPasteMode,
     exportText: () => terminalBufferText(terminal),
     focus: () => terminal.focus(),
-    selection: () => terminal.getSelection(),
+    selection: currentSelection,
     selectAll: () => terminal.selectAll(),
     scrollToBottom: () => terminal.scrollToBottom(),
     canClearOutput,
@@ -702,6 +760,8 @@ export function mountTerminalSession(
       publishSnapshot()
       disposed = true
       globalThis.removeEventListener?.(THEME_CHANGE_EVENT, onThemeChange)
+      host.removeEventListener?.('mousedown', onPointerDown, true)
+      host.removeEventListener?.('mouseup', onPointerUp, true)
       observer.disconnect()
       stopListening()
       if (ready) void serverCall(targetId, 'term.detach', { termId }).catch(() => {})

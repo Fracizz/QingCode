@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   CLAUDE_HOOK_EVENTS,
   ClaudeHookTracker,
+  claudeHookPlan,
   claudeHookSettings,
+  claudeVersionReaches,
+  isClaudeHookEvent,
   isTerminalReply,
+  claudeHookCwd,
   parseClaudeHookBody,
   type ClaudeHookEvent,
 } from './claudeHookStatus'
@@ -30,6 +34,32 @@ describe('Hook 设置', () => {
   })
 })
 
+describe('按 CLI 版本登记', () => {
+  it('版本比较按数字逐段，未知返回 null', () => {
+    expect(claudeVersionReaches('2.1.139', '2.1.139')).toBe(true)
+    expect(claudeVersionReaches('2.1.337', '2.1.139')).toBe(true)
+    expect(claudeVersionReaches('2.1.99', '2.1.139')).toBe(false)
+    expect(claudeVersionReaches(undefined, '2.1.139')).toBeNull()
+  })
+
+  it('版本未知维持原有 HTTP 事件且不登记 SessionStart；已知时按版本过滤', () => {
+    expect(claudeHookPlan(undefined, true)).toEqual({ events: [...CLAUDE_HOOK_EVENTS], sessionStart: false })
+    expect(claudeHookPlan('2.1.337', true)).toEqual({ events: [...CLAUDE_HOOK_EVENTS], sessionStart: true })
+    expect(claudeHookPlan('2.1.337', false).sessionStart).toBe(false)
+    const old = claudeHookPlan('2.1.70', true)
+    expect(old.sessionStart).toBe(false)
+    expect(old.events).toContain('Elicitation')
+    expect(old.events).not.toContain('StopFailure')
+  })
+
+  it('SessionStart 以 command Hook 登记，事件名可被回环服务接收', () => {
+    const hook = { type: 'command' as const, command: '/usr/bin/node', args: ['/tmp/s.cjs'], timeout: 5 }
+    const settings = claudeHookSettings(1, { events: ['Stop'], sessionStart: hook })
+    expect(settings.hooks).toEqual({ SessionStart: [{ hooks: [hook] }], Stop: [expect.anything()] })
+    expect(isClaudeHookEvent('SessionStart')).toBe(true)
+  })
+})
+
 describe('请求体解析', () => {
   it('完整 JSON 只取需要的字段', () => {
     const body = JSON.stringify({ session_id: 's', prompt: 'secret', tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' })
@@ -41,10 +71,29 @@ describe('请求体解析', () => {
     expect(parseClaudeHookBody('PostToolUse', body, false)).toEqual({ name: 'PostToolUse', toolName: 'Read', sessionId: 's' })
   })
 
+  it('取出 cwd：完整 JSON 与截断时的转义路径', () => {
+    const body = JSON.stringify({ session_id: 's', cwd: 'D:\\code\\nem-panel', prompt: 'p' })
+    expect(parseClaudeHookBody('UserPromptSubmit', body, true)).toMatchObject({ cwd: 'D:\\code\\nem-panel' })
+    const cut = '{"session_id":"s","cwd":"D:\\\\code\\\\a \\"b\\"","tool_name":"Read","tool_input":{"cwd":"/fake"'
+    expect(parseClaudeHookBody('PostToolUse', cut, false)).toMatchObject({ cwd: 'D:\\code\\a "b"' })
+    expect(parseClaudeHookBody('PostToolUse', '{"tool_input":{"cwd":"/fake"', false).cwd).toBeUndefined()
+  })
+
+  it('只采纳主会话层面事件里的绝对目录', () => {
+    expect(claudeHookCwd({ name: 'UserPromptSubmit', cwd: '/work/a' }, 'linux')).toBe('/work/a')
+    expect(claudeHookCwd({ name: 'Stop', cwd: 'D:\\code\\a' }, 'win32')).toBe('D:\\code\\a')
+    expect(claudeHookCwd({ name: 'PreToolUse', cwd: '/work/a' }, 'linux')).toBeUndefined()
+    expect(claudeHookCwd({ name: 'Stop', agentId: 'x', cwd: '/work/a' }, 'linux')).toBeUndefined()
+    expect(claudeHookCwd({ name: 'Stop', cwd: 'rel/a' }, 'linux')).toBeUndefined()
+    expect(claudeHookCwd({ name: 'Stop', cwd: '/a\nb' }, 'linux')).toBeUndefined()
+  })
+
   it('Notification 与 SessionStart 的类型字段', () => {
     expect(parseClaudeHookBody('Notification', '{"notification_type":"permission_prompt","message":"m"}', true))
       .toEqual({ name: 'Notification', notificationType: 'permission_prompt' })
     expect(parseClaudeHookBody('SessionEnd', '{"reason":"clear"}', true)).toEqual({ name: 'SessionEnd', reason: 'clear' })
+    expect(parseClaudeHookBody('SessionStart', '{"session_id":"s2","source":"clear","model":"m"}', true))
+      .toEqual({ name: 'SessionStart', source: 'clear', sessionId: 's2' })
   })
 })
 
@@ -139,6 +188,15 @@ describe('Hook 状态', () => {
     hooks.event(ev('UserPromptSubmit'))
     hooks.event(ev('Stop'))
     hooks.event(ev('SessionEnd', { reason: 'clear' }))
+    expect(hooks.resolve(null)).toEqual({ state: 'idle' })
+  })
+
+  it('SessionStart 回到空闲，压缩时不改状态', () => {
+    const hooks = new ClaudeHookTracker()
+    hooks.event(ev('UserPromptSubmit'))
+    hooks.event(ev('SessionStart', { source: 'compact' }))
+    expect(hooks.resolve(null)).toEqual({ state: 'working' })
+    hooks.event(ev('SessionStart', { source: 'clear' }))
     expect(hooks.resolve(null)).toEqual({ state: 'idle' })
   })
 

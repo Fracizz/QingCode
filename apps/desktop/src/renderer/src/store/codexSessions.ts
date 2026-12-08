@@ -75,6 +75,9 @@ export function createCodexSessions({ get, set }: CodexStore, {
   }
 
   const patchAgent = (targetId: string, agent: AgentKind, status: AgentAvailability): void => {
+    const current = get().agents[targetId]?.[agent]
+    // 定期探测多半结果不变：不换引用，免得订阅 Agent 状态的界面每轮都重绘。
+    if (current && current.state === status.state && current.detail === status.detail && current.version === status.version) return
     set((state) => ({
       agents: {
         ...state.agents,

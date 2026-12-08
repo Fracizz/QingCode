@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { mergeThreadSummaries, nextCopyTitle, refreshThreadOrder, threadKey, threadPreviewText, toThreadSummaries, toTimestamp, withLocalThreads } from './threads'
+import { mergeThreadSummaries, nextCopyTitle, refreshThreadOrder, reuseThreadSummaries, threadKey, threadPreviewText, toThreadSummaries, toTimestamp, withLocalThreads } from './threads'
+import type { ThreadSummary } from './threads'
 
 describe('会话列表归一化', () => {
   it('兼容秒/毫秒时间戳', () => {
@@ -140,5 +141,29 @@ describe('nextCopyTitle', () => {
 
   it('不同标题的编号互不影响', () => {
     expect(nextCopyTitle('甲', ['甲乙 (7)', '乙 (3)'])).toBe('甲 (2)')
+  })
+})
+
+describe('reuseThreadSummaries', () => {
+  const row = (id: string, updatedAt: number, title = id): ThreadSummary =>
+    ({ id, title, preview: '', cwd: '/repo', updatedAt, agent: 'claude' })
+
+  it('内容未变时返回旧数组', () => {
+    const previous = [row('a', 2), row('b', 1)]
+    expect(reuseThreadSummaries(previous, [row('a', 2), row('b', 1)])).toBe(previous)
+  })
+
+  it('只替换有变化的行，其余沿用旧对象', () => {
+    const previous = [row('a', 2), row('b', 1)]
+    const next = reuseThreadSummaries(previous, [row('b', 3, '新标题'), row('a', 2)])
+    expect(next).not.toBe(previous)
+    expect(next[0]).toEqual(row('b', 3, '新标题'))
+    expect(next[1]).toBe(previous[0])
+  })
+
+  it('字段增减也算变化', () => {
+    const previous = [row('a', 1)]
+    const next = reuseThreadSummaries(previous, [{ ...row('a', 1), activity: 'running' }])
+    expect(next[0]).not.toBe(previous[0])
   })
 })

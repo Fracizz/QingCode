@@ -71,3 +71,22 @@ it('OSC 8 超链接拒绝网址、相对路径、跨风格路径与 Windows UNC 
   expect(terminalOscFileLocation('file://server/share/a.png', 'D:\\work')).toBeNull()
   expect(terminalOscFileLocation(`file:///tmp/${'a'.repeat(3000)}`, '/home/me')).toBeNull()
 })
+
+it('不带行号的项目内路径确认是文件后才成链接，中文句号不计入路径', async () => {
+  const terminal = new Terminal({ cols: 120, rows: 4, allowProposedApi: true })
+  try {
+    await write(terminal, '方案放在 docs/internal/plan.md。另见 docs/missing.md 和 /etc/hosts')
+    const activate = vi.fn()
+    // 未提供文件确认时保持旧行为：只识别 路径:行。
+    expect(terminalFileLinks(terminal, 1, '/work', activate)).toEqual([])
+    const isFile = vi.fn((path: string) => path === '/work/docs/internal/plan.md')
+    const links = terminalFileLinks(terminal, 1, '/work', activate, undefined, isFile)
+    expect(links.map((link) => link.text)).toEqual(['docs/internal/plan.md'])
+    // 项目外路径不探测。
+    expect(isFile.mock.calls.map(([path]) => path)).toEqual(['/work/docs/internal/plan.md', '/work/docs/missing.md'])
+    links[0]?.activate({} as MouseEvent, '')
+    expect(activate).toHaveBeenCalledWith({}, { path: '/work/docs/internal/plan.md' })
+  } finally {
+    terminal.dispose()
+  }
+})

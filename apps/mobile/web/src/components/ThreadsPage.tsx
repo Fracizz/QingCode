@@ -1,5 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { useEffect, useId, useRef, useState } from 'react'
+import { useProjectTerminalSync } from '../agentTerminals'
 import { agentLabel, threadKey } from '../agents'
 import { pageName } from '../names'
 import { targetAgents, useApp } from '../store'
@@ -46,6 +47,7 @@ export function ThreadsPage() {
   }, [loading, threads.length, threadsError])
 
   const project = projects.find((item) => item.id === selectedProjectId)
+  useProjectTerminalSync(project)
   const agents = targetAgents({ agentSettings }, selectedTargetId)
   const shown = project ? groupWorkspaceThreads(threads.map((thread) => ({ ...thread, targetId: project.targetId, projectId: project.id })), [project], query, preferences)[0]?.threads ?? [] : []
 
@@ -98,7 +100,7 @@ export function ThreadsPage() {
               disabled={Boolean(query.trim()) || !desktopId || !project} className="qn-list-group qn-list-plain mt-3"
               label={t('{name} 的对话', { name: project?.name ?? '' })}
               onMove={(from, to) => { if (desktopId && project) placeWorkspaceThread(desktopId, project, shown, from, to) }}>
-              {(thread) => <WorkspaceThreadRow thread={thread} onOpen={() => void openThread(thread.id, thread.agent)} />}
+              {(thread) => <WorkspaceThreadRow thread={thread} project={project} onOpen={() => void openThread(thread.id, thread.agent)} />}
             </SortableList>
           )}
         </div>

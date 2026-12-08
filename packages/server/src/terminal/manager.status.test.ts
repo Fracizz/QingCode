@@ -8,6 +8,7 @@ import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
 import type { ClaudeHookChannel } from './claudeHookServer'
 import type { ClaudeHookEvent } from './claudeHookStatus'
+import type { PiSessionEvent } from './piSessionExtension'
 
 class FakePty implements PtyProcess {
   readonly backend = 'python' as const
@@ -32,7 +33,10 @@ class FakePty implements PtyProcess {
   resize(): boolean {
     return true
   }
-  kill(): void {}
+  killed = false
+  kill(): void {
+    this.killed = true
+  }
   emitData(text: string): void {
     this.dataListener?.(Buffer.from(text))
   }
@@ -310,11 +314,18 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager() {
+  function hookManager(options: { hibernateMs?: number } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
+    const versions: Array<string | undefined> = []
+    const piHandlers: Array<(event: PiSessionEvent) => void> = []
     const channel: ClaudeHookChannel = {
-      async lease(onEvent) {
+      async leasePi(onSession) {
+        const index = piHandlers.push(onSession) - 1
+        return { args: ['--extension', '/tmp/pi-session.mjs'], env: { QINGCODE_HOOK_TOKEN: `p${index}` }, release: () => released.push(100 + index) }
+      },
+      async lease(onEvent, leaseOptions) {
+        versions.push(leaseOptions?.version)
         const index = handlers.push(onEvent) - 1
         return { args: ['--settings', '/tmp/hooks.json'], env: { QINGCODE_HOOK_TOKEN: `t${index}` }, release: () => released.push(index) }
       },
@@ -336,10 +347,12 @@ describe('Claude 状态 Hook', () => {
       checkCwd: async () => {},
       flushDelayMs: 5,
       now: () => clock,
-      agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => null },
+      agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => '/usr/bin/claude' },
       claudeHooks: channel,
+      claudeVersion: async (file) => (file === '/usr/bin/claude' ? '2.1.337' : undefined),
+      ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
     })
-    return { manager, handlers, released }
+    return { manager, handlers, released, versions, piHandlers }
   }
 
   it('Claude 启动参数带 --settings，令牌进环境；Hook 事件立即发出状态，退出后注销', async () => {
@@ -348,7 +361,7 @@ describe('Claude 状态 Hook', () => {
     const opened = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
     const pty = ptys[0]!
     // 引号随平台的 Shell 不同，只比较参数顺序
-    expect(pty.options.args.at(-1)?.replace(/['&]/g, '').trim()).toMatch(/^claude --settings \/tmp\/hooks\.json --session-id session-1/)
+    expect(pty.options.args.at(-1)?.replace(/['&]/g, '').trim()).toMatch(/^\/usr\/bin\/claude --settings \/tmp\/hooks\.json --session-id session-1/)
     expect(pty.options.env.QINGCODE_HOOK_TOKEN).toBe('t0')
 
     handlers[0]!({ name: 'UserPromptSubmit' })
@@ -399,10 +412,111 @@ describe('Claude 状态 Hook', () => {
     expect(manager.list().terminals[0]?.agent?.sessionId).toBe('session-2')
   })
 
-  it('Codex 与 pi 不登记 Hook', async () => {
+  it('/cd 后 Hook 上报的目录记为 agentCwd 并随事件下发；工具与子 Agent 事件不改，回到启动目录时清除', async () => {
     const { manager, handlers } = hookManager()
+    const c = makeCtx(1)
+    const opened = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    handlers[0]!({ name: 'SessionStart', source: 'startup', cwd: '/work' })
+    expect(c.activity().some((evt) => evt.agentCwd)).toBe(false)
+    handlers[0]!({ name: 'UserPromptSubmit', cwd: '/other/app' })
+    expect(c.activity().find((evt) => evt.agentCwd)).toEqual({
+      termId: opened.termId, busy: false, status: { state: 'idle', source: 'hook' }, agentCwd: '/other/app',
+    })
+    expect(manager.list().terminals[0]).toMatchObject({ cwd: '/work', agentCwd: '/other/app' })
+    handlers[0]!({ name: 'PreToolUse', toolName: 'Bash', cwd: '/tmp' })
+    handlers[0]!({ name: 'Stop', agentId: 'sub', cwd: '/tmp' })
+    expect(manager.list().terminals[0]?.agentCwd).toBe('/other/app')
+    handlers[0]!({ name: 'Stop', cwd: '/work' })
+    expect(c.activity().filter((evt) => evt.agentCwd).at(-1)?.agentCwd).toBe('/work')
+    expect(manager.list().terminals[0]?.agentCwd).toBeUndefined()
+  })
+
+  it('按可执行文件探测到的版本领取 Hook 登记', async () => {
+    const { manager, versions } = hookManager()
+    await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    expect(versions).toEqual(['2.1.337'])
+  })
+
+  it('/clear 后 SessionStart 立即带来新会话 id，不必等下一次提交；压缩不换绑', async () => {
+    const { manager, handlers } = hookManager()
+    const c = makeCtx(1)
+    const opened = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    handlers[0]!({ name: 'SessionStart', source: 'compact', sessionId: 'session-1' })
+    expect(manager.list().terminals[0]?.agent?.sessionId).toBe('session-1')
+    handlers[0]!({ name: 'SessionEnd', reason: 'clear', sessionId: 'session-1' })
+    handlers[0]!({ name: 'SessionStart', source: 'clear', sessionId: 'session-2' })
+    expect(c.activity().at(-1)).toEqual({
+      termId: opened.termId, busy: false, status: { state: 'idle', source: 'hook' }, agent: { kind: 'claude', sessionId: 'session-2' },
+    })
+    expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'session-2' })
+  })
+
+  it('/clear 结束旧会话、新 id 未到前不休眠，到了之后照常休眠', async () => {
+    vi.useFakeTimers()
+    try {
+      const { manager, handlers } = hookManager({ hibernateMs: 60_000 })
+      const c = makeCtx(1)
+      await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+      handlers[0]!({ name: 'SessionEnd', reason: 'clear', sessionId: 'session-1' })
+      clock += 10 * 60_000
+      vi.advanceTimersByTime(2 * 60_000)
+      expect(ptys[0]!.killed).toBe(false)
+      handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-2' })
+      handlers[0]!({ name: 'Stop', sessionId: 'session-2' })
+      clock += 10 * 60_000
+      vi.advanceTimersByTime(2 * 60_000)
+      expect(ptys[0]!.killed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Codex 不登记 Hook', async () => {
+    const { manager, handlers, piHandlers } = hookManager()
     await manager.open(req({ agent: { kind: 'codex' } }), makeCtx(1).ctx)
     expect(handlers).toHaveLength(0)
+    expect(piHandlers).toHaveLength(0)
     expect(ptys[0]!.options.args.at(-1)).not.toContain('--settings')
+  })
+
+  it('pi 经 --extension 上报会话：/new 后改关联到新会话，退出后注销', async () => {
+    const { manager, handlers, piHandlers, released } = hookManager()
+    const c = makeCtx(1)
+    const opened = await manager.open(req({ agent: { kind: 'pi' } }), c.ctx)
+    const pty = ptys[0]!
+    expect(handlers).toHaveLength(0)
+    expect(pty.options.args.at(-1)?.replace(/['&]/g, '').trim()).toMatch(/^\/usr\/bin\/claude --extension \/tmp\/pi-session\.mjs --session-id session-1/)
+    expect(pty.options.env.QINGCODE_HOOK_TOKEN).toBe('p0')
+    // 启动时上报的是同一会话，不换绑；非法 id 忽略
+    piHandlers[0]!({ sessionId: 'session-1', reason: 'startup' })
+    piHandlers[0]!({ sessionId: 'bad id;rm', reason: 'new' })
+    expect(c.activity().some((evt) => evt.agent)).toBe(false)
+    piHandlers[0]!({ sessionId: 'session-2', reason: 'new' })
+    expect(c.activity().at(-1)).toMatchObject({ termId: opened.termId, agent: { kind: 'pi', sessionId: 'session-2' } })
+    expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'pi', sessionId: 'session-2' })
+    pty.emitExit()
+    expect(released).toEqual([100])
+  })
+
+  it('Codex 会话由客户端经 term.agentSession 告知：只改运行中的 Codex 终端并下发', async () => {
+    const { manager } = hookManager()
+    const c = makeCtx(1)
+    const codex = await manager.open(req({ agent: { kind: 'codex', from: 'old' } }), c.ctx)
+    const claude = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    expect(manager.setCodexSession(claude.termId, 'x')).toEqual({ applied: false })
+    expect(manager.setCodexSession('missing', 'x')).toEqual({ applied: false })
+    expect(manager.setCodexSession(codex.termId, 'new-thread')).toEqual({ applied: true })
+    expect(c.activity().at(-1)).toMatchObject({ termId: codex.termId, agent: { kind: 'codex', sessionId: 'new-thread' } })
+    expect(manager.setCodexSession(codex.termId, 'new-thread')).toEqual({ applied: false })
+    ptys[0]!.emitExit()
+    expect(manager.setCodexSession(codex.termId, 'later')).toEqual({ applied: false })
+  })
+
+  it('pi 分支启动时会话 id 未知，由扩展上报后补上', async () => {
+    const { manager, piHandlers } = hookManager()
+    await manager.open(req({ agent: { kind: 'pi', from: 'old', fork: true } }), makeCtx(1).ctx)
+    expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'pi', from: 'old', fork: true })
+    piHandlers[0]!({ sessionId: 'forked', reason: 'startup' })
+    expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'pi', sessionId: 'forked' })
   })
 })
