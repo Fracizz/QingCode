@@ -91,6 +91,8 @@ export function initialTerminalStatus(info: TermInfo): TerminalStatus {
 const MAX_INPUT_BYTES = 1024 * 1024
 const MAX_SNAPSHOT_BYTES = 512 * 1024
 const SNAPSHOT_INTERVAL_MS = 500
+/** 重绘时临时缩窄一列的停留时间：太短时 Windows 控制台可能把两次尺寸变化合并成一次“无变化”。 */
+const REPAINT_NUDGE_MS = 120
 const DEFAULT_TERMINAL_FONT = '"Cascadia Mono", Consolas, "Courier New", monospace'
 const encoder = new TextEncoder()
 const rawBytes = (data: string): Uint8Array => Uint8Array.from(data, (character) => character.charCodeAt(0))
@@ -212,7 +214,8 @@ export function mountTerminalSession(
     clearTimeout(snapshotTimer)
     snapshotTimer = undefined
     const { cols, rows } = terminal
-    if (!ready || snapshotUnsupported || snapshotInFlight || status.attaching || status.attachFailed || status.historyLost ||
+    // 历史丢失后仍要继续上传快照：否则之后每次接回都只能再次 resync，屏幕永远恢复不了。
+    if (!ready || snapshotUnsupported || snapshotInFlight || status.attaching || status.attachFailed ||
       renderedSeq <= 0 || renderedSeq !== lastSeq || !canSerializeTerminal(terminal) ||
       (renderedSeq === savedSnapshot.seq && cols === savedSnapshot.cols && rows === savedSnapshot.rows)) return
     const point = { seq: renderedSeq, cols, rows }
@@ -335,6 +338,33 @@ export function mountTerminalSession(
     }, 80)
   }
 
+  /**
+   * 历史输出被截断（resync）后屏幕上只剩零散的差量绘制，Claude Code 等差量渲染的 TUI 不会自行补画。
+   * 改一次列数再改回，让前台程序收到窗口变化后整屏重绘；目标尺寸本就不同时只需调整一次。
+   */
+  const repaint = () => {
+    const connection = activeConnection
+    const current = () => !disposed && connection === activeConnection
+    const proposed = visible && host.clientWidth && host.clientHeight ? fit.proposeDimensions() : undefined
+    const cols = Math.min(1000, proposed?.cols ?? terminal.cols)
+    const rows = Math.min(1000, proposed?.rows ?? terminal.rows)
+    const apply = (nextCols: number, nextRows: number) =>
+      serverCall(targetId, 'term.resize', { termId, cols: nextCols, rows: nextRows }).then((result) => {
+        if (current()) resize(result.cols, result.rows)
+      })
+    const unchanged = cols === terminal.cols && rows === terminal.rows
+    const steps = unchanged && cols > 1
+      ? apply(cols - 1, rows)
+        .then(() => new Promise<void>((resolve) => setTimeout(resolve, REPAINT_NUDGE_MS)))
+        .then(() => (current() ? apply(cols, rows) : undefined))
+      : apply(cols, rows)
+    void steps.then(() => {
+      if (current()) scheduleFit()
+    }).catch((err: unknown) => {
+      if (current()) reportError(err, t('调整终端尺寸失败'))
+    })
+  }
+
   /** 快捷键栏发送：按键盘输入写入（不走粘贴），回车单独延迟发送并按顺序排队，避免 TUI 把它当作同一次粘贴。 */
   const keySender = createTerminalKeySender({
     write: (text) => write(encoder.encode(text)),
@@ -445,7 +475,8 @@ export function mountTerminalSession(
             if (!current()) return
             renderedSeq = replayedThrough
             update({ attaching: false, writable: result.alive && !status.exit })
-            scheduleFit()
+            if (replay.historyLost && status.writable && status.supportsResize) repaint()
+            else scheduleFit()
             scheduleSnapshot()
           })
         } catch (err) {

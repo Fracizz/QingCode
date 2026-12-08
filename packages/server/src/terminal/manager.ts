@@ -2,7 +2,7 @@
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
-import { TERM_HIBERNATE_DEFAULT_MS } from '@qn/protocol'
+import { TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId } from '@qn/protocol'
 import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -26,7 +26,7 @@ import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
 import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
-import { ClaudeHookTracker, type SecondaryActivity } from './claudeHookStatus'
+import { ClaudeHookTracker, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
@@ -421,7 +421,7 @@ export class TerminalManager {
     let hookTarget: Terminal | null = null
     const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
       ? await this.claudeHooks.lease((event) => {
-        if (hookTarget?.proc && hookTarget.hooks.event(event)) this.refreshStatus(hookTarget)
+        if (hookTarget?.proc) this.onClaudeHook(hookTarget, event)
       }).catch(() => null)
       : null
     let plan
@@ -560,6 +560,24 @@ export class TerminalManager {
     return undefined
   }
 
+  /**
+   * Claude Hook 事件：先跟随会话切换，再更新状态。
+   * CLI 里 /clear、/resume 会换成另一个会话 id（Claude 不对 SessionStart 发 HTTP Hook，新 id 随下一次提交等事件到达）；
+   * 不跟随的话侧栏仍把终端关联在旧会话上，休眠后也会续接旧会话。SessionEnd 属于被结束的旧会话，不据此切换。
+   */
+  private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
+    const changed = term.hooks.event(event)
+    const id = event.sessionId
+    if (event.name !== 'SessionEnd' && term.agent?.kind === 'claude' && isAgentSessionId(id) && id !== term.agent.sessionId) {
+      term.agent = { kind: 'claude', sessionId: id }
+      const status = this.status(term)
+      term.statusKey = statusKey(status)
+      if (!term.hidden) this.emitActivity(term, status, true)
+      return
+    }
+    if (changed) this.refreshStatus(term)
+  }
+
   /** state/kind/msg/source 任一变化才发 term.activity；隐藏终端只同步键，不对外发。 */
   private refreshStatus(term: Terminal): void {
     const status = this.status(term)
@@ -661,11 +679,12 @@ export class TerminalManager {
     this.emitToListeners('term.url', { termId: term.id, url: found.url, host: found.host, port: found.port })
   }
 
-  private emitActivity(term: Terminal, status: TermAgentStatus | undefined = this.status(term)): void {
+  private emitActivity(term: Terminal, status: TermAgentStatus | undefined = this.status(term), withAgent = false): void {
     const evt: TermActivityEvt = {
       termId: term.id,
       busy: status?.state === 'working',
       ...(status ? { status } : {}),
+      ...(withAgent && term.agent ? { agent: { ...term.agent } } : {}),
     }
     this.emitToListeners('term.activity', evt)
   }

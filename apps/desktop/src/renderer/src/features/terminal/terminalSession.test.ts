@@ -304,6 +304,32 @@ describe('桌面终端连接', () => {
     session.dispose()
   })
 
+  it('历史截断后让仍在运行的程序整屏重绘，并继续上传快照', async () => {
+    vi.useFakeTimers()
+    mocked.request.mockImplementation(async (_target, method, params) => {
+      if (method === 'term.attach') return { ...replay(5, [[5, 'retained']]), mode: 'resync', truncated: true }
+      if (method === 'term.resize') return { applied: true, ...(params as { cols: number; rows: number }) }
+      return {}
+    })
+    let status: TerminalStatus | undefined
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, (value) => { status = value }, () => {})
+    session.setReady(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(status).toMatchObject({ historyLost: true, writable: true })
+    const terminal = mocked.state.current!
+    terminal._core._inputHandler._parser.currentState = 0
+    terminal._core._inputHandler._utf8Decoder.interim[0] = 0
+    await vi.advanceTimersByTimeAsync(600)
+    const resizes = mocked.request.mock.calls.filter(([, method]) => method === 'term.resize').map(([, , params]) => params)
+    expect(resizes).toEqual([
+      { termId: info.termId, cols: 79, rows: 24 },
+      { termId: info.termId, cols: 80, rows: 24 },
+    ])
+    expect(terminal.cols).toBe(80)
+    expect(mocked.request.mock.calls.some(([, method]) => method === 'term.snapshot')).toBe(true)
+    session.dispose()
+  })
+
   it('只上传已解析的完整屏幕，并使用快照和增量接回终端', async () => {
     vi.useFakeTimers()
     mocked.request.mockResolvedValueOnce(replay(1, [[1, 'partial control sequence']]))

@@ -1,6 +1,6 @@
 import type { TermInfo } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, hasUnlistedAgentTerminal, hibernatedThreadKeys, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -14,6 +14,18 @@ const entry = (patch: Partial<AgentTerminalEntry>): AgentTerminalEntry => ({
 const thread = (id: string, createdAt: number, agent: 'codex' | 'claude' = 'codex', cwd = '/repo') => ({ id, agent, cwd, createdAt })
 
 describe('侧栏对话与 Agent 终端的关联', () => {
+  it('终端里 /clear 换了会话：改关联到新会话，丢掉启动时的 from 与 fork', () => {
+    const entries = [entry({ termId: 'a', sessionId: 'new-fork', from: 'old', fork: true }), entry({ termId: 'b', sessionId: 'x' })]
+    const next = followAgentSession(entries, 'a', { kind: 'claude', sessionId: 's2' })!
+    expect(next[0]).toEqual(entry({ termId: 'a', sessionId: 's2' }))
+    expect(next[1]).toBe(entries[1])
+    expect(bindAgentTerminals(next, [], {}).links).toEqual({ 'claude:s2': { termId: 'a', cwd: '/repo' }, 'claude:x': { termId: 'b', cwd: '/repo' } })
+    // 会话未变、终端不存在或 Agent 不符时不改
+    expect(followAgentSession(next, 'a', { kind: 'claude', sessionId: 's2' })).toBeNull()
+    expect(followAgentSession(next, 'zz', { kind: 'claude', sessionId: 's3' })).toBeNull()
+    expect(followAgentSession(next, 'a', { kind: 'pi', sessionId: 's3' })).toBeNull()
+  })
+
   it('终端会话还没进入对话列表时需要加快刷新', () => {
     const listed = [{ id: 's1', agent: 'claude' as const }, { id: 'c1', agent: 'codex' as const }]
     expect(hasUnlistedAgentTerminal([entry({ sessionId: 's1' })], listed, {})).toBe(false)

@@ -384,8 +384,11 @@ export type TermDataEvt = { termId: string; seq: number; data: string }
 export type TermExitEvt = { termId: string } & TermExitInfo
 /** evt `term.resized`：by 为发起改尺寸的连接 clientId */
 export type TermResizedEvt = { termId: string; cols: number; rows: number; by: number | null }
-/** evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除 */
-export type TermActivityEvt = { termId: string; busy: boolean; status?: TermAgentStatus }
+/**
+ * evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除。
+ * agent 只在终端里的会话换了 id 时带上（如 Claude 的 /clear、/resume），客户端据此把终端改关联到新会话。
+ */
+export type TermActivityEvt = { termId: string; busy: boolean; status?: TermAgentStatus; agent?: TermAgentInfo }
 /** evt `term.url`：终端输出里新出现的本地服务地址，发送范围同 term.activity；url 保留原始 host（0.0.0.0 由客户端换成 localhost），host 为 URL 形式（IPv6 带方括号） */
 export type TermUrlEvt = { termId: string; url: string; host: string; port: number }
 /** evt `term.error`：终端运行中的异步错误（同步错误走 res.error） */

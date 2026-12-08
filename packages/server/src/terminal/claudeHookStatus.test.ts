@@ -33,12 +33,12 @@ describe('Hook 设置', () => {
 describe('请求体解析', () => {
   it('完整 JSON 只取需要的字段', () => {
     const body = JSON.stringify({ session_id: 's', prompt: 'secret', tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' })
-    expect(parseClaudeHookBody('PreToolUse', body, true)).toEqual({ name: 'PreToolUse', toolName: 'Bash', agentId: 'a1' })
+    expect(parseClaudeHookBody('PreToolUse', body, true)).toEqual({ name: 'PreToolUse', toolName: 'Bash', agentId: 'a1', sessionId: 's' })
   })
 
   it('截断时只在 tool_input 之前查找，不把参数里的同名文字当字段', () => {
     const body = '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"x","text":"\\"agent_id\\":\\"fake\\""'
-    expect(parseClaudeHookBody('PostToolUse', body, false)).toEqual({ name: 'PostToolUse', toolName: 'Read' })
+    expect(parseClaudeHookBody('PostToolUse', body, false)).toEqual({ name: 'PostToolUse', toolName: 'Read', sessionId: 's' })
   })
 
   it('Notification 与 SessionStart 的类型字段', () => {
