@@ -510,7 +510,7 @@ function TargetCard({
           </SettingRow>
           <SettingRow
             title={t('终端预热')}
-            description={t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。预热不会向程序发送任何内容。')}
+            description={t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。')}
           >
             <Checkbox checked={settings.terminalPrewarm?.[target.id] === true} disabled={!settingsLoaded} onChange={onUpdatePrewarm}>
               {t('开启')}

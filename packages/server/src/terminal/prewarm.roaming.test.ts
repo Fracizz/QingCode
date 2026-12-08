@@ -1,0 +1,239 @@
+// 跨项目 CLI 预热：纯逻辑（提示识别、切换确认）与 manager 层的领取、回退、宽限关闭。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WorkspaceContext } from '../workspace/registry'
+import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
+import type { OpenRequest, PrewarmRequest } from './logic'
+import { TerminalManager } from './manager'
+import {
+  ROAMING_CD_TIMEOUT_MS,
+  ROAMING_GRACE_MS,
+  isTrustPrompt,
+  needsUser,
+  roamingCdCommand,
+  roamingMoveConfirmed,
+  terminalPlainText,
+} from './prewarm'
+
+describe('跨项目预热的纯逻辑', () => {
+  it('去掉控制序列，光标右移按空格计', () => {
+    expect(terminalPlainText('\x1b[1mMoved\x1b[1Cto\x1b[0m \x1b]0;title\x07D:\\a')).toBe('Moved to D:\\a')
+  })
+
+  it('切换命令只接受不含空白、引号与控制字符的目录', () => {
+    expect(roamingCdCommand('/work/repo')).toBe('/cd /work/repo')
+    expect(roamingCdCommand('D:\\code\\app')).toBe('/cd D:\\code\\app')
+    expect(roamingCdCommand('/work/my repo')).toBeNull()
+    expect(roamingCdCommand('/work/"x"')).toBeNull()
+    expect(roamingCdCommand('/work/\nx')).toBeNull()
+  })
+
+  it('确认「Moved to」后的目录与目标一致，不把更长的同前缀目录当成功', () => {
+    expect(roamingMoveConfirmed('⎿  Moved to /work/repo\n❯', '/work/repo', 'linux')).toBe(true)
+    expect(roamingMoveConfirmed('Moved to /work/repo2\n', '/work/repo', 'linux')).toBe(false)
+    expect(roamingMoveConfirmed('/cd /work/repo', '/work/repo', 'linux')).toBe(false)
+    // Windows 忽略大小写与分隔符；TUI 重绘会吞掉空格。
+    expect(roamingMoveConfirmed('MovedtoD:\\Code\\App────', 'd:/code/app', 'win32')).toBe(true)
+  })
+
+  it('识别目录信任提示与需要用户处理的登录提示', () => {
+    expect(isTrustPrompt('Do you trust the files in this folder?')).toBe(true)
+    expect(isTrustPrompt('Yes, I trust this folder')).toBe(true)
+    expect(isTrustPrompt('Try "refactor <filepath>"')).toBe(false)
+    expect(needsUser('Not logged in · Run /login')).toBe(true)
+    expect(needsUser('❯ Try "how do I log an error?"')).toBe(false)
+  })
+})
+
+class FakePty implements PtyProcess {
+  readonly backend = 'python' as const
+  readonly supportsResize = true
+  readonly pid = 4242
+  written: string[] = []
+  killed = 0
+  private dataListener: ((chunk: Buffer) => void) | null = null
+  private exitListener: ((exit: PtyExit) => void) | null = null
+  /** 收到回车时的应答：模拟 CLI 对 /cd 的回显 */
+  onSubmit: ((typed: string) => string | null) | null = null
+
+  constructor(readonly options: PtySpawnOptions) {}
+
+  onData(listener: (chunk: Buffer) => void): void {
+    this.dataListener = listener
+  }
+  onExit(listener: (exit: PtyExit) => void): void {
+    this.exitListener = listener
+  }
+  write(data: Buffer): void {
+    const text = data.toString()
+    this.written.push(text)
+    if (text === '\r') {
+      const reply = this.onSubmit?.(this.written.slice(0, -1).join(''))
+      if (reply) queueMicrotask(() => this.emitData(reply))
+    }
+  }
+  pendingWriteBytes(): number {
+    return 0
+  }
+  resize(): boolean {
+    return true
+  }
+  kill(): void {
+    this.killed++
+    this.exitListener?.({ code: null, signal: 'SIGTERM' })
+  }
+  emitData(text: string): void {
+    this.dataListener?.(Buffer.from(text))
+  }
+}
+
+function makeCtx(): WorkspaceContext {
+  return { clientId: 1, emit() {}, onClose() {}, log() {} }
+}
+
+const req = (extra: Partial<OpenRequest> = {}): OpenRequest => ({
+  cwd: '/work', args: [], cols: 80, rows: 24, env: {}, backend: 'auto', agent: { kind: 'claude' }, ...extra,
+})
+const declare = (extra: Partial<PrewarmRequest> = {}): PrewarmRequest => ({
+  cwd: '/work', shell: false, agents: [{ kind: 'claude' }], ...extra,
+})
+
+let ptys: FakePty[]
+let clock: number
+let ids: number
+const DIR = '/home/u/.qingcode/cli-prewarm'
+
+function makeManager(): TerminalManager {
+  const backend: PtyBackendImpl = {
+    name: 'python',
+    supportsResize: true,
+    async spawn(options) {
+      const pty = new FakePty(options)
+      ptys.push(pty)
+      return pty
+    },
+  }
+  return new TerminalManager({
+    resolveBackend: async () => backend,
+    env: { SHELL: '/bin/bash', PATH: '/usr/bin' },
+    randomId: () => String(++ids),
+    checkCwd: async () => {},
+    flushDelayMs: 5,
+    now: () => clock,
+    agentLaunch: { newSessionId: () => `session-${ids}`, resolveExecutable: () => null },
+    roamingDir: DIR,
+    ensureRoamingDir: async () => {},
+  })
+}
+
+async function advance(ms: number): Promise<void> {
+  clock += ms
+  await vi.advanceTimersByTimeAsync(ms)
+  for (let index = 0; index < 8; index++) await Promise.resolve()
+}
+
+/** 让预热的 CLI 输出首屏并静止，达到可领取条件。 */
+async function warmUp(pty: FakePty): Promise<void> {
+  pty.emitData('\x1b[1mClaude Code\x1b[0m\r\n❯ ')
+  await advance(3000)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  ptys = []
+  clock = 1000
+  ids = 0
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('TerminalManager 跨项目预热', () => {
+  it('Claude 在专用目录预热，Shell 仍在项目目录；从未写入任何输入', async () => {
+    const m = makeManager()
+    m.prewarm(declare({ shell: true }))
+    await advance(0)
+    expect(ptys.map((pty) => pty.options.cwd).sort()).toEqual([DIR, '/work'].sort())
+    expect(ptys.every((pty) => pty.written.length === 0)).toBe(true)
+  })
+
+  it('领取时发送 /cd 并确认目录，终端以目标目录、预置会话出现', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    const warm = ptys[0]!
+    warm.onSubmit = (typed) => typed === '/cd /other/repo' ? '\r\n  ⎿  Moved to /other/repo\r\n' : null
+    await warmUp(warm)
+
+    const pending = m.open(req({ cwd: '/other/repo', cols: 120, rows: 40 }), makeCtx())
+    await advance(300)
+    const opened = await pending
+    expect(warm.written).toEqual(['/cd /other/repo', '\r'])
+    expect(opened).toMatchObject({ prewarmed: true, cwd: '/other/repo', cols: 120, rows: 40, agent: { kind: 'claude', sessionId: ptys[0]!.options.args.join(' ').match(/session-\d+/)![0] } })
+    // 领取后在专用目录补一个新的。
+    await advance(0)
+    expect(ptys).toHaveLength(2)
+    expect(ptys[1]!.options.cwd).toBe(DIR)
+    expect(m.list().terminals).toHaveLength(1)
+  })
+
+  it('切换超时则结束该进程，在目标目录正常启动', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    await warmUp(ptys[0]!)
+    const pending = m.open(req({ cwd: '/other' }), makeCtx())
+    await advance(300 + ROAMING_CD_TIMEOUT_MS)
+    const opened = await pending
+    expect(ptys[0]!.killed).toBe(1)
+    expect(opened.prewarmed).toBeUndefined()
+    expect(opened.cwd).toBe('/other')
+    expect(ptys.at(-1)!.options.cwd).toBe('/other')
+  })
+
+  it('尚未静止、目录含空格或带 from 时不领取', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    ptys[0]!.emitData('loading')
+    const early = await m.open(req({ cwd: '/a' }), makeCtx())
+    expect(early.prewarmed).toBeUndefined()
+    await warmUp(ptys[0]!)
+    expect((await m.open(req({ cwd: '/my repo' }), makeCtx())).prewarmed).toBeUndefined()
+    expect((await m.open(req({ cwd: '/a', agent: { kind: 'claude', from: 'session-9' } }), makeCtx())).prewarmed).toBeUndefined()
+    expect(ptys[0]!.written).toEqual([])
+  })
+
+  it('专用目录的信任提示只确认一次；登录提示不代答、不领取', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    ptys[0]!.emitData('Do you trust the files in this folder?\r\n❯ 1. Yes, proceed')
+    await advance(300)
+    ptys[0]!.emitData('Do you trust the files in this folder?')
+    await advance(300)
+    expect(ptys[0]!.written).toEqual(['\r'])
+
+    ptys[0]!.emitData('Not logged in · Run /login')
+    await advance(3000)
+    expect((await m.open(req({ cwd: '/b' }), makeCtx())).prewarmed).toBeUndefined()
+    expect(ptys[0]!.written).toEqual(['\r'])
+  })
+
+  it('切换项目时先撤旧声明再发新声明，已就绪的 CLI 保留；全部撤销后宽限期满才结束', async () => {
+    const m = makeManager()
+    m.prewarm(declare({ cwd: '/a' }))
+    await advance(0)
+    m.prewarm(declare({ cwd: '/a', agents: [] }))
+    m.prewarm(declare({ cwd: '/b' }))
+    await advance(ROAMING_GRACE_MS)
+    expect(ptys).toHaveLength(1)
+    expect(ptys[0]!.killed).toBe(0)
+
+    m.prewarm(declare({ cwd: '/b', agents: [] }))
+    await advance(ROAMING_GRACE_MS - 1)
+    expect(ptys[0]!.killed).toBe(0)
+    await advance(1)
+    expect(ptys[0]!.killed).toBe(1)
+  })
+})
