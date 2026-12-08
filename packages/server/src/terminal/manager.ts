@@ -2,6 +2,7 @@
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
+import { TERM_HIBERNATE_DEFAULT_MS } from '@qn/protocol'
 import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -23,7 +24,10 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
+import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
+import { ClaudeHookTracker, type SecondaryActivity } from './claudeHookStatus'
+import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -127,8 +131,12 @@ export interface TerminalManagerOptions {
   agentLaunch?: Partial<AgentLaunchDeps>
   /** 跨项目 CLI 预热的专用空目录；不设则所有 Agent 都按项目预热 */
   roamingDir?: string
+  /** Agent 终端空闲休眠时长，0 关闭；缺省 30 分钟，客户端可经 term.hibernate 修改 */
+  hibernateMs?: number
   /** 确保专用目录存在（测试注入） */
   ensureRoamingDir?: (dir: string) => Promise<void>
+  /** Claude 终端的状态 Hook 通道；不设则只靠 OSC 7501 与输出推断 */
+  claudeHooks?: ClaudeHookChannel
 }
 
 interface Terminal {
@@ -166,8 +174,16 @@ interface Terminal {
   inference: AgentStatusInference
   /** CLI 自报的 OSC 7501 根记录；有记录时以它为准 */
   program: ProgramStatusTracker
+  /** Claude 经 HTTP Hook 上报的状态；收到过 Hook 时优先于其他来源 */
+  hooks: ClaudeHookTracker
+  /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
+  hookLease: ClaudeHookLease | null
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
+  /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
+  lastActiveAt: number
+  /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
+  hibernating?: true
   /** 输出里发现的本地服务地址（非隐藏终端） */
   urls: LocalUrlTracker
 }
@@ -203,6 +219,8 @@ export class TerminalManager {
   /** 关心终端列表的连接：运行状态变化要让侧栏等未接回终端的界面也能看到。 */
   private readonly listeners = new Set<WorkspaceContext>()
   private activityTimer: ReturnType<typeof setInterval> | null = null
+  private hibernateTimer: ReturnType<typeof setInterval> | null = null
+  private hibernateMs: number
   private resolveBackend: PtyBackendResolver
   private readonly env: NodeJS.ProcessEnv
   private readonly now: () => number
@@ -216,6 +234,7 @@ export class TerminalManager {
   private readonly roamingDir: string | undefined
   private readonly ensureRoamingDir: (dir: string) => Promise<void>
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
+  private readonly claudeHooks: ClaudeHookChannel | null
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -232,6 +251,17 @@ export class TerminalManager {
     this.agentLaunch = options.agentLaunch ?? {}
     this.roamingDir = options.roamingDir
     this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
+    this.claudeHooks = options.claudeHooks ?? null
+    this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
+  }
+
+  /** 设置空闲休眠时长（毫秒，0 关闭），对已在运行的终端同样生效；返回生效值。 */
+  setHibernate(idleMs: number): { idleMs: number } {
+    this.hibernateMs = idleMs
+    if (idleMs > 0) {
+      for (const term of this.terminals.values()) if (term.agent && term.proc) this.ensureHibernateTimer()
+    } else this.stopHibernateTimer()
+    return { idleMs }
   }
 
   private agentLaunchDeps(): AgentLaunchDeps {
@@ -299,7 +329,10 @@ export class TerminalManager {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
     term.activity.input(this.now())
-    term.inference.input(data.toString('utf8'))
+    term.lastActiveAt = this.now()
+    const text = data.toString('utf8')
+    term.inference.input(text)
+    term.hooks.input(text)
     term.proc.write(data)
     if (term.agent) this.refreshStatus(term)
     return { acceptedBytes: data.byteLength }
@@ -369,6 +402,7 @@ export class TerminalManager {
     this.stopped = true
     if (this.activityTimer) clearInterval(this.activityTimer)
     this.activityTimer = null
+    this.stopHibernateTimer()
     for (const term of this.terminals.values()) {
       if (term.flushTimer) clearTimeout(term.flushTimer)
       if (term.retentionTimer) clearTimeout(term.retentionTimer)
@@ -377,23 +411,44 @@ export class TerminalManager {
     }
     this.terminals.clear()
     this.clearPrewarm()
+    this.claudeHooks?.close()
   }
 
   private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
-    const plan = req.agent ? planAgentLaunch(req.agent, this.agentLaunchDeps()) : null
+    // Claude 的 Hook 事件先于终端对象到达也无妨：只有 SessionStart，绑定后再处理。
+    let hookTarget: Terminal | null = null
+    const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
+      ? await this.claudeHooks.lease((event) => {
+        if (hookTarget?.proc && hookTarget.hooks.event(event)) this.refreshStatus(hookTarget)
+      }).catch(() => null)
+      : null
+    let plan
+    try {
+      plan = req.agent ? planAgentLaunch(req.agent, this.agentLaunchDeps(), hookLease ?? undefined) : null
+    } catch (error) {
+      hookLease?.release()
+      throw error
+    }
     const shell = plan?.shell ?? req.shell ?? defaultShell(this.env)
     const args = plan?.args ?? req.args
-    const proc = await backend.spawn({
-      shell,
-      args,
-      cwd: req.cwd,
-      cols: req.cols,
-      rows: req.rows,
-      env: buildEnv(this.env, { ...req.env, ...plan?.env }, req.cols, req.rows),
-    })
+    let proc: PtyProcess
+    try {
+      proc = await backend.spawn({
+        shell,
+        args,
+        cwd: req.cwd,
+        cols: req.cols,
+        rows: req.rows,
+        env: buildEnv(this.env, { ...req.env, ...plan?.env }, req.cols, req.rows),
+      })
+    } catch (error) {
+      hookLease?.release()
+      throw error
+    }
     if (this.stopped) {
+      hookLease?.release()
       proc.kill()
       throw termError('term_spawn_failed', 'daemon 正在退出')
     }
@@ -424,12 +479,16 @@ export class TerminalManager {
       activity: new TerminalActivity(),
       inference: new AgentStatusInference(),
       program: new ProgramStatusTracker(),
+      hooks: new ClaudeHookTracker(),
+      hookLease,
       statusKey: '',
+      lastActiveAt: this.now(),
       urls: new LocalUrlTracker(),
     }
+    hookTarget = term
     term.statusKey = statusKey(this.status(term))
     // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
-    if (!term.hidden) this.terminals.set(id, term)
+    if (!term.hidden) this.register(term)
     proc.onData((chunk) => this.onData(term, chunk))
     proc.onExit((exit) => this.onExit(term, exit))
     return term
@@ -457,6 +516,7 @@ export class TerminalManager {
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
     if (!term.hidden) {
+      term.lastActiveAt = this.now()
       if (term.agent) {
         if (term.activity.output(this.now()) !== null) changed = true
         if (term.activity.busy) this.ensureActivityTimer()
@@ -479,9 +539,22 @@ export class TerminalManager {
     }
   }
 
-  /** 状态合并：有 CLI 自报的记录以它为准；否则 Agent 终端退回输出节奏推断，普通终端无状态。 */
+  /**
+   * 状态合并：Claude 的 Hook 最及时，收到过就以它为准（OSC 7501 或标题只用来识别中断与 Hook 不覆盖的工作）；
+   * 其次是 CLI 自报的记录；否则 Agent 终端退回输出节奏推断，普通终端无状态。
+   */
   private status(term: Terminal): TermAgentStatus | undefined {
     const root = term.program.root
+    if (term.hooks.active) {
+      const secondary: SecondaryActivity = root ? (root.state === 'working' ? 'working' : 'idle')
+        : term.inference.title
+      const hooked = term.hooks.resolve(secondary)
+      if (hooked) {
+        // 状态一致时带上 CLI 自报的一行说明
+        const msg = root && root.state === hooked.state ? root.msg : undefined
+        return { ...hooked, ...(msg ? { msg } : {}), source: 'hook' }
+      }
+    }
     if (root) return { state: root.state, ...(root.kind ? { kind: root.kind } : {}), ...(root.msg ? { msg: root.msg } : {}), source: 'program' }
     if (term.agent) return { ...term.inference.resolve(term.agent.kind, term.activity.busy), source: 'output' }
     return undefined
@@ -518,10 +591,13 @@ export class TerminalManager {
     // 进程已退出：自报状态与忙闲都作废
     term.program.reset()
     term.inference.reset()
+    term.hooks.reset()
+    term.hookLease?.release()
+    term.hookLease = null
     term.activity.busy = false
     this.refreshStatus(term)
     term.watcher?.('')
-    term.exit = { code: exit.code, signal: exit.signal }
+    term.exit = { code: exit.code, signal: exit.signal, ...(term.hibernating ? { reason: 'hibernated' as const } : {}) }
     term.exitedAt = this.now()
     if (term.hidden) {
       // 隐藏终端无人订阅，异常退出只触发退避重试；启动输出随丢弃的条目一起释放。
@@ -548,6 +624,8 @@ export class TerminalManager {
   }
 
   private dispose(term: Terminal): void {
+    term.hookLease?.release()
+    term.hookLease = null
     if (term.flushTimer) clearTimeout(term.flushTimer)
     if (term.retentionTimer) clearTimeout(term.retentionTimer)
     term.flushTimer = null
@@ -610,6 +688,46 @@ export class TerminalManager {
       clearInterval(this.activityTimer)
       this.activityTimer = null
     }
+  }
+
+  /** 终端对外可见：进入列表，空闲计时从此刻开始。 */
+  private register(term: Terminal): void {
+    term.lastActiveAt = this.now()
+    this.terminals.set(term.id, term)
+    if (term.agent) this.ensureHibernateTimer()
+  }
+
+  private ensureHibernateTimer(): void {
+    if (this.hibernateTimer || this.hibernateMs <= 0 || this.stopped) return
+    this.hibernateTimer = setInterval(() => this.tickHibernate(), HIBERNATE_TICK_MS)
+    this.hibernateTimer.unref?.()
+  }
+
+  private stopHibernateTimer(): void {
+    if (this.hibernateTimer) clearInterval(this.hibernateTimer)
+    this.hibernateTimer = null
+  }
+
+  /** 结束空闲过久的 Agent 终端；终端保留在列表里直到保留期结束，客户端看到退出原因。 */
+  private tickHibernate(): void {
+    const now = this.now()
+    let live = false
+    for (const term of this.terminals.values()) {
+      if (!term.agent || !term.proc) continue
+      const candidate = {
+        agent: true,
+        hidden: term.hidden,
+        alive: true,
+        closing: term.closing,
+        state: this.status(term)?.state,
+        lastActiveAt: term.lastActiveAt,
+      }
+      if (shouldHibernate(candidate, now, this.hibernateMs)) {
+        term.hibernating = true
+        term.proc.kill()
+      } else live = true
+    }
+    if (!live) this.stopHibernateTimer()
   }
 
   private subscribe(term: Terminal, ctx: WorkspaceContext): void {
@@ -991,7 +1109,7 @@ export class TerminalManager {
       // Codex 终端转对话按启动时间匹配会话；领取时刻才是用户可见的启动时间。
       term.startedAt = this.now()
       term.prewarmed = true
-      this.terminals.set(id, term)
+      this.register(term)
       // 声明仍有效时立即异步补一个同规格条目。
       if (this.hasValidDeclaration(key)) {
         this.startPrewarm(this.createPrewarmEntry(key, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
@@ -1094,7 +1212,7 @@ export class TerminalManager {
       term.rows = req.rows
       term.startedAt = this.now()
       term.prewarmed = true
-      this.terminals.set(id, term)
+      this.register(term)
       return term
     }
     if (term.proc) {

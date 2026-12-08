@@ -27,6 +27,7 @@ import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, to
 import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { useScheduleSync } from './features/schedule/scheduleStore'
 import { useTerminalPrewarm } from './features/terminal/terminalPrewarm'
+import { useTerminalHibernate } from './features/terminal/terminalHibernate'
 import { useKeepAwake } from './lib/keepAwake'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { currentTerminalScope, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
@@ -161,6 +162,7 @@ export default function App() {
   useWorkspaceWatch()
   useScheduleSync()
   useTerminalPrewarm()
+  useTerminalHibernate()
   useKeepAwake()
 
   useLayoutEffect(() => {

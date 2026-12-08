@@ -61,6 +61,18 @@ export function hasUnlistedAgentTerminal(
   return unlistedAgentTerminals(entries, threads, bindings).length > 0
 }
 
+/**
+ * 因空闲休眠退出、仍在 daemon 保留期里的 Agent 终端对应的会话键。
+ * Codex 新建会话的 id 只在本端认领结果里，须在认领随终端退出被清掉之前读取。
+ */
+export function hibernatedThreadKeys(terminals: readonly TermInfo[], bindings: Readonly<Record<string, string>>): string[] {
+  return terminals.flatMap((info) => {
+    if (info.alive || info.exit?.reason !== 'hibernated' || !info.agent) return []
+    const id = info.agent.sessionId ?? (info.agent.from && !info.agent.fork ? info.agent.from : bindings[info.termId])
+    return id ? [agentThreadKey(info.agent.kind, id)] : []
+  })
+}
+
 export function agentTerminalEntries(terminals: readonly TermInfo[]): AgentTerminalEntry[] {
   return terminals.flatMap((info) => info.agent && info.alive ? [{
     termId: info.termId,
@@ -131,6 +143,10 @@ type AgentTerminalsState = {
   status: Record<string, Record<string, TermAgentStatus>>
   /** 目标 → 终端输出里发现的本地服务地址，旧的在前 */
   urls: Record<string, Record<string, string[]>>
+  /** 目标 → 本次运行期间因空闲休眠结束的会话（键同 links），重新在终端里打开后移除 */
+  hibernated: Record<string, Record<string, true>>
+  /** 目标 → 本轮完成后已在界面上看过的终端；状态离开 done 时移除，下一轮完成重新提示 */
+  seen: Record<string, Record<string, true>>
   /** 递增后立即重新同步，用于终端面板新建或关闭标签之后 */
   revision: number
   setEntries: (targetId: string, entries: AgentTerminalEntry[]) => void
@@ -139,8 +155,16 @@ type AgentTerminalsState = {
   /** 用 term.list 的结果整体替换该目标的状态与地址 */
   syncTerminals: (targetId: string, terminals: readonly TermInfo[]) => void
   setStatus: (targetId: string, termId: string, status: TermAgentStatus | undefined) => void
+  /** 终端在界面上可见：已完成的结果记为看过 */
+  markSeen: (targetId: string, termIds: readonly string[]) => void
   addUrl: (targetId: string, termId: string, url: string) => void
   bump: () => void
+}
+
+/** 只保留仍处于完成状态的已看记录。 */
+export function keepSeen(seen: Readonly<Record<string, true>> | undefined, terminals: readonly TermInfo[]): Record<string, true> {
+  const done = new Set(terminals.filter((info) => info.status?.state === 'done').map((info) => info.termId))
+  return Object.fromEntries(Object.keys(seen ?? {}).filter((termId) => done.has(termId)).map((termId) => [termId, true as const]))
 }
 
 /** 目标上已加载的会话；本客户端在对话里创建或打开过的 Codex 会话不参与终端认领。 */
@@ -162,6 +186,8 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   busy: {},
   status: {},
   urls: {},
+  hibernated: {},
+  seen: {},
   revision: 0,
   setEntries: (targetId, entries) => {
     const busy = Object.fromEntries(entries.filter((entry) => entry.busy).map((entry) => [entry.termId, true]))
@@ -173,6 +199,11 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     const { links, bindings } = bindAgentTerminals(state.entries[targetId] ?? [], targetThreads(targetId), state.bindings[targetId] ?? {})
     // 记住在终端里运行过的会话，CLI 关闭后侧栏仍保留灰色终端图标。
     useThreadPrefs.getState().markTerminal(targetId, Object.keys(links))
+    const asleep = state.hibernated[targetId]
+    if (asleep && Object.keys(links).some((key) => key in asleep)) {
+      const rest = Object.fromEntries(Object.entries(asleep).filter(([key]) => !(key in links)))
+      set({ hibernated: { ...state.hibernated, [targetId]: rest } })
+    }
     if (JSON.stringify(links) === JSON.stringify(state.links[targetId] ?? {})
       && JSON.stringify(bindings) === JSON.stringify(state.bindings[targetId] ?? {})) return
     set({ links: { ...state.links, [targetId]: links }, bindings: { ...state.bindings, [targetId]: bindings } })
@@ -182,8 +213,13 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     set((state) => ({ busy: { ...state.busy, [targetId]: { ...state.busy[targetId], [termId]: busy } } }))
   },
   syncTerminals: (targetId, terminals) => set((state) => ({
+    hibernated: { ...state.hibernated, [targetId]: {
+      ...state.hibernated[targetId],
+      ...Object.fromEntries(hibernatedThreadKeys(terminals, state.bindings[targetId] ?? {}).map((key) => [key, true as const])),
+    } },
     busy: { ...state.busy, [targetId]: Object.fromEntries(terminals.filter((info) => info.busy).map((info) => [info.termId, true])) },
     status: { ...state.status, [targetId]: Object.fromEntries(terminals.flatMap((info) => info.status ? [[info.termId, info.status]] : [])) },
+    seen: { ...state.seen, [targetId]: keepSeen(state.seen[targetId], terminals) },
     urls: { ...state.urls, [targetId]: Object.fromEntries(terminals.flatMap((info) => info.urls?.length ? [[info.termId, info.urls]] : [])) },
   })),
   setStatus: (targetId, termId, status) => {
@@ -191,8 +227,18 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     if (JSON.stringify(current) === JSON.stringify(status)) return
     set((state) => {
       const { [termId]: _previous, ...rest } = state.status[targetId] ?? {}
-      return { status: { ...state.status, [targetId]: status ? { ...rest, [termId]: status } : rest } }
+      const next = { status: { ...state.status, [targetId]: status ? { ...rest, [termId]: status } : rest } }
+      // 开始新一轮或进程退出：下次完成时重新提示。
+      if (status?.state === 'done' || !state.seen[targetId]?.[termId]) return next
+      const { [termId]: _seen, ...seen } = state.seen[targetId]
+      return { ...next, seen: { ...state.seen, [targetId]: seen } }
     })
+  },
+  markSeen: (targetId, termIds) => {
+    const state = get()
+    const fresh = termIds.filter((termId) => state.status[targetId]?.[termId]?.state === 'done' && !state.seen[targetId]?.[termId])
+    if (!fresh.length) return
+    set({ seen: { ...state.seen, [targetId]: { ...state.seen[targetId], ...Object.fromEntries(fresh.map((termId) => [termId, true as const])) } } })
   },
   addUrl: (targetId, termId, url) => set((state) => ({
     urls: { ...state.urls, [targetId]: { ...state.urls[targetId], [termId]: rememberTerminalUrl(state.urls[targetId]?.[termId], url) } },
@@ -203,6 +249,11 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
 /** 终端里 Agent 的状态；没有时为 undefined。 */
 export function useTerminalStatus(targetId: string, termId: string | undefined): TermAgentStatus | undefined {
   return useAgentTerminals((state) => termId ? state.status[targetId]?.[termId] : undefined)
+}
+
+/** 本轮完成的结果是否已在界面上看过。 */
+export function useTerminalSeen(targetId: string, termId: string | undefined): boolean {
+  return useAgentTerminals((state) => termId ? state.seen[targetId]?.[termId] === true : false)
 }
 
 /**
@@ -257,6 +308,11 @@ export function useUnlistedAgentTerminals(
 /** 列表行对应的运行中终端；没有时为 null。 */
 export function useAgentTerminalLink(targetId: string, agent: AgentKind, threadId: string) {
   return useAgentTerminals((state) => state.links[targetId]?.[agentThreadKey(agent, threadId)] ?? null)
+}
+
+/** 列表行的会话是否在本次运行期间因空闲休眠结束了终端。 */
+export function useAgentTerminalHibernated(targetId: string, agent: AgentKind, threadId: string): boolean {
+  return useAgentTerminals((state) => state.hibernated[targetId]?.[agentThreadKey(agent, threadId)] === true)
 }
 
 /** 终端里的 CLI 是否正在工作。 */

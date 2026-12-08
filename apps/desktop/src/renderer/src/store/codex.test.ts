@@ -385,6 +385,33 @@ describe('归档会话', () => {
     ])
   })
 
+  it('归档前发出的列表请求晚到时，不把已归档的对话加回侧栏', async () => {
+    const store = useCodex.getState
+    const scope = { targetId: 'local', cwd: '/work' }
+    const fresh = oldThread('fresh')
+    const kept = oldThread('kept')
+    useCodex.setState({
+      currentCwd: scope.cwd,
+      threadLists: { [threadListKey(scope)]: { ...scope, threads: toThreadSummaries([fresh, kept]), loading: false, error: null } },
+    })
+    // 模拟新建对话后触发的列表刷新：请求已发出，回包仍带着随后被归档的会话。
+    let releaseList: (() => void) | null = null
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method !== 'thread/list' || params?.agent !== 'codex') return fakeCall(method, params)
+      releaseList = () => emitRecv({ id: msg.id, result: { data: [fresh, kept] } }, params.agent, params.targetId)
+      return {}
+    })
+    const refreshing = store().refreshThreads(scope)
+    await vi.waitFor(() => expect(releaseList).not.toBeNull())
+
+    await expect(store().archiveThread(fresh.id, 'codex')).resolves.toBe(true)
+    releaseList!()
+    await refreshing
+
+    expect(threadListFor(store(), scope.targetId, scope.cwd)?.threads.map(({ id }) => id)).toEqual([kept.id])
+  })
+
   it.each([
     { agent: 'codex', flag: 'waitingOnApproval' },
     { agent: 'codex', flag: 'waitingOnUserInput' },

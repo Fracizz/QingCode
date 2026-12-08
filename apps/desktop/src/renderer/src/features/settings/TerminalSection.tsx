@@ -10,8 +10,9 @@ import { SETTINGS_AGENT_INFO, TERMINAL_GPU_OPTIONS, agentPrefs, isTerminalGpuAcc
 import { useSettings } from './settingsStore'
 import { Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
 import { TerminalShortcutsSetting } from './TerminalShortcutsSetting'
+import { TERMINAL_HIBERNATE_MINUTES, terminalHibernateMinutes } from '../../../../shared/terminalHibernate'
 
-// 终端设置：全局的 GPU 渲染档位与快捷键栏，以及目标级的「在终端中打开」与终端预热。
+// 终端设置：全局的 GPU 渲染档位与快捷键栏，以及目标级的「在终端中打开」、终端预热与空闲休眠。
 // 字体与字号仍在「外观」里与其他区域统一调整。
 export function TerminalSection({ visible }: { visible: (itemId: string) => boolean }) {
   const settings = useSettings((state) => state.settings)
@@ -31,7 +32,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
   }
 
   const gpu = resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration)
-  const showTargetRows = visible('terminalMode') || visible('terminalPrewarm')
+  const showTargetRows = visible('terminalMode') || visible('terminalPrewarm') || visible('terminalHibernate')
 
   return (
     <div className="space-y-3">
@@ -77,6 +78,20 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
                 onChange={(enabled) => void update({ terminalPrewarm: { [target.id]: enabled } })}>
                 {t('开启')}
               </Checkbox>
+            </SettingRow>
+          )}
+          {visible('terminalHibernate') && (
+            <SettingRow {...settingText('terminalHibernate')} controlClassName="sm:w-auto">
+              <Segmented
+                ariaLabel={settingText('terminalHibernate').title}
+                value={terminalHibernateMinutes(settings, target.id)}
+                options={TERMINAL_HIBERNATE_MINUTES.map((minutes) => ({
+                  value: minutes,
+                  label: minutes === 0 ? t('不休眠') : t('{n} 分钟', { n: minutes }),
+                  disabled: !settingsLoaded,
+                }))}
+                onChange={(minutes) => void update({ terminalHibernate: { [target.id]: minutes } })}
+              />
             </SettingRow>
           )}
         </div>

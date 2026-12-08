@@ -72,3 +72,28 @@ describe('推断状态', () => {
     expect(inf.resolve('claude', false)).toEqual({ state: 'idle' })
   })
 })
+
+describe('对话框先于标题画出', () => {
+  it('标题转为空闲前的最后一块输出参与识别，不必等下一次重绘', () => {
+    const inf = new AgentStatusInference()
+    inf.input('pick\r')
+    inf.output('claude', title('◐ pick'), true)
+    inf.resolve('claude', true)
+    // 对话框与标题分在两块到达：先画对话框，标题随后才转为 ✳
+    inf.output('claude', 'Which one?\r\n❯ 1. A\r\n  2. B\r\nEnter to select · Esc to cancel', true)
+    inf.output('claude', title('✳ pick'), false)
+    expect(inf.resolve('claude', false)).toEqual({ state: 'blocked', kind: 'question' })
+  })
+
+  it('终端自动应答不清除完成', () => {
+    const inf = new AgentStatusInference()
+    inf.input('hi\r')
+    inf.output('claude', title('◐ hi'), true)
+    inf.resolve('claude', true)
+    inf.output('claude', title('✳ hi'), false)
+    expect(inf.resolve('claude', false)).toEqual({ state: 'done' })
+    inf.input('\x1b[I')
+    inf.input('\x1b[5;1R')
+    expect(inf.resolve('claude', false)).toEqual({ state: 'done' })
+  })
+})

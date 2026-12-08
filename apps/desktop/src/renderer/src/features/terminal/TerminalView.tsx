@@ -25,6 +25,7 @@ import { formatTerminalPaths, terminalExportName, terminalShell } from './termin
 import { prepareTerminalAttachments, TerminalAttachmentError } from './terminalAttachmentUpload'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { TerminalAttachmentsButton } from './TerminalAttachmentsButton'
+import { TerminalFileLinkCard, useFileLinkHover } from './TerminalFileLinkCard'
 
 export default function TerminalView({
   targetId,
@@ -75,6 +76,7 @@ export default function TerminalView({
     searchInput.current?.focus()
   }
 
+  const fileLink = useFileLinkHover()
   const attachmentKey = terminalAttachmentKey(targetId, info.termId)
   /**
    * 在文件查看面板打开目标机上的文件；附件预览与 Ctrl+单击终端链接共用。
@@ -103,6 +105,7 @@ export default function TerminalView({
       onClearOutput: () => setQuery(''),
       displayServer: () => useSettings.getState().appInfo?.displayServer,
       customKey: (event) => terminalKeyForEvent(event),
+      onFileLinkHover: fileLink.onLinkHover,
     })
     session.current = mounted
     return () => {
@@ -118,6 +121,7 @@ export default function TerminalView({
     if (!visible) {
       setMenu(null)
       setDropActive(false)
+      fileLink.close()
     }
   }, [visible])
   // 分屏里切换当前块（键盘切换标签或点选）时把焦点交给它。
@@ -218,7 +222,8 @@ export default function TerminalView({
   }
   const remote = targetId !== 'local'
   const exitLabel = status.exit && (
-    status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
+    status.exit.reason === 'hibernated' ? t('已休眠：空闲超过设定时长，会话已保存。可在对话列表中打开并在终端中继续。')
+      : status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
       : status.exit.code !== null ? t('终端已退出（退出码 {code}）', { code: status.exit.code }) : t('终端已退出')
   )
 
@@ -403,6 +408,10 @@ export default function TerminalView({
         >
           {null}
         </Modal>
+      )}
+      {fileLink.hover && visible && (
+        <TerminalFileLinkCard hover={fileLink.hover} cardProps={fileLink.cardProps} onClose={fileLink.close}
+          onOpen={(location) => session.current?.openFileLocation(location)} />
       )}
     </div>
   )

@@ -23,7 +23,8 @@ import { PopoverContent, PopoverRoot, PopoverTrigger, Tip } from './primitives'
 import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
-const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
+const MODEL_LIST_RETRY_MS = 3_000
+const triggerClass ='qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
@@ -88,7 +89,8 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
 
   // 会话切换中途的 model/list 偶尔失败且之后没有依赖变化触发重拉，按钮会一直停在通用名称；打开选择器时自动重试。
   // 每次打开只重试一次，仍失败就交给列表里的“重试”，避免失败与重拉来回循环。
-  const failedEmpty = !!list?.error && !list.loading && list.models.length === 0
+  const models = list?.models ?? []
+  const failedEmpty = !!list?.error && !list.loading && models.length === 0
   const retriedOnOpen = useRef(false)
   useEffect(() => {
     if (!open) {
@@ -101,7 +103,19 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     }
   }, [open, rpc, failedEmpty, load, targetId, agent])
 
-  const models = list?.models ?? []
+  // 不打开选择器时按钮也会停在通用名称“模型”：失败后稍等自动重拉一次（会话刚切换时多半已就绪）。
+  // 每个 rpc 只自动重试一次，成功拿到列表后清零，之后再失败还能再试。
+  const autoRetried = useRef<unknown>(null)
+  useEffect(() => {
+    if (models.length > 0) autoRetried.current = null
+    if (!rpc || !failedEmpty || autoRetried.current === rpc) return
+    const timer = setTimeout(() => {
+      autoRetried.current = rpc
+      void load(targetId, agent, rpc, true)
+    }, MODEL_LIST_RETRY_MS)
+    return () => clearTimeout(timer)
+  }, [rpc, failedEmpty, models.length, load, targetId, agent])
+
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)

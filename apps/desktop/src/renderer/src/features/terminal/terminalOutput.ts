@@ -52,6 +52,7 @@ export function terminalFileLinks(
   bufferLineNumber: number,
   cwd: string,
   activate: (event: MouseEvent, location: FileLocation) => void,
+  hover?: (event: MouseEvent, location: FileLocation | null) => void,
 ): ILink[] {
   const { cols } = terminal
   const buffer = terminal.buffer.active
@@ -105,6 +106,7 @@ export function terminalFileLinks(
       text: match.raw,
       range: { start: { x: start.x, y: start.y }, end: { x: end.x + end.width - 1, y: end.y } },
       activate: (event) => activate(event, location),
+      ...(hover ? { hover: (event: MouseEvent) => hover(event, location), leave: (event: MouseEvent) => hover(event, null) } : {}),
     })
   }
   return links

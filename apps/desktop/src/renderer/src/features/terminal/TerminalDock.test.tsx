@@ -95,6 +95,12 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     await act(() => dock.focus({ ...project, termId: 'old' }))
     expect(selectedTab()).toBe('sh 1')
     expect(useTerminalDock.getState().focusRequest).toBeNull()
+    // 排在后面的隐藏标签页外壳同样铺满区域，必须不接收点击，否则会盖住当前终端和它的快捷键栏。
+    const shells = [...host.querySelectorAll('[data-terminal-input][aria-hidden]')].map((view) => view.parentElement!)
+    expect(shells.length).toBeGreaterThan(1)
+    expect(shells.map((shell) => shell.classList.contains('pointer-events-none')))
+      .toEqual(shells.map((shell) => shell.querySelector('[aria-hidden="true"][data-terminal-input]') !== null))
+    expect(shells.filter((shell) => !shell.classList.contains('pointer-events-none'))).toHaveLength(1)
     await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="bash 3"]')!.click())
 
     const scope = terminalScope(project.targetId, project.cwd)

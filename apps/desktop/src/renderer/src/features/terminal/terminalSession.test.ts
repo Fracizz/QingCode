@@ -4,6 +4,13 @@ import type { ILinkProvider } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountTerminalSession, type TerminalStatus } from './terminalSession'
 
+type LinkHandler = {
+  allowNonHttpProtocols?: boolean
+  activate: (event: MouseEvent, uri: string) => void
+  hover?: (event: MouseEvent, uri: string) => void
+  leave?: (event: MouseEvent, uri: string) => void
+}
+
 const mocked = vi.hoisted(() => {
   class FakeTerminal {
     cols = 80
@@ -15,7 +22,7 @@ const mocked = vi.hoisted(() => {
     onInput = (_data: string) => {}
     onKey = (_event: KeyboardEvent) => true
     linkProvider?: ILinkProvider
-    linkHandler?: { activate: (event: MouseEvent, uri: string) => void }
+    linkHandler?: LinkHandler
     hasSelection = vi.fn(() => false)
     oscHandlers = new Map<number, (data: string) => boolean>()
     parser = {
@@ -64,7 +71,7 @@ const mocked = vi.hoisted(() => {
   const state = { current: null as FakeTerminal | null }
   return {
     Terminal: class extends FakeTerminal {
-      constructor(options: { linkHandler?: { activate: (event: MouseEvent, uri: string) => void } }) {
+      constructor(options: { linkHandler?: LinkHandler }) {
         super()
         this.linkHandler = options.linkHandler
         state.current = this
@@ -189,6 +196,31 @@ describe('桌面终端连接', () => {
 
     activate('https://example.com', false)
     expect(windowOpen).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer')
+    session.dispose()
+  })
+
+  it('OSC 8 放开非 http 协议，悬停文件链接时通知界面，卡片打开不需要修饰键', async () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' }, open: vi.fn() })
+    const open = vi.fn<(location: FileLocation) => void>()
+    const onFileLinkHover = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, () => {}, () => {}, undefined, open, { onFileLinkHover })
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    // xterm 默认丢弃 file: 等非 http(s) 链接，`[Image #1]` 因此无法点击。
+    expect(terminal.linkHandler?.allowNonHttpProtocols).toBe(true)
+    const event = { clientX: 30, clientY: 40 } as MouseEvent
+
+    terminal.linkHandler?.hover?.(event, 'https://example.com')
+    expect(onFileLinkHover).not.toHaveBeenCalled()
+    terminal.linkHandler?.hover?.(event, 'file:///tmp/claude/images/1.png')
+    expect(onFileLinkHover).toHaveBeenLastCalledWith({ location: { path: '/tmp/claude/images/1.png' }, x: 30, y: 40 })
+    terminal.linkHandler?.leave?.(event, 'file:///tmp/claude/images/1.png')
+    expect(onFileLinkHover).toHaveBeenLastCalledWith(null)
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    session.openFileLocation({ path: '/tmp/claude/images/1.png' })
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ path: '/tmp/claude/images/1.png' })
     session.dispose()
   })
 

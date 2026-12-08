@@ -240,6 +240,7 @@ export function mountTerminal(
         exit: {
           code: typeof payload.code === 'number' ? payload.code : null,
           signal: typeof payload.signal === 'string' ? payload.signal : null,
+          ...(payload.reason === 'hibernated' ? { reason: 'hibernated' as const } : {}),
         },
         writable: false,
       })

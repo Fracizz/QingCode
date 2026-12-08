@@ -5,6 +5,7 @@
 // 只能靠标题与输出推断。合规：只读输出，不写入任何输入（docs/agent-adapters.md §2.2）。
 // 日志约束：标题与屏幕文字可能含提示词内容，本文件不输出任何日志。
 import type { AgentKind } from '@qn/protocol'
+import { isTerminalReply } from './claudeHookStatus'
 import type { TermAgentBlockKind, TermAgentState } from './types'
 
 /** 标题标记的分类；null 表示标题不是 Agent 状态标记（如 Shell 自己的标题）。 */
@@ -104,6 +105,8 @@ export class AgentStatusInference {
   title: TitleActivity = null
   /** 最近一次转为不工作后的可见输出，用来识别对话框 */
   private tail = ''
+  /** 工作中最后一块输出的可见文字 */
+  private lastWorkingText = ''
   /** 用户提交过输入（回车）：此后从工作转为空闲才算一轮完成，避免启动重绘被当成完成 */
   private submitted = false
   /** 本轮提交后出现过工作状态：对话框只在 Agent 运行途中弹出才算等待，排除用户自己打开的选择菜单 */
@@ -120,9 +123,15 @@ export class AgentStatusInference {
       this.title = next
     }
     if (this.working(cadenceBusy)) {
-      // 工作中的输出不参与对话框识别：对话框出现时 Claude 的标题已回到空闲标记。
+      // 工作中的输出不参与对话框识别，只记下最后一块：对话框可能先画出、标题随后才转为空闲，
+      // 转为空闲时以这一块开头，不必等下一次重绘才识别出来。
       this.tail = ''
+      this.lastWorkingText = visibleText(text).slice(-TAIL_CHARS)
       return changed
+    }
+    if (this.lastWorkingText) {
+      this.tail = this.lastWorkingText
+      this.lastWorkingText = ''
     }
     if (kind !== 'claude' || this.title !== 'idle') return changed
     const before = detectClaudeDialog(this.tail)
@@ -132,18 +141,23 @@ export class AgentStatusInference {
 
   /** 记录用户输入。回车、Esc 或数字键都可能回答了对话框，清空已识别的文字。 */
   input(data: string): void {
-    this.done = false
+    // 终端自动回复的查询应答、焦点进出与方向键不代表用户处理了结果。
+    if (!isTerminalReply(data)) this.done = false
     if (data.includes('\r')) {
       this.submitted = true
       this.workedSinceSubmit = false
     }
-    if (data.includes('\r') || data === '\x1b' || /^\d$/.test(data)) this.tail = ''
+    if (data.includes('\r') || data === '\x1b' || /^\d$/.test(data)) {
+      this.tail = ''
+      this.lastWorkingText = ''
+    }
   }
 
   /** 进程退出或终端复位时清空推断。 */
   reset(): void {
     this.title = null
     this.tail = ''
+    this.lastWorkingText = ''
     this.submitted = false
     this.workedSinceSubmit = false
     this.lastWorking = false

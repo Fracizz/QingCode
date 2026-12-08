@@ -36,7 +36,11 @@ export type TerminalSessionHooks = {
   customKey?: (event: KeyboardEvent) => TerminalKeyInput | null
   /** 附件路径成功粘贴进终端后通知界面记入附件列表。 */
   onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>) => void
+  /** 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。 */
+  onFileLinkHover?: (hover: TerminalFileLinkHover | null) => void
 }
+
+export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number }
 
 export type { TerminalKeyInput } from './terminalKeySender'
 
@@ -138,10 +142,17 @@ export function mountTerminalSession(
     scrollback: 3000,
     theme: terminalTheme(host),
     // OSC 8 超链接：网址照旧打开；file: 目标（如 Claude Code 的 `[Image #1]`）交给文件查看面板。
+    // xterm 默认丢弃非 http(s) 的 OSC 8 链接，需显式放开；其他协议在 openOscFileLink 里忽略。
     linkHandler: {
+      allowNonHttpProtocols: true,
       activate: (event, uri) => {
         if (!openLink(event, uri)) openOscFileLink(event, uri)
       },
+      hover: (event, uri) => {
+        const location = terminalOscFileLocation(uri, info.cwd)
+        if (location) hoverFileLink(event, location)
+      },
+      leave: (event) => hoverFileLink(event, null),
     },
   })
   const fit = new FitAddon()
@@ -248,12 +259,9 @@ export function mountTerminalSession(
   const reportError = (err: unknown, fallback: string) => update({ error: translateMessage(friendlyError(err, fallback)) })
 
   let latestClick = 0
-  /** Ctrl/Cmd+单击打开终端里的文件；与正文路径识别共用同一手势与目录检查。 */
-  const openTerminalFile = (event: MouseEvent, location: FileLocation) => {
-    if (!onOpenFile) return
-    const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
-    if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
-    event.preventDefault()
+  /** 先确认目标不是目录再交给文件查看面板；链接卡片里的「打开文件」也走这里。 */
+  const openFileLocation = (location: FileLocation) => {
+    if (!onOpenFile || !visible) return
     const click = ++latestClick
     const version = visibilityVersion
     const current = () => !disposed && visible && click === latestClick && version === visibilityVersion
@@ -266,6 +274,20 @@ export function mountTerminalSession(
     })
   }
 
+  /** Ctrl/Cmd+单击打开终端里的文件；与正文路径识别共用同一手势与目录检查。 */
+  const openTerminalFile = (event: MouseEvent, location: FileLocation) => {
+    if (!onOpenFile) return
+    const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
+    if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
+    event.preventDefault()
+    openFileLocation(location)
+  }
+
+  function hoverFileLink(event: MouseEvent, location: FileLocation | null) {
+    if (!onOpenFile || !hooks.onFileLinkHover) return
+    hooks.onFileLinkHover(location && visible ? { location, x: event.clientX, y: event.clientY } : null)
+  }
+
   function openOscFileLink(event: MouseEvent, uri: string) {
     const location = terminalOscFileLocation(uri, info.cwd)
     if (location) openTerminalFile(event, location)
@@ -273,7 +295,7 @@ export function mountTerminalSession(
 
   if (onOpenFile) {
     terminal.registerLinkProvider({
-      provideLinks: (row, callback) => callback(terminalFileLinks(terminal, row, info.cwd, openTerminalFile)),
+      provideLinks: (row, callback) => callback(terminalFileLinks(terminal, row, info.cwd, openTerminalFile, hoverFileLink)),
     })
   }
 
@@ -369,9 +391,10 @@ export function mountTerminalSession(
         else if (chunk.seq > lastSeq + 1) attach()
         else writeOutput(chunk)
       }),
-      onTerminalEvent<TermExitEvt>('term.exit', ({ code, signal }) => {
-        if (pending) exitDuringAttach = { code, signal }
-        update({ writable: false, exit: { code, signal } })
+      onTerminalEvent<TermExitEvt>('term.exit', ({ code, signal, reason }) => {
+        const exit: TermExitInfo = { code, signal, ...(reason ? { reason } : {}) }
+        if (pending) exitDuringAttach = exit
+        update({ writable: false, exit })
       }),
       onTerminalEvent<TermResizedEvt>('term.resized', (dimensions) => {
         resizeDuringAttach = dimensions
@@ -642,6 +665,7 @@ export function mountTerminalSession(
       terminal.focus()
     },
     attach,
+    openFileLocation,
     dismissError: () => update({ error: null }),
     dispose() {
       publishSnapshot()

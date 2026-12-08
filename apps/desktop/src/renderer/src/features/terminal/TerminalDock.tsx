@@ -255,6 +255,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const titles = useAgentTerminalTitles(targetId)
   const agentBusy = useAgentTerminals((state) => state.busy[targetId])
   const termStatus = useAgentTerminals((state) => state.status[targetId])
+  const termSeen = useAgentTerminals((state) => state.seen[targetId])
   const termUrls = useAgentTerminals((state) => state.urls[targetId])
   // 当前块最近发现的本地服务地址，一键在内置浏览器预览（SSH 目标由预览面板自动转发端口）。
   const activeUrl = activeId ? termUrls?.[activeId]?.at(-1) : undefined
@@ -298,6 +299,13 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     if (error && mounted.current) setWarning({ scope, message: error })
   }
   const activeGroup = splitGroupOf(splits, activeId)
+  // 面板展开时当前可见的终端（分屏按整组）：本轮完成的结果记为看过，侧栏与标签不再提示。
+  const visibleIds = open && activeId ? (activeGroup?.ids ?? [activeId]) : []
+  const visibleKey = visibleIds.join(' ')
+  const visibleDone = visibleIds.some((id) => termStatus?.[id]?.state === 'done')
+  useEffect(() => {
+    if (visibleKey && visibleDone) useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
+  }, [targetId, visibleKey, visibleDone])
   // 当前可见的块里有 Agent 终端时显示资源底栏；分屏按整组判断，避免切换焦点时底栏忽隐忽现。
   const showsAgent = (activeGroup?.ids ?? [activeId]).some((id) => tabs.some((tab) => tab.termId === id && tab.agent))
   // 终端按目标与工作目录划分，底栏优先显示对应项目的名称，没有登记的目录直接显示路径。
@@ -391,7 +399,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         {(() => {
           // 有 CLI 自报的状态时按它显示；否则沿用按输出节奏推断的运行中。
           const status = termStatus?.[info.termId]
-          const mark = status ? terminalStatusMark(status, active) : agentBusy?.[info.termId] ? 'working' : null
+          const mark = status ? terminalStatusMark(status, active, termSeen?.[info.termId] === true) : agentBusy?.[info.termId] ? 'working' : null
           if (!mark) return null
           const tip = terminalStatusLabel(status) ?? t('运行中')
           return (
@@ -567,13 +575,15 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         {tabs.map((info) => {
           const pane = paneLayout.get(info.termId)
           const focused = info.termId === activeId
+          const visible = open && (pane !== undefined || focused)
           return (
             <div key={`${info.termId}:${info.startedAt}`} style={pane?.style}
-              className={cn('absolute', !pane && 'inset-0', pane && pane.index > 0
+              // 隐藏的标签页外壳也铺满整块区域，不关掉命中会盖住排在它前面的当前终端，快捷键栏和终端都点不动。
+              className={cn('absolute', !pane && 'inset-0', !visible && 'pointer-events-none', pane && pane.index > 0
                 && (activeGroup?.direction === 'row' ? 'border-l border-qn-border' : 'border-t border-qn-border'))}>
               {pane && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-qn-accent" />}
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
-                visible={open && (pane !== undefined || focused)} focused={focused}
+                visible={visible} focused={focused}
                 onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost} />
             </div>
           )

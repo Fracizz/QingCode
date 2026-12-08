@@ -14,6 +14,8 @@ describe('terminalStatus', () => {
     expect(terminalStatusMark({ state: 'blocked', kind: 'permission', source: 'program' }, true)).toBe('blocked')
     expect(terminalStatusMark({ state: 'done', source: 'program' }, true)).toBeNull()
     expect(terminalStatusMark({ state: 'done', source: 'program' }, false)).toBe('done')
+    // 看过之后切到别的标签也不再提示
+    expect(terminalStatusMark({ state: 'done', source: 'hook' }, false, true)).toBeNull()
     expect(terminalStatusMark({ state: 'idle', source: 'program' }, false)).toBeNull()
     expect(terminalStatusMark(undefined, false)).toBeNull()
   })
@@ -29,7 +31,9 @@ describe('terminalStatus', () => {
     expect(terminalThreadStatus({ state: 'blocked', kind: 'permission', source: 'program' })).toBe('pending')
     expect(terminalThreadStatus({ state: 'blocked', source: 'program' })).toBe('input')
     expect(terminalThreadStatus({ state: 'error', source: 'program' })).toBe('failed')
-    expect(terminalThreadStatus({ state: 'done', source: 'program' })).toBeNull()
+    // 完成后终端还没被看到时与对话一样显示「有新结果」，看过后不再提示
+    expect(terminalThreadStatus({ state: 'done', source: 'hook' })).toBe('unread')
+    expect(terminalThreadStatus({ state: 'done', source: 'hook' }, true)).toBeNull()
   })
 
   it('本地地址：0.0.0.0 换成 localhost，保留最近 5 个', () => {

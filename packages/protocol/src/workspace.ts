@@ -289,17 +289,28 @@ export type TermExitInfo = {
   code: number | null
   /** 信号名，如 'SIGHUP' */
   signal: string | null
+  /** hibernated：daemon 因 Agent 终端长时间空闲自动结束了 CLI，会话已由官方程序保存，可按会话 id 接续 */
+  reason?: 'hibernated'
 }
+
+/** Agent 终端空闲自动休眠的默认时长：30 分钟。 */
+export const TERM_HIBERNATE_DEFAULT_MS = 30 * 60 * 1000
+/** term.hibernate 允许的非零最小值与最大值，0 表示关闭。 */
+export const TERM_HIBERNATE_MIN_MS = 60 * 1000
+export const TERM_HIBERNATE_MAX_MS = 7 * 24 * 60 * 60 * 1000
+
+/** term.hibernate：设置 daemon 的 Agent 终端空闲休眠时长（毫秒），0 关闭；daemon 未收到时按默认值 */
+export type TermHibernateParams = { idleMs: number }
 
 export type TermAgentState = 'idle' | 'working' | 'blocked' | 'done' | 'error'
 export type TermAgentBlockKind = 'permission' | 'question' | 'auth'
-/** 终端里 Agent 的运行状态；program 来自 CLI 自报的 OSC 7501，output 来自输出节奏推断 */
+/** 终端里 Agent 的运行状态；hook 来自 Claude 的 HTTP Hook，program 来自 CLI 自报的 OSC 7501，output 来自输出节奏推断 */
 export type TermAgentStatus = {
   state: TermAgentState
   kind?: TermAgentBlockKind
   /** CLI 自报的一行说明，已去控制字符，最长 200 字 */
   msg?: string
-  source: 'program' | 'output'
+  source: 'hook' | 'program' | 'output'
 }
 
 export type TermInfo = {
@@ -401,6 +412,8 @@ export interface WorkspaceMethods {
   /** 上传屏幕快照供缓冲截断后的接回使用；seq 比已存快照旧时 stored:false */
   'term.snapshot': { params: { termId: string } & TermSnapshot; result: { stored: boolean } }
   'term.list': { params: Record<string, never>; result: { terminals: TermInfo[] } }
+  /** daemon 级设置，对全部 Agent 终端生效；返回生效值 */
+  'term.hibernate': { params: TermHibernateParams; result: { idleMs: number } }
 }
 
 // ---- 运行配置 run.*（兼容旧版 .qingcode/run.json） ----
