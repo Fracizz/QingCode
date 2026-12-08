@@ -51,6 +51,8 @@ export type ScheduleRun = {
   status: ScheduleRunStatus
   threadId?: string
   reason?: ScheduleRunReason
+  /** 本次运行实际使用的权限档位；旧记录没有，按任务当前档位显示。 */
+  access?: ScheduleAccessMode
 }
 
 export type ScheduleSkill = { name: string; path: string }

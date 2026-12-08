@@ -109,3 +109,35 @@ export function terminalFileLinks(
   }
   return links
 }
+
+const MAX_OSC_LINK_LENGTH = 2048
+
+/**
+ * 解析 OSC 8 超链接里的文件目标（如 Claude Code 的 `[Image #1]` 指向 file:///C:/…/images/1.png）。
+ * 超链接已写明完整目标，所以不像正文识别那样限定在项目目录内；只接受 file: 与绝对路径。
+ * 路径按终端 cwd 的风格判断，路径都在目标机上，因此 POSIX 目标忽略 `ls --hyperlink` 带的主机名；
+ * Windows 目标不接受带主机名的 UNC 链接。
+ */
+export function terminalOscFileLocation(uri: string, cwd: string): FileLocation | null {
+  if (!uri || uri.length > MAX_OSC_LINK_LENGTH) return null
+  const style = pathStyle(cwd)
+  let href = uri
+  if (/^file:/i.test(uri)) {
+    let url: URL
+    try {
+      url = new URL(uri)
+    } catch {
+      return null
+    }
+    if (url.hostname && url.hostname.toLowerCase() !== 'localhost') {
+      if (style === 'windows') return null
+      url.hostname = ''
+      href = url.href
+    }
+  } else if (!isAbsolutePath(uri)) {
+    return null
+  }
+  const location = parseFileHref(href, cwd)
+  if (!location || !isAbsolutePath(location.path) || pathStyle(location.path) !== style) return null
+  return location
+}

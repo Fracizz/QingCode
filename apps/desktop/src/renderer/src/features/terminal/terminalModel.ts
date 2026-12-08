@@ -1,7 +1,7 @@
 import type { TermInfo } from '@qn/protocol'
 import { normalizePath } from '../files/fileLinks'
 
-function terminalPathKey(path: string, windows: boolean): string {
+export function terminalPathKey(path: string, windows: boolean): string {
   if (windows) return normalizePath(path, 'windows').replace(/\\/g, '/').toLowerCase()
   // POSIX 路径中的反斜杠是普通字符，不参与目录划分。
   const parts: string[] = []

@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm'
 import { expect, it, vi } from 'vitest'
-import { terminalFileLinks, visibleTerminalOutput } from './terminalOutput'
+import { terminalFileLinks, terminalOscFileLocation, visibleTerminalOutput } from './terminalOutput'
 
 const write = (terminal: Terminal, text: string) => new Promise<void>((resolve) => terminal.write(text, resolve))
 
@@ -52,4 +52,22 @@ it('识别 Windows 盘符和单文件名，跳过项目外路径及网址', asyn
   } finally {
     terminal.dispose()
   }
+})
+
+it('OSC 8 超链接里的 file: 目标解析为目标机绝对路径', () => {
+  expect(terminalOscFileLocation('file:///C:/Users/me/AppData/Local/Temp/claude/x/images/1.png', 'D:\\code\\work'))
+    .toEqual({ path: 'C:/Users/me/AppData/Local/Temp/claude/x/images/1.png' })
+  expect(terminalOscFileLocation('file:///tmp/claude/images/a%20b.png', '/home/me/project'))
+    .toEqual({ path: '/tmp/claude/images/a b.png' })
+  // POSIX 目标：`ls --hyperlink` 会带主机名，路径仍在目标机上。
+  expect(terminalOscFileLocation('file://devbox/home/me/a.ts#L3', '/home/me')).toMatchObject({ path: '/home/me/a.ts', line: 3 })
+  expect(terminalOscFileLocation('/home/me/a.ts', '/home/me')).toEqual({ path: '/home/me/a.ts' })
+})
+
+it('OSC 8 超链接拒绝网址、相对路径、跨风格路径与 Windows UNC 主机', () => {
+  expect(terminalOscFileLocation('https://example.com/a.png', '/home/me')).toBeNull()
+  expect(terminalOscFileLocation('images/1.png', '/home/me')).toBeNull()
+  expect(terminalOscFileLocation('file:///C:/a.png', '/home/me')).toBeNull()
+  expect(terminalOscFileLocation('file://server/share/a.png', 'D:\\work')).toBeNull()
+  expect(terminalOscFileLocation(`file:///tmp/${'a'.repeat(3000)}`, '/home/me')).toBeNull()
 })

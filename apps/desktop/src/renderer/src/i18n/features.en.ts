@@ -791,6 +791,8 @@ export default {
   '在对话中继续': 'Continue in chat',
   '在终端中启动 Agent': 'Start an agent in the terminal',
   '在终端中启动 {agent}': 'Start {agent} in the terminal',
+  '{name}（由预热终端打开）': '{name} (opened from a prewarmed terminal)',
+  '预热': 'Prewarmed',
   '已跳过无法上传的项目（如文件夹）：{names}': 'Skipped items that can’t be uploaded (such as folders): {names}',
   '附件路径包含无法安全粘贴的字符': 'The attachment path contains characters that can’t be pasted safely',
   '附件上传失败': 'Could not upload the attachment',
@@ -809,7 +811,7 @@ export default {
   '勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。': 'New conversations with the checked agents run the official program in a project terminal. You type and approve everything there.',
   '{target}在终端中打开的 Agent': 'Agents that open in the terminal on {target}',
   '终端预热': 'Terminal prewarm',
-  '在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。预热不会向程序发送任何内容。': 'Prepare a terminal for the current project in the background, and start the agents checked above ahead of time so they open faster. Prewarming never sends anything to the programs.',
+  '在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。': 'Prepare a terminal for the current project in the background, and start the agents checked above ahead of time so they open faster. Claude is prewarmed in a dedicated folder and switches to the current project when opened, so it stays ready after you switch projects.',
   '开启': 'On',
   '从终端会话分出对话失败。终端里还没发送过消息时，请先发送一条。': 'Could not branch a chat from the terminal session. If you haven’t sent a message in the terminal yet, send one first.',
 } satisfies Record<string, string>

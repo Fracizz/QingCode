@@ -1,5 +1,5 @@
 import type { TermInfo } from '@qn/protocol'
-import { ChevronDown, Maximize2, MessageSquareShare, Minimize2, Plus, Terminal, X } from 'lucide-react'
+import { ChevronDown, Maximize2, MessageSquareShare, Minimize2, Plus, Terminal, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
@@ -15,6 +15,7 @@ import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
+import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
 import { restoreTerminalTabs } from './terminalModel'
 
@@ -39,6 +40,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   const scope = terminalScope(targetId, cwd)
   const ready = useTargets((state) => state.states[targetId]?.state === 'ready')
   const newRequest = useTerminalDock((state) => state.newRequest)
+  const focusRequest = useTerminalDock((state) => state.focusRequest)
   const [state, setState] = useState<{ tabs: TermInfo[]; activeId: string | null }>({ tabs: [], activeId: null })
   const [loading, setLoading] = useState(ready)
   const [busy, setBusy] = useState(false)
@@ -67,6 +69,8 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
     setWarning(null)
     setUnsupported(false)
     void serverCall(targetId, 'term.list', {}).then(({ terminals }) => {
+      // 同一份列表也用于侧栏标出在终端中运行的对话。
+      useAgentTerminals.getState().setEntries(targetId, agentTerminalEntries(terminals))
       if (current) setState((previous) => restoreTerminalTabs(terminals, cwd,
         previous.activeId ?? useTerminalDock.getState().preferences[scope]?.activeId ?? null))
     }).catch((err: unknown) => {
@@ -96,6 +100,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
       const info = await serverCall(targetId, 'term.open', { cwd, ...(launch ? { agent: launch } : {}) })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
+      useAgentTerminals.getState().bump()
       if (mounted.current) {
         setState((previous) => ({
           tabs: [...previous.tabs.filter((tab) => tab.termId !== info.termId), info],
@@ -118,11 +123,22 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
     if (ready && !unsupported) void create(newRequest.agent)
   }, [open, newRequest, targetId, cwd, ready, loading, busy, unsupported, create])
 
+  useEffect(() => {
+    if (!open || !focusRequest || focusRequest.targetId !== targetId || focusRequest.cwd !== cwd || loading) return
+    if (useTerminalDock.getState().focusRequest !== focusRequest) return
+    useTerminalDock.setState({ focusRequest: null })
+    // 终端已关闭时（如被其他客户端结束）保持当前标签，侧栏标记在下次同步后消失。
+    if (state.tabs.some((tab) => tab.termId === focusRequest.termId)) {
+      setState((previous) => ({ ...previous, activeId: focusRequest.termId }))
+    } else useAgentTerminals.getState().bump()
+  }, [open, focusRequest, targetId, cwd, loading, state.tabs])
+
   const close = async (termId: string) => {
     setBusy(true)
     setWarning(null)
     try {
       await serverCall(targetId, 'term.close', { termId })
+      useAgentTerminals.getState().bump()
       if (mounted.current) {
         setState((previous) => restoreTerminalTabs(
           previous.tabs.filter((tab) => tab.termId !== termId), cwd, previous.activeId,
@@ -139,7 +155,11 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   const settings = useSettings((state) => state.settings)
   const availability = useCodex((state) => state.agents[targetId])
   const launchable = terminalAgents(settings, targetId, availability)
+  // 「＋」跟随设置里的「新对话默认 Agent」：可在终端启动时直接启动它，否则退回普通 shell；shell 仍在下拉菜单里。
+  const defaultAgent = useCodex((state) => state.defaultAgentFor(targetId))
+  const quickAgent = launchable.includes(defaultAgent) ? defaultAgent : null
   const activeTab = state.tabs.find((tab) => tab.termId === state.activeId)
+  const titles = useAgentTerminalTitles(targetId)
   const continueInChat = async (info: TermInfo) => {
     setWarning(null)
     const error = await continueTerminalInChat(targetId, cwd, info)
@@ -154,7 +174,8 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
         <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {state.tabs.map((info, index) => {
             const name = info.agent ? AGENT_LABELS[info.agent.kind] : info.shell.split(/[\\/]/).at(-1) || t('终端')
-            const label = `${name} ${index + 1}`
+            // Agent 终端优先显示关联会话的标题，随 CLI 里的重命名更新。
+            const label = titles[info.termId] ?? `${name} ${index + 1}`
             const active = info.termId === state.activeId
             return (
               <div key={info.termId} className={cn('flex shrink-0 items-center rounded-md px-0.5', active ? 'bg-qn-active text-qn-text' : 'text-qn-muted')}>
@@ -162,11 +183,15 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
                   type="button"
                   className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
                   aria-pressed={active}
-                  data-qn-tip={label}
+                  data-qn-tip={info.prewarmed ? t('{name}（由预热终端打开）', { name: label }) : label}
                   onClick={() => setState((previous) => ({ ...previous, activeId: info.termId }))}
                 >
                   {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
                   {label}
+                  {/* prewarmed 只由 daemon 在领取到已启动、仍存活的预热终端时置位，未领取或回退为正常启动时不会出现。 */}
+                  {info.prewarmed && (
+                    <Zap size={11} className="ml-1 inline align-[-1px] text-qn-ok" role="img" aria-label={t('预热')} />
+                  )}
                 </button>
                 <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
                   onClick={() => void close(info.termId)}>
@@ -182,7 +207,9 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
             <MessageSquareShare size={14} />
           </IconButton>
         )}
-        <IconButton size="sm" label={t('新建终端')} disabled={disabled} onClick={() => void create()}>
+        <IconButton size="sm"
+          label={quickAgent ? t('在终端中启动 {agent}', { agent: AGENT_LABELS[quickAgent] }) : t('新建终端')}
+          disabled={disabled} onClick={() => void create(quickAgent ? { kind: quickAgent } : undefined)}>
           <Plus size={15} />
         </IconButton>
         {launchable.length > 0 && (
@@ -242,6 +269,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
 }
 
 export function TerminalDock() {
+  useAgentTerminalSync()
   const open = useTerminalDock((state) => state.open)
   const targetId = useCodex((state) => state.currentTargetId)
   const cwd = useCodex((state) => state.currentCwd)
