@@ -794,4 +794,9 @@ export default {
   '无法连接 registry': 'Cannot reach the registry',
   'registry 返回 {0}': 'The registry returned {0}',
   'registry 响应中没有有效版本号': 'The registry response has no valid version',
+  'qn 不允许调用 {method}：只开放查询与界面提醒，命令请用 Agent 自己的工具执行': 'qn cannot call {method}. Only queries and UI notices are allowed; run commands with the agent’s own tools',
+  'ui.notify 需要 body': 'ui.notify requires body',
+  'ui.open 需要 path': 'ui.open requires path',
+  'qn 连接不能收发 Agent 协议消息': 'qn connections cannot send or receive agent protocol messages',
+  '准备 qn 命令失败: {0}': 'Failed to prepare the qn command: {0}',
 } satisfies Record<string, string>

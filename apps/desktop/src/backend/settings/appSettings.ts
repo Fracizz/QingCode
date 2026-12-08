@@ -7,12 +7,14 @@ import type {
   SettingsAgentKind,
   SettingsDensity,
   SettingsTheme,
+  TerminalGpuAcceleration,
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
+import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../shared/terminalShortcuts'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
 // 只保存路径字符串，不读取 CODEX_HOME / CLAUDE_CONFIG_DIR 的内容（合规 §3.2）。
@@ -34,6 +36,11 @@ export function isSettingsDensity(value: unknown): value is SettingsDensity {
 
 export function isSettingsTheme(value: unknown): value is SettingsTheme {
   return value === 'dark' || value === 'gray' || value === 'light'
+}
+
+/** 终端 GPU 加速档位；补丁必须接受 auto，才能让用户从开或关改回自动。 */
+export function isTerminalGpuAcceleration(value: unknown): value is TerminalGpuAcceleration {
+  return value === 'auto' || value === 'on' || value === 'off'
 }
 
 export function isSettingsAgent(value: unknown): value is SettingsAgentKind {
@@ -140,16 +147,24 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
       // 官方源是默认值，不写入，保持旧设置文件形状。
       ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
+      // 自动是默认值，不写入，保持旧设置文件形状。
+      ...terminalGpuField(general.terminalGpuAcceleration),
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
     ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
+    ...terminalShortcutsField(sanitizeTerminalShortcutBar(root.terminalShortcuts)),
   }
 }
 
 function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
   return value ? { agentPresets: value } : {}
+}
+
+// 自动是默认值，不写字段，保持旧设置文件形状；非法值也丢弃。
+function terminalGpuField(value: unknown): Pick<AppSettings['general'], 'terminalGpuAcceleration'> {
+  return value === 'on' || value === 'off' ? { terminalGpuAcceleration: value } : {}
 }
 
 // 没有隐藏项时不写字段，保持旧设置文件形状。
@@ -181,6 +196,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
   if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
+  // 补丁要能写入 auto，用户才能从开/关改回自动；合并后由 sanitizeAppSettings 省略。
+  if (isTerminalGpuAcceleration(general.terminalGpuAcceleration)) nextGeneral.terminalGpuAcceleration = general.terminalGpuAcceleration
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
@@ -222,6 +239,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
   if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
+  // 空栏也是有效补丁（清空所有自定义键），因此按字段是否出现判断，不能按对象内容过滤。
+  if (Object.hasOwn(root, 'terminalShortcuts') && (isRecord(root.terminalShortcuts) || root.terminalShortcuts === null)) {
+    patch.terminalShortcuts = sanitizeTerminalShortcutBar(root.terminalShortcuts)
+  }
   return patch
 }
 
@@ -251,5 +272,7 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
   }
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
     agentPresets: { ...base.agentPresets, ...delta.agentPresets },
-    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm } })
+    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm },
+    // 快捷键栏整份替换；补丁里的默认空栏会清掉旧键，再在落盘时省略字段。
+    terminalShortcuts: delta.terminalShortcuts ?? base.terminalShortcuts })
 }

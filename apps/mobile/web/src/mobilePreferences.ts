@@ -6,6 +6,7 @@ import { useLayoutEffect, useState } from 'react'
 import { create } from 'zustand'
 import { callDevice } from './client'
 import { getWindowNativePort } from './native'
+import { parseTerminalGpu, type TerminalGpuAcceleration } from './terminalGpu'
 
 /** 与电脑版主题一致：深色（默认）、灰色、浅色。 */
 export type MobileTheme = 'dark' | 'gray' | 'light'
@@ -27,6 +28,8 @@ type MobilePreferences = {
   /** 会话运行中点发送键的默认处理。 */
   runningSend: RunningSendPreference
   imageCompression: ImageCompression
+  /** 终端 WebGL 渲染；只影响本机绘制，不同步到电脑。 */
+  terminalGpu: TerminalGpuAcceleration
 }
 
 const storageKey = 'qn.mobile.preferences'
@@ -37,6 +40,7 @@ const defaults: MobilePreferences = {
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
   chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
+  terminalGpu: 'auto',
 }
 
 export function parseChatSidebarWidth(value: unknown): number {
@@ -73,6 +77,7 @@ function readPreferences(): MobilePreferences {
       sendKey: value?.sendKey === 'send' ? 'send' : defaults.sendKey,
       runningSend: parseRunningSend(value?.runningSendMode),
       imageCompression: parseImageCompression(value?.imageCompression),
+      terminalGpu: parseTerminalGpu(value?.terminalGpu),
     }
   } catch {
     return defaults

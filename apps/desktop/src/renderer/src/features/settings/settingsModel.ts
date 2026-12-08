@@ -8,12 +8,14 @@ import type {
   SettingsDensity,
   SettingsSendKey,
   SettingsTheme,
+  TerminalGpuAcceleration,
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
+import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../../../shared/terminalShortcuts'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
 // 界面元数据与搜索索引也放这里，便于单测覆盖合规文案与过滤规则。
@@ -135,16 +137,27 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
       // 官方源是默认值，不写入，保持旧设置文件形状。
       ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
+      // 自动是默认值，不写入，保持旧设置文件形状。
+      ...terminalGpuField(general.terminalGpuAcceleration),
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
     ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
+    ...terminalShortcutsField(sanitizeTerminalShortcutBar(root.terminalShortcuts)),
   }
 }
 
 function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
   return value ? { agentPresets: value } : {}
+}
+
+export function isTerminalGpuAcceleration(value: unknown): value is TerminalGpuAcceleration {
+  return value === 'auto' || value === 'on' || value === 'off'
+}
+
+function terminalGpuField(value: unknown): Pick<AppSettings['general'], 'terminalGpuAcceleration'> {
+  return value === 'on' || value === 'off' ? { terminalGpuAcceleration: value } : {}
 }
 
 // 没有隐藏项时不写字段，保持旧设置文件形状。
@@ -175,6 +188,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
   if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
+  // 补丁要能写入 auto，用户才能从开或关改回自动；合并后由 sanitizeAppSettings 省略。
+  if (isTerminalGpuAcceleration(general.terminalGpuAcceleration)) nextGeneral.terminalGpuAcceleration = general.terminalGpuAcceleration
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
@@ -216,6 +231,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
   if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
+  // 空栏也是有效补丁（清空所有自定义键），因此按字段是否出现判断，不能按对象内容过滤。
+  if (Object.hasOwn(root, 'terminalShortcuts') && (isRecord(root.terminalShortcuts) || root.terminalShortcuts === null)) {
+    patch.terminalShortcuts = sanitizeTerminalShortcutBar(root.terminalShortcuts)
+  }
   return patch
 }
 
@@ -243,7 +262,9 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
   }
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
     agentPresets: { ...base.agentPresets, ...delta.agentPresets },
-    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm } })
+    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm },
+    // 快捷键栏整份替换；补丁里的默认空栏会清掉旧键，再在落盘时省略字段。
+    terminalShortcuts: delta.terminalShortcuts ?? base.terminalShortcuts })
 }
 
 /** 未配置过的 agent 默认启用；关闭后不应出现在新建对话的选择器里。 */
@@ -311,6 +332,19 @@ export const SEND_KEY_BINDINGS = {
   ctrlEnterNewline: { send: 'Enter', newline: 'Ctrl+Enter', alternate: 'Ctrl+Shift+Enter' },
 } satisfies Record<SettingsSendKey, { send: string; newline: string; alternate: string }>
 
+export const TERMINAL_GPU_OPTIONS: ReadonlyArray<{ value: TerminalGpuAcceleration; label: string }> = [
+  { value: 'auto', label: t('自动') },
+  { value: 'on', label: t('开') },
+  { value: 'off', label: t('关') },
+]
+
+/** 行说明随当前档位变化，直接说明终端实际会怎样渲染。 */
+export function terminalGpuDescription(mode: TerminalGpuAcceleration): string {
+  if (mode === 'on') return t('始终尝试使用 WebGL 渲染终端；失败或 GPU 上下文丢失时回退 DOM。')
+  if (mode === 'off') return t('不使用 WebGL，终端用 DOM 渲染，兼容性最好。')
+  return t('自动模式会尝试使用 WebGL，并针对不受支持或有风险的渲染器使用 DOM 回退。')
+}
+
 export const DENSITY_OPTIONS: ReadonlyArray<{ value: SettingsDensity; label: string }> = [
   { value: 'comfortable', label: t('舒适') },
   { value: 'compact', label: t('紧凑') },
@@ -362,7 +396,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: 'Agent', description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['agent'] },
-  { id: 'terminal', label: t('终端'), description: t('各目标在终端中打开的 Agent 与终端预热'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent 与终端预热'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
@@ -413,6 +447,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['快捷标签', '常用文字', '一键发送', 'composer shortcuts', 'quick text'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
+    id: 'terminalShortcuts',
+    section: 'terminal',
+    title: t('终端快捷键栏'),
+    description: t('添加发送到终端的自定义键，可设置名称、文本、回车和组合键。'),
+    keywords: ['终端快捷键栏', '自定义键', '组合键', '发送后回车', 'terminal shortcut bar', 'custom keys', 'key binding'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
     id: 'autoArchiveDays',
     section: 'general',
     title: t('自动归档不活跃的对话'),
@@ -453,6 +494,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title,
     keywords: ['字体', '字体与字号', '字体大小', '字号', 'font size', ...keywords, ...(familyTitle ? [familyTitle, 'font family'] : [])], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   })),
+  {
+    id: 'terminalGpuAcceleration',
+    section: 'terminal',
+    title: t('GPU 加速'),
+    description: t('已打开和新打开的终端的渲染器行为。'),
+    keywords: ['终端', '渲染', '渲染器', '显卡', '硬件加速', 'gpu', 'gpu 加速', 'webgl', 'dom', 'terminal', 'renderer', 'rendering', 'acceleration', 'graphics'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
   {
     id: 'globalAccessModes',
     section: 'agents',

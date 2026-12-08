@@ -46,6 +46,35 @@ describe('手机终端授权', () => {
   })
 })
 
+describe('终端运行状态', () => {
+  it('term.list 保留 busy，term.activity 只转发给已接回该终端的设备', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    // 同项目的 Agent 终端：可接管，且 busy 字段随列表原样透传。
+    const info = { termId: 'desktop-agent', cwd: '/work/demo', backend: 'python', agent: { kind: 'codex' }, busy: true, alive: true }
+    const invoke = vi.fn(async (method: string, raw: unknown) => {
+      if (method === 'projects.list') return projects
+      const outer = raw as { method: string; params: Record<string, unknown> }
+      if (outer.method === 'term.list') return { terminals: [info] }
+      if (outer.method === 'term.open') return info
+      return info
+    })
+    expect(await mobile.run(invoke, 'a', 'mobile.term.open', request)).toEqual(info)
+    expect(await mobile.run(invoke, 'a', 'mobile.term.list', request)).toEqual({ terminals: [info] })
+
+    const activity = { targetId: 'local', name: 'term.activity', payload: { termId: info.termId, busy: true } }
+    expect(mobile.toDevice(activity)).toBeNull()
+    await mobile.run(invoke, 'a', 'mobile.term.attach', { ...request, termId: info.termId, sinceSeq: 0 })
+    expect(mobile.toDevice(activity)).toEqual({
+      deviceId: 'a',
+      event: { name: 'mobile.terminal', payload: { ...activity, projectId: 'project' } },
+    })
+    const idle = { ...activity, payload: { termId: info.termId, busy: false } }
+    expect(mobile.toDevice(idle)).toMatchObject({ event: { payload: { payload: { busy: false } } } })
+    expect(mobile.toDevice({ ...activity, name: 'term.unknown' })).toBeNull()
+  })
+})
+
 describe('手机终端对话模式', () => {
   function fakeTarget(settings: unknown = {}) {
     const terminals: Record<string, unknown>[] = []

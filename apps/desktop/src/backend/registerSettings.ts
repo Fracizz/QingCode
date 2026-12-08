@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { GLOBAL_ACCESS_AGENTS } from '@qn/codex-client'
+import type { AppInfo } from '../shared/backendApi'
 import { backendConfig } from './config'
+import { detectDisplayServer } from './displayServer'
 import { RouterError, type BackendRouter } from './router'
 import { mergeAppSettings, sanitizeSettingsPatch } from './settings/appSettings'
 import { readAppSettings, writeAppSettings } from './settings/settingsStore'
@@ -25,9 +27,10 @@ export function registerSettingsMethods(router: BackendRouter): void {
       if (GLOBAL_ACCESS_AGENTS.some((agent) => next.general.globalAccessModes[agent] !== current.general.globalAccessModes[agent])) {
         router.emit('settings.access', { globalAccessModes: next.general.globalAccessModes })
       }
-      // 沿用手机已订阅的通知，让默认项、预设、运行配置和隐藏模型的缓存及时失效。
+      // 沿用手机已订阅的通知，让默认项、预设、运行配置、隐藏模型和终端快捷键栏的缓存及时失效。
       if (!isDeepStrictEqual(next.defaultAgents, current.defaultAgents) || !isDeepStrictEqual(next.agentPresets, current.agentPresets) ||
-          !isDeepStrictEqual(next.agents, current.agents) || !isDeepStrictEqual(next.general.hiddenModels, current.general.hiddenModels)) {
+          !isDeepStrictEqual(next.agents, current.agents) || !isDeepStrictEqual(next.general.hiddenModels, current.general.hiddenModels) ||
+          !isDeepStrictEqual(next.terminalShortcuts, current.terminalShortcuts)) {
         router.emit('settings.defaultAgents', {})
       }
       return next
@@ -36,5 +39,10 @@ export function registerSettingsMethods(router: BackendRouter): void {
     return saved
   })
 
-  router.register('app.info', () => ({ name: APP_NAME, version: backendConfig.appVersion }))
+  router.register('app.info', (): AppInfo => {
+    const info: AppInfo = { name: APP_NAME, version: backendConfig.appVersion }
+    // 只在本机是 Linux 且能判断图形会话时附带字段，Wayland 下终端自动模式回退 DOM。
+    const displayServer = detectDisplayServer(process.platform, process.env)
+    return displayServer ? { ...info, displayServer } : info
+  })
 }

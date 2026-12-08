@@ -9,6 +9,7 @@ import {
   setSplitDirection,
   splitGroupOf,
   splitSizes,
+  terminalStripUnits,
   terminalTabUnits,
   type SplitGroup,
 } from './terminalSplit'
@@ -81,5 +82,12 @@ describe('terminalSplit', () => {
     expect(units[1]!.group?.ids).toEqual(['d', 'b'])
     // 组内成员只剩一个可见标签时按普通标签显示。
     expect(terminalTabUnits([tab('a')], [{ ids: ['a', 'x'], direction: 'row' }])).toEqual([{ group: null, tabs: [tab('a')] }])
+  })
+
+  it('标签栏隐藏侧栏已列出的运行中 Agent 终端，分屏组整组保留', () => {
+    const tabs = ['a', 'b', 'c', 'd'].map(tab)
+    const units = terminalTabUnits(tabs, [{ ids: ['c', 'd'], direction: 'row' }])
+    const strip = terminalStripUnits(units, new Set(['b', 'c']))
+    expect(strip.map((unit) => unit.tabs.map((item) => item.termId))).toEqual([['a'], ['c', 'd']])
   })
 })

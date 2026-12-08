@@ -39,17 +39,26 @@ export const AGENT_TERMINAL_FAST_POLL_MS = 3_000
 
 export const agentThreadKey = (agent: AgentKind, threadId: string) => `${agent}:${threadId}`
 
-/** 是否有 Agent 终端的会话尚未出现在对话列表中（会话 id 未知，或已知但列表里还没有）。 */
+/** 会话尚未出现在对话列表中的 Agent 终端（会话 id 未知，或已知但列表里还没有）。 */
+export function unlistedAgentTerminals(
+  entries: readonly AgentTerminalEntry[],
+  threads: readonly Pick<ThreadSummary, 'id' | 'agent'>[],
+  bindings: Readonly<Record<string, string>>,
+): AgentTerminalEntry[] {
+  const listed = new Set(threads.map((thread) => agentThreadKey(thread.agent, thread.id)))
+  return entries.filter((entry) => {
+    const id = entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+    return !id || !listed.has(agentThreadKey(entry.kind, id))
+  })
+}
+
+/** 是否有 Agent 终端的会话尚未出现在对话列表中。 */
 export function hasUnlistedAgentTerminal(
   entries: readonly AgentTerminalEntry[],
   threads: readonly Pick<ThreadSummary, 'id' | 'agent'>[],
   bindings: Readonly<Record<string, string>>,
 ): boolean {
-  const listed = new Set(threads.map((thread) => agentThreadKey(thread.agent, thread.id)))
-  return entries.some((entry) => {
-    const id = entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
-    return !id || !listed.has(agentThreadKey(entry.kind, id))
-  })
+  return unlistedAgentTerminals(entries, threads, bindings).length > 0
 }
 
 export function agentTerminalEntries(terminals: readonly TermInfo[]): AgentTerminalEntry[] {
@@ -223,6 +232,26 @@ export function useAgentTerminalTitles(targetId: string): Record<string, string>
     const threads = Object.entries(threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
     return agentTerminalTitles(links, threads)
   }, [targetId, links, threadLists])
+}
+
+const noEntries: AgentTerminalEntry[] = []
+
+/**
+ * 项目目录里刚启动、会话还没写进对话列表的 Agent 终端，新的在前。
+ * 官方 CLI 要等用户发出第一条消息后才写会话记录，列表刷新也有间隔；侧栏先为它们显示占位行，新终端对话立即可见。
+ */
+export function useUnlistedAgentTerminals(
+  targetId: string,
+  cwd: string,
+  threads: readonly Pick<ThreadSummary, 'id' | 'agent'>[],
+): AgentTerminalEntry[] {
+  const entries = useAgentTerminals((state) => state.entries[targetId] ?? noEntries)
+  const bindings = useAgentTerminals((state) => state.bindings[targetId])
+  return useMemo(() => {
+    const here = entries.filter((entry) => samePath(entry, cwd))
+    if (!here.length) return noEntries
+    return unlistedAgentTerminals(here, threads, bindings ?? {}).sort((left, right) => right.startedAt - left.startedAt)
+  }, [entries, bindings, cwd, threads])
 }
 
 /** 列表行对应的运行中终端；没有时为 null。 */

@@ -21,6 +21,7 @@ import { targetDisplayName } from './components/targetName'
 import { TrustProjectDialog } from './components/TrustProjectDialog'
 import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
+import { installAgentUiEvents } from './features/agentctl/agentUiEvents'
 import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
 import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
@@ -43,6 +44,9 @@ import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
 import { needsSshPassword, useTargets, type ConnectCredentials } from './store/targets'
 import { useUi } from './store/ui'
+
+// Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
+installAgentUiEvents()
 import { startConversation } from './features/terminal/agentConversation'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))

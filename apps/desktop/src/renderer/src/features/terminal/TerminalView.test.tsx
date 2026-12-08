@@ -17,8 +17,10 @@ const session = vi.hoisted(() => ({
   canClearOutput: vi.fn(() => true),
   clearOutput: vi.fn(() => true),
   fillText: vi.fn((_text: string) => true),
+  insertNewline: vi.fn(),
   setVisible() {},
   setFont() {},
+  setGpuAcceleration() {},
   dispose() {},
 }))
 
@@ -73,6 +75,9 @@ it('终端右键复制菜单打开时的选区，并按终端状态提供其他�
     expect(item('添加到对话').getAttribute('aria-disabled')).toBe('true')
     await choose('粘贴')
     expect(session.paste).toHaveBeenCalledOnce()
+    await openMenu()
+    await choose('换行')
+    expect(session.insertNewline).toHaveBeenCalledOnce()
 
     session.selection.mockReturnValue('  中文\n输出  ')
     await openMenu()
@@ -89,6 +94,7 @@ it('终端右键复制菜单打开时的选区，并按终端状态提供其他�
     session.canClearOutput.mockReturnValue(false)
     await openMenu()
     expect(item('粘贴').getAttribute('aria-disabled')).toBe('true')
+    expect(item('换行').getAttribute('aria-disabled')).toBe('true')
     expect(item('清屏').getAttribute('aria-disabled')).toBe('true')
     await choose('复制可见输出')
     expect(session.copyVisibleOutput).toHaveBeenCalledOnce()

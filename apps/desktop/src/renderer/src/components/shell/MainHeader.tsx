@@ -82,6 +82,8 @@ export function MainHeader({ subagents, previewOpen = false }: {
     : 'idle')
   const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
   const terminalLink = useAgentTerminalLink(targetId ?? '', agent, threadId ?? '')
+  // 来自终端、CLI 已退出的会话没有进程占用，续接原会话即可，不必分支。
+  const terminalExited = useThreadPrefs((s) => !terminalLink && targetId && key ? s.byTarget[targetId]?.terminal?.[key] === true : false)
   const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
 
   async function copyConversation(format: 'markdown' | 'storagePath') {
@@ -127,7 +129,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const continueInTerminal = () => {
     if (!targetId || !cwd || !threadId) return
     if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
-    else openAgentTerminal(targetId, cwd, { kind: agent, from: threadId, fork: true })
+    else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true })
   }
 
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。

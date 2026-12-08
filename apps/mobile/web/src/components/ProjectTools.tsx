@@ -77,9 +77,9 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
       {tool === 'files' && <ProjectFileBrowser key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
       {tool === 'archive' && desktopId && <ArchivedConversations key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
       {tool === 'terminal' && (
-        <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" onClose={() => setTool(null)}>
+        <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={() => setTool(null)}>
           <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
-            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} />
+            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} onClose={() => setTool(null)} />
           </Suspense>
         </Dialog>
       )}

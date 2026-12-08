@@ -129,6 +129,21 @@ describe('Agent 状态', () => {
     expect(c.activity().at(-1)).toEqual({ termId: opened.termId, busy: false, status: { state: 'idle', source: 'output' } })
   })
 
+  it('没有自报时按标题推断：运行后转空闲为完成，输入后清除', async () => {
+    const m = makeManager()
+    const c = makeCtx(1)
+    const opened = await m.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const pty = ptys[0]!
+    m.write(opened.termId, Buffer.from('hi\r'))
+    clock += 1000
+    pty.emitData('\x1b]0;◐ hi\x07')
+    pty.emitData('\x1b]0;✳ hi\x07')
+    expect(c.activity().map((e) => e.status?.state)).toEqual(['working', 'done'])
+    expect(m.list().terminals[0]).toMatchObject({ busy: false, status: { state: 'done', source: 'output' } })
+    m.write(opened.termId, Buffer.from('x'))
+    expect(c.activity().at(-1)).toMatchObject({ busy: false, status: { state: 'idle' } })
+  })
+
   it('收到根记录后以 program 为准，state/kind/msg 变化才发事件', async () => {
     const m = makeManager()
     const c = makeCtx(1)

@@ -23,6 +23,7 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
+import { AgentStatusInference } from './agentInference'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -161,6 +162,8 @@ interface Terminal {
   watcher?: (text: string) => void
   /** Agent 终端的运行状态（按输出节奏推断） */
   activity: TerminalActivity
+  /** 没有自报时的推断：标题标记、对话框文字与一轮完成 */
+  inference: AgentStatusInference
   /** CLI 自报的 OSC 7501 根记录；有记录时以它为准 */
   program: ProgramStatusTracker
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
@@ -296,7 +299,9 @@ export class TerminalManager {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
     term.activity.input(this.now())
+    term.inference.input(data.toString('utf8'))
     term.proc.write(data)
+    if (term.agent) this.refreshStatus(term)
     return { acceptedBytes: data.byteLength }
   }
 
@@ -417,6 +422,7 @@ export class TerminalManager {
       hidden: prewarmEntry !== null,
       prewarmEntry,
       activity: new TerminalActivity(),
+      inference: new AgentStatusInference(),
       program: new ProgramStatusTracker(),
       statusKey: '',
       urls: new LocalUrlTracker(),
@@ -454,6 +460,7 @@ export class TerminalManager {
       if (term.agent) {
         if (term.activity.output(this.now()) !== null) changed = true
         if (term.activity.busy) this.ensureActivityTimer()
+        if (term.inference.output(term.agent.kind, text, term.activity.busy)) changed = true
       }
       for (const found of term.urls.feed(text)) this.emitUrl(term, found)
     }
@@ -476,7 +483,7 @@ export class TerminalManager {
   private status(term: Terminal): TermAgentStatus | undefined {
     const root = term.program.root
     if (root) return { state: root.state, ...(root.kind ? { kind: root.kind } : {}), ...(root.msg ? { msg: root.msg } : {}), source: 'program' }
-    if (term.agent) return { state: term.activity.busy ? 'working' : 'idle', source: 'output' }
+    if (term.agent) return { ...term.inference.resolve(term.agent.kind, term.activity.busy), source: 'output' }
     return undefined
   }
 
@@ -510,6 +517,7 @@ export class TerminalManager {
     term.proc = null
     // 进程已退出：自报状态与忙闲都作废
     term.program.reset()
+    term.inference.reset()
     term.activity.busy = false
     this.refreshStatus(term)
     term.watcher?.('')

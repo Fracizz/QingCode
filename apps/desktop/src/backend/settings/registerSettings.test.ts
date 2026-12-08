@@ -1,11 +1,12 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppSettings } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES } from '../../shared/fontFamilies'
 import { backendConfig } from '../config'
+import { detectDisplayServer } from '../displayServer'
 import { registerSettingsMethods } from '../registerSettings'
 import { BackendRouter, RouterError } from '../router'
 
@@ -55,10 +56,44 @@ describe('registerSettingsMethods', () => {
       agents: {},
       defaultAgents: {},
     })
+    // 不同主机上的图形会话变量不同，按同一纯函数算出期望值。
+    const displayServer = detectDisplayServer(process.platform, process.env)
     expect(await instance.invoke('app.info', undefined)).toEqual({
       name: 'QingCode Next',
       version: '9.8.7',
+      ...(displayServer ? { displayServer } : {}),
     })
+  })
+
+  it('app.info 仅在 Linux 图形会话里填写 displayServer', async () => {
+    const instance = router()
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+    try {
+      Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+      vi.stubEnv('XDG_SESSION_TYPE', 'x11')
+      vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
+      vi.stubEnv('DISPLAY', ':0')
+      expect(await instance.invoke('app.info', undefined)).toEqual({
+        name: 'QingCode Next',
+        version: '9.8.7',
+        displayServer: 'wayland',
+      })
+      vi.stubEnv('WAYLAND_DISPLAY', '')
+      expect(await instance.invoke('app.info', undefined)).toEqual({
+        name: 'QingCode Next',
+        version: '9.8.7',
+        displayServer: 'x11',
+      })
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
+      expect(await instance.invoke('app.info', undefined)).toEqual({
+        name: 'QingCode Next',
+        version: '9.8.7',
+      })
+    } finally {
+      if (platform) Object.defineProperty(process, 'platform', platform)
+      vi.unstubAllEnvs()
+    }
   })
 
   it.each(['ctrlEnter', 'ctrlEnterNewline'] as const)('settings.save 深合并、白名单过滤并原子落盘（%s）', async (sendKey) => {
@@ -184,6 +219,23 @@ describe('registerSettingsMethods', () => {
     expect((await instance.invoke('settings.get', undefined) as AppSettings).defaultAgents).toEqual({ 'ssh-2': 'codex' })
     expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')).defaultAgents).toEqual({ 'ssh-2': 'codex' })
     expect(events).toEqual(Array(3).fill('settings.defaultAgents'))
+  })
+
+  it('终端快捷键栏保存后通知手机刷新，清空时字段从设置文件移除', async () => {
+    const instance = router()
+    const events: string[] = []
+    instance.onEmit((name) => events.push(name))
+    const bar = { keys: [{ id: 'a', name: '', text: 'git status', enter: true, shortcut: 'Ctrl+Alt+1' }], hidden: [], collapsed: false }
+    const saved = (await instance.invoke('settings.save', { terminalShortcuts: bar })) as AppSettings
+    expect(saved.terminalShortcuts).toEqual(bar)
+    expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')).terminalShortcuts).toEqual(bar)
+    await instance.invoke('settings.save', { terminalShortcuts: bar })
+    expect(events).toEqual(['settings.defaultAgents'])
+    await instance.invoke('settings.save', { terminalShortcuts: { keys: [], hidden: [], collapsed: false } })
+    expect(events).toEqual(['settings.defaultAgents', 'settings.defaultAgents'])
+    const stored = JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))
+    expect(stored).not.toHaveProperty('terminalShortcuts')
+    expect((await instance.invoke('settings.get', undefined) as AppSettings).terminalShortcuts).toBeUndefined()
   })
 
   it('隐藏模型更新使手机设置失效，重复保存同一配置只通知一次', async () => {

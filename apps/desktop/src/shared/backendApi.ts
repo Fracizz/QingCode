@@ -2,6 +2,7 @@ import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalA
 import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
+import type { TerminalShortcutBar } from './terminalShortcuts'
 
 /** 目标上可用的对话 Agent（mvp §11、T22）；缺省为 codex。 */
 export type { AgentKind }
@@ -215,6 +216,8 @@ export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
 export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'
+/** 终端 GPU 渲染档位：自动尝试 WebGL 并按需回退 DOM；开强制尝试；关只用 DOM。 */
+export type TerminalGpuAcceleration = 'auto' | 'on' | 'off'
 export type SettingsAgentKind = AgentKind
 export type DefaultAgents = Partial<Record<string, SettingsAgentKind>>
 export const AUTO_ARCHIVE_DAYS = [0, 1, 7, 14, 30, 60, 90, 180] as const
@@ -262,6 +265,8 @@ export type AppSettings = {
     hiddenModels?: HiddenModels
     /** 设置页一键安装 Agent 用的 npm 源；缺省为官方源，选过中国镜像才写入。 */
     agentInstallSource?: AgentInstallSource
+    /** 终端 GPU 加速档位；缺省即 auto；auto 不写入，保持旧设置文件形状。 */
+    terminalGpuAcceleration?: TerminalGpuAcceleration
   }
   /** 按目标 id 分组，每个 agent 一份偏好 */
   agents: Record<string, Partial<Record<SettingsAgentKind, AgentPrefs>>>
@@ -270,6 +275,8 @@ export type AppSettings = {
   agentPresets?: AgentPresets
   /** 按目标 id 开启终端预热：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
   terminalPrewarm?: Record<string, true>
+  /** 电脑终端快捷键栏的自定义键；默认空栏不写入文件，手机经网关只读名称与文本。 */
+  terminalShortcuts?: TerminalShortcutBar
 }
 export type AppSettingsPatch = {
   general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
@@ -282,8 +289,15 @@ export type AppSettingsPatch = {
   terminalPrewarm?: Record<string, boolean>
   /** 按目标替换该目标的预设，空数组表示清除。 */
   agentPresets?: AgentPresets
+  /** 整份替换快捷键栏；默认空栏表示清除所有自定义键。 */
+  terminalShortcuts?: TerminalShortcutBar
 }
-export type AppInfo = { name: string; version: string }
+export type AppInfo = {
+  name: string
+  version: string
+  /** 仅 Linux 填写：终端自动模式在 Wayland 下回退 DOM 渲染。 */
+  displayServer?: 'wayland' | 'x11'
+}
 
 export interface BackendMethods {
   'plugins.list': { params: void; result: RgPluginInfo[] }

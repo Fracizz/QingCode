@@ -7,6 +7,7 @@ import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { openAgentTerminal } from './agentConversation'
+import { useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
@@ -14,7 +15,7 @@ const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params
 vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: () => () => undefined }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
-  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, dispose() {} }),
+  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
 }))
 vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../components/ui', () => ({
@@ -285,6 +286,105 @@ it('分屏组同时显示多块终端，可移出分屏，关闭一块时焦点�
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端标签右键菜单可关闭右侧与其他终端', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const base: TermInfo = {
+    termId: 'a', cwd: '/work', shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs = ['a', 'b', 'c'].map((termId, index) => ({ ...base, termId, startedAt: index + 1 }))
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.close') {
+      const index = tabs.findIndex((tab) => tab.termId === (params as { termId: string }).termId)
+      if (index !== -1) tabs.splice(index, 1)
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: 'host', currentCwd: '/work', currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const pick = async (tab: string, item: string) => {
+    const trigger = host.querySelector(`button[data-qn-tip="${tab}"]`)!.parentElement!
+    await act(() => trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === item)!
+    await act(() => entry.click())
+  }
+  const closed = () => request.mock.calls.filter(([, method]) => method === 'term.close').map(([, , params]) => (params as { termId: string }).termId)
+
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.toggle())
+    await act(async () => { await vi.dynamicImportSettled() })
+    await pick('sh 2', '关闭右侧终端')
+    expect(closed()).toEqual(['c'])
+    await pick('sh 1', '关闭其他终端')
+    expect(closed()).toEqual(['c', 'b'])
+    expect(host.querySelector('button[data-qn-tip="sh 2"]')).toBeNull()
+    expect(host.querySelector('button[data-qn-tip="sh 1"]')).not.toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；侧栏结束后同步移除', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const agentTerminals = useAgentTerminals.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const base: TermInfo = {
+    termId: 'shell', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs: TermInfo[] = [
+    base,
+    { ...base, termId: 'a1', startedAt: 2, agent: { kind: 'claude', sessionId: 's1' } },
+    { ...base, termId: 'a2', startedAt: 3, agent: { kind: 'claude', sessionId: 's2' } },
+  ]
+  request.mockImplementation(async (_targetId, method) => method === 'term.list' ? { terminals: [...tabs] } : {})
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const tabLabels = () => [...host.querySelectorAll('button[aria-pressed]')].map((button) => button.getAttribute('data-qn-tip'))
+
+  try {
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    await act(() => dock.focus({ ...project, termId: 'a1' }))
+    // 当前显示的 Agent 终端排在开头，另一个运行中的 Agent 终端只在侧栏出现。
+    expect(tabLabels()).toEqual(['Claude 2', 'sh 1'])
+    await act(() => dock.focus({ ...project, termId: 'shell' }))
+    expect(tabLabels()).toEqual(['sh 1'])
+    await act(() => dock.focus({ ...project, termId: 'a2' }))
+    expect(tabLabels()).toEqual(['Claude 3', 'sh 1'])
+    await act(() => useTerminalDock.getState().drop('host', 'a2'))
+    expect(host.querySelector('button[data-qn-tip="Claude 3"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agentTerminals, true)
     request.mockReset()
     vi.unstubAllGlobals()
   }

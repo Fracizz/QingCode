@@ -63,10 +63,29 @@ export type MobileAgentSettings = {
   conversationDefaults?: Partial<Record<AgentKind, ConversationMode>>
   /** 电脑已开启手机终端。 */
   terminalEnabled?: boolean
+  /** 电脑终端快捷键栏的自定义键（只读）；手机终端在快捷键行末尾显示。 */
+  terminalKeys?: MobileTerminalKey[]
   agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
 
 /** 电脑按“目标 × Agent”保存的偏好；conversationMode 缺省时按网关下发的各 Agent 默认入口。 */
+export type MobileTerminalKey = { name: string; text: string; enter: boolean }
+
+/** 只接受单行、无控制字符的文本，与电脑端校验一致；电脑端已经过滤，这里再防一次旧版或异常数据。 */
+export function parseTerminalKeys(value: unknown): MobileTerminalKey[] {
+  if (!Array.isArray(value)) return []
+  const keys: MobileTerminalKey[] = []
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.text !== 'string') continue
+    const { text } = item
+    if (!text.trim() || text.length > 200 || /[\x00-\x1f\x7f]/.test(text)) continue
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 24) : ''
+    keys.push({ name, text, enter: item.enter !== false })
+    if (keys.length >= 30) break
+  }
+  return keys
+}
+
 export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode }
 type ConversationMode = 'chat' | 'terminal'
 
@@ -97,6 +116,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   const hiddenModels = sanitizeHiddenModels(value.hiddenModels)
   const agentPresets = sanitizeAgentPresets(value.agentPresets)
   const globalAccessModes = readGlobalAccessModes(value.globalAccessModes, value.globalAccessMode)
+  const terminalKeys = parseTerminalKeys(value.terminalKeys)
   const conversationDefaults = parseConversationDefaults(value.conversationDefaults)
   return {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
@@ -112,6 +132,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
     ...(conversationDefaults ? { conversationDefaults } : {}),
     ...(typeof value.terminalEnabled === 'boolean' ? { terminalEnabled: value.terminalEnabled } : {}),
+    ...(terminalKeys.length ? { terminalKeys } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
     agents,

@@ -145,6 +145,16 @@ describe('默认设置与白名单', () => {
     expect(agentPrefs(defaultAppSettings(), 'local', 'claude')).toEqual({ enabled: true })
     expect(densityAttribute('compact')).toBe('compact')
   })
+
+  it('终端 GPU 加速：自动不落盘，开关可往返，补丁写 auto 可清掉已存档位', () => {
+    expect(defaultAppSettings().general.terminalGpuAcceleration).toBeUndefined()
+    expect(sanitizeAppSettings({ general: { terminalGpuAcceleration: 'gpu' } }).general.terminalGpuAcceleration).toBeUndefined()
+    expect(sanitizeSettingsPatch({ general: { terminalGpuAcceleration: 'gpu' } })).toEqual({})
+    const on = mergeAppSettings(defaultAppSettings(), { general: { terminalGpuAcceleration: 'on' } })
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(on))).general.terminalGpuAcceleration).toBe('on')
+    expect(sanitizeSettingsPatch({ general: { terminalGpuAcceleration: 'auto' } })).toEqual({ general: { terminalGpuAcceleration: 'auto' } })
+    expect('terminalGpuAcceleration' in mergeAppSettings(on, { general: { terminalGpuAcceleration: 'auto' } }).general).toBe(false)
+  })
 })
 
 describe('界面元数据与合规文案', () => {
@@ -173,6 +183,15 @@ describe('界面元数据与合规文案', () => {
     expect(defaultAppSettings().general.theme).toBe('dark')
   })
 
+  it('终端快捷键栏在终端分区可用标题或英文搜到', () => {
+    expect(filterSettings('终端快捷键栏').itemIds).toEqual(['terminalShortcuts'])
+    expect(filterSettings('terminal shortcut bar').itemIds).toEqual(['terminalShortcuts'])
+    expect(settingText('terminalShortcuts').title).toBe('终端快捷键栏')
+    expect(mergeAppSettings(defaultAppSettings(), { terminalShortcuts: { keys: [
+      { id: 'a', name: '', text: 'git status', enter: true, shortcut: 'Ctrl+Alt+1' },
+    ], hidden: [], collapsed: false } }).terminalShortcuts?.keys[0]?.shortcut).toBe('Ctrl+Alt+1')
+  })
+
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
       'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'about',
@@ -195,8 +214,10 @@ describe('filterSettings', () => {
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
     expect(filterSettings('外观 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('webgl').itemIds).toEqual(['terminalGpuAcceleration'])
+    expect(filterSettings('webgl').sections).toEqual([{ id: 'terminal', itemIds: ['terminalGpuAcceleration'] }])
     expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])
-    expect(filterSettings('快捷键').itemIds).toEqual(['sendKey'])
+    expect(filterSettings('快捷键').itemIds).toEqual(['sendKey', 'terminalShortcuts'])
     expect(filterSettings('ctrl+enter').itemIds).toEqual(['sendKey'])
     expect(filterSettings('手机 证书').itemIds).toEqual(['mobile'])
     expect(filterSettings('codex_home').itemIds).toEqual(['agents'])

@@ -1,13 +1,14 @@
 import { t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, Keyboard, Minus, Paperclip, Pencil, Plus, Search, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
-import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { copyWithFeedback } from '../clipboard'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
 import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath } from '../terminalLaunch'
 import { useApp } from '../store'
-import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalFont, readTerminalQuickKeys, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
+import type { MobileTerminalKey } from '../agents'
+import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTerminalFont, readTerminalQuickKeys, saveTerminalComposer, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
 import { SearchField } from './SearchField'
@@ -58,7 +59,13 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [writing, setWriting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
+  const draftInput = useRef<HTMLTextAreaElement>(null)
+  const [composerPreferred, setComposerPreferred] = useState(readTerminalComposer)
+  // 有未发送草稿（含刚上传的附件路径）时始终展开，避免内容被藏起来。
+  const composerOpen = composerPreferred || draft !== ''
+  const focusDraft = useRef(false)
   const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
+  const desktopKeys = useApp((s) => s.agentSettings?.terminalKeys) ?? []
 
   useEffect(() => {
     if (!host.current) return
@@ -125,6 +132,19 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     event.preventDefault()
     void submit()
   }
+  const toggleComposer = () => {
+    const next = !composerOpen
+    // 收起时草稿仍在，需先清空草稿才会真正隐藏；这里只记偏好，避免误删用户输入。
+    setComposerPreferred(next)
+    saveTerminalComposer(next)
+    focusDraft.current = next
+    if (!next) controls.current?.focus()
+  }
+  useLayoutEffect(() => {
+    if (!composerOpen || !focusDraft.current) return
+    focusDraft.current = false
+    draftInput.current?.focus()
+  }, [composerOpen])
   const find = (value: string, backwards = false) => setFound(controls.current?.search(value, backwards) ?? false)
   const changeFont = (size: number) => {
     setFont(size)
@@ -136,6 +156,14 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     saveTerminalQuickKeys(keys)
   }
   const keys = [...quickKeys(), ...extraKeys]
+  /** 电脑自定义键：先发文本，需要回车时隔 250ms 再发，与电脑端一致，避免 TUI 把回车并入同一次输入。 */
+  const sendDesktopKey = (key: MobileTerminalKey) => {
+    const current = controls.current
+    if (!current) return
+    current.sendKey(key.text)
+    if (key.enter) setTimeout(() => { if (controls.current === current) current.sendKey('\r') }, 250)
+  }
+  const desktopKeyLabel = (key: MobileTerminalKey) => key.name || key.text
 
   return (
     <>
@@ -189,31 +217,42 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       </Dialog>}
       <footer className="qn-terminal-footer">
         <div className="qn-terminal-keys" role="group" aria-label={t('终端快捷键')}>
+          <Button className="qn-terminal-key-icon" aria-label={t('终端键盘')} disabled={!status.writable}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => controls.current?.focus()}>
+            <Keyboard size={18} strokeWidth={1.75} aria-hidden />
+          </Button>
           <div className="qn-terminal-quick-keys">
             {keys.filter(([name]) => preferredKeys.includes(name)).map(([name, value, label = name]) => (
               <Button key={name} aria-label={t('发送 {key}', { key: label })} onMouseDown={(event) => event.preventDefault()}
                 onClick={() => controls.current?.sendKey(value)} disabled={!status.writable}>{name}</Button>
             ))}
+            {desktopKeys.map((key, index) => (
+              <Button key={`desktop-${index}`} className="max-w-40 truncate"
+                aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })}
+                onMouseDown={(event) => event.preventDefault()} onClick={() => sendDesktopKey(key)}
+                disabled={!status.writable}>{desktopKeyLabel(key)}</Button>
+            ))}
           </div>
-          <Button className="qn-terminal-more" aria-label={t('更多终端快捷键')} aria-haspopup="dialog" disabled={!status.writable}
-            onClick={() => setExtra('keys')}><Ellipsis size={20} aria-hidden /></Button>
-        </div>
-        <div className="qn-terminal-composer">
-          <Button className="qn-terminal-keyboard size-[44px]" aria-label={t('终端键盘')} disabled={!status.writable} onClick={() => controls.current?.focus()}>
-            <Keyboard size={20} strokeWidth={1.75} aria-hidden />
+          <Button className="qn-terminal-key-icon" aria-label={t('草稿输入框')} aria-pressed={composerOpen}
+            disabled={!status.writable && !composerOpen} onClick={toggleComposer}>
+            <TextCursorInput size={18} strokeWidth={1.75} aria-hidden />
           </Button>
-          <input ref={picker} type="file" multiple hidden onChange={(event) => {
-            const files = Array.from(event.target.files ?? [])
-            event.target.value = ''
-            void upload(files)
-          }} />
-          <textarea className="qn-textarea min-w-0 flex-1" rows={1} aria-label={t('终端草稿')} value={draft}
+          <Button className="qn-terminal-key-icon" aria-label={t('更多终端快捷键')} aria-haspopup="dialog" disabled={!status.writable}
+            onClick={() => setExtra('keys')}><Ellipsis size={18} aria-hidden /></Button>
+        </div>
+        <input ref={picker} type="file" multiple hidden onChange={(event) => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          void upload(files)
+        }} />
+        {composerOpen && <div className="qn-terminal-composer">
+          <textarea ref={draftInput} className="qn-textarea min-w-0 flex-1" rows={1} aria-label={t('终端草稿')} value={draft}
             onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
           <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
             onClick={() => void submit()} disabled={!status.writable || writing}>
             {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
           </Button>
-        </div>
+        </div>}
       </footer>
       {extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>
         <div className="qn-terminal-extra-keys">
@@ -222,6 +261,16 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
               onClick={() => { controls.current?.sendKey(value); setExtra(null) }}>{name}</Button>
           ))}
         </div>
+        {desktopKeys.length > 0 && <>
+          <p className="mt-3 mb-1 text-xs text-qn-muted">{t('电脑终端快捷键')}</p>
+          <div className="qn-terminal-extra-keys">
+            {desktopKeys.map((key, index) => (
+              <Button key={`desktop-${index}`} className="truncate"
+                aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })} disabled={!status.writable}
+                onClick={() => { sendDesktopKey(key); setExtra(null) }}>{desktopKeyLabel(key)}</Button>
+            ))}
+          </div>
+        </>}
       </Dialog>}
       {extra === 'font' && <Dialog title={t('终端字号')} onClose={() => setExtra(null)}>
         <div className="flex items-center justify-center gap-4">

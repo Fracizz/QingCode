@@ -2,7 +2,7 @@ import {
   CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -17,6 +17,7 @@ import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChat
 import { callDevice } from '../client'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
+import type { TerminalGpuAcceleration } from '../terminalGpu'
 import { clearCachedHistory } from '../offlineHistory'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
@@ -45,6 +46,12 @@ const imageCompressionOptions = [
   { value: 'medium', label: t('中（默认）') },
   { value: 'low', label: t('低（画质最好）') },
 ] as const
+
+const terminalGpuOptions: readonly { value: TerminalGpuAcceleration; label: string }[] = [
+  { value: 'auto', label: t('自动') },
+  { value: 'on', label: t('开') },
+  { value: 'off', label: t('关') },
+]
 
 const languages: readonly { value: LocalePreference; label: string }[] = [
   { value: 'system', label: t('跟随系统') },
@@ -159,6 +166,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const runningSend = useMobilePreferences((state) => state.runningSend)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
+  const terminalGpu = useMobilePreferences((state) => state.terminalGpu)
   const update = useMobilePreferences((state) => state.update)
   const [chatFont, setChatFont] = useState(readChatFont)
   const [localError, setLocalError] = useState<string | null>(null)
@@ -333,6 +341,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             onChange={(value) => reportLocalSave(update({ reduceMotion: value }))} />
           <ChoiceRow icon={List} title={t('每个项目默认显示的对话数')} value={sessionPreviewCount}
             options={sessionPreviewOptions} onChange={(value) => reportLocalSave(update({ sessionPreviewCount: value }))} />
+          <ChoiceRow icon={Cpu} title={t('终端 GPU 加速')} value={terminalGpu} options={terminalGpuOptions}
+            onChange={(value) => reportLocalSave(update({ terminalGpu: value }))}
+            hint={t('用 WebGL 绘制终端，输出多时滚动更流畅。自动：能识别硬件显卡时启用，软件渲染或无法识别时用普通渲染。开：始终尝试 WebGL。关：普通渲染，兼容性最好。WebGL 失败或切到后台丢失时，该终端自动回退普通渲染，重新打开终端后再试。')} />
         </SettingGroup>
 
         <SettingGroup title={t('对话')}>

@@ -1,4 +1,5 @@
 import { PROTOCOL_VERSION } from '@qn/protocol'
+import { QnUsageError, runQn } from './agentctl/cli'
 import { CliError, parseArgs } from './args'
 import { runConnect } from './connect'
 import { runDaemon } from './daemon'
@@ -27,8 +28,27 @@ function print(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value)}\n`)
 }
 
+/** qn 子命令有自己的参数与输出格式，不走 server 的 parseArgs。 */
+async function mainQn(argv: string[]): Promise<void> {
+  try {
+    process.exitCode = await runQn(argv, {
+      env: process.env,
+      cwd: process.cwd(),
+      stdout: (line) => process.stdout.write(`${line}\n`),
+      stderr: (line) => process.stderr.write(`${line}\n`),
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    // i18n-ignore: qn 命令输出给终端里的 Agent 读取，不随界面语言切换
+    const hint = err instanceof QnUsageError ? '\n运行 qn guide 查看用法' : ''
+    process.stderr.write(`qn: ${message}${hint}\n`)
+    process.exitCode = err instanceof QnUsageError ? 2 : 1
+  }
+}
+
 async function main(): Promise<void> {
   if (await runClaudeHistoryWorker()) return
+  if (process.argv[2] === 'qn') return mainQn(process.argv.slice(3))
   if (process.argv[2] === 'projects') return runProjectCli(process.argv.slice(3))
   const args = parseArgs(process.argv.slice(2))
   switch (args.command) {
