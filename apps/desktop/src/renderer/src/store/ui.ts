@@ -4,7 +4,11 @@ import { transitionLayout } from '../lib/viewTransition'
 
 const LAYOUT_KEY = 'qn-layout'
 
-export type ThreadListReveal = { targetId: string; projectId: string; threadKey: string | null; focusProject?: boolean }
+export type ThreadListReveal = {
+  targetId: string; projectId: string; threadKey: string | null; focusProject?: boolean
+  /** 从终端标签定位：终端对话不是当前对话，按终端找对应的会话行或占位行。 */
+  termId?: string
+}
 
 type UiState = LayoutPrefs & {
   /** "添加项目"目录选择器：侧栏与欢迎页都能打开，所以放全局。 */

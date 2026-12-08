@@ -232,9 +232,8 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
         {selected
           ? <Button variant="ghost" className="qn-terminal-picker" aria-label={t('切换终端')} aria-haspopup="dialog" aria-expanded={sheet === 'switch'}
             disabled={busy} onClick={openSwitch}>
-            {selected.alive && isTerminalRunning(selected.status, selected.busy)
-              ? <LoadingIcon size={16} className="text-qn-accent" role="img" aria-hidden={false} aria-label={t('运行中')} />
-              : <TerminalIcon size={16} strokeWidth={1.75} aria-hidden />}
+            {/* 左上角固定显示终端图标：运行状态已在切换列表里标出，这里不再转圈，避免顶栏一直闪动。 */}
+            <TerminalIcon size={16} strokeWidth={1.75} aria-hidden />
             <span className="qn-terminal-picker-label">
               <span className="truncate">{label(selected, selectedIndex)}{!selected.alive && t(' · 已退出')}</span>
               <span className="qn-terminal-picker-project">{project.name}</span>

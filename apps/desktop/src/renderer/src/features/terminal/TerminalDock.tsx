@@ -1,5 +1,5 @@
 import type { TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X, Zap } from 'lucide-react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X, Zap } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
@@ -18,6 +18,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
+import { useUi } from '../../store/ui'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
@@ -295,6 +296,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     const rect = event.currentTarget.getBoundingClientRect()
     return { termId, after: event.clientX >= rect.left + rect.width / 2 }
   }
+  // 与主聊顶栏点标题一致：展开项目，在侧栏滚动到这个终端对话。
+  const revealInSidebar = (info: TermInfo) => {
+    if (!registered) return
+    useProjects.getState().setExpanded(registered, true)
+    useUi.getState().revealThreadList({ targetId, projectId: registered.id, threadKey: null, termId: info.termId })
+  }
   const continueInChat = async (info: TermInfo) => {
     setWarning(null)
     const error = await continueTerminalInChat(targetId, cwd, info)
@@ -443,12 +450,17 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           </ContextMenuItem>
         )}
         {info.agent && (
+          <ContextMenuItem icon={<LocateFixed size={14} />} disabled={!registered} onSelect={() => revealInSidebar(info)}>
+            {t('在侧栏定位')}
+          </ContextMenuItem>
+        )}
+        {info.agent && (
           <ContextMenuItem icon={<MessageSquareShare size={14} />} disabled={disabled} onSelect={() => void continueInChat(info)}>
             {t('在对话中继续')}
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
-        <ContextMenuItem icon={<X size={14} />} disabled={disabled} onSelect={() => requestClose([info])}>{t('关闭终端')}</ContextMenuItem>
+        <ContextMenuItem disabled={disabled} onSelect={() => requestClose([info])}>{t('关闭终端')}</ContextMenuItem>
         <ContextMenuItem disabled={disabled || stripTabs.length < 2}
           onSelect={() => requestClose(stripTabs.filter((tab) => tab !== info))}>{t('关闭其他终端')}</ContextMenuItem>
         <ContextMenuItem disabled={disabled || index === stripTabs.length - 1}

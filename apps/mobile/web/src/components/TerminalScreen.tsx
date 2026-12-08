@@ -1,8 +1,13 @@
 import { t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { browserBuild } from '../browserGateway'
+import { prepareBrowserImages } from '../browserImages'
+import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
+import { isDraftImage } from '../composerLogic'
+import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
 import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath } from '../terminalLaunch'
@@ -25,6 +30,9 @@ const extraKeys = [
   ['Enter', '\r'], ['Home', '\x1b[H'], ['End', '\x1b[F'], ['PgUp', '\x1b[5~'], ['PgDn', '\x1b[6~'],
   ['Ctrl+D', '\x04'], ['Ctrl+L', '\x0c'], ['Ctrl+U', '\x15'], ['Ctrl+Z', '\x1a'], ['Shift+←', '\x1b[1;2D'],
 ] as const
+
+/** 一次从相册上传的图片数；压缩后合计不超过网关单个上传上限，保证每张都能通过。 */
+const TERMINAL_MAX_IMAGES = 4
 
 export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onExit, busy, draft, setDraft }: {
   desktopId: string
@@ -59,6 +67,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [writing, setWriting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
+  const imagePicker = useRef<HTMLInputElement>(null)
+  const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const [composerPreferred, setComposerPreferred] = useState(readTerminalComposer)
   // 有未发送草稿（含刚上传的附件路径）时始终展开，避免内容被藏起来。
@@ -94,19 +104,19 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     if (accepted) setDraft((current) => current === text ? '' : current)
     setWriting(false)
   }
-  /** 上传到项目 .qingcode/terminal-paste/ 后把路径追加到草稿，由用户确认后再发送。 */
-  const upload = async (files: File[]) => {
-    if (!files.length || uploading) return
+  /**
+   * 上传到项目 .qingcode/terminal-paste/ 后把路径追加到草稿，由用户确认后再发送。
+   * 每项在需要时才读取内容，图片先在手机上压缩，避免超过网关单个 700 KB 的上限。
+   */
+  const uploadAll = async (read: () => Promise<{ name: string; data: string }[]>) => {
+    if (uploading) return
     setUploading(true)
+    // 上传完成后展开草稿框，让用户看到填入的路径。
+    setComposerPreferred(true)
     try {
       const parts: string[] = []
-      for (const file of files) {
-        if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
-          toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
-          continue
-        }
-        const data = await readBase64(file)
-        const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name: file.name, data }, desktopId)
+      for (const { name, data } of await read()) {
+        const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
         const text = terminalPastePath(path, info.backend)
         if (text) parts.push(text)
         else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
@@ -117,6 +127,40 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     } finally {
       setUploading(false)
     }
+  }
+  const upload = (files: File[]) => {
+    if (!files.length) return
+    void uploadAll(async () => {
+      const items: { name: string; data: string }[] = []
+      for (const file of files) {
+        if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
+          toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
+          continue
+        }
+        items.push({ name: file.name, data: await readBase64(file) })
+      }
+      return items
+    })
+  }
+  /** 图片与对话输入框同一套选图与压缩：浏览器用系统选图，App 用原生相册（WebView 不支持文件选择框）。 */
+  const uploadImages = (files?: File[]) => {
+    if (files && !files.length) return
+    void uploadAll(async () => {
+      const options = { maxCount: TERMINAL_MAX_IMAGES, maxBytes: MOBILE_TERMINAL_UPLOAD_BYTES, compression: imageCompression }
+      const result = files
+        ? await prepareBrowserImages(files, { ...options, signal: new AbortController().signal })
+        : await callDevice<{ images?: unknown[]; skipped?: number; overLimit?: number; heifUnsupported?: number }>('images.pick', options, 300_000)
+      const images = Array.isArray(result?.images) ? result.images.filter(isDraftImage) : []
+      if (result?.overLimit) toast(t('一次最多上传 {max} 张图片，已忽略多出的 {count} 张', { max: TERMINAL_MAX_IMAGES, count: result.overLimit }), { tone: 'warn' })
+      if (result?.heifUnsupported) toast(t('有 {count} 张 HEIF 照片无法添加，请选择 JPEG 或 PNG', { count: result.heifUnsupported }), { tone: 'warn' })
+      if (result?.skipped) toast(t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: result.skipped }), { tone: 'warn' })
+      return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, '') }))
+    })
+  }
+  const pickImages = () => {
+    // Safari 要求系统选图在用户点击产生的激活期间打开。
+    if (browserBuild) imagePicker.current?.click()
+    else uploadImages()
   }
   const paste = () => {
     void controls.current?.paste().catch((error: unknown) => toast(friendlyError(error, t('无法粘贴剪贴板')), { tone: 'error' }))
@@ -185,8 +229,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
           <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>
           <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>
-          {canUpload && <SheetAction icon={Paperclip} disabled={!status.writable || uploading}
-            onClick={() => { onCloseMenu(); picker.current?.click() }}>{uploading ? t('正在上传附件…') : t('上传图片或文件')}</SheetAction>}
+          {canUpload && <SheetAction icon={ImagePlus} disabled={!status.writable || uploading}
+            onClick={() => { onCloseMenu(); pickImages() }}>{uploading ? t('正在上传附件…') : t('上传图片')}</SheetAction>}
+          {canUpload && browserBuild && <SheetAction icon={Paperclip} disabled={!status.writable || uploading}
+            onClick={() => { onCloseMenu(); picker.current?.click() }}>{t('上传文件')}</SheetAction>}
           <SheetAction icon={Search} onClick={() => { onCloseMenu(); setSearchOpen(true) }}>{t('搜索输出')}</SheetAction>
           <SheetAction icon={BookOpen} onClick={() => { onCloseMenu(); setSelectableText(controls.current?.readText() ?? '') }}>{t('阅读输出')}</SheetAction>
           <SheetAction icon={Type} onClick={() => { onCloseMenu(); setExtra('font') }}>{t('终端字号')}</SheetAction>
@@ -244,9 +290,18 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         <input ref={picker} type="file" multiple hidden onChange={(event) => {
           const files = Array.from(event.target.files ?? [])
           event.target.value = ''
-          void upload(files)
+          upload(files)
         }} />
+        {browserBuild && <input ref={imagePicker} type="file" accept="image/*,.heic,.heif" multiple hidden onChange={(event) => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          uploadImages(files)
+        }} />}
         {composerOpen && <div className="qn-terminal-composer">
+          {canUpload && <Button variant="ghost" className="qn-terminal-composer-attach" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
+            aria-busy={uploading} disabled={!status.writable || uploading} onClick={pickImages}>
+            {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
+          </Button>}
           <textarea ref={draftInput} className="qn-textarea min-w-0 flex-1" rows={1} aria-label={t('终端草稿')} value={draft}
             onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
           <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}

@@ -45,6 +45,8 @@ const NO_ITEMS: ItemView[] = []
 const MOBILE_HIDDEN_COMMANDS: readonly ChatCommandId[] = ['diff']
 const WIDE_CHAT_WIDTH = 900
 const WIDE_CHAT = `(min-width: ${WIDE_CHAT_WIDTH}px)`
+/** 打开对话后多久内查到终端关联仍自动转到终端；首轮终端列表同步一般在这段时间内返回。 */
+const TERMINAL_REDIRECT_MS = 10_000
 
 function subscribeToChatWidth(notify: () => void) {
   const media = window.matchMedia?.(WIDE_CHAT)
@@ -333,6 +335,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   useProjectTerminalSync(project)
   const terminalLink = useTerminalThreadLink(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
   const terminalHibernated = useTerminalThreadHibernated(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
+  // 与电脑侧栏一致：在终端里运行的对话点开即进终端。列表点击时终端关联可能还没同步到，
+  // 打开后短时间内查到关联就自动转一次；之后（含从终端返回）停在只读对话页，不再强制跳转。
+  const terminalRedirect = useRef<{ key: string; at: number; done: boolean } | null>(null)
+  if (terminalRedirect.current?.key !== chatKey) terminalRedirect.current = { key: chatKey, at: Date.now(), done: false }
+  useEffect(() => {
+    const redirect = terminalRedirect.current
+    if (!redirect || redirect.done || !terminalLink || !project || !activeId || !selectedThreadId) return
+    redirect.done = true
+    if (Date.now() - redirect.at <= TERMINAL_REDIRECT_MS) focusTerminal(activeId, project, terminalLink.termId)
+  }, [activeId, chatKey, project, selectedThreadId, terminalLink])
   // 冷启动恢复会话时列表可能还没加载，先用首条用户消息顶上，避免标题只剩项目名。
   const firstUser = items.find((item) => item.kind === 'user')
   // 冷启动直接恢复到对话页时会话列表为空：补拉一次，让标题换成真正的会话名。
