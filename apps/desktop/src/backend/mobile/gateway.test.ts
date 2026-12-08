@@ -948,6 +948,8 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.status).toBe(200)
       expect(page.text).toContain('<title>QingCode</title>')
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+      // iOS WebKit 在 no-referrer 下同源 POST 只发 Origin: null。
+      expect(page.headers['referrer-policy']).toBe('same-origin')
       const asset = '/web/assets/index-example.js'
       const gzip = await get(asset, { ...host, 'Accept-Encoding': 'br, gzip' })
       expect(gzip.headers).toMatchObject({ 'content-encoding': 'gzip', vary: 'Accept-Encoding' })

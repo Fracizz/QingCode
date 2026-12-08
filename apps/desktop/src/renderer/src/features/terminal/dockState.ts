@@ -162,6 +162,13 @@ export function collapseTerminal(): void {
   if (terminal.openScopes.has(scope) && terminal.preferences[scope]?.expanded) terminal.remember(scope, { expanded: false })
 }
 
+/** 事件回调里读当前作用域的终端是否最大化（终端对话时主聊区被终端盖住）。 */
+export function isTerminalDockExpanded(): boolean {
+  const scope = currentTerminalScope(useCodex.getState())
+  const terminal = useTerminalDock.getState()
+  return terminal.openScopes.has(scope) && terminal.preferences[scope]?.expanded === true
+}
+
 export function useTerminalDockExpanded(): boolean {
   const scope = useCodex(currentTerminalScope)
   return useTerminalDock((state) => state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)

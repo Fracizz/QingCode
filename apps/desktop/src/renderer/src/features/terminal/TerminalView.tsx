@@ -7,15 +7,15 @@ import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { SearchField } from '../../components/SearchField'
-import { showChat } from '../../components/shell/rightPanelActions'
+import { showChat, showWorkspaceDock } from '../../components/shell/rightPanelActions'
 import { ErrorNote, IconButton, Modal } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
-import { addProjectTerminalQuote } from '../composer/projectMention'
+import { addProjectTerminalQuote, receiveTerminalProjectInput } from '../composer/projectMention'
 import { useSetting, useSettings } from '../settings/settingsStore'
 import { openFile } from '../workspace/openers'
-import { collapseTerminal } from './dockState'
+import { collapseTerminal, isTerminalDockExpanded } from './dockState'
 import { resolveTerminalGpuAcceleration } from './terminalGpu'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
 import { TerminalComposer } from './TerminalComposer'
@@ -54,6 +54,8 @@ export default function TerminalView({
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
   const gpuAcceleration = useSetting((settings) => resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration))
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
+  const statusRef = useRef(status)
+  statusRef.current = status
   const [searchOpen, setSearchOpen] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
   const [menu, setMenu] = useState<{ selection: string; canClear: boolean } | null>(null)
@@ -74,11 +76,15 @@ export default function TerminalView({
   }
 
   const attachmentKey = terminalAttachmentKey(targetId, info.termId)
-  /** 在文件查看面板打开目标机上的文件；与 Ctrl+单击终端链接相同的面板切换。 */
+  /**
+   * 在文件查看面板打开目标机上的文件；附件预览与 Ctrl+单击终端链接共用。
+   * 终端最大化（终端对话）时文件在终端旁的文件区打开，不还原终端，避免露出主聊页抢占窗口、误触发对话。
+   */
   const previewFile = (location: { path: string; line?: number; column?: number }) => {
     const { view } = useDock.getState()
-    if (view === 'chat' || view === 'files') collapseTerminal()
-    else showChat()
+    if (isTerminalDockExpanded()) {
+      if (view !== 'chat') showWorkspaceDock()
+    } else if (view !== 'chat' && view !== 'files') showChat()
     openFile({ targetId, ...location })
   }
 
@@ -142,6 +148,29 @@ export default function TerminalView({
       useTargets.setState({ notice: copied === undefined ? t('当前屏幕没有可复制的输出') : copied ? t('已复制') : t('复制失败') })
     }
   }
+  /** 填入 Agent CLI 的输入框（不回车）；失败时提示原因。 */
+  const fillAgentInput = (text: string): boolean => {
+    if (session.current?.fillText(text)) {
+      session.current.focus?.()
+      return true
+    }
+    useTargets.setState({ notice: statusRef.current.writable
+      ? t('终端当前程序未开启括号粘贴，多行内容会被逐行执行。请复制后在终端中手动粘贴。')
+      : t('终端当前无法输入') })
+    return false
+  }
+  const fillAgentInputRef = useRef(fillAgentInput)
+  fillAgentInputRef.current = fillAgentInput
+  // 当前显示的 Agent 终端接管工作区的“添加到对话”、引用与批注：终端最大化时优先填进 CLI，
+  // 不写进被盖住的主对话草稿。
+  useEffect(() => {
+    if (!info.agent || !visible || !focused) return
+    return receiveTerminalProjectInput(targetId, cwd, {
+      preferred: isTerminalDockExpanded,
+      fill: (text) => fillAgentInputRef.current(text),
+    })
+  }, [info.agent, visible, focused, targetId, cwd])
+
   const quoteSelection = (selection = session.current?.selection()) => {
     const selected = selection?.trim()
     if (!selected) return false
@@ -150,13 +179,7 @@ export default function TerminalView({
       return false
     }
     // Agent 终端本身就是对话：选区填入该 CLI 的输入框，不附带回车，由用户决定是否发送。
-    if (info.agent) {
-      if (session.current?.fillText(selected)) return true
-      useTargets.setState({ notice: status.writable
-        ? t('终端当前程序未开启括号粘贴，多行内容会被逐行执行。请复制后在终端中手动粘贴。')
-        : t('终端当前无法输入') })
-      return false
-    }
+    if (info.agent) return fillAgentInput(selected)
     if (addProjectTerminalQuote(targetId, cwd, selected)) {
       collapseTerminal()
       return true

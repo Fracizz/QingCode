@@ -84,6 +84,7 @@ export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, 
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    'Referrer-Policy': 'no-referrer',
+    // WebKit 在 no-referrer 下给同源 POST 发 Origin: null，iOS 会被来源校验拒绝。
+    'Referrer-Policy': 'same-origin',
   }).end(req.method === 'HEAD' ? undefined : data)
 }
