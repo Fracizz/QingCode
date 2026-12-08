@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isTerminalRunning,
   rememberTerminalUrl,
   terminalPreviewUrl,
   terminalStatusLabel,
@@ -25,6 +26,15 @@ describe('terminalStatus', () => {
     expect(terminalStatusLabel({ state: 'blocked', kind: 'question', source: 'program' })).toBe('等待回答')
     expect(terminalStatusLabel({ state: 'blocked', kind: 'auth', source: 'program' })).toBe('需要登录')
     expect(terminalStatusLabel({ state: 'idle', source: 'program' })).toBeNull()
+  })
+
+  it('项目状态点：终端里运行中才算，等待处理与完成不算', () => {
+    expect(isTerminalRunning({ state: 'working', source: 'hook' }, false)).toBe(true)
+    expect(isTerminalRunning(undefined, true)).toBe(true)
+    expect(isTerminalRunning(undefined, false)).toBe(false)
+    expect(isTerminalRunning({ state: 'blocked', kind: 'permission', source: 'hook' }, true)).toBe(false)
+    expect(isTerminalRunning({ state: 'done', source: 'hook' }, false)).toBe(false)
+    expect(isTerminalRunning({ state: 'error', source: 'program' }, false)).toBe(false)
   })
 
   it('侧栏状态映射', () => {

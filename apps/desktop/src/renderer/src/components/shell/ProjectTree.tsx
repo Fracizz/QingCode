@@ -28,6 +28,7 @@ import { PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadR
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
+import { isTerminalRunning } from '../../features/terminal/terminalStatus'
 
 const noThreads: ThreadSummary[] = []
 
@@ -167,9 +168,22 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const rawThreads = list?.threads ?? noThreads
   const threads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
-  const hasRunningSessions = useCodex(({ sessions }) => targetState === 'ready' && (!!hostActions || !expanded) &&
+  const showsRunning = targetState === 'ready' && (!!hostActions || !expanded)
+  const chatRunning = useCodex(({ sessions }) => showsRunning &&
     threads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
   )
+  // 终端里运行的会话不经对话协议上报状态，按终端状态与会话行的转圈保持一致；尚未进入列表的终端会话同样计入。
+  const unlistedTerminals = useUnlistedAgentTerminals(targetId, cwd, rawThreads)
+  const terminalRunning = useAgentTerminals((s) => {
+    if (!showsRunning) return false
+    const running = (termId: string) => isTerminalRunning(s.status[targetId]?.[termId], s.busy[targetId]?.[termId])
+    const links = s.links[targetId]
+    return threads.some((thread) => {
+      const link = links?.[agentThreadKey(thread.agent, thread.id)]
+      return Boolean(link && running(link.termId))
+    }) || unlistedTerminals.some((entry) => running(entry.termId))
+  })
+  const hasRunningSessions = chatRunning || terminalRunning
   const reveal = useUi((s) => {
     const request = s.threadListReveal
     return request?.targetId === targetId && request.projectId === project.id ? request : null
