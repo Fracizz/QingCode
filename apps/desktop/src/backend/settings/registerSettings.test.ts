@@ -54,7 +54,7 @@ describe('registerSettingsMethods', () => {
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
         showResourceMetrics: true,
-        resourceRefreshSeconds: 3,
+        resourceRefreshSeconds: 5,
         keepAwake: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',

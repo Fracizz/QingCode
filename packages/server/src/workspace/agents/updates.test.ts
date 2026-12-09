@@ -153,12 +153,12 @@ describe('createUpdatesChecker', () => {
     expect(spy.mock.calls.filter(([, args]) => args[0] === 'view')).toHaveLength(2)
   })
 
-  it('路径特征无法判定时才查 npm 全局前缀', async () => {
+  it('POSIX 上前缀 bin 里的普通文件不查前缀、不归 npm', async () => {
     const { deps } = makeDeps({ installed: { pi: '1.5.0' } })
     const runNpm = vi.fn(async (_npm: string, args: readonly string[]) => (args[0] === 'prefix' ? npmOk('/opt\n') : npmOk('1.6.0\n')))
     const result = await createUpdatesChecker({ ...deps, runNpm }).check(params)
-    expect(runNpm.mock.calls.some(([, args]) => args[0] === 'prefix')).toBe(true)
-    expect(result.agents.find((a) => a.agent === 'pi')).toMatchObject({ method: 'npm', updateAvailable: true })
+    expect(runNpm.mock.calls.some(([, args]) => args[0] === 'prefix')).toBe(false)
+    expect(result.agents.find((a) => a.agent === 'pi')).toMatchObject({ method: 'unknown' })
   })
 
   it('读不到版本号时不提示更新', async () => {

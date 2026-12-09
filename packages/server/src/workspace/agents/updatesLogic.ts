@@ -181,7 +181,10 @@ export function detectInstallMethod(input: MethodInput): MethodResult {
   const exe = normalize(input.executable, platform)
 
   const inNpmPackage = real.includes(`/${NPM_PACKAGE_DIRS[agent]}`)
-  const inNpmPrefix = input.npmPrefix !== undefined &&
+  // 只有 Windows 的 npm 垫片（.cmd）是前缀目录里的普通文件，真实路径不进包目录；
+  // POSIX 上 npm 全局命令都是指向 lib/node_modules 的符号链接，前缀 bin 里的普通文件
+  // （如官方独立安装放到 /usr/local/bin/codex）不归 npm，否则 npm 升级会因 EEXIST 拒绝覆盖。
+  const inNpmPrefix = platform === 'win32' && input.npmPrefix !== undefined &&
     (isUnder(input.realPath, input.npmPrefix, platform) || isUnder(input.executable, input.npmPrefix, platform))
   if (inNpmPackage || inNpmPrefix) {
     return { method: 'npm', command: agentInstallCommandText(agent, input.source), runnable: true }

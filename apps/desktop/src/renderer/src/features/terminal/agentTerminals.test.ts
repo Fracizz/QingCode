@@ -10,7 +10,7 @@ vi.mock('../workspace/serverCall', () => ({
   onServerEvt: vi.fn(() => () => undefined),
 }))
 import { useCodex } from '../../store/codex'
-import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, pendingAgentTerminalTitle, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, parseTerminalSeen, pendingAgentTerminalTitle, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -210,6 +210,15 @@ describe('完成结果是否看过', () => {
     store.markSeen('s', ['a'])
     store.syncTerminals('s', [term({ termId: 'a', status: { state: 'idle', source: 'hook' } })])
     expect(useAgentTerminals.getState().seen.s).toEqual({})
+  })
+})
+
+describe('已看记录落盘', () => {
+  it('只读回布尔 true 的终端，损坏或格式不对时为空', () => {
+    expect(parseTerminalSeen(JSON.stringify({ t1: { a: true, b: false, c: 1 }, t2: [], t3: { d: true } }))).toEqual({ t1: { a: true }, t3: { d: true } })
+    expect(parseTerminalSeen('{')).toEqual({})
+    expect(parseTerminalSeen(null)).toEqual({})
+    expect(parseTerminalSeen('[]')).toEqual({})
   })
 })
 
