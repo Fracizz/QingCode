@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import type { MobileAgentSettings } from './agents'
-import { canContinueInTerminal, newConversationRoute, terminalPastePath } from './terminalLaunch'
+import { canContinueInTerminal, newConversationRoute, terminalPastePath, terminalRelativePath } from './terminalLaunch'
+
+describe('终端上传路径缩短', () => {
+  it('在启动目录下改用相对路径，保留原分隔符', () => {
+    expect(terminalRelativePath('/srv/app/.qingcode/terminal-paste/1/a.png', '/srv/app')).toBe('.qingcode/terminal-paste/1/a.png')
+    expect(terminalRelativePath('D:/code/app/.qingcode/terminal-paste/1/a.png', 'd:\\code\\app\\')).toBe('.qingcode/terminal-paste/1/a.png')
+    expect(terminalRelativePath('D:\\code\\app\\.qingcode\\x.png', 'D:/code/app')).toBe('.qingcode\\x.png')
+  })
+
+  it('不在启动目录下或缺少目录时原样返回', () => {
+    expect(terminalRelativePath('/srv/app2/a.png', '/srv/app')).toBe('/srv/app2/a.png')
+    expect(terminalRelativePath('/srv/App/a.png', '/srv/app')).toBe('/srv/App/a.png')
+    expect(terminalRelativePath('/srv/app/a.png', undefined)).toBe('/srv/app/a.png')
+  })
+})
 
 const settings = (patch: Partial<MobileAgentSettings> = {}): MobileAgentSettings => ({
   defaultAgent: 'codex',

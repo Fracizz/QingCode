@@ -24,6 +24,8 @@ import { PI_SESSION_PATH, parsePiSessionBody, piSessionExtensionSource, type PiS
 export interface ClaudeHookLease {
   args: string[]
   env: Record<string, string>
+  /** 本次登记含 SessionStart：CLI 里换会话后新 id 立即上报，预热续接据此确认 */
+  sessionStart?: boolean
   release(): void
 }
 
@@ -84,8 +86,10 @@ export class ClaudeHookServer implements ClaudeHookChannel {
     if (!file) return null
     const token = randomBytes(24).toString('hex')
     this.handlers.set(token, onEvent)
+    const sessionStart = claudeHookPlan(options.version, this.sessionStart !== null).sessionStart
     return {
       args: ['--settings', file],
+      ...(sessionStart ? { sessionStart: true } : {}),
       env: { [CLAUDE_HOOK_TOKEN_ENV]: token, ...withLoopbackNoProxy(this.options.env ?? process.env) },
       release: () => {
         this.handlers.delete(token)

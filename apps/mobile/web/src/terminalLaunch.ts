@@ -51,6 +51,23 @@ const POSIX_UNSAFE = /[ "'`$;&|<>(){}[\]*?!#\\]/
 const WINDOWS_UNSAFE = /[ "'`$;&|<>(){}[\]*?!#^%]/
 
 /**
+ * 上传路径在终端启动目录下时改用相对路径，手机窄屏上草稿和终端回显都短得多。
+ * 只给 Agent 终端用：Agent 进程的工作目录固定为启动目录；普通 Shell 可能已 cd 走，仍用绝对路径。
+ * 比较时统一分隔符，Windows 盘符路径不区分大小写；不在启动目录下时原样返回。
+ */
+export function terminalRelativePath(path: string, cwd: string | undefined): string {
+  if (!cwd) return path
+  const normalize = (value: string) => value.replace(/^\/(?=[A-Za-z]:[\\/])/, '').replace(/\\/g, '/').replace(/\/+$/, '')
+  const base = normalize(cwd)
+  const full = normalize(path)
+  const prefix = `${base}/`
+  const windows = /^[A-Za-z]:\//.test(prefix)
+  if (!base || !(windows ? full.toLowerCase().startsWith(prefix.toLowerCase()) : full.startsWith(prefix))) return path
+  // 分隔符替换不改变长度，按前缀长度从原路径截取，保留目标机原本的分隔符。
+  return path.replace(/^\/(?=[A-Za-z]:[\\/])/, '').slice(prefix.length) || path
+}
+
+/**
  * 上传后填入草稿的路径：按终端类型转义，Codex 按 shlex 拆参数、Claude 剥一层引号都能还原。
  * 含控制字符或 Windows 下含双引号时返回 null，由调用方提示。
  */

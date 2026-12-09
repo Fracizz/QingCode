@@ -1,7 +1,7 @@
 import { isTerminalRunning, t, terminalStatusLabel } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals } from '../agentTerminals'
 import { agentLabel, enabledAgents } from '../agents'
 import { projectRpc } from '../projectApi'
@@ -9,6 +9,7 @@ import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
 import type { MobileTerminalLaunch } from '../terminalLaunch'
 import { subscribeTerminalEvents } from '../terminalEvents'
+import { terminalTitles, useProjectThreadTitles } from '../terminalTitles'
 import { readTerminalPreferences, saveTerminalPreferences } from '../terminalPreferences'
 import type { Project } from '../types'
 import { SearchField } from './SearchField'
@@ -133,8 +134,10 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
 
   const selectedIndex = list?.findIndex((item) => item.termId === termId) ?? -1
   const selected = list?.[selectedIndex]
-  const label = (item: TermInfo, index: number) => names[item.termId]
-    || (item.agent ? `${agentLabel(item.agent.kind)} ${index + 1}` : t('终端 {index}', { index: index + 1 }))
+  // 默认名称与电脑终端标签一致（会话标题或「Shell 名 序号」）；手机上的重命名仍然优先。
+  const threadTitles = useProjectThreadTitles(project)
+  const titles = useMemo(() => terminalTitles(list ?? [], threadTitles), [list, threadTitles])
+  const label = (item: TermInfo, index: number) => names[item.termId] || (titles[item.termId] ?? t('终端 {index}', { index: index + 1 }))
   const needle = search.trim().toLocaleLowerCase()
   const visibleTerms = (list ?? []).flatMap((item, index) => {
     const title = label(item, index)

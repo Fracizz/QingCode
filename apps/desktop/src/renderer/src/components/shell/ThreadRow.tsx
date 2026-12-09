@@ -36,7 +36,7 @@ import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
 import { endAgentTerminal, openAgentTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
 import { useSettings } from '../../features/settings/settingsStore'
-import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useAgentTerminalTitles, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { useTerminalDock } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
@@ -211,6 +211,8 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
   const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
+  // 从已有对话续接或分支的终端沿用原对话标题，分支另加标注。
+  const title = useAgentTerminalTitles(targetId)[entry.termId]
   const [confirmClose, setConfirmClose] = useState(false)
   const open = (): void => {
     onActivate()
@@ -240,7 +242,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
         type="button"
         className="flex min-w-0 flex-1 items-center self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
       >
-        <span className="min-w-0 flex-1 truncate">{t('新对话')}</span>
+        <span className="min-w-0 flex-1 truncate">{title ?? t('新对话')}</span>
       </button>
       <span className="hidden shrink-0 items-center group-hover/thread-row:flex group-has-focus-visible/thread-row:flex" onClick={(e) => e.stopPropagation()}>
         <IconButton label={t('归档')} size="sm" className="hover:bg-qn-archive-active hover:text-qn-archive-text" onClick={archive}>
@@ -349,7 +351,11 @@ export const ThreadRow = memo(function ThreadRow({
   }, [editing])
 
   const focusTerminal = (termId: string): void => {
-    useTerminalDock.getState().focus({ targetId, cwd: projectCwd ?? thread.cwd, termId })
+    // 关联可能已过期（CLI 刚退出、列表还没同步）：终端不在时改为打开对话，来自终端的会话在对话页只读显示。
+    useTerminalDock.getState().focus({
+      targetId, cwd: projectCwd ?? thread.cwd, termId,
+      onMissing: () => void openThread(thread.id, thread.agent),
+    })
   }
   // Agent 正在工作或在等用户回应时，结束前先确认，与终端面板的关闭一致。
   const terminalEngaged = terminalStatus === 'running' || terminalStatus === 'pending' || terminalStatus === 'input'

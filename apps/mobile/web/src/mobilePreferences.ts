@@ -30,6 +30,8 @@ type MobilePreferences = {
   imageCompression: ImageCompression
   /** 终端 WebGL 渲染；只影响本机绘制，不同步到电脑。 */
   terminalGpu: TerminalGpuAcceleration
+  /** 终端草稿框的回车：默认换行（与旧版一致），选「发送」后回车直接发送，Shift+Enter 换行。 */
+  terminalSendKey: 'newline' | 'send'
 }
 
 const storageKey = 'qn.mobile.preferences'
@@ -40,7 +42,7 @@ const defaults: MobilePreferences = {
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
   chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
-  terminalGpu: 'auto',
+  terminalGpu: 'auto', terminalSendKey: 'newline',
 }
 
 export function parseChatSidebarWidth(value: unknown): number {
@@ -78,6 +80,7 @@ function readPreferences(): MobilePreferences {
       runningSend: parseRunningSend(value?.runningSendMode),
       imageCompression: parseImageCompression(value?.imageCompression),
       terminalGpu: parseTerminalGpu(value?.terminalGpu),
+      terminalSendKey: value?.terminalSendKey === 'send' ? 'send' : defaults.terminalSendKey,
     }
   } catch {
     return defaults

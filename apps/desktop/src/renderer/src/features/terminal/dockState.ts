@@ -14,8 +14,12 @@ const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
-/** 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。 */
-export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string }
+/**
+ * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
+ * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
+ * 面板收起并改走这里，免得停在没有标签的空终端页。
+ */
+export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string; onMissing?: () => void }
 /** order 为拖动排序后的标签 termId 顺序；splits 为分屏组。 */
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
@@ -168,6 +172,20 @@ export function isTerminalDockExpanded(): boolean {
   const scope = currentTerminalScope(useCodex.getState())
   const terminal = useTerminalDock.getState()
   return terminal.openScopes.has(scope) && terminal.preferences[scope]?.expanded === true
+}
+
+/**
+ * 项目草稿页上终端最大化（终端对话）时正在显示的标签；有当前聊天时返回 null。
+ * 侧栏据此把对应会话行标为当前，而不是高亮项目行。
+ */
+export function useExpandedDraftTerminalId(targetId: string, cwd: string): string | null {
+  const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd
+    && !state.currentThreadId && !state.openingThread ? currentTerminalScope(state) : null)
+  return useTerminalDock((state) => {
+    if (!scope || !state.openScopes.has(scope)) return null
+    const preferences = state.preferences[scope]
+    return preferences?.expanded === true ? preferences.activeId ?? null : null
+  })
 }
 
 export function useTerminalDockExpanded(): boolean {

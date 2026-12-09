@@ -150,9 +150,26 @@ export const ROAMING_CD_TIMEOUT_MS = 5000
 /** 跨项目条目正在启动（如刚被领取后补位）时，打开终端最多等它就绪这么久，再回退为正常启动。 */
 export const ROAMING_WAIT_MS = 10 * 1000
 export const ROAMING_WAIT_POLL_MS = 200
+/** 续接时等待 CLI 换到原会话的上限（含加载会话记录），超时结束该进程，在目标目录正常启动。 */
+export const ROAMING_RESUME_TIMEOUT_MS = 10 * 1000
 
 export function isRoamingAgent(agent: TermAgentLaunch | undefined): boolean {
   return !!agent && ROAMING_AGENT_KINDS.has(agent.kind)
+}
+
+/**
+ * 续接原会话（from 且不分支）能否领取跨项目条目：领取后先 `/cd` 再 `/resume <id>`，省掉 CLI 冷启动。
+ * 只限 Claude：它的 `/resume` 接受会话 id，切换结果由 SessionStart Hook 带回的会话 id 确认（2.1.340 实测）。
+ * 分支没有对应 `--fork-session` 的斜杠命令，仍冷启动。
+ */
+export function roamingResumeSpec(agent: TermAgentLaunch | undefined): string | null {
+  if (!agent || !ROAMING_AGENT_KINDS.has(agent.kind) || !agent.from || agent.fork) return null
+  return agentSpec(agent)
+}
+
+/** 续接命令；会话 id 已按 isAgentSessionId 校验，只含字母、数字与少量分隔符。 */
+export function roamingResumeCommand(sessionId: string): string {
+  return `/resume ${sessionId}`
 }
 
 /** 去掉终端控制序列；光标右移按空格计，保留可读文本供提示识别。 */

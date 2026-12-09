@@ -23,7 +23,7 @@ import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
-import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
+import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, type TerminalFocusRequest } from './dockState'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
@@ -87,6 +87,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const mounted = useRef(false)
   const listing = useRef(false)
   const changes = useRef(0)
+  // 聚焦的终端不在列表里时已重读过一次列表的那个请求，避免反复重读。
+  const focusRetried = useRef<TerminalFocusRequest | null>(null)
   // 拖动排序：被拖动的标签与当前落点（落在目标标签左侧或右侧）。
   const dragId = useRef<string | null>(null)
   const [drop, setDrop] = useState<{ termId: string; after: boolean } | null>(null)
@@ -196,10 +198,24 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   useEffect(() => {
     if (!open || focusRequest?.scope !== scope || listing.current || loading) return
     if (useTerminalDock.getState().focusRequest !== focusRequest) return
+    const missing = !tabs.some((tab) => tab.termId === focusRequest.termId)
+    // 面板已开着时列表可能是旧的（如其他客户端刚新建），先重读一次再判断终端是否还在。
+    if (missing && ready && focusRetried.current !== focusRequest) {
+      focusRetried.current = focusRequest
+      setReload((value) => value + 1)
+      return
+    }
+    focusRetried.current = null
     useTerminalDock.setState({ focusRequest: null })
-    // 终端已关闭时（如被其他客户端结束）保持当前标签，侧栏标记在下次同步后消失。
-    if (!tabs.some((tab) => tab.termId === focusRequest.termId)) useAgentTerminals.getState().bump()
-  }, [open, focusRequest, scope, loading, tabs])
+    if (!missing) return
+    // 终端已关闭时（如被其他客户端结束）侧栏标记在下次同步后消失。
+    useAgentTerminals.getState().bump()
+    // 调用方给了退路（如侧栏打开只读对话）时收起这个空面板并改走退路，否则保持当前标签。
+    if (focusRequest.onMissing) {
+      useTerminalDock.getState().close(scope)
+      focusRequest.onMissing()
+    }
+  }, [open, focusRequest, scope, loading, tabs, ready])
 
   /** 终端已结束后移除标签；关闭分屏里的一块时，焦点交给同组相邻的块。 */
   const forgetTab = (termId: string) => {
@@ -267,7 +283,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const agentEngaged = (termId: string) => agentBusy?.[termId] === true || termStatus?.[termId]?.state === 'blocked'
   const numbers = terminalTabNumbers(tabs)
   const tabLabel = (info: TermInfo) => {
-    // Agent 终端显示关联会话的标题，随 CLI 里的重命名更新；会话尚未进入列表时与侧栏占位行一样叫「新对话」。
+    // Agent 终端显示关联会话的标题，随 CLI 里的重命名更新；会话尚未进入列表时与侧栏占位行同名（续接、分支沿用原标题，新建叫「新对话」）。
     if (info.agent) return titles[info.termId] ?? t('新对话')
     const name = info.shell.split(/[\\/]/).at(-1) || t('终端')
     return `${name} ${numbers.get(info.termId) ?? tabs.indexOf(info) + 1}`

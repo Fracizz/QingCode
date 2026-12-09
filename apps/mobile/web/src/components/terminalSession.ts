@@ -13,6 +13,7 @@ import { subscribeTerminalEvents } from '../terminalEvents'
 import { createTerminalWebgl } from '../terminalGpu'
 import { readTerminalFont } from '../terminalPreferences'
 import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
+import { attachTerminalScrollbar } from './terminalScrollbar'
 import type { Project } from '../types'
 
 const encoder = new TextEncoder()
@@ -20,6 +21,8 @@ const MAX_INPUT = 128 * 1024
 const MAX_PENDING = 1_024
 /** 重绘时临时缩窄一列的停留时间，避免两次尺寸变化被目标控制台合并 */
 const REPAINT_NUDGE_MS = 120
+/** 手指滑动后滚动条与到顶 / 到底按钮的停留时间；在最新输出处停下后到时收起。 */
+const SCROLL_REVEAL_MS = 1500
 
 export type TerminalStatus = {
   attaching: boolean
@@ -28,6 +31,9 @@ export type TerminalStatus = {
   exit?: TermExitInfo
   error: string | null
 }
+
+/** reading：正在翻看历史（不在底部）；revealed：刚手动滑动过；atTop：已到最早的输出。 */
+export type TerminalScrollState = { reading: boolean; revealed: boolean; atTop: boolean }
 
 export type TerminalControls = {
   focus: () => void
@@ -39,6 +45,7 @@ export type TerminalControls = {
   sendKey: (value: string) => void
   setFont: (size: number) => void
   scrollToBottom: () => void
+  scrollToTop: () => void
   attach: () => void
   online: (connected: boolean) => void
 }
@@ -55,12 +62,14 @@ export function mountTerminal(
   project: Project,
   info: TermInfo,
   onStatus: (status: TerminalStatus) => void,
-  onScrolledUp: (scrolledUp: boolean) => void,
+  onScroll: (state: TerminalScrollState) => void,
 ) {
   const terminal = new Terminal({
     cols: info.cols,
     rows: info.rows,
-    cursorBlink: true,
+    // 光标常亮，与 VS Code 终端默认一致：xterm 的闪烁周期固定（WebGL 600ms、DOM 500ms）不可调，
+    // 品牌色块状光标在 Claude Code 等 TUI 的输入行上闪得刺眼。
+    cursorBlink: false,
     disableStdin: true,
     allowProposedApi: true,
     fontSize: readTerminalFont(),
@@ -278,10 +287,42 @@ export function mountTerminal(
   })
   const keyboard = terminal.onData((text) => void write(encoder.encode(text)))
   const binary = terminal.onBinary((text) => void write(Uint8Array.from(text, (character) => character.charCodeAt(0))))
+  /*
+   * 滚动交互取自旧版 Android 终端：右侧可拖动的粗滑块 + 一键到顶 / 到底。
+   * 只在翻看历史或手指刚滑过时显示，输出持续刷新但用户没动时不打扰；全屏程序（无历史）不显示。
+   */
+  const scrollbar = attachTerminalScrollbar(host.parentElement ?? host, {
+    metrics: () => {
+      const buffer = terminal.buffer.active
+      if (buffer.type !== 'normal' || !buffer.baseY) return null
+      return { total: buffer.baseY + terminal.rows, visible: terminal.rows, offset: buffer.viewportY }
+    },
+    scrollTo: (line) => terminal.scrollToLine(line),
+    onDragEnd: () => reveal(),
+  })
+  let revealed = false
+  let revealTimer: ReturnType<typeof setTimeout> | undefined
+  let lastScroll = ''
   const updateScroll = () => {
-    const { baseY, viewportY } = terminal.buffer.active
-    onScrolledUp(viewportY < baseY)
+    const buffer = terminal.buffer.active
+    const hasHistory = buffer.type === 'normal' && buffer.baseY > 0
+    const state = { reading: buffer.viewportY < buffer.baseY, revealed: hasHistory && (revealed || scrollbar.dragging()), atTop: buffer.viewportY === 0 }
+    scrollbar.update(state.reading || state.revealed)
+    // 输出刷新时 onWriteParsed 很频繁，状态没变就不触发 React 更新。
+    const key = `${state.reading}${state.revealed}${state.atTop}`
+    if (key === lastScroll) return
+    lastScroll = key
+    onScroll(state)
   }
+  const reveal = () => {
+    if (disposed) return
+    revealed = true
+    clearTimeout(revealTimer)
+    revealTimer = setTimeout(() => { revealed = false; if (!disposed) updateScroll() }, SCROLL_REVEAL_MS)
+    updateScroll()
+  }
+  host.addEventListener('touchmove', reveal, { passive: true })
+  host.addEventListener('wheel', reveal, { passive: true })
   const scroll = terminal.onScroll(updateScroll)
   const parsed = terminal.onWriteParsed(updateScroll)
   const observer = new ResizeObserver(scheduleFit)
@@ -318,6 +359,7 @@ export function mountTerminal(
       scheduleFit()
     },
     scrollToBottom: () => terminal.scrollToBottom(),
+    scrollToTop: () => terminal.scrollToTop(),
     attach,
     online: (connected) => {
       if (online === connected) return
@@ -341,6 +383,10 @@ export function mountTerminal(
     binary.dispose()
     scroll.dispose()
     parsed.dispose()
+    clearTimeout(revealTimer)
+    host.removeEventListener('touchmove', reveal)
+    host.removeEventListener('wheel', reveal)
+    scrollbar.dispose()
     unsubscribeGpu()
     webgl.dispose()
     terminal.dispose()

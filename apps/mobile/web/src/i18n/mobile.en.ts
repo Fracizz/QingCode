@@ -904,6 +904,11 @@ export default {
   '用 WebGL 绘制终端，输出多时滚动更流畅。自动：能识别硬件显卡时启用，软件渲染或无法识别时用普通渲染。开：始终尝试 WebGL。关：普通渲染，兼容性最好。WebGL 失败或切到后台丢失时，该终端自动回退普通渲染，重新打开终端后再试。':
     'Draws the terminal with WebGL for smoother scrolling under heavy output. Auto: on when a hardware GPU is detected; standard rendering for software or unknown GPUs. On: always try WebGL. Off: standard rendering, most compatible. If WebGL fails or is lost in the background, that terminal falls back to standard rendering until reopened.',
   '回到最新输出': 'Jump to latest output',
+  '滚动终端输出': 'Scroll terminal output',
+  '滚动到最早输出': 'Jump to earliest output',
+  '终端草稿回车': 'Enter in terminal draft',
+  '终端草稿框里按回车的行为。选回车发送时 Shift+Enter 换行；任何时候 Ctrl 或 ⌘+Enter 都会发送。':
+    'What Enter does in the terminal draft. With Send, Shift+Enter adds a new line; Ctrl or ⌘+Enter always sends.',
   '发送 {key}': 'Send {key}',
   '终端键盘': 'Terminal keyboard',
   '终端草稿': 'Terminal draft',
@@ -924,6 +929,8 @@ export default {
   '终端名称': 'Terminal name',
   '终端名称只保存在此手机。': 'Terminal names are saved on this phone.',
   '终端 {index}': 'Terminal {index}',
+  '新对话': 'New session',
+  '{title}（分支）': '{title} (fork)',
   ' · 已退出': ' · Exited',
   '新建终端': 'New terminal',
   '正在新建终端…': 'Creating terminal…',

@@ -2,12 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
+import type { ClaudeHookChannel } from './claudeHookServer'
+import type { ClaudeHookEvent } from './claudeHookStatus'
 import type { OpenRequest, PrewarmRequest } from './logic'
 import type { TermOpenResult } from './types'
 import { TerminalManager } from './manager'
 import {
   ROAMING_CD_TIMEOUT_MS,
   ROAMING_GRACE_MS,
+  ROAMING_RESUME_TIMEOUT_MS,
   ROAMING_WAIT_MS,
   ROAMING_WAIT_POLL_MS,
   hasVisibleText,
@@ -15,6 +18,8 @@ import {
   needsUser,
   roamingCdCommand,
   roamingMoveConfirmed,
+  roamingResumeCommand,
+  roamingResumeSpec,
   terminalPlainText,
 } from './prewarm'
 
@@ -42,6 +47,14 @@ describe('跨项目预热的纯逻辑', () => {
     expect(roamingMoveConfirmed('/cd /work/repo', '/work/repo', 'linux')).toBe(false)
     // Windows 忽略大小写与分隔符；TUI 重绘会吞掉空格。
     expect(roamingMoveConfirmed('MovedtoD:\\Code\\App────', 'd:/code/app', 'win32')).toBe(true)
+  })
+
+  it('只有 Claude 续接原会话可走跨项目领取，分支与新建不算续接', () => {
+    expect(roamingResumeSpec({ kind: 'claude', from: 's-1' })).toBe(roamingResumeSpec({ kind: 'claude', from: 's-2' }))
+    expect(roamingResumeSpec({ kind: 'claude', from: 's-1', fork: true })).toBeNull()
+    expect(roamingResumeSpec({ kind: 'claude' })).toBeNull()
+    expect(roamingResumeSpec({ kind: 'codex', from: 's-1' })).toBeNull()
+    expect(roamingResumeCommand('s-1')).toBe('/resume s-1')
   })
 
   it('识别目录信任提示与需要用户处理的登录提示', () => {
@@ -110,8 +123,25 @@ let ptys: FakePty[]
 let clock: number
 let ids: number
 const DIR = '/home/u/.qingcode/cli-prewarm'
+const MOVED_OTHER = '\r\n  ⎿  Moved to /other/repo\r\n'
+const MOVED_A = '\r\n  ⎿  Moved to /a\r\n'
 
-function makeManager(): TerminalManager {
+/** Claude Hook 通道替身：登记时记下回调，sessionStart 控制是否声称登记了 SessionStart。 */
+function fakeHooks(sessionStart: boolean): { channel: ClaudeHookChannel; handlers: Array<(event: ClaudeHookEvent) => void> } {
+  const handlers: Array<(event: ClaudeHookEvent) => void> = []
+  return {
+    handlers,
+    channel: {
+      async lease(onEvent) {
+        handlers.push(onEvent)
+        return { args: [], env: {}, ...(sessionStart ? { sessionStart: true } : {}), release() {} }
+      },
+      close() {},
+    },
+  }
+}
+
+function makeManager(hooks?: ClaudeHookChannel): TerminalManager {
   const backend: PtyBackendImpl = {
     name: 'python',
     supportsResize: true,
@@ -131,6 +161,7 @@ function makeManager(): TerminalManager {
     agentLaunch: { newSessionId: () => `session-${ids}`, resolveExecutable: () => null },
     roamingDir: DIR,
     ensureRoamingDir: async () => {},
+    ...(hooks ? { claudeHooks: hooks, claudeVersion: async () => '2.1.340' } : {}),
   })
 }
 
@@ -242,6 +273,69 @@ describe('TerminalManager 跨项目预热', () => {
     expect(opened?.cwd).toBe('/a')
     expect(ptys.at(-1)!.options.cwd).toBe('/a')
     expect(ptys[0]!.written).toEqual([])
+  })
+
+  it('续接原会话：领取后先 /cd 再 /resume，SessionStart 带回原会话 id 才算成功', async () => {
+    const { channel, handlers } = fakeHooks(true)
+    const m = makeManager(channel)
+    m.prewarm(declare())
+    await advance(0)
+    const warm = ptys[0]!
+    warm.onSubmit = (typed) => {
+      if (typed === '/cd /other/repo') return MOVED_OTHER
+      // CLI 先结束预热会话，再以原会话发 SessionStart。
+      if (typed.endsWith('/resume session-9')) queueMicrotask(() => {
+        handlers[0]!({ name: 'SessionEnd', reason: 'resume', sessionId: 'session-1' })
+        handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId: 'session-9' })
+      })
+      return null
+    }
+    await warmUp(warm)
+
+    const pending = m.open(req({ cwd: '/other/repo', agent: { kind: 'claude', from: 'session-9' } }), makeCtx())
+    await advance(300)
+    await advance(300)
+    const opened = await pending
+    expect(warm.written).toEqual(['/cd /other/repo', '\r', '/resume session-9', '\r'])
+    expect(warm.written.length).toBe(4)
+    expect(opened).toMatchObject({ prewarmed: true, cwd: '/other/repo', agent: { kind: 'claude', sessionId: 'session-9', from: 'session-9' } })
+    expect(warm.killed).toBe(0)
+  })
+
+  it('续接时 CLI 没换到原会话：超时后结束该进程，在目标目录用 --resume 冷启动', async () => {
+    const { channel } = fakeHooks(true)
+    const m = makeManager(channel)
+    m.prewarm(declare())
+    await advance(0)
+    const warm = ptys[0]!
+    warm.onSubmit = (typed) => typed === '/cd /a' ? MOVED_A : null
+    await warmUp(warm)
+    const pending = m.open(req({ cwd: '/a', agent: { kind: 'claude', from: 'session-9' } }), makeCtx())
+    await advance(300)
+    await advance(300 + ROAMING_RESUME_TIMEOUT_MS)
+    const opened = await pending
+    expect(warm.killed).toBe(1)
+    expect(opened.prewarmed).toBeUndefined()
+    expect(opened.cwd).toBe('/a')
+    // 引号随平台的 Shell 不同，只比较参数顺序
+    expect(ptys.at(-1)!.options.args.join(' ').replace(/'/g, '')).toContain('--resume session-9')
+  })
+
+  it('没登记 SessionStart（旧版 CLI）时续接不领取；分支一律不领取', async () => {
+    const { channel } = fakeHooks(false)
+    const m = makeManager(channel)
+    m.prewarm(declare())
+    await advance(0)
+    await warmUp(ptys[0]!)
+    expect((await m.open(req({ cwd: '/a', agent: { kind: 'claude', from: 'session-9' } }), makeCtx())).prewarmed).toBeUndefined()
+    const withStart = makeManager(fakeHooks(true).channel)
+    withStart.prewarm(declare())
+    await advance(0)
+    const warm = ptys.at(-1)!
+    await warmUp(warm)
+    expect((await withStart.open(req({ cwd: '/a', agent: { kind: 'claude', from: 'session-9', fork: true } }), makeCtx())).prewarmed).toBeUndefined()
+    expect(ptys[0]!.written).toEqual([])
+    expect(warm.written).toEqual([])
   })
 
   it('目录含空格或带 from 时不领取，也不等待', async () => {
