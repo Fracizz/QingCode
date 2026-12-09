@@ -340,6 +340,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return { method: 'qingcode/backgroundTasks/snapshot', params: { threads } }
   }
 
+  // SDK 自己拉起 CLI 且不暴露 pid，只能报告存活 query 的数量，由 system.processes 按 daemon 子进程推断。
+  override processRoots(): { pids: number[]; unattributed: number } {
+    let live = 0
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) if (session.query) live += 1
+    }
+    return { pids: [], unattributed: live }
+  }
+
   protected agentStatus(): { running: boolean; pid?: number } {
     return { running: this.opened }
   }

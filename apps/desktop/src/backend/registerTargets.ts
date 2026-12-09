@@ -392,6 +392,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
     if (method === 'agent.install') return manager.installAgent(targetId, args)
+    if (method === 'agent.update') return manager.updateAgent(targetId, args)
     if (method === 'agent.authStatus') {
       const configured = isRecord(args) && ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir']
         .some((field) => args[field] !== undefined)

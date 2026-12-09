@@ -19,6 +19,7 @@ import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
 import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
+import { registerAppMetricsHandler } from './appMetrics'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
@@ -104,6 +105,7 @@ function startBackend(): void {
   child = forked
   childSpawned = false
   registerSecretHandlers(forked)
+  registerAppMetricsHandler(forked)
 
   forked.on('spawn', () => {
     childSpawned = true

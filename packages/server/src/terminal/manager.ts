@@ -431,6 +431,18 @@ export class TerminalManager {
     return { terminals: [...this.terminals.values()].filter((term) => !term.closing).map((term) => this.info(term)) }
   }
 
+  /** 只读：system.processes 用。terminals 为存活终端，spare 为预热中的隐藏终端 pid。 */
+  processRoots(): { terminals: Array<{ termId: string; pid: number | null; cwd: string; agent?: AgentKind }>; spare: number[] } {
+    const terminals = [...this.terminals.values()]
+      .filter((term) => !term.closing && term.proc !== null)
+      .map((term) => ({ termId: term.id, pid: term.pid, cwd: term.cwd, ...(term.agent ? { agent: term.agent.kind } : {}) }))
+    const spare: number[] = []
+    for (const entries of this.prewarmEntries.values()) {
+      for (const entry of entries.values()) if (typeof entry.term?.pid === 'number') spare.push(entry.term.pid)
+    }
+    return { terminals, spare }
+  }
+
   /** daemon 退出时调用：结束全部终端与全部预热条目（PTY 宿主在控制通道断开时也会自行收尾）。 */
   shutdown(): void {
     this.stopped = true

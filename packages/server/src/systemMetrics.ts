@@ -4,9 +4,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { ServerResult } from '@qn/protocol'
 
 type Metrics = ServerResult<'system.metrics'>
-type CpuSample = { threads: number; idle: number; busy: number }
+export type CpuSample = { threads: number; idle: number; busy: number }
 
-function sampleCpu(): CpuSample {
+export function sampleCpu(): CpuSample {
   const cores = cpus()
   let idle = 0
   let busy = 0
@@ -17,14 +17,14 @@ function sampleCpu(): CpuSample {
   return { threads: cores.length, idle, busy }
 }
 
-function cpuUsage(before: CpuSample, after: CpuSample): number | null {
+export function cpuUsage(before: CpuSample, after: CpuSample): number | null {
   const idle = after.idle - before.idle
   const busy = after.busy - before.busy
   if (before.threads !== after.threads || idle < 0 || busy < 0 || idle + busy === 0) return null
   return 100 * busy / (idle + busy)
 }
 
-async function availableMemory(): Promise<number> {
+export async function availableMemory(): Promise<number> {
   if (process.platform === 'linux') {
     // Linux 的空闲内存不含可回收的页缓存，MemAvailable 更接近还能使用的物理内存。
     const meminfo = await readFile('/proc/meminfo', 'utf8').catch(() => '')

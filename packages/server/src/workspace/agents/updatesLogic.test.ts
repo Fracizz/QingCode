@@ -90,7 +90,7 @@ describe('detectInstallMethod', () => {
       executable: '/usr/local/bin/codex',
       realPath: '/usr/local/lib/node_modules/@openai/codex/bin/codex.js',
     })
-    expect(result).toEqual({ method: 'npm', command: agentInstallCommandText('codex', 'official') })
+    expect(result).toEqual({ method: 'npm', command: agentInstallCommandText('codex', 'official'), runnable: true })
   })
 
   it('~/.local/bin/claude 指向 npm 包时仍归 npm，china 源写进命令', () => {
@@ -136,7 +136,7 @@ describe('detectInstallMethod', () => {
       executable: '/home/me/.local/bin/claude',
       realPath: '/home/me/.local/share/claude/versions/2.1.331',
     })
-    expect(result).toEqual({ method: 'native', command: 'claude update' })
+    expect(result).toEqual({ method: 'native', command: 'claude update', runnable: true })
   })
 
   it('Claude 原生安装器：Windows %USERPROFILE%\\.local\\bin\\claude.exe', () => {
@@ -169,6 +169,19 @@ describe('detectInstallMethod', () => {
     expect(detectInstallMethod({
       ...posix, agent: 'pi', executable: '/opt/homebrew/bin/pi', realPath: '/opt/homebrew/Cellar/pi/1.0.0/bin/pi',
     })).toEqual({ method: 'unknown' })
+  })
+
+  it('非 npm 非 brew 的 codex 在 0.126.0 起可用官方 codex update', () => {
+    const base = { ...posix, agent: 'codex' as const, executable: '/opt/tools/codex', realPath: '/opt/tools/codex' }
+    expect(detectInstallMethod({ ...base, installed: '0.126.0' })).toEqual({ method: 'unknown', command: 'codex update', runnable: true })
+    expect(detectInstallMethod({ ...base, installed: '0.172.0' }).runnable).toBe(true)
+    expect(detectInstallMethod({ ...base, installed: '0.125.9' })).toEqual({ method: 'unknown' })
+    expect(detectInstallMethod(base)).toEqual({ method: 'unknown' })
+    // brew 只展示命令，不可直接执行。
+    expect(detectInstallMethod({
+      ...posix, agent: 'codex', executable: '/opt/homebrew/bin/codex', installed: '0.172.0',
+      realPath: '/opt/homebrew/Caskroom/codex/0.172.0/codex',
+    }).runnable).toBeUndefined()
   })
 
   it('其他位置归 unknown 且不给命令', () => {

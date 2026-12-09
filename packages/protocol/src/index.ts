@@ -70,8 +70,9 @@ export {
   agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
 } from './agentInstall'
 export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
-export { AGENT_UPDATES_CACHE_MS, AGENT_UPDATES_FAILURE_CACHE_MS } from './agentUpdates'
-export type { AgentUpdateInfo, AgentUpdateMethod, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
+export { AGENT_UPDATES_CACHE_MS, AGENT_UPDATES_FAILURE_CACHE_MS, AGENT_UPDATE_TIMEOUT_MS } from './agentUpdates'
+export type { AgentUpdateInfo, AgentUpdateMethod, AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
+export type { ProcessAgentEntry, ProcessTerminalEntry, ProcessUsage, SystemProcessesResult } from './systemProcesses'
 export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 export * from './usageReports'

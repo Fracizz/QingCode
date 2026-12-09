@@ -30,11 +30,19 @@ afterEach(async () => {
 
 const router = (): BackendRouter => {
   const instance = new BackendRouter()
-  registerSettingsMethods(instance)
+  registerSettingsMethods(instance, async () => {
+    const usage = { cpu: null, memory: 1, processes: 1 }
+    return { main: usage, renderer: usage, other: usage }
+  })
   return instance
 }
 
 describe('registerSettingsMethods', () => {
+  it('app.metrics 转交 main 取得的汇总', async () => {
+    const result = await router().invoke('app.metrics', undefined) as { main: unknown }
+    expect(result.main).toEqual({ cpu: null, memory: 1, processes: 1 })
+  })
+
   it('settings.get 返回默认值，app.info 带回应用版本', async () => {
     const instance = router()
     expect(await instance.invoke('settings.get', undefined)).toEqual({

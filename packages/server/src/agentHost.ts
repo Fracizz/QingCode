@@ -49,6 +49,8 @@ export interface AgentHost {
   handleClientMessage(clientId: number, msg: unknown, direct?: boolean): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
+  /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
+  processRoots?(): { pids: number[]; unattributed: number }
   retire(): Promise<void>
   shutdown(): void
 }
@@ -151,6 +153,16 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   status(): { running: boolean; pid?: number; activeTurns: number } {
     return { ...(this.closed ? { running: false } : this.agentStatus()), activeTurns: this.turns }
+  }
+
+  /**
+   * 只读：对话 Agent 的进程根，供 system.processes 归集资源占用。
+   * pids 为已知进程；unattributed 为拿不到 pid 的存活进程数（Claude SDK 自行拉起的 CLI）。
+   */
+  processRoots(): { pids: number[]; unattributed: number } {
+    if (this.closed) return { pids: [], unattributed: 0 }
+    const { pid } = this.agentStatus()
+    return { pids: typeof pid === 'number' ? [pid] : [], unattributed: 0 }
   }
 
   /** 懒启动 agent，等内部 initialize 完成后返回缓存的 InitializeResponse。 */

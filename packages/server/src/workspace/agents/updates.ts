@@ -177,7 +177,7 @@ export async function findInstalled(agent: AgentKind, explicit: string | undefin
   return undefined
 }
 
-function npmCommand(deps: UpdatesDeps): string {
+export function npmCommand(deps: UpdatesDeps): string {
   const name = deps.env.platform === 'win32' ? 'npm.cmd' : 'npm'
   return npmCandidates(deps.env).find((candidate) => deps.exists(candidate)) ?? name
 }
@@ -207,8 +207,16 @@ export async function queryLatest(agent: AgentKind, registry: string, deps: Upda
   }
 }
 
+export type InspectedAgent = {
+  info: AgentUpdateInfo
+  /** 已安装可执行文件；未安装时缺省 */
+  installed?: InstalledAgent
+}
+
 export interface UpdatesChecker {
   check(params: UpdatesParams): Promise<AgentUpdatesResult>
+  /** 单个 Agent 的完整检测结果，agent.update 用它决定要执行的命令。 */
+  inspect(agent: AgentKind, params: UpdatesParams): Promise<InspectedAgent>
 }
 
 /**
@@ -250,7 +258,7 @@ export function createUpdatesChecker(deps: UpdatesDeps): UpdatesChecker {
     return value
   }
 
-  const inspect = async (agent: AgentKind, source: AgentInstallSource, explicit: string | undefined, registry: string): Promise<{ info: AgentUpdateInfo; checkedAt?: number }> => {
+  const inspect = async (agent: AgentKind, source: AgentInstallSource, explicit: string | undefined, registry: string): Promise<{ info: AgentUpdateInfo; checkedAt?: number; installed?: InstalledAgent }> => {
     const installed = await findInstalled(agent, explicit, deps)
     if (!installed) return { info: { agent, updateAvailable: false, method: 'unknown' } }
     const base = {
@@ -260,6 +268,7 @@ export function createUpdatesChecker(deps: UpdatesDeps): UpdatesChecker {
       realPath: installed.realPath,
       platform: deps.env.platform,
       home: deps.env.home,
+      ...(installed.version ? { installed: installed.version } : {}),
     }
     let detected = detectInstallMethod(base)
     // 仅在路径特征无法判定时才启动 npm 取全局前缀（Windows 的 npm.cmd 垫片属于这种情况）。
@@ -271,6 +280,7 @@ export function createUpdatesChecker(deps: UpdatesDeps): UpdatesChecker {
     const updateAvailable = !!installed.version && !!entry.latest && isNewerVersion(entry.latest, installed.version)
     return {
       checkedAt: entry.checkedAt,
+      installed,
       info: {
         agent,
         ...(installed.version ? { installed: installed.version } : {}),
@@ -278,12 +288,17 @@ export function createUpdatesChecker(deps: UpdatesDeps): UpdatesChecker {
         updateAvailable,
         method: detected.method,
         ...(detected.command ? { command: detected.command } : {}),
+        ...(detected.runnable ? { runnable: true } : {}),
         ...(entry.error ? { error: entry.error } : {}),
       },
     }
   }
 
   return {
+    async inspect(agent, params) {
+      const { info, installed } = await inspect(agent, params.source, params.paths[agent], AGENT_INSTALL_REGISTRIES[params.source])
+      return { info, ...(installed ? { installed } : {}) }
+    },
     async check(params) {
       const registry = AGENT_INSTALL_REGISTRIES[params.source]
       const results = await Promise.all(AGENTS.map((agent) => inspect(agent, params.source, params.paths[agent], registry)))

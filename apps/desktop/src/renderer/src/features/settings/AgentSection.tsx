@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy, Download, Monitor, Server } from 'lucide-react'
-import { type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesResult, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
+import { type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
 import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -39,6 +39,9 @@ import { targetDisplayName } from '../../components/targetName'
 import { DeferredInput, FieldLabel, Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
 import { DefaultPermissionsSetting } from './DefaultPermissionsSetting'
 import { AgentInstallDialog } from './AgentInstallDialog'
+import { agentUpdatesParams, runKey, UPDATE_CHECK_ON_OPEN_MS, useAgentCliUpdates } from '../updates/agentCliUpdates'
+import { AgentUpdateConfirmDialog, AgentUpdateFailedDialog } from '../updates/AgentUpdateDialog'
+import { LoadingIcon } from '../../components/LoadingIcon'
 
 type ProbeResult = WorkspaceMethods['agent.probe']['result']
 type ProbeState = { busy: boolean; result?: ProbeResult; error?: string }
@@ -67,6 +70,7 @@ function AgentRow({
   onInstallSourceChange,
   onPatch,
   update,
+  updateParams,
   onUpdated,
 }: {
   targetId: string
@@ -74,6 +78,8 @@ function AgentRow({
   info: SettingsAgentInfo
   /** 目标机上该 Agent CLI 的新版本信息 */
   update?: AgentUpdateInfo
+  /** 升级时沿用的检测参数（程序路径与安装源） */
+  updateParams?: AgentUpdatesParams
   /** 升级完成后重新读取版本信息 */
   onUpdated?: () => void
   prefs: AgentPrefs
@@ -103,6 +109,8 @@ function AgentRow({
   const installButton = useRef<HTMLButtonElement>(null)
   const [installOpen, setInstallOpen] = useState(false)
   const [installed, setInstalled] = useState(false)
+  const [updateDialog, setUpdateDialog] = useState<'confirm' | 'failed' | null>(null)
+  const updateRun = useAgentCliUpdates((state) => state.runs[runKey(targetId, info.id)])
   const [open, setOpen] = useState(expanded)
   const notInstalled = !probe.busy && probe.result?.found === false
   const canRestart = connected && restartAllowed && settingsLoaded
@@ -334,10 +342,25 @@ function AgentRow({
               {t('已找到 · {version} · {path}', { version: probe.result.version || t('未返回版本号'), path: probe.result.path ?? '' })}
             </span>
           )}
-          {!probe.busy && connected && update?.updateAvailable && update.latest && (
+          {!probe.busy && connected && (updateRun?.state === 'running' || updateRun?.state === 'queued') && (
+            <span className="mt-1 flex items-center gap-1.5 text-ui-sm text-qn-muted">
+              {updateRun.state === 'queued' ? t('已排队，等待同一目标的其他升级完成') : t('正在升级…')}<LoadingIcon size={12} />
+            </span>
+          )}
+          {!probe.busy && connected && updateRun?.state === 'failed' && (
+            <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
+              <CircleAlert size={14} className="shrink-0 text-qn-danger" aria-hidden />{updateRun.message}
+              <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" onClick={() => setUpdateDialog('failed')}>{t('查看详情')}</button>
+            </span>
+          )}
+          {!probe.busy && connected && !updateRun && update?.updateAvailable && update.latest && (
             <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
               {t('有新版本 {latest}（当前 {installed}）', { latest: update.latest, installed: update.installed ?? '' })}
-              {update.method === 'npm' && restartAllowed ? (
+              {update.runnable && restartAllowed && updateParams ? (
+                <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" disabled={restart.busy}
+                  onClick={() => setUpdateDialog('confirm')}>{t('升级')}</button>
+              ) : update.method === 'npm' && restartAllowed ? (
+                // 旧版目标服务没有 agent.update，npm 安装的仍可走一次性安装流程升级。
                 <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" disabled={restart.busy}
                   onClick={() => setInstallOpen(true)}>{t('升级')}</button>
               ) : update.command ? (
@@ -389,6 +412,19 @@ function AgentRow({
           </dl>
         </details>
       </div>
+      {updateDialog === 'confirm' && update && updateParams && (
+        <AgentUpdateConfirmDialog agent={info.id} targetName={targetName} info={update}
+          onConfirm={() => void useAgentCliUpdates.getState().run(targetId, info.id, updateParams, update.command ?? '')}
+          onClose={() => setUpdateDialog(null)} />
+      )}
+      {updateDialog === 'failed' && updateRun?.state === 'failed' && (
+        <AgentUpdateFailedDialog agent={info.id} targetName={targetName}
+          command={updateRun.command} message={updateRun.message} output={updateRun.output}
+          onClose={() => {
+            useAgentCliUpdates.getState().dismiss(targetId, info.id)
+            setUpdateDialog(null)
+          }} />
+      )}
       {installOpen && (
         <AgentInstallDialog
           targetId={targetId}
@@ -441,31 +477,23 @@ function AgentRow({
 type SectionSettings = ReturnType<typeof useSettings.getState>['settings']
 
 /**
- * 目标上各 Agent CLI 的新版本信息。daemon 每天最多联网查询一次并缓存，
- * 这里在设置页显示该目标时读取；已安装版本每次都会重新读取，升级后提示随即消失。
+ * 目标上各 Agent CLI 的新版本信息，与底栏 CLI 更新入口共用缓存。daemon 每天最多联网查询一次，
+ * 已安装版本每次检测都重新读取，升级后提示随即消失。
  */
-function useAgentUpdates(target: Target, enabled: boolean, source: AgentInstallSource, settings: SectionSettings) {
-  const [result, setResult] = useState<AgentUpdatesResult | null>(null)
-  const [revision, setRevision] = useState(0)
-  // 直连目标不接受自定义路径（与认证状态检测一致），只检查自动解析到的程序。
-  const paths = target.kind === 'direct' ? {} : Object.fromEntries(SETTINGS_AGENT_INFO.flatMap((info) => {
-    const path = agentPrefs(settings, target.id, info.id).path?.trim()
-    return path ? [[`${info.id}Path`, path]] : []
-  }))
-  const pathsKey = JSON.stringify(paths)
+function useAgentUpdates(target: Target, enabled: boolean, settings: SectionSettings) {
+  const params = useMemo(() => agentUpdatesParams(target, settings), [target, settings])
+  const paramsKey = JSON.stringify(params)
+  const entry = useAgentCliUpdates((state) => state.byTarget[target.id])
   useEffect(() => {
-    if (!enabled) return
-    let current = true
-    const params: ServerParams<'agent.updates'> = { ...(source === 'official' ? {} : { source }), ...JSON.parse(pathsKey) }
-    call('server.req', { targetId: target.id, method: 'agent.updates', params })
-      .then((value) => { if (current) setResult(value as AgentUpdatesResult) })
-      // 旧版 Server 没有该方法或查询失败时不提示，不影响其他设置。
-      .catch(() => undefined)
-    return () => { current = false }
-  }, [target.id, enabled, source, pathsKey, revision])
+    // 旧版 Server 没有该方法或查询失败时不提示，不影响其他设置。
+    if (enabled) void useAgentCliUpdates.getState().check(target.id, params, UPDATE_CHECK_ON_OPEN_MS)
+    // paramsKey 已涵盖 params 的内容。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target.id, enabled, paramsKey])
+  const result = entry?.key === paramsKey ? entry.result : null
   const byAgent = useMemo(() => Object.fromEntries((result?.agents ?? []).map((item) => [item.agent, item])) as
     Partial<Record<SettingsAgentKind, AgentUpdateInfo>>, [result])
-  return { byAgent, refresh: () => setRevision((value) => value + 1) }
+  return { byAgent, params, refresh: () => void useAgentCliUpdates.getState().check(target.id, params, 0) }
 }
 
 function TargetCard({
@@ -505,7 +533,7 @@ function TargetCard({
   const chosenDisabled = !!chosen && !agentPrefs(settings, target.id, chosen).enabled
   const disabled = isTargetDisabled(target)
   const canConnect = !disabled && !connected && !isTargetBusy(state)
-  const updates = useAgentUpdates(target, connected && showAgents, installSource, settings)
+  const updates = useAgentUpdates(target, connected && showAgents, settings)
 
   return (
     <section aria-label={name} className="space-y-2">
@@ -568,6 +596,7 @@ function TargetCard({
                 onInstallSourceChange={onInstallSourceChange}
                 onPatch={(prefs) => onPatchAgent(info.id, prefs)}
                 update={updates.byAgent[info.id]}
+                updateParams={updates.params}
                 onUpdated={updates.refresh}
               />
             ))}

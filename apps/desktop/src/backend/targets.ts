@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
-import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -572,6 +572,11 @@ export class TargetManager {
       }
     }
     return readings
+  }
+
+  /** 用户确认后执行官方升级命令，可能持续数分钟，单独放宽等待时间；直连目标不允许升级。 */
+  updateAgent(id: string, params: unknown): Promise<unknown> {
+    return this.requestManagement(id, 'agent.update', params, '请通过本机或 SSH 连接升级 Agent', AGENT_UPDATE_TIMEOUT_MS + 30_000)
   }
 
   /** npm 安装可能持续数分钟，单独放宽等待时间；直连目标不允许安装。 */

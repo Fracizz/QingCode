@@ -46,6 +46,7 @@ import {
 } from './paths'
 import { SocketStream } from './socketStream'
 import { readSystemMetrics } from './systemMetrics'
+import { closeProcessScanner, createProcessSampler, defaultProcessSamplerDeps } from './processScan'
 import { checkHello } from './validation'
 import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
@@ -62,6 +63,8 @@ import { AgentInstallError, installAgent } from './workspace/agents/install'
 import { createAgentAuthProbe } from './workspace/agents/authStatus'
 import { parseInstallParams } from './workspace/agents/installLogic'
 import { createUpdatesChecker, defaultUpdatesDeps } from './workspace/agents/updates'
+import { AgentUpdateError, defaultUpdateDeps, updateAgent } from './workspace/agents/update'
+import { parseUpdateParams } from './workspace/agents/updateLogic'
 import { parseUpdatesParams } from './workspace/agents/updatesLogic'
 import { startEventLoopProbe } from './eventLoopProbe'
 import { raiseInteractivePriority } from './processPriority'
@@ -112,7 +115,7 @@ interface ClientSession {
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
   'codex.mcpReload',
-  'agent.restart', 'agent.install',
+  'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
 ])
 
@@ -181,10 +184,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const quota = new QuotaActivity()
   const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
   const restarting = new Set<AgentKind>()
-  // 同一 Agent 同时只跑一次 npm 安装，避免两个客户端并发写同一全局目录。
+  // 同一 Agent 同时只跑一次 npm 安装或官方升级（agent.install 与 agent.update 共用），避免并发写同一全局目录。
   const installing = new Set<AgentKind>()
   // agent.updates 的最新版本缓存落盘在状态目录，同一 daemon 内共用并合并并发查询。
-  const agentUpdates = createUpdatesChecker(defaultUpdatesDeps(paths.stateDir, (message) => logger.info(message)))
+  // system.processes 的采样器：并发请求共用在途扫描，上一次快照作为 CPU 基线。
+  const processSampler = createProcessSampler(defaultProcessSamplerDeps(
+    (error) => logger.warn(`进程扫描失败: ${error instanceof Error ? error.message : 'unknown'}`), // i18n-ignore: 仅进日志
+  ))
+  const updatesDeps = defaultUpdatesDeps(paths.stateDir, (message) => logger.info(message))
+  const agentUpdates = createUpdatesChecker(updatesDeps)
+  const agentUpdateDeps = defaultUpdateDeps(agentUpdates, updatesDeps)
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
     replay: replay[agent],
@@ -401,6 +410,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return
         case 'system.metrics':
           return sendOk(session, id, await readSystemMetrics())
+        case 'system.processes':
+          return sendOk(session, id, await processSampler.read(() => {
+            const term = terminalManager().processRoots()
+            return {
+              daemonPid: process.pid,
+              terminals: term.terminals,
+              spare: term.spare,
+              agents: (['codex', 'claude', 'pi'] as const).map((kind) => ({ agent: kind, ...(hosts[kind].processRoots?.() ?? { pids: [], unattributed: 0 }) })),
+            }
+          }))
         case 'plugins.rgStatus':
           return sendOk(session, id, await rgPlugin.status(true))
         case 'plugins.ccusageRead': {
@@ -455,6 +474,25 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           } catch (error) {
             if (!(error instanceof AgentInstallError)) throw error
             logger.warn(`安装 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含 npm 原始输出
+            return sendErr(session, id, error.code, error.message)
+          } finally {
+            installing.delete(params.agent)
+            notifyIdleWaiters()
+          }
+        }
+        case 'agent.update': {
+          const params = parseUpdateParams(p)
+          if (!params) return sendErr(session, id, 'params', 'agent.update 需要有效的 agent 与安装源')
+          if (installing.has(params.agent)) return sendErr(session, id, 'update_busy', '该 Agent 正在安装或升级，请稍候')
+          installing.add(params.agent)
+          logger.info(`用户发起升级 ${params.agent}`) // i18n-ignore: 仅进日志
+          try {
+            const result = await updateAgent(params, agentUpdateDeps)
+            logger.info(`升级 ${params.agent} ${result.ok ? '完成' : '未达到最新版本'}`) // i18n-ignore: 仅进日志，不含命令输出
+            return sendOk(session, id, result)
+          } catch (error) {
+            if (!(error instanceof AgentUpdateError)) throw error
+            logger.warn(`升级 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含命令输出
             return sendErr(session, id, error.code, error.message)
           } finally {
             installing.delete(params.agent)
@@ -705,6 +743,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     for (const host of Object.values(hosts)) host.shutdown()
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()
+    closeProcessScanner()
     await runs.shutdown()
     server.close()
     void direct.close()

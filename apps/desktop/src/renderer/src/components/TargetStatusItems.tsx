@@ -1,6 +1,7 @@
 import { Folder, Monitor, Server } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { GitBranchBadge } from '../features/git'
+import { AgentCliUpdateStatus } from '../features/updates/AgentCliUpdateStatus'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { useTargets } from '../store/targets'
 import { StatusDot } from './StatusDot'
@@ -11,13 +12,15 @@ import { targetDisplayName } from './targetName'
  * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、项目路径、Git 分支和资源占用。
  * 外层需提供 @container，窄宽度下路径缩成项目名、内存缩成百分比。
  */
-export function TargetStatusItems({ targetId, project, active, compact = false }: {
+export function TargetStatusItems({ targetId, project, active, compact = false, cliUpdates = false }: {
   targetId: string | null
   project?: { path: string; name: string; targetId: string }
   /** 面板不可见时不轮询分支和资源 */
   active: boolean
   /** 只留目标和资源占用：并入终端快捷键栏时用，路径与分支由 CLI 自己的状态栏显示，避免重复 */
   compact?: boolean
+  /** 显示 Agent CLI 更新入口：它不分目标，同一窗口只在一处可见的底栏显示，避免主聊与终端底栏重复 */
+  cliUpdates?: boolean
 }) {
   const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
   const targetState = useTargets((s) => s.states[targetId ?? '']?.state ?? 'idle')
@@ -40,6 +43,7 @@ export function TargetStatusItems({ targetId, project, active, compact = false }
       )}
       {live && !compact && project?.targetId === targetId && <GitBranchBadge targetId={targetId!} cwd={project.path} />}
       {live && <TargetMetrics key={targetId} targetId={targetId!} />}
+      {active && cliUpdates && <AgentCliUpdateStatus />}
     </>
   )
 }

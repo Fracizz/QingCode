@@ -640,7 +640,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
                 visible={visible} focused={focused}
                 onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost}
                 status={mergeFooter && focused && open
-                  ? <TargetStatusItems targetId={targetId} project={footerProject} active={open} compact />
+                  ? <TargetStatusItems targetId={targetId} project={footerProject} active={open} compact cliUpdates={expanded} />
                   : undefined} />
             </div>
           )
@@ -671,7 +671,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         // 终端对话底栏照搬主聊底栏：CLI 自带的快捷键提示留在终端内，这里补目标、项目、分支和资源占用。
         <div className="@container shrink-0 border-t border-qn-border">
           <div className="flex min-h-6 items-baseline gap-x-2 px-3 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
-            <TargetStatusItems targetId={targetId} project={footerProject} active={open} />
+            <TargetStatusItems targetId={targetId} project={footerProject} active={open} cliUpdates={expanded} />
           </div>
         </div>
       )}

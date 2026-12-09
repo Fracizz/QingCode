@@ -79,7 +79,7 @@ describe('createUpdatesChecker', () => {
     const codex = result.agents.find((a) => a.agent === 'codex')!
     expect(codex).toEqual({
       agent: 'codex', installed: '0.172.0', latest: '0.173.0', updateAvailable: true,
-      method: 'npm', command: agentInstallCommandText('codex', 'official'),
+      method: 'npm', command: agentInstallCommandText('codex', 'official'), runnable: true,
     })
     const claude = result.agents.find((a) => a.agent === 'claude')!
     expect(claude).toMatchObject({ installed: '2.1.331', latest: '2.1.331', updateAvailable: false })
