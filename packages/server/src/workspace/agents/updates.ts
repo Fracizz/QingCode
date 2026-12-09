@@ -55,6 +55,8 @@ export interface UpdatesDeps {
   readCache(): Record<string, LatestEntry>
   writeCache(entries: Record<string, LatestEntry>): void
   log?(message: string): void
+  /** 环境变量 CODEX_HOME，用于识别 Codex 官方独立安装 */
+  codexHome?: string
 }
 
 function isExecutable(file: string): boolean {
@@ -162,6 +164,7 @@ export function defaultUpdatesDeps(stateDir: string, log?: (message: string) => 
     httpGet,
     ...fileCacheStore(stateDir),
     ...(log ? { log } : {}),
+    ...(process.env['CODEX_HOME'] ? { codexHome: process.env['CODEX_HOME'] } : {}),
   }
 }
 
@@ -269,6 +272,7 @@ export function createUpdatesChecker(deps: UpdatesDeps): UpdatesChecker {
       platform: deps.env.platform,
       home: deps.env.home,
       ...(installed.version ? { installed: installed.version } : {}),
+      ...(deps.codexHome ? { codexHome: deps.codexHome } : {}),
     }
     let detected = detectInstallMethod(base)
     // 仅 Windows 在路径特征无法判定时才启动 npm 取全局前缀（npm.cmd 垫片属于这种情况）；

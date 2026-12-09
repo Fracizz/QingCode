@@ -9,13 +9,14 @@ const versionOk = (stdout: string): VersionRun => ({ status: 0, stdout, stderr: 
 const missing: VersionRun = { status: null, stdout: '', stderr: '', errorCode: 'ENOENT', timedOut: false }
 const npmOk = (stdout: string): NpmRun => ({ status: 0, stdout, stderr: '', timedOut: false })
 
-function setup(opts: { installed?: Record<string, string>; method?: 'npm' | 'native' | 'plain'; run?: (n: { count: number }) => UpdateRun } = {}) {
+function setup(opts: { installed?: Record<string, string>; method?: 'npm' | 'native' | 'plain' | 'standalone'; run?: (n: { count: number }) => UpdateRun } = {}) {
   const versions: Record<string, string> = { ...(opts.installed ?? { codex: '0.172.0' }) }
   const store: Record<string, LatestEntry> = {}
   const exe = (name: string): string => `/opt/bin/${name}`
   const real = (file: string): string => {
     if (opts.method === 'native') return '/home/me/.local/share/claude/versions/1'
     if (opts.method === 'plain') return file
+    if (opts.method === 'standalone') return '/home/me/.codex/packages/standalone/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex'
     return `/usr/lib/node_modules/@openai/codex/bin/${file.split('/').pop()}.js`
   }
   const updates: UpdatesDeps = {
@@ -73,17 +74,23 @@ describe('updateAgent', () => {
     expect(result.output).toBeUndefined()
   })
 
-  it('非 npm 非 brew 的 codex 走 codex update', async () => {
-    const { deps, run } = setup({ method: 'plain' })
+  it('官方独立安装的 codex 走 codex update', async () => {
+    const { deps, run } = setup({ method: 'standalone' })
     const result = await updateAgent(params, deps)
     expect(result.command).toBe('codex update')
     expect(run.mock.calls[0]![0]).toEqual({ command: '/opt/bin/codex', args: ['update'], verbatim: false })
   })
 
+  it('手工放置的 codex（codex update 无法识别安装方式）不可执行', async () => {
+    const { deps, run } = setup({ method: 'plain' })
+    await expect(updateAgent(params, deps)).rejects.toMatchObject({ code: 'not_runnable' })
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('未安装与不可执行分别报固定错误码，且不会执行命令', async () => {
     const none = setup({ installed: {} })
     await expect(updateAgent(params, none.deps)).rejects.toMatchObject({ code: 'not_installed' })
-    const old = setup({ method: 'plain', installed: { codex: '0.100.0' } })
+    const old = setup({ method: 'standalone', installed: { codex: '0.100.0' } })
     await expect(updateAgent(params, old.deps)).rejects.toMatchObject({ code: 'not_runnable' })
     expect(none.run).not.toHaveBeenCalled()
     expect(old.run).not.toHaveBeenCalled()

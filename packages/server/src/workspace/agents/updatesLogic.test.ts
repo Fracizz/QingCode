@@ -127,7 +127,7 @@ describe('detectInstallMethod', () => {
       realPath: '/usr/local/bin/codex',
       npmPrefix: '/usr/local',
     })
-    expect(result).toEqual({ method: 'unknown', command: 'codex update', runnable: true })
+    expect(result).toEqual({ method: 'unknown' })
     expect(detectInstallMethod({
       ...posix,
       agent: 'codex',
@@ -190,17 +190,44 @@ describe('detectInstallMethod', () => {
     })).toEqual({ method: 'unknown' })
   })
 
-  it('非 npm 非 brew 的 codex 在 0.126.0 起可用官方 codex update', () => {
-    const base = { ...posix, agent: 'codex' as const, executable: '/opt/tools/codex', realPath: '/opt/tools/codex' }
+  it('官方独立安装的 codex 在 0.126.0 起可用 codex update', () => {
+    const base = {
+      ...posix, agent: 'codex' as const, executable: '/home/me/.local/bin/codex',
+      realPath: '/home/me/.codex/packages/standalone/releases/0.173.0-x86_64-unknown-linux-musl/bin/codex',
+    }
     expect(detectInstallMethod({ ...base, installed: '0.126.0' })).toEqual({ method: 'unknown', command: 'codex update', runnable: true })
     expect(detectInstallMethod({ ...base, installed: '0.172.0' }).runnable).toBe(true)
     expect(detectInstallMethod({ ...base, installed: '0.125.9' })).toEqual({ method: 'unknown' })
     expect(detectInstallMethod(base)).toEqual({ method: 'unknown' })
+    // 自定义 CODEX_HOME
+    expect(detectInstallMethod({
+      ...posix, agent: 'codex', installed: '0.173.0', codexHome: '/data/codex',
+      executable: '/usr/local/bin/codex', realPath: '/data/codex/packages/standalone/releases/0.173.0/bin/codex',
+    }).runnable).toBe(true)
+    // Windows：可见目录是指向 current\bin 的 junction
+    const win = { platform: 'win32', home: 'C:\\Users\\u', source: 'official' as const, agent: 'codex' as const, installed: '0.173.0' }
+    expect(detectInstallMethod({
+      ...win,
+      executable: 'C:\\Users\\u\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe',
+      realPath: 'C:\\Users\\U\\.codex\\packages\\standalone\\releases\\0.173.0-x86_64-pc-windows-msvc\\bin\\codex.exe',
+    }).command).toBe('codex update')
+    expect(detectInstallMethod({
+      ...win,
+      executable: 'C:\\Users\\u\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe',
+      realPath: 'C:\\Users\\u\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe',
+    }).command).toBe('codex update')
     // brew 只展示命令，不可直接执行。
     expect(detectInstallMethod({
       ...posix, agent: 'codex', executable: '/opt/homebrew/bin/codex', installed: '0.172.0',
       realPath: '/opt/homebrew/Caskroom/codex/0.172.0/codex',
     }).runnable).toBeUndefined()
+  })
+
+  it('手工解压到其他目录的 codex 不给 codex update（官方命令无法识别安装方式）', () => {
+    expect(detectInstallMethod({
+      ...posix, agent: 'codex', installed: '0.173.0',
+      executable: '/usr/local/bin/codex', realPath: '/opt/codex/bin/codex',
+    })).toEqual({ method: 'unknown' })
   })
 
   it('其他位置归 unknown 且不给命令', () => {
