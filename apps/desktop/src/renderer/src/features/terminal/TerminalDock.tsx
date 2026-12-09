@@ -1,7 +1,7 @@
 import type { TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X, Zap } from 'lucide-react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
@@ -25,6 +25,7 @@ import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type Termi
 import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, type TerminalFocusRequest } from './dockState'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
+import { useTerminalShortcutBar } from './terminalShortcutBarState'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
   addSplitPane,
@@ -48,6 +49,7 @@ const DRAG_TYPE = 'application/x-qingcode-terminal-tab'
 function TerminalTab({ visible, ...props }: {
   visible: boolean; focused: boolean; onFocusPane: () => void
   ready: boolean; targetId: string; cwd: string; info: TermInfo; actionsHost: HTMLDivElement | null
+  status?: ReactNode
 }) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => {
@@ -339,6 +341,9 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   }, [targetId, visibleKey, visibleDone])
   // 当前可见的块里有 Agent 终端时显示资源底栏；分屏按整组判断，避免切换焦点时底栏忽隐忽现。
   const showsAgent = (activeGroup?.ids ?? [activeId]).some((id) => tabs.some((tab) => tab.termId === id && tab.agent))
+  // 单块显示且快捷键栏展开时，目标状态并入快捷键栏右侧，少占一行；分屏或收起快捷键栏时仍单独成行，避免随焦点在各块间跳动。
+  const shortcutBarCollapsed = useTerminalShortcutBar().collapsed
+  const mergeFooter = showsAgent && !activeGroup && !shortcutBarCollapsed
   // 终端按目标与工作目录划分，底栏优先显示对应项目的名称，没有登记的目录直接显示路径。
   const registered = useProjects((s) => s.projects.find((item) => item.targetId === targetId && item.path === cwd))
   const footerProject = registered ?? { path: cwd, name: cwd.split(/[\/]/).filter(Boolean).at(-1) ?? cwd, targetId }
@@ -421,6 +426,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
           aria-pressed={active}
           aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+          // prewarmed 只由 daemon 在领取到已启动、仍存活的预热终端时置位。它只对排查有用，放在提示里，标签上不常驻图标。
           data-qn-tip={info.prewarmed ? t('{name}（由预热终端打开）', { name: label }) : label}
           onClick={() => focusPane(info.termId)}
           onKeyDown={(event) => {
@@ -435,10 +441,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         >
           {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
           {label}
-          {/* prewarmed 只由 daemon 在领取到已启动、仍存活的预热终端时置位，未领取或回退为正常启动时不会出现。 */}
-          {info.prewarmed && (
-            <Zap size={11} className="ml-1 inline align-[-1px] text-qn-ok" role="img" aria-label={t('预热')} />
-          )}
         </button>
         {(() => {
           // 有 CLI 自报的状态时按它显示；否则沿用按输出节奏推断的运行中。
@@ -525,6 +527,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
             <MessageSquareShare size={14} />
           </IconButton>
         )}
+        {/* 左组是针对当前终端内容的操作，右组管理面板与标签（拆分、新建、最大化、收起）。 */}
+        {activeTab && <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-qn-border" />}
         <Menu>
           <MenuTrigger asChild>
             <IconButton size="sm" label={t('拆分终端')}
@@ -634,7 +638,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
               {pane && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-qn-accent" />}
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
                 visible={visible} focused={focused}
-                onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost} />
+                onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost}
+                status={mergeFooter && focused && open
+                  ? <TargetStatusItems targetId={targetId} project={footerProject} active={open} compact />
+                  : undefined} />
             </div>
           )
         })}
@@ -660,7 +667,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           })
         })()}
       </div>
-      {open && showsAgent && (
+      {open && showsAgent && !mergeFooter && (
         // 终端对话底栏照搬主聊底栏：CLI 自带的快捷键提示留在终端内，这里补目标、项目、分支和资源占用。
         <div className="@container shrink-0 border-t border-qn-border">
           <div className="flex min-h-6 items-baseline gap-x-2 px-3 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">

@@ -753,8 +753,6 @@ export default {
   '回到最新输出': 'Jump to latest output',
   '清屏': 'Clear terminal',
   '换行': 'Insert newline',
-  '复制选中内容（Ctrl Shift C）': 'Copy selection (Ctrl Shift C)',
-  '粘贴（{shortcut}）': 'Paste ({shortcut})',
   '搜索终端（Ctrl Shift F）': 'Search terminal (Ctrl Shift F)',
   '搜索终端输出': 'Search terminal output',
   '无匹配': 'No matches',

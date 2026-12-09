@@ -1,5 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
-import { SearchAddon } from '@xterm/addon-search'
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
@@ -20,6 +20,7 @@ import { terminalBufferText, terminalFileLinks, terminalOscFileLocation, visible
 import { formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
 import { isTerminalAgentForeground, terminalKeyAction, terminalNewlineSequence } from './terminalKeys'
 import { prepareTerminalAttachments, TerminalAttachmentError, type TerminalAttachmentSource } from './terminalAttachmentUpload'
+import { terminalMinimumContrast, withAlpha } from './terminalAppearance'
 import { createTerminalWebgl } from './terminalWebgl'
 import { createTerminalKeySender, type TerminalKeyInput } from './terminalKeySender'
 import { terminalSnapshotModeTail } from './terminalSnapshotModes'
@@ -60,21 +61,49 @@ const ANSI_NAMES = [
   'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite',
 ] as const
 
+function readCssVars(host: HTMLElement) {
+  const style = getComputedStyle(host)
+  return (name: string) => style.getPropertyValue(name).trim() || undefined
+}
+
 /** 终端配色取自当前主题的 CSS 变量，与运行输出共用同一套 16 色。 */
 function terminalTheme(host: HTMLElement): ITheme {
-  const style = getComputedStyle(host)
-  const read = (name: string) => style.getPropertyValue(name).trim() || undefined
+  const read = readCssVars(host)
+  const foreground = read('--color-qn-text')
   const theme: ITheme = {
     background: read('--color-qn-bg'),
-    foreground: read('--color-qn-text'),
+    foreground,
     cursor: read('--color-qn-brand'),
-    // 只有浅色主题定义了这个变量；深色沿用 xterm 默认的半透明白。
+    // 选区用带色调的半透明蓝，与 Codex 的灰色指令块、Claude 的灰色输入条区分开。
     selectionBackground: read('--qn-term-selection'),
+    // 滚动条静止时与应用其他滚动条同色；悬停、拖动时用前景色加深，浅色主题下也看得见。
+    scrollbarSliderBackground: read('--qn-scrollbar'),
+    scrollbarSliderHoverBackground: withAlpha(foreground, 0.45),
+    scrollbarSliderActiveBackground: withAlpha(foreground, 0.6),
+    // 概览标尺只用来标搜索结果，不要它左侧那条亮边。
+    overviewRulerBorder: 'rgba(0, 0, 0, 0)',
   }
   ANSI_NAMES.forEach((name, index) => {
     theme[name] = read(`--qn-ansi-${index}`)
   })
   return theme
+}
+
+/** 搜索高亮：全部匹配淡底，当前匹配实底加描边，并在滚动条旁的概览标尺上标出位置。xterm 要求 #RRGGBB。 */
+function terminalSearchDecorations(host: HTMLElement): ISearchOptions['decorations'] {
+  const read = readCssVars(host)
+  const match = read('--qn-term-match')
+  const active = read('--qn-term-match-active')
+  const border = read('--qn-term-match-border')
+  const ruler = read('--qn-term-match-ruler')
+  if (!match || !active || !border || !ruler) return undefined
+  return {
+    matchBackground: match,
+    matchOverviewRuler: ruler,
+    activeMatchBackground: active,
+    activeMatchBorder: border,
+    activeMatchColorOverviewRuler: border,
+  }
 }
 
 export function initialTerminalStatus(info: TermInfo): TerminalStatus {
@@ -151,7 +180,12 @@ export function mountTerminalSession(
     fontFamily: DEFAULT_TERMINAL_FONT,
     fontSize: DEFAULT_FONT_SIZES.terminalFontSize,
     scrollback: 3000,
+    // 滚轮每格多滚一点，补偿行距较紧时翻阅长输出偏慢。
+    scrollSensitivity: 1.15,
     theme: terminalTheme(host),
+    minimumContrastRatio: terminalMinimumContrast(readCssVars(host)('--color-qn-bg')),
+    // 开启概览标尺才能在滚动条旁标出搜索结果；宽度同时决定滚动条宽度（默认 14px），取窄一些。
+    overviewRuler: { width: 10 },
     // OSC 8 超链接：网址照旧打开；file: 目标（如 Claude Code 的 `[Image #1]`）交给文件查看面板。
     // xterm 默认丢弃非 http(s) 的 OSC 8 链接，需显式放开；其他协议在 openOscFileLink 里忽略。
     linkHandler: {
@@ -179,6 +213,7 @@ export function mountTerminalSession(
   // xterm 用具体色值绘制，主题切换时要重新取一次 CSS 变量。
   const onThemeChange = () => {
     terminal.options.theme = terminalTheme(host)
+    terminal.options.minimumContrastRatio = terminalMinimumContrast(readCssVars(host)('--color-qn-bg'))
   }
   globalThis.addEventListener?.(THEME_CHANGE_EVENT, onThemeChange)
   // 标注当前渲染器，便于排查与界面验收。
@@ -749,7 +784,9 @@ export function mountTerminalSession(
         search.clearDecorations()
         return false
       }
-      return backward ? search.findPrevious(query) : search.findNext(query, { incremental })
+      // 每次查找时读取高亮色，主题切换后下一次查找即生效。
+      const decorations = terminalSearchDecorations(host)
+      return backward ? search.findPrevious(query, { decorations }) : search.findNext(query, { incremental, decorations })
     },
     clearSearch() {
       search.clearDecorations()

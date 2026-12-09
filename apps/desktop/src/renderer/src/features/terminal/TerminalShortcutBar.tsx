@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Ellipsis, Plus, Settings2 } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import {
@@ -31,9 +31,11 @@ function KeyContent({ item }: { item: TerminalCustomKey }) {
  * 终端底部的快捷键栏：点击即把文本发送到本终端，按下时不抢走 xterm 焦点。
  * 放不下的键和在设置里隐藏的键收进「⋯」菜单；收起状态所有终端共用。
  */
-export function TerminalShortcutBar({ disabled, onKey }: {
+export function TerminalShortcutBar({ disabled, onKey, status }: {
   disabled: boolean
   onKey: (key: TerminalCustomKey) => void
+  /** 并入栏右侧的目标状态：终端对话不再单独占一行底栏。栏太窄时让位给快捷键。 */
+  status?: ReactNode
 }) {
   const bar = useTerminalShortcutBar()
   const hidden = new Set(bar.hidden)
@@ -71,7 +73,7 @@ export function TerminalShortcutBar({ disabled, onKey }: {
     <div
       role="toolbar"
       aria-label={t('终端快捷键栏')}
-      className="relative flex h-8 shrink-0 items-center gap-1 border-t border-qn-border px-2"
+      className="@container relative flex h-8 shrink-0 items-center gap-1 border-t border-qn-border px-2"
       onContextMenu={(event) => {
         // 栏内右键打开「⋯」菜单，而不是终端右键菜单。
         event.preventDefault()
@@ -105,6 +107,11 @@ export function TerminalShortcutBar({ disabled, onKey }: {
           </Tip>
         ))}
       </div>
+      {status && (
+        <div className="ml-1 flex min-w-0 shrink-0 items-baseline gap-x-3 border-l border-qn-border pl-2.5 text-ui-xs text-qn-muted @max-[24rem]:hidden">
+          {status}
+        </div>
+      )}
       <div className="flex shrink-0 items-center gap-0.5">
         <Menu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
           <MenuTrigger asChild>

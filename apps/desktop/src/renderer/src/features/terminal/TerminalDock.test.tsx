@@ -135,9 +135,9 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="在终端中启动 Codex"]')!.click())
     expect(request).toHaveBeenCalledWith('host', 'term.open', { cwd: '/work', agent: { kind: 'codex' } })
-    const marks = host.querySelectorAll('[role="img"][aria-label="预热"]')
-    expect(marks).toHaveLength(1)
-    expect(marks[0]?.closest('button')?.getAttribute('data-qn-tip')).toBe('新对话（由预热终端打开）')
+    // 预热只在标签提示里说明，标签上不常驻图标。
+    expect(host.querySelectorAll('[role="img"][aria-label="预热"]')).toHaveLength(0)
+    expect(host.querySelectorAll('button[data-qn-tip="新对话（由预热终端打开）"]')).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)
