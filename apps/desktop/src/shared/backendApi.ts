@@ -234,7 +234,7 @@ export function isSessionPreviewCount(value: unknown): value is number {
 }
 
 /** 底栏资源胶囊与资源面板的采样间隔（秒）。 */
-export const DEFAULT_RESOURCE_REFRESH_SECONDS = 3
+export const DEFAULT_RESOURCE_REFRESH_SECONDS = 5
 export const RESOURCE_REFRESH_SECONDS = [3, 4, 5, 6, 7, 8, 9, 10] as const
 
 export function isResourceRefreshSeconds(value: unknown): value is number {

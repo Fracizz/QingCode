@@ -145,11 +145,12 @@ export function AgentCliUpdateStatus() {
       }}>
         <PopoverTrigger asChild>
           <button type="button" aria-label={label} data-qn-tip={label}
-            className="-my-0.5 flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
-            {/* 转圈与旁边数字的字高一致（约 10px），12px 的圆环上下都超出数字，看起来没对齐。 */}
-            {running ? <LoadingIcon size={10} /> : failed
-              ? <CircleAlert size={13} className="text-qn-danger" aria-hidden />
-              : <Download size={13} aria-hidden />}
+            className="-my-0.5 flex shrink-0 items-baseline gap-1 rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
+            {/* 底栏按基线对齐。图标没有文字基线，若排第一会让按钮以图标底边对齐文字基线而整体上浮；
+                图标改为居中、不参与基线，按钮基线取自数字，与 CPU、内存读数对齐。 */}
+            {running ? <LoadingIcon size={12} className="self-center" /> : failed
+              ? <CircleAlert size={13} className="self-center text-qn-danger" aria-hidden />
+              : <Download size={13} className="self-center" aria-hidden />}
             <span className="text-qn-text">{rows.length}</span>
           </button>
         </PopoverTrigger>

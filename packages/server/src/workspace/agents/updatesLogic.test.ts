@@ -118,6 +118,25 @@ describe('detectInstallMethod', () => {
     expect(result.method).toBe('npm')
   })
 
+  it('POSIX 上 npm 前缀 bin 里的普通文件不归 npm（独立安装的 codex，npm 升级会 EEXIST）', () => {
+    const result = detectInstallMethod({
+      ...posix,
+      agent: 'codex',
+      installed: '0.173.0',
+      executable: '/usr/local/bin/codex',
+      realPath: '/usr/local/bin/codex',
+      npmPrefix: '/usr/local',
+    })
+    expect(result).toEqual({ method: 'unknown', command: 'codex update', runnable: true })
+    expect(detectInstallMethod({
+      ...posix,
+      agent: 'codex',
+      executable: '/usr/local/bin/codex',
+      realPath: '/usr/local/lib/node_modules/@openai/codex/bin/codex.js',
+      npmPrefix: '/usr/local',
+    }).method).toBe('npm')
+  })
+
   it('前缀只按目录边界匹配，不误伤同名前缀目录', () => {
     const result = detectInstallMethod({
       ...posix,

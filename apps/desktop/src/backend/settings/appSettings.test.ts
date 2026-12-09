@@ -66,7 +66,7 @@ describe('defaultAppSettings', () => {
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
         showResourceMetrics: true,
-        resourceRefreshSeconds: 3,
+        resourceRefreshSeconds: 5,
         keepAwake: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
@@ -129,7 +129,7 @@ describe('sanitizeAppSettings', () => {
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
       showResourceMetrics: true,
-      resourceRefreshSeconds: 3,
+      resourceRefreshSeconds: 5,
       keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
@@ -205,14 +205,14 @@ describe('mergeAppSettings', () => {
     expect(sanitizeAppSettings({}).general.showTurnDelivery).toBe(true)
   })
 
-  it('资源占用默认显示、每 3 秒采样，间隔只接受 3～10 秒', () => {
-    expect(sanitizeAppSettings({}).general).toMatchObject({ showResourceMetrics: true, resourceRefreshSeconds: 3 })
+  it('资源占用默认显示、每 5 秒采样，间隔只接受 3～10 秒', () => {
+    expect(sanitizeAppSettings({}).general).toMatchObject({ showResourceMetrics: true, resourceRefreshSeconds: 5 })
     const saved = mergeAppSettings(defaultAppSettings(), { general: { showResourceMetrics: false, resourceRefreshSeconds: 10 } })
     expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general).toMatchObject({ showResourceMetrics: false, resourceRefreshSeconds: 10 })
     expect(sanitizeSettingsPatch({ general: { resourceRefreshSeconds: 2 } })).toEqual({})
     expect(sanitizeSettingsPatch({ general: { resourceRefreshSeconds: 11 } })).toEqual({})
     expect(sanitizeSettingsPatch({ general: { resourceRefreshSeconds: 4.5, showResourceMetrics: 'no' } })).toEqual({})
-    expect(sanitizeAppSettings({ general: { resourceRefreshSeconds: 60 } }).general.resourceRefreshSeconds).toBe(3)
+    expect(sanitizeAppSettings({ general: { resourceRefreshSeconds: 60 } }).general.resourceRefreshSeconds).toBe(5)
   })
 
   it('保存有效的归档期限并忽略非法补丁', () => {
@@ -245,7 +245,7 @@ describe('mergeAppSettings', () => {
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
       showResourceMetrics: true,
-      resourceRefreshSeconds: 3,
+      resourceRefreshSeconds: 5,
       keepAwake: true,
       globalAccessModes: { codex: 'auto', claude: 'default' },
       density: 'compact',

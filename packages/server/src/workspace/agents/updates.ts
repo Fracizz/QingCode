@@ -271,8 +271,9 @@ export function createUpdatesChecker(deps: UpdatesDeps): UpdatesChecker {
       ...(installed.version ? { installed: installed.version } : {}),
     }
     let detected = detectInstallMethod(base)
-    // 仅在路径特征无法判定时才启动 npm 取全局前缀（Windows 的 npm.cmd 垫片属于这种情况）。
-    if (detected.method === 'unknown') {
+    // 仅 Windows 在路径特征无法判定时才启动 npm 取全局前缀（npm.cmd 垫片属于这种情况）；
+    // POSIX 上 npm 安装必然经符号链接指向包目录，前缀判定不会改变结果。
+    if (detected.method === 'unknown' && deps.env.platform === 'win32') {
       const globalPrefix = await npmPrefix()
       if (globalPrefix) detected = detectInstallMethod({ ...base, npmPrefix: globalPrefix })
     }

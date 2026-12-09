@@ -239,6 +239,46 @@ type AgentTerminalsState = {
   bump: () => void
 }
 
+const SEEN_KEY = 'qn-terminal-seen'
+type SeenMap = Record<string, Record<string, true>>
+
+/** 读取落盘的已看记录；格式不对的项丢弃。 */
+export function parseTerminalSeen(raw: string | null): SeenMap {
+  try {
+    const value: unknown = raw ? JSON.parse(raw) : null
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    const seen: SeenMap = {}
+    for (const [targetId, terms] of Object.entries(value)) {
+      if (!terms || typeof terms !== 'object' || Array.isArray(terms)) continue
+      const ids = Object.entries(terms).filter(([, flag]) => flag === true).map(([termId]) => [termId, true as const])
+      if (ids.length) seen[targetId] = Object.fromEntries(ids)
+    }
+    return seen
+  } catch {
+    return {}
+  }
+}
+
+function readTerminalSeen(): SeenMap {
+  try {
+    return parseTerminalSeen(typeof localStorage === 'undefined' ? null : localStorage.getItem(SEEN_KEY))
+  } catch {
+    return {}
+  }
+}
+
+function writeTerminalSeen(seen: SeenMap): void {
+  // 空目标不写，文件只留仍在提示周期内的终端；终端 id 随机生成，不会与重启后的新终端撞号。
+  const kept = Object.fromEntries(Object.entries(seen).filter(([, terms]) => Object.keys(terms).length > 0))
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (Object.keys(kept).length) localStorage.setItem(SEEN_KEY, JSON.stringify(kept))
+    else localStorage.removeItem(SEEN_KEY)
+  } catch {
+    // 存储不可用时本次运行内仍记得，只是重启后会再提示一次。
+  }
+}
+
 /** 只保留仍处于完成状态的已看记录。 */
 export function keepSeen(seen: Readonly<Record<string, true>> | undefined, terminals: readonly TermInfo[]): Record<string, true> {
   const done = new Set(terminals.filter((info) => info.status?.state === 'done').map((info) => info.termId))
@@ -276,7 +316,8 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   status: {},
   urls: {},
   hibernated: {},
-  seen: {},
+  // 已看记录落盘：重启或升级应用后，daemon 上仍在的完成终端不该再次亮起完成标记。
+  seen: readTerminalSeen(),
   revision: 0,
   setEntries: (targetId, entries) => {
     set((state) => {
@@ -356,6 +397,10 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   })),
   bump: () => set((state) => ({ revision: state.revision + 1 })),
 }))
+
+useAgentTerminals.subscribe((next, previous) => {
+  if (next.seen !== previous.seen) writeTerminalSeen(next.seen)
+})
 
 /** 终端里 Agent 的状态；没有时为 undefined。 */
 export function useTerminalStatus(targetId: string, termId: string | undefined): TermAgentStatus | undefined {

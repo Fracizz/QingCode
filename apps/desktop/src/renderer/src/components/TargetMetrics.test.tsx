@@ -42,8 +42,8 @@ it('刷新目标机指标，窗口隐藏时暂停并在恢复可见后立即刷�
   expect(host.querySelector('[data-qn-tip^="内存已用"]')?.getAttribute('data-qn-tip')).toBe('内存已用 12.5/32 GiB · 39.1%')
 
   request.mockResolvedValue({ ...snapshot, cpuUsage: 95 })
-  // 默认每 3 秒采样一次。
-  await act(() => vi.advanceTimersByTimeAsync(3_000))
+  // 默认每 5 秒采样一次。
+  await act(() => vi.advanceTimersByTimeAsync(5_000))
   expect(host.querySelector('.text-qn-danger')?.textContent).toBe('95.0%')
 
   hidden.mockReturnValue(true)
