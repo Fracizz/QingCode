@@ -2,7 +2,7 @@ import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
 import { ArrowDownToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, ScanText, Search, SquarePen, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
@@ -36,6 +36,7 @@ export default function TerminalView({
   focused = visible,
   onFocusPane,
   actionsHost,
+  status: statusSlot,
 }: {
   targetId: string
   cwd: string
@@ -47,6 +48,8 @@ export default function TerminalView({
   /** 用户点进这一块时通知面板切换当前块 */
   onFocusPane?: () => void
   actionsHost: HTMLDivElement | null
+  /** 并入快捷键栏右侧的目标状态（主机、资源占用）；只在当前块显示 */
+  status?: ReactNode
 }) {
   const host = useRef<HTMLDivElement>(null)
   const session = useRef<ReturnType<typeof mountTerminalSession> | null>(null)
@@ -237,21 +240,14 @@ export default function TerminalView({
         {status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
         {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
+      {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
       {visible && focused && actionsHost && createPortal(<>
         <TerminalAttachmentsButton targetId={targetId} termKey={attachmentKey} canPaste={status.writable}
           onPreview={(path) => previewFile({ path })}
           onPaste={(path) => session.current?.pastePaths([path]) ?? false} />
-        <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} disabled={!hasSelection}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => void session.current?.copy()}>
-          <Copy size={13} />
-        </IconButton>
         <IconButton size="sm" label={t('将选中的终端输出添加到对话')} disabled={!hasSelection}
           onMouseDown={(event) => event.preventDefault()} onClick={() => quoteSelection()}>
           <MessageSquarePlus size={13} />
-        </IconButton>
-        <IconButton size="sm" label={t('粘贴（{shortcut}）', { shortcut: pasteShortcut })}
-          disabled={!status.writable} onClick={() => void session.current?.paste()}>
-          <ClipboardPaste size={13} />
         </IconButton>
         <IconButton size="sm" label={t('编辑长文本')} aria-expanded={composerOpen} onClick={() => setComposerOpen((open) => !open)}>
           <SquarePen size={13} />
@@ -391,7 +387,7 @@ export default function TerminalView({
         )}
       </div>
       {!shortcutBarCollapsed && (
-        <TerminalShortcutBar disabled={!status.writable} onKey={(item) => {
+        <TerminalShortcutBar disabled={!status.writable} status={visible && focused ? statusSlot : undefined} onKey={(item) => {
           if (session.current?.sendKey(item)) session.current.focus()
         }} />
       )}

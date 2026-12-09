@@ -648,6 +648,7 @@ export default {
   '文件已变化，请重新下载': 'The file has changed. Download it again',
   '无法访问 root: {detail}': 'Cannot access root: {detail}',
   'rg 退出码 {code}': 'rg exit code {code}',
+  '编译退出码 {code}': 'Build exited with code {code}',
   'root 既不是文件也不是目录': 'root is neither a file nor a directory',
 
   // Git

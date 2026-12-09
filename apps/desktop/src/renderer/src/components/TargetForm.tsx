@@ -646,7 +646,7 @@ export function TargetForm({
                   </div>
                   <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled}
                     onClick={() => void runDisableDirect()}>
-                    {busy === 'disable' ? t('正在关闭…') : t('关闭直连加速')}
+                    {busy === 'disable' ? t('正在关闭直连加速…') : t('关闭直连加速')}
                   </button>
                 </>
               ) : (

@@ -110,6 +110,12 @@
   --qn-shadow-dialog: 0 24px 80px rgb(0 0 0 / 0.55);
   --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 6px 20px rgb(0 0 0 / 0.28);
   --qn-scrollbar: #3d3d3d;
+  /* 终端选区：带蓝色调，与 TUI 的灰色块区分。搜索高亮 xterm 只接受 #RRGGBB。 */
+  --qn-term-selection: rgba(97, 175, 239, 0.3);
+  --qn-term-match: #5c4a00;
+  --qn-term-match-active: #a34a0c;
+  --qn-term-match-border: #ffcf6b;
+  --qn-term-match-ruler: #d7ba7d;
   --qn-strong: #e4e4e4;
   --qn-selection: #264f78;
   /* Codex 官方标识：深色底用白色版，浅色底用黑色版。 */
@@ -228,6 +234,10 @@ html[data-theme="gray"] {
   --qn-strong: #ececec;
   --qn-selection: #2e4c73;
   --qn-term-selection: rgba(83, 155, 245, 0.28);
+  --qn-term-match: #5c4a00;
+  --qn-term-match-active: #a34a0c;
+  --qn-term-match-border: #ffcf6b;
+  --qn-term-match-ruler: #daaa3f;
   /* 终端 16 色：Dimmed 配色，灰阶改为中性。ansi-8 兼作 Claude Code 输入条底色，取 #5e5e5e：
      底色不发亮、上面的浅色字对比度 ≥ 4.5:1；作为次要文字仍能辨认。 */
   --qn-ansi-0: #5b5b5b;
@@ -301,6 +311,10 @@ html[data-theme="light"] {
   --qn-strong: #111111;
   --qn-selection: #b6d6fd;
   --qn-term-selection: rgba(37, 99, 235, 0.25);
+  --qn-term-match: #fff1a8;
+  --qn-term-match-active: #ffc58a;
+  --qn-term-match-border: #b4500c;
+  --qn-term-match-ruler: #c69026;
   --qn-codex-mark: #000000;
   /* github-light-default */
   --qn-syn-keyword: #cf222e;
@@ -369,6 +383,11 @@ body,
 
 #qn-terminal-panel .xterm .xterm-scrollable-element > .scrollbar > .slider {
   border-radius: 9999px;
+}
+
+/* xterm 的输入 textarea 只用来接收按键；Windows 上它的原生插入符会在光标附近留下细线残影。 */
+:root .xterm .xterm-helper-textarea {
+  caret-color: transparent;
 }
 
 /* 代码块 token：shiki 同时给出深浅两套颜色，按主题取用，切换主题不必重新着色。 */
