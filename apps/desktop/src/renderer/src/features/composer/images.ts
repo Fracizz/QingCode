@@ -132,7 +132,8 @@ export function modalityTable(raw: unknown): ModalityTable {
   return { models, defaultModel }
 }
 
-export type ImageSupport = { allowed: boolean; reason: string | null }
+/** refresh：不支持时给出的手动刷新入口（用户在目标机改了模型配置后用）。 */
+export type ImageSupport = { allowed: boolean; reason: string | null; refresh?: () => void }
 
 const ALLOWED: ImageSupport = { allowed: true, reason: null }
 

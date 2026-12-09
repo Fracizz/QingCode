@@ -1,6 +1,7 @@
 import { Folder, Monitor, Server } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { GitBranchBadge } from '../features/git'
+import { useSetting } from '../features/settings/settingsStore'
 import { AgentCliUpdateStatus } from '../features/updates/AgentCliUpdateStatus'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { useTargets } from '../store/targets'
@@ -26,6 +27,7 @@ export function TargetStatusItems({ targetId, project, active, compact = false, 
   const targetState = useTargets((s) => s.states[targetId ?? '']?.state ?? 'idle')
   const TargetIcon = target && target.kind !== 'local' ? Server : Monitor
   const live = active && !!targetId && targetState === 'ready'
+  const showMetrics = useSetting((settings) => settings.general.showResourceMetrics)
 
   return (
     <>
@@ -42,7 +44,7 @@ export function TargetStatusItems({ targetId, project, active, compact = false, 
         </span>
       )}
       {live && !compact && project?.targetId === targetId && <GitBranchBadge targetId={targetId!} cwd={project.path} />}
-      {live && <TargetMetrics key={targetId} targetId={targetId!} />}
+      {live && showMetrics && <TargetMetrics key={targetId} targetId={targetId!} />}
       {active && cliUpdates && <AgentCliUpdateStatus />}
     </>
   )

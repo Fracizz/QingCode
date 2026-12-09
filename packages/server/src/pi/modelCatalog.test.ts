@@ -150,3 +150,24 @@ it('离线读取失败时让客户端收到错误，重试可以读到真实的�
   await expect(catalog.list(pi)).resolves.toEqual({ data: [], nextCursor: null })
   expect(createProbe).toHaveBeenCalledTimes(2)
 })
+
+it('手动刷新绕过缓存重新离线读取，模型输入模态变化后写回缓存并通知', async () => {
+  const probeWith = (input: string[]) => {
+    const probe = createRpc()
+    probe.command.mockResolvedValueOnce({ success: true, data: { models: [{ ...model, input }] } })
+      .mockResolvedValueOnce({ success: true, data: {} })
+    return probe.rpc
+  }
+  const createProbe = vi.fn().mockReturnValueOnce(probeWith(['text'])).mockReturnValueOnce(probeWith(['text', 'image']))
+  const notify = vi.fn()
+  const catalog = new PiModelCatalog(undefined, () => {}, notify, createProbe)
+
+  await expect(catalog.list(pi)).resolves.toMatchObject({ data: [{ inputModalities: ['text'] }] })
+  await expect(catalog.list(pi)).resolves.toMatchObject({ data: [{ inputModalities: ['text'] }] })
+  expect(createProbe).toHaveBeenCalledTimes(1)
+
+  const refreshed = await catalog.refresh(pi)
+  expect(refreshed).toMatchObject({ data: [{ inputModalities: ['text', 'image'] }] })
+  expect(await catalog.list(pi)).toEqual(refreshed)
+  expect(notify).toHaveBeenCalledTimes(1)
+})

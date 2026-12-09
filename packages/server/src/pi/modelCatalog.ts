@@ -71,7 +71,15 @@ export class PiModelCatalog {
     return this.prepareModels(pi)
   }
 
-  private prepareModels(pi: PiExecutable): Promise<Json> {
+  /** 用户手动刷新且没有可重启的会话：绕过缓存重新离线读取，结果写回缓存并通知前端。 */
+  async refresh(pi: PiExecutable | null): Promise<Json> {
+    if (!pi) return this.list(pi)
+    await this.modelProbeRequest?.catch(() => undefined)
+    this.modelProbeRetryAt = 0
+    return this.prepareModels(pi, true)
+  }
+
+  private prepareModels(pi: PiExecutable, fresh = false): Promise<Json> {
     const options: PiRpcOptions = {
       command: { command: pi.command, args: pi.args, shell: pi.shell },
       cwd: homedir(),
@@ -88,6 +96,14 @@ export class PiModelCatalog {
       if (this.modelProbe === rpc) {
         if (hasModels(list)) this.startupModels = list
         else this.modelProbeRetryAt = Date.now() + 10_000
+      }
+      if (fresh && hasModels(list)) {
+        const cached = this.modelCache.get(pi.path)
+        if (!isDeepStrictEqual(cached, list)) {
+          this.modelCache.set(pi.path, list)
+          this.onChange()
+        }
+        return list
       }
       // 同时开启的正式会话可能已经拿到包含扩展模型的完整结果。
       const cached = this.modelCache.get(pi.path)

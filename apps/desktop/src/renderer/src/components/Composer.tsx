@@ -265,6 +265,12 @@ export function Composer({
               <span className="inline-flex min-w-0 items-center gap-1.5 text-qn-muted">
                 <ImageOff size={12} className="shrink-0" aria-hidden />
                 {t('{reason}，图片附件已禁用', { reason: translateMessage(imageSupport.reason ?? '') })}
+                {imageSupport.refresh && (
+                  <button type="button" className="shrink-0 rounded px-1 text-qn-accent outline-none hover:underline focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+                    onClick={imageSupport.refresh}>
+                    {t('刷新模型配置')}
+                  </button>
+                )}
               </span>
             )}
             {imageBlock && imageSupport.allowed && <span className="text-qn-warn">{translateMessage(imageBlock)}</span>}

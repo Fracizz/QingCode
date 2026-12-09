@@ -10,6 +10,7 @@ export const AUTO_INSTALL_PLUGINS = {
   ccusage: {
     version: '20.1.2',
     binarySha256: {
+      'win32-x64': 'b7e9f8deb48bc5a42b1f50dbec1ae48ca58cba02cde719dd32e6996dbcb1f7af',
       'linux-x64': 'dc7107c5063350aafbaca10bc67679d3226cc9052b9efd79199e63e8dcfa80dd',
     } as Partial<Record<RgPluginPlatform, string>>,
   },

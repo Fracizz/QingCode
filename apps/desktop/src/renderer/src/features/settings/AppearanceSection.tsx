@@ -2,7 +2,14 @@ import { useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import { DEFAULT_FONT_SIZES, fontSizeOptions, isFontSize } from '../../../../shared/fontSizes'
 import { Select } from '../../components/primitives'
-import { DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isSessionPreviewCount } from '../../../../shared/backendApi'
+import {
+  DEFAULT_RESOURCE_REFRESH_SECONDS,
+  DEFAULT_SESSION_PREVIEW_COUNT,
+  RESOURCE_REFRESH_SECONDS,
+  SESSION_PREVIEW_COUNTS,
+  isResourceRefreshSeconds,
+  isSessionPreviewCount,
+} from '../../../../shared/backendApi'
 import { Segmented, SettingRow, Switch } from './fields'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
@@ -18,6 +25,11 @@ const genericFontFamilies = [
 const sessionPreviewOptions = SESSION_PREVIEW_COUNTS.map((count) => ({
   value: String(count),
   label: count === DEFAULT_SESSION_PREVIEW_COUNT ? t('{count}（默认）', { count }) : String(count),
+}))
+
+const resourceRefreshOptions = RESOURCE_REFRESH_SECONDS.map((seconds) => ({
+  value: String(seconds),
+  label: seconds === DEFAULT_RESOURCE_REFRESH_SECONDS ? t('{count} 秒（默认）', { count: seconds }) : t('{count} 秒', { count: seconds }),
 }))
 
 export function AppearanceSection({ visible }: { visible: (itemId: string) => boolean }) {
@@ -48,7 +60,8 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
     return Array.from(options, ([name, label]) => ({ value: `font:${name}`, label }))
   }
 
-  const showLayout = visible('showTurnDelivery') || visible('sessionPreviewCount')
+  const showLayout = visible('showTurnDelivery') || visible('sessionPreviewCount') ||
+    visible('showResourceMetrics') || visible('resourceRefreshSeconds')
 
   return (
     <div>
@@ -99,6 +112,29 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
                 onValueChange={(value) => {
                   const count = Number(value)
                   if (isSessionPreviewCount(count)) void update({ general: { sessionPreviewCount: count } })
+                }}
+              />
+            </SettingRow>
+          )}
+          {visible('showResourceMetrics') && (
+            <SettingRow {...settingText('showResourceMetrics')} controlClassName="sm:w-auto">
+              <Switch
+                label={settingText('showResourceMetrics').title}
+                checked={general.showResourceMetrics}
+                onChange={(value) => void update({ general: { showResourceMetrics: value } })}
+              />
+            </SettingRow>
+          )}
+          {visible('resourceRefreshSeconds') && (
+            <SettingRow {...settingText('resourceRefreshSeconds')}>
+              <Select
+                aria-label={settingText('resourceRefreshSeconds').title}
+                value={String(general.resourceRefreshSeconds)}
+                options={resourceRefreshOptions}
+                disabled={!general.showResourceMetrics}
+                onValueChange={(value) => {
+                  const seconds = Number(value)
+                  if (isResourceRefreshSeconds(seconds)) void update({ general: { resourceRefreshSeconds: seconds } })
                 }}
               />
             </SettingRow>

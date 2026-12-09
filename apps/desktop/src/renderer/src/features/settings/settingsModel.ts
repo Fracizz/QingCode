@@ -12,7 +12,7 @@ import type {
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
-import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
+import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../../../shared/terminalHibernate'
 import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
@@ -51,6 +51,8 @@ export function defaultAppSettings(): AppSettings {
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
@@ -128,6 +130,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
+      showResourceMetrics: general.showResourceMetrics !== false,
+      resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
@@ -181,6 +185,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
+  if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
@@ -492,6 +498,20 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('每个项目默认显示的对话数'),
     description: t('侧栏每个项目先列出的对话数，其余可点「显示更多」展开。'),
     keywords: ['侧栏', '对话数', '显示更多', '布局', 'sidebar', 'session preview', 'default sessions per project', 'layout'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+  },
+  {
+    id: 'showResourceMetrics',
+    section: 'appearance',
+    title: t('底栏资源占用'),
+    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
+    keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+  },
+  {
+    id: 'resourceRefreshSeconds',
+    section: 'appearance',
+    title: t('资源占用刷新间隔'),
+    description: t('底栏资源占用与资源面板的采样间隔，仅在窗口可见时采样。'),
+    keywords: ['资源', 'CPU', '内存', '刷新', '间隔', 'resource', 'memory', 'refresh', 'interval'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   ...FONT_SIZE_SETTINGS.map(({ id, title, familyTitle, keywords }) => ({
     id,

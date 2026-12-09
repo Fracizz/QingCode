@@ -186,6 +186,39 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     }
   })
 
+  it('手动刷新模型时重启空闲的 pi 进程，读取到目标机新改的模型配置', async () => {
+    const h = harness()
+    let input = ['text']
+    h.state.handleCommand = (type) => {
+      const model = { provider: 'test', id: 'flash', name: 'Flash', input }
+      if (type === 'get_available_models') return { success: true, data: { models: [model] } }
+      if (type === 'get_state') return { success: true, data: { sessionId: 'fake-session', model, thinkingLevel: 'high' } }
+      if (type === 'get_available_thinking_levels') return { success: true, data: { levels: ['off', 'high'] } }
+    }
+    try {
+      await h.host.open({})
+      h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+      await flush()
+      const before = h.rpc()
+      expect(before.running).toBe(true)
+      h.host.handleClientMessage(1, { id: 2, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 2)?.result).toMatchObject({ data: [{ inputModalities: ['text'] }] })
+
+      // 用户在目标机改了 models.json：旧进程不会重读，刷新后换新进程。
+      input = ['text', 'image']
+      const spawned = h.rpcOptions.length
+      h.host.handleClientMessage(1, { id: 3, method: 'model/list', params: { refresh: true } })
+      await flush()
+      expect(responseFor(h.sent, 3)?.result).toMatchObject({ data: [{ inputModalities: ['text', 'image'] }] })
+      expect(before.running).toBe(false)
+      expect(h.rpcOptions.length).toBe(spawned + 1)
+      expect(h.rpc().running).toBe(true)
+    } finally {
+      h.host.shutdown()
+    }
+  })
+
   it('模型和推理强度发生变化后，下次读取立即使用新配置', async () => {
     const h = harness()
     const first = { provider: 'test', id: 'first', reasoning: true }

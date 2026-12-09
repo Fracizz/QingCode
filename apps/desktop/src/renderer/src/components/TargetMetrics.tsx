@@ -1,12 +1,12 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import type { ServerResult } from '@qn/protocol'
 import { BackendCallError, call } from '../lib/backend'
+import { useSetting } from '../features/settings/settingsStore'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { ResourcePanel } from './resources/ResourcePanel'
 
 type Metrics = ServerResult<'system.metrics'>
-const POLL_MS = 5_000
 
 function parseMetrics(result: unknown): Metrics | null {
   if (!result || typeof result !== 'object') return null
@@ -30,6 +30,10 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [open, setOpen] = useState(false)
   const titleId = useId()
+  const refreshSeconds = useSetting((settings) => settings.general.resourceRefreshSeconds)
+  // 间隔放在 ref 里：改设置只影响下一次排程，不重启轮询，也不清空已显示的数值。
+  const pollMs = useRef(refreshSeconds * 1000)
+  useEffect(() => { pollMs.current = refreshSeconds * 1000 }, [refreshSeconds])
 
   useEffect(() => {
     // 切换目标时旧目标的数值不能沿用。
@@ -54,7 +58,7 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
         // 偶发失败保留上一次数值，避免整块消失又出现造成闪动。
       } finally {
         inFlight = false
-        if (!stopped && !document.hidden) timer = setTimeout(refresh, POLL_MS)
+        if (!stopped && !document.hidden) timer = setTimeout(refresh, pollMs.current)
       }
     }
 
@@ -107,7 +111,7 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
         </PopoverTrigger>
         <PopoverContent align="end" side="top" aria-labelledby={titleId}
           className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
-          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} />}
+          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} />}
         </PopoverContent>
       </PopoverRoot>
     </span>
