@@ -139,6 +139,8 @@ export type MethodInput = {
   npmPrefix?: string
   /** 已安装版本；codex 的 `update` 子命令按它判断是否可用 */
   installed?: string
+  /** 环境变量 CODEX_HOME；缺省为 `<home>/.codex`，官方独立安装器把程序放在它的 packages/standalone 下 */
+  codexHome?: string
 }
 
 export type MethodResult = { method: AgentUpdateMethod; command?: string; runnable?: true }
@@ -204,11 +206,28 @@ export function detectInstallMethod(input: MethodInput): MethodResult {
     const command = BREW_COMMANDS[agent]
     return command ? { method: 'brew', command } : { method: 'unknown' }
   }
-  // 非 npm、非 brew 的 codex（官方独立安装等）交给它自带的 update 子命令。
-  if (agent === 'codex' && input.installed && (compareVersions(input.installed, CODEX_UPDATE_SINCE) ?? -1) >= 0) {
+  // `codex update` 只认官方独立安装器的布局（及它自己能识别的包管理器），手工解压到
+  // /opt 等目录的会报 “Could not detect the Codex installation method”，此时只显示版本。
+  if (agent === 'codex' && isCodexStandalone(input) && input.installed &&
+    (compareVersions(input.installed, CODEX_UPDATE_SINCE) ?? -1) >= 0) {
     return { method: 'unknown', command: 'codex update', runnable: true }
   }
   return { method: 'unknown' }
+}
+
+/**
+ * 官方独立安装器（install.sh / install.ps1）把版本放在 `<CODEX_HOME>/packages/standalone/releases`，
+ * 可见入口 `~/.local/bin/codex`（符号链接）或 Windows 的 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`
+ * （junction）都指回这里，真实路径落在该目录下即视为独立安装。
+ */
+function isCodexStandalone(input: MethodInput): boolean {
+  const p = input.platform === 'win32' ? path.win32 : path.posix
+  const codexHome = input.codexHome?.trim() || p.join(input.home, '.codex')
+  const root = p.join(codexHome, 'packages', 'standalone')
+  if (isUnder(input.realPath, root, input.platform) || isUnder(input.executable, root, input.platform)) return true
+  // realpath 解析 junction 失败时的兜底：默认可见目录只由官方安装器创建。
+  return input.platform === 'win32' &&
+    isUnder(input.executable, p.join(input.home, 'AppData', 'Local', 'Programs', 'OpenAI', 'Codex', 'bin'), input.platform)
 }
 
 // ---------- 缓存 ----------

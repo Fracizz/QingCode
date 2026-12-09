@@ -6,12 +6,12 @@ const items = ['preview', 'explorer', 'search', 'git', 'run', 'schedule', 'files
 const ids = (list: Array<{ id: string }>) => list.map(({ id }) => id)
 
 describe('rightPanelTabsHost', () => {
-  it('预览优先，其余按最右一列放置', () => {
-    expect(rightPanelTabsHost({ preview: true, toolColumn: true, files: true, sideChat: true })).toBe('preview')
-    expect(rightPanelTabsHost({ preview: false, toolColumn: true, files: true, sideChat: true })).toBe('tool')
-    expect(rightPanelTabsHost({ preview: false, toolColumn: false, files: true, sideChat: true })).toBe('files')
-    expect(rightPanelTabsHost({ preview: false, toolColumn: false, files: false, sideChat: true })).toBe('sideChat')
-    expect(rightPanelTabsHost({ preview: false, toolColumn: false, files: false, sideChat: false })).toBeNull()
+  it('预览优先，其余放在最右的工具列或文件面板', () => {
+    expect(rightPanelTabsHost({ preview: true, toolColumn: true, files: true })).toBe('preview')
+    expect(rightPanelTabsHost({ preview: false, toolColumn: true, files: true })).toBe('tool')
+    expect(rightPanelTabsHost({ preview: false, toolColumn: false, files: true })).toBe('files')
+    // 只开侧聊时不显示标签条
+    expect(rightPanelTabsHost({ preview: false, toolColumn: false, files: false })).toBeNull()
   })
 })
 

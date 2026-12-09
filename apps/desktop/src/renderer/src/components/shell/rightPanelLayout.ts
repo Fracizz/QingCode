@@ -2,20 +2,21 @@ import type { RightPanel } from '../../store/dock'
 
 export type { RightPanel }
 
-/** 当前显示面板标签条的位置；同一时间只在一处显示，避免并排面板各有一排重复入口。 */
-export type RightPanelTabsHost = 'preview' | 'tool' | 'files' | 'sideChat'
+/**
+ * 当前显示面板标签条的位置；同一时间只在一处显示，避免并排面板各有一排重复入口。
+ * 侧聊是对话而非工具面板，顶部只放自己的顶栏，不承载标签条。
+ */
+export type RightPanelTabsHost = 'preview' | 'tool' | 'files'
 
 export function rightPanelTabsHost(state: {
   preview: boolean
   toolColumn: boolean
   files: boolean
-  sideChat: boolean
 }): RightPanelTabsHost | null {
-  // 预览独占右侧；对话视图里放在最右的一列上，依次是工具列、文件、侧聊。
+  // 预览独占右侧；对话视图里放在最右的工具列或文件面板上。
   if (state.preview) return 'preview'
   if (state.toolColumn) return 'tool'
   if (state.files) return 'files'
-  if (state.sideChat) return 'sideChat'
   return null
 }
 
