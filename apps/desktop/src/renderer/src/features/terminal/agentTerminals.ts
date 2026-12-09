@@ -3,6 +3,7 @@
 import type { AgentKind, TermActivityEvt, TermAgentInfo, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
+import { t } from '@qn/codex-client'
 import { sessionKey } from '../../lib/agents'
 import type { ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
@@ -384,15 +385,39 @@ export function agentTerminalTitles(
   return titles
 }
 
-/** 目标上各 Agent 终端对应会话的标题。 */
+/**
+ * 会话还没进入列表的终端按启动来源起名：续接沿用原对话标题，分支在原标题后标注「分支」，
+ * 免得侧栏与标签里一排「新对话」分不清。本地重命名优先；新建的终端没有来源，返回 undefined。
+ */
+export function pendingAgentTerminalTitle(
+  entry: Pick<AgentTerminalEntry, 'kind' | 'from' | 'fork'>,
+  threads: readonly Pick<ThreadSummary, 'id' | 'agent' | 'title'>[],
+  names: Readonly<Record<string, string>> | undefined,
+): string | undefined {
+  if (!entry.from) return undefined
+  const source = names?.[agentThreadKey(entry.kind, entry.from)]?.trim()
+    || threads.find((thread) => thread.agent === entry.kind && thread.id === entry.from)?.title.trim()
+  if (!source) return undefined
+  return entry.fork ? t('{title}（分支）', { title: source }) : source
+}
+
+/** 目标上各 Agent 终端的标题：已关联会话取会话标题，否则按启动来源起名。 */
 export function useAgentTerminalTitles(targetId: string): Record<string, string> {
   const links = useAgentTerminals((state) => state.links[targetId])
+  const entries = useAgentTerminals((state) => state.entries[targetId])
+  const names = useThreadPrefs((state) => state.byTarget[targetId]?.names)
   const threadLists = useCodex((state) => state.threadLists)
   return useMemo(() => {
     const prefix = JSON.stringify([targetId]).slice(0, -1) + ','
     const threads = Object.entries(threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
-    return agentTerminalTitles(links, threads)
-  }, [targetId, links, threadLists])
+    const titles = agentTerminalTitles(links, threads)
+    for (const entry of entries ?? []) {
+      if (entry.termId in titles) continue
+      const title = pendingAgentTerminalTitle(entry, threads, names)
+      if (title) titles[entry.termId] = title
+    }
+    return titles
+  }, [targetId, links, entries, names, threadLists])
 }
 
 /**

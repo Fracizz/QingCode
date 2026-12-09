@@ -167,6 +167,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const runningSend = useMobilePreferences((state) => state.runningSend)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const terminalGpu = useMobilePreferences((state) => state.terminalGpu)
+  const terminalSendKey = useMobilePreferences((state) => state.terminalSendKey)
   const update = useMobilePreferences((state) => state.update)
   const [chatFont, setChatFont] = useState(readChatFont)
   const [localError, setLocalError] = useState<string | null>(null)
@@ -344,6 +345,10 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           <ChoiceRow icon={Cpu} title={t('终端 GPU 加速')} value={terminalGpu} options={terminalGpuOptions}
             onChange={(value) => reportLocalSave(update({ terminalGpu: value }))}
             hint={t('用 WebGL 绘制终端，输出多时滚动更流畅。自动：能识别硬件显卡时启用，软件渲染或无法识别时用普通渲染。开：始终尝试 WebGL。关：普通渲染，兼容性最好。WebGL 失败或切到后台丢失时，该终端自动回退普通渲染，重新打开终端后再试。')} />
+          <ChoiceRow icon={CornerDownLeft} title={t('终端草稿回车')} value={terminalSendKey}
+            options={[{ value: 'newline', label: t('回车换行') }, { value: 'send', label: t('回车发送') }]}
+            onChange={(value) => reportLocalSave(update({ terminalSendKey: value }))}
+            hint={t('终端草稿框里按回车的行为。选回车发送时 Shift+Enter 换行；任何时候 Ctrl 或 ⌘+Enter 都会发送。')} />
         </SettingGroup>
 
         <SettingGroup title={t('对话')}>

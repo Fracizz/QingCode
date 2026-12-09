@@ -1,8 +1,8 @@
 @layer components {
 .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
   background: var(--color-qn-bg);
-  /* 终端优先给输出区留高度：四周只留窄边。 */
-  padding-block-start: calc(var(--qn-top) + 4px);
+  /* 终端优先给输出区留高度：四周只留窄边，标题栏紧贴状态栏。 */
+  padding-block-start: var(--qn-top);
   padding-block-end: max(6px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
   padding-inline: max(8px, env(safe-area-inset-left), calc((100% - 760px) / 2))
     max(8px, env(safe-area-inset-right), calc((100% - 760px) / 2));
@@ -30,7 +30,7 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -42,7 +42,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  min-height: 44px;
+  min-height: 40px;
 }
 
 /* 标题栏一行：左侧终端名（下附项目名）兼作切换入口，右侧新建、操作、关闭。 */
@@ -50,7 +50,7 @@
   justify-content: flex-start;
   flex: 0 1 auto;
   min-width: 0;
-  min-height: 44px;
+  min-height: 40px;
   gap: 6px;
   border-radius: 12px;
   padding-inline: 6px 8px;
@@ -64,13 +64,13 @@
   min-width: 0;
   text-align: left;
   font-size: 15px;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .qn-terminal-picker-project {
   overflow: hidden;
   color: var(--color-qn-muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -83,8 +83,8 @@
 }
 
 .qn-terminal-actions .qn-header-icon.qn-button {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border-radius: 50%;
 }
@@ -93,14 +93,16 @@
   position: relative;
   /* 键盘弹出时优先缩小输出区，极矮的窗口仍可滚动到输入栏。 */
   flex: 1 0 64px;
+  /* 不再画圆角卡片：输出区与页面同底色，左右伸到距屏幕边 4px，尽量多留行列。 */
+  margin-inline: -4px;
   overflow: hidden;
-  border-radius: 12px;
-  background: var(--color-qn-panel);
+  background: var(--color-qn-bg);
 }
 
+/* 右侧 14px 由 FitAddon 为滚动条预留，自绘的触摸滚动条就放在那里。 */
 .qn-terminal-host {
   position: absolute;
-  inset: 6px 4px 4px 6px;
+  inset: 0 0 0 2px;
   background: inherit;
   color: var(--color-qn-text);
   caret-color: var(--color-qn-accent);
@@ -115,13 +117,55 @@
   cursor: default;
 }
 
-.qn-terminal-follow.qn-button {
+/* xterm 自带滚动条太细、手指抓不住，换成下面的触摸滚动条。 */
+.qn-terminal-host .xterm .xterm-scrollable-element > .scrollbar { display: none !important; }
+
+/* 触摸区 24px 宽，可见滑块 6px，拖动时加粗并换强调色。 */
+.qn-terminal-scrollbar {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  z-index: 5;
+  top: 4px;
+  right: 0;
+  bottom: 4px;
+  width: 24px;
+  touch-action: none;
+}
+
+.qn-terminal-scrollbar[hidden] { display: none; }
+
+.qn-terminal-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--color-qn-muted);
+  opacity: 0.55;
+  transition: width 0.12s, opacity 0.12s, background-color 0.12s;
+  will-change: transform;
+}
+
+.qn-terminal-scrollbar.dragging .qn-terminal-scrollbar-thumb {
+  width: 12px;
+  border-radius: 6px;
+  background: var(--color-qn-accent);
+  opacity: 1;
+}
+
+/* 一键到顶 / 到底：竖排浮在滚动条左侧，不挡住滑块。 */
+.qn-terminal-jump {
+  position: absolute;
   z-index: 6;
+  right: 30px;
+  bottom: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.qn-terminal-jump .qn-button {
   padding: 0;
   border-radius: 50%;
+  box-shadow: 0 4px 16px var(--qn-composer-shadow);
 }
 
 .qn-terminal-readable {
@@ -184,50 +228,25 @@
   color: var(--color-qn-accent);
 }
 
+/*
+ * 草稿框直接复用对话页的 .qn-composer（底色、投影、书写区与工具行），这里只对齐对话页的圆角与位置：
+ * 圆角取对话区的小圆角档；左右与对话页底栏同为距屏幕边 12px（页面已留 8px），底部留白与对话页一致。
+ */
 .qn-terminal-composer {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px;
-  /* 外框画在胶囊本身；输入框不再自带矩形框，避免直角露出胶囊的圆弧。 */
-  border: 1px solid var(--color-qn-outline);
-  border-radius: 999px;
-  background: var(--color-qn-composer);
-  box-shadow: 0 4px 16px var(--qn-composer-shadow);
+  --qn-float-radius: var(--radius-md);
+  margin-inline: 4px;
+  margin-block-end: max(0px, calc(18px - max(6px, env(safe-area-inset-bottom), var(--qn-corner-clearance))));
 }
 
-.qn-terminal-composer:focus-within {
-  border-color: var(--color-qn-outline-hover);
-  box-shadow: 0 6px 20px var(--qn-composer-shadow-focus);
-}
-
-.qn-terminal-composer .qn-textarea {
-  min-height: 40px;
-  padding-inline: 12px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.qn-terminal-composer .qn-textarea:focus-visible { outline: none; }
-
-/* 有上传按钮时输入区左侧留白交给按钮，文字与胶囊圆弧保持距离。 */
-.qn-terminal-composer-attach + .qn-textarea { padding-inline-start: 4px; }
-
-.qn-terminal-composer-attach {
-  flex-shrink: 0;
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
+.qn-terminal-composer .qn-icon-button {
+  min-width: 36px;
   min-height: 44px;
-  padding: 0;
-  border-radius: 999px;
   color: var(--color-qn-muted);
 }
 
 @media (max-height: 420px) {
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
-    padding-block-start: calc(var(--qn-top) + 4px);
+    padding-block-start: var(--qn-top);
     padding-block-end: max(8px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
   }
 
@@ -251,7 +270,7 @@
 /* xterm 的样式不分层，视口空白和输入法候选文字也需要使用终端主题。 */
 .qn-terminal-host .xterm .xterm-viewport,
 .qn-terminal-host .xterm .composition-view {
-  background: var(--color-qn-panel);
+  background: var(--color-qn-bg);
   color: var(--color-qn-text);
 }
 

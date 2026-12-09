@@ -10,7 +10,7 @@ vi.mock('../workspace/serverCall', () => ({
   onServerEvt: vi.fn(() => () => undefined),
 }))
 import { useCodex } from '../../store/codex'
-import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, pendingAgentTerminalTitle, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -159,6 +159,15 @@ describe('侧栏对话与 Agent 终端的关联', () => {
       { id: 'x', agent: 'codex', title: '  ' },
     ])).toEqual({ t1: '修复终端标签' })
     expect(agentTerminalTitles(undefined, [{ id: 's1', agent: 'claude', title: 'a' }])).toEqual({})
+  })
+
+  it('会话未入列表时按来源起名：续接沿用原标题，分支加标注，本地重命名优先', () => {
+    const threads = [{ id: 's1', agent: 'claude' as const, title: 'k3s 迁移' }, { id: 's1', agent: 'pi' as const, title: '其他 Agent' }]
+    expect(pendingAgentTerminalTitle({ kind: 'claude', from: 's1' }, threads, undefined)).toBe('k3s 迁移')
+    expect(pendingAgentTerminalTitle({ kind: 'claude', from: 's1', fork: true }, threads, undefined)).toBe('k3s 迁移（分支）')
+    expect(pendingAgentTerminalTitle({ kind: 'claude', from: 's1', fork: true }, threads, { 'claude:s1': ' 本地名 ' })).toBe('本地名（分支）')
+    expect(pendingAgentTerminalTitle({ kind: 'claude' }, threads, undefined)).toBeUndefined()
+    expect(pendingAgentTerminalTitle({ kind: 'codex', from: 's1', fork: true }, threads, undefined)).toBeUndefined()
   })
 })
 

@@ -29,6 +29,7 @@ import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
+import { useExpandedDraftTerminalId } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
 
@@ -179,8 +180,9 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const select = useProjects((s) => s.select)
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
+  const terminalThread = useTerminalThreadKey(targetId, cwd, active)
   const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
-    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd)))
+    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalThread !== null
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
@@ -570,6 +572,14 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
+/** 项目草稿页上最大化显示的 Agent 终端所关联的会话键；没有则为 null。 */
+function useTerminalThreadKey(targetId: string, cwd: string, active: boolean): string | null {
+  const termId = useExpandedDraftTerminalId(targetId, cwd)
+  return useAgentTerminals((s) => active && termId
+    ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === termId)?.[0] ?? null
+    : null)
+}
+
 function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
@@ -588,8 +598,11 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
   const threadsLoading = list?.loading ?? ready
   const threadsError = list?.error
-  const currentKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
+  const chatKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
     ? threadKey(s.currentAgent, s.currentThreadId) : null)
+  // 终端对话最大化时，正在显示的 Agent 终端对应的会话行算作当前行。
+  const terminalThread = useTerminalThreadKey(targetId, cwd, active)
+  const currentKey = chatKey ?? terminalThread
   const openingKey = useCodex(({ openingThread }) => reveal && openingThread?.targetId === targetId
     ? threadKey(openingThread.agent, openingThread.threadId) : null)
   // 只取打开错误这一项：订阅整个 sessions 会让每个流式增量都重渲染整棵会话树。

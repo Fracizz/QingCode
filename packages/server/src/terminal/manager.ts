@@ -45,6 +45,7 @@ import {
 import {
   PREWARM_TTL_MS,
   ROAMING_CD_TIMEOUT_MS,
+  ROAMING_RESUME_TIMEOUT_MS,
   ROAMING_GRACE_MS,
   ROAMING_KEY,
   ROAMING_MIN_AGE_MS,
@@ -66,6 +67,8 @@ import {
   prewarmRetryDelay,
   roamingCdCommand,
   roamingMoveConfirmed,
+  roamingResumeCommand,
+  roamingResumeSpec,
   terminalPlainText,
   type PrewarmDeclarationState,
 } from './prewarm'
@@ -90,6 +93,26 @@ interface PrewarmDeclaration {
   plans: PrewarmTarget[]
   declaredAt: number
   expireTimer: ReturnType<typeof setTimeout> | null
+}
+
+/** 续接原会话：切换目录后输入的命令与要等到的会话 id。 */
+interface RoamingResume {
+  sessionId: string
+  command: string
+}
+
+interface RoamingCandidate {
+  entries: Map<string, PrewarmEntry>
+  entry: PrewarmEntry
+  spec: string
+  command: string
+  resume?: RoamingResume
+}
+
+interface ReservedRoaming {
+  term: Terminal
+  command: string
+  resume?: RoamingResume
 }
 
 /** 跨项目条目的声明：由哪些项目声明过，全部撤销后延迟关闭。 */
@@ -171,6 +194,8 @@ interface Terminal {
   prewarmed?: true
   /** 跨项目领取切换目录期间观察输出 */
   watcher?: (text: string) => void
+  /** 跨项目续接期间等待 CLI 换到原会话：会话跟随后调用 */
+  sessionWatcher?: () => void
   /** Agent 终端的运行状态（按输出节奏推断） */
   activity: TerminalActivity
   /** 没有自报时的推断：标题标记、对话框文字与一轮完成 */
@@ -618,6 +643,7 @@ export class TerminalManager {
     if (term.agent?.kind !== kind || !isAgentSessionId(id) || id === term.agent.sessionId) return false
     term.agent = { kind, sessionId: id }
     delete term.sessionStale
+    term.sessionWatcher?.()
     const status = this.status(term)
     term.statusKey = statusKey(status)
     if (!term.hidden) this.emitActivity(term, status, true)
@@ -1230,16 +1256,20 @@ export class TerminalManager {
   }
 
   /** 可用于本次打开的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
-  private roamingCandidate(req: OpenRequest): { entries: Map<string, PrewarmEntry>; entry: PrewarmEntry; spec: string; command: string } | null {
+  private roamingCandidate(req: OpenRequest): RoamingCandidate | null {
     if (this.stopped || !this.roamingDir || !isRoamingAgent(req.agent)) return null
     if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
-    const spec = claimSpec(req.agent)
+    const resumeSpec = roamingResumeSpec(req.agent)
+    const spec = claimSpec(req.agent) ?? resumeSpec
     const command = roamingCdCommand(req.cwd)
     if (!spec || !command) return null
     const entries = this.prewarmEntries.get(ROAMING_KEY)
     const entry = entries?.get(spec)
     if (!entries || !entry || entry.blocked) return null
-    return { entries, entry, spec, command }
+    if (!resumeSpec || !req.agent?.from) return { entries, entry, spec, command }
+    // 续接要靠 SessionStart 确认换到了原会话；没登记它（旧版 CLI、Hook 不可用）就不领取，直接冷启动。
+    if (entry.term && !entry.term.hookLease?.sessionStart) return null
+    return { entries, entry, spec, command, resume: { sessionId: req.agent.from, command: roamingResumeCommand(req.agent.from) } }
   }
 
   /** 跨项目条目仍在启动（刚领取后补位、或输出未静止）：值得等它就绪，而不是另起一个冷启动。 */
@@ -1263,10 +1293,10 @@ export class TerminalManager {
   }
 
   /** 取出一个已就绪的跨项目条目。 */
-  private reserveRoaming(req: OpenRequest): { term: Terminal; command: string } | null {
+  private reserveRoaming(req: OpenRequest): ReservedRoaming | null {
     const candidate = this.roamingCandidate(req)
     if (!candidate) return null
-    const { entries, entry, spec, command } = candidate
+    const { entries, entry, spec, command, resume } = candidate
     const term = entry.term
     if (entry.spawning || !term?.proc || term.closing) return null
     const now = this.now()
@@ -1282,25 +1312,30 @@ export class TerminalManager {
     if (this.hasValidDeclaration(ROAMING_KEY)) {
       this.startPrewarm(this.createPrewarmEntry(ROAMING_KEY, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
     }
-    return { term, command }
+    return { term, command, ...(resume ? { resume } : {}) }
   }
 
   /** 切到目标目录并确认；失败则结束该进程，在目标目录正常启动。 */
-  private async relocateOrSpawn(id: string, req: OpenRequest, reserved: { term: Terminal; command: string }): Promise<Terminal> {
-    const { term } = reserved
+  private async relocateOrSpawn(id: string, req: OpenRequest, reserved: ReservedRoaming): Promise<Terminal> {
+    const { term, resume } = reserved
     let moved = false
     try {
       moved = await this.relocate(term, reserved.command, req)
+      // 续接：目录切换成功后再换到原会话；失败同样结束该进程、冷启动续接。
+      if (moved && resume) moved = await this.resumeIn(term, resume)
     } catch {
       moved = false
     }
     term.watcher = undefined
+    term.sessionWatcher = undefined
     if (moved && term.proc && !term.closing && !this.stopped) {
       term.hidden = false
       term.id = id
       term.cwd = req.cwd
       // 预热目录里上报的目录不属于目标项目；之后的 Hook 会带来切换后的目录。
       delete term.agentCwd
+      // 与冷启动 --resume 的元数据一致，客户端据 from 识别这是续接。
+      if (resume && req.agent) term.agent = { kind: req.agent.kind, sessionId: resume.sessionId, from: resume.sessionId }
       term.cols = req.cols
       term.rows = req.rows
       term.startedAt = this.now()
@@ -1314,6 +1349,35 @@ export class TerminalManager {
     }
     this.dispose(term)
     return this.spawn(id, req)
+  }
+
+  /** 在已切到目标目录的 CLI 里输入 `/resume <id>`，等 SessionStart 带回该会话 id。 */
+  private async resumeIn(term: Terminal, resume: { sessionId: string; command: string }): Promise<boolean> {
+    const proc = term.proc
+    if (!proc || term.closing) return false
+    const confirmed = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), ROAMING_RESUME_TIMEOUT_MS)
+      timer.unref?.()
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        resolve(ok)
+      }
+      term.sessionWatcher = () => {
+        if (term.agent?.sessionId === resume.sessionId) done(true)
+      }
+      // 进程退出时 onExit 以空串调用 watcher。
+      term.watcher = () => {
+        if (!term.proc) done(false)
+      }
+    })
+    proc.write(Buffer.from(resume.command))
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, ROAMING_SUBMIT_DELAY_MS)
+      timer.unref?.()
+    })
+    if (!term.proc || term.closing) return false
+    term.proc.write(Buffer.from('\r'))
+    return confirmed
   }
 
   private async relocate(term: Terminal, command: string, req: OpenRequest): Promise<boolean> {

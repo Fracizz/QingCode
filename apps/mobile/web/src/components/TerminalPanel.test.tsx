@@ -63,12 +63,12 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
       root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>)
     })
-    expect(pickerName()).toBe('终端 1')
+    expect(pickerName()).toBe('sh 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(0)
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
-    expect(pickerName()).toBe('终端 2')
+    expect(pickerName()).toBe('sh 2')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'new', sinceSeq: 0 }, 'desktop')
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送 上方向键"]')!.click())
@@ -77,22 +77,22 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     await act(() => picker().click())
     const options = [...host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')]
     expect(options.map((option) => [option.textContent, option.getAttribute('aria-pressed')])).toEqual([
-      ['终端 1sh', 'false'], ['终端 2sh', 'true'],
+      ['sh 1sh', 'false'], ['sh 2sh', 'true'],
     ])
     await act(() => options[0]!.click())
     expect(host.querySelector('dialog')).toBeNull()
-    expect(pickerName()).toBe('终端 1')
+    expect(pickerName()).toBe('sh 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
 
     await act(() => useApp.setState({ eventsConnected: false }))
     await act(() => useApp.setState({ eventsConnected: true }))
-    expect(pickerName()).toBe('终端 1')
+    expect(pickerName()).toBe('sh 1')
     await act(() => picker().click())
     await act(() => host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')[1]!.click())
     await act(() => root.render(null))
     await act(() => root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>))
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(1)
-    expect(pickerName()).toBe('终端 2')
+    expect(pickerName()).toBe('sh 2')
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial, true)
@@ -205,12 +205,12 @@ it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', a
     })
     await openSwitch()
     // 行内关闭先弹确认，取消后回到列表且不发请求。
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 终端 2"]')!.click())
-    expect(host.textContent).toContain('关闭会终止「终端 2」。')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 2"]')!.click())
+    expect(host.textContent).toContain('关闭会终止「sh 2」。')
     await act(() => button('取消').click())
     expect(closed()).toEqual([])
     expect(host.querySelectorAll('dialog button[aria-pressed]')).toHaveLength(4)
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 终端 2"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 2"]')!.click())
     await act(() => button('关闭').click())
     expect(closed()).toEqual(['t2'])
     expect(host.querySelectorAll('dialog button[aria-pressed]')).toHaveLength(3)

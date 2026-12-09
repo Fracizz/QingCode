@@ -494,6 +494,7 @@ export default {
   '标记为未读': 'Mark as unread',
   '创建聊天分支': 'Branch chat',
   '在终端中创建分支': 'Branch in terminal',
+  '{title}（分支）': '{title} (fork)',
   '聊天分支': 'Branched chat',
   '复制标题': 'Copy title',
   '复制对话 ID': 'Copy session ID',

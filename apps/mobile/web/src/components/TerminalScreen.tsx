@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -10,14 +10,14 @@ import { isDraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
-import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath } from '../terminalLaunch'
+import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath, terminalRelativePath } from '../terminalLaunch'
 import { useApp } from '../store'
 import type { MobileTerminalKey } from '../agents'
 import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTerminalFont, readTerminalQuickKeys, saveTerminalComposer, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
 import { SearchField } from './SearchField'
-import { mountTerminal, type TerminalControls, type TerminalStatus } from './terminalSession'
+import { mountTerminal, type TerminalControls, type TerminalScrollState, type TerminalStatus } from './terminalSession'
 import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
 
@@ -59,7 +59,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [font, setFont] = useState(readTerminalFont)
   const [extra, setExtra] = useState<'keys' | 'font' | 'keySettings' | null>(null)
   const [preferredKeys, setPreferredKeys] = useState(() => readTerminalQuickKeys() ?? quickKeys().map(([name]) => name))
-  const [scrolledUp, setScrolledUp] = useState(false)
+  const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false })
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
@@ -69,6 +69,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const picker = useRef<HTMLInputElement>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
+  const enterSends = useMobilePreferences((state) => state.terminalSendKey) === 'send'
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const [composerPreferred, setComposerPreferred] = useState(readTerminalComposer)
   // 有未发送草稿（含刚上传的附件路径）时始终展开，避免内容被藏起来。
@@ -79,7 +80,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
 
   useEffect(() => {
     if (!host.current) return
-    const mounted = mountTerminal(host.current, desktopId, projectRef.current, infoRef.current, setStatus, setScrolledUp)
+    const mounted = mountTerminal(host.current, desktopId, projectRef.current, infoRef.current, setStatus, setScroll)
     controls.current = mounted.api
     return () => { controls.current = null; mounted.dispose() }
   }, [desktopId])
@@ -117,7 +118,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       const parts: string[] = []
       for (const { name, data } of await read()) {
         const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
-        const text = terminalPastePath(path, info.backend)
+        // Agent 终端的工作目录固定，用相对路径省掉项目前缀，手机上草稿与回显都更短。
+        const text = terminalPastePath(info.agent ? terminalRelativePath(path, info.cwd) : path, info.backend)
         if (text) parts.push(text)
         else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
       }
@@ -172,7 +174,9 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     else toast(t('请先选中要复制的终端文本'), { tone: 'info' })
   }
   const sendWithKeyboard = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.nativeEvent.isComposing) return
+    // 默认回车换行、Ctrl/⌘+Enter 发送；设置为「回车发送」后 Shift+Enter 换行。
+    if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+    if (!event.ctrlKey && !event.metaKey && !enterSends) return
     event.preventDefault()
     void submit()
   }
@@ -184,6 +188,13 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     focusDraft.current = next
     if (!next) controls.current?.focus()
   }
+  // 草稿框随内容长高，与对话输入框一致；上限由 CSS 控制，超出后内部滚动。
+  useLayoutEffect(() => {
+    const input = draftInput.current
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${input.scrollHeight}px`
+  }, [draft, composerOpen])
   useLayoutEffect(() => {
     if (!composerOpen || !focusDraft.current) return
     focusDraft.current = false
@@ -256,8 +267,12 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       )}
       <div className="qn-terminal-surface">
         <div ref={host} className="qn-terminal-host" aria-label={t('终端输出')} />
-        {scrolledUp && <Button className="qn-terminal-follow size-[44px]" aria-label={t('回到最新输出')}
-          onClick={() => controls.current?.scrollToBottom()}><ArrowDownToLine size={18} aria-hidden /></Button>}
+        {(scroll.reading || scroll.revealed) && <div className="qn-terminal-jump" role="group" aria-label={t('滚动终端输出')}>
+          <Button className="size-[40px]" aria-label={t('滚动到最早输出')} disabled={scroll.atTop}
+            onClick={() => controls.current?.scrollToTop()}><ArrowUpToLine size={18} aria-hidden /></Button>
+          <Button className="size-[40px]" aria-label={t('回到最新输出')} disabled={!scroll.reading}
+            onClick={() => controls.current?.scrollToBottom()}><ArrowDownToLine size={18} aria-hidden /></Button>
+        </div>}
       </div>
       {selectableText !== null && <Dialog title={t('阅读终端输出')} placement="full" className="qn-terminal-page" onClose={() => setSelectableText(null)}>
         <pre className="qn-terminal-readable" tabIndex={0}>{selectableText || t('暂无终端输出')}</pre>
@@ -297,17 +312,22 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           event.target.value = ''
           uploadImages(files)
         }} />}
-        {composerOpen && <div className="qn-terminal-composer">
-          {canUpload && <Button variant="ghost" className="qn-terminal-composer-attach" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
-            aria-busy={uploading} disabled={!status.writable || uploading} onClick={pickImages}>
-            {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
-          </Button>}
-          <textarea ref={draftInput} className="qn-textarea min-w-0 flex-1" rows={1} aria-label={t('终端草稿')} value={draft}
+        {/* 与对话页输入框同一形态：上面书写区，下面工具行，上传图片与发送靠右、离拇指近。 */}
+        {composerOpen && <div className="qn-composer qn-terminal-composer">
+          <textarea ref={draftInput} className="qn-textarea" rows={1} aria-label={t('终端草稿')} value={draft} enterKeyHint={enterSends ? 'send' : 'enter'}
             onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
-          <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
-            onClick={() => void submit()} disabled={!status.writable || writing}>
-            {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
-          </Button>
+          <div className="qn-composer-toolbar">
+            <div className="qn-composer-actions">
+              {canUpload && <Button variant="ghost" className="qn-icon-button" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
+                aria-busy={uploading} disabled={!status.writable || uploading} onClick={pickImages}>
+                {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
+              </Button>}
+              <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
+                onClick={() => void submit()} disabled={!status.writable || writing}>
+                {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
+              </Button>
+            </div>
+          </div>
         </div>}
       </footer>
       {extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>

@@ -142,7 +142,9 @@ export function mountTerminalSession(
   const terminal = new Terminal({
     cols: info.cols,
     rows: info.rows,
-    cursorBlink: true,
+    // 光标常亮，与 VS Code 终端默认一致：xterm 的闪烁周期固定（WebGL 600ms、DOM 500ms）不可调，
+    // 品牌色块状光标在 Claude Code 等 TUI 的输入行上闪得刺眼。
+    cursorBlink: false,
     disableStdin: true,
     rightClickSelectsWord: false,
     allowProposedApi: true,

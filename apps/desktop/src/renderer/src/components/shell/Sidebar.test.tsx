@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, type ServerNotification } from '@qn/codex-client'
 import { LOCAL_TARGET, type Project, type SshTarget, type TargetStateEvent } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
+import { useAgentTerminals } from '../../features/terminal/agentTerminals'
+import { terminalScope, useTerminalDock } from '../../features/terminal/dockState'
 import { AppUpdateDialog } from '../../features/updates/AppUpdateDialog'
 import componentsEn from '../../i18n/components.en'
 import { sessionKey } from '../../lib/agents'
@@ -1237,6 +1239,75 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     host.remove()
     localStorage.removeItem(`qn.projects.tree.${targetId}`)
     useSettings.setState({ settings: originalSettings })
+    useThreadPrefs.setState(originalPrefs, true)
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不是项目行', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalPrefs = useThreadPrefs.getState()
+  const originalDock = useTerminalDock.getState()
+  const originalTerminals = useAgentTerminals.getState()
+  const targetId = LOCAL_TARGET.id
+  const project: Project = { id: 'term-highlight', targetId, name: '终端项目', path: '/term', lastOpenedAt: 0, trusted: true }
+  const cwd = project.path
+  const threads: ThreadSummary[] = [
+    { id: 'a', title: '普通对话', preview: '', agent: 'claude', cwd, updatedAt: 2 },
+    { id: 'b', title: '终端对话', preview: '', agent: 'claude', cwd, updatedAt: 1 },
+  ]
+  const scope = terminalScope(targetId, cwd)
+  useProjects.setState({
+    byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map(), targetId, selectedId: project.id, load: vi.fn(async () => undefined),
+  })
+  useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useThreadPrefs.setState({ byTarget: { [targetId]: emptyThreadPrefs() } })
+  useCodex.setState({
+    currentTargetId: targetId, currentCwd: cwd, currentAgent: 'claude', currentThreadId: null, openingThread: null,
+    threadLists: { [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads, loading: false, error: null } },
+    refreshThreads: vi.fn(async () => undefined),
+  })
+  useAgentTerminals.setState({ links: { [targetId]: { 'claude:b': { termId: 't1', cwd } } } })
+  useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { [scope]: { expanded: false, activeId: 't1' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const row = (key: string) => host.querySelector<HTMLButtonElement>(`[data-sort-row="${key}"] button[aria-busy]`)!
+  const projectHighlighted = () => host.querySelector('button[aria-current="location"]')!.parentElement!.classList.contains('bg-qn-nav-selected')
+
+  try {
+    await act(() => root.render(<TooltipProvider><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></TooltipProvider>))
+    // 终端只是底部面板时，主区仍是草稿页，项目行保持高亮。
+    expect(projectHighlighted()).toBe(true)
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    await act(() => useTerminalDock.getState().remember(scope, { expanded: true }))
+    expect(projectHighlighted()).toBe(false)
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    expect(row('claude:a').getAttribute('aria-current')).toBeNull()
+
+    // 切到普通 Shell 标签时没有对应会话，回到高亮项目行。
+    await act(() => useTerminalDock.getState().remember(scope, { activeId: 't2' }))
+    expect(projectHighlighted()).toBe(true)
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 打开聊天后以当前聊天为准。
+    await act(() => useTerminalDock.getState().remember(scope, { activeId: 't1' }))
+    await act(() => useCodex.setState({ currentThreadId: 'a' }))
+    expect(row('claude:a').getAttribute('aria-current')).toBe('true')
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    useTerminalDock.setState(originalDock, true)
+    useAgentTerminals.setState(originalTerminals, true)
     useThreadPrefs.setState(originalPrefs, true)
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
