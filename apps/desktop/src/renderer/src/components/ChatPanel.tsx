@@ -490,7 +490,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <TargetStatusItems targetId={currentTargetId} project={project} active={visible} />
+            <TargetStatusItems targetId={currentTargetId} project={project} active={visible} cliUpdates />
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }

@@ -3,7 +3,8 @@ import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
 import type { PluginMethods } from './plugins'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
-import type { AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
+import type { AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
+import type { SystemProcessesResult } from './systemProcesses'
 import { isProtocolNumber } from './protocolCompat'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
 import type { JsonRpcId } from './jsonrpc'
@@ -100,6 +101,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       memoryTotal: number
     }
   }
+  /** 全机进程树的 CPU/内存按终端、对话 Agent、服务自身归集；不含进程名与命令行。 */
+  'system.processes': { params: Record<string, never> | undefined; result: SystemProcessesResult }
   'fs.home': { params: void; result: { path: string } }
   'fs.list': {
     params: { path: string; dirsOnly?: boolean }
@@ -159,6 +162,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }
   /** Agent CLI 新版本提示：本地 --version 加 registry 查询（每天最多联网一次），不启动会话、不自动升级。 */
   'agent.updates': { params: AgentUpdatesParams; result: AgentUpdatesResult }
+  /** 用户确认后在目标机执行官方升级命令（白名单），以升级后的版本判定成败；仅本机 IPC（含 SSH 转发）可用。 */
+  'agent.update': { params: AgentUpdateParams; result: AgentUpdateResult }
   'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** Agent 经 `qn notify` 请求提醒用户；daemon 广播 evt `ui.notify`。 */

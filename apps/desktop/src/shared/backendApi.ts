@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 import type { TerminalShortcutBar } from './terminalShortcuts'
@@ -303,6 +303,15 @@ export type AppInfo = {
   displayServer?: 'wayland' | 'x11'
 }
 
+/** 本机 QingCode 应用自身的资源占用（`app.metrics`），口径与目标机的 ProcessUsage 一致。 */
+export type AppMetrics = {
+  /** 与 ProcessUsage 同口径（cpu 为整机百分比，memory 字节） */
+  main: ProcessUsage
+  renderer: ProcessUsage
+  /** GPU、utility（含 backend 自身）等其他 Electron 进程 */
+  other: ProcessUsage
+}
+
 export interface BackendMethods {
   'plugins.list': { params: void; result: RgPluginInfo[] }
   'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
@@ -377,6 +386,8 @@ export interface BackendMethods {
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
   'app.info': { params: void; result: AppInfo }
+  /** 本机应用自身进程的 CPU/内存；只能由 main 的 app.getAppMetrics() 取得，经 parentPort 转发。 */
+  'app.metrics': { params: void; result: AppMetrics }
 }
 
 export type BackendMethod = keyof BackendMethods

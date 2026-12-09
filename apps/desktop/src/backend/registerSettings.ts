@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { GLOBAL_ACCESS_AGENTS } from '@qn/codex-client'
 import type { AppInfo } from '../shared/backendApi'
+import { defaultAppMetricsReader, type AppMetricsReader } from './appMetrics'
 import { backendConfig } from './config'
 import { detectDisplayServer } from './displayServer'
 import { RouterError, type BackendRouter } from './router'
@@ -10,7 +11,7 @@ import { readAppSettings, writeAppSettings } from './settings/settingsStore'
 const APP_NAME = 'QingCode Next'
 
 // T23：应用设置（settings.*）与关于页所需的应用信息（app.info）。
-export function registerSettingsMethods(router: BackendRouter): void {
+export function registerSettingsMethods(router: BackendRouter, readAppMetrics: AppMetricsReader = defaultAppMetricsReader()): void {
   let pendingSave = Promise.resolve()
   router.register('settings.get', () => readAppSettings(backendConfig.userData))
 
@@ -45,4 +46,7 @@ export function registerSettingsMethods(router: BackendRouter): void {
     const displayServer = detectDisplayServer(process.platform, process.env)
     return displayServer ? { ...info, displayServer } : info
   })
+
+  // 本机应用自身的资源占用，只有 main 能调用 app.getAppMetrics()，经 parentPort 取回汇总。
+  router.register('app.metrics', () => readAppMetrics())
 }

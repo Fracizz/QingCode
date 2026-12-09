@@ -186,6 +186,15 @@ export class PiHost extends JsonRpcAgentHost {
     return { initialize: null, agentVersion: resolved.version }
   }
 
+  // 每个会话各自一个 rpc 子进程，system.processes 需要全部根 pid。
+  override processRoots(): { pids: number[]; unattributed: number } {
+    const pids: number[] = []
+    for (const session of this.sessions.values()) {
+      if (typeof session.rpc?.pid === 'number') pids.push(session.rpc.pid)
+    }
+    return { pids, unattributed: 0 }
+  }
+
   protected agentStatus(): { running: boolean; pid?: number } {
     let pid: number | undefined
     for (const session of this.sessions.values()) {

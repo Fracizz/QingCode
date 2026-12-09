@@ -35,6 +35,7 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 和 pi 沿用各自的 
 |---|---|---|---|---|
 | 新建、恢复、列表、历史分页 | ✓ | ✓ | ✓ | |
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
+| 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的非 npm、非 Homebrew 安装用 `codex update`。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | 按 `thread/read` 返回的原始路径复制，包含会话文件名。Claude 优先使用官方 Hook 上报的路径，也可按会话 UUID 补查当前配置中的唯一文件。临时会话或路径无法确认时显示提示 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |

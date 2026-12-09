@@ -137,9 +137,14 @@ export type MethodInput = {
   home: string
   /** `npm prefix --global` 的结果；未知时缺省 */
   npmPrefix?: string
+  /** 已安装版本；codex 的 `update` 子命令按它判断是否可用 */
+  installed?: string
 }
 
-export type MethodResult = { method: AgentUpdateMethod; command?: string }
+export type MethodResult = { method: AgentUpdateMethod; command?: string; runnable?: true }
+
+/** Codex CLI 自 0.126.0 起有官方 `codex update` 子命令（已在 0.172.0 上核实）。 */
+export const CODEX_UPDATE_SINCE = '0.126.0'
 
 const BREW_PREFIXES = ['/opt/homebrew/', '/usr/local/Cellar/', '/usr/local/Caskroom/', '/home/linuxbrew/']
 // Homebrew 上 codex、claude 以 cask 发布；pi 的包名无法确认，宁可不给命令。
@@ -179,7 +184,7 @@ export function detectInstallMethod(input: MethodInput): MethodResult {
   const inNpmPrefix = input.npmPrefix !== undefined &&
     (isUnder(input.realPath, input.npmPrefix, platform) || isUnder(input.executable, input.npmPrefix, platform))
   if (inNpmPackage || inNpmPrefix) {
-    return { method: 'npm', command: agentInstallCommandText(agent, input.source) }
+    return { method: 'npm', command: agentInstallCommandText(agent, input.source), runnable: true }
   }
 
   if (agent === 'claude') {
@@ -188,13 +193,17 @@ export function detectInstallMethod(input: MethodInput): MethodResult {
     const nativeVersions = p.join(input.home, '.local', 'share', 'claude')
     // 原生安装器的入口是 ~/.local/bin/claude（符号链接到 versions 目录，或 Windows 上的真实 exe）。
     if (isUnder(input.realPath, nativeVersions, platform) || real === nativeBin) {
-      return { method: 'native', command: 'claude update' }
+      return { method: 'native', command: 'claude update', runnable: true }
     }
   }
 
   if (platform !== 'win32' && BREW_PREFIXES.some((prefix) => real.startsWith(prefix) || exe.startsWith(prefix))) {
     const command = BREW_COMMANDS[agent]
     return command ? { method: 'brew', command } : { method: 'unknown' }
+  }
+  // 非 npm、非 brew 的 codex（官方独立安装等）交给它自带的 update 子命令。
+  if (agent === 'codex' && input.installed && (compareVersions(input.installed, CODEX_UPDATE_SINCE) ?? -1) >= 0) {
+    return { method: 'unknown', command: 'codex update', runnable: true }
   }
   return { method: 'unknown' }
 }

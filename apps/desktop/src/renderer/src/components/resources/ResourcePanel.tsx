@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ChevronRight, RefreshCw, X } from 'lucide-react'
+import { t, translateMessage } from '@qn/codex-client'
+import type { ProcessUsage, SystemProcessesResult, TermInfo } from '@qn/protocol'
+import type { AppMetrics } from '../../../../shared/backendApi'
+import { BackendCallError, call } from '../../lib/backend'
+import { friendlyError } from '../../lib/errors'
+import { useProjects, projectListOf } from '../../store/projects'
+import { endAgentTerminal } from '../../features/terminal/agentConversation'
+import { useAgentTerminalTitles } from '../../features/terminal/agentTerminals'
+import { serverCall } from '../../features/workspace/serverCall'
+import { AgentIcon } from '../AgentIcon'
+import { IconButton } from '../ui'
+import { buildResourceView, formatCpu, formatMemory, type ResourceGroup, type ResourceRow } from './resourceModel'
+
+/** 面板打开时的刷新间隔；关闭或窗口隐藏时不采样。 */
+export const RESOURCE_POLL_MS = 2_000
+
+type Snapshot = { processes: SystemProcessesResult; app: AppMetrics | null; terminals: TermInfo[] }
+
+const SEGMENTS = [
+  { key: 'qingcode', label: () => 'QingCode', dot: 'bg-qn-accent', align: 'justify-start text-left' },
+  { key: 'agents', label: () => t('智能体'), dot: 'bg-qn-ok', align: 'justify-center text-center' },
+  { key: 'terminals', label: () => t('其他终端'), dot: 'bg-qn-dim', align: 'justify-end text-right' },
+] as const
+
+function Usage({ usage, strong = false }: { usage: ProcessUsage; strong?: boolean }) {
+  return (
+    <>
+      <span className={`w-14 shrink-0 text-right ${strong ? 'text-qn-text' : 'text-qn-muted'}`}>{formatCpu(usage.cpu)}</span>
+      <span className={`w-20 shrink-0 text-right ${strong ? 'text-qn-text' : 'text-qn-muted'}`}>{formatMemory(usage.memory)}</span>
+    </>
+  )
+}
+
+function TerminalRow({ row, ending, onEnd }: { row: ResourceRow; ending: boolean; onEnd: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <li className="group/row flex h-7 items-center gap-2 rounded-md pl-7 pr-1 hover:bg-qn-hover">
+      {row.agent
+        ? <AgentIcon agent={row.agent} size={12} />
+        : <span className="size-1.5 shrink-0 rounded-full bg-qn-dim" aria-hidden />}
+      <span className="min-w-0 flex-1 truncate text-qn-text" data-qn-tip={row.label}>{row.label}</span>
+      {confirming ? (
+        <span className="flex shrink-0 items-center gap-1">
+          <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs" disabled={ending} onClick={() => setConfirming(false)}>{t('取消')}</button>
+          <button type="button" autoFocus className="qn-button bg-qn-danger-button px-2 py-0.5 text-ui-xs text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active" disabled={ending}
+            onClick={() => void onEnd().finally(() => setConfirming(false))}>
+            {ending ? t('正在结束…') : t('结束终端')}
+          </button>
+        </span>
+      ) : (
+        <>
+          <Usage usage={row.usage} />
+          {row.termId && (
+            <IconButton size="sm" danger label={t('结束「{name}」', { name: row.label })}
+              className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+              onClick={() => setConfirming(true)}>
+              <X size={13} aria-hidden />
+            </IconButton>
+          )}
+        </>
+      )}
+    </li>
+  )
+}
+
+function Group({ group, expanded, onToggle, endingId, onEnd }: {
+  group: ResourceGroup
+  expanded: boolean
+  onToggle: () => void
+  endingId: string | null
+  onEnd: (row: ResourceRow) => Promise<void>
+}) {
+  return (
+    <li>
+      <button type="button" aria-expanded={expanded} onClick={onToggle}
+        className="flex h-7 w-full items-center gap-1.5 rounded-md pl-1 pr-8 text-left hover:bg-qn-hover">
+        <ChevronRight size={13} className={`shrink-0 text-qn-muted transition-transform ${expanded ? 'rotate-90' : ''}`} aria-hidden />
+        <span className="min-w-0 flex-1 truncate font-medium text-qn-text" data-qn-tip={group.path}>{group.label}</span>
+        <Usage usage={group.usage} strong />
+      </button>
+      {expanded && (
+        <ul>
+          {group.rows.map((row) => row.kind === 'terminal' ? (
+            <TerminalRow key={row.key} row={row} ending={endingId === row.termId} onEnd={() => onEnd(row)} />
+          ) : (
+            <li key={row.key} className="flex h-7 items-center gap-2 rounded-md pl-7 pr-8">
+              {row.agent
+                ? <AgentIcon agent={row.agent} size={12} />
+                : <span className="size-1.5 shrink-0 rounded-full bg-qn-accent" aria-hidden />}
+              <span className="min-w-0 flex-1 truncate text-qn-text">{row.label}</span>
+              <Usage usage={row.usage} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  )
+}
+
+/**
+ * 底栏资源胶囊展开的面板：目标机上 QingCode、Agent 与终端各占多少 CPU 和内存，可结束终端。
+ * 本机目标另含桌面应用自身的进程。只在面板打开且窗口可见时每两秒采样一次。
+ */
+export function ResourcePanel({ targetId, local, titleId }: { targetId: string; local: boolean; titleId: string }) {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [outdated, setOutdated] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ qingcode: true })
+  const [endingId, setEndingId] = useState<string | null>(null)
+  const projects = useProjects((state) => projectListOf(state, targetId).projects)
+  const titles = useAgentTerminalTitles(targetId)
+
+  useEffect(() => {
+    let stopped = false
+    let inFlight = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = async () => {
+      clearTimeout(timer)
+      if (stopped || document.hidden || inFlight) return
+      inFlight = true
+      setLoading(true)
+      try {
+        const [processes, app, list] = await Promise.all([
+          call('server.req', { targetId, method: 'system.processes' }) as Promise<SystemProcessesResult>,
+          // 应用自身的进程只在本机目标显示；读取失败不影响目标机数据。
+          local ? call('app.metrics').catch(() => null) : Promise.resolve(null),
+          serverCall(targetId, 'term.list', {}).then((value) => value.terminals).catch(() => [] as TermInfo[]),
+        ])
+        if (stopped) return
+        setSnapshot({ processes, app, terminals: list })
+        setError(null)
+      } catch (err) {
+        if (stopped) return
+        if (err instanceof BackendCallError && err.code === 'method') {
+          // 旧目标服务没有进程明细，不再轮询。
+          setOutdated(true)
+          stopped = true
+          return
+        }
+        setError(translateMessage(friendlyError(err, t('读取资源占用失败'))))
+      } finally {
+        inFlight = false
+        if (!stopped) {
+          setLoading(false)
+          if (!document.hidden) timer = setTimeout(() => void refresh(), RESOURCE_POLL_MS)
+        }
+      }
+    }
+    const onVisibility = () => void refresh()
+    document.addEventListener('visibilitychange', onVisibility)
+    void refresh()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [targetId, local, revision])
+
+  const view = useMemo(() => snapshot && buildResourceView({
+    processes: snapshot.processes, app: snapshot.app, terminals: snapshot.terminals, projects, titles,
+  }), [snapshot, projects, titles])
+
+  const endTerminal = useCallback(async (row: ResourceRow) => {
+    if (!row.termId) return
+    setEndingId(row.termId)
+    try {
+      await endAgentTerminal(targetId, row.termId)
+      setError(null)
+      setRevision((value) => value + 1)
+    } catch (err) {
+      setError(translateMessage(friendlyError(err, t('结束终端失败'))))
+    } finally {
+      setEndingId(null)
+    }
+  }, [targetId])
+
+  const summary = view?.summary
+  const total = summary ? summary.qingcode + summary.agents + summary.terminals : 0
+  const processes = snapshot?.processes
+  const memoryLabel = processes?.memoryMetric === 'working-set' ? t('内存（工作集）') : t('内存（常驻）')
+
+  return (
+    <div className="flex min-h-0 flex-col text-ui-sm">
+      <div className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3">
+        <h2 id={titleId} className="flex-1 font-semibold">{t('资源占用')}</h2>
+        <IconButton size="sm" label={t('刷新')} disabled={loading || outdated} onClick={() => setRevision((value) => value + 1)}>
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden />
+        </IconButton>
+      </div>
+      {outdated ? (
+        <p className="px-4 pb-4 text-qn-muted">{t('目标服务版本较旧，升级后可查看进程明细。')}</p>
+      ) : !view || !processes ? (
+        <p className="px-4 pb-4 text-qn-muted">{error ?? t('正在读取…')}</p>
+      ) : (
+        <>
+          <section aria-label={t('内存')} className="shrink-0 space-y-2 border-b border-qn-card-divider px-4 pb-3 tabular-nums">
+            <div className="flex items-baseline justify-between">
+              <span className="font-medium text-qn-text">{t('内存')}</span>
+              <span className="text-qn-muted">
+                <span className="text-qn-text">{formatMemory(processes.memoryUsed)}</span> / {formatMemory(processes.memoryTotal)}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {SEGMENTS.map((segment) => (
+                <div key={segment.key} className={segment.align}>
+                  <div className={`flex items-center gap-1.5 text-qn-muted ${segment.align}`}>
+                    <span className={`size-2 rounded-full ${segment.dot}`} aria-hidden />
+                    {segment.label()}
+                  </div>
+                  <div className="text-qn-text">{formatMemory(summary![segment.key])}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex h-1.5 overflow-hidden rounded-full bg-qn-fg/[0.08]" aria-hidden>
+              {total > 0 && SEGMENTS.map((segment) => (
+                <span key={segment.key} className={segment.dot} style={{ width: `${100 * summary![segment.key] / total}%` }} />
+              ))}
+            </div>
+          </section>
+          <div className="flex shrink-0 items-center gap-2 px-4 py-1.5 text-ui-xs text-qn-muted">
+            <span className="flex-1">{t('名称')}</span>
+            <span className="w-14 text-right">CPU</span>
+            <span className="w-20 text-right">{memoryLabel}</span>
+            <span className="w-6" aria-hidden />
+          </div>
+          {error && <p role="alert" className="px-4 pb-1 text-qn-danger">{error}</p>}
+          <ul className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 tabular-nums">
+            {view.groups.map((group) => (
+              <Group key={group.key} group={group} expanded={!collapsed[group.key]} endingId={endingId}
+                onToggle={() => setCollapsed((value) => ({ ...value, [group.key]: !value[group.key] }))}
+                onEnd={endTerminal} />
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}

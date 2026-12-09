@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { logId } from './log'
@@ -306,6 +307,22 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(metrics.memoryUsed).toBeGreaterThanOrEqual(0)
     expect(metrics.memoryUsed).toBeLessThanOrEqual(os.totalmem())
   })
+
+  it('system.processes 返回 daemon 自身的进程占用，直连之外的客户端第二次采样带 CPU', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    await bridge.hello(token)
+    const first = await bridge.req('system.processes') as SystemProcessesResult
+    const second = await bridge.req('system.processes')
+    bridge.close()
+
+    expect(first.cpuUsage).toBeNull()
+    expect(first.server.processes).toBeGreaterThanOrEqual(1)
+    expect(first.server.memory).toBeGreaterThan(0)
+    expect(first.memoryTotal).toBe(os.totalmem())
+    expect(first.memoryMetric).toBe(process.platform === 'win32' ? 'working-set' : 'rss')
+    expect(first.terminals).toEqual([])
+    expect(second.memoryUsed).toBeGreaterThanOrEqual(0)
+  }, 30_000)
 
   it('读取插件状态不会启动 Codex', async () => {
     const bridge = new Bridge(bundle, stateDir)
