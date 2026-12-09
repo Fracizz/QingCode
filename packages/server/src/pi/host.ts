@@ -85,6 +85,8 @@ interface PiSession extends PiHistorySession {
   initialNotices?: Json[]
   reportedRetryTurnId?: string
   refreshModelsAfterRun?: true
+  /** 用户刷新了模型配置但当时进程正忙：空闲后下次使用前换新进程，让 pi 重读配置。 */
+  restartForConfig?: true
   statsReadAt?: number
   statsReading?: boolean
   statsTimer?: ReturnType<typeof setTimeout>
@@ -303,7 +305,7 @@ export class PiHost extends JsonRpcAgentHost {
         return this.turnInterrupt(params)
       case 'model/list':
         // 只列出用户已在 pi 里配置好的模型（官方 get_available_models），不新增提供方、不碰凭据。
-        return this.modelList()
+        return this.modelList(params)
       default:
         throw new AgentRpcError(-32601, `不支持的 v2 方法: ${method}`)
     }
@@ -731,13 +733,43 @@ export class PiHost extends JsonRpcAgentHost {
     delete session.pendingStats
   }
 
-  private modelList(): Promise<Json> {
+  private modelList(params: Json = {}): Promise<Json> {
+    if (params.refresh === true) return this.refreshModels()
     for (const session of this.sessions.values()) {
       if (!session.meta.ephemeral && !session.starting && !session.meta.id.startsWith(PENDING_PREFIX) && session.rpc?.running) {
         return this.models.list(this.pi, session.rpc)
       }
     }
     return this.models.list(this.pi)
+  }
+
+  /**
+   * 用户在目标机改了 pi 的模型配置（如 models.json 的 input）后手动刷新。
+   * pi RPC 没有重读配置的命令，进程启动时才加载模型表，所以空闲进程直接换新，忙碌的等空闲后再换。
+   */
+  private async refreshModels(): Promise<Json> {
+    let reopen: PiSession | null = null
+    for (const session of this.sessions.values()) {
+      if (session.meta.ephemeral || session.meta.id.startsWith(PENDING_PREFIX)) continue
+      if (!session.rpc?.running && !session.starting) continue
+      if (session.turnId || session.preparingTurn || session.runActive || session.starting || session.compacting) {
+        session.restartForConfig = true
+        continue
+      }
+      this.closeRpc(session)
+      reopen ??= session
+    }
+    if (reopen && this.sessions.get(reopen.meta.id) === reopen) {
+      try {
+        // 新进程会带扩展提供的模型，结果比离线探测完整；启动后 ensureRpc 已触发带通知的读取。
+        const rpc = await this.ensureRpc(reopen)
+        this.touch(reopen)
+        return await this.models.list(this.pi, rpc)
+      } catch (err) {
+        this.hub.log(`pi 刷新模型时重启会话失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
+      }
+    }
+    return this.models.refresh(this.pi)
   }
 
   private async compactThread(params: Json): Promise<Json> {
@@ -1176,7 +1208,10 @@ export class PiHost extends JsonRpcAgentHost {
     if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
     if (session.starting) return session.starting
     const current = session.rpc
-    if (current?.running) return current
+    if (current?.running) {
+      if (!session.restartForConfig || session.turnId || session.runActive || session.compacting) return current
+      this.closeRpc(session)
+    }
     session.starting = this.startRpc(session).finally(() => { session.starting = null })
     return session.starting
   }
@@ -1204,6 +1239,7 @@ export class PiHost extends JsonRpcAgentHost {
     delete session.model
     delete session.thinkingLevel
     delete session.refreshModelsAfterRun
+    delete session.restartForConfig
     // 已关闭的进程收尾时仍可能发事件，不能让它再开轮次。
     rpc.onEvent((event) => {
       if (session.rpc !== rpc) return

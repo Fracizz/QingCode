@@ -301,6 +301,9 @@ export default {
   '搜索模型': 'Search models',
   '搜索模型…': 'Search models…',
   '管理模型': 'Manage models',
+  '刷新模型列表': 'Refresh model list',
+  '刷新模型列表（重新读取 Pi 模型配置）': 'Refresh model list (reload Pi model config)',
+  '刷新模型配置': 'Refresh model config',
   '隐藏的模型不会出现在电脑和手机的模型列表中': 'Hidden models won’t appear in the model list on desktop or mobile',
   '{count} 个模型已隐藏': '{count} hidden',
   '显示 {name}': 'Show {name}',
@@ -872,4 +875,5 @@ export default {
   '结束「{name}」': 'End "{name}"',
   '读取资源占用失败': 'Failed to read resource usage',
   '资源占用': 'Resource usage',
+  '{count} 秒后刷新': 'Refresh in {count}s',
 } satisfies Record<string, string>

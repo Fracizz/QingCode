@@ -70,7 +70,7 @@ it('本机目标显示三类汇总、项目分组和应用自身进程', async (
   expect(text).toContain('QingCode710 MiB')
   expect(text).toContain('智能体300 MiB')
   expect(text).toContain('其他终端72 MiB')
-  expect(text).toContain('内存（工作集）')
+  expect(host.querySelector('[data-qn-tip="内存（工作集）"]')?.textContent).toBe('内存')
   expect(text).toContain('App')
   expect(text).toContain('pwsh.exe 1')
   expect(text).toContain('Claude 对话')

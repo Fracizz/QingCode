@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
 import { modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
-import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
+import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
@@ -211,6 +211,17 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                 ? t('隐藏的模型不会出现在电脑和手机的模型列表中')
                 : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : ''}
             </span>
+            <span className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              size="sm"
+              className="h-7 w-7"
+              // pi 只在进程启动时加载模型配置，刷新会重启空闲的 Pi 进程。
+              label={agent === 'pi' ? t('刷新模型列表（重新读取 Pi 模型配置）') : t('刷新模型列表')}
+              disabled={list?.loading}
+              onClick={() => void load(targetId, agent, rpc, true, true)}
+            >
+              <RotateCw size={13} className={cn(list?.loading && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+            </IconButton>
             <button
               type="button"
               aria-pressed={managing}
@@ -222,6 +233,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
             >
               {managing ? t('完成') : <><SlidersHorizontal size={13} aria-hidden /> {t('管理模型')}</>}
             </button>
+            </span>
           </div>
         )}
 

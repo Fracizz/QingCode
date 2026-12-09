@@ -11,7 +11,7 @@ import type {
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
-import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
+import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../shared/terminalHibernate'
 import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
@@ -57,6 +57,8 @@ export function defaultAppSettings(): AppSettings {
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
@@ -138,6 +140,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
+      showResourceMetrics: general.showResourceMetrics !== false,
+      resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
@@ -189,6 +193,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
+  if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes

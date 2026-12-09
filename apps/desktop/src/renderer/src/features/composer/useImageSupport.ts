@@ -29,5 +29,7 @@ export function useImageSupport(targetId: string | null, agent: AgentKind, enabl
   const table = list?.modalities
   if (!enabled || !table) return { allowed: true, reason: null }
   const model = resolveSelection(list.models, prefs).model
-  return imageSupportFor(table, model?.model ?? null, model?.displayName)
+  const support = imageSupportFor(table, model?.model ?? null, model?.displayName)
+  if (support.allowed || !targetId || !rpc) return support
+  return { ...support, refresh: () => void load(targetId, agent, rpc, true, true) }
 }

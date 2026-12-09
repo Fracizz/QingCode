@@ -1,6 +1,7 @@
 import { t, translateMessage } from '../../protocol/src/i18n'
 import type {
   Model,
+  ModelListParams,
   ModelListResponse,
   SkillMetadata,
   SkillsListResponse,
@@ -471,12 +472,16 @@ export function steerTurn(
   return rpc.request('turn/steer', { threadId, expectedTurnId, input, ...(clientUserMessageId ? { clientUserMessageId } : {}) })
 }
 
-/** 拉取全部可见模型（自动翻页，最多 10 页防止服务端游标异常导致死循环）。 */
-export async function listModels(rpc: CodexRpcLike): Promise<Model[]> {
+/**
+ * 拉取全部可见模型（自动翻页，最多 10 页防止服务端游标异常导致死循环）。
+ * refresh 是 QingCode 扩展参数，只发给 pi 桥接层：让它换新进程重读目标机上的模型配置。
+ */
+export async function listModels(rpc: CodexRpcLike, options: { refresh?: boolean } = {}): Promise<Model[]> {
   const models: Model[] = []
   let cursor: string | null = null
   for (let page = 0; page < 10; page++) {
-    const result: ModelListResponse = await rpc.request('model/list', cursor ? { cursor } : {})
+    const params = cursor ? { cursor } : options.refresh && page === 0 ? { refresh: true } as ModelListParams : {}
+    const result: ModelListResponse = await rpc.request('model/list', params)
     models.push(...(Array.isArray(result?.data) ? result.data : []))
     cursor = result?.nextCursor ?? null
     if (!cursor) break

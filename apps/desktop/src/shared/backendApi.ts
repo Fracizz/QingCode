@@ -233,6 +233,14 @@ export function isSessionPreviewCount(value: unknown): value is number {
   return typeof value === 'number' && SESSION_PREVIEW_COUNTS.includes(value)
 }
 
+/** 底栏资源胶囊与资源面板的采样间隔（秒）。 */
+export const DEFAULT_RESOURCE_REFRESH_SECONDS = 3
+export const RESOURCE_REFRESH_SECONDS = [3, 4, 5, 6, 7, 8, 9, 10] as const
+
+export function isResourceRefreshSeconds(value: unknown): value is number {
+  return typeof value === 'number' && (RESOURCE_REFRESH_SECONDS as readonly number[]).includes(value)
+}
+
 export type AgentPrefs = {
   enabled: boolean
   /** 可执行文件绝对路径；留空表示由目标机自动解析 */
@@ -259,6 +267,10 @@ export type AppSettings = {
     sessionPreviewCount: number
     codexQuotaRefreshMinutes: number
     showTurnDelivery: boolean
+    /** 底栏显示 CPU 与内存胶囊；关闭后不再采样。 */
+    showResourceMetrics: boolean
+    /** 资源胶囊与资源面板的采样间隔，3～10 秒。 */
+    resourceRefreshSeconds: number
     /** 有对话轮次在运行或 Agent 终端在工作时阻止系统休眠 */
     keepAwake: boolean
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */

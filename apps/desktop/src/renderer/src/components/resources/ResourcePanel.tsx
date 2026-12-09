@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, RefreshCw, X } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import type { ProcessUsage, SystemProcessesResult, TermInfo } from '@qn/protocol'
-import type { AppMetrics } from '../../../../shared/backendApi'
+import { DEFAULT_RESOURCE_REFRESH_SECONDS, type AppMetrics } from '../../../../shared/backendApi'
 import { BackendCallError, call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { useProjects, projectListOf } from '../../store/projects'
@@ -12,9 +12,6 @@ import { serverCall } from '../../features/workspace/serverCall'
 import { AgentIcon } from '../AgentIcon'
 import { IconButton } from '../ui'
 import { buildResourceView, formatCpu, formatMemory, type ResourceGroup, type ResourceRow } from './resourceModel'
-
-/** 面板打开时的刷新间隔；关闭或窗口隐藏时不采样。 */
-export const RESOURCE_POLL_MS = 2_000
 
 type Snapshot = { processes: SystemProcessesResult; app: AppMetrics | null; terminals: TermInfo[] }
 
@@ -101,9 +98,15 @@ function Group({ group, expanded, onToggle, endingId, onEnd }: {
 
 /**
  * 底栏资源胶囊展开的面板：目标机上 QingCode、Agent 与终端各占多少 CPU 和内存，可结束终端。
- * 本机目标另含桌面应用自身的进程。只在面板打开且窗口可见时每两秒采样一次。
+ * 本机目标另含桌面应用自身的进程。只在面板打开且窗口可见时按设置的间隔采样，标题栏显示下次刷新的倒计时。
  */
-export function ResourcePanel({ targetId, local, titleId }: { targetId: string; local: boolean; titleId: string }) {
+export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAULT_RESOURCE_REFRESH_SECONDS }: {
+  targetId: string
+  local: boolean
+  titleId: string
+  /** 采样间隔（秒），与底栏资源胶囊共用设置。 */
+  refreshSeconds?: number
+}) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [outdated, setOutdated] = useState(false)
@@ -113,6 +116,19 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
   const [endingId, setEndingId] = useState<string | null>(null)
   const projects = useProjects((state) => projectListOf(state, targetId).projects)
   const titles = useAgentTerminalTitles(targetId)
+  // 下次采样的时间点；null 表示正在读取、窗口隐藏或已停止轮询，不显示倒计时。
+  const [nextAt, setNextAt] = useState<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const pollMs = useRef(refreshSeconds * 1000)
+  useEffect(() => { pollMs.current = refreshSeconds * 1000 }, [refreshSeconds])
+
+  useEffect(() => {
+    if (nextAt === null) return
+    // 每秒走一次倒计时，只重绘面板标题行的数字。
+    setNow(Date.now())
+    const ticker = setInterval(() => setNow(Date.now()), 1_000)
+    return () => clearInterval(ticker)
+  }, [nextAt])
 
   useEffect(() => {
     let stopped = false
@@ -120,9 +136,13 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
       clearTimeout(timer)
-      if (stopped || document.hidden || inFlight) return
+      if (stopped || document.hidden || inFlight) {
+        if (!stopped && document.hidden) setNextAt(null)
+        return
+      }
       inFlight = true
       setLoading(true)
+      setNextAt(null)
       try {
         const [processes, app, list] = await Promise.all([
           call('server.req', { targetId, method: 'system.processes' }) as Promise<SystemProcessesResult>,
@@ -138,6 +158,7 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
         if (err instanceof BackendCallError && err.code === 'method') {
           // 旧目标服务没有进程明细，不再轮询。
           setOutdated(true)
+          setNextAt(null)
           stopped = true
           return
         }
@@ -146,7 +167,11 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
         inFlight = false
         if (!stopped) {
           setLoading(false)
-          if (!document.hidden) timer = setTimeout(() => void refresh(), RESOURCE_POLL_MS)
+          if (!document.hidden) {
+            const delay = pollMs.current
+            timer = setTimeout(() => void refresh(), delay)
+            setNextAt(Date.now() + delay)
+          }
         }
       }
     }
@@ -156,6 +181,7 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
     return () => {
       stopped = true
       clearTimeout(timer)
+      setNextAt(null)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [targetId, local, revision])
@@ -182,11 +208,15 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
   const total = summary ? summary.qingcode + summary.agents + summary.terminals : 0
   const processes = snapshot?.processes
   const memoryLabel = processes?.memoryMetric === 'working-set' ? t('内存（工作集）') : t('内存（常驻）')
+  const countdown = nextAt === null ? null : Math.max(1, Math.ceil((nextAt - now) / 1000))
 
   return (
     <div className="flex min-h-0 flex-col text-ui-sm">
       <div className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3">
         <h2 id={titleId} className="flex-1 font-semibold">{t('资源占用')}</h2>
+        {countdown !== null && !outdated && (
+          <span className="text-ui-xs tabular-nums text-qn-muted" aria-live="off">{t('{count} 秒后刷新', { count: countdown })}</span>
+        )}
         <IconButton size="sm" label={t('刷新')} disabled={loading || outdated} onClick={() => setRevision((value) => value + 1)}>
           <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden />
         </IconButton>
@@ -224,7 +254,8 @@ export function ResourcePanel({ targetId, local, titleId }: { targetId: string; 
           <div className="flex shrink-0 items-center gap-2 px-4 py-1.5 text-ui-xs text-qn-muted">
             <span className="flex-1">{t('名称')}</span>
             <span className="w-14 text-right">CPU</span>
-            <span className="w-20 text-right">{memoryLabel}</span>
+            {/* 列宽只容得下「内存」，统计口径（工作集/常驻）放进提示，避免表头折行。 */}
+            <span className="w-20 whitespace-nowrap text-right" data-qn-tip={memoryLabel}>{t('内存')}</span>
             <span className="w-6" aria-hidden />
           </div>
           {error && <p role="alert" className="px-4 pb-1 text-qn-danger">{error}</p>}
