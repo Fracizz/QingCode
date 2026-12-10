@@ -1,5 +1,6 @@
 import type { AgentKind } from '@qn/protocol'
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import type { CodexState } from '../../store/codexState'
@@ -23,6 +24,13 @@ export type TerminalFocusRequest = { targetId: string; cwd: string; termId: stri
 /** order 为拖动排序后的标签 termId 顺序；splits 为分屏组。 */
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
+/**
+ * 正在启动的 Agent 终端：从点击新建到终端里出现第一屏内容。term.open 返回前 termId 为空。
+ * 侧栏占位行与终端面板据此显示启动动效，CLI 冷启动较慢时用户能看到进展。
+ */
+export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; termId?: string; startedAt: number }
+/** 兜底时长：启动后迟迟没有输出（或标签未挂载）时也不让动效一直挂着。 */
+export const TERMINAL_LAUNCH_TIMEOUT = 30_000
 
 export function terminalScope(targetId: string | null, cwd: string | null): string {
   return JSON.stringify([targetId, cwd])
@@ -72,11 +80,17 @@ export const useTerminalDock = create<{
   openScopes: ReadonlySet<string>
   preferences: Record<string, TerminalPreferences>
   owners: TerminalOwners
-  newRequest: (TerminalProject & { scope: string }) | null
+  newRequest: (TerminalProject & { scope: string; launchId?: string }) | null
+  launches: readonly TerminalLaunch[]
   focusRequest: (TerminalFocusRequest & { scope: string }) | null
   /** 面板外（如侧栏）结束的终端，面板据此移除标签与分屏位置。 */
   dropped: { targetId: string; termId: string } | null
   openNew: (project: TerminalProject) => void
+  startLaunch: (launch: Omit<TerminalLaunch, 'id' | 'startedAt' | 'termId'>) => string
+  /** term.open 返回后登记启动中的终端，面板里的终端视图据此接续启动动效。 */
+  bindLaunch: (id: string, termId: string) => void
+  /** 启动结束（出现内容、失败、退出或请求被取消）。 */
+  finishLaunch: (id: string | undefined) => void
   focus: (request: TerminalFocusRequest) => void
   drop: (targetId: string, termId: string) => void
   remember: (scope: string, patch: TerminalPreferences) => void
@@ -89,15 +103,21 @@ export const useTerminalDock = create<{
   preferences: readPreferences(),
   owners: readOwners(),
   newRequest: null,
+  launches: [],
   focusRequest: null,
   dropped: null,
   openNew: (project) => {
     const state = useCodex.getState()
     const scope = project.targetId === state.currentTargetId && project.cwd === state.currentCwd
       ? currentTerminalScope(state) : terminalScope(project.targetId, project.cwd)
+    // 点击即登记启动，侧栏立刻出现占位行；面板动画、读取列表期间也有反馈。
+    // 被新请求顶掉、尚未执行的旧请求不会再启动，一并结束它的动效。
+    get().finishLaunch(get().newRequest?.launchId)
+    const launchId = project.agent
+      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind }) : undefined
     const update = () => {
       if (project.agent) get().remember(scope, { expanded: true })
-      set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope } }))
+      set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope, ...(launchId ? { launchId } : {}) } }))
     }
     if (get().openScopes.has(scope)) update()
     else transitionLayout('terminal', update)
@@ -117,6 +137,18 @@ export const useTerminalDock = create<{
     }
     if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
     else transitionLayout('terminal', update)
+  },
+  startLaunch: (fields) => {
+    const launch: TerminalLaunch = { ...fields, id: crypto.randomUUID(), startedAt: Date.now() }
+    set((dock) => ({ launches: [...dock.launches, launch] }))
+    setTimeout(() => get().finishLaunch(launch.id), TERMINAL_LAUNCH_TIMEOUT)
+    return launch.id
+  },
+  bindLaunch: (id, termId) => set((dock) => ({
+    launches: dock.launches.map((launch) => launch.id === id ? { ...launch, termId } : launch),
+  })),
+  finishLaunch: (id) => {
+    if (id && get().launches.some((launch) => launch.id === id)) set((dock) => ({ launches: dock.launches.filter((launch) => launch.id !== id) }))
   },
   drop: (targetId, termId) => set({ dropped: { targetId, termId } }),
   remember: (scope, patch) => {
@@ -144,6 +176,8 @@ export const useTerminalDock = create<{
   },
   close: (target) => {
     const scope = target ?? currentTerminalScope(useCodex.getState())
+    const pending = get().newRequest
+    if (pending?.scope === scope) get().finishLaunch(pending.launchId)
     transitionLayout('terminal', () => set((dock) => {
       const openScopes = new Set(dock.openScopes)
       openScopes.delete(scope)
@@ -191,4 +225,14 @@ export function useExpandedDraftTerminalId(targetId: string, cwd: string): strin
 export function useTerminalDockExpanded(): boolean {
   const scope = useCodex(currentTerminalScope)
   return useTerminalDock((state) => state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
+}
+
+/** 某个终端仍在启动中时返回其启动记录，终端视图据此显示启动动效。 */
+export function useTerminalLaunch(termId: string): TerminalLaunch | null {
+  return useTerminalDock((state) => state.launches.find((launch) => launch.termId === termId) ?? null)
+}
+
+/** 项目里还没拿到 termId 的启动（侧栏占位行）；拿到后由终端占位行接续。 */
+export function useProjectLaunches(targetId: string, cwd: string): readonly TerminalLaunch[] {
+  return useTerminalDock(useShallow((state) => state.launches.filter((launch) => launch.targetId === targetId && launch.cwd === cwd && !launch.termId)))
 }

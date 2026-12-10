@@ -38,7 +38,7 @@ import { endAgentTerminal, openAgentTerminal, prefersTerminal, terminalResumeReq
 import { useSettings } from '../../features/settings/settingsStore'
 import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useAgentTerminalTitles, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
-import { useTerminalDock } from '../../features/terminal/dockState'
+import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import type { SidebarSortProps } from './useSidebarSort'
@@ -183,6 +183,22 @@ function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
  * memo + 只订阅派生出的状态字符串：流式增量只改条目文本，状态不变时行不重渲染。
  */
 /** 新会话还在创建（等 Agent 启动和 thread/start）时的占位行：样式同当前会话，不可操作。 */
+/** 点击新建后、目标还没建好终端前的 Agent 终端对话占位行；终端建好后由下面的终端占位行接续。 */
+export function LaunchingTerminalRow({ launch, showAgent = true }: { launch: TerminalLaunch; showAgent?: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      className="qn-pop flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text/80"
+    >
+      <ThreadStatusIcon status="opening" label={t('正在启动终端对话')} />
+      <span className="min-w-0 flex-1 truncate py-px">{t('新对话')}</span>
+      <span className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted">{t('正在启动 {agent}', { agent: agentLabel(launch.agent) })}</span>
+      {showAgent && <AgentIcon agent={launch.agent} size={12} />}
+    </div>
+  )
+}
+
 export function PendingThreadRow({ title }: { title: string }) {
   return (
     <div
@@ -209,6 +225,8 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
   showAgent?: boolean
 }) {
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
+  // CLI 还在启动（尚未画出第一屏）时沿用启动中的转圈，与点击后的占位行衔接。
+  const launching = useTerminalLaunch(entry.termId) !== null
   const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
   // 从已有对话续接或分支的终端沿用原对话标题，分支另加标注。
@@ -237,7 +255,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
       className="group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text/80 hover:bg-qn-hover hover:text-qn-text"
       onClick={open}
     >
-      <ThreadStatusIcon status={status} label={statusLabel} />
+      <ThreadStatusIcon status={launching ? 'opening' : status} label={launching ? t('正在启动终端对话') : statusLabel} />
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"

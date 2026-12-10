@@ -1379,6 +1379,104 @@ body.qn-resizing webview {
   }
 }
 
+/*
+ * Agent 终端启动动效（features/terminal/TerminalLaunchOverlay.tsx）：顶部不定进度条、
+ * 图标外圈向外扩散、标题后省略号逐个出现。刚点击时延迟淡入，启动很快时不闪。
+ */
+.qn-launch-fresh {
+  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) 120ms backwards;
+}
+
+.qn-launch-bar > span {
+  position: absolute;
+  inset-block: 0;
+  width: 35%;
+  border-radius: 9999px;
+  animation: qn-launch-bar 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes qn-launch-bar {
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+.qn-launch-ring {
+  opacity: 0;
+  animation: qn-launch-ring 1.8s var(--qn-ease-out) infinite;
+}
+
+@keyframes qn-launch-ring {
+  0% {
+    opacity: 0.6;
+    scale: 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.35;
+  }
+}
+
+.qn-launch-mark {
+  animation: qn-launch-breathe 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes qn-launch-breathe {
+  0%, 100% {
+    scale: 1;
+  }
+  50% {
+    scale: 0.96;
+  }
+}
+
+.qn-launch-dots::after {
+  display: inline-block;
+  width: 1.2em;
+  text-align: left;
+  content: '';
+  animation: qn-launch-dots 1.2s steps(1, end) infinite;
+}
+
+@keyframes qn-launch-dots {
+  0% {
+    content: '';
+  }
+  25% {
+    content: '.';
+  }
+  50% {
+    content: '..';
+  }
+  75% {
+    content: '...';
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qn-launch-fresh,
+  .qn-launch-mark,
+  .qn-launch-ring,
+  .qn-launch-dots::after {
+    animation: none;
+  }
+
+  .qn-launch-dots::after {
+    content: '...';
+  }
+
+  /* 进度条改为静止的整条，仍表示在进行中。 */
+  .qn-launch-bar > span {
+    left: 0;
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
 @keyframes qn-fade-out {
   to {
     opacity: 0;
