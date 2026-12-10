@@ -1380,74 +1380,46 @@ body.qn-resizing webview {
 }
 
 /*
- * Agent 终端启动动效（features/terminal/TerminalLaunchOverlay.tsx）：图标外圈向外扩散、标题后省略号逐个出现。刚点击时延迟淡入，启动很快时不闪。
+ * Agent 终端启动动效（features/terminal/TerminalLaunchOverlay.tsx）：沿用进场页的不定进度光条，
+ * 品牌色光段在浅色轨道里往返滑动，不给 Agent 图标加外框或强调色，避免与各 Agent 自身配色冲突。
+ * 刚点击时延迟淡入，启动很快时不闪。
  */
 .qn-launch-fresh {
   animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) 120ms backwards;
 }
 
-.qn-launch-ring {
-  opacity: 0;
-  animation: qn-launch-ring 1.8s var(--qn-ease-out) infinite;
+.qn-launch-bar {
+  background: color-mix(in srgb, var(--color-qn-brand) 16%, transparent);
 }
 
-@keyframes qn-launch-ring {
-  0% {
-    opacity: 0.6;
-    scale: 1;
-  }
-  100% {
-    opacity: 0;
-    scale: 1.35;
-  }
+.qn-launch-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--color-qn-brand) 40%, var(--color-qn-brand) 60%, transparent);
+  animation: qn-launch-slide 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-.qn-launch-mark {
-  animation: qn-launch-breathe 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-
-@keyframes qn-launch-breathe {
-  0%, 100% {
-    scale: 1;
+@keyframes qn-launch-slide {
+  from {
+    translate: -110% 0;
   }
-  50% {
-    scale: 0.96;
+  to {
+    translate: 260% 0;
   }
 }
 
-.qn-launch-dots::after {
-  display: inline-block;
-  width: 1.2em;
-  text-align: left;
-  content: '';
-  animation: qn-launch-dots 1.2s steps(1, end) infinite;
-}
-
-@keyframes qn-launch-dots {
-  0% {
-    content: '';
-  }
-  25% {
-    content: '.';
-  }
-  50% {
-    content: '..';
-  }
-  75% {
-    content: '...';
-  }
-}
-
+/* 减少动效：光条铺满不滑动，只保留透明度呼吸（颜色变化不属于运动）。 */
 @media (prefers-reduced-motion: reduce) {
-  .qn-launch-fresh,
-  .qn-launch-mark,
-  .qn-launch-ring,
-  .qn-launch-dots::after {
+  .qn-launch-fresh {
     animation: none;
   }
 
-  .qn-launch-dots::after {
-    content: '...';
+  .qn-launch-bar > span {
+    width: 100%;
+    background: var(--color-qn-brand);
+    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
   }
 }
 
