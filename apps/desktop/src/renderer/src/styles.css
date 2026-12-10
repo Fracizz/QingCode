@@ -659,14 +659,15 @@ button:disabled {
   }
 
   .qn-image-preview-panel {
-    --qn-preview-max-stage-height: min(62dvh, 42rem);
+    /* 默认按窗口可用高度的大部分展示，报告类长图也能看清正文。 */
+    --qn-preview-max-stage-height: min(82dvh, 64rem);
     --qn-preview-max-image-width: calc(var(--qn-preview-max-stage-height) * var(--qn-preview-image-ratio, 2));
     --qn-preview-viewport-basis: clamp(min(9rem, 25dvh),
       calc(min(var(--qn-preview-image-height, 18rem), (100cqw - 2rem) / var(--qn-preview-image-ratio, 2)) + 2rem),
       var(--qn-preview-max-stage-height));
     /* 以适应窗口时的尺寸为基准，放大时只滚动画布。 */
     width: var(--qn-preview-panel-width, clamp(min(100%, 24rem),
-      calc(min(var(--qn-preview-image-width, 40rem), var(--qn-preview-max-image-width)) + 2rem), min(100%, 64rem)));
+      calc(min(var(--qn-preview-image-width, 56rem), var(--qn-preview-max-image-width)) + 2rem), min(100%, 96rem)));
     height: var(--qn-preview-panel-height, auto);
     container-type: inline-size;
   }

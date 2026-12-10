@@ -230,3 +230,47 @@ it('文字链接遇到文件缺失时给出反馈，目录外路径不发起读�
   expect(host.textContent).toBe('缺失（图片加载失败） · 目录外')
   expect(host.querySelector('a, button')).toBeNull()
 })
+
+it('沙箱里的 PDF、ZIP 链接可点击下载，HTML 在应用内预览，右键提供下载与复制路径', async () => {
+  const downloadFile = vi.fn(async () => true)
+  vi.stubGlobal('qn', { downloadFile })
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
+  const openFile = vi.fn()
+  const unsubscribe = subscribeOpen(openFile)
+  try {
+    await act(() => root.render(<TooltipProvider><ReplyMarkdown streaming={false} text={
+      '[下载 PDF](sandbox:/mnt/data/mbm/MBM-inspection.pdf) · [源稿](sandbox:/mnt/data/mbm/MBM.html) · [越界](sandbox:/mnt/data/%2e%2e/x.zip)'
+    } /></TooltipProvider>))
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('button')]
+    expect(buttons.map((button) => button.textContent)).toEqual(['下载 PDF', '源稿'])
+    expect(host.textContent).toContain('越界')
+    await act(() => buttons[0]!.click())
+    expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', 'mbm/MBM-inspection.pdf', false, undefined)
+    await act(() => buttons[1]!.click())
+    expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'ssh-target', path: '/mnt/data/mbm/MBM.html', preview: true }))
+    await act(() => {
+      buttons[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+    })
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(items.map((item) => item.textContent)).toEqual(['下载到本机', '下载并打开', '在应用内打开', '复制路径'])
+    await act(() => items[3]!.click())
+    expect(copy).toHaveBeenCalledWith('/mnt/data/mbm/MBM-inspection.pdf')
+  } finally {
+    unsubscribe()
+  }
+})
+
+it('对话图片右键可查看大图、复制和另存为，沙箱图片另存为按原文件下载', async () => {
+  vi.mocked(serverCall).mockResolvedValue(imageFile)
+  const downloadFile = vi.fn(async () => true)
+  vi.stubGlobal('qn', { downloadFile })
+  await act(() => root.render(<TooltipProvider><ReplyMarkdown text={markdown} streaming={false} /></TooltipProvider>))
+  const button = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+  await act(() => {
+    button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+  })
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(items.map((item) => item.textContent)).toEqual(['查看大图', '复制图片', '图片另存为…', '复制路径'])
+  await act(() => items[2]!.click())
+  expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', '报告/侧栏 预览.png', false, undefined)
+})
