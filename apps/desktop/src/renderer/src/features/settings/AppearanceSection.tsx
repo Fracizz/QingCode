@@ -11,6 +11,7 @@ import {
   isSessionPreviewCount,
 } from '../../../../shared/backendApi'
 import { Segmented, SettingRow, Switch } from './fields'
+import { FontFamilyPicker } from './FontFamilyPicker'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
 import { useSettings } from './settingsStore'
@@ -39,8 +40,8 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
   const [localFonts, setLocalFonts] = useState<LocalFontFamily[]>([])
   const loadingFonts = useRef(false)
 
-  const openFontList = (open: boolean) => {
-    if (!open || localFonts.length || loadingFonts.current) return
+  const openFontList = () => {
+    if (localFonts.length || loadingFonts.current) return
     loadingFonts.current = true
     // 在打开菜单的手势中读取本机字体。接口不可用时仍能选通用字体。
     void readLocalFontFamilies().then(setLocalFonts, () => {}).finally(() => {
@@ -57,7 +58,7 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
       if ((!monospaceOnly || font.monospace) && !options.has(font.name)) options.set(font.name, font.name)
     }
     if (selected && !options.has(selected)) options.set(selected, selected)
-    return Array.from(options, ([name, label]) => ({ value: `font:${name}`, label }))
+    return Array.from(options, ([value, label]) => ({ value, label }))
   }
 
   const showLayout = visible('showTurnDelivery') || visible('sessionPreviewCount') ||
@@ -165,12 +166,12 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
               <SettingRow key={id} title={area} description={description} controlClassName={familyId ? 'sm:w-80' : 'sm:w-36'}>
                 {familyId ? (
                   <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-2">
-                    <Select
-                      aria-label={familyTitle}
-                      value={`font:${general[familyId]}`}
+                    <FontFamilyPicker
+                      label={familyTitle}
+                      value={general[familyId]}
                       options={fontOptions(general[familyId], familyId === 'terminalFontFamily')}
-                      onOpenChange={openFontList}
-                      onValueChange={(value) => void update({ general: { [familyId]: value.slice('font:'.length) } })}
+                      onOpen={openFontList}
+                      onValueChange={(value) => void update({ general: { [familyId]: value } })}
                     />
                     {sizeSelect}
                   </div>
