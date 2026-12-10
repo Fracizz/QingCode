@@ -821,4 +821,7 @@ export default {
   'ui.open 需要 path': 'ui.open requires path',
   'qn 连接不能收发 Agent 协议消息': 'qn connections cannot send or receive agent protocol messages',
   '准备 qn 命令失败: {0}': 'Failed to prepare the qn command: {0}',
+  '缺少信任选择': 'Trust choice is required',
+  '项目组至少需要一个项目': 'A project group needs at least one project',
+  '项目组成员必须位于项目组目录之内': 'Group members must be inside the group folder',
 } satisfies Record<string, string>

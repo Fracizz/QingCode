@@ -1,14 +1,16 @@
-// 终端文件链接的悬停卡片：鼠标停在文件链接（如 Claude Code 的 `[Image #1]`、正文里的 path:line）上时，
-// 显示完整路径、复制按钮和「打开文件」，单击即可打开，不必记住 Ctrl+单击。
-import { Copy, FileText } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+// 终端文件链接的操作卡片（借鉴 orca 的链接操作浮层）：鼠标停在文件链接（如 Claude Code 的 `[Image #1]`、
+// 正文里的 path:line 或已确认存在的路径）上片刻，或直接单击链接时出现。显示完整路径与复制按钮，
+// 列出可用操作：应用内打开（HTML 为预览）、用默认程序打开（远程目标先下载）、在网页预览中运行、在文件管理器中显示。
+import { Copy, Download, ExternalLink, Eye, FileText, FolderOpen, Globe } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { t, type FileLocation } from '@qn/codex-client'
+import { isHtmlPath, t } from '@qn/codex-client'
 import { floatSurface } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
+import type { TerminalFileLinkAction } from './terminalFileLinkActions'
 import type { TerminalFileLinkHover } from './terminalSession'
 
 /** 离开链接后保留一会儿，让鼠标能移进卡片。 */
@@ -33,20 +35,45 @@ export function fileLinkCardPosition(
   return { left, top }
 }
 
-/** 订阅终端链接悬停，带进入、离开延时；鼠标在卡片上时保持显示。 */
+/**
+ * 卡片显示状态的纯逻辑：单击（pinned）立即显示并固定，固定期间忽略悬停与离开；
+ * 悬停与离开交给调用方延时处理。返回 undefined 表示交给延时。
+ */
+export function nextFileLinkHover(
+  current: TerminalFileLinkHover | null,
+  next: TerminalFileLinkHover | null,
+): TerminalFileLinkHover | null | undefined {
+  if (next?.pinned) return next
+  if (current?.pinned) return current
+  return undefined
+}
+
+/** 订阅终端链接悬停与单击，带进入、离开延时；鼠标在卡片上时保持显示。 */
 export function useFileLinkHover() {
   const [hover, setHover] = useState<TerminalFileLinkHover | null>(null)
+  const current = useRef<TerminalFileLinkHover | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const overCard = useRef(false)
+  const show = (value: TerminalFileLinkHover | null) => {
+    current.current = value
+    setHover(value)
+  }
   const schedule = (next: TerminalFileLinkHover | null) => {
+    const immediate = nextFileLinkHover(current.current, next)
+    if (immediate !== undefined) {
+      clearTimeout(timer.current)
+      if (immediate !== current.current) show(immediate)
+      return
+    }
     clearTimeout(timer.current)
-    if (next) timer.current = setTimeout(() => setHover(next), ENTER_DELAY_MS)
-    else timer.current = setTimeout(() => { if (!overCard.current) setHover(null) }, LEAVE_DELAY_MS)
+    if (next) timer.current = setTimeout(() => show(next), ENTER_DELAY_MS)
+    else timer.current = setTimeout(() => { if (!overCard.current) show(null) }, LEAVE_DELAY_MS)
   }
   useEffect(() => () => clearTimeout(timer.current), [])
   const close = useCallback(() => {
     clearTimeout(timer.current)
     overCard.current = false
+    current.current = null
     setHover(null)
   }, [])
   return {
@@ -60,23 +87,46 @@ export function useFileLinkHover() {
       },
       onMouseLeave: () => {
         overCard.current = false
-        schedule(null)
+        if (!current.current?.pinned) schedule(null)
       },
     },
   }
 }
 
-export function TerminalFileLinkCard({ hover, onOpen, onClose, cardProps }: {
+function revealLabel(platform: string | undefined): string {
+  if (platform === 'darwin') return t('在访达中显示')
+  if (platform === 'win32') return t('在文件资源管理器中显示')
+  return t('在文件管理器中显示')
+}
+
+function actionRow(action: TerminalFileLinkAction, html: boolean, platform: string | undefined) {
+  const isMac = platform === 'darwin'
+  const open = isMac ? t('⌘ + 单击') : t('Ctrl + 单击')
+  const system = isMac ? t('⇧⌘ + 单击') : t('Shift + Ctrl + 单击')
+  const rows: Record<TerminalFileLinkAction, { icon: ReactNode; label: string; hint?: string }> = {
+    open: { icon: <FileText size={14} />, label: t('打开文件'), hint: open },
+    preview: { icon: <Eye size={14} />, label: t('在应用内预览'), hint: open },
+    run: { icon: <Globe size={14} />, label: t('在网页预览中运行') },
+    system: { icon: <ExternalLink size={14} />, label: html ? t('在默认浏览器中打开') : t('用默认程序打开'), hint: system },
+    download: { icon: <Download size={14} />, label: t('下载到本机并打开…'), hint: system },
+    reveal: { icon: <FolderOpen size={14} />, label: revealLabel(platform) },
+  }
+  return rows[action]
+}
+
+export function TerminalFileLinkCard({ hover, actions, onAction, onClose, cardProps }: {
   hover: TerminalFileLinkHover
-  onOpen: (location: FileLocation) => void
+  actions: readonly TerminalFileLinkAction[]
+  onAction: (action: TerminalFileLinkAction) => void
   onClose: () => void
   cardProps: { onMouseEnter: () => void; onMouseLeave: () => void }
 }) {
   const card = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
-  const isMac = window.qn?.platform === 'darwin'
+  const platform = window.qn?.platform
   const { location } = hover
   const display = location.line ? `${location.path}:${location.line}${location.column ? `:${location.column}` : ''}` : location.path
+  const html = isHtmlPath(location.path)
 
   useLayoutEffect(() => {
     const element = card.current
@@ -85,16 +135,21 @@ export function TerminalFileLinkCard({ hover, onOpen, onClose, cardProps }: {
     setPosition(fileLinkCardPosition(hover, rect, { width: window.innerWidth, height: window.innerHeight }))
   }, [hover])
 
-  // 滚动或按 Esc 时收起，避免卡片停在已移走的链接旁。
+  // 滚动或按 Esc 时收起，避免卡片停在已移走的链接旁；单击弹出的卡片在点击别处时收起。
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    const onPointerDown = (event: MouseEvent) => {
+      if (!(event.target instanceof Node) || !card.current?.contains(event.target)) onClose()
+    }
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('wheel', onClose, { passive: true, capture: true })
+    if (hover.pinned) window.addEventListener('mousedown', onPointerDown, true)
     return () => {
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('wheel', onClose, true)
+      window.removeEventListener('mousedown', onPointerDown, true)
     }
-  }, [onClose])
+  }, [onClose, hover.pinned])
 
   const copyPath = async () => {
     useTargets.setState({ notice: await copyText(location.path) ? t('已复制') : t('复制失败') })
@@ -111,16 +166,21 @@ export function TerminalFileLinkCard({ hover, onOpen, onClose, cardProps }: {
           <Copy size={13} />
         </IconButton>
       </div>
-      <button type="button"
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-ui-sm text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-        onClick={() => {
-          onClose()
-          onOpen(location)
-        }}>
-        <FileText size={14} className="shrink-0 text-qn-muted" />
-        <span className="flex-1">{t('打开文件')}</span>
-        <span className="text-ui-xs text-qn-muted">{isMac ? t('⌘ + 单击') : t('Ctrl + 单击')}</span>
-      </button>
+      {actions.map((action) => {
+        const row = actionRow(action, html, platform)
+        return (
+          <button key={action} type="button"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-ui-sm text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+            onClick={() => {
+              onClose()
+              onAction(action)
+            }}>
+            <span className="shrink-0 text-qn-muted" aria-hidden>{row.icon}</span>
+            <span className="flex-1">{row.label}</span>
+            {row.hint && <span className="text-ui-xs text-qn-muted">{row.hint}</span>}
+          </button>
+        )
+      })}
     </div>,
     document.body,
   )

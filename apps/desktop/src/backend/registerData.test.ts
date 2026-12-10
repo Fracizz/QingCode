@@ -76,6 +76,35 @@ describe('registerDataMethods', () => {
       .toMatchObject({ ok: true, result: [] })
   })
 
+  it('导入项目组并可把成员移出项目组', async () => {
+    const port = new FakePort()
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    router.attachPort(port)
+
+    const imported = await call(port, router, 1, 'projects.importGroup', {
+      // 不信任的项目移除时无需连接目标暂停定时任务，便于测试结束后清理。
+      targetId: 'ssh-test', path: '/srv/work', trusted: false, memberPaths: ['/srv/work/api', '/srv/work/web'],
+    }) as { ok: boolean; result: { group: { id: string }; members: { id: string; path: string; groupId: string }[] } }
+    expect(imported).toMatchObject({ ok: true, result: { group: { path: '/srv/work', group: true, trusted: false } } })
+    const { group, members } = imported.result
+    expect(members.map(({ groupId }) => groupId)).toEqual([group.id, group.id])
+
+    const ungrouped = await call(port, router, 2, 'projects.save', { id: members[0]!.id, targetId: 'ssh-test', path: members[0]!.path, groupId: null })
+    expect(ungrouped).toMatchObject({ ok: true, result: { id: members[0]!.id } })
+    expect((ungrouped as { result: object }).result).not.toHaveProperty('groupId')
+    expect(await call(port, router, 3, 'projects.importGroup', {
+      targetId: 'ssh-test', path: '/srv/work', trusted: true, memberPaths: ['/etc'],
+    })).toMatchObject({ ok: false, error: { code: 'invalid_params' } })
+    expect(await call(port, router, 4, 'projects.importGroup', {
+      targetId: 'ssh-test', path: '/srv/work', memberPaths: ['/srv/work/api'],
+    })).toMatchObject({ ok: false, error: { code: 'invalid_params' } })
+
+    for (const [index, id] of [group.id, ...members.map((member) => member.id)].entries()) {
+      expect(await call(port, router, 10 + index, 'projects.remove', { id })).toMatchObject({ ok: true })
+    }
+  })
+
   it('撤销信任前暂停已配置的定时任务，目标离线时保留项目和信任状态', async () => {
     const router = new BackendRouter()
     registerDataMethods(router)

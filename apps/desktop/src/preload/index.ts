@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { AppUpdatesApi } from '../shared/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
+import type { LocalFileOpenMode, LocalFileOpenResult } from '../shared/localFileOpen'
 import type { TerminalClipboardPayload, TerminalLocalFile } from '../shared/terminalClipboard'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
@@ -63,6 +64,8 @@ contextBridge.exposeInMainWorld('qn', {
   readTerminalLocalFile: (path: string): Promise<TerminalLocalFile> => ipcRenderer.invoke('terminal:readLocalFile', path),
   saveTerminalText: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('terminal:saveText', name, text),
   openExternalLink: (href: string): Promise<boolean> => ipcRenderer.invoke('link:openExternal', href),
+  openLocalPath: (path: string, mode: LocalFileOpenMode): Promise<LocalFileOpenResult> =>
+    ipcRenderer.invoke('file:openLocal', path, mode),
   openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
   downloadFile: async (targetId: string, root: string, path: string, openAfterDownload = false,

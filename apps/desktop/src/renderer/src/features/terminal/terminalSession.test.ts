@@ -199,6 +199,36 @@ describe('桌面终端连接', () => {
     session.dispose()
   })
 
+  it('单击文件链接固定弹出卡片，Shift+Ctrl+单击交给默认程序，均不在面板打开', () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' }, open: vi.fn() })
+    const open = vi.fn<(location: FileLocation) => void>()
+    const onFileLinkHover = vi.fn()
+    const onFileLinkSystemOpen = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, () => {}, () => {}, undefined, open,
+      { onFileLinkHover, onFileLinkSystemOpen })
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    const activate = (init: Partial<MouseEvent>) => terminal.linkHandler?.activate(
+      { button: 0, clientX: 30, clientY: 40, preventDefault: vi.fn(), ...init } as unknown as MouseEvent,
+      'file:///tmp/claude/preview.html')
+    const location = { path: '/tmp/claude/preview.html' }
+
+    activate({})
+    expect(onFileLinkHover).toHaveBeenLastCalledWith({ location, x: 30, y: 40, pinned: true })
+    activate({ ctrlKey: true, shiftKey: true })
+    expect(onFileLinkSystemOpen).toHaveBeenCalledExactlyOnceWith(location)
+    // Alt+单击、中键和有选区时都不处理。
+    onFileLinkHover.mockClear()
+    activate({ altKey: true })
+    activate({ button: 1 })
+    terminal.hasSelection.mockReturnValueOnce(true)
+    activate({})
+    expect(onFileLinkHover).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+    expect(mocked.request).not.toHaveBeenCalled()
+    session.dispose()
+  })
+
   it('OSC 8 放开非 http 协议，悬停文件链接时通知界面，卡片打开不需要修饰键', async () => {
     vi.stubGlobal('window', { qn: { platform: 'win32' }, open: vi.fn() })
     const open = vi.fn<(location: FileLocation) => void>()

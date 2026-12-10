@@ -82,10 +82,26 @@ it('不带行号的项目内路径确认是文件后才成链接，中文句号�
     const isFile = vi.fn((path: string) => path === '/work/docs/internal/plan.md')
     const links = terminalFileLinks(terminal, 1, '/work', activate, undefined, isFile)
     expect(links.map((link) => link.text)).toEqual(['docs/internal/plan.md'])
-    // 项目外路径不探测。
+    // 没有扩展名的 `/etc/hosts` 不按路径识别，也就不探测。
     expect(isFile.mock.calls.map(([path]) => path)).toEqual(['/work/docs/internal/plan.md', '/work/docs/missing.md'])
     links[0]?.activate({} as MouseEvent, '')
     expect(activate).toHaveBeenCalledWith({}, { path: '/work/docs/internal/plan.md' })
+  } finally {
+    terminal.dispose()
+  }
+})
+
+it('项目外的绝对路径（如 Claude 写到临时目录的预览页）确认是文件后成链接，带行号也要确认', async () => {
+  const terminal = new Terminal({ cols: 160, rows: 4, allowProposedApi: true })
+  try {
+    const temp = 'C:\\Users\\me\\AppData\\Local\\Temp\\claude\\scratchpad\\preview.html'
+    await write(terminal, `本地副本在 ${temp}。另见 D:\\other\\b.ts:3`)
+    const activate = vi.fn()
+    expect(terminalFileLinks(terminal, 1, 'D:\\code\\work', activate)).toEqual([])
+    const isFile = vi.fn((path: string) => path.endsWith('preview.html'))
+    const links = terminalFileLinks(terminal, 1, 'D:\\code\\work', activate, undefined, isFile)
+    expect(links.map((link) => link.text)).toEqual([temp])
+    expect(isFile.mock.calls.map(([path]) => path)).toEqual([temp, 'D:\\other\\b.ts'])
   } finally {
     terminal.dispose()
   }

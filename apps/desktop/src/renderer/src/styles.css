@@ -892,6 +892,13 @@ button:disabled {
   background: var(--color-qn-border);
 }
 
+/* 项目组成员缩进到项目组之下，左侧参考线对齐项目组图标中心，与按主机分组的参考线同一风格。 */
+.qn-project-group-members {
+  margin-left: calc(var(--qn-tree-row-start) + var(--qn-tree-icon-size) / 2 - 0.5px);
+  padding-left: calc(var(--spacing) * 1.5);
+  border-left: 1px solid color-mix(in srgb, var(--color-qn-border) 50%, transparent);
+}
+
 .qn-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;

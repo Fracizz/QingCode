@@ -4,7 +4,7 @@ import { ArrowDownToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDo
 import { ContextMenu } from 'radix-ui'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { t } from '@qn/codex-client'
+import { t, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { SearchField } from '../../components/SearchField'
 import { showChat, showWorkspaceDock } from '../../components/shell/rightPanelActions'
@@ -27,6 +27,8 @@ import { prepareTerminalAttachments, TerminalAttachmentError } from './terminalA
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { TerminalAttachmentsButton } from './TerminalAttachmentsButton'
 import { TerminalFileLinkCard, useFileLinkHover } from './TerminalFileLinkCard'
+import { isHtmlPreviewLink, systemFileLinkAction, terminalFileLinkActions, type TerminalFileLinkAction } from './terminalFileLinkActions'
+import { runTerminalFileLinkAction } from './terminalFileLinkRun'
 
 export default function TerminalView({
   targetId,
@@ -92,7 +94,17 @@ export default function TerminalView({
     if (isTerminalDockExpanded()) {
       if (view !== 'chat') showWorkspaceDock()
     } else if (view !== 'chat' && view !== 'files') showChat()
-    openFile({ targetId, ...location })
+    // HTML 链接默认在文件面板预览，带行号时由文件面板改为定位源码。
+    openFile({ targetId, ...location, ...(isHtmlPreviewLink(location) ? { preview: true } : {}) })
+  }
+  const cwdRef = useRef(cwd)
+  cwdRef.current = cwd
+  const runFileLinkAction = (action: TerminalFileLinkAction, location: FileLocation) => {
+    runTerminalFileLinkAction(action, location, {
+      targetId,
+      cwd: cwdRef.current,
+      openInPane: (target) => session.current?.openFileLocation(target),
+    })
   }
 
   useEffect(() => {
@@ -111,6 +123,7 @@ export default function TerminalView({
       displayServer: () => useSettings.getState().appInfo?.displayServer,
       customKey: (event) => terminalKeyForEvent(event),
       onFileLinkHover: fileLink.onLinkHover,
+      onFileLinkSystemOpen: (location) => runFileLinkAction(systemFileLinkAction(targetId === 'local'), location),
       onFirstContent: () => finishLaunchOf(original.current.termId),
     })
     session.current = mounted
@@ -420,7 +433,9 @@ export default function TerminalView({
       )}
       {fileLink.hover && visible && (
         <TerminalFileLinkCard hover={fileLink.hover} cardProps={fileLink.cardProps} onClose={fileLink.close}
-          onOpen={(location) => session.current?.openFileLocation(location)} />
+          actions={terminalFileLinkActions(fileLink.hover.location,
+            { local: targetId === 'local', browserPreview: Boolean(window.qn?.browserPreview) })}
+          onAction={(action) => { if (fileLink.hover) runFileLinkAction(action, fileLink.hover.location) }} />
       )}
     </div>
   )

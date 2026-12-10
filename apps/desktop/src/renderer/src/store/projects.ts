@@ -1,6 +1,6 @@
 import { t } from '@qn/codex-client'
 import { create } from 'zustand'
-import type { Project } from '../../../shared/backendApi'
+import type { Project, ProjectGroupImport } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
 import { moveId, orderByIds as orderProjects, type ListPlacement } from '../lib/listOrder'
@@ -47,6 +47,10 @@ type ProjectsState = {
   collapseAll: (targetId: string) => Promise<void>
   /** trusted 为用户在信任确认框里的选择，省略时沿用已保存的状态。 */
   add: (targetId: string, path: string, trusted?: boolean, name?: string) => Promise<Project | null>
+  /** 把父目录保存为项目组并加入所选子目录，返回项目组。 */
+  importGroup: (input: ProjectGroupImport) => Promise<Project | null>
+  /** 把成员移出项目组，回到顶层显示。 */
+  leaveGroup: (project: Project) => Promise<void>
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
   rename: (project: Project, name: string) => Promise<void>
@@ -218,7 +222,8 @@ export const useProjects = create<ProjectsState>((set, get) => {
         ...updateList(state, targetId, (list) => ({ ...list, error: null })),
         treeByTarget: rememberTree(state.treeByTarget, targetId, {
           projectId: id,
-          collapsedIds: collapsedIds.filter((item) => item !== id),
+          // 成员显示在项目组的折叠区里，打开成员时一并展开所属项目组。
+          collapsedIds: collapsedIds.filter((item) => item !== id && item !== project.groupId),
         }),
       }
     })
@@ -328,11 +333,13 @@ export const useProjects = create<ProjectsState>((set, get) => {
       }
     },
 
-    setExpanded: ({ targetId, id }, expanded) => {
+    setExpanded: ({ targetId, id, groupId }, expanded) => {
       const { treeByTarget } = get()
       const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, collapsedIds: [] }
-      if (tree.collapsedIds.includes(id) !== expanded) return
-      const collapsedIds = expanded ? tree.collapsedIds.filter((item) => item !== id) : [...tree.collapsedIds, id]
+      // 展开成员时所属项目组也要展开，否则成员仍藏在折叠区里。
+      const opening = expanded ? [id, ...(groupId ? [groupId] : [])] : []
+      if (expanded ? !opening.some((item) => tree.collapsedIds.includes(item)) : tree.collapsedIds.includes(id)) return
+      const collapsedIds = expanded ? tree.collapsedIds.filter((item) => !opening.includes(item)) : [...tree.collapsedIds, id]
       set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, collapsedIds }) })
     },
 
@@ -381,6 +388,30 @@ export const useProjects = create<ProjectsState>((set, get) => {
       activate(project)
       void get().load(targetId)
       return project
+    },
+
+    importGroup: async (input) => {
+      let group: Project
+      try {
+        ({ group } = await call('projects.importGroup', input))
+      } catch (err) {
+        setError(input.targetId, friendlyError(err, t('添加项目组失败')))
+        return null
+      }
+      // 成员较多，直接重新读取完整列表（同时刷新信任索引），再打开项目组。
+      await get().load(input.targetId)
+      activate(projectListOf(get(), input.targetId).projects.find(({ id }) => id === group.id) ?? group)
+      return group
+    },
+
+    leaveGroup: async (project) => {
+      if (!project.groupId) return
+      try {
+        await call('projects.save', { id: project.id, targetId: project.targetId, path: project.path, groupId: null })
+        await get().load(project.targetId)
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('移出项目组失败')))
+      }
     },
 
     remove: async (id) => {

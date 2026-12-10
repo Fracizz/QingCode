@@ -136,6 +136,19 @@ export type Project = {
   trusted: boolean
   /** 用户在项目管理里隐藏的项目：电脑侧栏与手机端都不显示。缺省为显示。 */
   hidden?: boolean
+  /** 项目组：路径是包含多个项目的父目录，在这里开的对话以父目录为工作目录。 */
+  group?: true
+  /** 所属项目组的 ID；成员与项目组在同一目标上，路径位于组目录之内。 */
+  groupId?: string
+}
+
+export type ProjectGroupImport = {
+  targetId: string
+  path: string
+  name?: string
+  /** 新加入的项目使用这个信任选择，已保存的项目沿用原状态。 */
+  trusted: boolean
+  memberPaths: string[]
 }
 
 export type FileDownloadProgress = { written: number; total: number }
@@ -365,9 +378,15 @@ export interface BackendMethods {
   }
   'projects.list': { params: { targetId?: string }; result: Project[] }
   'projects.save': {
-    params: { id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean }
+    params: {
+      id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean
+      /** null 表示移出项目组 */
+      groupId?: null
+    }
     result: Project
   }
+  /** 把父目录保存为项目组，并加入所选的子目录项目 */
+  'projects.importGroup': { params: ProjectGroupImport; result: { group: Project; members: Project[] } }
   'projects.remove': { params: { id: string }; result: void }
   'legacy.detect': { params: { path?: string }; result: LegacyDetectResult }
   'legacy.import': {

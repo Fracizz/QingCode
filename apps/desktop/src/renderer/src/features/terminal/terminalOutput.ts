@@ -54,8 +54,8 @@ export function terminalFileLinks(
   activate: (event: MouseEvent, location: FileLocation) => void,
   hover?: (event: MouseEvent, location: FileLocation | null) => void,
   /**
-   * 不带行号的路径（如 Agent 回复里的 `docs/plan.md`）只有确认是现有文件才成链接，避免把普通文字当路径。
-   * 返回 true 表示已确认是文件；缺省时只识别 `路径:行[:列]`。
+   * 不带行号的路径（如 Agent 回复里的 `docs/plan.md`）和项目外的路径只有确认是现有文件才成链接，避免把普通文字当路径。
+   * 返回 true 表示已确认是文件；缺省时只识别项目内的 `路径:行[:列]`。
    */
   isFile?: (path: string) => boolean,
 ): ILink[] {
@@ -105,8 +105,10 @@ export function terminalFileLinks(
     const location = parseFileHref(match.raw, cwd, true)
     if (!location || !isAbsolutePath(location.path) || pathStyle(location.path) !== style) continue
     const key = projectPathKey(location.path)
-    if (key === root || !key.startsWith(prefix)) continue
-    if (bare && !isFile?.(location.path)) continue
+    if (key === root) continue
+    // 项目外的路径（如 Claude 写到临时目录的预览页）同样可点，但一律先确认是现有文件，带行号也不例外。
+    const outside = !key.startsWith(prefix)
+    if ((bare || outside) && !isFile?.(location.path)) continue
     const start = cells[match.start]
     const end = cells[match.end - 1]
     if (!start || !end || start.y > bufferLineNumber || end.y < bufferLineNumber) continue

@@ -17,6 +17,10 @@ export type ProjectInput = {
   lastOpenedAt?: number
   trusted?: boolean
   hidden?: boolean
+  /** 标记为项目组；省略时沿用已保存的状态。 */
+  group?: boolean
+  /** 所属项目组；null 表示移出项目组，省略时沿用已保存的状态。 */
+  groupId?: string | null
 }
 
 // 远端是 POSIX 路径、本机是 Windows 路径，不能用 node:path 单侧解析。
@@ -37,6 +41,35 @@ export function projectKey(targetId: string, path: string): string {
   return `${targetId}\u0000${normalizeProjectPath(path)}`
 }
 
+// 盘符、UNC 和反斜杠路径按 Windows 规则忽略大小写；远端路径不能交给本机 node:path 判断。
+function comparablePath(path: string): string {
+  const raw = normalizeProjectPath(path)
+  const slashed = raw.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[a-z]:/i.test(raw) || raw.startsWith('\\\\') || raw.includes('\\') ? slashed.toLowerCase() : slashed
+}
+
+/** child 是否位于 parent 之内（不含相等），项目组成员必须满足。 */
+export function isPathWithin(parent: string, child: string): boolean {
+  const base = comparablePath(parent)
+  const target = comparablePath(child)
+  return target !== base && target.startsWith(`${base}/`)
+}
+
+/**
+ * 成员必须指向同一目标上的项目组，且路径位于组目录之内；项目组不能再归属其他组。
+ * 不满足时只丢弃归属关系，项目本身保留。
+ */
+function validateGroups(projects: Project[]): Project[] {
+  const groups = new Map(projects.filter((project) => project.group).map((project) => [project.id, project]))
+  return projects.map((project) => {
+    if (!project.groupId) return project
+    const group = groups.get(project.groupId)
+    if (!project.group && group && group.targetId === project.targetId && isPathWithin(group.path, project.path)) return project
+    const { groupId: _groupId, ...rest } = project
+    return rest
+  })
+}
+
 function parseProject(x: unknown): Project | null {
   if (!isRecord(x)) return null
   const id = typeof x.id === 'string' && x.id !== '' ? x.id : null
@@ -54,6 +87,8 @@ function parseProject(x: unknown): Project | null {
     id, targetId, name, path: rawPath, lastOpenedAt: time, trusted,
     ...(x.hidden === true ? { hidden: true } : {}),
     ...(x.hasSchedules === true ? { hasSchedules: true } : {}),
+    ...(x.group === true ? { group: true } : {}),
+    ...(typeof x.groupId === 'string' && x.groupId !== '' ? { groupId: x.groupId } : {}),
   }
 }
 
@@ -75,7 +110,7 @@ export function normalizeProjects(raw: unknown): Project[] {
     seen.add(key)
     result.push(project)
   }
-  return sortProjects(result)
+  return sortProjects(validateGroups(result))
 }
 
 export function listProjects(projects: readonly Project[], targetId?: string): Project[] {
@@ -107,16 +142,64 @@ export function upsertProject(
   const trusted = typeof input.trusted === 'boolean' ? input.trusted : existing?.trusted ?? false
   // 打开项目等保存不传 hidden，沿用原状态，避免把隐藏项目意外恢复。
   const hidden = typeof input.hidden === 'boolean' ? input.hidden : existing?.hidden === true
+  const group = typeof input.group === 'boolean' ? input.group : existing?.group === true
+  const groupId = input.groupId === null ? undefined : input.groupId ?? existing?.groupId
   const next: Project = {
     id, targetId, name, path, lastOpenedAt, trusted,
     ...(hidden ? { hidden: true } : {}),
     ...(existing?.hasSchedules ? { hasSchedules: true } : {}),
+    ...(group ? { group: true } : {}),
+    ...(groupId ? { groupId } : {}),
   }
   const list = [...projects]
   if (at >= 0) list[at] = next
   else list.push(next)
   const normalized = normalizeProjects(list)
   return { projects: normalized, project: normalized.find((p) => p.id === id) ?? next }
+}
+
+export type ProjectGroupInput = {
+  targetId: string
+  path: string
+  name?: string
+  /** 新加入的项目使用这个信任选择，已保存的项目沿用原状态。 */
+  trusted: boolean
+  memberPaths: readonly string[]
+}
+
+/**
+ * 把父目录保存为项目组，并把所选仓库保存为成员。重复导入时沿用已有项目的 ID 和信任状态，
+ * 未选中的旧成员保持原归属。
+ */
+export function upsertProjectGroup(
+  projects: readonly Project[],
+  input: ProjectGroupInput,
+  newId: () => string,
+  now: number = Date.now(),
+): { projects: Project[]; group: Project; members: Project[] } {
+  const groupPath = normalizeProjectPath(input.path)
+  const memberPaths = [...new Set(input.memberPaths.map(normalizeProjectPath))]
+  if (memberPaths.length === 0) throw new Error('项目组至少需要一个项目')
+  if (memberPaths.some((path) => !isPathWithin(groupPath, path))) throw new Error('项目组成员必须位于项目组目录之内')
+  const trustOf = (list: readonly Project[], path: string) =>
+    list.some((item) => projectKey(item.targetId, item.path) === projectKey(input.targetId, path)) ? undefined : input.trusted
+  let list = [...projects]
+  // 已经属于其他组的项目会改归新组，组目录本身不能是别人的成员。
+  const saved = upsertProject(list, {
+    targetId: input.targetId, path: groupPath, name: input.name, trusted: trustOf(list, groupPath),
+    hidden: false, group: true, groupId: null,
+  }, newId(), now)
+  list = saved.projects
+  const members: Project[] = []
+  for (const path of memberPaths) {
+    const member = upsertProject(list, {
+      targetId: input.targetId, path, trusted: trustOf(list, path), group: false, groupId: saved.project.id,
+      lastOpenedAt: list.find((item) => projectKey(item.targetId, item.path) === projectKey(input.targetId, path))?.lastOpenedAt ?? now,
+    }, newId(), now)
+    list = member.projects
+    members.push(member.project)
+  }
+  return { projects: list, group: list.find((item) => item.id === saved.project.id) ?? saved.project, members }
 }
 
 export function removeProject(projects: readonly Project[], id: string): Project[] {

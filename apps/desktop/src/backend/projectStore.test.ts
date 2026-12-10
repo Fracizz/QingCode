@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   basenameOf,
   createProjectId,
+  isPathWithin,
   listProjects,
   normalizeProjectPath,
   normalizeProjects,
@@ -14,6 +15,7 @@ import {
   serializeProjects,
   sortProjects,
   upsertProject,
+  upsertProjectGroup,
   writeProjects,
 } from './projectStore'
 
@@ -218,5 +220,79 @@ describe('项目隐藏', () => {
     const shown = upsertProject(opened.projects, { id: 'p1', targetId: 'local', path: '/p', hidden: false }, 'x', 4)
     expect('hidden' in shown.project).toBe(false)
     expect(normalizeProjects([{ id: 'a', targetId: 'local', path: '/a', hidden: 'yes' }])[0]).not.toHaveProperty('hidden')
+  })
+})
+
+describe('项目组', () => {
+  let seq = 0
+  const nextId = () => `project-${++seq}`
+
+  it('按 POSIX 与 Windows 规则判断子目录', () => {
+    expect(isPathWithin('/work', '/work/api')).toBe(true)
+    expect(isPathWithin('/work', '/work')).toBe(false)
+    expect(isPathWithin('/work', '/workshop/api')).toBe(false)
+    expect(isPathWithin('/Work', '/work/api')).toBe(false)
+    expect(isPathWithin('/', '/srv')).toBe(true)
+    expect(isPathWithin('D:\\Code', 'd:\\code\\fe')).toBe(true)
+    expect(isPathWithin('D:\\', 'D:\\code')).toBe(true)
+    expect(isPathWithin('D:\\code', 'D:\\codex')).toBe(false)
+  })
+
+  it('导入时保存项目组和成员，已有项目沿用 ID、信任和打开时间', () => {
+    const existing = upsertProject([], { targetId: 'ssh', path: '/work/api', trusted: false }, 'old-api', 5).projects
+    const { projects, group, members } = upsertProjectGroup(existing, {
+      targetId: 'ssh', path: '/work/', trusted: true, memberPaths: ['/work/api', '/work/web', '/work/web/'],
+    }, nextId, 10)
+    expect(group).toMatchObject({ path: '/work', group: true, trusted: true, name: 'work' })
+    expect(group.groupId).toBeUndefined()
+    expect(members.map((item) => [item.id, item.path, item.trusted, item.groupId, item.lastOpenedAt])).toEqual([
+      ['old-api', '/work/api', false, group.id, 5],
+      [expect.any(String), '/work/web', true, group.id, 10],
+    ])
+    expect(projects).toHaveLength(3)
+
+    // 重新导入沿用组 ID，并把新仓库加入。
+    const again = upsertProjectGroup(projects, { targetId: 'ssh', path: '/work', trusted: false, memberPaths: ['/work/ops'] }, nextId, 20)
+    expect(again.group.id).toBe(group.id)
+    expect(again.group.trusted).toBe(true)
+    expect(again.projects.filter((item) => item.groupId === group.id).map((item) => item.path).sort())
+      .toEqual(['/work/api', '/work/ops', '/work/web'])
+    expect(again.members[0]?.trusted).toBe(false)
+  })
+
+  it('拒绝目录之外的成员和空成员列表', () => {
+    expect(() => upsertProjectGroup([], { targetId: 'local', path: '/work', trusted: true, memberPaths: ['/other/api'] }, nextId))
+      .toThrow('项目组成员必须位于项目组目录之内')
+    expect(() => upsertProjectGroup([], { targetId: 'local', path: '/work', trusted: true, memberPaths: ['/work'] }, nextId))
+      .toThrow('项目组成员必须位于项目组目录之内')
+    expect(() => upsertProjectGroup([], { targetId: 'local', path: '/work', trusted: true, memberPaths: [] }, nextId))
+      .toThrow('项目组至少需要一个项目')
+  })
+
+  it('移出项目组、移除项目组或归属失效时，成员保留在顶层', () => {
+    const { projects, group, members } = upsertProjectGroup([], {
+      targetId: 'local', path: '/work', trusted: true, memberPaths: ['/work/api', '/work/web'],
+    }, nextId)
+    const api = members[0]!
+    const ungrouped = upsertProject(projects, { id: api.id, targetId: 'local', path: api.path, groupId: null }, 'unused').projects
+    expect(ungrouped.find((item) => item.id === api.id)?.groupId).toBeUndefined()
+    // 未传 groupId 的普通保存保持归属。
+    const renamed = upsertProject(projects, { id: api.id, targetId: 'local', path: api.path, name: 'API' }, 'unused').projects
+    expect(renamed.find((item) => item.id === api.id)?.groupId).toBe(group.id)
+
+    const removed = removeProject(projects, group.id)
+    expect(removed.map((item) => item.groupId)).toEqual([undefined, undefined])
+
+    const parsed = normalizeProjects([
+      ...projects.map((item) => ({ ...item })),
+      { id: 'elsewhere', targetId: 'other', path: '/work/x', groupId: group.id },
+      { id: 'outside', targetId: 'local', path: '/srv/x', groupId: group.id },
+      { id: 'nested', targetId: 'local', path: '/work/n', group: true, groupId: group.id },
+    ])
+    expect(parsed.find((item) => item.id === 'elsewhere')?.groupId).toBeUndefined()
+    expect(parsed.find((item) => item.id === 'outside')?.groupId).toBeUndefined()
+    expect(parsed.find((item) => item.id === 'nested')?.groupId).toBeUndefined()
+    expect(parsed.filter((item) => item.groupId === group.id)).toHaveLength(2)
+    expect(JSON.parse(serializeProjects(projects)).find((item: { id: string }) => item.id === group.id).group).toBe(true)
   })
 })
