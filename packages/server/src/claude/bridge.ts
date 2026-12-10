@@ -26,7 +26,7 @@ import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type Clau
 import { isClaudeAuthCommand, updateBackgroundTasks, rewindResponse, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
-import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState } from './items'
+import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState, type TurnResultStatus } from './items'
 import { withdrawMessages } from './withdraw'
 import {
   DEFAULT_MODEL,
@@ -127,16 +127,18 @@ interface BridgeSession extends ClaudeHistorySession {
   /** Claude 自行开始且没有并入用户输入的轮次，可以由会话空闲状态收尾。 */
   agentTurnId: string | null
   /** 为排队引导预先开启、还没有任何输出的轮次。 */
-  queuedTurn: { id: string; stopsInFlight: number; idleTimer?: ReturnType<typeof setTimeout> } | null
+  queuedTurn: { id: string; idleTimer?: ReturnType<typeof setTimeout> } | null
   sdkIdle: boolean
   /** 用户请求停止过的轮次。 */
   interruptedTurnId: string | null
+  stopping?: { turnId: string; task: Promise<void>; complete(): void; dispatching: boolean }
   /** 当前 CLI 进程里仍在运行的后台任务，不含 ambient 监听任务。 */
   backgroundTasks: BackgroundTask[]
   rewinding: boolean
   compaction: boolean
   preparingTurn: boolean
   queryCreated: boolean
+  historyUnconfirmed?: true
   idleTimer: ReturnType<typeof setTimeout> | null
   permissionMode: PermissionMode
   allowsBypass: boolean
@@ -155,6 +157,7 @@ interface ClaudeScope {
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
+const INTERRUPT_TIMEOUT_MS = 8_000
 // 从 Claude Code 会话里启动 daemon 时，这些父会话标识会漏进子进程，导致入口标签被冒用或 CLI 拒绝嵌套启动。
 // 与 Paseo 一致，启动前清除且不另设入口标签，由 SDK 按默认值标记。
 const PARENT_SESSION_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']
@@ -583,7 +586,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
         }
         const content = await resolveClaudeInput(params.input)
-        if (session.turnId !== turnId || !session.input) {
+        if (session.turnId !== turnId || !session.input || session.stopping?.turnId === turnId) {
           throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
         }
         const clientId = clientMessageId(params.clientUserMessageId)
@@ -604,9 +607,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'turn/interrupt': {
         const threadId = scalarText(params.threadId)
         const session = scope.sessions.get(threadId)
-        if (!session?.query) throw new AgentRpcError(-32602, '没有运行中的 turn')
-        await this.interrupt(session, session.query)
-        this.hub.log(`claude turn 已请求中断 (thread=${threadId})`) // i18n-ignore: 仅进日志
+        const requested = scalarText(params.turnId)
+        if (!session?.query || !session.turnId || (requested && requested !== session.turnId)) {
+          throw new AgentRpcError(-32602, '没有运行中的 turn')
+        }
+        await this.interrupt(session, session.query, session.turnId)
         return {}
       }
       case 'qingcode/backgroundTasks/list': {
@@ -992,7 +997,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     // v2 规定追加输入到进行中的 turn 时忽略覆盖项，输入直接推入同一 query 的队列。
     const appendTo = (activeTurnId: string): Json => {
       if (scheduledContinuation) throw new AgentRpcError(SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE)
-      if (compact || session.compaction) throw new AgentRpcError(-32602, '请先等待当前一轮结束')
+      if (compact || session.compaction || session.stopping?.turnId === activeTurnId) {
+        throw new AgentRpcError(-32602, '请先等待当前一轮结束')
+      }
       this.pushInput(session, content.blocks, messageId)
       session.queuedAppends.add(messageId)
       if (session.agentTurnId === activeTurnId) session.agentTurnId = null
@@ -1084,6 +1091,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
     if (session.query && session.input) return
     const deps = this.requireDeps()
+    if (session.historyUnconfirmed) {
+      // 首轮在落盘前被关闭时，仍可用同一 ID 开启；已保存的会话继续 resume。
+      const reader = this.sessionReader(session.scope)
+      if (reader.getSessionInfo && !await reader.getSessionInfo(session.meta.id)) session.queryCreated = false
+      delete session.historyUnconfirmed
+      if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
+    }
     const input = new AsyncQueue<SDKUserMessage>()
     const temporaryFork = session.temporaryFork
     let loggedStderr = false
@@ -1153,6 +1167,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const query = deps.query({ prompt: input, options })
     session.query = query
     session.input = input
+    if (!session.queryCreated && !session.meta.ephemeral) session.historyUnconfirmed = true
     session.queryCreated = true
     session.settings = { ...settings }
     session.permissionMode = permissionMode
@@ -1171,18 +1186,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     } catch (err) {
       if (session.query === query) {
         this.hub.log(`agent.query_error agent=claude thread=${logId(session.meta.id)}`, 'warn')
-        this.finishTurn(session, 'failed', describe(err))
+        this.finishTurn(session, 'failed', { error: describe(err) })
       }
     } finally {
       if (session.query === query) {
-        session.input?.close()
-        session.query = null
-        session.input = null
-        this.resetProcessState(session)
+        this.detachQuery(session)
         // CLI 提前退出且没有 result 消息时兜底结束 turn，避免 activeTurns 永远不归零。
         if (session.turnId) {
           this.hub.log(`agent.exit agent=claude thread=${logId(session.meta.id)} turn=${logId(session.turnId)}`, 'warn')
-          this.finishTurn(session, 'failed', 'claude 进程提前结束')
+          this.finishTurn(session, 'failed', { error: 'claude 进程提前结束' })
         }
         if (session.meta.ephemeral) this.forgetTemporary(session)
       }
@@ -1271,6 +1283,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       this.probeContextWindow(session)
     }
     if (record?.type === 'result') {
+      delete session.historyUnconfirmed
       const suggestionTurnId = !session.meta.ephemeral && !session.compaction &&
         session.interruptedTurnId !== session.turnId && record.subtype === 'success' && record.is_error !== true
         ? session.turnId : null
@@ -1285,11 +1298,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           session.turnMessageIds.set(session.turnId, answered)
         }
       }
+      if (session.stopping?.turnId === session.turnId) session.stopping.complete()
       session.turnId = null
       session.scope.historyPages.clear(session.meta.id)
       // Claude 已排好的下一轮优先于客户端自己的发送队列。
       if (session.pendingSteers.size > 0 && (finite(record.queued_turn_count) ?? 0) > 0) {
-        session.queuedTurn = { id: this.startAgentTurn(session), stopsInFlight: 0 }
+        session.queuedTurn = { id: this.startAgentTurn(session) }
         this.scheduleIdleQueuedTurnFinish(session)
       }
       this.touch(session)
@@ -1365,35 +1379,75 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
   }
 
+  private async interrupt(session: BridgeSession, query: QueryLike, turnId: string): Promise<void> {
+    if (session.stopping?.turnId === turnId) return session.stopping.task
+    let complete!: () => void
+    const completed = new Promise<true>((resolve) => { complete = () => resolve(true) })
+    const task = Promise.resolve().then(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), INTERRUPT_TIMEOUT_MS).unref() })
+      const requested = this.requestInterrupt(session, query, turnId).finally(() => {
+        stopping.dispatching = false
+        this.scheduleIdleQueuedTurnFinish(session)
+      })
+      try {
+        if (await Promise.race([completed, requested.then(() => completed), deadline])) return
+        if (session.turnId !== turnId || session.query !== query) return
+        // 普通停止只作用于前台轮次。保留仍在运行的后台任务及其 query。
+        if (!session.meta.ephemeral && session.backgroundTasks.length > 0) {
+          throw new AgentRpcError(-32000, 'Claude 未确认停止，后台任务仍在运行，请稍后重试')
+        }
+        query.close()
+        this.detachQuery(session)
+        this.finishTurn(session, 'interrupted', { closedQuery: true })
+        if (session.meta.ephemeral && session.scope.sessions.get(session.meta.id) === session) this.forgetTemporary(session)
+      } finally {
+        clearTimeout(timer)
+      }
+    })
+    const stopping: NonNullable<BridgeSession['stopping']> = { turnId, task, complete, dispatching: true }
+    session.stopping = stopping
+    try {
+      await task
+    } finally {
+      if (session.stopping === stopping) {
+        delete session.stopping
+        this.scheduleIdleQueuedTurnFinish(session)
+      }
+    }
+  }
+
   /** 先撤回还没开始处理的消息再中断；撤不回的记下来，CLI 开始处理时二次中断。 */
-  private async interrupt(session: BridgeSession, query: QueryLike): Promise<void> {
+  private async requestInterrupt(session: BridgeSession, query: QueryLike, turnId: string): Promise<void> {
+    if (session.turnId !== turnId || session.query !== query) return
+    const attempt = session.stopping
     // 先记录再撤回：排队的下一轮消息可能早于撤回和 interrupt 返回到达。
     const stopped = [...session.pendingSteers.keys(), ...session.queuedAppends]
-    for (const id of stopped) session.stoppedSteers.set(id, session.turnId)
-    session.interruptedTurnId = session.turnId
-    const queued = session.queuedTurn
-    if (queued) queued.stopsInFlight += 1
+    for (const id of stopped) session.stoppedSteers.set(id, turnId)
+    session.interruptedTurnId = turnId
     try {
       if (stopped.length > 0) {
         const withdrawn = await withdrawMessages(query, stopped, (err) => {
           this.hub.log(`claude 撤回排队消息失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
         })
         for (const id of withdrawn) {
+          if (session.query !== query || session.stoppedSteers.get(id) !== turnId) continue
           session.stoppedSteers.delete(id)
           session.pendingSteers.delete(id)
           session.queuedAppends.delete(id)
         }
       }
+      if (session.turnId !== turnId || session.query !== query) return
       await query.interrupt()
     } catch (err) {
-      for (const id of stopped) session.stoppedSteers.delete(id)
+      if (attempt === session.stopping && session.query === query && session.turnId === turnId) {
+        for (const id of stopped) if (session.stoppedSteers.get(id) === turnId) session.stoppedSteers.delete(id)
+        if (session.interruptedTurnId === turnId) session.interruptedTurnId = null
+      }
       throw err
-    } finally {
-      if (queued) queued.stopsInFlight -= 1
-      this.scheduleIdleQueuedTurnFinish(session)
     }
     // 这一轮只为等排队引导而开，引导全部撤回后不会再有 result。
-    if (session.queuedTurn?.id === session.turnId && session.pendingSteers.size === 0) {
+    if (session.query === query && session.turnId === turnId && session.queuedTurn?.id === turnId && session.pendingSteers.size === 0) {
       this.finishTurn(session, 'interrupted')
     }
   }
@@ -1401,11 +1455,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   /** idle 和上一轮 result 可能先后到达，给下一轮留出收到 running 或消息回显的时间。 */
   private scheduleIdleQueuedTurnFinish(session: BridgeSession): void {
     const queued = session.queuedTurn
-    if (!session.sdkIdle || !queued || queued.id !== session.turnId || queued.idleTimer || queued.stopsInFlight) return
+    if (!session.sdkIdle || !queued || queued.id !== session.turnId || queued.idleTimer ||
+      (session.stopping?.turnId === queued.id && session.stopping.dispatching)) return
     queued.idleTimer = setTimeout(() => {
       delete queued.idleTimer
       // 停止可能还在等待撤回，保留轮次以免中断请求落到新一轮。
-      if (queued.stopsInFlight || session.queuedTurn !== queued || session.turnId !== queued.id) return
+      if (session.queuedTurn !== queued || session.turnId !== queued.id ||
+        (session.stopping?.turnId === queued.id && session.stopping.dispatching)) return
       // 保留未回显的 UUID，以便迟到的回显仍能确认客户端队列中的原消息。
       this.finishTurn(session, session.interruptedTurnId === queued.id ? 'interrupted' : 'completed')
     }, QUEUED_TURN_IDLE_GRACE_MS)
@@ -1439,14 +1495,17 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   /** 没有 result 消息时兜底结束当前 turn：CLI 崩溃、空闲收尾、撤回后无事可做。 */
-  private finishTurn(session: BridgeSession, status: string, error?: string): void {
+  private finishTurn(session: BridgeSession, status: TurnResultStatus, { error, closedQuery }: {
+    error?: string; closedQuery?: boolean
+  } = {}): void {
     const turnId = session.turnId
     if (!turnId) return
     this.clearQueuedTurn(session)
     session.turnId = null
     session.scope.historyPages.clear(session.meta.id)
     const ctx = { threadId: session.meta.id, turnId, cwd: session.meta.cwd }
-    for (const note of finishPendingItems(ctx, session.state, status === 'failed')) this.notify(note)
+    const unfinished = closedQuery ? 'interrupted' : status === 'failed' ? 'failed' : 'completed'
+    for (const note of finishPendingItems(ctx, session.state, unfinished)) this.notify(note)
     const items = session.state.order.map((id) => session.state.items[id]).filter(isRecord)
     this.notify({
       method: 'turn/completed',
@@ -1455,6 +1514,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         turn: buildTurn(turnId, items, status, error),
       },
     })
+    if (session.stopping?.turnId === turnId) session.stopping.complete()
     this.touch(session)
   }
 
@@ -1530,15 +1590,19 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   private closeQuery(session: BridgeSession): void {
     const query = session.query
-    session.query = null
-    session.input?.close()
-    session.input = null
-    this.resetProcessState(session)
+    this.detachQuery(session)
     try {
       query?.close()
     } catch {
       // 查询可能已结束。
     }
+  }
+
+  private detachQuery(session: BridgeSession): void {
+    session.query = null
+    session.input?.close()
+    session.input = null
+    this.resetProcessState(session)
   }
 
   /** 随 CLI 进程一起失效的状态。 */

@@ -4,6 +4,7 @@
  * pi 没有审批机制：这里绝不生成审批请求。扩展 UI 对话框作为提问交给用户，不代答。
  */
 import { randomUUID } from 'node:crypto'
+import { stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
@@ -79,7 +80,10 @@ interface PiSession extends PiHistorySession {
   /** pi 的运行从 agent_start 到 agent_settled，期间可能没有对应的客户端请求。 */
   runActive: boolean
   /** 正在停止的轮次，不再接受它的引导。 */
-  stoppingTurnId?: string
+  stopping?: { turnId: string; task: Promise<Json>; forcing?: true; onSettled?: () => void }
+  awaitingPrompt?: { turnId: string; task: Promise<RpcRecord>; interrupted?: true }
+  /** pi 会等首条对话消息才创建文件。 */
+  unsaved?: true
   pendingUserItem?: UserMessageIdentity
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
   initialNotices?: Json[]
@@ -108,7 +112,9 @@ const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 // 停止流程里的各步等待上限：任何一步卡住都不能拖住 abort。
 const STEER_SETTLE_MS = 1_000
 const CLEAR_QUEUE_TIMEOUT_MS = 5_000
+const ABORT_TIMEOUT_MS = 5_000
 const LEGACY_ABORT_MS = 1_500
+const STOP_SHUTDOWN_GRACE_MS = 1_000
 const PENDING_PREFIX = 'qn-pi-pending-'
 
 export function createPiHost(
@@ -362,6 +368,7 @@ export class PiHost extends JsonRpcAgentHost {
     const id = scalarText(data.sessionId)
     const sessionFile =
       typeof data.sessionFile === 'string' && data.sessionFile ? data.sessionFile : undefined
+    if (sessionFile && !ephemeral) session.unsaved = true
     if (id !== pendingId) this.sessions.delete(pendingId)
     session.meta = {
       ...session.meta,
@@ -547,12 +554,13 @@ export class PiHost extends JsonRpcAgentHost {
     const userItem = userMessageContentItem(userItemId, echo, clientId)
     const turn = buildTurn(turnId, [userItem], 'inProgress')
 
+    let pendingPrompt: PiSession['awaitingPrompt']
     session.preparingTurn = true
     try {
       const rpc = await this.ensureRpc(session)
       await this.applyModel(session, rpc, params)
       // 准备期间 pi 可能已自行开跑（扩展触发或排队续跑），此时发 prompt 会被拒绝。
-      if (session.turnId) throw busyError()
+      if (session.turnId || session.stopping?.forcing) throw busyError()
       session.turnId = turnId
       delete session.promptSuggestion
       session.pendingUserItem = { id: userItemId, clientId }
@@ -562,7 +570,9 @@ export class PiHost extends JsonRpcAgentHost {
       this.notify({ method: 'turn/started', params: { threadId, turn } })
       const nativeCommand = prompt.message.trimStart().startsWith('/')
       if (nativeCommand) session.refreshModelsAfterRun = true
-      const response = await rpc.command('prompt', prompt as unknown as RpcRecord)
+      const request = rpc.command('prompt', prompt as unknown as RpcRecord)
+      pendingPrompt = session.awaitingPrompt = { turnId, task: request }
+      const response = await request.finally(() => { delete session.awaitingPrompt })
       // 原生命令可以由扩展处理并改变当前模型或默认强度。
       if (nativeCommand) this.models.invalidate(rpc)
       // 回执到达前本轮可能已经结束，这时的 turnId 属于另一次运行，不能动。
@@ -578,6 +588,7 @@ export class PiHost extends JsonRpcAgentHost {
         }
       }
     } catch (err) {
+      if (pendingPrompt?.interrupted) return { turn }
       if (session.turnId === turnId) this.finishTurn(session, 'failed', describe(err))
       throw err
     } finally {
@@ -843,53 +854,75 @@ export class PiHost extends JsonRpcAgentHost {
   private async turnInterrupt(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     const session = this.sessions.get(threadId)
-    if (!session?.rpc || !session.turnId) {
+    const rpc = session?.rpc
+    const turnId = session?.turnId
+    const expectedTurnId = scalarText(params.turnId)
+    if (!session || !rpc || !turnId || (expectedTurnId && expectedTurnId !== turnId)) {
       throw new AgentRpcError(-32602, '没有运行中的 turn')
     }
-    const rpc = session.rpc
-    const turnId = session.turnId
-    session.stoppingTurnId = turnId
+    if (session.stopping?.turnId === turnId || session.stopping?.forcing) return session.stopping.task
+    const task = Promise.resolve().then(() => this.stopPiTurn(session, rpc, turnId))
+    const stopping = session.stopping = { turnId, task }
+    try {
+      return await task
+    } finally {
+      if (session.stopping === stopping) delete session.stopping
+    }
+  }
+
+  private async stopPiTurn(session: PiSession, rpc: PiRpcProcess, turnId: string): Promise<Json> {
+    const stopping = session.stopping
+    const isCurrent = () => session.turnId === turnId && session.rpc === rpc
+    if (!stopping || !isCurrent()) return {}
     // 停止本轮等于放弃回答，否则 pi 会一直停在对话框上。
     this.dismissDialogs((open) => open.session === session, true)
+    const [steeringReady] = await Promise.all([
+      settledWithin(session.steering, STEER_SETTLE_MS),
+      settledWithin(session.awaitingPrompt?.task, STEER_SETTLE_MS),
+    ])
+    if (!isCurrent()) return {}
+    // 官方要求先 clear_queue 再 abort，否则 abort 后会继续执行队列里的消息。
+    const cleared = await this.clearQueue(rpc)
+    if (!isCurrent()) return {}
+    // 延迟的 prompt 或 steer 仍可能在 abort 后生效，旧版 pi 也可能清不掉引导。
+    const unsafeToReuse = !steeringReady || !!session.awaitingPrompt || (!cleared && session.pendingSteers.size > 0)
+    if (cleared) session.pendingSteers.clear()
+    let aborted = false
     try {
-      // 在途引导先让 pi 入队，随后一起清掉。
-      await settledWithin(session.steering, STEER_SETTLE_MS)
-      // 官方要求先 clear_queue 再 abort，否则 abort 后会继续执行队列里的消息。
-      const cleared = await this.clearQueue(session, rpc)
-      if (!cleared && session.pendingSteers.size > 0 && !session.meta.ephemeral) {
-        // 旧版 pi 清不掉未送达的引导，只能结束进程；会话已落盘，下次使用时重新载入。
-        await settledWithin(rpc.command('abort'), LEGACY_ABORT_MS)
-        if (session.rpc === rpc) {
-          this.closeRpc(session)
-          this.finishTurn(session, 'interrupted', null)
-        }
-        return {}
-      }
-      await rpc.command('abort')
-    } catch (error) {
-      delete session.stoppingTurnId
-      throw error
+      const response = await rpc.command('abort', {}, unsafeToReuse ? LEGACY_ABORT_MS : ABORT_TIMEOUT_MS)
+      aborted = response.success === true
+      if (!aborted) this.hub.log(`pi abort 失败: ${redact(scalarText(response.error))}`) // i18n-ignore: 仅进日志
+    } catch (err) {
+      this.hub.log(`pi abort 失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
     }
-    // abort 会等会话 idle；若 pi 没发 agent_settled，兜底按中断结束本轮。
-    if (session.turnId === turnId) {
-      const timer = setTimeout(() => {
-        if (session.turnId !== turnId) return
+    if (!isCurrent()) return {}
+    if (!aborted || unsafeToReuse) {
+      // 只结束本轮的 pi 进程，等到它实际退出再确认中断。
+      stopping.forcing = true
+      await rpc.forceClose(STOP_SHUTDOWN_GRACE_MS)
+    } else {
+      // abort 成功表示 pi 已空闲；旧版缺少 agent_settled 时按中断结束。
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, LEGACY_ABORT_MS)
+        timer.unref?.()
+        stopping.onSettled = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      if (isCurrent()) {
         session.runActive = false
         this.finishTurn(session, 'interrupted', null)
-      }, 1_500)
-      timer.unref?.()
+      }
     }
     return {}
   }
 
   /** 撤掉 pi 里排队的引导和后续消息；返回 false 表示这个版本的 pi 清不掉。 */
-  private async clearQueue(session: PiSession, rpc: PiRpcProcess): Promise<boolean> {
+  private async clearQueue(rpc: PiRpcProcess): Promise<boolean> {
     try {
       const response = await rpc.command('clear_queue', {}, CLEAR_QUEUE_TIMEOUT_MS)
-      if (response.success === true) {
-        session.pendingSteers.clear()
-        return true
-      }
+      if (response.success === true) return true
       this.hub.log(`pi 清空队列失败: ${redact(scalarText(response.error))}`) // i18n-ignore: 仅进日志
     } catch (err) {
       this.hub.log(`pi 清空队列失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
@@ -912,7 +945,7 @@ export class PiHost extends JsonRpcAgentHost {
     session.steering = new Promise<void>((resolve) => { release = resolve })
     try {
       await previous
-      if (session.turnId !== turnId || session.rpc !== rpc || session.stoppingTurnId === turnId) {
+      if (session.turnId !== turnId || session.rpc !== rpc || session.stopping?.turnId === turnId) {
         throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
       }
       const clientId = scalarText(params.clientUserMessageId) || null
@@ -939,6 +972,7 @@ export class PiHost extends JsonRpcAgentHost {
   }
 
   private onPiEvent(session: PiSession, event: RpcRecord): void {
+    if (event.type === 'message_end' && asRecord(event.message)?.role === 'user') delete session.unsaved
     // 扩展可能在 prompt 回执之后修改模型，也可能单独改变推理强度。
     if (session.rpc && (event.type === 'thinking_level_changed' || (event.type === 'agent_settled' && session.refreshModelsAfterRun))) {
       this.models.invalidate(session.rpc)
@@ -1023,7 +1057,8 @@ export class PiHost extends JsonRpcAgentHost {
       this.dismissDialogs((open) => open.session === session && open.turnId === ctx.turnId, true)
       delete session.reportedRetryTurnId
       session.turnId = null
-      if (mapped.turnEnd.status === 'completed' && !session.meta.ephemeral && session.stoppingTurnId !== ctx.turnId) {
+      if (session.stopping?.turnId === ctx.turnId) session.stopping.onSettled?.()
+      if (mapped.turnEnd.status === 'completed' && !session.meta.ephemeral && session.stopping?.turnId !== ctx.turnId) {
         session.promptSuggestion = { ...session.promptSuggestion, turnId: ctx.turnId, userItemId: openingUserItemId(session.state) }
         this.notifyPromptSuggestion(session)
       } else delete session.promptSuggestion
@@ -1131,7 +1166,13 @@ export class PiHost extends JsonRpcAgentHost {
     const turn = session.turnId ? ` turn=${logId(session.turnId)}` : ''
     this.hub.log(`agent.exit agent=pi thread=${logId(session.meta.id)} code=${info.code ?? '-'}${turn}`,
       info.code === 0 && !session.turnId ? undefined : 'warn')
-    if (session.turnId) this.finishTurn(session, 'failed', 'pi 进程提前退出')
+    const { stopping, awaitingPrompt } = session
+    const forcing = stopping?.forcing
+    if (forcing && awaitingPrompt?.turnId === stopping.turnId) awaitingPrompt.interrupted = true
+    if (session.turnId) {
+      if (forcing) this.finishTurn(session, 'interrupted', null)
+      else this.finishTurn(session, 'failed', 'pi 进程提前退出')
+    }
     if (session.meta.ephemeral) this.forgetTemporary(session.meta.id)
   }
 
@@ -1149,6 +1190,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.dismissDialogs((open) => open.session === session && open.turnId === turnId, true)
     for (const note of finishTurnNotifications(ctx, session.state, status, error)) this.notify(note)
     session.turnId = null
+    if (session.stopping?.turnId === turnId) session.stopping.onSettled?.()
     delete session.reportedRetryTurnId
     delete session.promptSuggestion
     delete session.pendingUserItem
@@ -1206,6 +1248,7 @@ export class PiHost extends JsonRpcAgentHost {
 
   private async ensureRpc(session: PiSession): Promise<PiRpcProcess> {
     if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
+    if (session.rpc && session.stopping?.forcing) throw new AgentRpcError(-32603, 'pi 尚未退出，请稍后重试')
     if (session.starting) return session.starting
     const current = session.rpc
     if (current?.running) {
@@ -1226,10 +1269,17 @@ export class PiHost extends JsonRpcAgentHost {
         this.hub.log('pi 对话回退扩展准备失败') // i18n-ignore: 仅进日志
       }
     }
+    const sessionFile = session.meta.sessionFile
+    const restoreEmpty = session.unsaved && sessionFile && await stat(sessionFile).then(() => false, (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return true
+      throw error
+    })
+    if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
+    const extraArgs = session.meta.ephemeral ? ['--no-session', '--no-tools', '--no-extensions'] : this.revertArgs ?? []
     const rpcOptions: PiRpcOptions = {
       command: { command: pi.command, args: pi.args, shell: pi.shell },
       cwd: session.meta.cwd,
-      extraArgs: session.meta.ephemeral ? ['--no-session', '--no-tools', '--no-extensions'] : this.revertArgs ?? [],
+      extraArgs: restoreEmpty ? [...extraArgs, '--session-id', session.meta.id] : extraArgs,
       log: (message) => this.hub.log(message),
     }
     const rpc = this.options.createRpc
@@ -1255,15 +1305,20 @@ export class PiHost extends JsonRpcAgentHost {
     try {
       rpc.start()
       // 会话文件被移走或切换被扩展取消时，禁止把新进程当作原会话使用。
-      if (!session.meta.ephemeral && session.meta.sessionFile) {
-        const response = await rpc.command('switch_session', { sessionPath: session.meta.sessionFile })
-        if (response.success !== true || asRecord(response.data)?.cancelled === true) {
-          throw new AgentRpcError(-32603, '切换到 pi 历史对话失败')
+      if (!session.meta.ephemeral && sessionFile) {
+        if (!restoreEmpty) {
+          const response = await rpc.command('switch_session', { sessionPath: sessionFile })
+          if (response.success !== true || asRecord(response.data)?.cancelled === true) {
+            throw new AgentRpcError(-32603, '切换到 pi 历史对话失败')
+          }
         }
         const state = await rpc.command('get_state')
-        if (state.success !== true || asRecord(state.data)?.sessionId !== session.meta.id) {
+        const data = asRecord(state.data)
+        if (state.success !== true || data?.sessionId !== session.meta.id) {
           throw new AgentRpcError(-32603, 'pi 返回的对话与所选对话不一致')
         }
+        if (restoreEmpty) session.meta.sessionFile = scalarText(data.sessionFile) || sessionFile
+        else delete session.unsaved
       }
       if (!session.meta.ephemeral && !session.meta.id.startsWith(PENDING_PREFIX) && this.sessions.get(session.meta.id) === session) {
         void this.models.read(rpc, this.pi?.path, true)
@@ -1291,6 +1346,10 @@ export class PiHost extends JsonRpcAgentHost {
   private onPiDialog(session: PiSession, rpc: PiRpcProcess, record: RpcRecord): void {
     const dialog = parsePiDialog(record)
     if (!dialog) return
+    if (session.stopping?.turnId === session.turnId) {
+      rpc.respondDialog({ type: 'extension_ui_response', id: dialog.id, cancelled: true })
+      return
+    }
     // 尚未建好或仅用于分叉的临时进程没有可展示问题的会话，只能取消。
     if (session.rpc !== rpc || this.sessions.get(session.meta.id) !== session || session.meta.id.startsWith(PENDING_PREFIX)) {
       this.hub.log('pi 扩展对话框发生在会话就绪之前，已取消') // i18n-ignore: 仅进日志
@@ -1390,17 +1449,18 @@ function rpcErrorOf(err: unknown): { code: number; message: string } {
   }
 }
 
-/** 等任务结束（成败都算），超时就不再等。 */
-async function settledWithin(task: Promise<unknown> | undefined, ms: number): Promise<void> {
-  if (!task) return
+/** 等任务结束（成败都算），返回 false 表示期限内未结束。 */
+async function settledWithin(task: Promise<unknown> | undefined, ms: number): Promise<boolean> {
+  if (!task) return true
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms)
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
     timer.unref?.()
   })
-  const done = task.then(() => undefined, () => undefined)
-  await Promise.race([done, timeout])
+  const done = () => true
+  const settled = await Promise.race([task.then(done, done), timeout])
   clearTimeout(timer)
+  return settled
 }
 
 function describe(err: unknown): string {

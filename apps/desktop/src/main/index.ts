@@ -235,7 +235,7 @@ function createWindow(): void {
     window.hide()
     if (!trayHintShown && process.platform === 'win32') {
       trayHintShown = true
-      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘图标打开或退出。'), iconType: 'info' })
+      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘菜单打开、重启或退出。'), iconType: 'info' })
     }
   })
   window.on('closed', () => {
@@ -278,6 +278,14 @@ function updateTrayMenu(): void {
   tray?.setContextMenu(Menu.buildFromTemplate([
     { label: t('显示主窗口'), click: showWindow },
     { type: 'separator' },
+    {
+      label: t('重启'),
+      click: () => {
+        if (shuttingDown) return
+        app.relaunch()
+        app.quit()
+      },
+    },
     { label: t('退出'), click: () => app.quit() },
   ]))
 }

@@ -391,6 +391,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     targetId: string,
     agent: AgentKind,
     threadId: string | null,
+    onError = (error: string) => set({ error }),
   ): Promise<void> => {
     if (!threadId) {
       set({ notice: t('当前没有运行中的 turn') })
@@ -407,7 +408,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       await interruptTurn(session.rpc, threadId, turnId)
       set({ notice: t('已发送停止请求') })
     } catch (err) {
-      set({ error: friendlyError(err, t('中断失败')) })
+      onError(friendlyError(err, t('中断失败')))
     }
   }
 

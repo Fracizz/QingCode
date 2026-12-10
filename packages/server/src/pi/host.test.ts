@@ -6,7 +6,7 @@ import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHO
 import type { AgentHostHub } from '../agentHost'
 import { createPiHost } from './host'
 import { PI_REVERT_COMMAND } from './historyRevert'
-import type { PiRpcProcess, PiRpcOptions, RpcRecord } from './rpc'
+import type { PiExitInfo, PiRpcProcess, PiRpcOptions, RpcRecord } from './rpc'
 import type { PiSessionInfo } from './sessions'
 
 interface FakeRpc extends PiRpcProcess {
@@ -22,12 +22,13 @@ interface FakeState {
   rejectThinking?: boolean
   messages: RpcRecord[]
   compact?: () => Promise<RpcRecord>
-  handleCommand?: (type: string, payload: RpcRecord) => RpcRecord | undefined
+  handleCommand?: (type: string, payload: RpcRecord) => RpcRecord | Promise<RpcRecord> | undefined
   dialogResponses?: RpcRecord[]
 }
 
 function fakeRpc(state: FakeState): FakeRpc {
   const listeners = new Set<(record: RpcRecord) => void>()
+  const exitListeners = new Set<(info: PiExitInfo) => void>()
   let onDialog: ((record: RpcRecord) => void) | undefined
   const rpc = {
     running: true,
@@ -36,6 +37,10 @@ function fakeRpc(state: FakeState): FakeRpc {
     close: () => {
       state.closed = true
       ;(rpc as { running: boolean }).running = false
+    },
+    forceClose: async () => {
+      rpc.close()
+      for (const cb of exitListeners) cb({ code: null, signal: 'SIGKILL' })
     },
     command: async (type: string, payload: RpcRecord = {}): Promise<RpcRecord> => {
       state.commands.push(type)
@@ -70,7 +75,10 @@ function fakeRpc(state: FakeState): FakeRpc {
         listeners.delete(cb)
       }
     },
-    onExit: () => () => undefined,
+    onExit: (cb: (info: PiExitInfo) => void) => {
+      exitListeners.add(cb)
+      return () => { exitListeners.delete(cb) }
+    },
     onDialog: (cb: (record: RpcRecord) => void) => {
       onDialog = cb
       return () => undefined
@@ -1136,9 +1144,10 @@ describe('PiHost 停止', () => {
     await flush()
     h.request(3, 'turn/interrupt')
     await flush()
-    expect(responseFor(h.sent, 3)?.result).toEqual({})
     expect(h.state.commands.slice(-2)).toEqual(['clear_queue', 'abort'])
     h.rpc().emit({ type: 'agent_settled', aborted: true })
+    await flush()
+    expect(responseFor(h.sent, 3)?.result).toEqual({})
     expect(h.notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
     // 撤掉的引导不能认领之后的用户消息。
     h.rpc().emit({ type: 'agent_start' })
@@ -1159,10 +1168,11 @@ describe('PiHost 停止', () => {
     h.state.handleCommand = (type) => type === 'clear_queue' ? fail() : undefined
     h.request(2, 'turn/interrupt')
     await flush()
-    expect(responseFor(h.sent, 2)?.result).toEqual({})
     expect(h.state.commands.slice(-2)).toEqual(['clear_queue', 'abort'])
     expect(h.state.closed).toBe(false)
     h.rpc().emit({ type: 'agent_settled', aborted: true })
+    await flush()
+    expect(responseFor(h.sent, 2)?.result).toEqual({})
     expect(h.notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
     h.host.shutdown()
   })
@@ -1208,6 +1218,151 @@ describe('PiHost 停止', () => {
     expect(h.state.commands.slice(-3)).toEqual(['steer', 'clear_queue', 'abort'])
     expect(responseFor(h.sent, 3)?.error).toMatchObject({ code: -32602 })
     h.host.shutdown()
+  })
+
+  it('多端同时停止共用一次请求，停止期间迟到的扩展弹窗会取消', async () => {
+    const h = await running()
+    try {
+      const turnId = await h.start()
+      const rpc = h.rpc()
+      const command = rpc.command.bind(rpc)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      rpc.command = async (type, payload) => {
+        const response = await command(type, payload)
+        if (type === 'clear_queue') await gate
+        return response
+      }
+      h.request(2, 'turn/interrupt', { turnId })
+      h.host.handleClientMessage(2, { id: 3, method: 'turn/interrupt', params: { threadId: 'fake-session', turnId } })
+      await flush()
+      rpc.dialog({ type: 'extension_ui_request', id: 'late-dialog', method: 'input', title: '输入' })
+      expect(h.state.dialogResponses).toEqual([{ type: 'extension_ui_response', id: 'late-dialog', cancelled: true }])
+      expect(h.notes('item/tool/requestUserInput')).toHaveLength(0)
+      release()
+      await flush()
+      rpc.emit({ type: 'agent_settled', aborted: true })
+      await flush()
+      expect(h.state.commands.filter((type) => type === 'clear_queue' || type === 'abort')).toEqual(['clear_queue', 'abort'])
+      expect(responseFor(h.sent, 2)?.result).toEqual({})
+      expect(responseFor(h.sent, 3)?.result).toEqual({})
+    } finally {
+      h.host.shutdown()
+    }
+  })
+
+  it('清队列期间旧轮结束时，延迟或重试的停止请求不会打断新轮', async () => {
+    const h = await running()
+    try {
+      const turnId = await h.start()
+      const rpc = h.rpc()
+      const command = rpc.command.bind(rpc)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      rpc.command = async (type, payload) => {
+        const response = await command(type, payload)
+        if (type === 'clear_queue') await gate
+        return response
+      }
+      h.request(2, 'turn/interrupt', { turnId })
+      await flush()
+      expect(h.state.commands).toContain('clear_queue')
+      rpc.emit({ type: 'agent_settled' })
+      rpc.emit({ type: 'agent_start' })
+      release()
+      h.request(3, 'turn/interrupt', { turnId })
+      await flush()
+      expect(responseFor(h.sent, 2)?.result).toEqual({})
+      expect(responseFor(h.sent, 3)?.error).toMatchObject({ code: -32602 })
+      expect(h.state.commands).not.toContain('abort')
+      expect(h.host.activeTurns).toBe(1)
+    } finally {
+      h.host.shutdown()
+    }
+  })
+
+  it.each(['回绝', '超时'])('abort %s时等 pi 进程实际退出，再通知中断并允许继续', async (failure) => {
+    const h = await running()
+    try {
+      const turnId = await h.start()
+      const rpc = h.rpc()
+      const command = rpc.command.bind(rpc)
+      const forceClose = rpc.forceClose.bind(rpc)
+      let exit!: () => void
+      const exitGate = new Promise<void>((resolve) => { exit = resolve })
+      rpc.forceClose = async () => { await exitGate; await forceClose() }
+      rpc.command = (type, payload, timeoutMs) => {
+        if (type !== 'abort') return command(type, payload)
+        h.state.commands.push(type)
+        if (failure === '回绝') return Promise.resolve({ success: false, error: 'abort failed' })
+        return new Promise((_resolve, reject) => setTimeout(() => reject(new Error('pi abort 超时')), timeoutMs))
+      }
+      vi.useFakeTimers()
+      h.request(2, 'turn/interrupt', { turnId })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(h.state.commands).toContain('abort')
+      expect(responseFor(h.sent, 2)).toBeUndefined()
+      expect(h.notes('turn/completed')).toHaveLength(0)
+      exit()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(responseFor(h.sent, 2)?.result).toEqual({})
+      expect(h.notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+      vi.useRealTimers()
+      h.request(3, 'turn/start', { input: [{ type: 'text', text: '继续' }] })
+      await flush()
+      expect(h.rpc()).not.toBe(rpc)
+      expect(h.turnIdOf(3)).not.toBe(turnId)
+    } finally {
+      vi.useRealTimers()
+      h.host.shutdown()
+    }
+  })
+
+  it('首条 prompt 卡在确认前也能停止，未落盘的会话可用原 ID 继续', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'qn-pi-stop-'))
+    const h = harness([], stateDir)
+    const request = (id: number, method: string, params: RpcRecord = {}) =>
+      h.host.handleClientMessage(1, { id, method, params: { threadId: 'fake-session', ...params } })
+    try {
+      let rejectPrompt!: (err: Error) => void
+      const pendingPrompt = new Promise<RpcRecord>((_resolve, reject) => { rejectPrompt = reject })
+      h.state.handleCommand = (type) => {
+        if (type === 'get_state') return { success: true, data: { sessionId: 'fake-session', sessionFile: join(stateDir, 'unsaved.jsonl') } }
+        if (type === 'prompt') return pendingPrompt
+      }
+      await h.host.open({})
+      request(1, 'thread/start', { cwd: stateDir })
+      await flush()
+      expect(responseFor(h.sent, 1)?.result).toHaveProperty('thread.id', 'fake-session')
+      request(2, 'turn/start', { input: [{ type: 'text', text: '问' }] })
+      await flush()
+      const turnId = (h.broadcasts.find(({ msg }) => msg.method === 'turn/started')?.msg.params as { turn: { id: string } }).turn.id
+      const rpc = h.rpc()
+      const forceClose = rpc.forceClose.bind(rpc)
+      rpc.forceClose = async () => {
+        await forceClose()
+        rejectPrompt(new Error('pi RPC 已退出'))
+      }
+      vi.useFakeTimers()
+      request(3, 'turn/interrupt', { turnId })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(responseFor(h.sent, 2)?.result).toHaveProperty('turn.id', turnId)
+      expect(responseFor(h.sent, 3)?.result).toEqual({})
+      expect(h.broadcasts.find(({ msg }) => msg.method === 'turn/completed')?.msg.params)
+        .toMatchObject({ turn: { id: turnId, status: 'interrupted' } })
+      vi.useRealTimers()
+
+      h.state.handleCommand = (type) => type === 'get_state'
+        ? { success: true, data: { sessionId: 'fake-session', sessionFile: join(stateDir, 'restored.jsonl') } } : undefined
+      request(4, 'turn/start', { input: [{ type: 'text', text: '继续' }] })
+      await vi.waitFor(() => expect(responseFor(h.sent, 4)?.result).toHaveProperty('turn.id'))
+      expect(h.rpcOptions.at(-1)?.extraArgs?.slice(-2)).toEqual(['--session-id', 'fake-session'])
+      expect(h.state.commands).not.toContain('switch_session')
+    } finally {
+      vi.useRealTimers()
+      h.host.shutdown()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
   })
 })
 

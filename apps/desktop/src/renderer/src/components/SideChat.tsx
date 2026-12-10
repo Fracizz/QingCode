@@ -412,7 +412,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
           onSend={submit}
           continueAction={editing ? undefined : continueAction}
-          onInterrupt={() => void interruptSide()}
+          onInterrupt={interruptSide}
           running={running}
           compacting={compacting}
           compactionStarting={compactionStarting}

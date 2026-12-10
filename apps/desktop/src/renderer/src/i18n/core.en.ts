@@ -44,6 +44,7 @@ export default {
   '当前没有运行中的 turn': 'No turn is running',
   '已发送停止请求': 'Stop request sent',
   '中断失败': 'Failed to interrupt',
+  '正在中断': 'Stopping',
   '上一轮未完成，队列已暂停': 'The previous turn did not complete. Queue paused',
   '对话已有正在执行的轮次，请等待完成后再发送': 'A turn is already running. Wait for it to finish before sending',
   '未确认当前一轮已停止，请检查对话后重试': 'Could not confirm that the current turn stopped. Check the session and try again',

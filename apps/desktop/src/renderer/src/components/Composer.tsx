@@ -1,6 +1,6 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
 import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -19,6 +19,7 @@ import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
+import { LoadingIcon } from './LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
@@ -77,7 +78,7 @@ export function Composer({
   queuedEdit,
 }: {
   onSend: (text: string, mode: SendMode) => void | Promise<boolean>
-  onInterrupt: () => void
+  onInterrupt: () => void | Promise<void>
   /** 上一轮被停止时，输入框为空的发送键改为继续。 */
   continueAction?: ContinueAction
   running: boolean
@@ -128,6 +129,23 @@ export function Composer({
   }
   const root = useCodex((s) => sideScope ? sideScope.cwd : s.currentCwd)
   const threadId = useCodex((s) => sideScope ? sideScope.threadId : s.currentThreadId)
+  const turnId = useCodex((s) => targetId && threadId
+    ? interruptTurnIdOf(s.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]) : null)
+  const stopKey = JSON.stringify([targetId, agent, threadId, turnId])
+  const [stopRequest, setStopRequest] = useState<{ key: string } | null>(null)
+  const interrupting = running && stopRequest?.key === stopKey
+
+  async function stopTurn() {
+    if (interrupting) return
+    const request = { key: stopKey }
+    setStopRequest(request)
+    try {
+      await onInterrupt()
+    } finally {
+      setStopRequest((current) => current === request ? null : current)
+    }
+  }
+
   const draftRevision = useCodex((s) => s.access.draftRevision)
   const accessAddress: AccessAddress | null = !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
   const accessMode = useCodex((s) => !accessAddress ? 'inherit' : sideScope && threadId === null
@@ -488,17 +506,19 @@ export function Composer({
               )}
               {running && (
                 <IconButton
-                  label={t('停止运行')}
+                  label={interrupting ? t('正在中断') : t('停止运行')}
                   tooltipAlign="end"
                   className={cn(
                     'rounded-full bg-qn-composer-stop text-qn-text',
                     'hover:bg-qn-composer-stop-hover disabled:hover:bg-qn-composer-stop',
                     'focus-visible:ring-offset-2 focus-visible:ring-offset-qn-composer',
                   )}
-                  disabled={sending || compactionStarting}
-                  onClick={onInterrupt}
+                  aria-busy={interrupting}
+                  disabled={interrupting}
+                  onClick={() => void stopTurn()}
                 >
-                  <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />
+                  {interrupting ? <LoadingIcon size={14} className="text-current" /> :
+                    <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />}
                 </IconButton>
               )}
               {!stopInPrimarySlot && <Tip align="end" label={continuing ? t('继续上一轮') : blocked ? translateMessage(blocked) : hasSendMenu ? (

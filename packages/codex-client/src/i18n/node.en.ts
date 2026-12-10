@@ -356,9 +356,10 @@ export default {
   '系统打开文件失败': 'The system failed to open the file',
   '文件已下载，但无法打开：{error}': 'The file was downloaded but cannot be opened: {error}',
   '显示主窗口': 'Show main window',
+  '重启': 'Restart',
   '退出': 'Quit',
   'QingCode Next 仍在后台运行': 'QingCode Next is still running in the background',
-  '可从托盘图标打开或退出。': 'Open or quit it from the tray icon.',
+  '可从托盘菜单打开、重启或退出。': 'Open, restart, or quit from the tray menu.',
 
   // qn-server 命令行与 daemon
   '未知命令: {command}': 'Unknown command: {command}',
@@ -459,6 +460,10 @@ export default {
   '请先停止当前轮次': 'Stop the current turn first',
   'threadId 不能为空': 'threadId is required',
   '没有运行中的 turn': 'No turn is running',
+  '暂未收到当前轮次，请稍后重试': 'The current turn has not arrived yet. Try again shortly',
+  '未确认当前一轮已停止，请检查对话后重试': 'Could not confirm that the current turn stopped. Check the session and try again',
+  'Codex 暂时无法接收停止请求，请稍后重试': 'Codex cannot receive the stop request right now. Try again shortly',
+  'Claude 未确认停止，后台任务仍在运行，请稍后重试': 'Claude did not confirm the stop. Background tasks are still running. Try again shortly',
   '不支持的 v2 方法: {method}': 'Unsupported v2 method: {method}',
   '当前 Claude SDK 不支持在线切换所选模型或推理强度':
     'This Claude SDK cannot switch the selected model or reasoning effort mid-session',
@@ -526,6 +531,7 @@ export default {
   'pi 切换思考强度失败，消息未发送，请检查当前模型支持的档位':
     'pi failed to switch the thinking level. The message was not sent. Check which levels the model supports',
   'pi 进程提前退出': 'The pi process exited prematurely',
+  'pi 尚未退出，请稍后重试': 'Pi is still exiting. Try again shortly',
   '未找到 pi 对话': 'pi session not found',
   'pi 尚未就绪': 'pi is not ready yet',
   '切换到 pi 历史对话失败': 'Failed to switch to the pi history session',

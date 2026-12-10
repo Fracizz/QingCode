@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { HistoryPageCache } from '../historyPages'
 import { readPiThread } from './history'
 import { emptyMapState } from './items'
@@ -61,7 +61,7 @@ class FakeProcess {
   readonly written: string[] = []
   ended = false
   killed = false
-  pid = 4242
+  pid: number | undefined = 4242
   private stdoutCb: ((chunk: Buffer | string) => void) | null = null
   private errorCb: ((err: Error) => void) | null = null
   private exitCb: ((code: number | null, signal: NodeJS.Signals | null) => void) | null = null
@@ -182,6 +182,28 @@ describe('PiRpcProcess', () => {
     expect(logs.join('\n')).not.toContain('message')
     rpc.close()
     expect(child.ended).toBe(true)
+  })
+
+  it.each([true, false])('停止先等待 stdin EOF 收尾，超时才向进程发送强制信号（正常退出 %s）', async (graceful) => {
+    const { rpc, child } = makeHarness()
+    // 使用假进程，禁止调用真实的 Windows taskkill。
+    child.pid = undefined
+    const kill = vi.spyOn(child, 'kill').mockImplementation(() => child.emitExit(null))
+    vi.useFakeTimers()
+    try {
+      rpc.start()
+      const stopping = rpc.forceClose(1_000)
+      expect(child.ended).toBe(true)
+      expect(kill).not.toHaveBeenCalled()
+      if (graceful) child.emitExit()
+      else await vi.advanceTimersByTimeAsync(1_000)
+      await stopping
+      expect(kill).toHaveBeenCalledTimes(graceful ? 0 : 1)
+      expect(rpc.running).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      rpc.close()
+    }
   })
 
   it('stdout 出现非 JSON 行只记日志，不解析 stderr 为协议数据', () => {
