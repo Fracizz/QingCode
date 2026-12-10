@@ -7,12 +7,16 @@ import { call } from '../../lib/backend'
 import { useTargets } from '../../store/targets'
 import { SettingsPage } from './SettingsPage'
 import { useSettingsDialog } from './dialogState'
+import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
+import { mergeAppSettings } from './settingsModel'
 import { useSettings } from './settingsStore'
 
 vi.mock('../../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/backend')>(),
   call: vi.fn(),
 }))
+
+vi.mock('./localFonts', () => ({ readLocalFontFamilies: vi.fn() }))
 
 it('默认权限在 Agent 分区，当前档位和下拉选项使用访问模式盾牌图标', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -89,6 +93,89 @@ it('无匹配时可进入外观，Esc 从跨分类搜索返回外观并保留输
     host.remove()
     useSettings.setState(previousSettings, true)
     useSettingsDialog.setState(previousDialog, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('字体下拉支持异步模糊搜索、键盘选择和恢复默认，终端保留等宽字体筛选', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  const settings = previousSettings.settings
+  const update = vi.fn<typeof previousSettings.update>(async (patch) => {
+    useSettings.setState((state) => ({ settings: mergeAppSettings(state.settings, patch) }))
+  })
+  useSettings.setState({ load: async () => {}, update, settings: {
+    ...settings, general: { ...settings.general, chatFontFamily: 'Previously Installed' },
+  } })
+  useSettingsDialog.setState({ open: true, section: 'appearance' })
+  let supplyFonts!: (fonts: LocalFontFamily[]) => void
+  const readFonts = vi.mocked(readLocalFontFamilies).mockReturnValue(new Promise((resolve) => { supplyFonts = resolve }))
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const press = (element: HTMLElement, key: string, isComposing = false) =>
+    act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true })))
+  const input = () => document.querySelector<HTMLInputElement>('input[aria-label="搜索字体"]')!
+  const search = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value)
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]')]
+
+  try {
+    await act(() => root.render(<SettingsPage />))
+    const chat = host.querySelector<HTMLButtonElement>('button[aria-label="对话字体"]')!
+    expect(chat.textContent).toBe('Previously Installed')
+    await press(chat, 'ArrowDown')
+    expect(document.activeElement).toBe(input())
+    expect(options().find((option) => option.textContent === 'Previously Installed')).toBeTruthy()
+    await search(' MSYH ')
+    expect(options()).toHaveLength(0)
+
+    await act(async () => {
+      supplyFonts([
+        { name: 'Maple Mono', monospace: true },
+        { name: 'Microsoft YaHei', monospace: false },
+        { name: 'Microsoft YaHei UI', monospace: false },
+      ])
+    })
+    expect(options().map((item) => item.textContent)).toEqual(['Microsoft YaHei', 'Microsoft YaHei UI'])
+    await press(input(), 'ArrowDown')
+    expect(input().getAttribute('aria-activedescendant')).toBe(options()[1]!.id)
+    await press(input(), 'Enter', true)
+    expect(update).not.toHaveBeenCalled()
+    await press(input(), 'Enter')
+    expect(update).toHaveBeenLastCalledWith({ general: { chatFontFamily: 'Microsoft YaHei UI' } })
+    expect(chat.textContent).toBe('Microsoft YaHei UI')
+    await vi.waitFor(() => expect(document.activeElement).toBe(chat))
+
+    await act(() => chat.click())
+    expect(input().value).toBe('')
+    await search('默字')
+    expect(options().map((item) => item.textContent)).toEqual(['默认字体'])
+    await act(() => options()[0]!.click())
+    expect(update).toHaveBeenLastCalledWith({ general: { chatFontFamily: '' } })
+    expect(chat.textContent).toBe('默认字体')
+    await vi.waitFor(() => expect(document.activeElement).toBe(chat))
+
+    const terminal = host.querySelector<HTMLButtonElement>('button[aria-label="终端字体"]')!
+    await act(() => terminal.click())
+    await search('yahei')
+    expect(input().closest('[role="dialog"]')?.querySelector('[role="status"]')?.textContent).toBe('没有匹配的字体')
+    await search('mapmono')
+    expect(options().map((item) => item.textContent)).toEqual(['Maple Mono'])
+    await press(input(), 'Escape')
+    expect(terminal.getAttribute('aria-expanded')).toBe('false')
+    await vi.waitFor(() => expect(document.activeElement).toBe(terminal))
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(readFonts).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    readFonts.mockReset()
     vi.unstubAllGlobals()
   }
 })
