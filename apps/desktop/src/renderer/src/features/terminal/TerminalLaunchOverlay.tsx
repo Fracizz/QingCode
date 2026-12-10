@@ -37,7 +37,6 @@ export function TerminalLaunchOverlay({ agent, startedAt, phase, className }: {
   return (
     <div role="status" aria-live="polite"
       className={cn('qn-launch pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-qn-bg', fresh && 'qn-launch-fresh', className)}>
-      <span aria-hidden className="qn-launch-bar absolute inset-x-0 top-0 h-0.5 overflow-hidden"><span className="bg-qn-accent" /></span>
       <span className="qn-launch-mark relative flex size-14 items-center justify-center rounded-2xl border border-qn-border bg-qn-elevated">
         <span aria-hidden className="qn-launch-ring absolute inset-0 rounded-2xl border border-qn-accent" />
         <AgentIcon agent={agent} size={26} />

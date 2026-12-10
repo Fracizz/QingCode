@@ -1380,28 +1380,10 @@ body.qn-resizing webview {
 }
 
 /*
- * Agent 终端启动动效（features/terminal/TerminalLaunchOverlay.tsx）：顶部不定进度条、
- * 图标外圈向外扩散、标题后省略号逐个出现。刚点击时延迟淡入，启动很快时不闪。
+ * Agent 终端启动动效（features/terminal/TerminalLaunchOverlay.tsx）：图标外圈向外扩散、标题后省略号逐个出现。刚点击时延迟淡入，启动很快时不闪。
  */
 .qn-launch-fresh {
   animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) 120ms backwards;
-}
-
-.qn-launch-bar > span {
-  position: absolute;
-  inset-block: 0;
-  width: 35%;
-  border-radius: 9999px;
-  animation: qn-launch-bar 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-
-@keyframes qn-launch-bar {
-  from {
-    left: -35%;
-  }
-  to {
-    left: 100%;
-  }
 }
 
 .qn-launch-ring {
@@ -1466,14 +1448,6 @@ body.qn-resizing webview {
 
   .qn-launch-dots::after {
     content: '...';
-  }
-
-  /* 进度条改为静止的整条，仍表示在进行中。 */
-  .qn-launch-bar > span {
-    left: 0;
-    width: 100%;
-    opacity: 0.5;
-    animation: none;
   }
 }
 
