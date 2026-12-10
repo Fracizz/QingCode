@@ -35,6 +35,8 @@ type StartingTurn = {
   completed: Set<string>
   suggestion?: ReturnType<CodexPromptSuggestions['begin']>
 }
+type PendingInterrupt = { threadId: string; turnId: string; ids: string[]; timer: NodeJS.Timeout }
+const INTERRUPT_TIMEOUT_MS = 10_000
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
 type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
 
@@ -95,6 +97,7 @@ export class CodexHost extends JsonRpcAgentHost {
   private readonly loadingThreads = new Set<string>()
   private readonly startingTurns = new Map<string, StartingTurn>()
   private readonly acknowledgedTurns = new Map<string, unknown>()
+  private readonly pendingInterrupts = new Map<string, PendingInterrupt>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
   private readonly managedRequests = new Map<string, ManagedRequest>()
@@ -249,6 +252,10 @@ export class CodexHost extends JsonRpcAgentHost {
   protected sendToAgent(msg: Record<string, unknown>): void {
     const stdin = this.child?.stdin
     if (!stdin || stdin.destroyed || !stdin.writable) {
+      if (msg.method === 'turn/interrupt') {
+        this.emit({ id: msg.id, error: { code: -32000, message: 'Codex 暂时无法接收停止请求，请稍后重试' } })
+        return
+      }
       this.hub.log('codex stdin 不可写，消息已丢弃') // i18n-ignore: 仅进日志
       return
     }
@@ -450,6 +457,11 @@ export class CodexHost extends JsonRpcAgentHost {
       return
     }
     if (typeof msg.id === 'string' && ('result' in msg || 'error' in msg)) {
+      if (this.pendingInterrupts.has(msg.id)) {
+        // app-server 的回执只表示收到了命令，实际停止由本轮结束事件确认。
+        if (msg.error !== undefined) this.finishInterrupt(msg.id, { error: msg.error })
+        return
+      }
       if (msg.id.startsWith('qn-management-')) {
         const pending = this.managedRequests.get(msg.id)
         if (pending) {
@@ -502,6 +514,12 @@ export class CodexHost extends JsonRpcAgentHost {
     this.emit(msg)
     const params = asRecord(msg.params)
     const threadId = params?.threadId
+    if (msg.method === 'turn/completed') {
+      const turnId = asRecord(params?.turn)?.id
+      for (const [id, pending] of this.pendingInterrupts) {
+        if (pending.threadId === threadId && pending.turnId === turnId) this.finishInterrupt(id, { result: {} })
+      }
+    }
     if (msg.method === 'thread/started') {
       this.trackEphemeralThread(params?.thread)
     } else if (typeof threadId === 'string') {
@@ -530,6 +548,10 @@ export class CodexHost extends JsonRpcAgentHost {
       return null
     }
     if (typeof msg.id !== 'string') return msg
+    if (msg.method === 'turn/interrupt' && isRecord(msg.params) && typeof msg.params.threadId === 'string' &&
+      typeof msg.params.turnId === 'string') {
+      return this.prepareInterrupt(msg.id, msg, msg.params.threadId, msg.params.turnId)
+    }
     if (msg.method === 'qingcode/backgroundTasks/list' || msg.method === 'qingcode/backgroundTasks/stop') {
       this.handleBackgroundTaskRequest(msg.id, msg.method, asRecord(msg.params))
       return null
@@ -582,6 +604,37 @@ export class CodexHost extends JsonRpcAgentHost {
     ) : undefined
     this.startingTurns.set(msg.id, { threadId, completed: new Set(), suggestion })
     return { ...msg, params }
+  }
+
+  private prepareInterrupt(id: string, msg: Record<string, unknown>, threadId: string, turnId: string) {
+    if (!turnId) {
+      // 重连时客户端可能只拿到 active 状态，由 daemon 补齐唯一已知的轮次。
+      const turns = [...this.acknowledgedTurns].filter(([, thread]) => thread === threadId)
+      if (turns.length !== 1) {
+        this.emit({ id, error: { code: -32602, message: '暂未收到当前轮次，请稍后重试' } })
+        return null
+      }
+      turnId = turns[0]![0]
+    }
+    for (const pending of this.pendingInterrupts.values()) {
+      if (pending.threadId === threadId && pending.turnId === turnId) {
+        pending.ids.push(id)
+        return null
+      }
+    }
+    const timer = setTimeout(() => {
+      this.finishInterrupt(id, { error: { code: -32000, message: '未确认当前一轮已停止，请检查对话后重试' } })
+    }, INTERRUPT_TIMEOUT_MS).unref()
+    this.pendingInterrupts.set(id, { threadId, turnId, ids: [id], timer })
+    return { ...msg, params: { threadId, turnId } }
+  }
+
+  private finishInterrupt(id: string, reply: { error: unknown } | { result: Record<string, never> }): void {
+    const pending = this.pendingInterrupts.get(id)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingInterrupts.delete(id)
+    for (const requestId of pending.ids) this.emit({ id: requestId, ...reply })
   }
 
   private handleBackgroundTaskRequest(id: string, method: string, params: Record<string, unknown> | null): void {
@@ -639,6 +692,8 @@ export class CodexHost extends JsonRpcAgentHost {
     this.loadingThreads.clear()
     this.startingTurns.clear()
     this.acknowledgedTurns.clear()
+    for (const pending of this.pendingInterrupts.values()) clearTimeout(pending.timer)
+    this.pendingInterrupts.clear()
     this.threadAccess.clear()
     this.managedAccess.clear()
   }

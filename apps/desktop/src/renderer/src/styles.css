@@ -1038,6 +1038,11 @@ body.qn-resizing webview {
   cursor: ns-resize;
 }
 
+.qn-image-preview-panel > .qn-resizer:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
 .qn-resizer-line {
   position: absolute;
   background: var(--color-qn-border-strong);
@@ -1093,7 +1098,6 @@ body.qn-resizing webview {
 .qn-resizer:hover .qn-resizer-line,
 .qn-resizer:hover .qn-resizer-grip,
 .qn-side-chat > .qn-resizer .qn-resizer-grip,
-.qn-image-preview-panel > .qn-resizer .qn-resizer-grip,
 .qn-resizer:focus-visible .qn-resizer-line,
 .qn-resizer:focus-visible .qn-resizer-grip,
 .qn-resizer[data-active="true"] .qn-resizer-line,

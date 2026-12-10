@@ -1,7 +1,7 @@
 import { t } from '@qn/codex-client'
 import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
 import { Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, Maximize2, Minimize2, X } from 'lucide-react'
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { copyImage } from '../features/composer/imageClipboard'
 import { ResizeHandle } from './ResizeHandle'
 import { IconButton } from './ui'
@@ -10,9 +10,22 @@ import { ZoomableImage } from './ZoomableImage'
 type PreviewImage = { src: string; alt: string; label: string }
 type ImageButtonRef = (button: HTMLButtonElement | null) => void
 type Size = { width: number; height: number }
+type CornerDrag = { pointerId: number; x: number; y: number; size: Size }
 
 const MIN_PANEL_WIDTH = 384
 const MIN_PANEL_HEIGHT = 160
+const RESIZE_EDGES = [
+  { axis: 'width', direction: 1, className: 'inset-y-3 -right-1' },
+  { axis: 'height', direction: 1, className: 'inset-x-3 -bottom-1' },
+  { axis: 'width', direction: -1, className: 'inset-y-3 -left-1' },
+  { axis: 'height', direction: -1, className: 'inset-x-3 -top-1' },
+] as const
+const RESIZE_CORNERS = [
+  { className: '-left-1 -top-1 cursor-nwse-resize', horizontal: -1, vertical: -1 },
+  { className: '-right-1 -top-1 cursor-nesw-resize', horizontal: 1, vertical: -1 },
+  { className: '-left-1 -bottom-1 cursor-nesw-resize', horizontal: -1, vertical: 1 },
+  { className: '-right-1 -bottom-1 cursor-nwse-resize', horizontal: 1, vertical: 1 },
+] as const
 
 const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
 
@@ -50,11 +63,13 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
   const previousButton = useRef<HTMLButtonElement>(null)
   const nextButton = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef<RefObject<HTMLElement | null> | null>(null)
+  const backdropPress = useRef(false)
   const image = images[index]!
   const multiple = images.length > 1
   const [expanded, setExpanded] = useState(false)
   const [panelSize, setPanelSize] = useState<Partial<Size>>({})
   const [panelBounds, setPanelBounds] = useState<{ current: Size; available: Size }>()
+  const cornerDrag = useRef<CornerDrag | null>(null)
   const resizeLabel = expanded ? t('还原图片预览窗口') : t('最大化图片预览窗口')
   const [measurements, setMeasurements] = useState<Partial<Record<number, Size>>>({})
   const size = measurements[index]
@@ -102,11 +117,43 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
     onStep(direction)
   }
 
+  const beginCornerDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || cornerDrag.current) return
+    const { width, height } = panelRef.current!.getBoundingClientRect()
+    if (!width || !height) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    cornerDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, size: { width, height } }
+  }
+
+  const moveCornerDrag = (event: PointerEvent<HTMLDivElement>, corner: (typeof RESIZE_CORNERS)[number]) => {
+    const drag = cornerDrag.current
+    if (drag?.pointerId !== event.pointerId || !panelBounds) return
+    const { width, height } = drag.size
+    const dx = (event.clientX - drag.x) * corner.horizontal
+    const dy = (event.clientY - drag.y) * corner.vertical
+    const { available } = panelBounds
+    // 把指针位移投影到初始对角线。面板居中，两端同时移动，因此尺寸增量是投影的两倍。
+    const scale = 1 + 2 * (dx * width + dy * height) / (width ** 2 + height ** 2)
+    const max = Math.min(available.width / width, available.height / height)
+    const min = Math.min(1, max, Math.max(MIN_PANEL_WIDTH / width, MIN_PANEL_HEIGHT / height))
+    const fit = Math.min(max, Math.max(min, scale))
+    setPanelSize({ width: width * fit, height: height * fit })
+  }
+
+  const endCornerDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (cornerDrag.current?.pointerId === event.pointerId) cornerDrag.current = null
+  }
+
   return (
     <dialog ref={dialogRef} aria-label={image.label}
       className="qn-no-drag fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-center justify-center bg-transparent p-4 pt-12 outline-none backdrop:bg-qn-image-scrim backdrop:backdrop-blur-sm open:flex sm:px-8"
       onCancel={(event) => { event.preventDefault(); onClose() }}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
+      onPointerDownCapture={(event) => { backdropPress.current = event.target === event.currentTarget }}
+      onClick={(event) => {
+        // 拖动后在面板外松手时，浏览器可能把 click 派发给遮罩。
+        if (backdropPress.current && event.target === event.currentTarget) onClose()
+      }}
       onKeyDown={(event) => {
         if (event.defaultPrevented || !multiple || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
             (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
@@ -123,7 +170,10 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
           <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-qn-text" data-qn-tip={image.alt}>{image.alt}</h2>
           {size && <span className="hidden shrink-0 text-ui-xs text-qn-muted tabular-nums sm:inline">{size.width} × {size.height}</span>}
           <CopyPreviewButton key={index} imageRef={imageRef} />
-          <IconButton label={resizeLabel} tooltip={false} data-qn-tip={resizeLabel} onClick={() => setExpanded((value) => !value)}>
+          <IconButton label={resizeLabel} tooltip={false} data-qn-tip={resizeLabel} onClick={() => {
+            cornerDrag.current = null
+            setExpanded((value) => !value)
+          }}>
             {expanded ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
           </IconButton>
           <IconButton label={t('关闭图片预览')} tooltip={false} data-qn-tip={t('关闭图片预览')} onClick={onClose}>
@@ -152,16 +202,30 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
           )} />
         {!expanded && panelBounds && (
           <>
-            <ResizeHandle centered orientation="vertical" value={panelBounds.current.width}
-              min={Math.min(MIN_PANEL_WIDTH, panelBounds.available.width)} max={panelBounds.available.width}
-              label={t('调整图片预览窗口宽度')} className="absolute inset-y-2 -right-1"
-              onChange={(width) => setPanelSize((current) => ({ ...current, width }))}
-              onReset={() => setPanelSize((current) => ({ ...current, width: undefined }))} />
-            <ResizeHandle centered orientation="horizontal" value={panelBounds.current.height}
-              min={Math.min(MIN_PANEL_HEIGHT, panelBounds.available.height)} max={panelBounds.available.height}
-              label={t('调整图片预览窗口高度')} className="absolute inset-x-2 -bottom-1"
-              onChange={(height) => setPanelSize((current) => ({ ...current, height }))}
-              onReset={() => setPanelSize((current) => ({ ...current, height: undefined }))} />
+            {RESIZE_EDGES.map(({ axis, direction, className }) => {
+              const horizontalDrag = axis === 'width'
+              const max = panelBounds.available[axis]
+              return (
+                <ResizeHandle key={className} centered showGrip={false} direction={direction}
+                  orientation={horizontalDrag ? 'vertical' : 'horizontal'}
+                  value={panelBounds.current[axis]} min={Math.min(horizontalDrag ? MIN_PANEL_WIDTH : MIN_PANEL_HEIGHT, max)} max={max}
+                  label={direction === 1 ? (horizontalDrag ? t('调整图片预览窗口宽度') : t('调整图片预览窗口高度')) : undefined}
+                  className={`absolute ${className}`}
+                  onChange={(value) => setPanelSize((current) => ({
+                    width: current.width ?? panelBounds.current.width,
+                    height: current.height ?? panelBounds.current.height,
+                    [axis]: value,
+                  }))}
+                  onReset={() => setPanelSize((current) => ({ ...current, [axis]: undefined }))} />
+              )
+            })}
+            {RESIZE_CORNERS.map((corner) => (
+              <div key={corner.className} aria-hidden data-preview-corner
+                className={`absolute z-20 size-4 touch-none ${corner.className}`}
+                onPointerDown={beginCornerDrag} onPointerMove={(event) => moveCornerDrag(event, corner)}
+                onPointerUp={endCornerDrag} onPointerCancel={endCornerDrag} onLostPointerCapture={endCornerDrag}
+                onDoubleClick={() => setPanelSize({})} />
+            ))}
           </>
         )}
       </div>

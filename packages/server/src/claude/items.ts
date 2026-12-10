@@ -239,18 +239,23 @@ export function liveItems(state: MapState): V2Item[] {
 }
 
 /** 仍在 inProgress 的 item 在轮次结束时补 completed，避免界面一直显示运行中。 */
-export function finishPendingItems(ctx: MapContext, state: MapState, failed = false): V2Notification[] {
+export type TurnResultStatus = 'completed' | 'failed' | 'interrupted'
+
+export function finishPendingItems(ctx: MapContext, state: MapState, outcome: TurnResultStatus): V2Notification[] {
   const out: V2Notification[] = []
+  const interrupted = outcome === 'interrupted'
   for (const id of state.order) {
     const item = state.items[id]
     if (!isRecord(item) || item.status !== 'inProgress') continue
     // 退出计划模式没收到结果不能算批准：客户端据 completed 切回原访问档位。
     const unapproved = item.type === 'dynamicToolCall' && item.tool === 'ExitPlanMode'
-    let completed: V2Item = { ...item, status: failed || unapproved ? 'failed' : 'completed' }
-    if (completed.type === 'commandExecution' && completed.exitCode === null) {
-      completed.exitCode = failed ? 1 : 0
+    const status = interrupted && item.type === 'contextCompaction' ? 'interrupted'
+      : outcome === 'completed' && !unapproved ? 'completed' : 'failed'
+    let completed: V2Item = { ...item, status }
+    if (!interrupted && completed.type === 'commandExecution' && completed.exitCode === null) {
+      completed.exitCode = status === 'failed' ? 1 : 0
     }
-    if (isSubagentItem(completed)) completed = saveCard(state, settleActivity(completed, failed ? 'failed' : 'completed'))
+    if (isSubagentItem(completed)) completed = saveCard(state, settleActivity(completed, status === 'completed' ? 'completed' : 'failed'))
     state.items[id] = completed
     out.push(itemCompleted(ctx, completed))
   }
@@ -524,7 +529,7 @@ function mapUser(
   }
 }
 
-function turnOutcome(message: Json, interrupted: boolean | undefined): { status: string; error: string | null } {
+function turnOutcome(message: Json, interrupted: boolean | undefined): { status: TurnResultStatus; error: string | null } {
   const subtype = scalarText(message.subtype)
   const errors = Array.isArray(message.errors) ? message.errors.map(scalarText).filter(Boolean) : []
   const detail = errors.join('\n') || scalarText(message.result)
@@ -625,7 +630,7 @@ function mapMessage(
         recordItem(state, interrupted)
         out.push(itemCompleted(ctx, interrupted))
       }
-      out.push(...finishPendingItems(ctx, state, status === 'failed'))
+      out.push(...finishPendingItems(ctx, state, status === 'failed' ? 'failed' : 'completed'))
       const items = state.order.map((id) => state.items[id]).filter(isRecord)
       const turn = buildTurn(ctx.turnId, items, status, error)
       const durationMs = finite(msg.duration_ms)

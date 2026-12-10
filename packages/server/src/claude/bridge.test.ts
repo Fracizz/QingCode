@@ -388,6 +388,11 @@ function request(h: Harness, id: string, method: string, params?: Json): void {
   h.bridge.handleClientMessage(1, { id, method, ...(params ? { params } : {}) })
 }
 
+async function call(h: Harness, id: string, method: string, params: Json) {
+  request(h, id, method, params)
+  return (await response(h, id)) as { result?: unknown; error?: { code: number; message: string } }
+}
+
 async function response(h: Harness, id: string, timeoutMs = 3000): Promise<Json> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -1211,12 +1216,13 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       threadId,
       input: [{ type: 'text', text: '用 Bash 运行 echo qn-ok' }],
     })
-    await response(h, 'r-turn2')
+    const next = await response(h, 'r-turn2')
     expect(h.queries).toHaveLength(1)
-    request(h, 'r-interrupt', 'turn/interrupt', { threadId, turnId: 'whatever' })
-    expect(await response(h, 'r-interrupt')).toMatchObject({ result: {} })
-    expect(query?.interrupted).toBe(1)
+    const nextTurnId = ((next.result as Json).turn as Json).id
+    request(h, 'r-interrupt', 'turn/interrupt', { threadId, turnId: nextTurnId })
+    await until(() => query?.interrupted === 1)
     query?.emit({ type: 'result', subtype: 'error_during_execution', errors: [], usage: {} })
+    expect(await response(h, 'r-interrupt')).toMatchObject({ result: {} })
     await until(() => h.recv.filter((e) => e.msg.method === 'turn/completed').length === 2)
     const interrupted = h.recv
       .filter((e) => e.msg.method === 'turn/completed')
@@ -1580,6 +1586,132 @@ const messageStart = (extra: Json = {}) => ({
 
 const taskLevel = (...tasks: Json[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks })
 
+describe('Claude 停止卡住的轮次', () => {
+  it.each([true, false])('及时收到 SDK 回执=%s，也以轮次结束确认停止', async (ack) => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      query.interrupt = vi.fn(() => ack ? Promise.resolve() : new Promise<void>(() => {}))
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      h.bridge.handleClientMessage(2, { id: 'duplicate', method: 'turn/interrupt', params: { threadId, turnId } })
+      await until(() => vi.mocked(query.interrupt).mock.calls.length === 1)
+      expect(h.bridge.activeTurns).toBe(1)
+      query.emit({ type: 'result', subtype: 'error_during_execution' })
+      expect((await response(h, 'stop')).result).toEqual({})
+      expect((await response(h, 'duplicate')).result).toEqual({})
+      expect(notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+      expect(query.interrupt).toHaveBeenCalledOnce()
+      expect(query.closed).toBe(false)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('停止超时关闭当前 query，已保存的对话在同一 ID 续接', async () => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      query.interrupt = () => new Promise(() => {})
+      query.emit({ type: 'assistant', message: { id: 'running-command', content: [
+        { type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'sleep 30' } },
+      ] } })
+      await until(() => notes('item/started').length > 0)
+      vi.useFakeTimers()
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      await vi.advanceTimersByTimeAsync(8_000)
+      vi.useRealTimers()
+      expect((await response(h, 'stop')).result).toEqual({})
+      expect(query.closed).toBe(true)
+      expect(notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+      expect(notes('item/completed')).toContainEqual(expect.objectContaining({
+        item: expect.objectContaining({ type: 'commandExecution', status: 'failed', exitCode: null }),
+      }))
+      request(h, 'again', 'turn/start', { threadId, input: [{ type: 'text', text: '继续' }] })
+      expect((await response(h, 'again')).error).toBeUndefined()
+      expect(h.queries[1]!.options?.resume).toBe(threadId)
+    } finally {
+      vi.useRealTimers()
+      h.bridge.shutdown()
+    }
+  })
+
+  it('首轮超时退出且没有落盘时，用原会话 ID 重开', async () => {
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      const created = await call(h, 'new', 'thread/start', { cwd: '/work' })
+      const threadId = ((created.result as Json).thread as Json).id as string
+      const send = { threadId, input: [{ type: 'text', text: '开始' }] }
+      await call(h, 'send', 'turn/start', send)
+      vi.useFakeTimers()
+      request(h, 'stop', 'turn/interrupt', { threadId })
+      await vi.advanceTimersByTimeAsync(8_000)
+      vi.useRealTimers()
+      expect((await response(h, 'stop')).result).toEqual({})
+      expect((await call(h, 'retry', 'turn/start', send)).error).toBeUndefined()
+      expect(h.queries[1]!.options?.sessionId).toBe(threadId)
+      expect(h.queries[1]!.options?.resume).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      h.bridge.shutdown()
+    }
+  })
+
+  it('保留当前会话的后台任务，超时报告未确认且仍能重试', async () => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      let rejectOld!: (err: Error) => void
+      const interrupt = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+        .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectOld = reject }))
+      query.interrupt = interrupt
+      query.emit(taskLevel({ task_id: 'build' }))
+      await until(() => h.bridge.backgroundTasks === 1)
+      vi.useFakeTimers()
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      await vi.advanceTimersByTimeAsync(8_000)
+      vi.useRealTimers()
+      expect((await response(h, 'stop')).error).toMatchObject({ code: -32000 })
+      expect(h.bridge.activeTurns).toBe(1)
+      expect(query.closed).toBe(false)
+      expect(h.bridge.backgroundTasks).toBe(1)
+      request(h, 'retry', 'turn/interrupt', { threadId, turnId })
+      await until(() => interrupt.mock.calls.length === 2)
+      rejectOld(new Error('旧请求超时'))
+      await sleep(0)
+      query.emit({ type: 'result', subtype: 'error_during_execution', errors: ['Stopped'] })
+      expect((await response(h, 'retry')).result).toEqual({})
+      expect(notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+    } finally {
+      vi.useRealTimers()
+      h.bridge.shutdown()
+    }
+  })
+
+  it('等待撤回时原轮结束，迟到的请求不会停止下一轮', async () => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      let release!: (value: boolean) => void
+      const withdraw = vi.fn(() => new Promise<boolean>((resolve) => { release = resolve }))
+      Object.assign(query, { cancelAsyncMessage: withdraw })
+      await call(h, 'steer', 'turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: '补充' }] })
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      await until(() => withdraw.mock.calls.length > 0)
+      query.emit({ type: 'result', subtype: 'success' })
+      expect((await response(h, 'stop')).result).toEqual({})
+      await call(h, 'next', 'turn/start', { threadId, input: [{ type: 'text', text: '下一轮' }] })
+      release(true)
+      expect((await call(h, 'stale', 'turn/interrupt', { threadId, turnId })).error).toMatchObject({ code: -32602 })
+      expect(query.interrupted).toBe(0)
+      expect(notes('turn/started')).toHaveLength(2)
+      expect(h.bridge.activeTurns).toBe(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+})
+
 describe('Claude 后台任务与自行续跑', () => {
   it('后台任务运行期间不做空闲关闭，任务清空后重新计时', async () => {
     const h = harness({ idleTimeoutMs: 30 })
@@ -1645,9 +1777,9 @@ describe('Claude 后台任务与自行续跑', () => {
       await until(() => notes('item/completed').some((params) => params.turnId === autoId))
 
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
-      expect(query.interrupted).toBe(1)
+      await until(() => query.interrupted === 1)
       query.emit({ type: 'result', subtype: 'error_during_execution' })
+      await response(h, 'stop')
       await until(() => h.bridge.activeTurns === 0)
       expect(notes('turn/completed')[1]).toMatchObject({ turn: { id: autoId, status: 'interrupted' } })
     } finally {
@@ -1738,7 +1870,7 @@ describe('Claude 停止时的待处理引导', () => {
     })
     await response(h, 'steer')
     request(h, 'stop', 'turn/interrupt', { threadId: turn.threadId })
-    await response(h, 'stop')
+    await until(() => turn.query.interrupted === 1)
     return turn
   }
 
@@ -1824,9 +1956,10 @@ describe('Claude 停止时撤回排队消息', () => {
     try {
       const { threadId, first, query, notes, order } = await steered(h, async () => true)
       request(h, 'stop', 'turn/interrupt', { threadId })
-      expect((await response(h, 'stop')).result).toEqual({})
+      await until(() => query.interrupted === 1)
       expect(order).toEqual([`cancel:${steer}`, 'interrupt'])
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuids: [first], queued_turn_count: 0 })
+      expect((await response(h, 'stop')).result).toEqual({})
       await until(() => h.bridge.activeTurns === 0)
       expect(notes('turn/started')).toHaveLength(1)
       expect(notes('item/completed').some((params) => (params.item as Json).id === steer)).toBe(false)
@@ -1843,8 +1976,9 @@ describe('Claude 停止时撤回排队消息', () => {
     try {
       const { threadId, first, query } = await steered(h, cancel)
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
+      await until(() => query.interrupted === 1)
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuids: [first], queued_turn_count: 1 })
+      await response(h, 'stop')
       query.emit(messageStart({ user_message_uuid: steer }))
       await until(() => query.interrupted === 2)
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuid: steer, queued_turn_count: 0 })
@@ -1862,9 +1996,10 @@ describe('Claude 停止时撤回排队消息', () => {
       request(h, 'append', 'turn/start', { threadId, input: [{ type: 'text', text: '追加' }], clientUserMessageId: appended })
       await response(h, 'append')
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
+      await until(() => query.interrupted === 1)
       expect(order).toEqual([`cancel:${steer}`, `cancel:${appended}`, 'interrupt'])
-      expect(query.interrupted).toBe(1)
+      query.emit({ type: 'result', subtype: 'error_during_execution' })
+      await response(h, 'stop')
     } finally {
       h.bridge.shutdown()
     }
@@ -1881,13 +2016,14 @@ describe('Claude 停止时撤回排队消息', () => {
         await until(() => notes('item/completed').length === 1)
       }
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
+      await until(() => query.interrupted === 1)
       expect(order).toEqual(confirmed ? ['interrupt'] : [`cancel:${steer}`, 'interrupt'])
       if (confirmed) {
         expect(h.bridge.activeTurns).toBe(1)
         query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuid: steer })
         await until(() => notes('turn/completed').length === 2)
       }
+      await response(h, 'stop')
       expect(h.bridge.activeTurns).toBe(0)
       expect(notes('turn/completed')[1]).toMatchObject({ turn: { status: 'interrupted' } })
     } finally {
@@ -2127,11 +2263,6 @@ describe('Claude 会话空闲状态', () => {
 })
 
 describe('Claude 的 qingcode 方法', () => {
-  const call = async (h: Harness, id: string, method: string, params: Json) => {
-    request(h, id, method, params)
-    return (await response(h, id)) as { result?: unknown; error?: { code: number; message: string } }
-  }
-
   it('MCP 操作只管理空闲会话中已发现的服务', async () => {
     const h = harness()
     try {
@@ -2303,7 +2434,10 @@ describe('Claude 的 qingcode 方法', () => {
     try {
       const { threadId, query } = await startedTurn(h)
       expect(query.options?.perTaskStopAffordance).toBe(true)
-      expect((await call(h, 'interrupt', 'turn/interrupt', { threadId })).result).toEqual({})
+      request(h, 'interrupt', 'turn/interrupt', { threadId })
+      await until(() => query.interrupted === 1)
+      query.emit({ type: 'result', subtype: 'error_during_execution' })
+      expect((await response(h, 'interrupt')).result).toEqual({})
       expect(query.interrupted).toBe(1)
     } finally {
       h.bridge.shutdown()

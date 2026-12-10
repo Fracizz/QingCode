@@ -444,7 +444,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
         onSend={submit}
-        onInterrupt={() => void interrupt()}
+        onInterrupt={interrupt}
         continueAction={editing || terminalLock ? undefined : continueAction}
         running={running}
         compacting={compacting}

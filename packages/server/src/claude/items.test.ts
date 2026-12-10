@@ -437,7 +437,7 @@ describe('result / rate_limit_event / turn 收尾', () => {
       state,
     )
     expect(state.order).toEqual([])
-    const finished = finishPendingItems(ctx, started.state, true)
+    const finished = finishPendingItems(ctx, started.state, 'failed')
     expect(finished).toHaveLength(1)
     expect((finished[0]?.params.item as Json).status).toBe('failed')
   })
@@ -455,7 +455,7 @@ describe('result / rate_limit_event / turn 收尾', () => {
       ctx,
       emptyMapState(),
     )
-    const finished = finishPendingItems(ctx, started.state, false)
+    const finished = finishPendingItems(ctx, started.state, 'completed')
     expect(finished).toHaveLength(1)
     expect((finished[0]?.params.item as Json).status).toBe('failed')
   })

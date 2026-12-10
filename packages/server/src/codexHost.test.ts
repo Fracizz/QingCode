@@ -10,6 +10,7 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const samples = [];
   const cancellations = [];
   const terminalStops = [];
+  const interrupts = [];
   let terminals = [];
   let held;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
@@ -89,7 +90,17 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     }
     if (method === 'turn/start' && params.hold) send({ method: 'turn/started', params: { threadId: 'thread' } });
     if (method === 'turn/start' && params.replyFirst) return send({ id, result: { turn: { id: 'reply-first', status: 'inProgress' } } });
-    if (method === 'turn/interrupt') send({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: params.turnId } } });
+    if (method === 'turn/interrupt') {
+      interrupts.push(params);
+      if (params.turnId === 'missing-ack') return;
+      if (params.turnId === 'ack-only') return send({ id, result: {} });
+      send({ method: 'turn/completed', params: { threadId: params.threadId || 'thread', turn: { id: params.turnId } } });
+    }
+    if (method === 'test/interrupts') return send({ id, result: interrupts });
+    if (method === 'test/completed') {
+      send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: params.turnId, status: 'interrupted' } } });
+      return send({ id, result: {} });
+    }
     send({ id, result: params });
   });
 `])
@@ -226,6 +237,60 @@ function harness() {
   }
   return { host, request, messages, broadcasts, logs }
 }
+
+it('Codex 在停止回执丢失时使用本轮完成事件，合并重复请求', async () => {
+  const { host, request, messages } = harness()
+  const params = { threadId: 'thread', turnId: 'missing-ack' }
+  try {
+    await host.open({ codexPath: fakeCodex })
+    const stop = request('stop', 'turn/interrupt', params)
+    const duplicate = request('duplicate', 'turn/interrupt', params)
+    await expect(request('verify', 'test/interrupts')).resolves.toMatchObject({ result: [params] })
+    await request('elsewhere', 'test/completed', { ...params, threadId: 'other' })
+    expect(messages.find((frame) => frame.t === 'codex.recv' && (frame.msg as { id: string }).id === 'stop')).toBeUndefined()
+    await request('done', 'test/completed', params)
+    await expect(stop).resolves.toMatchObject({ result: {} })
+    await expect(duplicate).resolves.toMatchObject({ result: {} })
+  } finally {
+    host.shutdown()
+  }
+})
+
+it('Codex 收到回执却没有轮次结束时，超时提示重试并保留 app-server', async () => {
+  const { host, request, messages } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    const pid = host.status().pid
+    const params = { threadId: 'thread', turnId: 'ack-only' }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    host.handleClientMessage(1, { id: 'stop', method: 'turn/interrupt', params })
+    await expect(request('verify', 'test/interrupts')).resolves.toMatchObject({ result: [params] })
+    const stopReply = () => messages.find((frame) => frame.t === 'codex.recv' && (frame.msg as { id: string }).id === 'stop')
+    expect(stopReply()).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(10_000)
+    vi.useRealTimers()
+    expect(stopReply()).toMatchObject({ msg: { error: { code: -32000, message: '未确认当前一轮已停止，请检查对话后重试' } } })
+    // 定时器到期只结算请求，共用的 Codex 进程仍能处理同一对话的重试。
+    expect(host.status()).toMatchObject({ running: true, pid })
+    host.handleClientMessage(1, { id: 'retry', method: 'turn/interrupt', params })
+    await expect(request('verify-retry', 'test/interrupts')).resolves.toMatchObject({ result: [params, params] })
+  } finally {
+    vi.useRealTimers()
+    host.shutdown()
+  }
+})
+
+it('Codex 重连接到旧客户端的空轮次 ID 时使用 daemon 已确认的当前轮次', async () => {
+  const { host, request } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await request('start', 'turn/start', { threadId: 'thread', replyFirst: true })
+    await expect(request('stop', 'turn/interrupt', { threadId: 'thread', turnId: '' })).resolves.toMatchObject({ result: {} })
+    await expect(request('verify', 'test/interrupts')).resolves.toMatchObject({ result: [{ threadId: 'thread', turnId: 'reply-first' }] })
+  } finally {
+    host.shutdown()
+  }
+})
 
 it('握手使用产品名和固定版本，子进程 stderr 只记录固定摘要', async () => {
   const { host, logs } = harness()

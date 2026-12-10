@@ -122,7 +122,7 @@ export function classifyRecord(record: unknown): RecordKind {
 }
 
 export interface PiProcessLike {
-  stdin: { write(chunk: string): unknown; end(): void } | null
+  stdin: { write(chunk: string): unknown; end(): void; on?(event: 'error', cb: (err: Error) => void): void } | null
   stdout: { on(event: 'data', cb: (chunk: Buffer | string) => void): void } | null
   stderr: { on(event: 'data', cb: (chunk: Buffer | string) => void): void } | null
   on(event: 'error', cb: (err: Error) => void): void
@@ -189,6 +189,7 @@ export class PiRpcProcess {
   private counter = 0
   private closed = false
   private exited = false
+  private stdinEnding = false
 
   constructor(private readonly options: PiRpcOptions) {}
 
@@ -212,6 +213,9 @@ export class PiRpcProcess {
       env: { ...process.env },
     })
     this.child = child
+    child.stdin?.on?.('error', (err) => {
+      if (!this.stdinEnding && !this.exited) this.options.log(`pi RPC 写入失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
+    })
     child.stdout?.on('data', (chunk) => {
       if (!this.closed && !this.exited) this.stdout.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
     })
@@ -225,7 +229,7 @@ export class PiRpcProcess {
 
   /** 每条命令分配唯一 id，按响应里的 id 关联（命令处理是异步的，顺序不可依赖）。 */
   command(type: string, payload: RpcRecord = {}, timeoutMs = this.options.commandTimeoutMs ?? 30_000): Promise<RpcRecord> {
-    if (this.closed || !this.child || this.exited) {
+    if (this.closed || !this.child || this.exited || this.stdinEnding) {
       return Promise.reject(new Error('pi RPC 未运行'))
     }
     const id = `qn-pi-${++this.counter}`
@@ -294,11 +298,7 @@ export class PiRpcProcess {
     this.rejectPending(new Error('pi RPC 已关闭'))
     this.stdout.reset()
     if (!child) return
-    try {
-      child?.stdin?.end()
-    } catch {
-      // 进程可能已退出。
-    }
+    this.endStdin()
     const timer = setTimeout(() => {
       try {
         if (!this.exited) child.kill()
@@ -309,18 +309,44 @@ export class PiRpcProcess {
     timer.unref?.()
   }
 
-  async forceClose(): Promise<void> {
-    this.closed = true
-    this.rejectPending(new Error('pi RPC 已关闭'))
-    this.stdout.reset()
+  async forceClose(graceMs = 0): Promise<void> {
     const child = this.child
-    if (!child || this.exited) return
-    await forceAgentProcess(child, (onExit) => this.onExit(onExit), 'pi 尚未退出，请稍后重试')
+    if (child && !this.exited && graceMs > 0 && !this.stdinEnding) {
+      // 先走官方 EOF 关停，让 pi 有机会收尾并清理它启动的工具进程。
+      let unsubscribe = () => {}
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const grace = new Promise<void>((resolve) => {
+        unsubscribe = this.onExit(() => resolve())
+        timer = setTimeout(resolve, graceMs)
+      })
+      try {
+        this.endStdin()
+        await grace
+      } finally {
+        clearTimeout(timer)
+        unsubscribe()
+      }
+    }
+    if (child && !this.exited) {
+      // 保留事件与请求直到确认退出，失败时还能观察状态和重试。
+      await forceAgentProcess(child, (onExit) => this.onExit(onExit), 'pi 尚未退出，请稍后重试')
+    }
+    this.closed = true
+  }
+
+  private endStdin(): void {
+    if (this.stdinEnding) return
+    this.stdinEnding = true
+    try {
+      this.child?.stdin?.end()
+    } catch {
+      // 进程可能已退出。
+    }
   }
 
   private write(record: RpcRecord): void {
     const stdin = this.child?.stdin
-    if (!stdin) return
+    if (!stdin || this.stdinEnding) return
     try {
       stdin.write(`${JSON.stringify(record)}\n`)
     } catch (err) {

@@ -304,9 +304,9 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
   const root = createRoot(host)
   const onSend = vi.fn<(text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>>().mockResolvedValue(false)
   const onInterrupt = vi.fn()
-  const render = (text: string, canSteer = true) => act(() => root.render(
+  const render = (text: string, canSteer = true, pendingAgent?: 'codex' | 'claude' | 'pi') => act(() => root.render(
     <Composer draftKey="running-test" text={text} onChangeText={() => {}} onSend={onSend} onInterrupt={onInterrupt}
-      running sending={false} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
+      running sending={!!pendingAgent} agent={pendingAgent} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
       quoteDraft={null} onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={canSteer} />,
   ))
   const send = () => host.querySelector<HTMLButtonElement>('.qn-send-button')!
@@ -318,6 +318,12 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     expect(onInterrupt).toHaveBeenCalledOnce()
     expect(onSend).not.toHaveBeenCalled()
     expect(host.querySelector('textarea')!.value).toBe('补充')
+    for (const agent of ['codex', 'claude', 'pi'] as const) {
+      await render('补充', true, agent)
+      await act(() => host.querySelector<HTMLButtonElement>('[aria-label="停止运行"]')!.click())
+      expect(host.querySelector('textarea')!.value).toBe('补充')
+    }
+    expect(onInterrupt).toHaveBeenCalledTimes(4)
     await act(() => useMobilePreferences.setState({ runningSend: 'steer' }))
     await render('补充')
     expect(send().getAttribute('aria-label')).toBe('引导')

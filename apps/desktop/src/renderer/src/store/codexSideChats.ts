@@ -480,8 +480,11 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     },
 
     interruptSide: async () => {
-      const side = currentSideChat(get())
-      if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId)
+      const key = currentChatKey(get())
+      const side = get().sideChats[key]
+      if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId, (error) => {
+        if (get().sideChats[key]?.threadId === side.threadId) patchSide(key, { error })
+      })
     },
 
   }

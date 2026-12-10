@@ -507,7 +507,7 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     const reference = host.querySelector<HTMLButtonElement>('.qn-user-attachment[aria-label="预览 image-2.webp"]')!
     expect(reference.hasAttribute('data-qn-tip')).toBe(false)
     await act(() => reference.click())
-    const dialog = host.querySelector('dialog[open]')!
+    const dialog = host.querySelector<HTMLDialogElement>('dialog[open]')!
     const press = (key: string) => act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     const position = () => dialog.querySelector('[aria-label="图片位置"]')?.textContent
     expect(position()).toBe('2 / 2')
@@ -517,10 +517,13 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await act(() => second.dispatchEvent(new Event('load')))
     expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
     const panel = dialog.querySelector<HTMLElement>('.qn-image-preview-panel')!
-    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 690, 240))
+    const panelRect = vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 690, 240))
     await act(() => measurePreview([{ target: dialog, contentRect: new DOMRect(0, 0, 1000, 500) }]))
     const widthHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口宽度"]')!
     const heightHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口高度"]')!
+    const corners = panel.querySelectorAll<HTMLElement>('[data-preview-corner]')
+    expect(corners).toHaveLength(4)
+    expect(panel.querySelector('.qn-resizer-line, .qn-resizer-grip')).toBeNull()
     const drag = (handle: HTMLElement, dx: number, dy: number) => act(() => {
       Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() })
       for (const [type, clientX, clientY] of [['pointerdown', 0, 0], ['pointermove', dx, dy], ['pointerup', dx, dy]] as const) {
@@ -531,10 +534,22 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await act(() => widthHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
     expect(position()).toBe('2 / 2')
     expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('680px')
-    await drag(widthHandle, 55, 0)
-    await drag(heightHandle, 0, 400)
+    await drag(widthHandle, 55, 80)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('240px')
+    await drag(heightHandle, 80, 400)
     expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
     expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
+    panelRect.mockReturnValue(new DOMRect(0, 0, 800, 500))
+    await drag(corners[0]!, 80, 50)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('640px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('400px')
+    panelRect.mockReturnValue(new DOMRect(0, 0, 640, 400))
+    await drag(corners[3]!, 200, 200)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
+    await act(() => dialog.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(dialog.open).toBe(true)
     const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
     const scroll = async (deltaY: number, ctrlKey: boolean) => {
@@ -556,6 +571,7 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await click('最大化图片预览窗口')
     expect(panel.hasAttribute('data-expanded')).toBe(true)
     expect(widthHandle.isConnected).toBe(false)
+    expect(corners[0]!.isConnected).toBe(false)
     expect(zoom()).toBe('125%')
     await press('ArrowRight')
     expect(position()).toBe('2 / 2')
@@ -570,6 +586,9 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await act(() => panel.querySelector('[aria-label="调整图片预览窗口高度"]')!
       .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
     expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('')
+    await act(() => panel.querySelector('[data-preview-corner]')!
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
     expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
     await click('关闭图片预览')

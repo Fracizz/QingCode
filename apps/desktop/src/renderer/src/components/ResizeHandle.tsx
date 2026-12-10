@@ -18,6 +18,7 @@ export function ResizeHandle({
   label,
   direction = 1,
   centered = false,
+  showGrip = true,
   step = 10,
   className,
 }: {
@@ -27,11 +28,13 @@ export function ResizeHandle({
   max: number
   onChange: (value: number) => void
   onReset?: () => void
-  label: string
+  /** 同一面板对边已有键盘入口时，可省略标签来提供仅指针可操作的区域。 */
+  label?: string
   /** 1：向右/向下拖变大（左侧/顶部面板）；-1：向左/向上拖变大（右侧/底部面板）。 */
   direction?: 1 | -1
   /** 居中面板同时移动两侧边缘，尺寸变化是指针位移的两倍。 */
   centered?: boolean
+  showGrip?: boolean
   step?: number
   className?: string
 }) {
@@ -95,13 +98,14 @@ export function ResizeHandle({
 
   return (
     <div
-      role="separator"
-      tabIndex={0}
+      role={label ? 'separator' : undefined}
+      tabIndex={label ? 0 : undefined}
+      aria-hidden={label ? undefined : true}
       aria-label={label}
-      aria-orientation={orientation}
-      aria-valuenow={Math.round(value)}
-      aria-valuemin={min}
-      aria-valuemax={max}
+      aria-orientation={label ? orientation : undefined}
+      aria-valuenow={label ? Math.round(value) : undefined}
+      aria-valuemin={label ? min : undefined}
+      aria-valuemax={label ? max : undefined}
       data-orientation={orientation}
       data-active={active}
       className={cn('qn-resizer', className ?? 'relative')}
@@ -113,12 +117,16 @@ export function ResizeHandle({
       onDoubleClick={onReset}
       onKeyDown={onKeyDown}
     >
-      <span className="qn-resizer-line" aria-hidden />
-      <span className="qn-resizer-grip" aria-hidden>
-        <span />
-        <span />
-        <span />
-      </span>
+      {showGrip && (
+        <>
+          <span className="qn-resizer-line" aria-hidden />
+          <span className="qn-resizer-grip" aria-hidden>
+            <span />
+            <span />
+            <span />
+          </span>
+        </>
+      )}
     </div>
   )
 }

@@ -710,7 +710,7 @@ export function Composer({
             </Button>
             {running && (
               <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
-                aria-busy={interrupting} disabled={sending || interrupting} onClick={onInterrupt}>
+                aria-busy={interrupting} disabled={interrupting} onClick={onInterrupt}>
                 {interrupting ? <LoadingIcon size={14} /> : <span className="size-[14px] rounded-[3px] bg-current" aria-hidden />}
               </Button>
             )}
