@@ -4,7 +4,7 @@
  */
 import type { Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -184,7 +184,7 @@ function harness(options: {
     ]),
   }
   if (options.loadSdk) mockSdk.query.mockImplementation(deps.query)
-  const bridge = new ClaudeBridge(hub, '0.0.1', {
+  const bridge = new ClaudeBridge(hub, {
     deps: options.loadSdk ? undefined : deps,
     sessionReader: options.sessionReader,
     stateDir: options.stateDir,
@@ -280,6 +280,107 @@ it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共
   } finally {
     now.mockRestore()
     h.bridge.shutdown()
+  }
+})
+
+it('Claude 存储路径优先使用会话 Hook，重启后仍能定位文件名不同的历史', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-transcript-hook-'))
+  const profile = path.join(root, 'profile')
+  const project = path.join(profile, 'projects', '-work')
+  const transcript = path.join(project, 'native-transcript.jsonl')
+  const readMessages = vi.fn(async () => [])
+  const sessionReader = () => ({ listSessions: async () => [], getSessionMessages: readMessages,
+    getSessionInfo: async (id: string) => ({ sessionId: id, cwd: '/work' }) })
+  const h = harness({ stateDir: root, sessionReader })
+  const restarted = harness({ stateDir: root, sessionReader })
+  try {
+    mkdirSync(project, { recursive: true })
+    await h.bridge.open({ claudeConfigDir: profile })
+    request(h, 'start', 'thread/start', { cwd: '/work' })
+    const { thread: { id } } = (await response(h, 'start')).result as { thread: { id: string } }
+    const params = { threadId: id, includeTurns: false, qingcodeStoragePathOnly: true }
+    request(h, 'unsaved', 'thread/read', params)
+    expect((await response(h, 'unsaved')).result).toMatchObject({ thread: { id, path: null } })
+    expect(h.queries).toHaveLength(0)
+
+    request(h, 'send', 'turn/start', { threadId: id, input: [{ type: 'text', text: '你好' }] })
+    await response(h, 'send')
+    const hooks = h.queries[0]!.options!.hooks!
+    const start = hooks.SessionStart![0]!.hooks[0]!
+    const submit = hooks.UserPromptSubmit![0]!.hooks[0]!
+    const event = { session_id: id, cwd: '/work', transcript_path: transcript }
+    const hookOptions = { signal: new AbortController().signal }
+    const renamed = path.join(project, `${id}.jsonl`)
+    writeFileSync(renamed, '')
+    writeFileSync(transcript, '')
+    await start({ ...event, hook_event_name: 'SessionStart', source: 'startup', agent_id: 'child' }, undefined, hookOptions)
+    request(h, 'child', 'thread/read', params)
+    expect((await response(h, 'child')).result).toMatchObject({ thread: { path: renamed } })
+
+    await expect(submit({ ...event, hook_event_name: 'UserPromptSubmit', prompt: '你好' }, undefined, hookOptions)).resolves.toEqual({})
+    request(h, 'live', 'thread/read', params)
+    expect((await response(h, 'live')).result).toMatchObject({ thread: { id, path: transcript, turns: [] } })
+
+    h.bridge.shutdown()
+    await restarted.bridge.open({ claudeConfigDir: profile })
+    request(restarted, 'remembered', 'thread/read', params)
+    expect((await response(restarted, 'remembered')).result).toMatchObject({ thread: { id, path: transcript } })
+    expect(restarted.queries).toHaveLength(0)
+    expect(readMessages).not.toHaveBeenCalled()
+  } finally {
+    h.bridge.shutdown()
+    restarted.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('Claude 历史只匹配当前配置的普通会话文件，重复文件和临时对话没有可用路径', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-transcript-lookup-'))
+  const profile = path.join(root, 'current')
+  const alternative = path.join(root, 'other')
+  const id = '00000000-0000-4000-8000-000000000123'
+  const info = vi.fn(async (sessionId: string) => sessionId === id ? { sessionId, cwd: '/worktree' } : undefined)
+  const messages = vi.fn(async () => [])
+  const sessionReader = () => ({ listSessions: async () => [], getSessionInfo: info, getSessionMessages: messages })
+  const h = harness({ sessionReader })
+  const readPath = async (requestId: string, threadId = id) => {
+    request(h, requestId, 'thread/read', { threadId, includeTurns: false, qingcodeStoragePathOnly: true })
+    return response(h, requestId)
+  }
+  const file = (directory: string, project: string, sessionId = id) => {
+    const bucket = path.join(directory, 'projects', project)
+    mkdirSync(bucket, { recursive: true })
+    return path.join(bucket, `${sessionId}.jsonl`)
+  }
+  try {
+    const outside = file(alternative, '-outside')
+    writeFileSync(outside, '')
+    await h.bridge.open({ claudeConfigDir: profile })
+    expect((await readPath('outside')).result).toMatchObject({ thread: { path: null } })
+    const saved = file(profile, `${'x'.repeat(200)}-hash`)
+    writeFileSync(saved, '')
+    expect((await readPath('found')).result).toMatchObject({ thread: { path: saved } })
+
+    const second = file(profile, '-moved-worktree')
+    if (process.platform !== 'win32') {
+      symlinkSync(outside, second)
+      expect((await readPath('symlink')).result).toMatchObject({ thread: { path: saved } })
+      rmSync(second)
+    }
+    writeFileSync(second, '')
+    expect((await readPath('duplicate')).result).toMatchObject({ thread: { path: null } })
+    expect((await readPath('invalid', '../not-a-session')).error).toMatchObject({ code: -32602 })
+    expect(info).toHaveBeenCalledExactlyOnceWith(id)
+
+    request(h, 'temporary', 'thread/start', { cwd: '/work', ephemeral: true })
+    const { thread: { id: ephemeralId } } = (await response(h, 'temporary')).result as { thread: { id: string } }
+    writeFileSync(file(profile, '-work', ephemeralId), '')
+    expect((await readPath('temporary-path', ephemeralId)).result).toMatchObject({ thread: { ephemeral: true, path: null } })
+    expect(h.queries).toHaveLength(0)
+    expect(messages).not.toHaveBeenCalled()
+  } finally {
+    h.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
@@ -698,7 +799,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       for (const index of [0, 1]) {
         query.emit({
           type: 'system', subtype: 'task_notification', uuid: `event-${index}`, task_id: 'task1',
-          status: 'completed', summary: '后台检查',
+          status: 'completed', summary: '后台检查', ...(index === 0 ? { run_id: 'run-0' } : {}),
         })
       }
       for (const index of [0, 1]) {
@@ -709,7 +810,10 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
           '<output-file>C:\\Temp\\task1.output</output-file>', '<status>completed</status>',
           `<summary>${summary}</summary>`, '<note>可继续运行</note>', `<result>${result}</result>`, '</task-notification>',
         ].join('\n')
-        const delivery = { type: 'user', uuid: `delivery-${index}`, message: { role: 'user', content: [{ type: 'text', text: content }] } }
+        const delivery = {
+          type: 'user', uuid: `delivery-${index}`, message: { role: 'user', content: [{ type: 'text', text: content }] },
+          ...(index === 0 ? { origin: { kind: 'task-notification', runId: 'run-0' } } : {}),
+        }
         query.emit(delivery)
         transcript.push(delivery)
       }
@@ -719,8 +823,8 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(updates[0]?.id).toBe(updates[2]?.id)
       expect(updates[1]?.id).toBe(updates[3]?.id)
       expect(updates[2]?.id).not.toBe(updates[3]?.id)
-      expect(updates[2]).toMatchObject({ type: 'backgroundTaskNotification', status: 'completed', result: '**结果 1**' })
-      expect(updates[3]).toMatchObject({ type: 'backgroundTaskNotification', status: 'completed', result: '**结果 2**' })
+      expect(updates[2]).toMatchObject({ type: 'backgroundTaskNotification', taskId: 'task1', runId: 'run-0', status: 'completed', result: '**结果 1**' })
+      expect(updates[3]).toMatchObject({ type: 'backgroundTaskNotification', taskId: 'task1', status: 'completed', result: '**结果 2**' })
       expect(h.recv.filter(({ msg }) => msg.method === 'turn/started')).toHaveLength(1)
 
       request(h, 'read', 'thread/read', { threadId })
@@ -1890,6 +1994,25 @@ describe('Claude 会话空闲状态', () => {
     }
   })
 
+  it('清除父会话标识且不另设入口标签，并禁用 Artifact 工具', async () => {
+    vi.stubEnv('CLAUDE_CODE_ENTRYPOINT', 'cli')
+    vi.stubEnv('CLAUDECODE', '1')
+    vi.stubEnv('CLAUDE_CODE_SSE_PORT', '12345')
+    vi.stubEnv('CLAUDE_AGENT_SDK_VERSION', '0.0.1')
+    const h = harness()
+    try {
+      const { query } = await startedTurn(h)
+      const env = query.options?.env ?? {}
+      for (const key of ['CLAUDE_CODE_ENTRYPOINT', 'CLAUDECODE', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']) {
+        expect(env).not.toHaveProperty(key)
+      }
+      expect(query.options?.disallowedTools).toEqual(['Artifact', 'ArtifactComments', 'ArtifactData'])
+    } finally {
+      h.bridge.shutdown()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('普通轮次等待结果，自行开始的轮次可由空闲状态收尾', async () => {
     const h = harness()
     try {
@@ -1924,6 +2047,79 @@ describe('Claude 会话空闲状态', () => {
       query.emit(idle)
       await sleep(30)
       expect(h.bridge.activeTurns).toBe(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('后台任务通知触发续跑时，收到运行状态即开轮次，重试提示归入该轮，空闲时收尾', async () => {
+    const h = harness()
+    try {
+      const { query, notes } = await startedTurn(h)
+      query.emit({ type: 'result', subtype: 'success' })
+      query.emit(idle)
+      await until(() => h.bridge.activeTurns === 0)
+
+      query.emit({ type: 'system', subtype: 'task_notification', task_id: 'build', status: 'completed', summary: '编译完成' })
+      query.emit(running)
+      await until(() => notes('turn/started').length === 2)
+      const autoId = (notes('turn/started')[1]!.turn as Json).id
+      expect(h.bridge.activeTurns).toBe(1)
+
+      // 首个输出前的重试提示也要带上轮次，客户端才能显示“正在重试”。
+      query.emit({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: 529, error: 'overloaded' })
+      await until(() => notes('error').length === 1)
+      expect(notes('error')[0]).toMatchObject({ turnId: autoId, willRetry: true })
+
+      query.emit(messageStart())
+      query.emit({ type: 'assistant', message: { id: 'auto-msg', content: [{ type: 'text', text: '编译通过' }] } })
+      await until(() => notes('item/completed').some((params) => params.turnId === autoId))
+      expect(notes('turn/started')).toHaveLength(2)
+
+      query.emit(idle)
+      await until(() => h.bridge.activeTurns === 0)
+      expect(notes('turn/completed')[1]).toMatchObject({ turn: { id: autoId, status: 'completed' } })
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('运行状态开出的轮次中用户发送并入该轮，等实际结果收尾', async () => {
+    const h = harness()
+    try {
+      const { threadId, query, notes } = await startedTurn(h)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => h.bridge.activeTurns === 0)
+      query.emit(running)
+      await until(() => notes('turn/started').length === 2)
+      const autoId = (notes('turn/started')[1]!.turn as Json).id
+
+      request(h, 'append', 'turn/start', { threadId, input: [{ type: 'text', text: '全部做完了？' }] })
+      const appended = (await response(h, 'append')).result as { turn: Json }
+      expect(appended.turn.id).toBe(autoId)
+      expect(notes('turn/started')).toHaveLength(2)
+
+      query.emit(idle)
+      await sleep(30)
+      expect(h.bridge.activeTurns).toBe(1)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => h.bridge.activeTurns === 0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('用户轮次进行中的运行状态不另开轮次', async () => {
+    const h = harness()
+    try {
+      const { query, notes } = await startedTurn(h)
+      query.emit(running)
+      await sleep(30)
+      expect(notes('turn/started')).toHaveLength(1)
+      query.emit({ type: 'result', subtype: 'success' })
+      query.emit(idle)
+      await until(() => h.bridge.activeTurns === 0)
+      expect(notes('turn/started')).toHaveLength(1)
     } finally {
       h.bridge.shutdown()
     }

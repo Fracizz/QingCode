@@ -17,10 +17,10 @@ import {
 import { asRecord, isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { projectCodexPluginInventory } from './codexPlugins'
+import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codexBackgroundTerminals'
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
 import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
-import { VERSION } from './version'
 
 interface InitDeferred {
   id: string
@@ -36,7 +36,7 @@ type StartingTurn = {
   suggestion?: ReturnType<CodexPromptSuggestions['begin']>
 }
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
-type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read' | 'thread/sample' | 'thread/sample/cancel'
+type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
 
 export interface CodexCommand {
   command: string
@@ -106,9 +106,14 @@ export class CodexHost extends JsonRpcAgentHost {
   private shuttingDown = false
   private mcpReload: Promise<Record<string, never>> | null = null
   private experimentalSuggestions = false
+  private experimentalBackgroundTerminals = false
   private readonly ephemeralThreads = new Set<string>()
   private readonly suggestions = new CodexPromptSuggestions(
     (params, signal) => this.requestManaged('thread/sample', params, 12_000, signal),
+    (message) => this.emit(message),
+  )
+  private readonly terminals = new CodexBackgroundTerminals(
+    (method, params, timeout) => this.requestManaged(method, params, timeout),
     (message) => this.emit(message),
   )
 
@@ -117,14 +122,26 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   get promptSuggestionsAvailable(): boolean {
-    if (!this.experimentalSuggestions || !this.initDone) return false
+    return this.experimentalSuggestions && this.supportsExperimentalMethods
+  }
+
+  get backgroundTasksAvailable(): boolean {
+    return this.experimentalBackgroundTerminals && this.supportsExperimentalMethods && !this.terminals.unsupported
+  }
+
+  get backgroundTasks(): number { return this.terminals.count }
+
+  backgroundTaskSnapshot() { return this.terminals.snapshot() }
+
+  private get supportsExperimentalMethods(): boolean {
+    if (!this.initDone) return false
     const userAgent = asRecord(this.initializeResult)?.userAgent
     const version = typeof userAgent === 'string' ? /\b(\d+)\.(\d+)\.\d+/.exec(userAgent) : null
     return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 172)
   }
 
-  constructor(hub: AgentHostHub, version: string = VERSION, options: { stateDir?: string } = {}) {
-    super(hub, version, 'codex app-server', 'codex', options.stateDir)
+  constructor(hub: AgentHostHub, options: { stateDir?: string } = {}) {
+    super(hub, 'codex app-server', 'codex', options.stateDir)
   }
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
@@ -138,7 +155,7 @@ export class CodexHost extends JsonRpcAgentHost {
       }
       if (this.initCounter > 0 && this.codexHome !== directory) {
         if (this.child) {
-          if (this.activeTurns > 0 || this.hasPendingTurns) {
+          if (this.activeTurns > 0 || this.hasPendingTurns || this.backgroundTasks > 0) {
             throw new AgentHostError('config_dir_busy', 'Codex 正在运行，请在当前轮次结束后再切换配置目录')
           }
           await this.replaceChild(this.child)
@@ -147,7 +164,7 @@ export class CodexHost extends JsonRpcAgentHost {
       }
       if (this.shuttingDown) throw new Error('server 正在退出')
       if (!this.child) {
-        this.start(options.codexPath, directory, options.codexPromptSuggestions === true)
+        this.start(options, directory)
         this.configuredPath = executable
       }
       const init = this.init
@@ -316,8 +333,8 @@ export class CodexHost extends JsonRpcAgentHost {
     return this.suggestions.history(result, threadId)
   }
 
-  private start(codexPath: unknown, directory: string | undefined, experimentalSuggestions: boolean): void {
-    const spec = resolveCodexCommand(codexPath)
+  private start(options: AgentOpenOptions, directory: string | undefined): void {
+    const spec = resolveCodexCommand(options.codexPath)
     const child = spawn(spec.command, spec.args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -326,7 +343,8 @@ export class CodexHost extends JsonRpcAgentHost {
       env: agentConfigEnv(process.env, 'CODEX_HOME', directory),
     })
     this.child = child
-    this.experimentalSuggestions = experimentalSuggestions
+    this.experimentalSuggestions = options.codexPromptSuggestions === true
+    this.experimentalBackgroundTerminals = options.codexBackgroundTasks === true
     this.codexHome = directory
     this.stdoutRemainder = ''
     this.skippingStdoutLine = false
@@ -359,8 +377,9 @@ export class CodexHost extends JsonRpcAgentHost {
       id: initId,
       method: 'initialize',
       params: {
-        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: this.version },
-        ...(experimentalSuggestions ? { capabilities: { experimentalApi: true } } : {}),
+        // 握手版本使用固定值，避免随 QingCode 发行版本和构建哈希变化。
+        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+        ...(this.experimentalSuggestions || this.experimentalBackgroundTerminals ? { capabilities: { experimentalApi: true } } : {}),
       },
     })
   }
@@ -486,6 +505,10 @@ export class CodexHost extends JsonRpcAgentHost {
     if (msg.method === 'thread/started') {
       this.trackEphemeralThread(params?.thread)
     } else if (typeof threadId === 'string') {
+      if (this.backgroundTasksAvailable && (msg.method === 'turn/started' || msg.method === 'turn/completed')) {
+        this.terminals.turnChanged(threadId, msg.method === 'turn/started')
+      }
+      if (msg.method === 'thread/closed' || msg.method === 'thread/deleted') this.terminals.remove(threadId)
       if (msg.method === 'turn/completed') {
         const turn = asRecord(params?.turn)
         if (typeof turn?.id === 'string') this.suggestions.completed(threadId, turn.id, turn.status)
@@ -507,6 +530,14 @@ export class CodexHost extends JsonRpcAgentHost {
       return null
     }
     if (typeof msg.id !== 'string') return msg
+    if (msg.method === 'qingcode/backgroundTasks/list' || msg.method === 'qingcode/backgroundTasks/stop') {
+      this.handleBackgroundTaskRequest(msg.id, msg.method, asRecord(msg.params))
+      return null
+    }
+    if (typeof msg.method === 'string' && msg.method.startsWith('thread/backgroundTerminals/') && !this.managedRequests.has(msg.id)) {
+      this.emit({ id: msg.id, error: { code: -32601, message: 'Method not found' } })
+      return null
+    }
     if ((msg.method === 'thread/sample' || msg.method === 'thread/sample/cancel') && !this.managedRequests.has(msg.id)) {
       this.emit({ id: msg.id, error: { code: -32601, message: 'Method not found' } })
       return null
@@ -553,6 +584,30 @@ export class CodexHost extends JsonRpcAgentHost {
     return { ...msg, params }
   }
 
+  private handleBackgroundTaskRequest(id: string, method: string, params: Record<string, unknown> | null): void {
+    if (!this.backgroundTasksAvailable) {
+      this.emit({ id, error: { code: -32601, message: 'Method not found' } })
+      return
+    }
+    const threadId = params?.threadId
+    const taskId = params?.taskId
+    const stopping = method === 'qingcode/backgroundTasks/stop'
+    if (typeof threadId !== 'string' || !threadId.trim() || (stopping && (typeof taskId !== 'string' || !taskId.trim()))) {
+      this.emit({ id, error: { code: -32602, message: 'Invalid params' } })
+      return
+    }
+    const action = stopping && typeof taskId === 'string'
+      ? this.terminals.stop(threadId, taskId).then(() => ({}))
+      : this.terminals.list(threadId).then((tasks) => ({ tasks }))
+    void action.then((result) => this.emit({ id, result }), (error: unknown) => {
+      const unsupported = error instanceof AgentHostError && error.code === 'agent_method_unsupported'
+      this.emit({ id, error: {
+        code: unsupported ? -32601 : -32000,
+        message: unsupported ? 'Method not found' : 'Codex 未能完成操作，请刷新后重试',
+      } })
+    })
+  }
+
   private readThreadAccess(result: unknown): void {
     if (!isRecord(result) || !isRecord(result.thread)) return
     this.trackEphemeralThread(result.thread)
@@ -579,6 +634,7 @@ export class CodexHost extends JsonRpcAgentHost {
     }
     this.managedRequests.clear()
     this.suggestions.clear()
+    this.terminals.clear()
     this.ephemeralThreads.clear()
     this.loadingThreads.clear()
     this.startingTurns.clear()

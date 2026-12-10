@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Download } from 'lucide-react'
+import { agentAuthStatusLabel, t, translateMessage } from '@qn/codex-client'
+import type { AgentInstallResult, AgentInstallSource } from '@qn/protocol'
+import type { AgentKind, AgentPrefs } from '../../../../shared/backendApi'
+import { AGENTS, agentLabel } from '../../lib/agents'
+import { queryAgentAuth } from '../../lib/agentAuth'
+import { friendlyError } from '../../lib/errors'
+import { useTargets } from '../../store/targets'
+import { AgentInstallDialog } from '../../features/settings/AgentInstallDialog'
+import { SETTINGS_AGENT_INFO, agentPrefs } from '../../features/settings/settingsModel'
+import { useSettings } from '../../features/settings/settingsStore'
+import { serverCall } from '../../features/workspace/serverCall'
+import { AgentIcon } from '../AgentIcon'
+import { RefreshIcon } from '../LoadingIcon'
+import { targetDisplayName } from '../targetName'
+import { Badge } from '../ui'
+import { FirstRunSteps } from './FirstRunPane'
+import {
+  firstRunAgentNeedsLogin,
+  firstRunAgentUsable,
+  firstRunDefaultAgent,
+  type FirstRunAgentCheck,
+} from './firstRunAgents'
+
+type Checks = Partial<Record<AgentKind, FirstRunAgentCheck>>
+
+/**
+ * 首次使用第二步：检查项目所在电脑上的 Agent。
+ * 只运行 --version 和官方认证状态查询；安装复用设置页的安装弹窗，登录只展示官方命令，由用户本人完成。
+ */
+export function FirstRunAgentsPane({ targetId, onDone }: {
+  targetId: string
+  /** agent 为选中的默认 Agent；跳过时为 undefined */
+  onDone: (agent?: AgentKind) => void
+}) {
+  const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
+  const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
+  const settings = useSettings((s) => s.settings)
+  const settingsLoaded = useSettings((s) => s.loaded)
+  const update = useSettings((s) => s.update)
+  const [checks, setChecks] = useState<Checks>({})
+  const [checking, setChecking] = useState(false)
+  const [chosen, setChosen] = useState<AgentKind>()
+  const [installing, setInstalling] = useState<AgentKind>()
+  const installTrigger = useRef<HTMLButtonElement>(null)
+  const targetName = target ? targetDisplayName(target) : t('本机')
+  const installSource: AgentInstallSource = settings.general.agentInstallSource ?? 'official'
+  const visible = AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled)
+
+  const checkOne = useCallback(async (agent: AgentKind): Promise<FirstRunAgentCheck> => {
+    const prefs = agentPrefs(useSettings.getState().settings, targetId, agent)
+    try {
+      const path = prefs.path?.trim()
+      const probe = await serverCall(targetId, 'agent.probe', { agent, ...(path ? { path } : {}) })
+      if (!probe.found) return { found: false }
+      // pi 的认证取决于提供方，首次使用时还不知道，交给官方程序提示。
+      const auth = agent === 'pi' ? undefined : await queryAgentAuth(targetId, agent, prefs, undefined, true)
+      return { found: true, ...(probe.version ? { version: probe.version } : {}), ...(auth ? { auth } : {}) }
+    } catch (err) {
+      return { error: translateMessage(friendlyError(err, t('检测失败'))) }
+    }
+  }, [targetId])
+
+  const checkAll = useCallback(async () => {
+    setChecking(true)
+    try {
+      const agents = AGENTS.filter((agent) => agentPrefs(useSettings.getState().settings, targetId, agent).enabled)
+      const entries = await Promise.all(agents.map(async (agent) => [agent, await checkOne(agent)] as const))
+      setChecks(Object.fromEntries(entries))
+    } finally {
+      setChecking(false)
+    }
+  }, [checkOne, targetId])
+
+  useEffect(() => {
+    if (ready && settingsLoaded) void checkAll()
+  }, [ready, settingsLoaded, checkAll])
+
+  const handleInstalled = (agent: AgentKind, result: AgentInstallResult) => {
+    setInstalling(undefined)
+    // 自动解析不到时保存刚装好的可执行文件路径，与设置页行为一致。
+    if (!result.autoResolved) {
+      const entry = { [agent]: { path: result.path } } as Partial<Record<AgentKind, Partial<AgentPrefs>>>
+      void update({ agents: { [targetId]: entry } })
+    }
+    setChecks((current) => ({ ...current, [agent]: { found: true, ...(result.version ? { version: result.version } : {}) } }))
+    void checkOne(agent).then((check) => setChecks((current) => ({ ...current, [agent]: check })))
+  }
+
+  const selected = firstRunDefaultAgent(visible, checks, chosen)
+  const installInfo = SETTINGS_AGENT_INFO.find((info) => info.id === installing)
+
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-2 pb-6 pt-5 text-center">
+      <FirstRunSteps current={2} />
+      <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('检查 Agent')}</h1>
+      <p className="mt-2 max-w-lg text-ui-lg text-qn-muted">
+        {t('对话需要「{target}」上至少有一种 Agent 已安装并登录。', { target: targetName })}
+      </p>
+
+      <ul aria-label={t('Agent 检查结果')} className="mt-6 grid w-full max-w-lg gap-2 text-left">
+        {visible.map((agent) => {
+          const check = checks[agent]
+          const info = SETTINGS_AGENT_INFO.find((item) => item.id === agent)
+          const usable = firstRunAgentUsable(agent, check)
+          const needsLogin = firstRunAgentNeedsLogin(agent, check)
+          return (
+            <li key={agent} className="rounded-xl border border-qn-outline bg-qn-inset px-4 py-3">
+              <div className="flex items-center gap-3">
+                <AgentIcon agent={agent} size={20} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-medium text-qn-text">
+                    {agentLabel(agent)}
+                    {selected === agent && <Badge tone="accent">{t('默认')}</Badge>}
+                  </div>
+                  <div className="mt-0.5 truncate text-ui-sm text-qn-muted">{statusText(agent, check, ready, checking)}</div>
+                </div>
+                {check?.found === false && ready && (
+                  <button
+                    type="button"
+                    className="qn-button-subtle flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+                    disabled={checking || !settingsLoaded}
+                    onClick={(event) => {
+                      installTrigger.current = event.currentTarget
+                      setInstalling(agent)
+                    }}
+                  >
+                    <Download size={13} aria-hidden />{t('安装')}
+                  </button>
+                )}
+                {usable && selected !== agent && (
+                  <button
+                    type="button"
+                    className="qn-button-subtle shrink-0 px-2.5 py-1 text-ui-sm"
+                    onClick={() => setChosen(agent)}
+                  >
+                    {t('设为默认')}
+                  </button>
+                )}
+                {usable && selected === agent && <Check size={16} className="shrink-0 text-qn-ok" aria-hidden />}
+              </div>
+              {(needsLogin || (agent === 'pi' && check?.found === true)) && info && (
+                <p className="mt-2 border-t border-qn-card-divider pt-2 text-ui-sm leading-5 text-qn-muted">
+                  {info.loginPrefix}{' '}
+                  <code className="rounded-md bg-qn-fg/[0.06] px-1 py-0.5 font-mono text-ui-sm text-qn-text">{info.loginCommand}</code>{' '}
+                  {info.loginSuffix}
+                  {needsLogin && <span className="block">{t('完成后点「重新检测」。')}</span>}
+                </p>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+
+      <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">
+        {t('检测只运行 --version 并通过官方程序查询登录状态，不读取凭据。登录由你本人在官方程序中完成。')}
+      </p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <button
+          type="button"
+          className="qn-button-subtle flex items-center gap-1.5"
+          disabled={!ready || checking || !settingsLoaded}
+          onClick={() => void checkAll()}
+        >
+          <RefreshIcon size={14} loading={checking} />{t('重新检测')}
+        </button>
+        {selected ? (
+          <button type="button" className="qn-button" onClick={() => onDone(selected)}>{t('开始对话')}</button>
+        ) : (
+          <button type="button" className="qn-button-subtle" onClick={() => onDone()}>{t('跳过，稍后在设置中处理')}</button>
+        )}
+      </div>
+
+      {installing && installInfo && (
+        <AgentInstallDialog
+          targetId={targetId}
+          targetName={targetName}
+          info={installInfo}
+          source={installSource}
+          onSourceChange={(source) => void update({ general: { agentInstallSource: source } })}
+          onInstalled={(result) => handleInstalled(installing, result)}
+          onClose={() => setInstalling(undefined)}
+          returnFocus={installTrigger}
+        />
+      )}
+    </div>
+  )
+}
+
+function statusText(agent: AgentKind, check: FirstRunAgentCheck | undefined, ready: boolean, checking: boolean): string {
+  if (!ready) return t('等待连接后检测')
+  if (!check) return checking ? t('检测中…') : t('等待连接后检测')
+  if (check.error) return check.error
+  if (!check.found) return t('未安装')
+  const installed = check.version ? t('已安装 · {version}', { version: check.version }) : t('已安装')
+  if (agent === 'pi') return t('{status} · 认证跟随所选提供方', { status: installed })
+  return check.auth ? `${installed} · ${agentAuthStatusLabel(check.auth)}` : installed
+}

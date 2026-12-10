@@ -59,7 +59,8 @@ final class NativeFileRules {
       String host = uri.getHost().toLowerCase(Locale.ROOT);
       boolean allowed = github
         ? "github.com".equals(host) || "release-assets.githubusercontent.com".equals(host) || "objects.githubusercontent.com".equals(host)
-        : "gitee.com".equals(host) || "giteeusercontent.com".equals(host) || host.endsWith(".giteeusercontent.com")
+        : "gitee.com".equals(host) || "foruda.gitee.com".equals(host)
+          || "giteeusercontent.com".equals(host) || host.endsWith(".giteeusercontent.com")
           || "gitee-objects.oschina.net".equals(host);
       return allowed ? uri : null;
     } catch (IllegalArgumentException ignored) {

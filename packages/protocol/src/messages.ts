@@ -3,11 +3,14 @@ import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
 import type { PluginMethods } from './plugins'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
-import { PROTOCOL_VERSION } from './constants'
+import type { AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
+import type { SystemProcessesResult } from './systemProcesses'
+import { isProtocolNumber } from './protocolCompat'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
 import type { JsonRpcId } from './jsonrpc'
 
-export type ClientInfo = { name: string; version: string }
+/** builtAt：客户端携带的 Server 构建时间（毫秒），供目标机判断替换请求的先后；旧客户端不带。 */
+export type ClientInfo = { name: string; version: string; builtAt?: number }
 export type WireError = { code: string | number; message: string }
 
 /** §11.2：缺省 agent 等同 codex，旧客户端不带该字段仍按 codex 处理。 */
@@ -28,15 +31,19 @@ export function parseAgent(x: unknown): AgentKind | null {
 
 export type Hello = {
   t: 'hello'
-  protocol: typeof PROTOCOL_VERSION
+  /** 客户端支持的最高协议号 */
+  protocol: number
   token: string
   client: ClientInfo
 }
 
 export type Welcome = {
   t: 'welcome'
-  protocol: typeof PROTOCOL_VERSION
+  /** 本连接协商后的协议号 */
+  protocol: number
   serverVersion: string
+  /** Server 构建时间（毫秒）；旧 Server 不带 */
+  builtAt?: number
   pid: number
 }
 
@@ -54,6 +61,7 @@ export type BackgroundTask = {
   id: string
   type: string
   description: string
+  itemId?: string
   runId?: string
   parentTaskId?: string
   progress?: { summary?: string; lastTool?: string; toolCalls?: number }
@@ -83,7 +91,7 @@ export type WireMessage = ClientMessage | ServerMessage
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 
 export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, PluginMethods {
-  ping: { params: void; result: { serverVersion: string; protocol: number } }
+  ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
   'system.metrics': {
     params: void
     result: {
@@ -93,6 +101,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       memoryTotal: number
     }
   }
+  /** 全机进程树的 CPU/内存按终端、对话 Agent、服务自身归集；不含进程名与命令行。 */
+  'system.processes': { params: Record<string, never> | undefined; result: SystemProcessesResult }
   'fs.home': { params: void; result: { path: string } }
   'fs.list': {
     params: { path: string; dirsOnly?: boolean }
@@ -109,6 +119,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       piPath?: string
       codexHome?: string
       codexPromptSuggestions?: boolean
+      codexBackgroundTasks?: boolean
       claudeConfigDir?: string
       agent?: AgentKind
     }
@@ -132,7 +143,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   'codex.status': {
     params: { agent?: AgentKind }
-    result: { running: boolean; pid?: number; activeTurns: number }
+    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean }
   }
   'codex.mcpReload': {
     params: { codexHome?: string }
@@ -149,8 +160,16 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }
+  /** Agent CLI 新版本提示：本地 --version 加 registry 查询（每天最多联网一次），不启动会话、不自动升级。 */
+  'agent.updates': { params: AgentUpdatesParams; result: AgentUpdatesResult }
+  /** 用户确认后在目标机执行官方升级命令（白名单），以升级后的版本判定成败；仅本机 IPC（含 SSH 转发）可用。 */
+  'agent.update': { params: AgentUpdateParams; result: AgentUpdateResult }
   'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
+  /** Agent 经 `qn notify` 请求提醒用户；daemon 广播 evt `ui.notify`。 */
+  'ui.notify': { params: UiNotifyParams; result: { delivered: number } }
+  /** Agent 经 `qn open` 请求在编辑器中打开文件；daemon 广播 evt `ui.open`。 */
+  'ui.open': { params: UiOpenParams; result: { delivered: number } }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
   'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }
   'thread.unread.set': {
@@ -174,6 +193,12 @@ export type ThreadAttentionEntry = {
 }
 export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { entry: ThreadAttentionEntry | null }
 
+export type UiNotifyParams = { title?: string; body: string }
+export type UiOpenParams = { path: string; line?: number; column?: number }
+/** evt `ui.notify` / `ui.open` 的载荷与请求参数相同。 */
+export type UiNotifyEvt = UiNotifyParams
+export type UiOpenEvt = UiOpenParams
+
 export type ServerMethod = keyof ServerMethods
 export type ServerParams<M extends ServerMethod> = ServerMethods[M]['params']
 export type ServerResult<M extends ServerMethod> = ServerMethods[M]['result']
@@ -182,7 +207,8 @@ export function parseClientMessage(x: unknown): ClientMessage | null {
   if (!isRecord(x)) return null
   switch (x.t) {
     case 'hello':
-      if (x.protocol !== PROTOCOL_VERSION) return null
+      // 是否兼容由协商决定，这里只校验形状。
+      if (!isProtocolNumber(x.protocol)) return null
       if (!isString(x.token)) return null
       if (!isRecord(x.client) || !isString(x.client.name) || !isString(x.client.version)) {
         return null
@@ -205,7 +231,7 @@ export function parseServerMessage(x: unknown): ServerMessage | null {
   if (!isRecord(x)) return null
   switch (x.t) {
     case 'welcome':
-      if (x.protocol !== PROTOCOL_VERSION) return null
+      if (!isProtocolNumber(x.protocol)) return null
       if (!isString(x.serverVersion) || !isNumber(x.pid)) return null
       return x as unknown as ServerMessage
     case 'res':

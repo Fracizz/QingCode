@@ -85,7 +85,8 @@ describe('fs.stat / fs.read', () => {
     expect(result.mtimeMs).toBeGreaterThan(0)
   })
 
-  it('文件被原子替换时正文和编码仍来自同一已打开的版本', async () => {
+  // Windows 上已打开的文件不能被改名覆盖（EPERM），这种原子替换只会在 POSIX 上发生。
+  it.skipIf(process.platform === 'win32')('文件被原子替换时正文和编码仍来自同一已打开的版本', async () => {
     const fake = fakeCtx()
     const dir = tempDir()
     const file = path.join(dir, 'original.txt')

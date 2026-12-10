@@ -4,14 +4,14 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
-const targets: Target[] = [
+const targets = [
   { id: 'local', name: '本机', kind: 'local' },
   { id: 'ssh', name: 'CI', kind: 'ssh', host: 'ci.test', port: 22, username: 'runner', auth: { kind: 'agent' } },
-]
+] satisfies [Target, Target]
 const thread = (project: Project, patch: Partial<WorkspaceThread> = {}): WorkspaceThread => ({
   id: 'same-id',
   agent: 'codex',
@@ -129,6 +129,49 @@ describe('移动工作台', () => {
     }
   })
 
+  it('按配对电脑迁移旧的活动优先选择，并保存最近更新或固定顺序', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const first: Connection = { id: 'first', name: '电脑', host: 'localhost', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const second = { ...first, id: 'second', host: 'other.test' }
+    await gateway.storageSet('workspace.sessions', JSON.stringify({
+      [first.id]: { fingerprint: first.fp, activityPriority: [[workspaceProjectKey(laptop), 4]] },
+      [second.id]: { fingerprint: second.fp, activityPriority: [] },
+    }))
+    setGateway(gateway)
+    useApp.setState({ connections: [first, second], activeId: first.id, eventsConnected: false })
+    useWorkspace.setState({ sortByRecentUpdate: {} })
+    let stop = startWorkspaceObserver()
+    const sortOptions = () => useWorkspace.getState().sortByRecentUpdate
+    const reopen = () => {
+      stop()
+      useWorkspace.setState({ sortByRecentUpdate: {} })
+      stop = startWorkspaceObserver()
+    }
+    try {
+      await vi.waitFor(() => expect(sortOptions()).toEqual({ [first.id]: true, [second.id]: true }))
+
+      // 启动时旧快照还在读取，用户此时切回固定顺序应以新选择为准。
+      reopen()
+      setWorkspaceSortByRecentUpdate(first.id, false)
+      await vi.waitFor(async () => {
+        const saved = JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
+        expect(saved[first.id]?.sortByRecentUpdate).toBe(false)
+        expect(saved[second.id]?.sortByRecentUpdate).toBe(true)
+        expect(saved[first.id].activityPriority).toBeUndefined()
+      })
+      reopen()
+      await vi.waitFor(() => expect(sortOptions()).toEqual({ [first.id]: false, [second.id]: true }))
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
   it('立即保存已读到的历史，重开后电脑离线也能按原项目分组', async () => {
     const gateway = createGateway()
     const app = useApp.getState()
@@ -181,6 +224,53 @@ describe('移动工作台', () => {
     } finally {
       stop()
       vi.useRealTimers()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it.each(['删除通知', '刷新目标列表'])('%s 清理当前电脑的项目与三个 Agent 的会话缓存', async (trigger) => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const conn: Connection = { id: 'removal', name: '电脑', host: 'localhost', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const kept = { ...remote, id: 'kept', targetId: 'disabled' }
+    const disabledTarget = { ...targets[1], id: kept.targetId, enabled: false }
+    const remainingTargets = [targets[0], disabledTarget]
+    const projects = [laptop, remote, kept]
+    const retained = [thread(laptop), thread(kept)]
+    const removed = (['codex', 'claude', 'pi'] as const).map((agent) => thread(remote, { agent }))
+    const rows = [...retained, ...removed]
+    const other = { ...conn, id: 'another-computer' }
+    await gateway.storageSet('workspace.sessions', JSON.stringify({
+      [conn.id]: { fingerprint: conn.fp, projects, threads: rows },
+      [other.id]: { fingerprint: other.fp, projects: [remote], threads: removed },
+    }))
+    setGateway(gateway)
+    useApp.setState({ connections: [conn, other], activeId: conn.id, eventsConnected: false, targets: [...targets, disabledTarget] })
+    useWorkspace.setState({ threads: {}, projects: {} })
+    const stop = startWorkspaceObserver()
+    try {
+      await vi.waitFor(() => expect(useWorkspace.getState().threads[conn.id]).toHaveLength(rows.length))
+      // 旧网关仍可能返回遗留项目，新的目标列表应优先。
+      vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method) => (
+        method === 'targets.list' ? remainingTargets : projects
+      ) as never)
+      if (trigger === '删除通知') useApp.getState().handleGatewayEvent({ name: 'target.removed', payload: { id: remote.targetId } })
+      else await useApp.getState().loadTargets()
+      await useWorkspace.getState().loadProjects(conn.id)
+
+      expect(useWorkspace.getState().projects[conn.id]?.items.map((project) => project.id)).toEqual([laptop.id, kept.id])
+      expect(useWorkspace.getState().threads[conn.id]).toEqual(retained)
+      expect(useWorkspace.getState().threads[other.id]).toEqual(removed)
+      await vi.waitFor(async () => {
+        expect(await readCachedWorkspaceProject(conn, remote.targetId, remote.id)).toBeUndefined()
+        expect(await readCachedWorkspaceProject(other, remote.targetId, remote.id)).toEqual(remote)
+      })
+    } finally {
+      stop()
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

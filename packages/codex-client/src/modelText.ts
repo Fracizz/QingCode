@@ -4,19 +4,41 @@ import type { AgentKind } from '../../protocol/src/messages'
 
 const CJK = /[一-鿿]/
 const legacyClaudeAlias = /^(?:default|opus(?:plan)?|fable|sonnet|haiku)(?:\[1m\])?$/
+const CLAUDE_DEFAULT_MODEL = 'default'
 const legacyClaudeName = /^(claude-[a-z0-9][a-z0-9.-]*(?:\[[a-z0-9]+\])?) \((.+)\)$/i
+
+/**
+ * 按钮与提示共用名称，当前模型被隐藏时只显示通用名称。
+ * 没有解析出模型（列表加载失败或为空）时强度只是本机偏好残留，不显示，免得出现“模型 · 中”。
+ */
+export function modelPickerLabels(
+  selected: { model: string; displayName: string } | undefined,
+  hidden: readonly string[] | undefined,
+  effortText: string,
+) {
+  const effort = selected ? effortText : ''
+  const name = selected && !hidden?.includes(selected.model) ? translateMessage(selected.displayName) : t('模型')
+  return { name, effort, tooltip: effort ? `${name} · ${effort}` : name }
+}
 
 export function modelDisplayFields(model: string, entry: Record<string, unknown>, agent?: AgentKind): {
   displayName: string
   resolvedModel?: string
 } {
-  const displayName = typeof entry.displayName === 'string' && entry.displayName ? entry.displayName : model
-  const resolvedModel = typeof entry.resolvedModel === 'string' ? entry.resolvedModel : ''
+  let displayName = typeof entry.displayName === 'string' && entry.displayName ? entry.displayName : model
+  let resolvedModel = typeof entry.resolvedModel === 'string' ? entry.resolvedModel : ''
   // 旧目标 Server 仍可能把完整 ID 拼进 Claude 官方别名的名称，桌面和手机在读列表时统一兼容。
   if (agent === 'claude' && !Object.hasOwn(entry, 'resolvedModel') && legacyClaudeAlias.test(model)) {
     const [, id, name] = legacyClaudeName.exec(displayName) ?? []
-    if (id && name) return { displayName: name, resolvedModel: id }
+    if (id && name) {
+      displayName = name
+      resolvedModel = id
+    }
   }
+  // SDK 给 default 的英文名（如 Default (recommended)）不随界面语言变化，和中文档位拼在一起会中英混排；
+  // 统一用本地名称，交给 translateMessage 按语言显示。
+  // i18n-ignore: 存原文，显示时由 translateMessage 翻译
+  if (agent === 'claude' && model === CLAUDE_DEFAULT_MODEL) displayName = '账号默认'
   return { displayName, ...(resolvedModel ? { resolvedModel } : {}) }
 }
 

@@ -3,7 +3,7 @@
  * 审批、中断、空闲关闭与错误恢复。只发 v2 JSON-RPC，与客户端的渲染链路完全复用。
  */
 import { randomUUID } from 'node:crypto'
-import type { AccountInfo, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { AccountInfo, HookCallback, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
 import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
 import {
@@ -19,7 +19,6 @@ import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
-import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
@@ -65,6 +64,7 @@ import { CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS, readClaudeUsage } from './usageCli'
 import { ClaudeServerRequests } from './serverRequests'
 import { buildClaudeThread } from './thread'
 import { ClaudeHistoryCutStore, type ClaudeHistoryCut } from './historyCut'
+import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
 
 async function resolveClaudeInput(input: unknown): Promise<TurnContent> {
   const content = await resolveTurnInput(input)
@@ -114,6 +114,7 @@ export interface ClaudeBridgeOptions {
 interface BridgeSession extends ClaudeHistorySession {
   scope: ClaudeScope
   query: QueryLike | null
+  transcriptPath?: string
   mcpChanging?: boolean
   input: AsyncQueue<SDKUserMessage> | null
   turnMessageIds: Map<string, string>
@@ -154,6 +155,11 @@ interface ClaudeScope {
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
+// 从 Claude Code 会话里启动 daemon 时，这些父会话标识会漏进子进程，导致入口标签被冒用或 CLI 拒绝嵌套启动。
+// 与 Paseo 一致，启动前清除且不另设入口标签，由 SDK 按默认值标记。
+const PARENT_SESSION_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']
+// 非 SDK 入口标签下 CLI 会开放 Artifact 工具，把内容发布到 claude.ai。QingCode 没有对应界面，且这属于对外发布，显式禁用。
+export const CLAUDE_DISALLOWED_TOOLS: readonly string[] = ['Artifact', 'ArtifactComments', 'ArtifactData']
 // 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
 const MODEL_CACHE_FORMAT_VERSION = 2
 
@@ -216,10 +222,9 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
 
 export function createClaudeHost(
   hub: AgentHostHub,
-  version: string = VERSION,
   options: ClaudeBridgeOptions = {},
 ): AgentHost {
-  return new ClaudeBridge(hub, version, options)
+  return new ClaudeBridge(hub, options)
 }
 
 export class ClaudeBridge extends JsonRpcAgentHost {
@@ -236,6 +241,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly steerHistory: SteerHistoryStore<ClaudeSteerHistory>
   private readonly archives: ArchiveStore
   private readonly historyCuts: ClaudeHistoryCutStore
+  private readonly transcriptPaths: ClaudeTranscriptPaths
   private readonly contextWindows: ContextWindowStore
   private readonly modelCache: ModelCache
   private readonly skills = new SkillsCatalog()
@@ -245,16 +251,16 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   constructor(
     hub: AgentHostHub,
-    version: string = VERSION,
     private readonly options: ClaudeBridgeOptions = {},
   ) {
-    super(hub, version, 'claude-bridge', 'claude')
+    super(hub, 'claude-bridge', 'claude')
     this.usageProbe = options.usageProbe ?? !options.deps
     this.usageProbes = options.usageProbes ?? new Map()
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.steerHistory = new SteerHistoryStore(options.stateDir, 'claude', parseClaudeSteer, (msg) => this.hub.log(msg))
     this.archives = new ArchiveStore(options.stateDir, 'claude', (msg) => this.hub.log(msg))
     this.historyCuts = new ClaudeHistoryCutStore(options.stateDir)
+    this.transcriptPaths = new ClaudeTranscriptPaths(options.stateDir)
     this.contextWindows = new ContextWindowStore(options.stateDir, (msg) => this.hub.log(msg))
     this.modelCache = new ModelCache(options.stateDir, 'claude', (msg) => this.hub.log(msg), MODEL_CACHE_FORMAT_VERSION)
   }
@@ -332,6 +338,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
     }
     return { method: 'qingcode/backgroundTasks/snapshot', params: { threads } }
+  }
+
+  // SDK 自己拉起 CLI 且不暴露 pid，只能报告存活 query 的数量，由 system.processes 按 daemon 子进程推断。
+  override processRoots(): { pids: number[]; unattributed: number } {
+    let live = 0
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) if (session.query) live += 1
+    }
+    return { pids: [], unattributed: live }
   }
 
   protected agentStatus(): { running: boolean; pid?: number } {
@@ -422,7 +437,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const deps = this.requireDeps()
     void readClaudeUsage((params) => deps.query(params), {
       executable: this.claude.path,
-      env: agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', scope.directory),
+      env: claudeProcessEnv(scope.directory),
     }).then((windows) => {
       if (windows && this.opened && this.scopes.get(scope.directory) === scope) scope.quota.ingestUsage(windows)
     }, (err: unknown) => {
@@ -516,7 +531,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         return threadStartResult(meta, settings, thread)
       }
       case 'thread/fork':
-        return this.forkThread(scope, params)
+        // 终端里建的会话可能只存在于官方存储，带上请求的 cwd 作为查不到 cwd 时的兜底。
+        return this.forkThread(scope, params, cwd)
       case 'thread/revert':
         return this.revertThread(scope, params)
       case 'thread/resume':
@@ -525,7 +541,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'thread/items/list': {
         const threadId = scalarText(params.threadId)
         if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+        const storagePathOnly = method === 'thread/read' && params.includeTurns === false && params.qingcodeStoragePathOnly === true
+        if (storagePathOnly && !isClaudeSessionId(threadId)) throw new AgentRpcError(-32602, '未找到 Claude 对话')
         const session = await this.sessionFor(scope, threadId, cwd)
+        if (storagePathOnly) {
+          if (session.meta.id !== threadId) throw new AgentRpcError(-32602, '未找到 Claude 对话')
+          const path = session.meta.ephemeral ? null : await this.transcriptPaths.resolve(threadId, scope.directory, session.transcriptPath)
+          return { thread: { ...buildClaudeThread(session.meta), path } }
+        }
         return readClaudeThread(method, params, threadId, session, {
           readMessages: () => this.readMessages(session),
           pages: scope.historyPages,
@@ -818,6 +841,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (session.idleTimer) clearTimeout(session.idleTimer)
     this.closeQuery(session)
     await reader.deleteSession(threadId, { dir: session.meta.cwd })
+    this.transcriptPaths.forget(threadId, scope.directory)
     this.historyCuts.clear(threadId, scope.directory)
     scope.historyPages.clear(threadId)
     scope.sessions.delete(threadId)
@@ -903,12 +927,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
   }
 
-  private async forkThread(scope: ClaudeScope, params: Json): Promise<Json> {
+  private async forkThread(scope: ClaudeScope, params: Json, cwdHint?: string): Promise<Json> {
     const threadId = scalarText(params.threadId)
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
     const ephemeral = params.ephemeral === true
     if (ephemeral && !this.ephemeralForkAvailable) throw new AgentRpcError(-32601, '当前 Claude 不支持临时分支')
-    const source = await this.sessionFor(scope, threadId)
+    const source = await this.sessionFor(scope, threadId, cwdHint)
     const lastTurnId = scalarText(params.lastTurnId)
     if (source.meta.ephemeral || (ephemeral && !lastTurnId) || (lastTurnId && source.turnId === lastTurnId)) {
       throw new AgentRpcError(-32602, '请选择已结束的对话轮次')
@@ -1063,6 +1087,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const input = new AsyncQueue<SDKUserMessage>()
     const temporaryFork = session.temporaryFork
     let loggedStderr = false
+    const rememberTranscript: HookCallback = async (event, _toolUseId, { signal }) => {
+      if (!signal.aborted && session.input === input && !event.agent_id &&
+          event.session_id === session.meta.id && typeof event.transcript_path === 'string' &&
+          event.transcript_path !== session.transcriptPath &&
+          this.transcriptPaths.remember(session.meta.id, session.scope.directory, event.transcript_path)) {
+        session.transcriptPath = event.transcript_path
+      }
+      return {}
+    }
     const options: Options = {
       ...queryOverrides(settings),
       cwd: session.meta.cwd,
@@ -1077,9 +1110,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       // SDK 约定：声明后停止只中断当前轮，保留后台任务，客户端须能逐个停止（qingcode/backgroundTasks/stop）。
       // 临时会话（侧聊）没有任务列表界面，不声明，停止时一并结束后台任务。
       ...(session.meta.ephemeral ? {} : { perTaskStopAffordance: true }),
+      // 有些 CLI 版本不会把 SessionStart 交给 SDK 回调，正常发送时再从 UserPromptSubmit 补记。
+      ...(session.meta.ephemeral ? {} : { hooks: {
+        SessionStart: [{ hooks: [rememberTranscript] }],
+        UserPromptSubmit: [{ hooks: [rememberTranscript] }],
+      } }),
       permissionMode,
       ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
       persistSession: !session.meta.ephemeral,
+      disallowedTools: [...CLAUDE_DISALLOWED_TOOLS],
       canUseTool: (toolName, toolInput, extra) =>
         this.requests.canUseTool(session, toolName, toolInput, {
           suggestions: extra.suggestions,
@@ -1091,7 +1130,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       pathToClaudeCodeExecutable: this.claude?.path ?? '',
       env: {
         // 由目标机上的官方 CLI 复用用户已有登录状态，认证优先级由 CLI 决定。
-        ...agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', session.scope.directory),
+        ...claudeProcessEnv(session.scope.directory),
         // 官方环境变量推送 session_state_changed，用于收尾自发轮次和空闲时仍未开始的引导轮次。
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
       },
@@ -1174,6 +1213,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       } else if (session.queuedTurn) {
         clearTimeout(session.queuedTurn.idleTimer)
         delete session.queuedTurn.idleTimer
+      } else if (!session.turnId) {
+        // 后台任务通知等让 Claude 自行续跑时，首个输出可能因排队或重试迟迟不来，先开轮次显示运行中，空闲时收尾。
+        session.agentTurnId = this.startAgentTurn(session)
       }
       return
     }
@@ -1601,6 +1643,13 @@ function envStrings(): Record<string, string> {
     if (typeof value === 'string') out[key] = value
   }
   return out
+}
+
+/** 启动 Claude CLI 的环境：继承用户环境，按目标切换配置目录，去掉父会话标识。 */
+function claudeProcessEnv(directory: string | undefined): Record<string, string> {
+  const env = agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', directory)
+  for (const key of PARENT_SESSION_ENV) delete env[key]
+  return env
 }
 
 function describe(err: unknown): string {

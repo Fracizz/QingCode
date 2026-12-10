@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -26,7 +26,7 @@ import { SlashMenu } from './ComposerSlashMenu'
 import type { ContinueAction } from './UserMessage'
 import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
-const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
+const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-(--qn-composer-padding-inline) pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
 function composerFileDragTarget({ target, currentTarget, dataTransfer }: DragEvent<HTMLDivElement>) {
   // React 会转发浮层事件，拖放只接受实际位于输入框内的元素。
@@ -265,6 +265,12 @@ export function Composer({
               <span className="inline-flex min-w-0 items-center gap-1.5 text-qn-muted">
                 <ImageOff size={12} className="shrink-0" aria-hidden />
                 {t('{reason}，图片附件已禁用', { reason: translateMessage(imageSupport.reason ?? '') })}
+                {imageSupport.refresh && (
+                  <button type="button" className="shrink-0 rounded px-1 text-qn-accent outline-none hover:underline focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+                    onClick={imageSupport.refresh}>
+                    {t('刷新模型配置')}
+                  </button>
+                )}
               </span>
             )}
             {imageBlock && imageSupport.allowed && <span className="text-qn-warn">{translateMessage(imageBlock)}</span>}
@@ -305,7 +311,7 @@ export function Composer({
           }}
         >
           {hasAttachments && (
-            <ImagePreviewGroup copyable>
+            <ImagePreviewGroup>
               <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-4 pt-3">
                 {attach && attachments.map((item) => (
                   <AttachmentChip
@@ -412,15 +418,18 @@ export function Composer({
             )}
           </div>
           {queuedEdit ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-4 pr-3 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-(--qn-composer-padding-inline) pr-3 pt-1">
               <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
               <div className="ml-auto flex items-center gap-1.5">
+                <IconButton label={t('移除排队消息')} danger onClick={queuedEdit.remove}>
+                  <Trash2 size={15} aria-hidden />
+                </IconButton>
                 <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
                 <button type="button" className="qn-button h-8" aria-keyshortcuts={queuedSaveAriaKeys}
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
               </div>
             </div>
-          ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-4 pr-2 pt-1 whitespace-nowrap">
+          ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
             <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
               {leading}
               {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
@@ -530,7 +539,7 @@ export function Composer({
         </div>
         {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
         {compact ? <div aria-hidden className="mt-1.5 min-h-[var(--qn-chat-footer-height,1.5rem)]" /> : footer && (
-          <div ref={footerRef} className="mt-1.5 flex min-h-6 items-center gap-x-2 px-3 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
+          <div ref={footerRef} className="mt-1.5 flex min-h-6 items-baseline gap-x-2 px-(--qn-composer-padding-inline) py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
             {footer}
           </div>
         )}

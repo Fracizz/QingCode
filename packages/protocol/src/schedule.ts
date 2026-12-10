@@ -51,6 +51,38 @@ export type ScheduleRun = {
   status: ScheduleRunStatus
   threadId?: string
   reason?: ScheduleRunReason
+  /** 本次运行实际使用的权限档位；旧记录没有，按任务当前档位显示。 */
+  access?: ScheduleAccessMode
+}
+
+export type ScheduleSkill = { name: string; path: string }
+
+/** 只保留提示词中仍有标记的已选技能，顺序跟随提示词。 */
+export function scheduleSkillsInPrompt(prompt: string, value: unknown): ScheduleSkill[] {
+  if (!Array.isArray(value) || !value.length) return []
+  const selected = new Map<string, ScheduleSkill>()
+  for (const skill of value) {
+    if (typeof skill?.name !== 'string' || !skill.name || /[\s\0]/.test(skill.name) ||
+      typeof skill.path !== 'string' || skill.path.includes('\0')) continue
+    selected.set(skill.name, { name: skill.name, path: skill.path })
+  }
+  const skills: ScheduleSkill[] = []
+  for (const [, name] of prompt.matchAll(/(?:^|\s)[/$](\S+)/g)) {
+    const skill = selected.get(name!)
+    if (!skill) continue
+    skills.push(skill)
+    selected.delete(skill.name)
+  }
+  return skills
+}
+
+/** 只转换已选技能的标记，兼容已保存的美元前缀。 */
+export function formatScheduleSkillTokens(prompt: string, skills: readonly ScheduleSkill[] | undefined, prefix: '/' | '$' | ''): string {
+  if (!skills?.length) return prompt
+  const names = new Set(skills.map(({ name }) => name))
+  const text = prompt.replace(/(^|\s)[/$](\S+)/g, (token, space: string, name: string) =>
+    names.has(name) ? space + (prefix ? prefix + name : '') : token)
+  return prefix ? text : text.trim()
 }
 
 export type ScheduleInput = {
@@ -61,6 +93,8 @@ export type ScheduleInput = {
   /** 已有会话 ID。null 切回每次新建，省略时保留已保存的选择。 */
   threadId?: string | null
   prompt: string
+  /** 用户从当前项目选中的技能。旧任务可能只有提示词。 */
+  skills?: ScheduleSkill[]
   cadence: ScheduleCadence
   enabled: boolean
   /** 省略时沿用各 Agent 的默认档位，见 defaultScheduleAccess。 */
@@ -96,7 +130,7 @@ export type ScheduleRuntime = {
 
 export interface ScheduleMethods {
   /** listAll 由支持跨项目列出任务的目标返回，旧目标缺省。 */
-  'schedule.capabilities': { params: Record<string, never>; result: { continueThread: true; listAll?: true } }
+  'schedule.capabilities': { params: Record<string, never>; result: { continueThread: true; listAll?: true; skills?: true } }
   /** 省略 cwd 时返回目标上的全部任务，包括项目已移除后遗留的任务。 */
   'schedule.list': { params: { cwd?: string }; result: ScheduleSummary[] }
   'schedule.preview': { params: { cadence: ScheduleCadence }; result: number[] }

@@ -95,8 +95,9 @@ it('排队消息可预览图片和附件，技能只显示命令文本', async (
     row!.querySelector<HTMLButtonElement>('[aria-label="打开附件 note#1.txt"]')!.click()
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ kind: 'file', targetId: chat.targetId, path: notePath })
     expect(remove).not.toHaveBeenCalled()
-    row!.querySelector<HTMLButtonElement>('[aria-label="移除排队消息"]')!.click()
-    expect(remove).toHaveBeenCalledExactlyOnceWith(chat, 1)
+    expect(row!.querySelector('[aria-label="移除排队消息"]')).toBeNull()
+    command!.querySelector<HTMLButtonElement>('[aria-label="移除排队消息"]')!.click()
+    expect(remove).toHaveBeenCalledExactlyOnceWith(chat, 3)
   } finally {
     await act(() => root.unmount())
     for (const method of ['showModal', 'close'] as const) {

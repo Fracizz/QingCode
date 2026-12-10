@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyThreadPrefs, archivedThreadSummaries, emptyThreadPrefs, isInactiveForArchive, parseThreadPrefs, toggleKey } from './threadPrefs'
+import { applyThreadPrefs, archivedThreadSummaries, emptyThreadPrefs, isInactiveForArchive, parseThreadPrefs, recentThreads, toggleKey } from './threadPrefs'
 import type { ThreadSummary } from './threads'
 
 const thread = (id: string, updatedAt: number, agent: ThreadSummary['agent'] = 'codex'): ThreadSummary => ({
@@ -47,6 +47,12 @@ describe('applyThreadPrefs', () => {
   })
 })
 
+it('读取侧聊挂着的持久分支，丢弃无效记录', () => {
+  const prefs = parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'claude:parent': 'branch', 'pi:bad': 1, 'pi:empty': ' ' } } })).local
+  expect(prefs?.sideBranches).toEqual({ 'claude:parent': 'branch' })
+  expect(parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'pi:bad': 1 } } })).local).not.toHaveProperty('sideBranches')
+})
+
 it('归档列表直接采用目标机返回的归档会话，并保留本地名称', () => {
   const prefs = parseThreadPrefs('{"local":{"names":{"claude:old":"旧项目"}}}').local
   expect(archivedThreadSummaries([
@@ -70,6 +76,15 @@ it('只归档有时间记录、未置顶、未恢复且已超过期限的空闲�
   expect(candidates.filter((item) => isInactiveForArchive(item, prefs, 100)).map(({ id }) => id)).toEqual(['at-cutoff'])
 })
 
+describe('recentThreads', () => {
+  it('忽略置顶按更新时间倒序取前几条，跳过归档和无时间的对话', () => {
+    const prefs = { ...emptyThreadPrefs(), pinned: { 'codex:old': 1 }, hidden: { 'codex:gone': true as const }, names: { 'codex:b': '改名' } }
+    const out = recentThreads([thread('old', 1), thread('b', 5), thread('gone', 9), thread('c', 3), thread('none', 0), thread('d', 2)], prefs, 3)
+    expect(out.map((t) => t.id)).toEqual(['b', 'c', 'd'])
+    expect(out[0]?.title).toBe('改名')
+  })
+})
+
 describe('parseThreadPrefs', () => {
   it('丢弃非法字段', () => {
     const parsed = parseThreadPrefs(
@@ -81,6 +96,11 @@ describe('parseThreadPrefs', () => {
   it('恢复已保存的修订轮次', () => {
     const parsed = parseThreadPrefs('{"local":{"revisionTurns":{"codex:fork":"revised-turn","codex:invalid":false}}}')
     expect(parsed.local?.revisionTurns).toEqual({ 'codex:fork': 'revised-turn' })
+  })
+
+  it('恢复在终端里运行过的会话', () => {
+    const parsed = parseThreadPrefs('{"local":{"terminal":{"claude:a":true,"claude:b":1}}}')
+    expect(parsed.local?.terminal).toEqual({ 'claude:a': true })
   })
 
   it('损坏的 JSON 返回空', () => {

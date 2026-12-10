@@ -19,6 +19,16 @@
   min-height: 28px;
 }
 
+.qn-message-actions[data-reply="true"] {
+  justify-content: flex-start;
+  gap: 0;
+}
+
+.qn-reply-action {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 /* 用户消息下的复制、编辑：小号淡色图标，不抢气泡的视线；触控区仍有 36px。 */
 .qn-user-actions {
   display: flex;

@@ -55,6 +55,11 @@ export function useQueuedMessageEdit(chatKey: string | null, availableSkills?: r
     if (useCodex.getState().editPendingSend(active.chat, active.id, active.value, availableSkills, removedImages)) cancel()
     else setEdit({ ...active, error: t('无法保存：消息为空或超过大小上限。') })
   }
+  const remove = () => {
+    if (!active) return
+    useCodex.getState().removePendingSend(active.chat, active.id)
+    cancel()
+  }
 
   const change = (value: string) => setEdit((current) => current
     ? { ...current, value, images: retainDraftAttachments(current.value, value, current.images), error: null } : current)
@@ -67,5 +72,5 @@ export function useQueuedMessageEdit(chatKey: string | null, availableSkills?: r
   const clearError = () => setEdit((current) => current?.error ? { ...current, error: null } : current)
 
   const attach = { attachments, imageSupport: { allowed: true, reason: null }, onRemoveAttachment }
-  return { active, begin, change, clearError, attach, actions: active ? { id: active.id, canSave, save, cancel } : undefined }
+  return { active, begin, change, clearError, attach, actions: active ? { id: active.id, canSave, save, cancel, remove } : undefined }
 }

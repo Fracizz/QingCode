@@ -15,6 +15,8 @@
 
 客户端与桥之间统一使用 codex app-server v2 的 JSON-RPC 形状。Codex 由 daemon 原样转发，Claude、pi 由各自的桥翻译。
 
+Codex 握手使用固定客户端版本 `0.0.0`。Claude 和 pi 沿用各自的 SDK 或 RPC 接入。界面显示目标机上检测到的实际 Agent 版本。见 [客户端身份](agent-adapters.md#31-客户端身份)。
+
 ### 新增或修改能力
 
 1. 对照 Codex 官方 app-server 协议、Claude 官方 CLI/SDK 文档和 pi 随安装包提供的 RPC 文档，核对公开接口、最低支持版本及运行时条件。未开放的能力保持 `false`。
@@ -33,15 +35,16 @@
 |---|---|---|---|---|
 | 新建、恢复、列表、历史分页 | ✓ | ✓ | ✓ | |
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
+| 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
-| 复制对话存储路径 | — | ✓ | ✓ | 按 `thread/read` 返回的原始路径复制，包含会话文件名。临时会话和缺少路径的会话无可复制路径。Claude SDK 的会话元数据不含存储路径 |
+| 复制对话存储路径 | ◐ | ✓ | ✓ | 按 `thread/read` 返回的原始路径复制，包含会话文件名。Claude 优先使用官方 Hook 上报的路径，也可按会话 UUID 补查当前配置中的唯一文件。临时会话或路径无法确认时显示提示 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude、pi 由 daemon 记录 |
 | 永久删除（仅桌面） | ✓ | ✓ | ✗ | Claude：SDK `deleteSession`；pi RPC 文档没有删除命令 |
 | 重命名 | ✓ | ✓ | ✓ | Claude：SDK `renameSession`；pi：`set_session_name`，会启动会话进程 |
 | 分支（fork） | ✓ | ✓ | ✓ | pi 通过公开会话头识别分支来源，并向两端同步 |
-| 电脑版侧聊 | ✓ 持久分支 | ✓ 临时分支 | ✓ 持久分支 | Claude 使用[官方 SDK](https://code.claude.com/docs/en/agent-sdk/sessions) 的 `forkSession` 按已保存的消息边界创建分支，pi 使用官方 RPC `fork` 或 `clone`。两者继承至最近已结束的轮次，关闭侧栏后可从会话列表继续 |
-| 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话回退。Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options) |
+| 电脑版侧聊 | ✓ 持久分支 | ✓ 临时分支 | ✓ 持久分支 | Claude 使用[官方 SDK](https://code.claude.com/docs/en/agent-sdk/sessions) 的 `forkSession` 按已保存的消息边界创建分支，pi 使用官方 RPC `fork` 或 `clone`。两者继承至最近已结束的轮次，首轮未结束时退回附带摘录的临时会话，重启后打开侧聊可接回持久分支。关闭时可保留在会话列表继续，或移除分支（Claude 删除，pi 无删除能力改为归档） |
+| 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话重发。可回退时 Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options)。中断后缺少回退边界或使用临时侧聊时，可编辑后在原会话开启新一轮 |
 | 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ | Claude：SDK `rewindFiles`，只覆盖 Write、Edit、NotebookEdit，对话不回退 |
 | 流式正文、思考 | ✓ | ✓ | ✓ | |
 | 工具卡片 | ◐ | ◐ | ◐ | 命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
@@ -56,7 +59,7 @@
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
-| QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 Skill 入口安装到 Agent 官方用户级技能目录，Agent 按需读取 CLI 帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
+| QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
 | MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 主聊状态面板借用已就绪的空闲会话，读取原生 `/mcp` 文本，扩展通知仍可在时间线查看 |
 | MCP 单服务操作 | ✓ | — | — | Claude 空闲会话在桌面显式重连或启停，操作范围为该会话 |
@@ -69,8 +72,9 @@
 | 技能 | ✓ | ✓ | ✓ | Codex 支持用户、项目、系统、管理员范围。Claude 目录技能区分用户和项目，自定义配置目录通过 SDK 返回的条目无范围。pi 通过 `get_commands` 区分用户、项目和临时范围，需要运行中的会话进程。使用自定义配置目录的 Claude 和 pi 并发读取同一会话的技能与原生命令时复用官方读取 |
 | 原生斜杠命令列表 | ✓ | ◐ | ✓ | Claude、pi 读运行中会话的命令并入本地命令表；Codex 只有本地命令表 |
 | 下一条提示词建议 | ✓ | ◐ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 及以上使用官方公开实验接口 [`thread/sample`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)，默认关闭，按目标开启并重启 Codex 后生效。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。 |
+| 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 子代理 | ✓ | ✓ | ✗ | Claude 内部工具归到子代理卡片；daemon 重启后历史不含这些活动 |
-| 后台任务 | ✓ | ✗ | ✗ | Claude：根据 SDK 事件显示父子关系、进度及逐个停止，运行期间保留会话进程；Codex 对应接口是实验性的 |
+| 后台任务 | ✓ | ◐ | ✗ | Claude 根据 SDK 事件显示父子关系、进度及逐项停止。Codex 0.172.0 及以上可按目标开启实验功能，重启 Codex 后列出并逐项停止后台终端。两者的后台任务运行时保留目标服务。pi 的原生 RPC 无后台任务列表 |
 | 手动压缩 | ✓ | ✓ | ✓ | pi 可填写压缩时保留的重点 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算；pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |

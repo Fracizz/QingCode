@@ -33,17 +33,17 @@ function quote(value: string, powershell: boolean): string {
   return "'" + value.replace(/'/g, "'\"'\"'") + "'"
 }
 
-export function withProjectToolContext(msg: Record<string, unknown>, tool: unknown, skillPath: string | undefined): Record<string, unknown> {
+export function withProjectToolContext(msg: Record<string, unknown>, tool: unknown): Record<string, unknown> {
   if (!isRecord(tool) || !Array.isArray(tool.argv) || tool.argv.length !== 7 ||
       !tool.argv.every((value): value is string => typeof value === 'string') ||
-      !skillPath ||
       !isRecord(msg.params) || !Array.isArray(msg.params.input)) return msg
   const powershell = tool.shell === 'powershell'
   const command = (powershell ? '& ' : '') + tool.argv.map((arg) => quote(arg, powershell)).join(' ')
   const bashCommand = tool.argv.map((arg, index) => quote(index < 2 ? arg.replace(/\\/g, '/') : arg, false)).join(' ')
   const text = [
     PROJECT_TOOL_GUIDE_START,
-    `For QingCode project-list requests, use the installed qingcode-projects skill (${skillPath}). CLI prefix for this conversation:`,
+    // 当前连接的 CLI 提供对应版本的操作说明。
+    'For QingCode Next project-list requests, append `skill` to the qingcode-cli command prefix below to read the instructions for this conversation.',
     command,
     ...(powershell ? ['For Git Bash on Windows, use: ' + bashCommand] : []),
     PROJECT_TOOL_GUIDE_END,

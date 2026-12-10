@@ -132,6 +132,8 @@ describe('目标机定时任务', () => {
 
     service.request('schedule.runNow', { cwd, id: full.id })
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ access: 'fullAccess' }))
+    // 运行记录带上实际档位，打开对话时据此显示权限。
+    expect(history(full.id)[0]).toMatchObject({ status: 'running', access: 'fullAccess' })
   })
 
   it('保存模型与推理强度，没选模型时强度也跟随 Agent 配置', () => {
@@ -150,7 +152,17 @@ describe('目标机定时任务', () => {
     const foreign = create({ cwd: other, name: 'Other project' })
     expect(list().map(({ id }) => id)).toEqual([own.id])
     expect((service.request('schedule.list', {}) as ScheduleSummary[]).map(({ id }) => id)).toEqual([own.id, foreign.id])
-    expect(service.request('schedule.capabilities', {})).toEqual({ continueThread: true, listAll: true })
+    expect(service.request('schedule.capabilities', {})).toEqual({ continueThread: true, listAll: true, skills: true })
+  })
+
+  it('重启后保留提示词引用的技能，编辑删除标记后清除引用', () => {
+    const skill = { name: 'review', path: '/skills/review/SKILL.md' }
+    const task = create({ prompt: '$review 检查进展 $PATH', skills: [skill, skill] })
+    service.stop()
+    service = new ScheduleService(cwd, runner, vi.fn(), vi.fn())
+    expect(list()[0]).toMatchObject({ id: task.id, prompt: '/review 检查进展 $PATH', skills: [skill] })
+    create({ id: task.id, prompt: '检查进展' })
+    expect(list()[0]?.skills).toBeUndefined()
   })
 
   it('限额暂停同一 Agent 的任务，保留其他 Agent 的计划', () => {

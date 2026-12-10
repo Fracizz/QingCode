@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Download, Pencil, Trash2, Wifi } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
-import type { SshTarget, Target } from '../../../../shared/backendApi'
+import { Download, Pencil, RotateCw, Trash2, Unplug, Wifi, X } from 'lucide-react'
+import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
+import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
 import { openForceUpdate } from '../../components/ForceUpdateDialog'
 import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
@@ -10,6 +10,9 @@ import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
 import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../../store/targets'
+import { SettingRow, Switch } from './fields'
+import { settingText } from './settingsModel'
+import { useSettings } from './settingsStore'
 
 function kindLabel(target: Target): string {
   if (target.kind === 'local') return t('本机')
@@ -27,7 +30,7 @@ function AutoConnectCheckbox({ target }: { target: SshTarget }) {
   const [saving, setSaving] = useState(false)
 
   return (
-    <Checkbox checked={target.autoConnectOnStartup !== false} disabled={saving} onChange={(enabled) => {
+    <Checkbox checked={target.autoConnectOnStartup !== false} disabled={saving || isTargetDisabled(target)} onChange={(enabled) => {
       setSaving(true)
       void save(target.id, enabled).finally(() => setSaving(false))
     }}>
@@ -37,14 +40,69 @@ function AutoConnectCheckbox({ target }: { target: SshTarget }) {
   )
 }
 
-/** 连接、编辑和删除复用宿主的流程。 */
+function ConnectionEnabledSwitch({ target }: { target: SshTarget | DirectTarget }) {
+  const save = useTargets((state) => state.setEnabled)
+  const [saving, setSaving] = useState(false)
+  const enabled = !isTargetDisabled(target)
+
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="text-ui-sm text-qn-muted" aria-hidden>{enabled ? t('已启用') : t('已禁用')}</span>
+      <Switch label={t('启用连接 {name}', { name: targetDisplayName(target) })} checked={enabled} disabled={saving}
+        onChange={(next) => {
+          setSaving(true)
+          void save(target.id, next).finally(() => setSaving(false))
+        }} />
+    </div>
+  )
+}
+
+/** 全局的启动恢复与逐台 SSH 自动连接放在同一分区，用户不必跨分区对照。 */
 export function ConnectionSection({
+  visible,
+  ...actions
+}: {
+  visible: (itemId: string) => boolean
+  onConnectTarget?: (id: string) => void
+  onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
+  onRemoveTarget?: (id: string) => void
+}) {
+  const restore = useSettings((state) => state.settings.general.restoreLastTargetOnStartup)
+  const keepAwake = useSettings((state) => state.settings.general.keepAwake)
+  const update = useSettings((state) => state.update)
+  return (
+    <div className="space-y-3">
+      {visible('restoreLastTargetOnStartup') && (
+        <SettingRow {...settingText('restoreLastTargetOnStartup')} controlClassName="sm:w-auto">
+          <Switch
+            label={settingText('restoreLastTargetOnStartup').title}
+            checked={restore}
+            onChange={(value) => void update({ general: { restoreLastTargetOnStartup: value } })}
+          />
+        </SettingRow>
+      )}
+      {visible('keepAwake') && (
+        <SettingRow {...settingText('keepAwake')} controlClassName="sm:w-auto">
+          <Switch
+            label={settingText('keepAwake').title}
+            checked={keepAwake}
+            onChange={(value) => void update({ general: { keepAwake: value } })}
+          />
+        </SettingRow>
+      )}
+      {visible('connections') && <SavedConnections {...actions} />}
+    </div>
+  )
+}
+
+/** 连接、编辑和删除复用宿主的流程。 */
+function SavedConnections({
   onConnectTarget,
   onEditTarget,
   onRemoveTarget,
 }: {
   onConnectTarget?: (id: string) => void
-  onEditTarget?: (target: SshTarget) => void
+  onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
   onRemoveTarget?: (id: string) => void
 }) {
   const targets = useTargets((state) => state.targets)
@@ -52,6 +110,7 @@ export function ConnectionSection({
   const connectErrors = useTargets((state) => state.connectErrors)
   const loaded = useTargets((state) => state.loaded)
   const load = useTargets((state) => state.load)
+  const disconnect = useTargets((state) => state.disconnect)
   const markErrorsSeen = useTargets((state) => state.markErrorsSeen)
 
   useEffect(() => {
@@ -71,12 +130,17 @@ export function ConnectionSection({
   return (
     <ul className="space-y-1.5">
       {targets.map((target) => {
+        const disabled = isTargetDisabled(target)
         const status = states[target.id]
         const state = status?.state ?? 'idle'
         const busy = isTargetBusy(state)
+        const connected = state === 'ready'
+        const ConnectionIcon = connected ? Unplug : busy ? X : state === 'error' ? RotateCw : Wifi
+        const connectionLabel = connected ? t('断开') : busy ? t('取消连接')
+          : state === 'error' ? t('重试连接') : t('连接')
         const reason = state === 'error' ? connectErrors[target.id] || status?.detail || '' : ''
         const needsNode = target.kind === 'ssh' && Boolean(sshNodeInstallCommand(reason))
-        const needsPassword = target.kind === 'ssh' && state === 'idle' &&
+        const needsPassword = !disabled && target.kind === 'ssh' && state === 'idle' &&
           target.autoConnectOnStartup !== false && needsSshPassword(target)
         return (
           <li key={target.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-qn-inset px-3 py-2">
@@ -89,23 +153,35 @@ export function ConnectionSection({
               </div>
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="truncate font-mono text-ui-sm text-qn-dim">{addressOf(target)}</span>
+                {busy && target.kind !== 'local' && !disabled && (
+                  <span role="status" className="wrap-anywhere text-ui-xs text-qn-muted">
+                    {translateMessage(status?.detail || targetStateLabel[state])}
+                  </span>
+                )}
                 {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
                 {needsPassword && <span className="text-ui-xs text-qn-muted">{t('自动连接需要已保存的 SSH 密码')}</span>}
               </div>
+              {target.kind !== 'local' && target.note && (
+                <p className="mt-0.5 wrap-anywhere whitespace-pre-wrap text-ui-sm text-qn-muted select-text">{target.note}</p>
+              )}
             </div>
+            {target.kind !== 'local' && <ConnectionEnabledSwitch target={target} />}
             {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
-            {target.kind === 'ssh' && state !== 'ready' && onConnectTarget && (
+            {target.kind !== 'local' && (connected || busy || onConnectTarget) && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
-                disabled={busy}
-                onClick={() => onConnectTarget(target.id)}
+                disabled={disabled}
+                onClick={() => {
+                  if (connected || busy) void disconnect(target.id)
+                  else onConnectTarget?.(target.id)
+                }}
               >
-                <Wifi size={13} aria-hidden />
-                {busy ? translateMessage(targetStateLabel[state]) : state === 'error' ? t('重试连接') : t('连接')}
+                <ConnectionIcon size={13} aria-hidden />
+                {connectionLabel}
               </button>
             )}
-            {!needsNode && canShowServerUpdate(target, status) && (
+            {!disabled && !needsNode && canShowServerUpdate(target, status) && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
@@ -115,11 +191,11 @@ export function ConnectionSection({
                 <Download size={13} aria-hidden /> {t('强制更新 Server')}
               </button>
             )}
-            {target.kind === 'ssh' && onEditTarget && (
+            {target.kind !== 'local' && onEditTarget && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm"
-                onClick={() => onEditTarget(target)}
+                onClick={(event) => onEditTarget(target, event.currentTarget)}
               >
                 <Pencil size={13} /> {t('编辑')}
               </button>
@@ -133,7 +209,7 @@ export function ConnectionSection({
                 <Trash2 size={13} /> {t('删除')}
               </button>
             )}
-            {target.kind === 'ssh' && state === 'error' && (needsNode ? (
+            {!disabled && target.kind !== 'local' && state === 'error' && (target.kind === 'ssh' && needsNode ? (
               <SshNodeInstallNotice message={reason} className="mt-1 basis-full"
                 onInstall={(event) => openSshNodeInstall({ target, trigger: event.currentTarget })} />
             ) : (

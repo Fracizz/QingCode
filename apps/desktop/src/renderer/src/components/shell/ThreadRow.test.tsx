@@ -9,8 +9,10 @@ import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/thre
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import piLogo from '../pi-logo.svg'
-import { TooltipProvider } from '../primitives'
-import { ThreadRow } from './ThreadRow'
+import { TooltipProvider, tooltipDelay } from '../primitives'
+import { useAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { useTerminalDock } from '../../features/terminal/dockState'
+import { TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
 it.each([
   { agent: 'codex', label: 'Codex' },
@@ -44,6 +46,78 @@ it.each([
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['悬停等待中', '失焦'],
+  ['已悬停显示', '失焦'],
+  ['键盘聚焦', '失焦'],
+  ['已悬停显示', '隐藏'],
+] as const)('%s 的对话提示在窗口%s时收起，返回后等待新操作', async (state, deactivation) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const thread: ThreadSummary = {
+    id: 'thread-preview', title: '对话标题', preview: '对话摘要', cwd: '/project', updatedAt: 0, agent: 'codex',
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    const title = host.querySelector('button')!
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
+    const move = () => title.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, cancelable: true }))
+    const focus = () => title.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+
+    await act(() => {
+      if (state === '键盘聚焦') title.focus()
+      else move()
+      if (state === '已悬停显示') vi.advanceTimersByTime(tooltipDelay)
+    })
+    if (state === '悬停等待中') expect(tooltip()).toBeUndefined()
+    else expect(tooltip()).toContain(thread.preview)
+
+    await act(() => {
+      if (deactivation === '隐藏') {
+        hidden.mockReturnValue(true)
+        document.dispatchEvent(new Event('visibilitychange'))
+      } else window.dispatchEvent(new Event('blur'))
+    })
+    expect(tooltip()).toBeUndefined()
+
+    await act(() => {
+      if (deactivation === '隐藏') {
+        hidden.mockReturnValue(false)
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      window.dispatchEvent(new Event('focus'))
+      if (state === '键盘聚焦') focus()
+      else move()
+      vi.advanceTimersByTime(tooltipDelay)
+    })
+    expect(tooltip()).toBeUndefined()
+
+    await act(() => {
+      if (state === '键盘聚焦') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+        focus()
+      } else {
+        title.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
+        move()
+        vi.advanceTimersByTime(tooltipDelay)
+      }
+    })
+    expect(tooltip()).toContain(thread.preview)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    hidden.mockRestore()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })
@@ -88,6 +162,39 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({ openThread })
+    useThreadPrefs.setState(prefs)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端对话的右键分支在新终端里分出会话，不走对话分支', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = { id: 'cli-thread', title: '终端对话', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  const before = useCodex.getState()
+  const prefs = useThreadPrefs.getState()
+  const dock = useTerminalDock.getState()
+  const forkThread = vi.fn(async () => true)
+  const openNew = vi.fn()
+  useCodex.setState({ forkThread })
+  useTerminalDock.setState({ openNew })
+  useThreadPrefs.getState().markTerminal('local', [threadKey(thread.agent, thread.id)])
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const menu = document.querySelector('[role="menu"]')!
+    expect(menu.textContent).toContain('在终端中创建分支')
+    await act(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true })))
+    expect(forkThread).not.toHaveBeenCalled()
+    expect(openNew).toHaveBeenCalledExactlyOnceWith({ targetId: 'local', cwd: '/project', agent: { kind: 'claude', from: 'cli-thread', fork: true } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({ forkThread: before.forkThread })
+    useTerminalDock.setState({ openNew: dock.openNew })
     useThreadPrefs.setState(prefs)
     vi.unstubAllGlobals()
   }
@@ -208,7 +315,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 对话的复制子菜单只显�
     const submenu = document.getElementById(copy.getAttribute('aria-controls') ?? '')
     expect(submenu).toBeTruthy()
     expect([...submenu!.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
-      '复制标题', '复制对话 ID', ...(agent === 'codex' ? ['复制对话存储路径'] : []), '复制 CLI 续聊命令',
+      '复制标题', '复制对话 ID', ...(agent !== 'pi' ? ['复制对话存储路径'] : []), '复制 CLI 续聊命令',
     ])
   } finally {
     await act(() => root.unmount())
@@ -343,6 +450,96 @@ it.each([
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { main: 'idle', spinners: 1, accent: false },
+  { main: 'running', spinners: 1, accent: true },
+  { main: 'pending', spinners: 1, accent: false },
+] as const)('主聊 $main 且侧聊运行时，行尾提示侧聊，同一行最多一个转圈，点击打开主聊并展开侧聊', async ({ main, spinners, accent }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const targetId = 'local'
+  const thread: ThreadSummary = { id: 'parent', title: '主聊', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  const view = (status: 'running' | 'idle', pending = false) => ({
+    status, pendingApprovals: pending ? [{ kind: 'command' }] : [],
+  })
+  const before = useCodex.getState()
+  const key = JSON.stringify([targetId, '/project', 'claude', 'parent'])
+  const side = {
+    targetId, agent: 'claude' as const, cwd: '/project', parentThreadId: 'parent', threadId: 'side', draft: '', draftId: Symbol(),
+    annotations: [], open: false, busy: false, firstMessage: '', expired: false, error: null,
+  }
+  const threads = { parent: view(main === 'running' ? 'running' : 'idle', main === 'pending'), side: view('running') }
+  const openSideChat = vi.fn()
+  const openThread = vi.fn(async () => {
+    useCodex.setState({ currentTargetId: targetId, currentCwd: '/project', currentAgent: 'claude', currentThreadId: 'parent', openingThread: null })
+  })
+  const onActivate = vi.fn()
+  useCodex.setState({
+    openThread, openSideChat, sideChats: { [key]: side },
+    sessions: { [sessionKey(targetId, 'claude')]: { state: { threads } } } as never,
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId={targetId} current={false} onActivate={onActivate} />
+    </TooltipProvider>))
+    const indicator = host.querySelector<HTMLButtonElement>('[aria-label="侧聊运行中，点击展开"]')!
+    expect(indicator).toBeTruthy()
+    expect(host.querySelectorAll('svg[class*="spin_2s"]')).toHaveLength(spinners)
+    expect(indicator.className.includes('text-qn-accent')).toBe(accent)
+    // 行首仍是主聊自己的状态。
+    expect(host.querySelector('[role="img"][aria-label="运行中"]') !== null).toBe(main === 'running')
+
+    await act(() => indicator.click())
+    expect(onActivate).toHaveBeenCalledOnce()
+    expect(openThread).toHaveBeenCalledExactlyOnceWith('parent', 'claude')
+    expect(openSideChat).toHaveBeenCalledOnce()
+
+    // 侧聊停下后提示消失。
+    await act(() => useCodex.setState({ sessions: { [sessionKey(targetId, 'claude')]: { state: { threads: { ...threads, side: view('idle') } } } } as never }))
+    expect(host.querySelector('[aria-label="侧聊运行中，点击展开"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({
+      openThread: before.openThread, openSideChat: before.openSideChat, sideChats: before.sideChats, sessions: before.sessions,
+      currentTargetId: before.currentTargetId, currentCwd: before.currentCwd, currentAgent: before.currentAgent,
+      currentThreadId: before.currentThreadId, openingThread: before.openingThread,
+    })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([false, true])('终端里还没进入列表的对话可归档，归档即关闭终端（工作中=%s 时先确认）', async (busy) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useAgentTerminals.getState()
+  const entry: AgentTerminalEntry = { termId: 't1', cwd: '/project', windows: false, kind: 'claude', startedAt: Date.now() }
+  useAgentTerminals.setState({ entries: { local: [entry] }, busy: busy ? { local: { t1: true } } : {} })
+  const call = vi.spyOn(backend, 'call').mockResolvedValue(undefined as never)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const activate = vi.fn()
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="归档"]')!.click())
+    expect(activate).not.toHaveBeenCalled()
+    if (busy) {
+      expect(call).not.toHaveBeenCalled()
+      const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === '归档')!
+      await act(() => confirm.click())
+    }
+    expect(call).toHaveBeenCalledWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 't1' } })
+    expect(useAgentTerminals.getState().entries.local).toEqual([])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useAgentTerminals.setState(original, true)
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
 })

@@ -16,11 +16,12 @@ describe('checkHello', () => {
     expect(checkHello(hello(), { token })).toEqual({
       ok: true,
       client: { name: 'renderer', version: '0.0.1' },
+      protocol: PROTOCOL_VERSION,
     })
   })
 
   it('protocol 不符先于 token 判定，返回 protocol 错误', () => {
-    expect(checkHello(hello({ protocol: 2, token: 'wrong' }), { token })).toMatchObject({
+    expect(checkHello(hello({ protocol: 0, token: 'wrong' }), { token })).toMatchObject({
       ok: false,
       code: 'protocol',
     })
@@ -49,7 +50,20 @@ describe('checkHello', () => {
     })
   })
 
-  it('自定义协议版本可用于显式校验', () => {
-    expect(checkHello(hello({ protocol: 7 }), { token, protocol: 7 })).toMatchObject({ ok: true })
+  it('透传客户端构建时间，格式不对时忽略', () => {
+    expect(checkHello(hello({ client: { name: 'e', version: '1', builtAt: 5 } }), { token }))
+      .toMatchObject({ ok: true, client: { name: 'e', version: '1', builtAt: 5 } })
+    const check = checkHello(hello({ client: { name: 'e', version: '1', builtAt: '5' } }), { token })
+    expect(check.ok && 'builtAt' in check.client).toBe(false)
+  })
+
+  it('按范围协商协议号，不要求两端相等', () => {
+    expect(checkHello(hello({ protocol: 7 }), { token, protocol: 3, minClientProtocol: 2 }))
+      .toMatchObject({ ok: true, protocol: 3 })
+    expect(checkHello(hello({ protocol: 2 }), { token, protocol: 3, minClientProtocol: 2 }))
+      .toMatchObject({ ok: true, protocol: 2 })
+    expect(checkHello(hello({ protocol: 1 }), { token, protocol: 3, minClientProtocol: 2 })).toMatchObject({
+      ok: false, code: 'protocol', message: '客户端协议版本 1 过旧，Server 需要至少 2，请更新客户端',
+    })
   })
 })

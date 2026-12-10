@@ -2,6 +2,7 @@
 @import "@qn/codex-client/browser/inline-code.css";
 @import "@qn/codex-client/browser/inline-attachment.css";
 @import "@qn/codex-client/browser/sent-message.css";
+@import "@qn/codex-client/browser/message-table.css";
 
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
@@ -24,7 +25,6 @@
   --color-qn-float: #29292b;
   --color-qn-hover: #262626;
   --color-qn-active: #2c2c2c;
-  --color-qn-sidebar-host-fill: color-mix(in srgb, var(--color-qn-text) 18%, var(--color-qn-sidebar));
   --color-qn-nav-selected: #353535;
   --color-qn-segment-track: #2c2c2c;
   --color-qn-segment-thumb: #424242;
@@ -110,6 +110,12 @@
   --qn-shadow-dialog: 0 24px 80px rgb(0 0 0 / 0.55);
   --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 6px 20px rgb(0 0 0 / 0.28);
   --qn-scrollbar: #3d3d3d;
+  /* 终端选区：带蓝色调，与 TUI 的灰色块区分。搜索高亮 xterm 只接受 #RRGGBB。 */
+  --qn-term-selection: rgba(97, 175, 239, 0.3);
+  --qn-term-match: #5c4a00;
+  --qn-term-match-active: #a34a0c;
+  --qn-term-match-border: #ffcf6b;
+  --qn-term-match-ruler: #d7ba7d;
   --qn-strong: #e4e4e4;
   --qn-selection: #264f78;
   /* Codex 官方标识：深色底用白色版，浅色底用黑色版。 */
@@ -126,23 +132,24 @@
   --qn-syn-deleted: #ffa198;
   --qn-syn-changed: #e2b55d;
   --qn-syn-invalid: #ff6b63;
-  /* 终端与运行输出的 16 色（参考 VS Code 终端默认配色） */
-  --qn-ansi-0: #5c5c5c;
-  --qn-ansi-1: #f14c4c;
-  --qn-ansi-2: #23d18b;
-  --qn-ansi-3: #f5f543;
-  --qn-ansi-4: #3b8eea;
-  --qn-ansi-5: #d670d6;
-  --qn-ansi-6: #29b8db;
-  --qn-ansi-7: #e5e5e5;
-  --qn-ansi-8: #808080;
-  --qn-ansi-9: #ff6b63;
-  --qn-ansi-10: #6fcf8f;
-  --qn-ansi-11: #ffe36b;
-  --qn-ansi-12: #5fa8ff;
-  --qn-ansi-13: #e48ee4;
-  --qn-ansi-14: #5fd7f0;
-  --qn-ansi-15: #ffffff;
+  /* 终端与运行输出的 16 色：低饱和配色（参考 One Dark），彩色在深色与灰色背景上对比度 ≥ 4.5:1。
+     ansi-8 兼作 Claude Code ANSI 主题的输入条底色，取中间灰，避免底色发亮、白字看不清。 */
+  --qn-ansi-0: #5c6370;
+  --qn-ansi-1: #e06c75;
+  --qn-ansi-2: #98c379;
+  --qn-ansi-3: #d7ba7d;
+  --qn-ansi-4: #61afef;
+  --qn-ansi-5: #c678dd;
+  --qn-ansi-6: #56b6c2;
+  --qn-ansi-7: #d4d4d4;
+  --qn-ansi-8: #737882;
+  --qn-ansi-9: #ea8a91;
+  --qn-ansi-10: #b5d69a;
+  --qn-ansi-11: #e5c890;
+  --qn-ansi-12: #82c0f5;
+  --qn-ansi-13: #d49bea;
+  --qn-ansi-14: #7ccbd5;
+  --qn-ansi-15: #e8e8e8;
   --qn-ui-font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-family: var(--qn-ui-font-family);
   /* 保持浏览器默认 16px 根字号：Tailwind 尺寸全是 rem，根字号缩小会让 text-xs 只剩 10.5px。 */
@@ -189,39 +196,66 @@
  * 浅色主题：白底，层级改为 chrome < sidebar < bg，用填充与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
  * 对比度实测见 docs/design/contrast.md §2.1。
  */
+/* 灰色（护眼）：中性灰低对比底色（去掉 GitHub Dark Dimmed 的蓝色偏色，亮度按原值保持），正文不用纯白、彩色降饱和，长时间看不刺眼。 */
 html[data-theme="gray"] {
-  --color-qn-chrome: #232427;
-  --color-qn-bg: #28292c;
-  --color-qn-sidebar: #2b2c2f;
-  --color-qn-panel: #2f3033;
-  --color-qn-card: #313235;
-  --color-qn-elevated: #333437;
-  --color-qn-float: #37383b;
-  --color-qn-hover: #37383b;
-  --color-qn-active: #3e3f43;
-  --color-qn-nav-selected: #45464a;
-  --color-qn-segment-track: #3d3e41;
-  --color-qn-segment-thumb: #535458;
-  --color-qn-segment-text: #ffffff;
-  --color-qn-border: #4d4e52;
-  --color-qn-border-strong: #5b5c61;
-  --color-qn-outline: #94959b;
-  --color-qn-outline-hover: #acadb3;
-  --color-qn-composer: #37383b;
-  --color-qn-composer-control: #4a4b4f;
-  --color-qn-text: #ececec;
-  --color-qn-prose: #e8e8e8;
-  --color-qn-bubble: #424347;
-  --color-qn-muted: #b4b4b8;
-  --color-qn-dim: #a0a0a5;
+  --color-qn-chrome: #202020;
+  --color-qn-bg: #262626;
+  --color-qn-sidebar: #292929;
+  --color-qn-panel: #2d2d2d;
+  --color-qn-card: #2f2f2f;
+  --color-qn-elevated: #323232;
+  --color-qn-float: #323232;
+  --color-qn-hover: #323232;
+  --color-qn-active: #3a3a3a;
+  --color-qn-nav-selected: #424242;
+  --color-qn-segment-track: #3a3a3a;
+  --color-qn-segment-thumb: #525252;
+  --color-qn-segment-text: #ececec;
+  --color-qn-border: #434343;
+  --color-qn-border-strong: #525252;
+  --color-qn-outline: #808080;
+  --color-qn-outline-hover: #959595;
+  --color-qn-composer: #323232;
+  --color-qn-composer-control: #494949;
+  --color-qn-text: #d7d7d7;
+  --color-qn-prose: #cfcfcf;
+  --color-qn-bubble: #3c3c3c;
+  --color-qn-muted: #a4a4a4;
+  --color-qn-dim: #949494;
+  --color-qn-brand: #5fd0b8;
+  --color-qn-accent: #539bf5;
   --color-qn-inset: rgb(0 0 0 / 0.16);
-  --color-qn-code: #232427;
-  --color-qn-field: #252629;
-  --qn-float-hover: #3e3f43;
-  --qn-float-active: #45464a;
-  --qn-float-border: #55565b;
-  --qn-scrollbar: #55565a;
-  --qn-strong: #f2f2f2;
+  --color-qn-code: #202020;
+  --color-qn-field: #222222;
+  --qn-float-hover: #3b3b3b;
+  --qn-float-active: #424242;
+  --qn-float-border: #4b4b4b;
+  --qn-scrollbar: #4b4b4b;
+  --qn-strong: #ececec;
+  --qn-selection: #2e4c73;
+  --qn-term-selection: rgba(83, 155, 245, 0.28);
+  --qn-term-match: #5c4a00;
+  --qn-term-match-active: #a34a0c;
+  --qn-term-match-border: #ffcf6b;
+  --qn-term-match-ruler: #daaa3f;
+  /* 终端 16 色：Dimmed 配色，灰阶改为中性。ansi-8 兼作 Claude Code 输入条底色，取 #5e5e5e：
+     底色不发亮、上面的浅色字对比度 ≥ 4.5:1；作为次要文字仍能辨认。 */
+  --qn-ansi-0: #5b5b5b;
+  --qn-ansi-1: #f47067;
+  --qn-ansi-2: #57ab5a;
+  --qn-ansi-3: #c69026;
+  --qn-ansi-4: #539bf5;
+  --qn-ansi-5: #b083f0;
+  --qn-ansi-6: #39c5cf;
+  --qn-ansi-7: #9b9b9b;
+  --qn-ansi-8: #5e5e5e;
+  --qn-ansi-9: #ff938a;
+  --qn-ansi-10: #6bc46d;
+  --qn-ansi-11: #daaa3f;
+  --qn-ansi-12: #6cb6ff;
+  --qn-ansi-13: #dcbdfb;
+  --qn-ansi-14: #56d4dd;
+  --qn-ansi-15: #d7d7d7;
 }
 
 html[data-theme="light"] {
@@ -277,6 +311,10 @@ html[data-theme="light"] {
   --qn-strong: #111111;
   --qn-selection: #b6d6fd;
   --qn-term-selection: rgba(37, 99, 235, 0.25);
+  --qn-term-match: #fff1a8;
+  --qn-term-match-active: #ffc58a;
+  --qn-term-match-border: #b4500c;
+  --qn-term-match-ruler: #c69026;
   --qn-codex-mark: #000000;
   /* github-light-default */
   --qn-syn-keyword: #cf222e;
@@ -336,6 +374,22 @@ body,
   cursor: default;
 }
 
+/* 终端标签切换时底色与文字柔和过渡，档位同可点元素的统一颜色过渡。 */
+.qn-terminal-tab {
+  transition-property: color, background-color;
+  transition-duration: var(--qn-motion-short);
+  transition-timing-function: var(--qn-ease-out);
+}
+
+#qn-terminal-panel .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: 9999px;
+}
+
+/* xterm 的输入 textarea 只用来接收按键；Windows 上它的原生插入符会在光标附近留下细线残影。 */
+:root .xterm .xterm-helper-textarea {
+  caret-color: transparent;
+}
+
 /* 代码块 token：shiki 同时给出深浅两套颜色，按主题取用，切换主题不必重新着色。 */
 .qn-tk {
   color: var(--qn-tk-dark);
@@ -382,8 +436,11 @@ button:disabled {
     outline: none;
   }
 
-  .qn-composer-surface {
+  .qn-vt-composer {
     --qn-composer-padding-inline: calc(var(--spacing) * 4);
+  }
+
+  .qn-composer-surface {
     border-radius: var(--radius-xl);
     background: var(--color-qn-composer);
     box-shadow: var(--qn-composer-shadow);
@@ -438,6 +495,28 @@ button:disabled {
 
   .qn-segment > button:focus-visible {
     outline-offset: 0;
+  }
+
+  .qn-settings-switch {
+    --qn-switch-track: color-mix(in srgb, var(--color-qn-card), var(--color-qn-fg) 16%);
+    --qn-switch-thumb: var(--color-qn-muted);
+    padding-inline: 3px;
+    background-color: var(--qn-switch-track);
+  }
+
+  .qn-settings-switch[data-state="checked"] {
+    --qn-switch-track: color-mix(in srgb, var(--color-qn-card), var(--color-qn-accent) 72%);
+    --qn-switch-thumb: var(--color-qn-text);
+  }
+
+  .qn-settings-switch > span {
+    background-color: var(--qn-switch-thumb);
+  }
+
+  @media (hover: hover) and (forced-colors: none) {
+    .qn-settings-switch:enabled:hover {
+      background-color: color-mix(in srgb, var(--qn-switch-track), var(--color-qn-fg) 6%);
+    }
   }
 
   .qn-draft-glow {
@@ -653,6 +732,29 @@ button:disabled {
       border: 1px solid CanvasText;
     }
 
+    .qn-settings-switch {
+      forced-color-adjust: none;
+      --qn-switch-track: ButtonFace;
+      --qn-switch-thumb: ButtonText;
+      border: 1px solid ButtonText;
+      padding-inline: 2px;
+    }
+
+    .qn-settings-switch[data-state="checked"] {
+      --qn-switch-track: Highlight;
+      --qn-switch-thumb: HighlightText;
+    }
+
+    .qn-settings-switch:disabled {
+      --qn-switch-track: ButtonFace;
+      --qn-switch-thumb: GrayText;
+      border-color: GrayText;
+    }
+
+    :where(:root:not([data-qn-pointer-focus])) .qn-settings-switch:focus-visible {
+      outline-color: Highlight;
+    }
+
     .qn-segment {
       outline: 1px solid ButtonText;
     }
@@ -741,17 +843,26 @@ button:disabled {
 
 .qn-project-tree,
 .qn-target-section {
+  /* 为两种标题中较大的字号预留 leading-tight 和上下各 1px 的内边距。 */
+  --qn-tree-row-height: max(calc(var(--spacing) * 8), calc(max(var(--qn-project-font-size), var(--qn-session-font-size)) * 1.25 + 2px));
   --qn-tree-row-inset: calc(var(--spacing) * 2);
   --qn-tree-status-inset: calc(var(--spacing) * 2.5);
   --qn-tree-icon-size: 18px;
-  --qn-tree-title-start: calc(var(--qn-tree-icon-size) + var(--qn-tree-row-inset) * 2);
+  /* 行左内边距单独成变量：按主机分组时缩小它，把行底色外移而图标位置不变。 */
+  --qn-tree-row-start: var(--qn-tree-row-inset);
+  --qn-tree-title-start: calc(var(--qn-tree-row-start) + var(--qn-tree-icon-size) + var(--qn-tree-row-inset));
 }
 
 /* 按主机分组：项目整体缩进，参考线从主机图标中心正下方垂到分组末尾，表达从属关系。 */
 .qn-project-tree[data-host-guide] {
-  /* 让项目图标离参考线约 4px，避免首字母方块贴线。 */
-  --qn-tree-guide-indent: 14px;
+  /* 行底色左缘在参考线右侧约 3.5px，悬停或选中时线不压在圆角上。 */
+  --qn-tree-guide-indent: 20px;
   position: relative;
+}
+
+/* 缩进加了 6px，行内左边距同步减 6px，项目图标和会话标题仍离参考线约 5.5px。 */
+.qn-project-tree[data-host-guide] > [data-sort-row] {
+  --qn-tree-row-start: calc(var(--qn-tree-row-inset) - 6px);
 }
 
 .qn-project-tree[data-host-guide] > [data-sort-row] {
@@ -1268,6 +1379,50 @@ body.qn-resizing webview {
   }
 }
 
+/*
+ * Agent 终端启动动效（features/terminal/TerminalLaunchOverlay.tsx）：沿用进场页的不定进度光条，
+ * 品牌色光段在浅色轨道里往返滑动，不给 Agent 图标加外框或强调色，避免与各 Agent 自身配色冲突。
+ * 刚点击时延迟淡入，启动很快时不闪。
+ */
+.qn-launch-fresh {
+  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) 120ms backwards;
+}
+
+.qn-launch-bar {
+  background: color-mix(in srgb, var(--color-qn-brand) 16%, transparent);
+}
+
+.qn-launch-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--color-qn-brand) 40%, var(--color-qn-brand) 60%, transparent);
+  animation: qn-launch-slide 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+@keyframes qn-launch-slide {
+  from {
+    translate: -110% 0;
+  }
+  to {
+    translate: 260% 0;
+  }
+}
+
+/* 减少动效：光条铺满不滑动，只保留透明度呼吸（颜色变化不属于运动）。 */
+@media (prefers-reduced-motion: reduce) {
+  .qn-launch-fresh {
+    animation: none;
+  }
+
+  .qn-launch-bar > span {
+    width: 100%;
+    background: var(--color-qn-brand);
+    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
+  }
+}
+
 @keyframes qn-fade-out {
   to {
     opacity: 0;
@@ -1619,8 +1774,11 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 }
 
 .qn-project-tree [data-sort-row] { position: relative; }
-.qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
+.qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"],
+.qn-host-group [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
 .qn-project-tree[data-sort-compact] > [data-sort-row] > .qn-collapse { display: none; }
+.qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-project-tree,
+.qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-target-section > [role="alert"] { display: none; }
 [data-sorting] > [data-dragging] {
   z-index: 2;
   border-radius: var(--radius-lg);

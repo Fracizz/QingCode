@@ -275,13 +275,15 @@ describe('排队消息操作', () => {
 
   it.each([
     ['claude', true], ['claude', false], ['pi', true], ['pi', false],
-  ] as const)('%s 持久分支侧聊需要已结束的轮次（%s）', async (agent, saved) => {
+  ] as const)('%s 侧边栏继续有已结束的轮次时开持久分支，否则退回临时会话（%s）', async (agent, saved) => {
     const source = { ...chat, agent }
     const store = useCodex.getState
     await store().ensureOpen(targetId, source.agent)
     useCodex.setState({ currentAgent: source.agent })
     if (saved) receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: 'saved', status: 'completed', items: [] } } })
-    receive(agent, { method: 'turn/started', params: { threadId, turn: { id: 'live', status: 'inProgress', items: [] } } })
+    receive(agent, { method: 'turn/started', params: { threadId, turn: { id: 'live', status: 'inProgress', items: [
+      { id: 'live-question', type: 'userMessage', content: [{ type: 'text', text: '主聊正在问', text_elements: [] }] },
+    ] } } })
 
     const input: UserInput[] = [
       { type: 'text', text: '接着做', text_elements: [] },
@@ -290,7 +292,7 @@ describe('排队消息操作', () => {
     await store().send('接着做', { ...source, input })
     const key = pendingSendKey(source)
     const id = store().pendingSends[key]![0]!.id
-    await expect(store().sendPendingInNewThread(source, id, 'side-continue')).resolves.toBe(saved)
+    await expect(store().sendPendingInNewThread(source, id, 'side-continue')).resolves.toBe(true)
 
     if (saved) {
       expect(calls().find((msg) => msg.method === 'thread/fork')?.params).toEqual({ threadId, lastTurnId: 'saved', excludeTurns: true })
@@ -298,9 +300,14 @@ describe('排队消息操作', () => {
       expect(currentSideChat(store())).toMatchObject({ threadId: 'forked-thread', forked: true, inheritedContext: true, open: true })
       expect(store().pendingSends[key]).toBeUndefined()
     } else {
-      expect(methods()).toEqual(['thread/turns/list'])
-      expect(store().pendingSends[key]).toMatchObject([{ id, input, sending: false, error: '主对话有已结束的轮次后才能开启分支侧聊' }])
-      expect(currentSideChat(store())).toBeUndefined()
+      expect(methods()).not.toContain('thread/fork')
+      expect(calls().find((msg) => msg.method === 'thread/start')?.params).toMatchObject({ ephemeral: true })
+      expect(calls().at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'new-thread', input: [
+        { type: 'text', text: '> 本轮问题：主聊正在问\n' }, ...input,
+      ] } })
+      expect(currentSideChat(store())).toMatchObject({ threadId: 'new-thread', inheritedContext: false, open: true })
+      expect(currentSideChat(store())?.forked).toBeUndefined()
+      expect(store().pendingSends[key]).toBeUndefined()
     }
     expect(store().currentThreadId).toBe(threadId)
     expect(store().sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.activeTurnId).toBe('live')

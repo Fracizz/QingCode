@@ -1,17 +1,32 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, MessageSquarePlus, Search, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, ScanText, Search, SquarePen, X } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { SearchField } from '../../components/SearchField'
-import { ErrorNote, IconButton } from '../../components/ui'
+import { showChat, showWorkspaceDock } from '../../components/shell/rightPanelActions'
+import { ErrorNote, IconButton, Modal } from '../../components/ui'
 import { cn } from '../../lib/cn'
+import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
-import { addProjectTerminalQuote } from '../composer/projectMention'
-import { useSetting } from '../settings/settingsStore'
-import { terminalScope, useTerminalDock } from './dockState'
-import { initialTerminalStatus, mountTerminalSession } from './terminalSession'
+import { addProjectTerminalQuote, receiveTerminalProjectInput } from '../composer/projectMention'
+import { useSetting, useSettings } from '../settings/settingsStore'
+import { openFile } from '../workspace/openers'
+import { collapseTerminal, isTerminalDockExpanded, useTerminalDock, useTerminalLaunch } from './dockState'
+import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
+import { resolveTerminalGpuAcceleration } from './terminalGpu'
+import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
+import { TerminalComposer, type ComposerSeed } from './TerminalComposer'
+import { TerminalShortcutBar, TerminalShortcutBarExpand } from './TerminalShortcutBar'
+import { terminalKeyForEvent, useTerminalShortcutBar } from './terminalShortcutBarState'
+import { formatTerminalPaths, terminalExportName, terminalShell } from './terminalAttachments'
+import { prepareTerminalAttachments, TerminalAttachmentError } from './terminalAttachmentUpload'
+import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
+import { TerminalAttachmentsButton } from './TerminalAttachmentsButton'
+import { TerminalFileLinkCard, useFileLinkHover } from './TerminalFileLinkCard'
 
 export default function TerminalView({
   targetId,
@@ -19,35 +34,85 @@ export default function TerminalView({
   info,
   ready,
   visible,
+  focused = visible,
+  onFocusPane,
   actionsHost,
+  status: statusSlot,
 }: {
   targetId: string
   cwd: string
   info: TermInfo
   ready: boolean
   visible: boolean
+  /** 分屏时同时显示多块，只有当前块挂出操作按钮并获得键盘焦点 */
+  focused?: boolean
+  /** 用户点进这一块时通知面板切换当前块 */
+  onFocusPane?: () => void
   actionsHost: HTMLDivElement | null
+  /** 并入快捷键栏右侧的目标状态（主机、资源占用）；只在当前块显示 */
+  status?: ReactNode
 }) {
   const host = useRef<HTMLDivElement>(null)
   const session = useRef<ReturnType<typeof mountTerminalSession> | null>(null)
   const original = useRef(info)
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
+  const gpuAcceleration = useSetting((settings) => resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration))
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
+  const statusRef = useRef(status)
+  statusRef.current = status
   const [searchOpen, setSearchOpen] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
+  const [menu, setMenu] = useState<{ selection: string; canClear: boolean } | null>(null)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
   const searchInput = useRef<HTMLInputElement>(null)
+  const keepActionFocus = useRef(false)
+  const [composerOpen, setComposerOpen] = useState(false)
+  const [composerSeed, setComposerSeed] = useState<ComposerSeed | null>(null)
+  const [dropActive, setDropActive] = useState(false)
+  const [largePaste, setLargePaste] = useState<{ lines: number; size: string; resolve: (choice: LargePasteChoice) => void } | null>(null)
+  const shortcutBarCollapsed = useTerminalShortcutBar().collapsed
+  const isMac = window.qn?.platform === 'darwin'
+  const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V'
 
   const openSearch = () => {
     setSearchOpen(true)
     searchInput.current?.focus()
   }
 
+  const fileLink = useFileLinkHover()
+  const attachmentKey = terminalAttachmentKey(targetId, info.termId)
+  /**
+   * 在文件查看面板打开目标机上的文件；附件预览与 Ctrl+单击终端链接共用。
+   * 终端最大化（终端对话）时文件在终端旁的文件区打开，不还原终端，避免露出主聊页抢占窗口、误触发对话。
+   */
+  const previewFile = (location: { path: string; line?: number; column?: number }) => {
+    const { view } = useDock.getState()
+    if (isTerminalDockExpanded()) {
+      if (view !== 'chat') showWorkspaceDock()
+    } else if (view !== 'chat' && view !== 'files') showChat()
+    openFile({ targetId, ...location })
+  }
+
   useEffect(() => {
     if (!host.current) return
-    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection)
+    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection, previewFile, {
+      onAttachmentsPasted: (items) => useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, original.current.termId), items),
+      confirmLargePaste: (text) => new Promise<LargePasteChoice>((resolve) => {
+        const bytes = new TextEncoder().encode(text).length
+        setLargePaste({
+          lines: text.split(/\r?\n/).length,
+          size: bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`,
+          resolve,
+        })
+      }),
+      onClearOutput: () => setQuery(''),
+      displayServer: () => useSettings.getState().appInfo?.displayServer,
+      customKey: (event) => terminalKeyForEvent(event),
+      onFileLinkHover: fileLink.onLinkHover,
+      onFirstContent: () => finishLaunchOf(original.current.termId),
+    })
     session.current = mounted
     return () => {
       session.current = null
@@ -55,8 +120,30 @@ export default function TerminalView({
     }
   }, [targetId])
   useEffect(() => session.current?.setReady(ready), [ready])
-  useEffect(() => session.current?.setVisible(visible), [visible])
+  // 启动中的 Agent 终端在出现第一屏内容前显示启动动效；退出或出错时立即结束，露出原因。
+  const launch = useTerminalLaunch(info.termId)
+  const launchFailed = Boolean(status.exit || status.error || status.attachFailed)
+  useEffect(() => {
+    if (launch && launchFailed) finishLaunchOf(info.termId)
+  }, [launch, launchFailed, info.termId])
+  const focusedRef = useRef(focused)
+  focusedRef.current = focused
+  useEffect(() => {
+    session.current?.setVisible(visible, focusedRef.current)
+    if (!visible) {
+      setMenu(null)
+      setDropActive(false)
+      fileLink.close()
+    }
+  }, [visible])
+  // 分屏里切换当前块（键盘切换标签或点选）时把焦点交给它。
+  useEffect(() => {
+    if (visible && focused) session.current?.focus?.()
+  }, [visible, focused])
+  // 卸载或切走时未回答的大段粘贴按取消处理。
+  useEffect(() => () => largePaste?.resolve('cancel'), [largePaste])
   useEffect(() => session.current?.setFont(fontSize, fontFamily), [fontSize, fontFamily, targetId])
+  useEffect(() => session.current?.setGpuAcceleration(gpuAcceleration), [gpuAcceleration, targetId])
 
   useEffect(() => {
     if (searchOpen && visible) searchInput.current?.focus()
@@ -69,43 +156,110 @@ export default function TerminalView({
     setQuery('')
     session.current?.clearSearch()
   }
-  const quoteSelection = () => {
-    const selected = session.current?.selection().trim()
-    if (!selected) return
-    if (selected.length > 16000) {
-      useTargets.setState({ notice: t('所选终端输出超过 16000 字符，请缩小选区。') })
-      return
-    }
-    if (addProjectTerminalQuote(targetId, cwd, selected)) {
-      useTerminalDock.getState().remember(terminalScope(targetId, cwd), { expanded: false })
-    } else {
-      useTargets.setState({ notice: t('请先打开当前项目的对话') })
+  const copyVisibleOutput = async () => {
+    const current = session.current
+    if (!current) return
+    const copied = await current.copyVisibleOutput()
+    if (session.current === current) {
+      useTargets.setState({ notice: copied === undefined ? t('当前屏幕没有可复制的输出') : copied ? t('已复制') : t('复制失败') })
     }
   }
+  /** 填入 Agent CLI 的输入框（不回车）；失败时提示原因。 */
+  const fillAgentInput = (text: string): boolean => {
+    if (session.current?.fillText(text)) {
+      session.current.focus?.()
+      return true
+    }
+    useTargets.setState({ notice: statusRef.current.writable
+      ? t('终端当前程序未开启括号粘贴，多行内容会被逐行执行。请复制后在终端中手动粘贴。')
+      : t('终端当前无法输入') })
+    return false
+  }
+  const fillAgentInputRef = useRef(fillAgentInput)
+  fillAgentInputRef.current = fillAgentInput
+  // 当前显示的 Agent 终端接管工作区的“添加到对话”、引用与批注：终端最大化时优先填进 CLI，
+  // 不写进被盖住的主对话草稿。
+  useEffect(() => {
+    if (!info.agent || !visible || !focused) return
+    return receiveTerminalProjectInput(targetId, cwd, {
+      preferred: isTerminalDockExpanded,
+      fill: (text) => fillAgentInputRef.current(text),
+    })
+  }, [info.agent, visible, focused, targetId, cwd])
+
+  const quoteSelection = (selection = session.current?.selection()) => {
+    const selected = selection?.trim()
+    if (!selected) return false
+    if (selected.length > 16000) {
+      useTargets.setState({ notice: t('所选终端输出超过 16000 字符，请缩小选区。') })
+      return false
+    }
+    // Agent 终端本身就是对话：选区填入该 CLI 的输入框，不附带回车，由用户决定是否发送。
+    if (info.agent) return fillAgentInput(selected)
+    if (addProjectTerminalQuote(targetId, cwd, selected)) {
+      collapseTerminal()
+      return true
+    }
+    useTargets.setState({ notice: t('请先打开当前项目的对话') })
+    return false
+  }
+  const answerLargePaste = (choice: LargePasteChoice) => {
+    largePaste?.resolve(choice)
+    setLargePaste(null)
+  }
+  const exportOutput = async () => {
+    const text = session.current?.exportText()
+    if (!text) {
+      useTargets.setState({ notice: t('终端没有可导出的内容') })
+      return
+    }
+    try {
+      if (await window.qn.saveTerminalText?.(terminalExportName(info, new Date()), `${text}\n`)) useTargets.setState({ notice: t('已导出终端内容') })
+    } catch {
+      useTargets.setState({ notice: t('导出终端内容失败') })
+    }
+  }
+  const attachForComposer = async (files: File[]) => {
+    try {
+      const { paths, skipped, pasted } = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
+      if (skipped.length) useTargets.setState({ notice: t('已跳过无法上传的项目（如文件夹）：{names}', { names: skipped.join(', ') }) })
+      const text = paths.length ? formatTerminalPaths(paths, terminalShell(info)) : null
+      if (paths.length && text === null) useTargets.setState({ notice: t('附件路径包含无法安全粘贴的字符') })
+      if (text) useTerminalAttachments.getState().record(attachmentKey, paths.map((path, index) => ({ path, pasted: pasted[index] === true })))
+      return text
+    } catch (err) {
+      useTargets.setState({ notice: err instanceof TerminalAttachmentError ? err.message : t('附件上传失败') })
+      return null
+    }
+  }
+  const remote = targetId !== 'local'
   const exitLabel = status.exit && (
-    status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
+    status.exit.reason === 'hibernated' ? t('已休眠：空闲超过设定时长，会话已保存。可在对话列表中打开并在终端中继续。')
+      : status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
       : status.exit.code !== null ? t('终端已退出（退出码 {code}）', { code: status.exit.code }) : t('终端已退出')
   )
 
   return (
-    <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} data-terminal-input>
+    <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} data-terminal-input
+      onFocusCapture={() => { if (visible && !focused) onFocusPane?.() }}>
+      {launch && !launchFailed && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
         {exitLabel && <span>{exitLabel}</span>}
         {status.attaching && <span>{t('正在接回终端…')}</span>}
         {status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
         {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
-      {visible && actionsHost && createPortal(<>
-        <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} onClick={() => void session.current?.copy()}>
-          <Copy size={13} />
-        </IconButton>
+      {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
+      {visible && focused && actionsHost && createPortal(<>
+        <TerminalAttachmentsButton targetId={targetId} termKey={attachmentKey} canPaste={status.writable}
+          onPreview={(path) => previewFile({ path })}
+          onPaste={(path) => session.current?.pastePaths([path]) ?? false} />
         <IconButton size="sm" label={t('将选中的终端输出添加到对话')} disabled={!hasSelection}
-          onMouseDown={(event) => event.preventDefault()} onClick={quoteSelection}>
+          onMouseDown={(event) => event.preventDefault()} onClick={() => quoteSelection()}>
           <MessageSquarePlus size={13} />
         </IconButton>
-        <IconButton size="sm" label={t('粘贴（{shortcut}）', { shortcut: window.qn?.platform === 'darwin' ? '⌘V' : 'Ctrl+V' })}
-          disabled={!status.writable} onClick={() => void session.current?.paste()}>
-          <ClipboardPaste size={13} />
+        <IconButton size="sm" label={t('编辑长文本')} aria-expanded={composerOpen} onClick={() => setComposerOpen((open) => !open)}>
+          <SquarePen size={13} />
         </IconButton>
         <IconButton size="sm" label={t('搜索终端（Ctrl Shift F）')} aria-expanded={searchOpen} onClick={openSearch}>
           <Search size={13} />
@@ -152,9 +306,127 @@ export default function TerminalView({
           <IconButton size="sm" label={t('关闭终端搜索')} onClick={closeSearch}><X size={14} /></IconButton>
         </div>
       )}
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div ref={host} className="absolute inset-x-2 inset-y-1" />
+      <div
+        className="relative min-h-0 flex-1 overflow-hidden"
+        onDragOver={(event) => {
+          if (!visible || !status.writable || !event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+          setDropActive(true)
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false)
+        }}
+        onDrop={(event) => {
+          setDropActive(false)
+          if (!visible || !status.writable || !event.dataTransfer.files.length) return
+          event.preventDefault()
+          const files = Array.from(event.dataTransfer.files)
+          void session.current?.pasteAttachments(files.map((file) => ({ kind: 'file', file })))
+        }}
+      >
+        <ContextMenu.Root open={visible && menu !== null} modal={false} onOpenChange={(open) => {
+          const current = session.current
+          if (open && current) {
+            keepActionFocus.current = false
+            // 菜单拿到焦点前记住选区，即使后续输出挤走了选中的行也能复制。
+            setMenu({ selection: current.selection(), canClear: current.canClearOutput() })
+          } else setMenu(null)
+        }}>
+          <ContextMenu.Trigger asChild disabled={!visible}>
+            <div ref={host} className="absolute inset-x-2 inset-y-1" onMouseDownCapture={(event) => {
+              // 右键用于打开界面菜单，避免鼠标跟踪模式把这次点击同时交给终端程序。
+              if (event.button === 2 || (isMac && event.button === 0 && event.ctrlKey)) {
+                event.preventDefault()
+                event.stopPropagation()
+              }
+            }} />
+          </ContextMenu.Trigger>
+          <ContextMenuContent aria-label={t('终端操作')} data-terminal-input collisionPadding={8}
+            className="qn-scroll max-h-(--radix-context-menu-content-available-height) overflow-y-auto"
+            onCloseAutoFocus={(event) => {
+              if (!visible || keepActionFocus.current) event.preventDefault()
+            }}>
+            <ContextMenuItem icon={<Copy size={14} />} hint={isMac ? '⌘C' : 'Ctrl+C'} disabled={!menu?.selection}
+              onSelect={() => { if (menu) void session.current?.copy(menu.selection) }}>{t('复制')}</ContextMenuItem>
+            <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyVisibleOutput()}>{t('复制可见输出')}</ContextMenuItem>
+            <ContextMenuItem icon={<ClipboardPaste size={14} />} hint={pasteShortcut} disabled={!status.writable}
+              onSelect={() => void session.current?.paste()}>{t('粘贴')}</ContextMenuItem>
+            <ContextMenuItem icon={<CornerDownLeft size={14} />} hint={isMac ? '⌘↵' : 'Ctrl+Enter'} disabled={!status.writable}
+              onSelect={() => session.current?.insertNewline()}>{t('换行')}</ContextMenuItem>
+            <ContextMenuItem icon={<ScanText size={14} />} onSelect={() => session.current?.selectAll()}>{t('全选')}</ContextMenuItem>
+            <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menu?.selection.trim()}
+              onSelect={() => { if (menu) keepActionFocus.current = quoteSelection(menu.selection) }}>{t('添加到对话')}</ContextMenuItem>
+            <ContextMenuItem icon={<SquarePen size={14} />} onSelect={() => {
+              keepActionFocus.current = true
+              // 有选中文字时一并带进长文本草稿，方便引用终端输出后补充说明。
+              if (menu?.selection.trim()) setComposerSeed({ id: Date.now(), text: menu.selection })
+              setComposerOpen(true)
+            }}>{t('编辑长文本')}</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem icon={<Search size={14} />} hint={isMac ? '⌘F' : 'Ctrl+F'} onSelect={() => {
+              keepActionFocus.current = true
+              openSearch()
+            }}>{t('搜索终端输出')}</ContextMenuItem>
+            <ContextMenuItem icon={<ArrowDownToLine size={14} />}
+              onSelect={() => session.current?.scrollToBottom()}>{t('回到最新输出')}</ContextMenuItem>
+            <ContextMenuItem icon={<Eraser size={14} />} hint={isMac ? '⌘⇧K' : 'Ctrl+Shift+K'} disabled={!menu?.canClear || status.attaching}
+              onSelect={() => { if (session.current?.clearOutput()) setQuery('') }}>{t('清屏')}</ContextMenuItem>
+            <ContextMenuItem icon={<FileDown size={14} />} onSelect={() => void exportOutput()}>{t('导出终端内容…')}</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu.Root>
+        {dropActive && (
+          <div className="pointer-events-none absolute inset-1 z-10 grid place-items-center rounded-md border-2 border-dashed border-qn-brand bg-qn-bg/70 text-ui-sm text-qn-text" role="status">
+            {remote ? t('松开以上传文件并粘贴路径') : t('松开以粘贴文件路径')}
+          </div>
+        )}
+        {shortcutBarCollapsed && <TerminalShortcutBarExpand />}
+        {composerOpen && visible && focused && (
+          <TerminalComposer
+            termId={info.termId}
+            seed={composerSeed}
+            onClose={() => {
+              setComposerOpen(false)
+              session.current?.focus()
+            }}
+            onFill={(text) => session.current?.fillText(text) ?? false}
+            canFillMultiline={() => session.current?.canFillMultiline() ?? false}
+            onAttach={attachForComposer}
+          />
+        )}
       </div>
+      {!shortcutBarCollapsed && (
+        <TerminalShortcutBar disabled={!status.writable} status={visible && focused ? statusSlot : undefined} onKey={(item) => {
+          if (session.current?.sendKey(item)) session.current.focus()
+        }} />
+      )}
+      {largePaste && (
+        <Modal
+          title={t('粘贴大段文本？')}
+          description={t('将粘贴 {lines} 行（{size}）。也可以存为文件，只把文件路径粘贴到终端。', { lines: largePaste.lines, size: largePaste.size })}
+          onClose={() => answerLargePaste('cancel')}
+          width="max-w-md"
+          bodyClassName="hidden"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => answerLargePaste('cancel')}>{t('取消')}</button>
+              <button type="button" className="qn-button-subtle" onClick={() => answerLargePaste('file')}>{t('存为文件后粘贴路径')}</button>
+              <button type="button" className="qn-button" onClick={() => answerLargePaste('paste')}>{t('直接粘贴')}</button>
+            </div>
+          )}
+        >
+          {null}
+        </Modal>
+      )}
+      {fileLink.hover && visible && (
+        <TerminalFileLinkCard hover={fileLink.hover} cardProps={fileLink.cardProps} onClose={fileLink.close}
+          onOpen={(location) => session.current?.openFileLocation(location)} />
+      )}
     </div>
   )
+}
+
+function finishLaunchOf(termId: string): void {
+  const dock = useTerminalDock.getState()
+  dock.finishLaunch(dock.launches.find((launch) => launch.termId === termId)?.id)
 }

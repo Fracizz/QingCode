@@ -1,5 +1,6 @@
 // 文件、Git、终端与运行配置的 server 协议契约。
 // server 实现与渲染进程调用都以此为准；改字段需同时改两侧。
+import type { TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 
 /** 文件/Git 方法统一错误码；server 以 res.error.code 返回。 */
 export type WorkspaceErrorCode =
@@ -280,12 +281,43 @@ export type TermOpenParams = {
   /** 叠加到 daemon 环境上；LD_*、DYLD_*、PYTHON*、QN_* 等被拒绝 */
   env?: Record<string, string>
   backend?: TermBackendPreference
+  /** 终端对话模式：在登录 Shell 里启动该 Agent 的官方交互式 CLI，退出后留在 Shell；忽略 shell/args */
+  agent?: TermAgentLaunch
 }
 
 export type TermExitInfo = {
   code: number | null
   /** 信号名，如 'SIGHUP' */
   signal: string | null
+  /** hibernated：daemon 因 Agent 终端长时间空闲自动结束了 CLI，会话已由官方程序保存，可按会话 id 接续 */
+  reason?: 'hibernated'
+}
+
+/** Agent 终端空闲自动休眠的默认时长：30 分钟。 */
+export const TERM_HIBERNATE_DEFAULT_MS = 30 * 60 * 1000
+/** term.hibernate 允许的非零最小值与最大值，0 表示关闭。 */
+export const TERM_HIBERNATE_MIN_MS = 60 * 1000
+export const TERM_HIBERNATE_MAX_MS = 7 * 24 * 60 * 60 * 1000
+
+/** term.hibernate：设置 daemon 的 Agent 终端空闲休眠时长（毫秒），0 关闭；daemon 未收到时按默认值 */
+export type TermHibernateParams = { idleMs: number }
+
+/**
+ * term.agentSession：客户端推断出 Codex 终端里的当前会话后告知 daemon（Codex 交互式 CLI 不能预先指定会话 id，
+ * 也没有只作用于本次启动的 Hook）。daemon 改关联并经 term.activity 的 agent 下发，其他电脑与手机随之跟随，
+ * 空闲休眠后也接续这个会话。只接受仍在运行的 Codex 终端；applied 为 false 表示未改动。
+ */
+export type TermAgentSessionParams = { termId: string; sessionId: string }
+
+export type TermAgentState = 'idle' | 'working' | 'blocked' | 'done' | 'error'
+export type TermAgentBlockKind = 'permission' | 'question' | 'auth'
+/** 终端里 Agent 的运行状态；hook 来自 Claude 的 HTTP Hook，program 来自 CLI 自报的 OSC 7501，output 来自输出节奏推断 */
+export type TermAgentStatus = {
+  state: TermAgentState
+  kind?: TermAgentBlockKind
+  /** CLI 自报的一行说明，已去控制字符，最长 200 字 */
+  msg?: string
+  source: 'hook' | 'program' | 'output'
 }
 
 export type TermInfo = {
@@ -305,9 +337,32 @@ export type TermInfo = {
   /** 毫秒时间戳 */
   startedAt: number
   exitedAt?: number
+  /** 以终端对话模式启动时的 Agent 信息 */
+  agent?: TermAgentInfo
+  /** 是否正在工作：等价于 status.state === 'working'，保留给旧客户端；变化经 evt term.activity 推送 */
+  busy?: boolean
+  /** 终端里 Agent 的运行状态；Agent 终端恒有，普通终端只在程序自报（OSC 7501）后才有 */
+  status?: TermAgentStatus
+  /** 该终端输出里最近发现的本地服务地址，去重、旧的在前，最多 5 个；新增经 evt term.url 推送 */
+  urls?: string[]
+  /** 由预热条目领取而来，便于客户端标识（非必须） */
+  prewarmed?: true
+  /** Agent 在 CLI 里切换后的当前目录（如 Claude 的 /cd），与 cwd 不同时才有；客户端据此解析输出里的相对路径。变化经 evt term.activity 推送 */
+  agentCwd?: string
 }
 
 export type TermOpenResult = TermInfo & { created: boolean }
+
+/** 声明某项目希望保持的预热终端；空集合表示清除该目录的预热。 */
+export type TermPrewarmParams = {
+  cwd: string
+  /** 预热一个普通 Shell（默认 Shell，无自定义 shell/args/env） */
+  shell: boolean
+  /** 预热这些 Agent 的终端（只允许 kind 与 runtime，不允许 from/fork） */
+  agents: TermAgentLaunch[]
+}
+
+export type TermPrewarmResult = { ready: number; preparing: number }
 
 export type TermOutputChunk = { seq: number; data: string }
 
@@ -338,12 +393,28 @@ export type TermDataEvt = { termId: string; seq: number; data: string }
 export type TermExitEvt = { termId: string } & TermExitInfo
 /** evt `term.resized`：by 为发起改尺寸的连接 clientId */
 export type TermResizedEvt = { termId: string; cols: number; rows: number; by: number | null }
+/**
+ * evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除。
+ * agent 只在终端里的会话换了 id 时带上（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork，或客户端经 term.agentSession 告知的 Codex 会话），客户端据此把终端改关联到新会话。
+ */
+export type TermActivityEvt = {
+  termId: string
+  busy: boolean
+  status?: TermAgentStatus
+  agent?: TermAgentInfo
+  /** Agent 当前目录变化时附带（回到启动目录时为启动目录） */
+  agentCwd?: string
+}
+/** evt `term.url`：终端输出里新出现的本地服务地址，发送范围同 term.activity；url 保留原始 host（0.0.0.0 由客户端换成 localhost），host 为 URL 形式（IPv6 带方括号） */
+export type TermUrlEvt = { termId: string; url: string; host: string; port: number }
 /** evt `term.error`：终端运行中的异步错误（同步错误走 res.error） */
 export type TermErrorEvt = { termId: string; code: TermErrorCode | 'internal'; message: string }
 
 // 用接口合并追加 term.* 条目，避免与其他任务在同一接口体内交叉编辑。
 export interface WorkspaceMethods {
   'term.open': { params: TermOpenParams; result: TermOpenResult }
+  /** 声明式：对 cwd 计算规格差集，异步补齐隐藏终端；返回该 cwd 当前就绪与准备中的数量 */
+  'term.prewarm': { params: TermPrewarmParams; result: TermPrewarmResult }
   /** data 为 base64；返回实际接受的原始字节数 */
   'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */
@@ -360,6 +431,9 @@ export interface WorkspaceMethods {
   /** 上传屏幕快照供缓冲截断后的接回使用；seq 比已存快照旧时 stored:false */
   'term.snapshot': { params: { termId: string } & TermSnapshot; result: { stored: boolean } }
   'term.list': { params: Record<string, never>; result: { terminals: TermInfo[] } }
+  /** daemon 级设置，对全部 Agent 终端生效；返回生效值 */
+  'term.hibernate': { params: TermHibernateParams; result: { idleMs: number } }
+  'term.agentSession': { params: TermAgentSessionParams; result: { applied: boolean } }
 }
 
 // ---- 运行配置 run.*（兼容旧版 .qingcode/run.json） ----

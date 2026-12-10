@@ -67,7 +67,6 @@ export default {
   '侧聊已结束，可重新开始。': 'Side chat ended. You can start again.',
   '侧聊已结束，重开后可继续发送': 'Side chat ended. Restart it to continue sending',
   '侧聊已重开，检查后可继续发送': 'Side chat restarted. Review, then continue sending',
-  '主对话有已结束的轮次后才能开启分支侧聊': 'A branch side chat requires a finished turn in the main conversation',
   '正在提交另一条消息，请稍后重试': 'Another message is being submitted. Try again shortly',
   '侧聊发送失败': 'Failed to send in the side chat',
   '重新开始侧聊失败': 'Failed to restart the side chat',
@@ -87,6 +86,7 @@ export default {
   // 目标连接与项目
   '未连接': 'Not connected',
   '连接中': 'Connecting',
+  '取消连接': 'Cancel connection',
   '部署中': 'Deploying',
   '连接失败': 'Connection failed',
   '重试连接': 'Retry connection',

@@ -8,6 +8,7 @@ import { ReplyMarkdown } from '../../components/MessageMarkdown'
 import { TooltipProvider } from '../../components/primitives'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { copyText } from '../../lib/clipboard'
+import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
@@ -35,6 +36,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
+  closeBrowserPreview()
   useFiles.getState().closeAll()
   useCodex.setState(initialChat, true)
   useTargets.setState(initialTarget, true)
@@ -92,24 +94,28 @@ it.each([
   expect(useFiles.getState().tabs).toHaveLength(1)
 })
 
-it('普通 HTML 路径默认预览，可切换到源码并保留未保存的编辑', async () => {
+it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只交给显式运行入口', async () => {
   const path = 'D:\\code\\qingcode-next\\tmp\\thinking-preview\\index.html'
   const content = '<style>@keyframes spin { to { rotate: 1turn } } circle { animation: spin 1s infinite }</style>\n' +
-    '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg>'
+    '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg><script>void 0</script>'
   const size = new TextEncoder().encode(content).length
   vi.mocked(serverCall).mockResolvedValue({
     path, content, size, mtimeMs: 1, offset: 0, length: size, encoding: 'utf8', truncated: false, binary: false,
   })
   useCodex.setState({ currentTargetId: 'ssh-windows', currentCwd: 'D:\\code\\qingcode-next' })
   useDock.getState().setView('chat')
+  vi.stubGlobal('qn', { browserPreview: {} })
 
   await act(() => root.render(<TooltipProvider>
-    <ReplyMarkdown text={'打开 `tmp/thinking-preview/index.html`'} streaming={false} />
-    <FilePane />
+    <ReplyMarkdown text={'打开 `tmp/thinking-preview/index.html` · [预览](file:///d:/code/qingcode-next/tmp/thinking-preview/index.html) · ' +
+      '[第 2 行](file:///D:/code/qingcode-next/tmp/thinking-preview/index.html#L2)'} streaming={false} />
+    <FilePane scope={{ targetId: 'other-target', cwd: '/other' }} />
   </TooltipProvider>))
   const link = host.querySelector<HTMLButtonElement>('code button')!
+  const [previewLink, sourceLink] = host.querySelectorAll<HTMLAnchorElement>('a')
   await act(() => link.click())
   expect(serverCall).toHaveBeenCalledExactlyOnceWith('ssh-windows', 'fs.read', { path })
+  const { id } = useFiles.getState().tabs[0]!
 
   const group = host.querySelector('[role="group"][aria-label="HTML 视图"]')!
   const [preview, source] = group.querySelectorAll('button')
@@ -118,17 +124,15 @@ it('普通 HTML 路径默认预览，可切换到源码并保留未保存的编�
   expect(preview!.getAttribute('aria-pressed')).toBe('true')
   expect(source!.getAttribute('aria-pressed')).toBe('false')
   expect(host.querySelector('iframe')?.srcdoc).toContain('@keyframes spin')
+  expect(host.querySelector('iframe')?.srcdoc).not.toContain('<script>')
+  expect(useBrowserPreview.getState().request).toBeNull()
 
   await act(() => source!.click())
   const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
   const edit = '\n<p>未保存的修改</p>'
   await act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: edit } }))
 
-  await act(() => link.click())
-  expect(source!.getAttribute('aria-pressed')).toBe('true')
-  expect(host.querySelector('iframe')).toBeNull()
-
-  await act(() => preview!.click())
+  await act(() => previewLink!.click())
   expect(preview!.getAttribute('aria-pressed')).toBe('true')
   expect(source!.getAttribute('aria-pressed')).toBe('false')
   const frame = host.querySelector('iframe')!
@@ -136,12 +140,35 @@ it('普通 HTML 路径默认预览，可切换到源码并保留未保存的编�
   expect(frame.srcdoc).toContain('<circle')
   expect(frame.srcdoc).toContain(edit)
 
-  await act(() => source!.click())
+  await act(() => sourceLink!.click())
   expect(host.querySelector('iframe')).toBeNull()
   expect(EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!.state.doc.toString()).toBe(content + edit)
-  const tab = useFiles.getState().tabs[0]!
-  expect(tab.dirty).toBe(true)
-  await act(() => useFiles.getState().edit(tab.id, content))
+  expect(useFiles.getState().tabs).toMatchObject([{ id, line: 2, dirty: true }])
+
+  await act(() => link.click())
+  expect(host.querySelector('iframe')?.srcdoc).not.toContain('<script>')
+  expect(useBrowserPreview.getState().request).toBeNull()
+  // 停用脚本的提示条同样提供运行入口。
+  const note = host.querySelector('[role="note"]')!
+  expect(note.textContent).toContain('页面脚本已停用')
+  await act(() => note.querySelector('button')!.click())
+  expect(useBrowserPreview.getState().request).toMatchObject({
+    targetId: 'ssh-windows', document: { name: 'index.html', html: content + edit },
+  })
+  await act(() => previewLink!.click())
+  expect(useBrowserPreview.getState().request).toBeNull()
+  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="在网页预览中运行"]')!.click())
+  expect(useDock.getState().view).toBe('preview')
+  expect(useBrowserPreview.getState().request).toMatchObject({
+    targetId: 'ssh-windows', document: { name: 'index.html', html: content + edit },
+  })
+
+  await act(() => previewLink!.click())
+  expect(useDock.getState().view).toBe('chat')
+  expect(useBrowserPreview.getState().request).toBeNull()
+  expect(useFiles.getState()).toMatchObject({ activeId: id, open: true, tabs: [{ id, content: content + edit, view: 'preview', dirty: true }] })
+  expect(serverCall).toHaveBeenCalledTimes(1)
+  await act(() => useFiles.getState().edit(id, content))
 })
 
 it.each([

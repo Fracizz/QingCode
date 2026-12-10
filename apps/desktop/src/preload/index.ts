@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../packages/protocol/src/appUpdates'
+import type { AppUpdatesApi } from '../shared/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
+import type { TerminalClipboardPayload, TerminalLocalFile } from '../shared/terminalClipboard'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
 ipcRenderer.on('backend-port', (event) => {
@@ -13,12 +14,32 @@ const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 
 const browserPreview: BrowserPreviewApi = {
   open: (owner, url, options) => ipcRenderer.invoke('browser-preview:open', owner, url, options),
+  credentials: {
+    list: (target) => ipcRenderer.invoke('browser-preview:credentials-list', target),
+    save: (target, input) => ipcRenderer.invoke('browser-preview:credentials-save', target, input),
+    remove: (target, ids) => ipcRenderer.invoke('browser-preview:credentials-remove', target, ids),
+    previewCsv: (target) => ipcRenderer.invoke('browser-preview:credentials-preview-csv', target),
+    importCsv: (target, importId, ids, replace) => ipcRenderer.invoke('browser-preview:credentials-import-csv', target, importId, ids, replace),
+    discardCsv: (target, importId) => ipcRenderer.invoke('browser-preview:credentials-discard-csv', target, importId),
+    fill: (owner, id) => navigator.userActivation.isActive
+      ? ipcRenderer.invoke('browser-preview:credentials-fill', owner, id)
+      : Promise.resolve(false),
+    answerOffer: (owner, id, save) => !save || navigator.userActivation.isActive
+      ? ipcRenderer.invoke('browser-preview:credentials-answer-offer', owner, id, save)
+      : Promise.resolve(false),
+  },
+  openDocument: (owner, html) => ipcRenderer.invoke('browser-preview:open-document', owner, html),
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
-  setSelecting: (owner, selecting) => {
+  zoom: (owner, action) => ipcRenderer.invoke('browser-preview:zoom', owner, action),
+  setSelecting: (owner, selecting, hint) => {
     const accent = selecting ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
-    return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent)
+    return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent, selecting ? hint ?? '' : '')
+  },
+  setMarkers: (owner, markers) => {
+    const accent = markers.length ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
+    return ipcRenderer.invoke('browser-preview:markers', owner, markers, accent)
   },
   close: (owner) => ipcRenderer.invoke('browser-preview:close', owner),
   onEvent: (listener) => {
@@ -35,6 +56,12 @@ contextBridge.exposeInMainWorld('qn', {
     if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')
     return ipcRenderer.invoke('terminal:readClipboard')
   },
+  readTerminalClipboardPayload: async (): Promise<TerminalClipboardPayload> => {
+    if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')
+    return ipcRenderer.invoke('terminal:readClipboardPayload')
+  },
+  readTerminalLocalFile: (path: string): Promise<TerminalLocalFile> => ipcRenderer.invoke('terminal:readLocalFile', path),
+  saveTerminalText: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('terminal:saveText', name, text),
   openExternalLink: (href: string): Promise<boolean> => ipcRenderer.invoke('link:openExternal', href),
   openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
@@ -54,9 +81,9 @@ contextBridge.exposeInMainWorld('qn', {
   },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
   updates: {
-    check: (refresh = false): Promise<AppUpdate | null> => ipcRenderer.invoke('updates:check', refresh),
-    download: async (version: string, source: UpdateSource, onProgress: (progress: UpdateProgress) => void): Promise<boolean> => {
-      const report = (_event: IpcRendererEvent, progress: UpdateProgress) => onProgress(progress)
+    check: (refresh = false) => ipcRenderer.invoke('updates:check', refresh),
+    download: async (version, source, onProgress) => {
+      const report = (_event: IpcRendererEvent, progress: Parameters<typeof onProgress>[0]) => onProgress(progress)
       ipcRenderer.on('updates:progress', report)
       try {
         return await ipcRenderer.invoke('updates:download', version, source)
@@ -64,12 +91,21 @@ contextBridge.exposeInMainWorld('qn', {
         ipcRenderer.removeListener('updates:progress', report)
       }
     },
-    install: (version: string): Promise<boolean> => ipcRenderer.invoke('updates:install', version),
-  },
+    install: async (version, onProgress) => {
+      const report = (_event: IpcRendererEvent, stage: Parameters<typeof onProgress>[0]) => onProgress(stage)
+      ipcRenderer.on('updates:install-stage', report)
+      try {
+        return await ipcRenderer.invoke('updates:install', version)
+      } finally {
+        ipcRenderer.removeListener('updates:install-stage', report)
+      }
+    },
+  } satisfies AppUpdatesApi,
   smokeDone: (): void => ipcRenderer.send('app:smokeDone'),
   requestPort: (): void => ipcRenderer.send('backend-port-request'),
   setTheme: (theme: string): void => ipcRenderer.send('app:setTheme', theme),
   setLocale: (locale: 'zh' | 'en'): void => ipcRenderer.send('app:setLocale', locale),
+  setKeepAwake: (active: boolean): void => ipcRenderer.send('power:setKeepAwake', active),
   isSmoke,
   // 自绘标题栏需要按平台给系统窗口按钮留位（Windows 在右、macOS 在左）。
   platform: process.platform,

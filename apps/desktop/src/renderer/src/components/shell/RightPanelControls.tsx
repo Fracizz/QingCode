@@ -1,18 +1,16 @@
 import { t } from '@qn/codex-client'
-import { Check, ChevronDown, FileText, Globe, PanelRightClose, PanelRightOpen } from 'lucide-react'
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { useShallow } from 'zustand/react/shallow'
+import { Check, ChevronDown, PanelRightClose, PanelRightOpen, Pin } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { useFiles } from '../../features/files'
-import { transitionLayout } from '../../lib/viewTransition'
-import { browserPreviewScope, closeBrowserPreview, openBrowserPreview, restoreBrowserPreview, useBrowserPreview, type BrowserPreviewRequest } from '../../store/browserPreview'
-import { currentChatKey, currentSideChat, useCodex } from '../../store/codex'
+import { collapseTerminal } from '../../features/terminal/dockState'
+import { browserPreviewScope, closeBrowserPreview, restoreBrowserPreview, type BrowserPreviewRequest } from '../../store/browserPreview'
+import { currentSideChat, useCodex } from '../../store/codex'
 import { useDock, type DockTool } from '../../store/dock'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
-import { collapseTerminal, showChat } from './rightPanelActions'
-import { DOCK_TOOLS } from './WorkspaceDock'
+import { showChat, showWorkspaceDock } from './rightPanelActions'
+import { rightPanelMeta, RightPanelMenuItem, useRightPanels } from './useRightPanels'
 
-type Panel = DockTool | 'preview' | 'files' | 'sideChat'
 type PanelLayout = {
   tool: DockTool | null
   files: boolean
@@ -20,34 +18,15 @@ type PanelLayout = {
   preview?: BrowserPreviewRequest
 }
 
-export function RightPanelControls({ showWorkspace, terminalExpanded, preview }: {
-  showWorkspace: boolean
-  terminalExpanded: boolean
-  preview?: BrowserPreviewRequest | null
-}) {
-  const targetId = useCodex((s) => s.currentTargetId)
-  const cwd = useCodex((s) => s.currentCwd)
-  const threadId = useCodex((s) => s.currentThreadId)
-  const chatKey = useCodex(currentChatKey)
-  const { sideOpen, sideEnding, sideDraftId } = useCodex(useShallow((s) => {
-    const side = currentSideChat(s)
-    return { sideOpen: !!side?.open, sideEnding: !!side?.ending, sideDraftId: side?.draftId }
-  }))
-  const view = useDock((s) => s.view)
-  const tool = useDock((s) => s.tool)
-  const picker = useDock((s) => s.picker)
-  const filesOpen = useFiles((s) => s.open)
-  const hasFiles = useFiles((s) => s.tabs.length > 0)
+export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }) {
+  const {
+    targetId, cwd, tool, filesOpen, hasFiles, sideOpen, sideEnding, sideDraftId, terminalExpanded, preview,
+    previewVisible, toolVisible, pickerVisible, filesVisible, sideVisible, expanded, items, select, updateLayout,
+  } = useRightPanels()
+  const pinned = useDock((s) => s.pinned)
   const scope = browserPreviewScope(targetId, cwd)
   const layouts = useRef(new Map<string, PanelLayout>())
-  const requestId = useRef(0)
-
-  const previewVisible = view === 'preview' && !terminalExpanded && !!preview
-  const toolVisible = view === 'chat' ? tool : null
-  const pickerVisible = view === 'chat' && picker
-  const filesVisible = view === 'chat' && filesOpen && hasFiles
-  const sideVisible = view === 'chat' && !terminalExpanded && sideOpen
-  const expanded = !!(previewVisible || toolVisible || pickerVisible || filesVisible || sideVisible)
+  const toggleRef = useRef<HTMLButtonElement>(null)
 
   useLayoutEffect(() => {
     if (!showWorkspace || !expanded) return
@@ -70,15 +49,6 @@ export function RightPanelControls({ showWorkspace, terminalExpanded, preview }:
   const recentTool = recent?.tool ?? null
   const canRestore = !!(preview || recentPreview || recentSideChat || recentFiles || recentTool)
 
-  function updateLayout(update: () => void) {
-    const request = ++requestId.current
-    transitionLayout('view', () => {
-      if (request !== requestId.current || chatKey !== currentChatKey(useCodex.getState()) || view !== useDock.getState().view) return
-      if (preview && preview.id !== useBrowserPreview.getState().request?.id) return
-      update()
-    })
-  }
-
   function togglePanels() {
     if (expanded) {
       updateLayout(() => {
@@ -91,7 +61,9 @@ export function RightPanelControls({ showWorkspace, terminalExpanded, preview }:
       updateLayout(collapseTerminal)
     } else if (canRestore) {
       updateLayout(() => {
-        showChat()
+        // 只有侧聊和预览需要主聊区；仅恢复工具或文件时保持终端最大化。
+        if (recentSideChat || recentPreview) showChat()
+        else showWorkspaceDock()
         if (recentTool) useDock.getState().showTool(recentTool)
         if (recentFiles) useFiles.getState().setOpen(true)
         if (recentSideChat && currentSideChat(useCodex.getState())?.draftId === recent?.sideDraftId) useCodex.getState().openSideChat()
@@ -100,47 +72,35 @@ export function RightPanelControls({ showWorkspace, terminalExpanded, preview }:
     } else {
       // 没有可恢复的面板时以工具列宽度展开选择页，在侧栏里挑功能。
       updateLayout(() => {
-        showChat()
+        showWorkspaceDock()
         useDock.getState().showPicker()
       })
     }
   }
 
-  function selectPanel(panel: Panel, checked: boolean) {
-    updateLayout(() => {
-      if (panel === 'preview') {
-        if (checked) closeBrowserPreview()
-        else if (preview) collapseTerminal()
-        else {
-          showChat()
-          openBrowserPreview(targetId, cwd)
-        }
-        return
-      }
-      if (view !== 'chat' || terminalExpanded) showChat()
-      // 选择页与工具同宽，选工具时由 showTool 原位替换；其他面板先关掉选择页。
-      if (panel === 'files' || panel === 'sideChat') useDock.getState().hidePicker()
-      if (panel === 'sideChat') {
-        const state = useCodex.getState()
-        if (checked || !currentSideChat(state)?.open) state.toggleSideChat()
-      } else if (panel === 'files') useFiles.getState().setOpen(!checked)
-      else if (checked) useDock.getState().hideTool()
-      else useDock.getState().showTool(panel)
-    })
-  }
-
-  function menuItem(panel: Panel, label: string, icon: ReactNode, checked: boolean, shortcut?: string) {
-    return <MenuItem key={panel} role="menuitemcheckbox" aria-checked={checked} icon={icon}
-      hint={<span className="flex items-center gap-2">{shortcut}<span className="w-4">{checked && <Check size={14} aria-hidden />}</span></span>}
-      onSelect={() => selectPanel(panel, checked)}>{label}</MenuItem>
-  }
-
-  const showPreviewItem = canPreview && (!!preview || !!(targetId && cwd))
+  const pinnedItems = items.filter(({ id }) => id !== 'sideChat' && pinned.includes(id))
   const label = expanded ? t('收起右侧面板') : canRestore ? t('展开右侧面板') : t('选择右侧面板')
   return (
     <div className="qn-toolbar mr-2 flex shrink-0 items-center rounded-md bg-qn-chrome" data-no-drag>
+      {/* 右侧展开后由面板标签条负责切换，避免两排重复的图标。 */}
+      {!expanded && pinnedItems.length > 0 && (
+        <div className="flex items-center max-md:hidden" role="group" aria-label={t('固定的面板')}>
+          {pinnedItems.map((item) => (
+            <IconButton key={item.id} className="h-7 w-7 rounded-md" tooltipSide="bottom" aria-pressed={item.checked}
+              label={item.hint ? t('{label}（{hint}）', { label: item.label, hint: item.hint }) : item.label}
+              onClick={(event) => {
+                // 展开后快捷按钮会卸载，将焦点留在标题栏的面板开关上。
+                if (document.activeElement === event.currentTarget) toggleRef.current?.focus()
+                select(item.id, item.checked)
+              }}>
+              {item.icon}
+            </IconButton>
+          ))}
+          <span className="mx-1 h-4 w-px bg-qn-border" aria-hidden />
+        </div>
+      )}
       <Menu>
-        <IconButton id="qn-right-panel-toggle" label={label} tooltipSide="bottom" aria-expanded={expanded}
+        <IconButton ref={toggleRef} id="qn-right-panel-toggle" label={label} tooltipSide="bottom" aria-expanded={expanded}
           data-qn-disclosure className="h-7 w-7 rounded-md" onClick={togglePanels}>
           {expanded ? <PanelRightClose size={16} aria-hidden /> : <PanelRightOpen size={16} aria-hidden />}
         </IconButton>
@@ -152,11 +112,28 @@ export function RightPanelControls({ showWorkspace, terminalExpanded, preview }:
           </MenuTrigger>
         </Tip>
         <MenuContent align="end">
-          {showPreviewItem && menuItem('preview', t('网页预览'), <Globe size={15} aria-hidden />, previewVisible)}
-          {DOCK_TOOLS.map(({ id, label, icon, hint }) => menuItem(id, label, icon, toolVisible === id, hint))}
-          {(hasFiles || threadId) && <MenuSeparator />}
-          {hasFiles && menuItem('files', t('已打开的文件'), <FileText size={15} aria-hidden />, filesVisible)}
-          {threadId && menuItem('sideChat', t('侧边对话'), <PanelRightOpen size={15} aria-hidden />, sideVisible)}
+          {items.map((item, index) => [
+            item.group === 'chat' && items[index - 1]?.group === 'tool' && <MenuSeparator key={`${item.id}-separator`} />,
+            <RightPanelMenuItem key={item.id} item={item} onSelect={() => select(item.id, item.checked)} />,
+          ])}
+          <MenuSeparator />
+          <MenuSub>
+            <MenuSubTrigger icon={<Pin size={15} aria-hidden />}>{t('固定到标题栏')}</MenuSubTrigger>
+            <MenuSubContent>
+              {rightPanelMeta().map(({ id, icon, label }) => {
+                if (id === 'sideChat') return null
+                const on = pinned.includes(id)
+                return (
+                  <MenuItem key={id} role="menuitemcheckbox" aria-checked={on} icon={icon}
+                    hint={<span className="flex w-4 justify-center">{on && <Check size={14} aria-hidden />}</span>}
+                    // 保持子菜单打开，方便连续勾选。
+                    onSelect={(event) => { event.preventDefault(); useDock.getState().togglePinned(id) }}>
+                    {label}
+                  </MenuItem>
+                )
+              })}
+            </MenuSubContent>
+          </MenuSub>
         </MenuContent>
       </Menu>
     </div>

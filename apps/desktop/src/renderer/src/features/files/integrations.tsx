@@ -1,7 +1,7 @@
 import { Fragment, useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { defaultUrlTransform } from 'react-markdown'
 import { FileText, GitCompareArrows } from 'lucide-react'
-import { isWebLink, t } from '@qn/codex-client'
+import { isHtmlPath, isWebLink, t, type FileLocation } from '@qn/codex-client'
 import { openDiff, openFile } from '../workspace/openers'
 import { cn } from '../../lib/cn'
 import { findPathsInText, parseFileHref } from './fileLinks'
@@ -22,8 +22,13 @@ export function qnUrlTransform(value: string): string {
 
 type AnchorProps = ComponentPropsWithoutRef<'a'> & { node?: unknown }
 
+function openLinkedFile(targetId: string, location: FileLocation, previewHtml = true): void {
+  const preview = previewHtml && isHtmlPath(location.path)
+  openFile({ targetId, ...location, ...(preview ? { preview } : {}) })
+}
+
 /** 传给 ReactMarkdown 的 components.a；预览可把链接操作合并到自己的菜单里。 */
-export function createMarkdownLink(getContext: () => LinkContext | null, withMenu = true) {
+export function createMarkdownLink(getContext: () => LinkContext | null, { withMenu = true, previewHtml = false } = {}) {
   return function MarkdownFileLink({ href, children, className, onClick, title, node: _node, ...rest }: AnchorProps) {
     const anchorClass = cn('text-qn-accent underline-offset-2 hover:underline', className)
     const context = getContext()
@@ -32,7 +37,7 @@ export function createMarkdownLink(getContext: () => LinkContext | null, withMen
         onClick={onClick} withMenu={withMenu} previewContext={context}>{children}</WebLink>
     }
     const location = context ? parseFileHref(href ?? '', context.cwd) : null
-    const open = context && location ? () => openFile({ targetId: context.targetId, ...location }) : undefined
+    const open = context && location ? () => openLinkedFile(context.targetId, location, previewHtml) : undefined
     const anchor = (
       <a
         {...rest}
@@ -79,12 +84,13 @@ export function PathText({
       parts.push(<Fragment key={`t-${cursor}`}>{text.slice(cursor, match.start)}</Fragment>)
     }
     const path = (parseFileHref(match.raw, cwd) ?? parseFileHref(match.path, cwd))?.path ?? match.path
-    const open = () => openFile({ targetId, path, line: match.line, column: match.column })
+    const open = () => openLinkedFile(targetId, { path, line: match.line, column: match.column })
     parts.push(
       <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', path, open, reference: match.line ? match.raw : undefined }}>
+        {/* 行内代码已有底色，路径再常驻下划线会显得过重；颜色标明可点，悬停再出下划线。 */}
         <button type="button"
           data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
-          className="rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10"
+          className="rounded-sm text-qn-accent decoration-dotted underline-offset-2 hover:bg-qn-accent/10 hover:underline"
           onClick={(event) => {
             event.stopPropagation()
             open()

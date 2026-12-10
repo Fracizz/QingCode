@@ -11,6 +11,7 @@ import {
   type SshTargetInput,
   type Target,
 } from '../shared/backendApi'
+import { isTargetNote } from '../shared/targetNote'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
 import { parseAgentProjectAccess } from './targetInput'
 
@@ -38,15 +39,18 @@ function parseSshTarget(x: unknown): SshTarget | null {
   if (!auth) return null
   const direct = parseSshDirect(x.direct)
   const agentProjects = parseAgentProjectAccess(x.agentProjects)
+  const note = isTargetNote(x.note) ? x.note.trim() : ''
   // 只保留已知字段，避免把旧版本残留的密码写回磁盘。
   return {
     id: x.id,
     kind: 'ssh',
     name: x.name,
+    ...(note ? { note } : {}),
     host: x.host,
     port: x.port,
     username: x.username,
     auth,
+    ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
     ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
     ...(agentProjects ? { agentProjects } : {}),
@@ -84,8 +88,13 @@ function parseDirectTarget(x: unknown): DirectTarget | null {
   if (typeof x.name !== 'string' || typeof x.host !== 'string') return null
   if (typeof x.port !== 'number' || !Number.isInteger(x.port)) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
+  const note = isTargetNote(x.note) ? x.note.trim() : ''
   // token 只在 secrets 里，白名单重建避免写回磁盘。
-  return { id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint }
+  return {
+    id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint,
+    ...(note ? { note } : {}),
+    ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
+  }
 }
 
 function parseRemoteTarget(x: unknown): SshTarget | DirectTarget | null {
@@ -121,18 +130,21 @@ export function upsertTarget(
   newId: string
 ): { targets: Target[]; target: SshTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
-  // 编辑连接表单时保留单独管理的自动连接和直连设置。
+  // 编辑连接表单时保留单独管理的启用状态、自动连接和直连设置。
   const previous = targets.find((t) => t.id === id)
-  const { autoConnectOnStartup, direct } = previous?.kind === 'ssh' ? previous : {}
+  const { enabled, autoConnectOnStartup, direct, note: previousNote } = previous?.kind === 'ssh' ? previous : {}
   const agentProjects = input.agentProjects ?? (previous?.kind === 'ssh' ? previous.agentProjects : undefined)
+  const note = input.note ?? previousNote
   const next: SshTarget = {
     id,
     kind: 'ssh',
     name: input.name,
+    ...(note ? { note } : {}),
     host: input.host,
     port: input.port,
     username: input.username,
     auth: input.auth,
+    ...(enabled !== undefined ? { enabled } : {}),
     ...(autoConnectOnStartup !== undefined ? { autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
     ...(agentProjects ? { agentProjects } : {}),
@@ -150,13 +162,18 @@ export function upsertDirectTarget(
   newId: string
 ): { targets: Target[]; target: DirectTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
+  const previous = targets.find((t) => t.id === id)
+  const { enabled, note: previousNote } = previous?.kind === 'direct' ? previous : {}
+  const note = input.note ?? previousNote
   const next: DirectTarget = {
     id,
     kind: 'direct',
     name: input.name,
+    ...(note ? { note } : {}),
     host: input.host,
     port: input.port,
     fingerprint: input.fingerprint,
+    ...(enabled !== undefined ? { enabled } : {}),
   }
   const list = [...targets]
   const existing = list.findIndex((t) => t.id === id)
@@ -173,14 +190,26 @@ export function createTargetId(): string {
   return `ssh-${randomUUID()}`
 }
 
+async function readTargetFile(userData: string): Promise<unknown> {
+  return JSON.parse(await readFile(join(userData, TARGETS_FILE), 'utf8')) as unknown
+}
+
 export async function readTargets(userData: string): Promise<Target[]> {
   try {
-    const text = await readFile(join(userData, TARGETS_FILE), 'utf8')
-    return normalizeTargets(JSON.parse(text) as unknown)
+    return normalizeTargets(await readTargetFile(userData))
   } catch {
     // 文件不存在或已损坏时退回只有本机，避免启动时整个 backend 不可用。
     return normalizeTargets([])
   }
+}
+
+export async function readSavedTargetIds(userData: string): Promise<Set<string> | undefined> {
+  const raw = await readTargetFile(userData).catch(() => undefined)
+  // 目标配置不可读时，启动用的本机列表不能作为永久清理的依据。
+  if (!Array.isArray(raw) || !raw.every((item) => isRecord(item) && typeof item.id === 'string' && item.id !== '')) return
+  const ids = new Set<string>([LOCAL_TARGET.id])
+  for (const item of raw) ids.add(item.id)
+  return ids
 }
 
 export function writeTargets(userData: string, targets: readonly Target[]): Promise<void> {

@@ -25,9 +25,16 @@ import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/browserPreview'
 
-it('网页批注和截图进入当前主对话草稿，由用户发送', async () => {
+it('网页批注在当前主对话草稿中管理截图，由用户发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  let pagePane: Element | null = null
+  let syncPageBounds: (() => void) | undefined
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly sync: () => void) {}
+    observe(element: Element) { if (element === pagePane) syncPageBounds = this.sync }
+    unobserve() {}
+    disconnect() {}
+  })
   vi.stubGlobal('innerWidth', 1500)
   const originalChat = useCodex.getState()
   const originalTargets = useTargets.getState()
@@ -40,8 +47,8 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
   let notify!: (event: BrowserPreviewEvent) => void
   const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
   const browserPreview: BrowserPreviewApi = {
-    open, setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
-    setSelecting: vi.fn(async () => true), close: vi.fn(async () => {}),
+    open, openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
   vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn() })
@@ -56,45 +63,98 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
     useUi.setState({ sidebarWidth: 300, sidebarCollapsed: false })
     await act(async () => {
       root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}}
-        preview={{ id: 1, scope: browserPreviewScope('local', '/site'), targetId: 'local', canAnnotate: true, initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
+        preview={{ id: 1, scope: browserPreviewScope('local', '/site'), targetId: 'local', initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
       await import('../features/browserPreview')
     })
     expect(open).toHaveBeenCalledOnce()
-    const handle = host.querySelector('[role="separator"][aria-label="调整网页预览宽度"]')!
+    const handle = host.querySelector('[role="separator"][aria-label="调整浏览器宽度"]')!
     const preview = handle.parentElement!
+    pagePane = preview.querySelector('section[aria-label="浏览器"] > div[aria-busy]')!
+    vi.spyOn(pagePane, 'getBoundingClientRect').mockImplementation(() => {
+      const width = parseFloat(preview.style.width)
+      return new DOMRect(window.innerWidth - width, 90, width, 400)
+    })
+    const owner = open.mock.calls[0]![0]
+    await act(() => notify({ owner, type: 'loading', loading: false, canGoBack: false }))
+    expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 900, y: 90, width: 600, height: 400 })
     expect(preview.style.width).toBe('600px')
-    expect(handle.getAttribute('aria-valuemax')).toBe('800')
+    expect(handle.getAttribute('aria-valuemax')).toBe('900')
     const resize = (key: string) => act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
-    await resize('End')
-    expect(preview.style.width).toBe('800px')
+    Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => false })
+    const pointer = (type: string, clientX: number) => act(() => handle.dispatchEvent(new PointerEvent(type, {
+      clientX, pointerId: 1, button: 0, bubbles: true,
+    })))
+    await pointer('pointerdown', 900)
+    expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 900, y: 90, width: 600, height: 400 })
+    await pointer('pointermove', 800)
+    await act(() => syncPageBounds?.())
+    expect(preview.style.width).toBe('700px')
+    expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 800, y: 90, width: 700, height: 400 })
+    await pointer('pointermove', 100)
+    await act(() => syncPageBounds?.())
+    expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 600, y: 90, width: 900, height: 400 })
+    await pointer('pointerup', 100)
+    expect(preview.style.width).toBe('900px')
     await act(() => {
       window.innerWidth = 900
       window.dispatchEvent(new Event('resize'))
     })
-    expect(preview.style.width).toBe('400px')
+    expect(preview.style.width).toBe('450px')
     await act(() => useUi.setState({ sidebarCollapsed: true }))
-    expect(preview.style.width).toBe('600px')
-    expect(useDock.getState().previewWidth).toBe(800)
+    expect(preview.style.width).toBe('675px')
+    expect(useDock.getState().previewWidth).toBe(900)
     await resize('Enter')
     expect(preview.style.width).toBe('450px')
     expect(useDock.getState().previewWidth).toBeNull()
-    const owner = open.mock.calls[0]![0]
-    await act(() => notify({ owner, type: 'loading', loading: false, canGoBack: false }))
-    await act(() => button('标注元素').click())
-    await act(() => notify({ owner, type: 'selection', selection: {
+    const selection = {
       url: 'http://127.0.0.1:5173/', selector: '#save', text: '保存', tag: 'button',
       width: 72, height: 24, styles: {}, screenshot: dataUrl,
-    } }))
+    }
+    const addNote = async (commentText: string) => {
+      await act(() => button('标注元素').click())
+      await act(() => notify({ owner, type: 'selection', selection }))
+      await act(() => {
+        const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="第 1 处修改意见"]')!
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, commentText)
+        comment.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      })
+      await act(() => button('添加到对话草稿').click())
+    }
+    const removeNote = async () => {
+      const disclosure = [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')]
+        .find((item) => item.textContent?.includes('1 条注释'))
+      if (disclosure) await act(() => disclosure.click())
+      await act(() => button('删除注释').click())
+    }
+    const composer = () => host.querySelector<HTMLTextAreaElement>('main textarea')!
+    const imagePreview = (name: string) => host.querySelector(`[aria-label="预览 ${name}"]`)
+    let finishReading!: (image: { dataUrl: string; size: number }) => void
+    readImage.mockImplementationOnce(() => new Promise((resolve) => { finishReading = resolve }))
+    await addNote('截图还在读取')
+    expect(composer().value).toContain('[element.png]')
+    await removeNote()
+    expect(composer().value).toBe('')
+    await act(() => finishReading({ dataUrl, size: 3 }))
+    expect(imagePreview('element.png')).toBeNull()
+
     await act(() => {
-      const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="批注内容"]')!
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, '放大保存按钮')
-      comment.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      const file = new File(['png'], 'element.png', { type: 'image/png' })
+      Object.defineProperty(paste, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '' } })
+      composer().dispatchEvent(paste)
     })
-    await act(() => button('添加到对话草稿').click())
-    expect(readImage).toHaveBeenCalledOnce()
+    await addNote('移除这处批注和截图')
+    expect(imagePreview('element-2.png')).toBeTruthy()
+    await removeNote()
+    expect(composer().value).toBe('[element.png]')
+    expect(imagePreview('element.png')).toBeTruthy()
+    expect(imagePreview('element-2.png')).toBeNull()
+
+    await addNote('放大保存按钮')
     expect(host.textContent).toContain('1 条注释')
+    expect(imagePreview('element-2.png')).toBeTruthy()
     expect(send).not.toHaveBeenCalled()
-    await act(() => host.querySelector('main textarea')!.dispatchEvent(new KeyboardEvent('keydown', {
+    await act(() => composer().dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Enter', bubbles: true, cancelable: true,
     })))
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('放大保存按钮'), expect.objectContaining({
@@ -259,7 +319,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
   }
 })
 
-it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止状态', async () => {
+it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，确认后才停止，结束后保留结果', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const observers = new Map<Element, () => void>()
   vi.stubGlobal('ResizeObserver', class {
@@ -276,8 +336,8 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
   const initial = useCodex.getState()
   const settings = useSettings.getState().settings
   const ui = useUi.getState()
-  const chat = { targetId: LOCAL_TARGET.id, agent: 'claude', threadId: 'background-delivery' } as const
-  const { targetId, agent, threadId } = chat
+  const chat = { targetId: LOCAL_TARGET.id, agent, threadId: 'background-delivery' } as const
+  const { targetId, threadId } = chat
   const key = sessionKey(targetId, agent)
   const refreshBackgroundTasks = vi.fn<typeof initial.refreshBackgroundTasks>().mockResolvedValue(undefined)
   let finishStop!: (stopped: boolean) => void
@@ -285,14 +345,17 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
   const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
   const rpc = new CodexRpc(transport)
   const view: ThreadView = {
-    id: threadId, status: 'idle', activeTurnId: null, items: [], pendingApprovals: [],
-    backgroundTasks: [{ id: 'task', type: 'local_bash', description: '运行验证' }],
+    id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'command', id: 'command', command: '运行验证', output: '进程原始输出', status: 'inProgress' }],
+    backgroundTasks: [{ id: 'task', ...(agent === 'codex' ? { itemId: 'command' } : { runId: 'run' }),
+      type: 'local_bash', description: '运行验证', progress: { summary: '正在检查' } }],
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const card = () => host.querySelector('aside[aria-label="本轮交付"]')
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
-  const stop = () => host.querySelector<HTMLButtonElement>('button[aria-label="停止任务 运行验证"]')!
+  const detail = () => document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')
+  const detailButton = (label: string) => [...detail()!.querySelectorAll('button')].find((button) => button.textContent === label)!
   const setEnabled = (value: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showTurnDelivery: value } } })
   try {
     await act(() => {
@@ -303,14 +366,15 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
         refreshBackgroundTasks, stopBackgroundTask,
         sessions: { [key]: {
           key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set(),
-          opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+          opened: true, openedConfig: agent === 'codex' ? { directory: undefined, accessModes: true, backgroundTasks: true } : null,
+          opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
         } },
       })
       root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
     })
     expect(tasks()).toHaveLength(1)
     expect(card()?.contains(tasks()[0]!)).toBe(true)
-    expect(tasks()[0]?.textContent).toContain('停止当前轮次不会结束后台任务。')
+    expect(tasks()[0]?.textContent?.includes('停止当前轮次不会结束后台任务。')).toBe(agent === 'claude')
     expect(tasks()[0]?.querySelector('[data-qn-tip="运行验证"]')).toBeTruthy()
     const area = card()!.parentElement!
     const resize = (next: number) => act(() => {
@@ -318,20 +382,28 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
       observers.get(area)?.()
     })
 
-    await act(() => stop().click())
+    expect(detail()).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
+    expect(detail()?.textContent).toContain('正在检查')
+    expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
+    await act(() => detailButton('停止任务').click())
+    expect(stopBackgroundTask).not.toHaveBeenCalled()
+    await act(() => detailButton('取消').click())
+    await act(() => detailButton('停止任务').click())
+    await act(() => detailButton('确认停止').click())
     expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith(chat, 'task')
-    expect(stop().disabled).toBe(true)
+    expect(detailButton('正在停止…').disabled).toBe(true)
     await resize(1200)
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
-    expect(stop().disabled).toBe(true)
+    expect(detailButton('正在停止…').disabled).toBe(true)
     await resize(1600)
     expect(card()?.contains(tasks()[0]!)).toBe(true)
     await act(() => setEnabled(false))
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
     await act(() => finishStop(true))
-    expect(stop().disabled).toBe(false)
+    expect(detailButton('停止任务').disabled).toBe(false)
     expect(refreshBackgroundTasks).toHaveBeenCalledExactlyOnceWith(chat)
 
     await act(() => setEnabled(true))
@@ -341,6 +413,10 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
       const state = applyBackgroundTaskList(session.state, threadId, [], view.backgroundTasks)
       useCodex.setState({ sessions: { [key]: { ...session, state } } })
     })
+    expect(detail()?.textContent).toContain('已结束')
+    expect(detail()?.textContent).toContain('正在检查')
+    expect(detailButton('停止任务')).toBeUndefined()
+    await act(() => detail()?.querySelector<HTMLButtonElement>('[aria-label="关闭"]')?.click())
     expect(tasks()).toHaveLength(0)
     expect(card()).toBeNull()
   } finally {
@@ -572,7 +648,7 @@ it('Claude 用 /plan 切换计划模式，盾牌菜单只显示权限档位', as
   }
 })
 
-it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存或取消后恢复草稿', async (panel) => {
+it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑的排队消息后恢复草稿', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -606,6 +682,7 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await act(() => root.render(<TooltipProvider>{panel === '主对话'
       ? <ChatPanel onConnect={() => {}} onAddTarget={() => {}} /> : <SideChat />}</TooltipProvider>))
     const area = host.querySelector('textarea')!
+    const remove = () => host.querySelector<HTMLButtonElement>('button[aria-label="移除排队消息"]')
     const editText = (value: string) => act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
       area.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -627,10 +704,11 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
       expect(host.querySelector('textarea')).toBe(area)
       expect(area.getAttribute('aria-label')).toBe('排队消息正文')
       expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(useCodex.getState().holdPendingSend(chat, 1)).toBeNull()
+      expect(useCodex.getState().holdPendingSend(chat, queued().id)).toBeNull()
     }
 
     await editText('原来的草稿')
+    expect(remove()).toBeNull()
     await act(() => { area.focus(); area.setSelectionRange(1, 3) })
     await openEdit()
     expect(area.value).toBe(`/review-docs ${body}`)
@@ -642,6 +720,7 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await editText('取消这次修改')
     await press('Escape')
     expect(area.value).toBe('原来的草稿')
+    expect(remove()).toBeNull()
     expect([area.selectionStart, area.selectionEnd]).toEqual([1, 3])
     expect(queued().text).toBe(text)
     expect(queued().input).toContainEqual(skill)
@@ -649,12 +728,12 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await openEdit()
     const changed = '新正文 [image.png]\n第二行'
     await editText(changed)
-    expect(await press('Enter')).toBe(true)
-    await press('Enter', { ctrlKey: true, isComposing: true })
+    expect(await press('Enter', { isComposing: true })).toBe(true)
     expect(queued().text).toBe(text)
-    await press('Enter', { ctrlKey: true })
+    expect(await press('Enter')).toBe(false)
     const saved = appendImageNote(changed, ['image.png'])
     expect(queued()).toMatchObject({ id: 1, text: saved, input: [{ type: 'text', text: saved }, image] })
+    expect(await press('Enter', { repeat: true })).toBe(false)
     expect(area.value).toBe('原来的草稿')
     expect(send).not.toHaveBeenCalled()
     expect(sendSide).not.toHaveBeenCalled()
@@ -665,12 +744,22 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     const withoutImage = '新正文\n第二行'
     expect(queued()).toMatchObject({ text: withoutImage, input: [{ type: 'text', text: withoutImage }] })
 
+    const nextItem = { id: 2, text: '下一条消息', overrides: {}, input: [] }
+    await act(() => useCodex.setState({ pendingSends: { [queueKey]: [queued(), nextItem] } }))
+    await openEdit()
+    await editText('删除前未保存的改动')
+    await act(() => remove()!.click())
+    expect(useCodex.getState().pendingSends[queueKey]).toEqual([nextItem])
+    expect(remove()).toBeNull()
+    expect(area.value).toBe('原来的草稿')
+    expect(document.activeElement).toBe(area)
+
     await openEdit()
     await editText('切换会话时丢弃未保存修改')
     await act(() => useCodex.setState({ currentThreadId: 'another-chat' }))
     expect(host.querySelector('[aria-label="排队消息正文"]')).toBeNull()
-    expect(queued().text).toBe(withoutImage)
-    const release = useCodex.getState().holdPendingSend(chat, 1)
+    expect(queued()).toEqual(nextItem)
+    const release = useCodex.getState().holdPendingSend(chat, 2)
     expect(release).toBeTypeOf('function')
     release?.(false)
   } finally {
@@ -840,13 +929,12 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
   }
 })
 
-it('在当前中断消息的操作行继续或编辑，保留输入框草稿', async () => {
+it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑时保留输入框草稿', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
   const initialTargets = useTargets.getState()
   const targetId = 'local'
-  const agent = 'codex'
   const key = sessionKey(targetId, agent)
   const transport = new BackendCodexTransport(targetId, agent)
   const rpc = new CodexRpc(transport)
@@ -856,9 +944,10 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
   const attachment = { type: 'localImage' as const, path: '/work/result.png' }
   const view: ThreadView = {
     id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
-    items: [{ kind: 'user', id: 'first', text: '第一轮' },
+    items: [...(agent === 'codex' ? [{ kind: 'user' as const, id: 'first', text: '第一轮' }] : []),
       { kind: 'user', id: 'second', text: '第二轮', pending: true, inputExtras: [attachment] }],
-    turns: [{ id: 'old', ...stopped, itemIds: ['first'] }, { id: 'latest', ...stopped, itemIds: ['second'] }],
+    turns: [...(agent === 'codex' ? [{ id: 'old', ...stopped, itemIds: ['first'] }] : []),
+      { id: 'latest', ...stopped, itemIds: ['second'] }],
   }
   const setView = (thread: ThreadView) => useCodex.setState({
     sessions: { [key]: {
@@ -900,6 +989,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     await act(() => edit.click())
     const editor = stoppedMessage.querySelector<HTMLTextAreaElement>('textarea')!
     expect(editor.value).toBe('第二轮')
+    expect(stoppedMessage.textContent).toContain(agent === 'claude' ? '修改后的消息将在当前对话开启新一轮。' : '这条消息及之后的旧对话将被替换。')
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修订第二轮')
       editor.dispatchEvent(new Event('input', { bubbles: true }))
@@ -916,7 +1006,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith({ targetId, agent, threadId: view.id }, 'second', [
       { type: 'text', text: '修订第二轮', text_elements: [] }, attachment,
-    ])
+    ], { mode: agent === 'claude' ? 'append' : 'revert' })
     expect(input.value).toBe('未发送的草稿')
     await act(() => useTargets.setState({ states: {} }))
     expect(continueButtons()[0]?.disabled).toBe(true)
@@ -932,6 +1022,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     }))
     expect(continueButtons()).toHaveLength(1)
     expect(continueButtons()[0]?.closest('[data-chat-item]')).toBe(stoppedMessage)
+    expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).not.toBeNull()
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => setView({ ...view, turns: [...view.turns!, { id: 'empty', ...stopped, itemIds: [] }] }))
     expect(continueButtons()).toHaveLength(0)

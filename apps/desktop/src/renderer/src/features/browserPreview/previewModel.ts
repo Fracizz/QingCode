@@ -1,5 +1,7 @@
 import { t } from '@qn/codex-client'
-import type { BrowserPreviewSelection } from '../../../../shared/browserPreview'
+import type { SettingsSendKey } from '../../../../shared/backendApi'
+import type { BrowserPreviewMarker, BrowserPreviewSelection } from '../../../../shared/browserPreview'
+import { SEND_KEY_BINDINGS } from '../settings/settingsModel'
 
 export function parsePreviewAddress(value: string): URL | null {
   const address = value.trim()
@@ -48,4 +50,52 @@ export function previewScreenshotFile(dataUrl: string | undefined): File | undef
   } catch {
     return undefined
   }
+}
+
+type AnnotationKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>
+
+// 批注输入框的回车行为与对话输入框的「发送快捷键」设置保持一致。
+// 发送键确认当前这一处并收起，备用发送键把全部批注一次加入草稿。
+export function annotationKeyAction(event: AnnotationKey, sendKey: SettingsSendKey, composing: boolean): 'confirm' | 'submitAll' | 'newline' | null {
+  if (event.key !== 'Enter' || composing || event.altKey) return null
+  const shortcut = `${event.ctrlKey || event.metaKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}Enter`
+  const { send, newline, alternate } = SEND_KEY_BINDINGS[sendKey]
+  if (shortcut === send) return 'confirm'
+  if (shortcut === alternate) return 'submitAll'
+  // 原生文本框只会对 Enter 和 Shift+Enter 换行，Ctrl+Enter 换行要手动插入。
+  return shortcut === newline && shortcut.startsWith('Ctrl+') ? 'newline' : null
+}
+
+export type PreviewNote = {
+  id: string
+  selection: BrowserPreviewSelection
+  url: URL
+  comment: string
+  includeScreenshot: boolean
+}
+
+const samePage = (a: URL, b: URL) => a.origin === b.origin && a.pathname === b.pathname
+
+// 加入新选取的元素：重选时替换原元素并保留意见；同页同一元素不重复添加，直接定位到已有的那一处。
+export function upsertPreviewNote(
+  notes: PreviewNote[], picked: Pick<PreviewNote, 'selection' | 'url'>, replaceId: string | null, createId: () => string,
+): { notes: PreviewNote[]; id: string } {
+  const replaced = replaceId ? notes.find((note) => note.id === replaceId) : undefined
+  const existing = replaced ?? notes.find((note) => note.selection.selector === picked.selection.selector && samePage(note.url, picked.url))
+  if (existing) {
+    return { id: existing.id, notes: notes.map((note) => note === existing ? { ...note, ...picked, includeScreenshot: true } : note) }
+  }
+  const id = createId()
+  return { id, notes: [...notes, { id, ...picked, comment: '', includeScreenshot: true }] }
+}
+
+// 网页里只标出当前页面上的批注，编号沿用批注列表里的序号。
+export function previewMarkers(notes: PreviewNote[], page: string): BrowserPreviewMarker[] {
+  let current: URL
+  try {
+    current = new URL(page)
+  } catch {
+    return []
+  }
+  return notes.flatMap((note, index) => samePage(note.url, current) ? [{ selector: note.selection.selector, label: String(index + 1) }] : [])
 }

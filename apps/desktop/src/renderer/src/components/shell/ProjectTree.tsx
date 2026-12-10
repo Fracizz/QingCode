@@ -1,18 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { isActiveThread, projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
+import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
-import { moveId } from '../../lib/listOrder'
+import { moveId, type ListPlacement } from '../../lib/listOrder'
 import { sortByRecency } from '../../lib/projectRecency'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { applyThreadPrefs, type ThreadPrefs } from '../../lib/threadPrefs'
-import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
+import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -24,20 +24,41 @@ import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
-import { PendingThreadRow, ThreadRow } from './ThreadRow'
+import { LaunchingTerminalRow, PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
+import { revealRowCentered } from './revealScroll'
+import { startConversation } from '../../features/terminal/agentConversation'
+import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
+import { isTerminalRunning } from '../../features/terminal/terminalStatus'
+import { useExpandedDraftTerminalId, useProjectLaunches } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
 
 /** 同一主机下的项目沿用自己的手动顺序。 */
-export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths, recency, hostGuide = false }: {
+/**
+ * 最近更新排序下拖动时，先把当前显示顺序写成手动顺序，再移动并切回手动排序，
+ * 落点与拖动时看到的位置一致。
+ */
+function useProjectMove(targetId: string | null, ordered: readonly Project[], recency: ReadonlyMap<string, number> | undefined,
+  move: (id: string, anchorId: string, placement: ListPlacement) => void, onManualSort: (() => void) | undefined) {
+  const adoptOrder = useProjects((s) => s.adoptOrder)
+  if (!recency) return move
+  return (id: string, anchorId: string, placement: ListPlacement) => {
+    adoptOrder(targetId, ordered.map((project) => project.id))
+    move(id, anchorId, placement)
+    onManualSort?.()
+  }
+}
+
+export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, recency, onManualSort, hostGuide = false }: {
   target: Target
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
-  activeSessionPaths?: ReadonlySet<string>
-  /** 按最近更新排序时各项目的更新时间；此时不能手动拖动排序。 */
+  /** 上一次应用的项目更新时间；此时拖动会把显示顺序转为手动顺序。 */
   recency?: ReadonlyMap<string, number>
+  /** 最近更新排序下拖动后切回手动排序。 */
+  onManualSort?: () => void
   /** 按主机分组时缩进项目，并从主机图标下方画参考线。 */
   hostGuide?: boolean
 }) {
@@ -45,19 +66,16 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   const projects = useMemo(() => allProjects.filter((project) => !project.hidden), [allProjects])
   const move = useProjects((s) => s.move)
   const pinned = useProjects((s) => s.pinned)
-  const isActive = (project: Project) => activeSessionPaths?.has(project.path) ?? false
-  const sorted = recency ? sortByRecency(projects, recency, pinned) : projects
-  const ordered = activeSessionPaths ? activeFirst(sorted, isActive) : sorted
+  const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
-    id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
-  })), move)
+    id: project.id, group: pinned.includes(project.id) ? 1 : 0,
+  })), useProjectMove(target.id, ordered, recency, move, onManualSort))
 
   return (
     <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`} data-host-guide={hostGuide && ordered.length > 0 ? '' : undefined}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={recency ? undefined : sort}
-          runningFirst={activeSessionPaths !== undefined}
+        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
           onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -65,11 +83,11 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
 }
 
 /** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
-export function MixedProjectTree({ targets, hostActions, activePaths, recency, onOpenProject }: {
+export function MixedProjectTree({ targets, hostActions, recency, onManualSort, onOpenProject }: {
   targets: readonly Target[]
   hostActions: TargetActions
-  activePaths: ReadonlyMap<string, ReadonlySet<string>> | null
   recency?: ReadonlyMap<string, number>
+  onManualSort?: () => void
   onOpenProject?: (project: Project) => void
 }) {
   const targetById = new Map(targets.map((target) => [target.id, target]))
@@ -78,18 +96,15 @@ export function MixedProjectTree({ targets, hostActions, activePaths, recency, o
   ))
   const move = useProjects((s) => s.moveMixed)
   const pinned = useProjects((s) => s.pinned)
-  const isActive = (project: Project) => activePaths?.get(project.targetId)?.has(project.path) ?? false
-  const sorted = recency ? sortByRecency(projects, recency, pinned) : projects
-  const ordered = activePaths ? activeFirst(sorted, isActive) : sorted
+  const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
-    id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
-  })), move)
+    id: project.id, group: pinned.includes(project.id) ? 1 : 0,
+  })), useProjectMove(null, ordered, recency, move, onManualSort))
 
   return (
     <div className="qn-project-tree pb-1">
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={recency ? undefined : sort}
-          hasActiveSessions={isActive(project)} runningFirst={activePaths !== null}
+        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
           onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -130,10 +145,13 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
       {!showHost && !loading && projects.length === 0 && !error && (
         <button
           type="button"
-          className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="flex min-h-8 w-full items-center gap-(--qn-tree-row-inset) rounded-lg px-(--qn-tree-row-inset) text-left font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={() => openPicker(targetId)}
         >
-          <FolderPlus size={14} /> {t('添加项目')}
+          <span aria-hidden className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center">
+            <FolderPlus className="size-3.75" />
+          </span>
+          <span>{t('添加项目')}</span>
         </button>
       )}
       {!loading && projects.length > 0 && !hasVisibleProjects && (
@@ -146,13 +164,11 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   )
 }
 
-function ProjectBranch({ project, target, index, sort, hasActiveSessions = false, runningFirst, onSelectTarget, onOpenProject, hostActions }: {
+function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenProject, hostActions }: {
   project: Project
   target: Target
   index: number
   sort?: ReturnType<typeof useSidebarSort>
-  hasActiveSessions?: boolean
-  runningFirst: boolean
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
@@ -165,14 +181,30 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
   const select = useProjects((s) => s.select)
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
+  const terminalThread = useTerminalThreadKey(targetId, cwd, active)
+  const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
+    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalThread !== null
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const rawThreads = list?.threads ?? noThreads
-  const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
-  const hasRunningSessions = useCodex(({ sessions }) => targetState === 'ready' && (!!hostActions || !expanded) &&
-    defaultThreads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
+  const threads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
+  const showsRunning = targetState === 'ready' && (!!hostActions || !expanded)
+  const chatRunning = useCodex(({ sessions }) => showsRunning &&
+    threads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
   )
+  // 终端里运行的会话不经对话协议上报状态，按终端状态与会话行的转圈保持一致；尚未进入列表的终端会话同样计入。
+  const unlistedTerminals = useUnlistedAgentTerminals(targetId, cwd, rawThreads)
+  const terminalRunning = useAgentTerminals((s) => {
+    if (!showsRunning) return false
+    const running = (termId: string) => isTerminalRunning(s.status[targetId]?.[termId], s.busy[targetId]?.[termId])
+    const links = s.links[targetId]
+    return threads.some((thread) => {
+      const link = links?.[agentThreadKey(thread.agent, thread.id)]
+      return Boolean(link && running(link.termId))
+    }) || unlistedTerminals.some((entry) => running(entry.termId))
+  })
+  const hasRunningSessions = chatRunning || terminalRunning
   const reveal = useUi((s) => {
     const request = s.threadListReveal
     return request?.targetId === targetId && request.projectId === project.id ? request : null
@@ -180,6 +212,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
   const listId = useId()
   const [worktreesOpen, setWorktreesOpen] = useState(false)
   const projectButtonRef = useRef<HTMLButtonElement>(null)
+  const stopRevealScroll = useRef<(() => void) | null>(null)
 
   useLayoutEffect(() => {
     const button = projectButtonRef.current
@@ -194,9 +227,13 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
     if (!reveal?.focusProject || !active || !expanded || !button) return
     button.focus({ preventScroll: true })
     button.dataset.projectRevealed = ''
-    button.scrollIntoView({ block: 'center', inline: 'nearest' })
+    stopRevealScroll.current?.()
+    stopRevealScroll.current = revealRowCentered(button)
     useUi.getState().finishThreadListReveal(reveal)
   }, [reveal, active, expanded])
+
+  // 定位请求完成后 reveal 会清空，跟随居中只在卸载时停止。
+  useEffect(() => () => stopRevealScroll.current?.(), [])
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
@@ -214,7 +251,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
   const newDraft = () => {
     // 先切到该项目再进入草稿态：会话在发第一条消息时才创建，不留空会话。
     activateProject()
-    useCodex.getState().startDraft()
+    startConversation({ targetId, cwd: project.path })
     setExpanded(project, true)
   }
 
@@ -230,10 +267,10 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
         targetKind={target.kind}
         targetState={targetState}
         active={active}
+        highlighted={active && !hasConversation}
         expanded={expanded}
         listId={listId}
         hasRunningSessions={hasRunningSessions}
-        showActiveDot={!hasRunningSessions && !expanded && hasActiveSessions}
         onTitleClick={() => {
           if (onOpenProject) {
             onOpenProject(project)
@@ -250,8 +287,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
       />
       {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}
       <Collapse id={listId} open={expanded} animate={!reveal}>
-        <ThreadList project={project} active={active} runningFirst={runningFirst} list={list}
-          defaultThreads={defaultThreads} prefs={prefs}
+        <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
       </Collapse>
       {worktreesOpen && <WorktreeDialog project={project} onClose={() => setWorktreesOpen(false)} onNewDraft={async (worktree, label) => {
@@ -277,10 +313,10 @@ function ProjectRow({
   targetKind,
   targetState,
   active,
+  highlighted,
   expanded,
   listId,
   hasRunningSessions,
-  showActiveDot,
   onTitleClick,
   onToggle,
   onNewDraft,
@@ -294,10 +330,10 @@ function ProjectRow({
   targetKind: Target['kind']
   targetState: TargetState
   active: boolean
+  highlighted: boolean
   expanded: boolean
   listId: string
   hasRunningSessions: boolean
-  showActiveDot: boolean
   onTitleClick: () => void
   onToggle: () => void
   onNewDraft: () => void
@@ -337,7 +373,7 @@ function ProjectRow({
 
   if (editing) {
     return (
-      <div className="flex min-h-8 items-center gap-(--qn-tree-row-inset) pl-(--qn-tree-row-inset) pr-1">
+      <div className="flex min-h-(--qn-tree-row-height) items-center gap-(--qn-tree-row-inset) pl-(--qn-tree-row-start) pr-1">
         <ProjectInitial name={project.name} />
         <input
           ref={inputRef}
@@ -373,8 +409,8 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
-        active ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
+      className={`group/project relative flex min-h-(--qn-tree-row-height) items-center rounded-lg pl-(--qn-tree-row-start) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover has-[>button[data-project-revealed]]:bg-qn-nav-selected has-[>button[data-project-revealed]]:text-qn-text ${
+        highlighted ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1 pr-2' : 'gap-(--qn-tree-row-inset) pr-(--qn-tree-status-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
@@ -393,7 +429,6 @@ function ProjectRow({
         <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {showRunningDot && <span className="sr-only">{runningLabel}</span>}
-        {showActiveDot && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover/project:flex group-has-focus-visible/project:flex">
           {sortProps && (
@@ -543,54 +578,67 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs, reveal, onActivate, onNewDraft }: {
+/** 项目草稿页上最大化显示的 Agent 终端所关联的会话键；没有则为 null。 */
+function useTerminalThreadKey(targetId: string, cwd: string, active: boolean): string | null {
+  const termId = useExpandedDraftTerminalId(targetId, cwd)
+  return useAgentTerminals((s) => active && termId
+    ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === termId)?.[0] ?? null
+    : null)
+}
+
+function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
-  runningFirst: boolean
   list: ReturnType<typeof threadListFor>
-  defaultThreads: ThreadSummary[]
+  threads: ThreadSummary[]
   prefs?: ThreadPrefs
   reveal: ThreadListReveal | null
   onActivate: () => void
   onNewDraft: () => void
 }) {
   const { targetId, path: cwd } = project
+  // 传给 memo 行的回调保持同一引用，列表刷新时内容未变的行不重绘。
+  const latestActivate = useRef(activate)
+  latestActivate.current = activate
+  const onActivate = useMemo(() => () => latestActivate.current(), [])
   const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
   const threadsLoading = list?.loading ?? ready
   const threadsError = list?.error
-  const currentKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
+  const chatKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
     ? threadKey(s.currentAgent, s.currentThreadId) : null)
+  // 终端对话最大化时，正在显示的 Agent 终端对应的会话行算作当前行。
+  const terminalThread = useTerminalThreadKey(targetId, cwd, active)
+  const currentKey = chatKey ?? terminalThread
   const openingKey = useCodex(({ openingThread }) => reveal && openingThread?.targetId === targetId
     ? threadKey(openingThread.agent, openingThread.threadId) : null)
   // 只取打开错误这一项：订阅整个 sessions 会让每个流式增量都重渲染整棵会话树。
   const openError = useCodex((s) => active ? s.sessions[sessionKey(targetId, s.currentAgent)]?.openError ?? null : null)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
+  // 列表按原始会话比对：被偏好隐藏的会话也算已在列表中，不再占位。
+  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
+  const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [showAll, setShowAll] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const activeThreads = useCodex(useShallow((s) => {
-    if (!runningFirst || !ready) return null
-    return new Set(defaultThreads.filter((thread) =>
-      isActiveThread(threadDisplayStatus(s.sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity)),
-    ))
-  }))
-  const threads = useMemo(() =>
-    activeThreads?.size ? activeFirst(defaultThreads, (thread) => activeThreads.has(thread)) : defaultThreads,
-  [activeThreads, defaultThreads])
-
+  // 终端标签栏不再列出运行中的 Agent 终端，侧栏是它们的入口：收起时这些会话也不折进「显示更多」。
+  const terminalLinks = useAgentTerminals((s) => s.links[targetId])
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
-  const remaining = threads.length - previewCount
-  const shown = showAll ? threads : threads.slice(0, previewCount)
+  const collapsed = threads.slice(0, previewCount)
   // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
-  if (!showAll && currentIndex >= previewCount) shown[previewCount - 1] = threads[currentIndex]!
+  if (currentIndex >= previewCount) collapsed[previewCount - 1] = threads[currentIndex]!
+  for (const thread of threads) {
+    if (terminalLinks?.[agentThreadKey(thread.agent, thread.id)] && !collapsed.includes(thread)) collapsed.push(thread)
+  }
+  const remaining = threads.length - collapsed.length
+  const shown = showAll ? threads : collapsed
   const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
-    return { id, group: (activeThreads?.has(thread) ? 2 : 0) + (prefs?.pinned[id] !== undefined ? 1 : 0) }
+    return { id, group: prefs?.pinned[id] !== undefined ? 1 : 0 }
   }), (id, anchorId, placement) => {
-    const order = defaultThreads.map((thread) => threadKey(thread.agent, thread.id))
+    const order = threads.map((thread) => threadKey(thread.agent, thread.id))
     const next = moveId(order, id, anchorId, placement)
     if (next !== order) useThreadPrefs.getState().setProjectOrder(targetId, project.id, next)
   })
@@ -598,6 +646,19 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   useEffect(() => {
     if (!reveal) return
     const finish = useUi.getState().finishThreadListReveal
+    if (reveal.termId) {
+      if (!active) return finish(reveal)
+      const container = listRef.current
+      if (!container) return
+      // 已进入列表的会话按会话行定位，尚未进入列表的按终端占位行定位。
+      const key = Object.entries(terminalLinks ?? {}).find(([, link]) => link.termId === reveal.termId)?.[0]
+      const row = container.querySelector<HTMLButtonElement>(key ? `[data-sort-row="${CSS.escape(key)}"] button` : `[data-term-row="${CSS.escape(reveal.termId)}"] button`)
+      if (!row && threadsLoading) return
+      const element = row ?? container
+      element.focus({ preventScroll: true })
+      element.scrollIntoView({ block: row ? 'nearest' : 'start', inline: 'nearest' })
+      return finish(reveal)
+    }
     if (!active || reveal.threadKey !== currentKey) {
       if (active && reveal.threadKey && reveal.threadKey === openingKey) return
       finish(reveal)
@@ -612,22 +673,26 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
     element.focus({ preventScroll: true })
     element.scrollIntoView({ block: row ? 'nearest' : 'start', inline: 'nearest' })
     finish(reveal)
-  }, [reveal, active, currentKey, openingKey, threads, threadsLoading])
+  }, [reveal, active, currentKey, openingKey, threads, threadsLoading, terminalLinks])
 
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
+      {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
+      {pendingTerminals.map((entry) => (
+        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
+      ))}
 
-      {threadsLoading && threads.length === 0 && !pendingDraft && (
+      {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && !launches.length && (
         <div className="py-1.5 pl-(--qn-tree-title-start)">
           <Spinner label={t('加载对话…')} />
         </div>
       )}
 
-      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && (
+      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && !pendingTerminals.length && !launches.length && (
         <button
           type="button"
-          className="flex min-h-8 w-full items-center rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={onNewDraft}
         >
           {t('暂无对话，开始一个')}
@@ -638,7 +703,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
         const key = threadKey(thread.agent, thread.id)
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={thread} targetId={targetId} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}

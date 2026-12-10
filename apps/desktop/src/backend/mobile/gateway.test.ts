@@ -382,11 +382,15 @@ describe('手机网关纯逻辑', () => {
   })
 
   it('codex.send 里只放行手机用到的 qingcode 方法，并要求会话与任务 ID', () => {
-    const send = (method: string, params?: unknown) =>
-      checkRpcWhitelist('codex.send', { targetId: 'local', agent: method === 'mcpServerStatus/list' ? 'codex' : 'claude',
+    const send = (method: string, params?: unknown, agent = method === 'mcpServerStatus/list' ? 'codex' : 'claude') =>
+      checkRpcWhitelist('codex.send', { targetId: 'local', agent,
         msg: { id: 'c1', method, params } })
     expect(send('qingcode/backgroundTasks/list', { threadId: 't' }).ok).toBe(true)
     expect(send('qingcode/backgroundTasks/stop', { threadId: 't', taskId: 'build' }).ok).toBe(true)
+    expect(send('qingcode/backgroundTasks/list', { threadId: 't' }, 'codex').ok).toBe(true)
+    expect(send('qingcode/backgroundTasks/stop', { threadId: 't', taskId: '42' }, 'codex').ok).toBe(true)
+    expect(send('qingcode/backgroundTasks/list', { threadId: 't' }, 'pi').ok).toBe(false)
+    expect(send('thread/backgroundTerminals/terminate', { threadId: 't', processId: '42' }, 'codex').ok).toBe(false)
     expect(send('qingcode/commands/list', { threadId: 't' }).ok).toBe(true)
     expect(send('qingcode/mcp/status', { threadId: 't' }).ok).toBe(true)
     expect(send('mcpServerStatus/list', { threadId: 't', detail: 'toolsAndAuthOnly' }).ok).toBe(true)
@@ -410,6 +414,12 @@ describe('手机网关纯逻辑', () => {
         .toMatchObject({ ok: false, code: 'forbidden' })
     }
     expect(send('thread/read', { threadId: 't' }).ok).toBe(true)
+    const read = { targetId: 'local', agent: 'claude', msg: { id: 'path', method: 'thread/read',
+      params: { threadId: 't', includeTurns: false, qingcodeStoragePathOnly: true, directory: '/outside' } } }
+    expect(checkRpcWhitelist('codex.send', read).ok).toBe(true)
+    expect(forwardRpcParams({ method: 'codex.send', params: read }, 'codex.send')).toEqual({
+      ...read, msg: { ...read.msg, params: { threadId: 't', includeTurns: false, qingcodeStoragePathOnly: true } },
+    })
   })
 
   it('按 Agent 限制账户请求，并且只转发手机使用的账户字段', () => {
@@ -519,6 +529,11 @@ describe('手机网关纯逻辑', () => {
       .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open' }, null))
       .toEqual({ targetId: 'local', method: 'codex.open', params: {} })
+    const taskOpen = { targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } }
+    expect(injectAgentPath(taskOpen, null)).toMatchObject({ params: {} })
+    expect(injectAgentPath(taskOpen, null)).not.toHaveProperty('params.codexBackgroundTasks')
+    expect(injectAgentPath(taskOpen, { agents: { local: { codex: { backgroundTasks: true } } } }))
+      .toHaveProperty('params.codexBackgroundTasks', true)
     // 其他方法原样透传。
     const attach = { targetId: 'local', method: 'codex.attach', params: { agent: 'claude', sinceSeq: 3 } }
     expect(injectAgentPath(attach, APP_SETTINGS)).toBe(attach)
@@ -555,10 +570,11 @@ describe('手机网关纯逻辑', () => {
     })
     expect(mobileEventFromRouter('secret.internal', {})).toBeNull()
     expect(mobileEventFromRouter('settings.defaultAgents', {})).toEqual({ name: 'settings.defaultAgents', payload: {} })
+    expect(mobileEventFromRouter('target.removed', { id: 'ssh-old' })).toEqual({ name: 'target.removed', payload: { id: 'ssh-old' } })
   })
 
   it('拦截桌面终端和定时任务事件并保留其他服务端事件', () => {
-    for (const name of ['term.data', 'term.exit', 'term.resized', 'term.error', 'schedule.changed']) {
+    for (const name of ['term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'schedule.changed']) {
       expect(mobileEventFromRouter('server.evt', { targetId: 'local', name, payload: {} })).toBeNull()
     }
     const payload = { targetId: 'local', name: 'fs.changed', payload: { path: '/project/file' } }
@@ -610,9 +626,15 @@ describe('手机网关 HTTPS 集成', () => {
     expect(pairResult.desktopName).toBe('测试电脑')
     const token = pairResult.token
 
-    const targets = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
-    expect(targets.status).toBe(200)
-    expect(targets.json()).toEqual([LOCAL_TARGET])
+    const remote = { id: 'direct', kind: 'direct' as const, name: '远端', host: 'host.invalid', port: 47390, fingerprint: 'a'.repeat(64) }
+    router.register('targets.list', () => [LOCAL_TARGET, { ...remote, note: '电脑端备注' }])
+    try {
+      const targets = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
+      expect(targets.status).toBe(200)
+      expect(targets.json()).toEqual([LOCAL_TARGET, remote])
+    } finally {
+      router.register('targets.list', () => [LOCAL_TARGET])
+    }
 
     // 电脑端隐藏的项目不下发给手机。
     const projects = await requestJson('/rpc', 'POST', { method: 'projects.list', params: { targetId: 'local' } }, token)
@@ -763,8 +785,9 @@ describe('手机网关 HTTPS 集成', () => {
 
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
-    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true,
-      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true })
+    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true,
+      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true,
+      agentTerminals: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -925,6 +948,8 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.status).toBe(200)
       expect(page.text).toContain('<title>QingCode</title>')
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+      // iOS WebKit 在 no-referrer 下同源 POST 只发 Origin: null。
+      expect(page.headers['referrer-policy']).toBe('same-origin')
       const asset = '/web/assets/index-example.js'
       const gzip = await get(asset, { ...host, 'Accept-Encoding': 'br, gzip' })
       expect(gzip.headers).toMatchObject({ 'content-encoding': 'gzip', vary: 'Accept-Encoding' })
@@ -1590,12 +1615,14 @@ describe('手机网关 HTTPS 集成', () => {
     const { token } = await deviceStore.add({ name: '历史测试手机', ip: '127.0.0.1', now })
     const params = { targetId: 'local', agent: 'codex', threadId: 'history-thread' }
     const calls: unknown[] = []
+    const recoveryLog = vi.spyOn(router, 'logMobileRecovery')
     handleCodexRequest = ({ targetId, agent, msg }) => {
       const request = msg as { id: string; method: string; params: unknown }
       calls.push({ targetId, agent, method: request.method, params: request.params })
-      const result = request.method === 'thread/resume'
-        ? { thread: { id: params.threadId, status: { type: 'idle' }, turns: [] }, turnsBackwardsCursor: 'newest' }
-        : { data: [{ id: 'recent', items: [] }], nextCursor: 'older' }
+      const thread = { id: params.threadId, status: { type: 'idle' }, turns: [] }
+      const result = request.method === 'thread/turns/list'
+        ? { data: [{ id: 'recent', items: [] }], nextCursor: 'older' }
+        : { thread, ...(request.method === 'thread/resume' ? { turnsBackwardsCursor: 'newest' } : {}) }
       router.emit('codex.recv', { targetId, agent, seq: null, msg: { id: request.id, result } })
     }
     try {
@@ -1612,7 +1639,26 @@ describe('手机网关 HTTPS 集成', () => {
           threadId: params.threadId, cursor: 'newest', limit: 8, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
+      calls.length = 0
+      const read = await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params }, token)
+      expect(read.status).toBe(200)
+      expect(read.json()).toMatchObject({ resumed: false,
+        thread: { id: params.threadId, turns: [{ id: 'recent' }] }, earlier: { turns: 'older' },
+      })
+      expect(calls).toEqual([
+        { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false } },
+        { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
+          threadId: params.threadId, cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
+        } },
+      ])
+      expect((await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: {} }, token)).status).toBe(400)
+      expect(recoveryLog.mock.calls).toEqual([
+        ['mobile.history.open', expect.any(Number), undefined],
+        ['mobile.history.read', expect.any(Number), undefined],
+        ['mobile.history.read', expect.any(Number), 'invalid_params'],
+      ])
     } finally {
+      recoveryLog.mockRestore()
       handleCodexRequest = undefined
     }
   })

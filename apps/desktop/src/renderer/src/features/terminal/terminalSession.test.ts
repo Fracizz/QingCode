@@ -1,6 +1,15 @@
+import type { FileLocation } from '@qn/codex-client'
 import type { TermAttachResult, TermInfo } from '@qn/protocol'
+import type { ILinkProvider } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountTerminalSession, type TerminalStatus } from './terminalSession'
+
+type LinkHandler = {
+  allowNonHttpProtocols?: boolean
+  activate: (event: MouseEvent, uri: string) => void
+  hover?: (event: MouseEvent, uri: string) => void
+  leave?: (event: MouseEvent, uri: string) => void
+}
 
 const mocked = vi.hoisted(() => {
   class FakeTerminal {
@@ -12,13 +21,34 @@ const mocked = vi.hoisted(() => {
     output: string[] = []
     onInput = (_data: string) => {}
     onKey = (_event: KeyboardEvent) => true
+    linkProvider?: ILinkProvider
+    linkHandler?: LinkHandler
+    hasSelection = vi.fn(() => false)
+    oscHandlers = new Map<number, (data: string) => boolean>()
+    parser = {
+      registerOscHandler: (ident: number, handler: (data: string) => boolean) => {
+        this.oscHandlers.set(ident, handler)
+        return { dispose() {} }
+      },
+    }
     paste = vi.fn()
+    clear = vi.fn()
+    buffer = { active: { type: 'normal' } }
+    modes = { mouseTrackingMode: 'none', sendFocusMode: false, bracketedPasteMode: false }
+    onTitle = (_title: string) => {}
+    onTitleChange(listener: (title: string) => void) {
+      this.onTitle = listener
+    }
+    clearSelection() {}
     loadAddon() {}
     open() {}
     dispose() {}
     focus() {}
     onBinary() {}
     onSelectionChange() {}
+    registerLinkProvider(provider: ILinkProvider) {
+      this.linkProvider = provider
+    }
     attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) {
       this.onKey = handler
     }
@@ -41,8 +71,9 @@ const mocked = vi.hoisted(() => {
   const state = { current: null as FakeTerminal | null }
   return {
     Terminal: class extends FakeTerminal {
-      constructor() {
+      constructor(options: { linkHandler?: LinkHandler }) {
         super()
+        this.linkHandler = options.linkHandler
         state.current = this
       }
     },
@@ -55,6 +86,12 @@ const mocked = vi.hoisted(() => {
 vi.mock('@xterm/xterm', () => ({ Terminal: mocked.Terminal }))
 vi.mock('../../../../../../../vendor/xterm-addon-serialize/serialize.mjs', () => ({
   SerializeAddon: class { serialize() { return 'screen' } },
+}))
+vi.mock('./terminalOutput', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./terminalOutput')>(),
+  terminalFileLinks: (_terminal: unknown, _row: number, cwd: string, activate: (event: MouseEvent, location: FileLocation) => void) => [{
+    activate: (event: MouseEvent) => activate(event, { path: `${cwd}/src/api.ts`, line: 42, column: 7 }),
+  }],
 }))
 vi.mock('../workspace/serverCall', () => ({
   serverCall: mocked.request,
@@ -98,6 +135,150 @@ describe('桌面终端连接', () => {
     mocked.events.clear()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('按修饰键后在终端所属目标验证文件，切走则忽略尚未返回的结果', async () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' } })
+    const onStatus = vi.fn()
+    const open = vi.fn<(location: FileLocation) => void>()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, onStatus, () => {}, undefined, open)
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    const click = (ctrlKey: boolean) => terminal.linkProvider?.provideLinks(1, (links) => {
+      links?.[0]?.activate({ button: 0, ctrlKey, preventDefault: vi.fn() } as unknown as MouseEvent, '')
+    })
+
+    click(false)
+    expect(mocked.request).not.toHaveBeenCalled()
+    terminal.hasSelection.mockReturnValueOnce(true)
+    click(true)
+    expect(mocked.request).not.toHaveBeenCalled()
+
+    mocked.request.mockRejectedValueOnce(new Error('文件不存在'))
+    click(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ error: '文件不存在' }))
+    expect(open).not.toHaveBeenCalled()
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    click(true)
+    expect(mocked.request).toHaveBeenLastCalledWith('ssh', 'fs.stat', { path: '/work/src/api.ts' })
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ path: '/work/src/api.ts', line: 42, column: 7 })
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    click(true)
+    session.setVisible(false)
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledOnce()
+    session.dispose()
+  })
+
+  it('OSC 8 file: 超链接按修饰键打开到文件面板，网址仍交给浏览器', async () => {
+    const windowOpen = vi.fn()
+    vi.stubGlobal('window', { qn: { platform: 'win32' }, open: windowOpen })
+    const open = vi.fn<(location: FileLocation) => void>()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, () => {}, () => {}, undefined, open)
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    const activate = (uri: string, ctrlKey: boolean) =>
+      terminal.linkHandler?.activate({ button: 0, ctrlKey, preventDefault: vi.fn() } as unknown as MouseEvent, uri)
+
+    activate('file:///tmp/claude/images/1.png', false)
+    expect(mocked.request).not.toHaveBeenCalled()
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    activate('file:///tmp/claude/images/1.png', true)
+    expect(mocked.request).toHaveBeenLastCalledWith('ssh', 'fs.stat', { path: '/tmp/claude/images/1.png' })
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ path: '/tmp/claude/images/1.png' })
+
+    activate('https://example.com', false)
+    expect(windowOpen).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer')
+    session.dispose()
+  })
+
+  it('OSC 8 放开非 http 协议，悬停文件链接时通知界面，卡片打开不需要修饰键', async () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' }, open: vi.fn() })
+    const open = vi.fn<(location: FileLocation) => void>()
+    const onFileLinkHover = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'ssh', info, () => {}, () => {}, undefined, open, { onFileLinkHover })
+    session.setVisible(true)
+    const terminal = mocked.state.current!
+    // xterm 默认丢弃 file: 等非 http(s) 链接，`[Image #1]` 因此无法点击。
+    expect(terminal.linkHandler?.allowNonHttpProtocols).toBe(true)
+    const event = { clientX: 30, clientY: 40 } as MouseEvent
+
+    terminal.linkHandler?.hover?.(event, 'https://example.com')
+    expect(onFileLinkHover).not.toHaveBeenCalled()
+    terminal.linkHandler?.hover?.(event, 'file:///tmp/claude/images/1.png')
+    expect(onFileLinkHover).toHaveBeenLastCalledWith({ location: { path: '/tmp/claude/images/1.png' }, x: 30, y: 40 })
+    terminal.linkHandler?.leave?.(event, 'file:///tmp/claude/images/1.png')
+    expect(onFileLinkHover).toHaveBeenLastCalledWith(null)
+
+    mocked.request.mockResolvedValueOnce({ kind: 'file' })
+    session.openFileLocation({ path: '/tmp/claude/images/1.png' })
+    await Promise.resolve()
+    expect(open).toHaveBeenCalledExactlyOnceWith({ path: '/tmp/claude/images/1.png' })
+    session.dispose()
+  })
+
+  it('OSC 52 写剪贴板：接回完成后才写入，查询不应答', async () => {
+    const writeText = vi.fn(async (_text: string) => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    let completeAttach: ((result: TermAttachResult) => void) | undefined
+    mocked.request.mockImplementationOnce(() => new Promise((resolve) => { completeAttach = resolve }))
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {})
+    session.setReady(true)
+    const osc52 = mocked.state.current!.oscHandlers.get(52)!
+    // 接回期间的回放不写入
+    expect(osc52(`c;${btoa('old')}`)).toBe(true)
+    completeAttach?.(replay(1, [[1, 'prompt']]))
+    await Promise.resolve()
+    await Promise.resolve()
+    osc52('c;?')
+    osc52(`c;${btoa(String.fromCharCode(...new TextEncoder().encode('复制 all')))}`)
+    expect(writeText.mock.calls).toEqual([['复制 all']])
+  })
+
+  it('TUI 自绘选区：拖选后的 OSC 52 当作选区，点击或按键后作废，命令触发的写入不算', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } })
+    vi.stubGlobal('window', { qn: { platform: 'win32' } })
+    mocked.request.mockResolvedValueOnce(replay(1, [[1, 'prompt']]))
+    const listeners = new Map<string, (event: MouseEvent) => void>()
+    const host = { addEventListener: (name: string, listener: (event: MouseEvent) => void) => listeners.set(name, listener), removeEventListener() {} }
+    const onSelection = vi.fn()
+    const session = mountTerminalSession(host as unknown as HTMLElement, 'host', info, () => {}, () => {}, onSelection)
+    session.setReady(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    const terminal = mocked.state.current! as unknown as { getSelection: () => string, oscHandlers: Map<number, (data: string) => boolean>, onKey: (event: KeyboardEvent) => boolean }
+    terminal.getSelection = () => ''
+    const osc52 = terminal.oscHandlers.get(52)!
+
+    // 未经鼠标拖选（如 /copy）不算选区
+    osc52(`c;${btoa('reply')}`)
+    expect(session.selection()).toBe('')
+
+    listeners.get('mousedown')!({ button: 0 } as MouseEvent)
+    listeners.get('mouseup')!({ button: 0 } as MouseEvent)
+    osc52(`c;${btoa('picked')}`)
+    expect(session.selection()).toBe('picked')
+    expect(onSelection).toHaveBeenLastCalledWith(true)
+
+    // 右键不清除；左键点击清除
+    listeners.get('mousedown')!({ button: 2 } as MouseEvent)
+    expect(session.selection()).toBe('picked')
+    listeners.get('mousedown')!({ button: 0 } as MouseEvent)
+    expect(session.selection()).toBe('')
+    expect(onSelection).toHaveBeenLastCalledWith(false)
+
+    listeners.get('mouseup')!({ button: 0 } as MouseEvent)
+    osc52(`c;${btoa('again')}`)
+    terminal.onKey({ type: 'keydown', key: 'a', preventDefault: vi.fn() } as unknown as KeyboardEvent)
+    expect(session.selection()).toBe('')
+    session.dispose()
   })
 
   it('断线时保留屏幕并停用输入，接回后合并回放和实时输出', async () => {
@@ -162,6 +343,32 @@ describe('桌面终端连接', () => {
     session.dispose()
   })
 
+  it('历史截断后让仍在运行的程序整屏重绘，并继续上传快照', async () => {
+    vi.useFakeTimers()
+    mocked.request.mockImplementation(async (_target, method, params) => {
+      if (method === 'term.attach') return { ...replay(5, [[5, 'retained']]), mode: 'resync', truncated: true }
+      if (method === 'term.resize') return { applied: true, ...(params as { cols: number; rows: number }) }
+      return {}
+    })
+    let status: TerminalStatus | undefined
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, (value) => { status = value }, () => {})
+    session.setReady(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(status).toMatchObject({ historyLost: true, writable: true })
+    const terminal = mocked.state.current!
+    terminal._core._inputHandler._parser.currentState = 0
+    terminal._core._inputHandler._utf8Decoder.interim[0] = 0
+    await vi.advanceTimersByTimeAsync(600)
+    const resizes = mocked.request.mock.calls.filter(([, method]) => method === 'term.resize').map(([, , params]) => params)
+    expect(resizes).toEqual([
+      { termId: info.termId, cols: 79, rows: 24 },
+      { termId: info.termId, cols: 80, rows: 24 },
+    ])
+    expect(terminal.cols).toBe(80)
+    expect(mocked.request.mock.calls.some(([, method]) => method === 'term.snapshot')).toBe(true)
+    session.dispose()
+  })
+
   it('只上传已解析的完整屏幕，并使用快照和增量接回终端', async () => {
     vi.useFakeTimers()
     mocked.request.mockResolvedValueOnce(replay(1, [[1, 'partial control sequence']]))
@@ -216,6 +423,46 @@ describe('桌面终端连接', () => {
     expect(readTerminalClipboard).toHaveBeenCalledTimes(2)
     expect(terminal.paste.mock.calls).toEqual([['中文\r\n下一行'], ['中文\r\n下一行']])
     session.dispose()
+  })
+
+  it('换行与清屏快捷键：普通 Shell 的 Shift+Enter 保持原样，TUI 与 Agent 终端里换行', async () => {
+    vi.stubGlobal('window', { qn: { platform: 'win32' } })
+    const press = (terminal: NonNullable<typeof mocked.state.current>, modifiers: Partial<KeyboardEvent>, k = 'Enter') => {
+      const event = { type: 'keydown', key: k, preventDefault: vi.fn(), ...modifiers } as unknown as KeyboardEvent
+      return terminal.onKey(event)
+    }
+    const writes = () => mocked.request.mock.calls.filter(([, method]) => method === 'term.write')
+      .map(([, , params]) => atob((params as { data: string }).data))
+
+    mocked.request.mockResolvedValueOnce(replay(0, []))
+    const onClearOutput = vi.fn()
+    const plain = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {}, undefined, undefined, { onClearOutput })
+    plain.setReady(true)
+    await Promise.resolve()
+    const shell = mocked.state.current!
+    expect(press(shell, { shiftKey: true })).toBe(true)
+    expect(press(shell, { ctrlKey: true })).toBe(false)
+    expect(press(shell, { ctrlKey: true, repeat: true })).toBe(false)
+    shell.buffer.active.type = 'alternate'
+    expect(press(shell, { shiftKey: true })).toBe(false)
+    shell.buffer.active.type = 'normal'
+    shell.onTitle('✳ Claude Code')
+    expect(press(shell, { shiftKey: true })).toBe(false)
+    expect(writes()).toEqual(['\n', '\n', '\n'])
+    expect(press(shell, { ctrlKey: true, shiftKey: true }, 'K')).toBe(false)
+    expect(shell.clear).toHaveBeenCalledOnce()
+    expect(onClearOutput).toHaveBeenCalledOnce()
+    plain.dispose()
+
+    mocked.request.mockReset().mockResolvedValue({}).mockResolvedValueOnce(replay(0, []))
+    const agent = mountTerminalSession({} as HTMLElement, 'host', { ...info, agent: { kind: 'pi' } }, () => {}, () => {})
+    agent.setReady(true)
+    await Promise.resolve()
+    const pi = mocked.state.current!
+    expect(press(pi, { shiftKey: true })).toBe(false)
+    agent.insertNewline()
+    expect(writes()).toEqual(['\x1b[13;2u', '\x1b[13;2u'])
+    agent.dispose()
   })
 
   it('切换标签或断线时丢弃未完成的粘贴', async () => {

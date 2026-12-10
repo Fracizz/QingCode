@@ -1,28 +1,28 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, Bell, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import { isActiveThread, t, threadDisplayStatus } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { HelpMenu } from '../../features/help/HelpMenu'
 import { attentionCount } from '../../features/schedule/scheduleApi'
 import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
 import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
-import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
-import { projectRecency } from '../../lib/projectRecency'
+import { orderByIds } from '../../lib/listOrder'
+import { projectRecency, sortByRecency } from '../../lib/projectRecency'
 import { isServerUpdatePending, isTargetActive } from '../../lib/targetStatus'
-import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
+import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
-import { projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
+import { mixedProjectsOf, projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
 import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
-import { useThreadPrefs } from '../../store/threadPrefs'
-import { startThreadAttention, useAttention } from '../../store/threadAttention'
+import { startThreadAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
+import { StatusDot } from '../StatusDot'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
@@ -31,6 +31,8 @@ import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
 import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
+import { useSidebarSort } from './useSidebarSort'
+import { startConversation } from '../../features/terminal/agentConversation'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -60,8 +62,6 @@ function persist(key: string, value: string) {
     // 存储不可用时只在本次运行内生效。
   }
 }
-const noActivePaths = new Set<string>()
-
 function readCollapsed(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
@@ -93,6 +93,8 @@ export function Sidebar({
   const setWidth = useUi((s) => s.setSidebarWidth)
   const targets = useTargets((s) => s.targets)
   const sidebarIds = useTargets((s) => s.sidebarIds)
+  const sidebarOrder = useTargets((s) => s.sidebarOrder)
+  const moveSidebarTarget = useTargets((s) => s.moveSidebarTarget)
   const selectedId = useTargets((s) => s.selectedId)
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
@@ -102,48 +104,9 @@ export function Sidebar({
   if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
   if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
-  const [runningFirst, setRunningFirst] = useState(false)
-  // 行内状态角标和“查看活动对话”排序依赖待处理快照，入口移除后仍需同步。
+  // 会话行的待处理角标从各连接同步。
   useEffect(startThreadAttention, [])
   const listRef = useRef<HTMLDivElement>(null)
-  const states = useTargets((s) => runningFirst ? s.states : null)
-  const projectLists = useProjects((s) => runningFirst ? s.byTarget : null)
-  const prefs = useThreadPrefs((s) => runningFirst ? s.byTarget : null)
-  const activeAttention = useAttention((snapshot) => runningFirst ? snapshot : null)
-  const projectPaths = useMemo(() => new Map(Object.entries(projectLists ?? {}).map(([targetId, list]) => [
-    targetId, new Map(list.projects.map((project) => [project.path, project])),
-  ])), [projectLists])
-  const activeProjects = useCodex(useShallow(({ threadLists, sessions }) => {
-    if (!runningFirst) return null
-    const result = new Set<Project>()
-    for (const { targetId, cwd, threads } of Object.values(threadLists)) {
-      const knownPaths = projectPaths.get(targetId)
-      if (!knownPaths || states?.[targetId]?.state !== 'ready') continue
-      const scopedProject = cwd ? knownPaths.get(cwd) : undefined
-      if (cwd && (!scopedProject || result.has(scopedProject))) continue
-      for (const thread of threads) {
-        const project = scopedProject ?? knownPaths.get(thread.cwd)
-        if (!project || result.has(project) || prefs?.[targetId]?.hidden[threadKey(thread.agent, thread.id)]) continue
-        const sessionThreads = sessions[sessionKey(targetId, thread.agent)]?.state.threads
-        const attention = activeAttention?.[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
-        if (!attention?.approvals && !attention?.questions && !isActiveThread(threadDisplayStatus(sessionThreads, thread.id, thread.activity))) continue
-        result.add(project)
-        if (scopedProject) break
-      }
-    }
-    return result
-  }))
-  const activePaths = useMemo(() => {
-    if (!activeProjects) return null
-    const result = new Map<string, Set<string>>()
-    for (const { targetId, path } of activeProjects) {
-      let paths = result.get(targetId)
-      if (!paths) result.set(targetId, (paths = new Set()))
-      paths.add(path)
-    }
-    return result
-  }, [activeProjects])
-  const orderedTargets = activePaths ? activeFirst(shown, (target) => activePaths.has(target.id)) : shown
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const setTargetCollapsed = (id: string, isCollapsed: boolean) =>
     setCollapsed((list) => {
@@ -158,6 +121,7 @@ export function Sidebar({
     })
   const [layout, setLayout] = useState(readLayout)
   const grouped = layout === 'grouped'
+  const orderedTargets = grouped ? orderByIds(shown, sidebarOrder) : shown
   const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
   const isTargetCollapsed = (id: string) => collapsed.includes(id) && revealTargetId !== id
   const visibleTargetIds = shown.filter(({ id }) => !grouped || !isTargetCollapsed(id)).map(({ id }) => id)
@@ -179,7 +143,11 @@ export function Sidebar({
   }
   const [sort, setSort] = useState(readSort)
   const recent = sort === 'recent'
+  const appliedRecency = useUi((s) => s.recentProjectRecency)
   const changeSort = (next: ProjectSort) => {
+    if (next === sort) return
+    if (next === 'recent' && listRef.current) listRef.current.scrollTop = 0
+    if (next === 'manual') useUi.setState({ recentProjectRecency: null })
     setSort(next)
     persist(SORT_KEY, next)
   }
@@ -194,10 +162,26 @@ export function Sidebar({
   }, [recent, readyIds])
   const threadLists = useCodex((s) => recent ? s.threadLists : null)
   const sortProjects = useProjects((s) => recent ? s.byTarget : null)
-  const recency = useMemo(() => threadLists && sortProjects
+  const latestRecency = useMemo(() => threadLists && sortProjects
     ? projectRecency(Object.values(sortProjects).flatMap(({ projects }) => projects), Object.values(threadLists))
     : undefined, [threadLists, sortProjects])
-  const startDraft = useCodex((s) => s.startDraft)
+  const recency = recent ? appliedRecency ?? latestRecency : undefined
+  useLayoutEffect(() => {
+    if (recent && !appliedRecency && latestRecency?.size) useUi.setState({ recentProjectRecency: latestRecency })
+  }, [recent, appliedRecency, latestRecency])
+  const pendingRecency = useProjects((state) => {
+    if (!recent || !appliedRecency || !latestRecency || appliedRecency === latestRecency) return undefined
+    const lists = grouped
+      ? visibleTargetIds.map((id) => projectListOf(state, id).projects)
+      : [mixedProjectsOf(state, visibleTargetIds)]
+    const orderChanged = lists.some((projects) => {
+      const visible = projects.filter(({ hidden }) => !hidden)
+      const current = sortByRecency(visible, appliedRecency, state.pinned)
+      return sortByRecency(visible, latestRecency, state.pinned).some(({ id }, index) => id !== current[index]?.id)
+    })
+    return orderChanged ? latestRecency : undefined
+  })
+  const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : recent ? t('切回手动排序') : t('按最近更新排序')
   const schedulesView = useDock((s) => s.view === 'schedules')
   const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView
   const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
@@ -228,6 +212,7 @@ export function Sidebar({
     </>
   )
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
+  const hostSort = useSidebarSort(grouped && !keyword ? orderedTargets.map(({ id }) => ({ id, group: 0 })) : [], moveSidebarTarget)
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
@@ -316,7 +301,7 @@ export function Sidebar({
           className={`group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
             isDraft ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/90 hover:bg-qn-hover'
           }`}
-          onClick={() => startDraft()}
+          onClick={() => startConversation()}
         >
           <SquarePen size={16} className={isDraft ? 'text-qn-brand' : 'text-qn-muted'} />
           <span className="flex-1 text-left">{t('新对话')}</span>
@@ -377,15 +362,16 @@ export function Sidebar({
             <Search size={15} aria-hidden />
           </IconButton>
           <IconButton
-            label={t('查看活动对话')}
-            className={`${workspaceButtonClass} aria-pressed:bg-qn-active aria-pressed:text-qn-text`}
-            aria-pressed={runningFirst}
+            label={sortActionLabel}
+            className={`${workspaceButtonClass} relative data-[active=true]:bg-qn-active data-[active=true]:text-qn-text`}
+            data-active={recent}
             onClick={() => {
-              if (!runningFirst && listRef.current) listRef.current.scrollTop = 0
-              setRunningFirst(!runningFirst)
+              if (pendingRecency) useUi.setState({ recentProjectRecency: pendingRecency })
+              else changeSort(recent ? 'manual' : 'recent')
             }}
           >
-            <Bell size={15} aria-hidden />
+            <Clock size={15} aria-hidden />
+            {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
           </IconButton>
           <IconButton
             label={anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
@@ -490,24 +476,24 @@ export function Sidebar({
               ))}
             </div>
           )}
-          {grouped ? orderedTargets.map((target) => {
+          {grouped ? orderedTargets.map((target, index) => {
             const isCollapsed = isTargetCollapsed(target.id)
             return (
-              <section key={target.id} aria-label={targetDisplayName(target)} className="qn-host-group">
+              <section key={target.id} aria-label={targetDisplayName(target)} className="qn-host-group relative" data-sort-row={target.id}>
                 <TargetSectionHeader
                   target={target}
                   actions={targetActions}
                   collapsed={isCollapsed}
-                  hasActiveSessions={isCollapsed && activePaths?.has(target.id)}
                   onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
+                  sortProps={keyword ? undefined : hostSort.handle(index)}
                 />
                 {!isCollapsed && (
                   <ProjectTree
                     target={target}
                     onSelectTarget={targetActions.onSelect}
                     onOpenProject={onSearchProject}
-                    activeSessionPaths={activePaths ? activePaths.get(target.id) ?? noActivePaths : undefined}
                     recency={recency}
+                    onManualSort={() => changeSort('manual')}
                     hostGuide
                   />
                 )}
@@ -521,7 +507,7 @@ export function Sidebar({
                   <ProjectTreeStatus target={target} showHost />
                 </section>
               ))}
-              <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} recency={recency} onOpenProject={onSearchProject} />
+              <MixedProjectTree targets={shown} hostActions={targetActions} recency={recency} onManualSort={() => changeSort('manual')} onOpenProject={onSearchProject} />
             </div>
           )}
           <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />
@@ -545,7 +531,7 @@ export function Sidebar({
           <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>
             <Network size={14} aria-hidden />
             {(sshConnectionFailed || serverUpdatePending) && (
-              <span aria-hidden className={`absolute right-0.5 top-0.5 size-1.5 rounded-full ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
+              <StatusDot className={`pointer-events-none absolute right-0.5 top-0.5 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
             )}
           </IconButton>
           <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>

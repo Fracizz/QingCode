@@ -1,19 +1,22 @@
-import { terminalScope, useTerminalDock } from '../../features/terminal/dockState'
-import { closeBrowserPreview } from '../../store/browserPreview'
-import { useCodex } from '../../store/codex'
+import { collapseTerminal } from '../../features/terminal/dockState'
+import { closeBrowserPreview, openBrowserPreview } from '../../store/browserPreview'
 import { useDock } from '../../store/dock'
 
 // 标题栏右侧面板按钮与工具列选择页共用的布局切换。
 
-export function collapseTerminal() {
-  const { currentTargetId, currentCwd } = useCodex.getState()
-  const terminal = useTerminalDock.getState()
-  const scope = terminalScope(currentTargetId, currentCwd)
-  if (terminal.open && terminal.preferences[scope]?.expanded) terminal.remember(scope, { expanded: false })
-}
-
 export function showChat() {
   collapseTerminal()
+  showWorkspaceDock()
+}
+
+// 工具列与文件编辑区在终端面板旁边，终端最大化时也能并排显示；
+// 只切回 chat 视图，不还原终端，避免终端对话时露出主聊的新对话页。
+export function showWorkspaceDock() {
   closeBrowserPreview()
   useDock.getState().setView('chat')
+}
+
+export function showBrowser(targetId: string | null, cwd: string | null) {
+  showChat()
+  openBrowserPreview(targetId, cwd)
 }

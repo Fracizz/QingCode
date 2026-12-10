@@ -8,6 +8,7 @@ import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '.
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../shared/browserPreview'
 import { sshNodeInstallHint } from '../../shared/sshNodeInstall'
 import App from './App'
+import { tooltipDelay } from './components/primitives'
 import { useFiles } from './features/files'
 import { createTab } from './features/files/filesModel'
 import { useSettings, useSettingsDialog } from './features/settings'
@@ -32,7 +33,47 @@ vi.mock('./lib/backend', async (importOriginal) => ({
   }),
 }))
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作区分配宽度，并能从网页预览切回侧聊', async (agent) => {
+it('阻止桌面整页全选，保留文本输入框和终端的按键处理', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const controls = document.body.appendChild(document.createElement('div'))
+  const search = controls.appendChild(document.createElement('input'))
+  search.type = 'search'
+  const checkbox = controls.appendChild(document.createElement('input'))
+  checkbox.type = 'checkbox'
+  const terminal = controls.appendChild(document.createElement('div'))
+  terminal.dataset.terminalInput = ''
+  const press = async (target: HTMLElement, keys: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true, ...keys })
+    await act(() => target.dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  try {
+    useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
+    await act(() => root.render(<App />))
+    const composer = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+    expect(composer).not.toBeNull()
+    expect(await press(document.body, { ctrlKey: true })).toBe(true)
+    expect(await press(checkbox, { metaKey: true })).toBe(true)
+    expect(await press(document.body, { ctrlKey: true, altKey: true })).toBe(false)
+    expect(await press(composer, { ctrlKey: true })).toBe(false)
+    expect(await press(search, { metaKey: true })).toBe(false)
+    expect(await press(terminal, { ctrlKey: true })).toBe(false)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    controls.remove()
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作区分配宽度，并能从浏览器面板切回侧聊', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalCodex = useCodex.getState()
@@ -81,7 +122,11 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     await selectQuote()
     await act(async () => { await import('./components/SideChat') })
     const side = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
-    expect(side.style.width).toBe('580px')
+    expect(side.style.width).toBe('600px')
+    const handle = side.querySelector('[role="separator"]')!
+    expect(handle.getAttribute('aria-valuemax')).toBe('675')
+    await act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
+    expect(side.style.width).toBe('675px')
     expect(side.parentElement).toBe(workspace)
     expect(side.querySelector('[aria-label="引用上下文"]')?.textContent).toContain('要追问的内容')
 
@@ -97,6 +142,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     await act(() => expand()!.click())
     expect(expand()).toBeNull()
     const reopenedSide = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
+    expect(reopenedSide.style.width).toBe('675px')
     await act(async () => {
       openBrowserPreview('local', '/project')
       await import('./features/browserPreview')
@@ -126,16 +172,20 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
 it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
   const originalCodex = useCodex.getState()
   const originalTargets = useTargets.getState()
   const originalFiles = useFiles.getState()
   const originalPreview = useBrowserPreview.getState()
   const originalDock = useDock.getState()
   const savedDock = localStorage.getItem('qn-dock')
+  const addressKeys = ['qn.browser.address-history', 'qn.browser.workspace-addresses']
+  const savedAddresses = addressKeys.map((key) => localStorage.getItem(key))
   let notify!: (event: BrowserPreviewEvent) => void
   const browserPreview: BrowserPreviewApi = {
-    open: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
-    setSelecting: vi.fn(async () => true), close: vi.fn(async () => {}),
+    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
   vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn(), version: async () => '0.0.0', setTheme: vi.fn() })
@@ -143,15 +193,17 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   const root = createRoot(host)
   const toggle = () => host.querySelector<HTMLButtonElement>('#qn-right-panel-toggle')!
   const arrow = () => host.querySelector<HTMLButtonElement>('[aria-label="右侧面板菜单"]')!
+  const pinned = () => host.querySelector('[role="group"][aria-label="固定的面板"]')
   const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
     .find((element) => element.textContent?.startsWith(label))!
   const openMenu = () => act(() => arrow().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
   const select = (label: string) => act(() => item(label).click())
   const dismissMenu = () => act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   try {
+    for (const key of addressKeys) localStorage.removeItem(key)
     useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: 'parent', currentCwd: '/project', sideChats: {} })
-    useDock.setState({ view: 'chat', tool: null })
+    useDock.setState({ view: 'chat', tool: null, pinned: ['preview'] })
     const tab = createTab({ kind: 'file', targetId: 'local', path: '/project/notes.txt' }, 'file')
     useFiles.setState({ tabs: [tab], activeId: tab.id, open: false })
     await act(() => root.render(<App />))
@@ -167,7 +219,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(arrow().getAttribute('data-state')).toBe('closed')
     expect(toggle().getAttribute('aria-expanded')).toBe('true')
     expect(useDock.getState()).toMatchObject({ picker: true, tool: null })
-    expect(document.activeElement).toBe(pick('网页预览'))
+    expect(document.activeElement).toBe(pick('浏览器'))
     expect(picker()!.textContent).toContain('目标未连接')
     expect(pick('搜索').disabled).toBe(true)
     expect(pick('定时任务').disabled).toBe(false)
@@ -206,8 +258,19 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(useFiles.getState().open).toBe(true)
     expect(currentSideChat(useCodex.getState())).toBeUndefined()
 
+    const browserButton = () => host.querySelector<HTMLButtonElement>('[role="toolbar"][aria-label="右侧面板"] button[aria-label="浏览器"]')!
+    expect(pinned()).toBeNull()
+    await act(() => browserButton().click())
+    await act(async () => { await import('./features/browserPreview') })
+    expect(useDock.getState()).toMatchObject({ view: 'preview', tool: 'search' })
+    expect(pinned()).toBeNull()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('网页地址')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
+    expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'search' })
+    expect(browserButton().disabled).toBe(false)
+
     await openMenu()
-    await select('网页预览')
+    await select('浏览器')
     await act(async () => { await import('./features/browserPreview') })
     const address = host.querySelector<HTMLInputElement>('[aria-label="网页地址"]')!
     await act(() => {
@@ -217,40 +280,69 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     await act(() => address.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })))
     const owner = vi.mocked(browserPreview.open).mock.calls[0]![0]
     await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true }))
-    const previewPanel = host.querySelector('section[aria-label="网页预览"]')!
+    const previewPanel = host.querySelector('section[aria-label="浏览器"]')!
     const back = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="返回上一页"]')!
     const annotate = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
     await act(() => useCodex.getState().startDraft('claude'))
     expect(useDock.getState().view).toBe('preview')
     expect(annotate.disabled).toBe(false)
     await act(() => useCodex.setState({ currentCwd: '/another-project', currentThreadId: 'other' }))
-    expect(host.querySelector('section[aria-label="网页预览"]')).toBe(previewPanel)
+    expect(host.querySelector('section[aria-label="浏览器"]')).toBe(previewPanel)
     expect(address.value).toBe('http://localhost:5173/settings')
     expect(browserPreview.open).toHaveBeenCalledOnce()
     expect(browserPreview.close).not.toHaveBeenCalled()
     expect(annotate.disabled).toBe(true)
     await act(() => back.click())
     expect(browserPreview.goBack).toHaveBeenCalledExactlyOnceWith(owner)
-    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/', canGoBack: false }))
-    expect(address.value).toBe('http://localhost:5173/')
+    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/login?redirect=/#private', canGoBack: false }))
+    expect(address.value).toBe('http://localhost:5173/login?redirect=/#private')
     expect(back.disabled).toBe(true)
     await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread', currentAgent: 'pi' }))
     expect(annotate.disabled).toBe(false)
     await openMenu()
-    expect(item('网页预览').getAttribute('aria-checked')).toBe('true')
+    expect(item('浏览器').getAttribute('aria-checked')).toBe('true')
     expect(item('搜索').getAttribute('aria-checked')).toBe('false')
     await dismissMenu()
     await act(() => toggle().click())
     expect(browserPreview.close).toHaveBeenCalledWith(owner)
     expect(useBrowserPreview.getState().request).toBeNull()
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(pinned()?.querySelector('button[aria-label="浏览器"]')).toBeInstanceOf(HTMLButtonElement)
 
     await act(() => useCodex.setState({ currentCwd: '/worktree' }))
     expect(toggle().getAttribute('aria-label')).toBe('选择右侧面板')
     await act(() => useCodex.setState({ currentCwd: '/project' }))
     await act(() => toggle().click())
-    expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/', expect.anything())
+    expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/login?redirect=/#private', expect.anything())
     expect(useDock.getState()).toMatchObject({ view: 'preview', tool: 'search' })
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
+    await act(() => browserButton().click())
+    expect(browserPreview.open).toHaveBeenLastCalledWith(expect.any(String), 'http://localhost:5173/login', expect.anything())
+    expect(localStorage.getItem('qn.browser.workspace-addresses')).not.toMatch(/redirect|private/)
+
+    await act(() => openBrowserPreview('local', '/project', 'http://localhost:7883/', { targetId: 'local', cwd: '/site' }))
+    const sourceOwner = vi.mocked(browserPreview.open).mock.lastCall![0]
+    await act(() => notify({ owner: sourceOwner, type: 'loading', loading: false, canGoBack: false }))
+    const sourcePicker = host.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
+    expect(sourcePicker.disabled).toBe(true)
+    vi.useFakeTimers()
+    try {
+      await act(() => {
+        sourcePicker.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
+        vi.advanceTimersByTime(tooltipDelay)
+      })
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('请切回网页所属的工作区，或在当前工作区重新打开浏览器。')
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(() => useCodex.setState({ currentCwd: '/site', currentThreadId: 'site-thread' }))
+    expect(host.querySelector('button[aria-label="标注元素"]')).toBe(sourcePicker)
+    expect(sourcePicker.disabled).toBe(false)
+    await act(() => sourcePicker.click())
+    expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, true, expect.any(String))
+    await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread' }))
+    expect(sourcePicker.disabled).toBe(true)
+    expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, false)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -261,6 +353,13 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     useDock.setState(originalDock, true)
     if (savedDock === null) localStorage.removeItem('qn-dock')
     else localStorage.setItem('qn-dock', savedDock)
+    for (const [index, key] of addressKeys.entries()) {
+      const saved = savedAddresses[index]
+      if (saved == null) localStorage.removeItem(key)
+      else localStorage.setItem(key, saved)
+    }
+    if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     vi.unstubAllGlobals()
   }
 })
@@ -459,6 +558,12 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
       return project
     }
     if (method === 'projects.list') return project?.targetId === (params as { targetId: string }).targetId ? [project] : []
+    const request = params as { method?: string; params?: { agent?: string } } | undefined
+    if (method === 'server.req' && request?.method === 'agent.probe') {
+      const found = request.params?.agent === 'codex'
+      return { found, path: found ? '/usr/bin/codex' : '', ...(found ? { version: '1.2.3' } : {}) }
+    }
+    if (method === 'server.req' && request?.method === 'agent.authStatus') return { status: 'loggedIn' }
     return fallback(method, params)
   })
   useTargets.setState({
@@ -503,6 +608,8 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
         fill(form.querySelector<HTMLInputElement>('input[type="password"]')!, 'test-password')
       })
       await act(() => button(form, '保存并连接').click())
+      // 远程路线保存连接后仍在引导中，选好目录才结束第一步。
+      expect(localStorage.getItem('qn-first-run-complete')).toBeNull()
       expect(dialog('确认开启直连加速')).toBeUndefined()
       expect(dialog('选择项目目录').textContent).toContain('正在连接…')
       expect(rpc).not.toHaveBeenCalledWith('target.enableDirect', expect.anything())
@@ -523,6 +630,14 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
     expect(useCodex.getState().currentCwd).toBe('/projects')
     expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
     expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
+    // 第二步检查 Agent：codex 已安装并登录，其余未安装可一键安装。
+    expect(host.querySelector('h1')?.textContent).toBe('检查 Agent')
+    await vi.waitFor(() => expect(host.textContent).toContain('已安装 · 1.2.3 · 已登录'))
+    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'agent.probe', params: { agent: 'claude' } })
+    expect([...host.querySelectorAll('button')].filter((item) => item.textContent === '安装')).toHaveLength(2)
+    await act(() => button(host, '开始对话').click())
+    expect(host.querySelector('h1')?.textContent).not.toBe('检查 Agent')
+    expect(host.textContent).toContain('开始构建')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -540,7 +655,7 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
   }
 })
 
-it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立即显示', async (kind) => {
+it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并查看及编辑备注', async (kind) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
@@ -553,9 +668,14 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
     ? { id: 'new-ssh', kind, name: '开发主机', host: 'dev.example', port: 22, username: 'root', auth: { kind: 'password' } }
     : { id: 'new-direct', kind, name: '直连主机', host: 'direct.example', port: 47390, fingerprint: 'ab'.repeat(32) }
   const connect = vi.fn(async () => undefined)
+  let savedNote: string | undefined
   rpc.mockClear().mockImplementation(async (method, params) => {
     if (method === 'target.test') return { os: 'Linux', nodeVersion: '26' }
-    if (method === 'targets.save') return remote
+    if (method === 'targets.save') {
+      const { note } = params as { note?: string }
+      if (note !== undefined) savedNote = note || undefined
+      return { ...remote, note: savedNote }
+    }
     return fallback(method, params)
   })
   useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: LOCAL_TARGET.id, prompts: [], sidebarIds: [],
@@ -569,6 +689,8 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set?.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }
+  const noteInput = (form: ParentNode) => [...form.querySelectorAll('label')]
+    .find((label) => label.textContent === '备注（可选）')!.control as HTMLTextAreaElement
 
   try {
     await act(() => root.render(<App />))
@@ -598,17 +720,37 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
       })
     }
 
-    await act(() => button(form, '保存并连接').click())
-    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ name: remote.name, host: remote.host }))
+    const note = '𠮷'.repeat(200)
+    const save = button(form, '保存并连接')
+    await act(() => fill(noteInput(form), `${note}字`))
+    expect(save.disabled).toBe(true)
+    expect(noteInput(form).getAttribute('aria-invalid')).toBe('true')
+    await act(() => fill(noteInput(form), note))
+    expect(save.disabled).toBe(false)
+    await act(() => save.click())
+    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ name: remote.name, host: remote.host, note }))
     expect(connect).toHaveBeenCalledWith(remote.id, remote.kind === 'ssh' ? { password: 'test-password', remember: true } : {})
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect([...settings.querySelectorAll('section li')].map((item) => item.textContent)).toEqual([
-      expect.stringContaining('本机进程'),
-      expect.stringContaining(`${remote.host}:${remote.port}`),
-    ])
+    const [localRow, remoteRow] = settings.querySelectorAll('section li')
+    expect(localRow?.textContent).toContain('本机进程')
+    expect(remoteRow?.textContent).toContain(`${remote.host}:${remote.port}`)
+    expect(remoteRow?.textContent).toContain(note)
     await act(async () => {
       await vi.waitFor(() => expect(document.activeElement).toBe(add))
     })
+
+    rpc.mockClear()
+    connect.mockClear()
+    await act(() => button(remoteRow!, '编辑').click())
+    const edit = document.querySelector('[role="dialog"]')!
+    expect(noteInput(edit).value).toBe(note)
+    await act(() => fill(noteInput(edit), ''))
+    await act(() => button(edit, '保存').click())
+    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ id: remote.id, note: '' }))
+    expect(rpc).not.toHaveBeenCalledWith('target.test', expect.anything())
+    expect(connect).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(remoteRow?.textContent).not.toContain(note)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -622,19 +764,20 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
   }
 })
 
-it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () => {
+it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更新', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
   const originalUi = useUi.getState()
   const originalSettingsDialog = useSettingsDialog.getState()
   const remote: SshTarget = { id: 'saved-connection', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'password' } }
-  const connect = vi.fn(async () => useTargets.setState(({ states }) => ({
-    states: { ...states, [remote.id]: { id: remote.id, state: 'connecting' } },
+  const direct: DirectTarget = { id: 'saved-direct', name: '直连主机', kind: 'direct', host: 'direct.example', port: 443, fingerprint: 'a'.repeat(64) }
+  const connect = vi.fn(async (id: string) => useTargets.setState(({ states }) => ({
+    states: { ...states, [id]: { id, state: 'connecting' } },
   })))
   const forceUpdate = vi.fn(async () => undefined)
-  useTargets.setState({ targets: [LOCAL_TARGET, remote], loaded: true, selectedId: LOCAL_TARGET.id,
-    states: { local: { id: LOCAL_TARGET.id, state: 'ready', serverUpToDate: true } },
+  useTargets.setState({ targets: [LOCAL_TARGET, remote, direct], loaded: true, selectedId: LOCAL_TARGET.id,
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready', serverUpToDate: true }, [direct.id]: { id: direct.id, state: 'ready' } },
     load: vi.fn(async () => undefined), connect, forceUpdate })
   useUi.setState({ sidebarCollapsed: false })
   const host = document.body.appendChild(document.createElement('div'))
@@ -652,9 +795,10 @@ it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () 
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
-    const [localRow, remoteRow] = [...settings.querySelectorAll('section ul li')]
+    const [localRow, remoteRow, directRow] = [...settings.querySelectorAll('section ul li')]
     expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
     expect(findButton(localRow!, '连接')).toBeUndefined()
+    expect(findButton(localRow!, '断开')).toBeUndefined()
     expect(findButton(remoteRow!, '强制更新 Server')).toBeUndefined()
     expect(remoteRow!.textContent).toContain('自动连接需要已保存的 SSH 密码')
     expect(localRow!.querySelector('[role="checkbox"]')).toBeNull()
@@ -676,11 +820,22 @@ it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () 
     await act(() => findButton(credentials, '连接')!.click())
     expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id, { password: 'test-password', remember: true })
     expect(useTargets.getState().selectedId).toBe(LOCAL_TARGET.id)
-    expect(findButton(remoteRow!, '连接中')?.disabled).toBe(true)
+    expect(remoteRow!.querySelector('[role="status"]')?.textContent).toBe('连接中')
+    await act(() => useTargets.setState(({ states }) => ({
+      states: { ...states, [remote.id]: { id: remote.id, state: 'deploying', detail: '检测远端环境' } },
+    })))
+    expect(remoteRow!.querySelector('[role="status"]')?.textContent).toBe('检测远端环境')
+    await act(() => findButton(remoteRow!, '取消连接')!.click())
+    expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
+    expect(remoteRow!.querySelector('[role="status"]')).toBeNull()
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
 
     await act(() => setRemoteVersion(false))
     expect(findButton(remoteRow!, '连接')).toBeUndefined()
-    expect(host.querySelector('[aria-label="远程连接 · Server 待更新"] .bg-qn-warn')).toBeTruthy()
+    const updateEntry = host.querySelector('[aria-label="远程连接 · Server 待更新"]')
+    expect(updateEntry).toBe(connections)
+    expect(updateEntry?.querySelector('[aria-hidden="true"].bg-qn-warn')).toBeTruthy()
+    expect(updateEntry?.textContent).toBe('')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(remoteRow?.textContent).toContain('Server 待更新')
 
@@ -701,6 +856,32 @@ it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () 
     expect(update.disabled).toBe(true)
     await act(() => useUi.setState({ sidebarCollapsed: false }))
     expect(host.querySelector('[aria-label="远程连接 · Server 待更新"]')).toBeNull()
+
+    const enabledSwitch = remoteRow!.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(enabledSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(() => enabledSwitch.click())
+    expect(call).toHaveBeenCalledWith('target.setEnabled', { id: remote.id, enabled: false })
+    expect(enabledSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(remoteRow!.textContent).toContain('已禁用')
+    expect(autoConnect.disabled).toBe(true)
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(true)
+    await act(() => enabledSwitch.click())
+    expect(call).toHaveBeenCalledWith('target.setEnabled', { id: remote.id, enabled: true })
+    expect(autoConnect.disabled).toBe(false)
+    expect(autoConnect.getAttribute('aria-checked')).toBe('false')
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
+
+    await act(() => setRemoteVersion(true))
+    await act(() => findButton(remoteRow!, '断开')!.click())
+    expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
+
+    await act(() => findButton(directRow!, '断开')!.click())
+    expect(call).toHaveBeenCalledWith('target.disconnect', { id: direct.id })
+    await act(() => findButton(directRow!, '连接')!.click())
+    expect(connect).toHaveBeenLastCalledWith(direct.id)
+    expect(directRow!.querySelector('[role="status"]')?.textContent).toBe('连接中')
+    expect(findButton(directRow!, '取消连接')?.disabled).toBe(false)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -743,7 +924,8 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
     // 已关闭自动连接的主机失败不主动提醒；重新开启后才亮红点。
     expect(connectionEntry()).toBeNull()
     await act(() => useTargets.setState({ targets: [LOCAL_TARGET, { ...remote, autoConnectOnStartup: true }, { ...other, autoConnectOnStartup: true }] }))
-    expect(connectionEntry()?.querySelector('.bg-qn-danger')).toBeTruthy()
+    expect(connectionEntry()?.querySelector('[aria-hidden="true"].bg-qn-danger')).toBeTruthy()
+    expect(connectionEntry()?.textContent).toBe('')
     expect(mainAlert()).toBeNull()
     await act(() => fail(remote))
     expect(connectionEntry()).toBeTruthy()

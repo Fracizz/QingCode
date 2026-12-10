@@ -144,6 +144,13 @@ public final class PureLogicTest {
     check(NativeFileRules.releaseRedirectUrl(asset, "https://release-assets.githubusercontent.com.evil.invalid/object", true) == null,
       "rejects a deceptive redirect host");
     check(NativeFileRules.releaseRedirectUrl(asset, "http://github.com/object", true) == null, "rejects a plaintext redirect");
+    URI giteeAsset = NativeFileRules.releaseDownloadUrl("https://gitee.com/owner/repo/releases/download/next-v0.0.3/file.apk", "0.0.3");
+    check(NativeFileRules.releaseRedirectUrl(giteeAsset, "https://foruda.gitee.com/attachment/file.apk?sig=abc", false) != null,
+      "allows Gitee's attachment host");
+    check(NativeFileRules.releaseRedirectUrl(giteeAsset, "https://foruda.gitee.com.evil.invalid/file.apk", false) == null,
+      "rejects a deceptive Gitee redirect host");
+    check(NativeFileRules.releaseRedirectUrl(asset, "https://foruda.gitee.com/attachment/file.apk", true) == null,
+      "keeps GitHub and Gitee redirect hosts separate");
   }
 
   private static void verifyLanguageRules() {

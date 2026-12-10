@@ -6,6 +6,7 @@ import {
   exitedAgent,
   mergeThreadSummaries,
   parseMobileAgents,
+  parseTerminalKeys,
   pickDefaultAgent,
   recvAgent,
   recvSessionKey,
@@ -87,5 +88,27 @@ describe('会话列表合并', () => {
     const merged = mergeThreadSummaries([codex, claude, []])
     expect(merged.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:c', 'claude:b', 'claude:a', 'codex:a'])
     expect(toThreadSummaries({ data: [{ id: 'x' }] })[0]?.agent).toBe('codex')
+  })
+})
+
+describe('电脑终端快捷键', () => {
+  it('只读取单行文本，裁剪名称并缺省回车', () => {
+    expect(parseTerminalKeys([
+      { name: '  压缩 ', text: '/compact' },
+      { name: 'x', text: 'git status', enter: false },
+      { name: 'bad', text: 'a' + String.fromCharCode(10) + 'b' },
+      { text: '   ' },
+      'junk',
+    ])).toEqual([
+      { name: '压缩', text: '/compact', enter: true },
+      { name: 'x', text: 'git status', enter: false },
+    ])
+    expect(parseTerminalKeys(undefined)).toEqual([])
+  })
+
+  it('没有自定义键时不写字段', () => {
+    expect(parseMobileAgents({ agents: {} })?.terminalKeys).toBeUndefined()
+    expect(parseMobileAgents({ agents: {}, terminalKeys: [{ name: '', text: 'ls' }] })?.terminalKeys)
+      .toEqual([{ name: '', text: 'ls', enter: true }])
   })
 })

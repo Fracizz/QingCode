@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import type { Project } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
-import { moveId, type ListPlacement } from '../lib/listOrder'
+import { moveId, orderByIds as orderProjects, type ListPlacement } from '../lib/listOrder'
 import { activeFirst } from '../lib/threads'
 import { useCodex } from './codex'
 import { useProjectTrust } from './projectTrust'
@@ -59,6 +59,8 @@ type ProjectsState = {
   sortByRecent: (targetId: string) => void
   moveMixed: (id: string, anchorId: string, placement: ProjectPlacement) => void
   sortMixedByRecent: (targetId?: string) => void
+  /** 把当前显示的顺序（如最近更新排序）写成手动顺序；targetId 为 null 时写入按项目显示的混合顺序。 */
+  adoptOrder: (targetId: string | null, ids: readonly string[]) => void
 }
 
 // 项目置顶、排序与展开状态只是本机显示偏好，不进后端。
@@ -123,19 +125,6 @@ function writeIds(key: string, ids: string[]): void {
   }
 }
 
-// 首次加载沿用后端顺序，之后只把新增项目接在已保存的项目后面。
-function orderProjects(projects: Project[], order: string[]): Project[] {
-  const remaining = new Map(projects.map((project) => [project.id, project]))
-  const ordered: Project[] = []
-  for (const id of order) {
-    const project = remaining.get(id)
-    if (!project) continue
-    ordered.push(project)
-    remaining.delete(id)
-  }
-  return [...ordered, ...remaining.values()]
-}
-
 function rememberOrder(orders: Map<string, string[]>, targetId: string, order: string[]): Map<string, string[]> {
   const previous = orders.get(targetId)
   if (previous?.length === order.length && previous.every((id, index) => id === order[index])) return orders
@@ -158,6 +147,15 @@ function mixedOrderWithLoadedProjects(state: ProjectsState, projects: readonly P
   // 保留暂时未加载或未显示的项目位置，新项目追加到各自分组末尾。
   const saved = new Set(state.mixedOrder)
   return [...state.mixedOrder, ...projects.filter(({ id }) => !saved.has(id)).map(({ id }) => id)]
+}
+
+/** 用 sequence 依次替换 order 中属于 sequence 的位置，其余项目（隐藏、未加载）保持原位。 */
+export function adoptSubsetOrder(order: readonly string[], sequence: readonly string[]): string[] {
+  const present = new Set(order)
+  const next = sequence.filter((id) => present.has(id))
+  const ids = new Set(next)
+  let index = 0
+  return order.map((id) => ids.has(id) ? next[index++]! : id)
 }
 
 function rememberMixedOrder(mixedOrder: string[]) {
@@ -499,6 +497,34 @@ export const useProjects = create<ProjectsState>((set, get) => {
         const sortedIds = new Set(sorted.map(({ id }) => id))
         let index = 0
         return rememberMixedOrder(mixedOrderWithLoadedProjects(state, projects).map((id) => sortedIds.has(id) ? sorted[index++]!.id : id))
+      })
+    },
+
+    adoptOrder: (targetId, ids) => {
+      if (targetId === null) {
+        set((state) => {
+          const projects = mixedProjectsOf(state, useTargets.getState().targets.map((target) => target.id))
+          const order = mixedOrderWithLoadedProjects(state, projects)
+          const next = adoptSubsetOrder(order, ids)
+          return next.every((id, index) => id === state.mixedOrder[index]) && next.length === state.mixedOrder.length
+            ? state : rememberMixedOrder(next)
+        })
+        return
+      }
+      patch((state) => {
+        const projects = projectListOf(state, targetId).projects
+        const pinnedIds = new Set(state.pinned)
+        const nextPinned = adoptSubsetOrder(state.pinned, ids.filter((id) => pinnedIds.has(id)))
+        const pinnedChanged = nextPinned.some((id, index) => id !== state.pinned[index])
+        if (pinnedChanged) writeIds(PIN_KEY, nextPinned)
+        const order = state.orderByTarget.get(targetId) ?? projects.map(({ id }) => id)
+        // 置顶项目在手动顺序中的原位置保留，供取消置顶时恢复。
+        const nextOrder = adoptSubsetOrder(order, ids.filter((id) => !pinnedIds.has(id)))
+        return {
+          ...(pinnedChanged ? { pinned: nextPinned } : {}),
+          ...updateList(state, targetId, (list) => ({ ...list, projects: orderProjects(projects, [...nextPinned, ...nextOrder]) })),
+          orderByTarget: rememberOrder(state.orderByTarget, targetId, nextOrder),
+        }
       })
     },
 

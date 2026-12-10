@@ -1,5 +1,7 @@
 export default {
   '定时任务': 'Scheduled tasks',
+  '选择技能': 'Select skill',
+  '当前项目没有可选技能': 'No skills available in this project',
   '切换定时任务面板': 'Toggle scheduled tasks',
   '新建任务': 'New task',
   '新建定时任务': 'New scheduled task',
@@ -63,8 +65,6 @@ export default {
   '新建定时任务需要已连接且受信任的项目。': 'A new scheduled task requires a trusted project on a connected host.',
   '选择已信任的项目': 'Select a trusted project',
   'Pi 没有逐次审批，工具按 Pi 自身配置执行。': 'Pi runs tools according to its configuration without per-action approval.',
-  'Codex 使用只读沙箱。': 'Codex runs in a read-only sandbox.',
-  'Claude 使用计划模式。': 'Claude runs in plan mode.',
   '我确认允许 Pi 在此项目中按自身配置执行工具': 'I allow Pi to run its configured tools in this project',
   '任务名称': 'Task name',
   '提示词': 'Prompt',

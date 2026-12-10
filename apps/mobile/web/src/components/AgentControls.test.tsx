@@ -121,7 +121,7 @@ it('计划审批显示完整计划，只提供批准与继续规划', async () =
   }
 })
 
-it('状态胶囊显示清单与后台任务，停止失败后可再次点击，用完收回', async () => {
+it('状态胶囊提供后台任务详情，确认后才停止，任务结束时保留已打开的详情', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const methods = {
     showModal(this: HTMLDialogElement) { this.open = true },
@@ -145,7 +145,7 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
   const rpc = new CodexRpc(transport)
   const thread: ThreadView = {
     id: 'bg', status: 'idle', activeTurnId: null, items: [], pendingApprovals: [],
-    backgroundTasks: [{ id: 'build', type: 'local_bash', description: '构建' }],
+    backgroundTasks: [{ id: 'build', runId: 'r1', type: 'local_bash', description: '构建', progress: { summary: '正在编译' } }],
   }
   const session: AgentSession = {
     key: 'claude:local', agent: 'claude', targetId: 'local', rpc, transport,
@@ -177,14 +177,25 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
     await open('对话状态')
     expect(dock()?.querySelectorAll('button')).toHaveLength(2)
     await open('后台任务（1）')
-    const button = () => host.querySelector<HTMLButtonElement>('[aria-label="停止任务 构建"]')!
-    await act(async () => { button().click() })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 构建"]')!.click())
+    const detail = () => host.querySelector('dialog[open]')
+    const button = (label: string) => [...detail()!.querySelectorAll('button')].find((item) => item.textContent === label)!
+    expect(detail()?.textContent).toContain('正在编译')
+    await act(() => button('停止任务').click())
+    expect(stop).not.toHaveBeenCalled()
+    await act(() => button('确认停止').click())
     expect(stop).toHaveBeenCalledExactlyOnceWith('build')
-    expect(button().disabled).toBe(false)
-    // 最后一个任务结束时弹层自动收起；清单完成后胶囊整体收回。
+    expect(button('停止任务').disabled).toBe(false)
+    // 即使是最后一个任务，详情也保留，后到的结果可继续展示。
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session,
-      state: { threads: { bg: { ...thread, backgroundTasks: [] } } } } } }))
-    expect(host.querySelector('dialog[open]')).toBeNull()
+      state: { threads: { bg: { ...thread, backgroundTasks: [], items: [{
+        kind: 'backgroundTask', id: 'notification', taskId: 'build', runId: 'r1', summary: '编译结束', result: '原始构建结果', status: 'completed',
+      }] } } } } } }))
+    expect(detail()?.textContent).toContain('已完成')
+    expect(detail()?.textContent).toContain('查看原始输出')
+    expect(detail()?.textContent).toContain('原始构建结果')
+    await act(() => { closeTopSheet() })
+    expect(detail()).toBeNull()
     await act(() => root.render(<Dock done />))
     expect(dock()?.getAttribute('data-state')).toBe('closed')
     // 没有后台任务能力的 Agent 不显示入口。
@@ -282,6 +293,39 @@ it('状态胶囊长按后可拖动，保持在对话区内，靠近右缘松手�
     await act(() => root.unmount())
     host.remove()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('待回答入口排在状态胶囊最下方，点一下回到卡片，处理前不自动收起', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const reveal = vi.fn()
+  const scrollRef = { current: null }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const render = (count: number, kind: 'answer' | 'approval' = 'answer') => root.render(
+    <StatusDock sheet={null} onSheetChange={() => undefined} scrollRef={scrollRef} running subagents={[]} rpc={null}
+      renderItem={() => null} plan={{ turnId: 'q', explanation: null, steps: [{ step: '等回答', status: 'inProgress' }] }}
+      attention={count ? { kind, count, onClick: reveal } : null} />)
+  try {
+    await act(() => render(2))
+    const labels = () => [...host.querySelectorAll('.qn-status-dock button')].map((item) => item.getAttribute('aria-label'))
+    expect(labels()).toEqual(['任务清单 0/1', '2 项待回答'])
+    await act(() => vi.advanceTimersByTime(DOCK_COLLAPSE_MS * 2))
+    expect(labels()).toEqual(['任务清单 0/1', '2 项待回答'])
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="2 项待回答"]')!.click())
+    expect(reveal).toHaveBeenCalledOnce()
+    await act(() => render(1, 'approval'))
+    expect(labels()).toEqual(['任务清单 0/1', '1 项待审批'])
+    // 卡片回到屏幕内后入口撤下，恢复原来的自动收起。
+    await act(() => render(0))
+    await act(() => vi.advanceTimersByTime(DOCK_COLLAPSE_MS))
+    expect(labels()).toEqual(['任务清单 0/1'])
+  } finally {
+    vi.useRealTimers()
+    await act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

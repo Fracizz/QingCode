@@ -1,6 +1,6 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MapPin, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
@@ -11,12 +11,14 @@ import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
-import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
+import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
+import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
+import { useTerminalDock } from '../../features/terminal/dockState'
 
 const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
@@ -41,6 +43,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
     return session?.opened && session.openedConfig?.mcpStatus ? session.rpc : null
   })
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
+  const restoringMenuFocus = useRef(false)
   const actionKey = targetId && threadId ? JSON.stringify([targetId, agent, threadId]) : null
   const [copying, setCopying] = useState<string | null>(null)
   const [copyResult, setCopyResult] = useState<{ key: string; message: string; tone: 'ok' | 'warn' | 'error' } | null>(null)
@@ -54,8 +57,11 @@ export function MainHeader({ subagents, previewOpen = false }: {
   }, [copyResult])
   const side = useCodex(currentSideChat)
   const sideVisible = !previewOpen && !!side?.open
+  // 重启后侧聊还没接回时，本机记录的持久分支也显示展开入口。
+  const savedSideBranch = useThreadPrefs((s) => !!targetId && !!threadId && AGENT_CAPABILITIES[agent].sideChatFork === 'persistent'
+    && !!s.byTarget[targetId]?.sideBranches?.[threadKey(agent, threadId)])
   const sideStatus = useCodex((s) => {
-    if (!side || sideVisible) return null
+    if (!side || sideVisible || side.restoring) return null
     if (side.expired) return t('侧聊已结束')
     if (!side.threadId) return null
     const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
@@ -64,7 +70,6 @@ export function MainHeader({ subagents, previewOpen = false }: {
       : status === 'running' ? t('侧聊运行中') : null
   })
   const threads = useCodex(currentThreads)
-  const startDraft = useCodex((s) => s.startDraft)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const chatWidth = useUi((s) => s.chatWidth)
   const setChatWidth = useUi((s) => s.setChatWidth)
@@ -76,6 +81,9 @@ export function MainHeader({ subagents, previewOpen = false }: {
     ? threadDisplayStatus(s.sessions[sessionKey(targetId, agent)]?.state.threads, threadId, thread?.activity)
     : 'idle')
   const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
+  const terminalLink = useAgentTerminalLink(targetId ?? '', agent, threadId ?? '')
+  // 来自终端、CLI 已退出的会话没有进程占用，续接原会话即可，不必分支。
+  const terminalExited = useThreadPrefs((s) => !terminalLink && targetId && key ? s.byTarget[targetId]?.terminal?.[key] === true : false)
   const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
 
   async function copyConversation(format: 'markdown' | 'storagePath') {
@@ -93,7 +101,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
     setCopying(actionKey)
     try {
       const content = format === 'storagePath'
-        ? await readConversationStoragePath(rpc, threadId)
+        ? await readConversationStoragePath(rpc, threadId, agent)
         : await readConversationMarkdown({ rpc, threadId, view, title, agent: agentLabel(agent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
@@ -111,10 +119,17 @@ export function MainHeader({ subagents, previewOpen = false }: {
     }
   }
 
-  // 网页预览占着右侧时先关掉它，已打开的侧聊随之露出。
+  // 浏览器面板占着右侧时先关掉它，已打开的侧聊随之露出。
   const showSideChat = () => {
     if (previewOpen) closeBrowserPreview()
     if (!side?.open) useCodex.getState().toggleSideChat()
+  }
+
+  // 与侧栏右键菜单一致：会话已在终端运行时转过去，否则分出新会话在终端里继续，不与对话进程同写一个会话。
+  const continueInTerminal = () => {
+    if (!targetId || !cwd || !threadId) return
+    if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
+    else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true })
   }
 
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
@@ -153,19 +168,14 @@ export function MainHeader({ subagents, previewOpen = false }: {
           </span>
         </>
       )}
-      {threadId && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
-      {project && threadId && (
-        <IconButton label={listLabel} tooltipSide="bottom" size="sm" className="-ml-0.5" onClick={revealInSidebar}>
-          <MapPin size={13} strokeWidth={1.75} aria-hidden />
-        </IconButton>
-      )}
+      {/* 空闲是常态不必标出；定位由标题按钮承担，Agent 已在输入框标明，顶栏不再重复。 */}
+      {threadId && status !== 'idle' && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
       <div className="flex-1" />
-      {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
       <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
         {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
-        {threadId && side && !sideVisible && (
+        {threadId && (side || savedSideBranch) && !sideVisible && (
           <IconButton
             label={t('展开侧边对话')}
             tooltipSide="bottom"
@@ -176,16 +186,27 @@ export function MainHeader({ subagents, previewOpen = false }: {
             <PanelRightOpen size={15} aria-hidden />
           </IconButton>
         )}
+        {/* 常驻在顶栏，与终端标签栏的「在对话中继续」对应，方便来回切换。 */}
+        {threadId && AGENT_CAPABILITIES[agent].terminalMode && (
+          <IconButton label={terminalLink ? t('转到终端') : t('在终端中继续')} tooltipSide="bottom" onClick={continueInTerminal}>
+            <SquareTerminal size={15} aria-hidden />
+          </IconButton>
+        )}
         <Menu>
           <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
             <MenuTrigger asChild>
-              <IconButton label={t('对话操作')} tooltip={false} aria-busy={preparingCopy}>
+              <IconButton label={t('对话操作')} tooltip={false} aria-busy={preparingCopy}
+                onFocus={(event) => { if (restoringMenuFocus.current) event.preventDefault() }}>
                 <MoreHorizontal size={16} />
               </IconButton>
             </MenuTrigger>
           </Tip>
-          <MenuContent align="end" className="qn-chat-float">
-            <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
+          <MenuContent align="end" className="qn-chat-float" onCloseAutoFocus={() => {
+            // Radix 紧接着把焦点还给按钮，只跳过这次聚焦触发的提示。
+            restoringMenuFocus.current = true
+            queueMicrotask(() => { restoringMenuFocus.current = false })
+          }}>
+            <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startConversation()}>
               {t('新对话')}
             </MenuItem>
             {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>

@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 引导用户把应用加入电池优化白名单，否则锁屏后系统可能切断后台保持的电脑连接。 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -44,6 +45,8 @@
             android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
         <!-- 下载在后台继续，划掉任务也不停止，完成或取消后自行退出。 -->
         <service android:name="com.qingcode.next.ProjectDownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" android:stopWithTask="false" />
+        <service android:name="com.qingcode.next.AppUpdateDownloadService" android:exported="false"
             android:foregroundServiceType="dataSync" android:stopWithTask="false" />
         <receiver android:name="com.qingcode.next.ApkInstallReceiver" android:exported="false" />
     </application>

@@ -31,7 +31,7 @@ export type { SendMode } from '@qn/codex-client'
 export type { PendingDraftThread } from './codexState'
 export {
   composerDraftKey, currentChatKey, currentSideApprovals, currentSideChat, currentThreadApprovals,
-  currentThreads, pendingDraftFor, pendingSendKey, threadListFor,
+  currentThreads, isMainChat, pendingDraftFor, pendingSendKey, sideChatRunning, threadListFor,
 } from './codexState'
 
 export const useCodex = create<CodexState>((set, get) => {
@@ -246,6 +246,8 @@ export const useCodex = create<CodexState>((set, get) => {
           dropSide(sideKey, side)
         }
       }
+      // 未接回的侧聊记录只在本机，主聊或分支移除后一并清掉。
+      useThreadPrefs.getState().dropSideBranches(targetId, agent, threadId)
       if (action === 'archive') useThreadPrefs.getState().setArchived(targetId, agent, threadId, true)
       // 当前会话被移除后回到草稿态，其他主机或会话保持打开。
       if (isMainChat(get(), chat)) set({ currentThreadId: null })
@@ -319,6 +321,8 @@ export const useCodex = create<CodexState>((set, get) => {
     ensureOpen,
     probeAgents,
 
+    defaultAgentFor: (targetId) => defaultFor(targetId),
+
     startDraft: (agent) => {
       const dock = useDock.getState()
       if (dock.view !== 'preview') dock.setView('chat')
@@ -380,10 +384,9 @@ export const useCodex = create<CodexState>((set, get) => {
       replyServerRequest(chat, requestId, (approval) => approvalResponse(approval, decision)),
 
     refreshBackgroundTasks: async (chat) => {
-      if (!AGENT_CAPABILITIES[chat.agent].backgroundTasks) return
       const key = sessionKey(chat.targetId, chat.agent)
       const session = get().sessions[key]
-      if (!session?.opened) return
+      if (!session?.opened || !(session.openedConfig?.backgroundTasks ?? AGENT_CAPABILITIES[chat.agent].backgroundTasks)) return
       const before = session.state.threads[chat.threadId]?.backgroundTasks
       try {
         const tasks = await listBackgroundTasks(session.rpc, chat.threadId)
@@ -400,7 +403,8 @@ export const useCodex = create<CodexState>((set, get) => {
     stopBackgroundTask: async (chat, taskId) => {
       const state = get()
       const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
-      if (isOpeningChat(state, chat) || !AGENT_CAPABILITIES[chat.agent].backgroundTasks || !session?.opened) return false
+      if (isOpeningChat(state, chat) || !session?.opened ||
+        !(session.openedConfig?.backgroundTasks ?? AGENT_CAPABILITIES[chat.agent].backgroundTasks)) return false
       try {
         await stopBackgroundTask(session.rpc, chat.threadId, taskId)
         return true

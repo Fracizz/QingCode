@@ -11,6 +11,7 @@ import type {
   TargetProbe,
 } from '../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
+import { isTargetNote, TARGET_NOTE_LIMIT } from '../../../shared/targetNote'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { PasswordInput } from './PasswordInput'
@@ -22,7 +23,7 @@ import { friendlyError } from '../lib/errors'
 import { Select } from './primitives'
 import { Checkbox, ErrorNote, IconButton, Modal } from './ui'
 import { CircleCheck, Folder } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 
 type Draft = {
   name: string
@@ -133,6 +134,7 @@ export function TargetForm({
   const enableDirect = useTargets((s) => s.enableDirect)
   const disableDirect = useTargets((s) => s.disableDirect)
   const [mode, setMode] = useState<'ssh' | 'direct'>(initial?.kind === 'direct' ? 'direct' : 'ssh')
+  const [note, setNote] = useState(initial?.note ?? '')
   const [draft, setDraft] = useState<Draft>(() => (initial?.kind === 'ssh' ? draftFrom(initial) : emptyDraft))
   const [directDraft, setDirectDraft] = useState<DirectDraft>(() =>
     initial?.kind === 'direct' ? directDraftFrom(directInfoFromTarget(initial)) : emptyDirectDraft,
@@ -154,10 +156,14 @@ export function TargetForm({
   const [busy, setBusy] = useState<'test' | 'save' | 'enable' | 'disable' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [passed, setPassed] = useState<string | null>(null)
+  const noteInvalid = !isTargetNote(note)
+  const noteChanged = note.trim() !== (initial?.note ?? '')
   const alive = useRef(true)
   const lastCode = useRef<string | null>(null)
   const hostInput = useRef<HTMLInputElement>(null)
   const sshId = initial?.kind === 'ssh' ? initial.id : undefined
+  const savedTarget = useTargets((state) => state.targets.find((target) => target.id === initial?.id))
+  const disabled = isTargetDisabled(savedTarget ?? initial)
   const patch = (part: Partial<Draft>) => {
     setDraft((value) => ({ ...value, ...part }))
     setPassed(null)
@@ -309,9 +315,9 @@ export function TargetForm({
     })
   }
 
-  const finishSave = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, configureDirect = false) => {
+  const finishSave = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, { configureDirect = false, noteOnly = false } = {}) => {
     if (!alive.current) return
-    onSaved(target, credentials, configureDirect)
+    if (!noteOnly && !isTargetDisabled(target)) onSaved(target, credentials, configureDirect)
     onClose()
   }
 
@@ -361,12 +367,14 @@ export function TargetForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy !== null) return
     setError(null)
     setPassed(null)
     const input = buildInput()
     if (!input) return
     const credentials = typedCredentials()
+    // 只改备注时，无需测试或重连正在使用的主机，也可离线保存。
+    const noteOnly = noteChanged && initial?.kind === 'ssh' && Object.entries(draftFrom(initial))
+      .every(([key, value]) => draft[key as keyof Draft] === value)
     setBusy('save')
     let saved: SshTarget | DirectTarget | undefined
     let testing = !initial
@@ -375,12 +383,12 @@ export function TargetForm({
       if (testing) await test(input, credentials)
       if (!alive.current) return
       testing = false
-      saved = await save(input)
-      if (initial && alive.current) {
+      saved = await save({ ...input, ...(noteChanged ? { note } : {}) })
+      if (initial && alive.current && !noteOnly && !isTargetDisabled(saved)) {
         testing = true
         await test({ ...input, id: saved.id }, credentials)
       }
-      finishSave(saved, credentials, !initial && autoDirect && saved.kind === 'ssh' && !saved.direct)
+      finishSave(saved, credentials, { noteOnly, configureDirect: !initial && autoDirect && saved.kind === 'ssh' && !saved.direct })
     } catch (err) {
       const reason = friendlyError(err, testing ? t('连接测试失败') : t('保存连接失败'))
       setError(testing && saved
@@ -395,11 +403,13 @@ export function TargetForm({
     event.preventDefault()
     const input = buildDirectInput()
     if (!input) return
+    const noteOnly = noteChanged && initial?.kind === 'direct' && input.name === initial.name &&
+      input.host === initial.host && input.port === initial.port
     setBusy('save')
     try {
-      const target = await save(input)
+      const target = await save({ ...input, ...(noteChanged ? { note } : {}) })
       if (target.kind === 'direct') setDirectSavedId(target.id)
-      finishSave(target, {})
+      finishSave(target, {}, { noteOnly })
     } catch (err) {
       setError(friendlyError(err, t('保存直连目标失败')))
     } finally {
@@ -424,8 +434,18 @@ export function TargetForm({
   const modalTitle = initial
     ? (directMode ? t('编辑直连目标') : t('编辑 SSH 连接'))
     : (directMode ? t('添加直连目标') : t('添加 SSH 连接'))
+  const noteField = (
+    <FormField label={t('备注（可选）')}
+      hint={noteInvalid ? undefined : t('最多 {count} 字', { count: TARGET_NOTE_LIMIT })}
+      error={noteInvalid ? t('备注不能超过 {count} 字', { count: TARGET_NOTE_LIMIT }) : undefined}>
+      {(control) => (
+        <textarea {...control} className="qn-input resize-y" rows={2} value={note} disabled={busy === 'save'}
+          onChange={(event) => setNote(event.target.value)} />
+      )}
+    </FormField>
+  )
 
-  if (directConfirmation) {
+  if (directConfirmation && !disabled) {
     const { host, params } = directConfirmation
     return (
       <Modal
@@ -468,7 +488,7 @@ export function TargetForm({
       footer={
         <div className="flex justify-end gap-2">
           {!directMode && (
-            <button className="qn-button-subtle mr-auto" type="button" disabled={busy !== null}
+            <button className="qn-button-subtle mr-auto" type="button" disabled={busy !== null || disabled}
               onClick={() => void runTest()}>
               {busy === 'test' ? t('测试中…') : t('测试连接')}
             </button>
@@ -476,16 +496,22 @@ export function TargetForm({
           <button className="qn-button-subtle" type="button" onClick={onClose}>
             {t('取消')}
           </button>
-          <button className="qn-button" type="submit" form="target-form" disabled={busy !== null}>
+          <button className="qn-button" type="submit" form="target-form" disabled={busy !== null || noteInvalid}>
             {busy === 'save'
-              ? (directMode ? t('保存中…') : t('保存并测试中…'))
+              ? (directMode || disabled ? t('保存中…') : t('保存并测试中…'))
               : initial ? t('保存') : t('保存并连接')}
           </button>
         </div>
       }
     >
-      <form id="target-form" className="space-y-2"
-        onSubmit={(event) => void (directMode ? submitDirect(event) : submit(event))}>
+      <form id="target-form" className="space-y-2" onSubmit={(event) => {
+        if (noteInvalid || busy !== null) {
+          event.preventDefault()
+          return
+        }
+        void (directMode ? submitDirect(event) : submit(event))
+      }}>
+        {disabled && <p className="text-ui-sm text-qn-muted">{t('目标已禁用，请在电脑的连接设置中启用。')}</p>}
         {!initial && (
           <div className="qn-segment flex gap-1" role="group" aria-label={t('连接方式')}>
             <button type="button" aria-pressed={mode === 'ssh'} disabled={busy !== null} onClick={() => switchMode('ssh')}
@@ -516,6 +542,7 @@ export function TargetForm({
               <>
                 <input className="qn-input" placeholder={t('名称')} value={directDraft.name}
                   onChange={(event) => patchDirect({ name: event.target.value })} />
+                {noteField}
                 {codeInfo.hosts.length > 1 && (
                   <Select
                     aria-label={t('候选拨号地址')}
@@ -541,6 +568,7 @@ export function TargetForm({
           <>
           <input className="qn-input" placeholder={t('名称')} value={draft.name}
             onChange={(e) => patch({ name: e.target.value })} />
+          {noteField}
           <div className="flex gap-2">
             <input ref={hostInput} className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={draft.host}
               onChange={(e) => patch({ host: e.target.value })} />
@@ -568,7 +596,7 @@ export function TargetForm({
               </IconButton>
             </div>
           )}
-          {(draft.authKind === 'password' || draft.authKind === 'key') && (
+          {!disabled && (draft.authKind === 'password' || draft.authKind === 'key') && (
             <>
               <PasswordInput placeholder={initial?.kind === 'ssh' && initial.hasSavedSecret ? t('{label}（已保存，留空沿用）', { label: secretLabel }) : secretLabel}
                 value={draft.authKind === 'key' ? draft.passphrase : draft.password}
@@ -616,9 +644,9 @@ export function TargetForm({
                     {t('已开启：')}<span className="font-mono text-qn-text">{sshDirect.host}:{sshDirect.port}</span>
                     {' · '}{t('指纹')} <span className="font-mono text-qn-text">{sshDirect.fingerprint.slice(0, 16)}…</span>
                   </div>
-                  <button className="qn-button-subtle" type="button" disabled={busy !== null}
+                  <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled}
                     onClick={() => void runDisableDirect()}>
-                    {busy === 'disable' ? t('正在关闭…') : t('关闭直连加速')}
+                    {busy === 'disable' ? t('正在关闭直连加速…') : t('关闭直连加速')}
                   </button>
                 </>
               ) : (
@@ -644,7 +672,7 @@ export function TargetForm({
                     onChange={(checked) => setDirectConfig((value) => ({ ...value, allowPublic: checked }))}>
                     {t('允许公网来源（不推荐）')}
                   </Checkbox>
-                  <button className="qn-button-subtle" type="button" disabled={busy !== null}
+                  <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled}
                     onClick={requestEnableDirect}>
                     {busy === 'enable' ? t('正在开启…') : t('开启直连加速')}
                   </button>
@@ -659,7 +687,7 @@ export function TargetForm({
         icon={<CircleCheck size={15} />}
         className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
       />
-      {!directMode && error && sshNodeInstallCommand(error) ? (
+      {!directMode && !disabled && error && sshNodeInstallCommand(error) ? (
         <SshNodeInstallNotice message={error} onInstall={(event) => {
           const input = buildInput()
           if (!input) return

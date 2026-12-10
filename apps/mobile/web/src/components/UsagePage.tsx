@@ -10,6 +10,7 @@ import {
   formatCachedQuotaTime,
   formatReset,
   getLocale,
+  isTargetDisabled,
   parseUsageReports,
   recentUsageDays,
   remainingQuotaPercent,
@@ -41,6 +42,7 @@ import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
 import { ResetCreditsSummary } from './RateLimitView'
+import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
 
@@ -112,7 +114,8 @@ function useNow(intervalMs = 30_000): number {
 /** 目标是否可读额度：与「目标与额度」页的判断保持一致。 */
 function targetAvailable(app: AppState, target: Target): boolean {
   const state = app.targetStates[target.id]?.state ?? 'idle'
-  return gatewayAvailable(app) && (state === 'ready' || (target.kind === 'local' && state !== 'connecting' && state !== 'deploying'))
+  return !isTargetDisabled(target) && gatewayAvailable(app) &&
+    (state === 'ready' || (target.kind === 'local' && state !== 'connecting' && state !== 'deploying'))
 }
 
 function useUsageConnection(target: Target) {
@@ -122,8 +125,9 @@ function useUsageConnection(target: Target) {
   const detail = useApp((s) => s.targetErrors[target.id] ?? s.targetStates[target.id]?.detail)
   const error = state === 'error' ? detail || targetStateLabel.error : undefined
   const progress = state === 'connecting' || state === 'deploying' ? targetStateLabel[state] : undefined
-  const canConnect = online && target.kind !== 'local' && !available && !progress
-  return { available, canConnect, state, progress, error } as const
+  const disabled = isTargetDisabled(target)
+  const canConnect = !disabled && online && target.kind !== 'local' && !available && !progress
+  return { available, canConnect, state, progress, error, disabled } as const
 }
 
 function useUsageAgents(targetId: string): AgentKind[] {
@@ -176,7 +180,7 @@ export function UsageHome() {
 function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void }) {
   const codex = useApp((s) => displayedQuota(s, target.id, 'codex'))
   const claude = useApp((s) => displayedQuota(s, target.id, 'claude'))
-  const { canConnect, state, progress, error } = useUsageConnection(target)
+  const { canConnect, state, progress, error, disabled } = useUsageConnection(target)
   const agents = useUsageAgents(target.id)
   return (
     <div className="qn-usage-host">
@@ -193,8 +197,8 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
         </button>
         {canConnect && <Button className="qn-usage-host-connect" aria-label={t('连接 {name}', { name: target.name })}
           onClick={() => useApp.getState().requestConnect(target.id)}>{t('连接')}</Button>}
-        {progress && <span className="qn-usage-note shrink-0" role="status">{progress}</span>}
-        <StatusDot tone={targetStateTone[state]} label={targetStateLabel[state]} />
+        {(disabled || progress) && <span className="qn-usage-note shrink-0" role="status">{disabled ? t('已禁用') : progress}</span>}
+        <StatusDot tone={targetStateTone[state]} label={disabled ? t('已禁用') : targetStateLabel[state]} />
       </div>
       {agents.length > 0 ? (
         <span className="qn-usage-host-meters">
@@ -206,7 +210,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
           ) : <HostMeter key={agent} agent={agent} snapshot={agent === 'codex' ? codex : claude} />)}
         </span>
       ) : <span className="qn-usage-host-empty">{t('未启用 Agent')}</span>}
-      {error && <p className="qn-usage-error wrap-anywhere" role="status">{translateMessage(error)}</p>}
+      {!disabled && error && <p className="qn-usage-error wrap-anywhere" role="status">{translateMessage(error)}</p>}
     </div>
   )
 }
@@ -234,7 +238,7 @@ function HostMeter({ agent, snapshot }: { agent: QuotaAgent; snapshot?: RateLimi
 function UsageDetail({ target, onBack }: { target: Target; onBack: () => void }) {
   const codexOpened = useApp((s) => s.sessions[sessionKey(target.id, 'codex')]?.opened === true)
   const claudeOpened = useApp((s) => s.sessions[sessionKey(target.id, 'claude')]?.opened === true)
-  const { available, canConnect, progress, error } = useUsageConnection(target)
+  const { available, canConnect, progress, error, disabled } = useUsageConnection(target)
   const agents = useUsageAgents(target.id)
   const codexEnabled = agents.includes('codex')
   const claudeEnabled = agents.includes('claude')
@@ -284,13 +288,9 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
     setClaudeFailed(await readQuota(target.id, true, true))
   })
 
-  const installHint = (agent: 'claude' | 'pi') => {
-    if (!available || !reportConnection || !reports.ccusageMissing) return undefined
-    const recommendation = t('未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。', { agent: agentLabel(agent) })
-    const instructions = target.kind === 'direct' ? t('请让目标机管理员安装 ccusage。')
-      : t('在电脑端「设置 → 插件」选择此目标机并安装。')
-    return `${recommendation} ${instructions}`
-  }
+  const hintFor = useCcusageInstallHint(reportConnection, target.id, target.kind === 'direct',
+    () => setReportRevision((value) => value + 1))
+  const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports.ccusageMissing) : undefined
 
   return (
     <>
@@ -299,8 +299,8 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
         disabled={!reportConnection && (!available || (!codexEnabled && !claudeEnabled))} onRefresh={refresh}>
         {!available && <div>
-          <Note message={progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
-            tone={error ? 'error' : 'muted'} actionLabel={canConnect ? t('连接主机') : undefined}
+          <Note message={disabled ? t('目标已禁用，请在电脑的连接设置中启用。') : progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
+            tone={!disabled && error ? 'error' : 'muted'} actionLabel={canConnect ? t('连接主机') : undefined}
             onAction={() => useApp.getState().requestConnect(target.id)} />
           {progress && target.kind === 'ssh' && <p className="qn-usage-note">{t('首次连接或 SSH 指纹变化时，请在电脑上确认指纹。')}</p>}
         </div>}

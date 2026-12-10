@@ -7,7 +7,7 @@ import type { OpenSshPreview, SshPreviewEndpoint, SshTestContext } from './types
 type PreviewConnection = Pick<Client, 'forwardOut' | 'once' | 'removeListener'>
 
 export function sshPreviewListener(client: PreviewConnection, releaseClient?: () => void): OpenSshPreview {
-  return async ({ host, port }, signal, onDisconnect) => {
+  return async ({ host, port, localPort = 0 }, signal, onDisconnect) => {
     const sockets = new Set<Socket>()
     const addresses = host && host !== 'localhost' ? [host] : ['127.0.0.1', '::1']
     const server = createServer({ allowHalfOpen: true }, (socket) => {
@@ -67,9 +67,19 @@ export function sshPreviewListener(client: PreviewConnection, releaseClient?: ()
       client.once('close', onDisconnect)
       client.once('error', onDisconnect)
       signal.addEventListener('abort', close, { once: true })
-      const listening = once(server, 'listening', { signal })
-      server.listen({ host: '127.0.0.1', port: 0, signal })
-      await listening
+      const listen = async (listenPort: number) => {
+        signal.throwIfAborted()
+        const listening = once(server, 'listening', { signal })
+        server.listen({ host: '127.0.0.1', port: listenPort, signal })
+        await listening
+      }
+      try {
+        await listen(localPort)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (!localPort || (code !== 'EADDRINUSE' && code !== 'EACCES')) throw error
+        await listen(0)
+      }
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('无法获取本机预览端口')
       server.on('error', onDisconnect)

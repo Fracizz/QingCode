@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import { WifiOff } from 'lucide-react'
 import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { isTargetBusy } from '../lib/targetStatus'
@@ -16,6 +16,9 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
   const connection = useTargets((s) => s.states[targetId])
   const error = useTargets((s) => s.connectErrors[targetId])
   const state = connection?.state ?? 'idle'
+  if (isTargetDisabled(target)) {
+    return <FeedbackRow message={t('目标已禁用，请在电脑的连接设置中启用。')} icon={<WifiOff size={15} />} className={statusClassName} />
+  }
   if (state === 'ready') return null
 
   const name = target ? targetDisplayName(target) : targetId === 'local' ? t('本机') : null

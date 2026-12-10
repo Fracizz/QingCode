@@ -47,7 +47,8 @@ type ModelsState = {
   draftPreset?: { targetId: string; preset: AgentPreset }
   /** 已有会话各自的选择，键见 threadPrefsKey；会话之间互不影响。 */
   threadPrefs: Record<string, ModelPrefs>
-  load: (targetId: string, agent: AgentKind, rpc: CodexRpcLike, force?: boolean) => Promise<void>
+  /** refresh：用户在目标机改了模型配置后手动刷新，pi 会换新进程重读配置，其余 Agent 等同强制重取。 */
+  load: (targetId: string, agent: AgentKind, rpc: CodexRpcLike, force?: boolean, refresh?: boolean) => Promise<void>
   /** 丢弃缓存的列表（如配置目录切换后），下次 load 重新请求。 */
   invalidate: (targetId: string, agent: AgentKind) => void
   /** 用户手动改选只写入当前会话或草稿。 */
@@ -135,14 +136,16 @@ export const useModels = create<ModelsState>((set, get) => ({
   draftPrefs: {},
   threadPrefs: readPrefs(THREAD_PREFS_KEY),
 
-  load: (targetId, agent, rpc, force = false) => {
+  load: (targetId, agent, rpc, force = false, refresh = false) => {
+    if (refresh) force = true
     const key = sessionKey(targetId, agent)
     const current = get().lists[key]
     const staleEmpty =
       current !== undefined && current.models.length === 0 && Date.now() - (current.loadedAt ?? 0) > EMPTY_RETRY_MS
     if (!force && current && !current.loading && !current.error && !staleEmpty) return Promise.resolve()
     // pi/Claude 会话刚启动时的强制刷新必须重新请求（之前的请求可能还在返回启动前的空列表或别名表）。
-    if (current?.loading && (!force || (agent === 'codex' && Date.now() - (current.startedAt ?? 0) < FORCE_MERGE_MS))) {
+    // 手动刷新会重启 pi 空闲进程，不能并入已在途的普通读取。
+    if (current?.loading && !refresh && (!force || (agent === 'codex' && Date.now() - (current.startedAt ?? 0) < FORCE_MERGE_MS))) {
       return modelLoads.get(key) ?? Promise.resolve()
     }
     const pending: ModelList = { models: current?.models ?? [], modalities: current?.modalities, loading: true, error: null, startedAt: Date.now() }
@@ -155,7 +158,7 @@ export const useModels = create<ModelsState>((set, get) => ({
       : state)
     const task = (async () => {
       try {
-        const raw = await listModels(rpc)
+        const raw = await listModels(rpc, { refresh: refresh && agent === 'pi' })
         finish({ models: toModelOptions(raw, agent), modalities: modalityTable(raw), loading: false, error: null, loadedAt: Date.now() })
       } catch (err) {
         const error = err instanceof Error ? translateMessage(err.message) : t('加载模型列表失败')

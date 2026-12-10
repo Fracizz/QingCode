@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import { FolderOpen, PlugZap, Unplug } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { formatAddress } from '../link'
@@ -44,11 +44,12 @@ export function TargetsPage() {
           <div className="qn-list-group">
             {targets.map((target) => {
               const state = displayTargetState(online, states[target.id]?.state)
+              const disabled = isTargetDisabled(target)
               const canOpen = target.kind === 'local' || state === 'ready'
               const busy = state === 'connecting' || state === 'deploying'
               return (
                 <div key={target.id} className="qn-list-row qn-row flex-wrap gap-y-1">
-                  <button className="qn-row-trigger" type="button" disabled={busy || !online}
+                  <button className="qn-row-trigger" type="button" disabled={disabled || busy || !online}
                     onClick={() => canOpen ? void selectTarget(target.id) : requestConnect(target.id)}>
                     <span className="qn-row-copy">
                       <span className="qn-list-primary">{target.name}</span>
@@ -56,13 +57,13 @@ export function TargetsPage() {
                         {target.kind === 'direct' && t('直连 · ')}{formatAddress(target.host, target.port)}
                       </span>}
                     </span>
-                    <Badge tone={targetStateTone[state]}>{canOpen ? t('查看项目') : busy ? targetStateLabel[state] : t('连接')}</Badge>
+                    <Badge tone={targetStateTone[state]}>{disabled ? t('已禁用') : canOpen ? t('查看项目') : busy ? targetStateLabel[state] : t('连接')}</Badge>
                   </button>
                   <Button variant="ghost" className="qn-list-action" onClick={() => setMenu(target.id)}
                     aria-label={t('{name} 的目标操作', { name: target.name })}><WorkspaceIcon name="more" /></Button>
-                  <StatusDot tone={targetStateTone[state]} label={targetStateLabel[state]} />
-                  <TargetRateLimits targetId={target.id} targetName={target.name} available={online && canOpen && !busy} />
-                  {state === 'error' && <p className="w-full select-text whitespace-pre-wrap wrap-anywhere text-xs text-qn-danger">
+                  <StatusDot tone={targetStateTone[state]} label={disabled ? t('已禁用') : targetStateLabel[state]} />
+                  <TargetRateLimits targetId={target.id} targetName={target.name} available={!disabled && online && canOpen && !busy} />
+                  {!disabled && state === 'error' && <p className="w-full select-text whitespace-pre-wrap wrap-anywhere text-xs text-qn-danger">
                     {translateMessage(errors[target.id] ?? states[target.id]?.detail ?? targetStateLabel.error)}
                   </p>}
                 </div>
@@ -76,12 +77,14 @@ export function TargetsPage() {
           {selected.kind !== 'local' && <p className="mb-2 text-xs text-qn-muted">
             {selected.kind === 'ssh' ? `${selected.username}@` : t('直连 · ')}{formatAddress(selected.host, selected.port)}
           </p>}
+          {isTargetDisabled(selected) && <Note message={t('目标已禁用，请在电脑的连接设置中启用。')} />}
           <div className="qn-sheet-actions">
             <SheetAction icon={FolderOpen} onClick={() => { setMenu(null); void selectTarget(selected.id) }} disabled={!online}>{t('查看项目')}</SheetAction>
             {online && states[selected.id]?.state === 'ready' ? (
               <SheetAction icon={Unplug} onClick={() => { setMenu(null); void disconnectTarget(selected.id) }}>{t('断开目标')}</SheetAction>
             ) : (
-              <SheetAction icon={PlugZap} onClick={() => { setMenu(null); requestConnect(selected.id) }} disabled={!online || connectingId === selected.id}>{t('连接')}</SheetAction>
+              <SheetAction icon={PlugZap} onClick={() => { setMenu(null); requestConnect(selected.id) }}
+                disabled={isTargetDisabled(selected) || !online || connectingId === selected.id}>{t('连接')}</SheetAction>
             )}
           </div>
         </Dialog>

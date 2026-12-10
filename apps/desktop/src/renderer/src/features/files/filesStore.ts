@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { transitionLayout } from '../../lib/viewTransition'
+import { closeBrowserPreview } from '../../store/browserPreview'
 import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams } from '@qn/protocol'
-import { t } from '@qn/codex-client'
+import { isHtmlPath, t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { dirname, fileKind } from './fileLinks'
@@ -127,18 +128,22 @@ export const useFiles = create<FilesState>((set, get) => ({
 
   handleOpen: (req) => {
     const incoming = createTab(req, `tab-${nextTabId++}`)
+    const previewHtml = req.kind === 'file' && req.preview === true && isHtmlPath(req.path)
     const openTab = () => {
-      const result = upsertTab(get().tabs, incoming, req.kind === 'file' && req.preview === true)
+      const result = upsertTab(get().tabs, incoming, previewHtml)
       const { view, setView } = useDock.getState()
       set({ tabs: result.tabs, activeId: result.id, open: get().open || view !== 'files' })
       // 收起工作视图后，仍可通过快速打开直接看到文件。
       if (view === null) setView('chat')
+      // 浏览器和文件面板共用右侧空间，打开 HTML 预览时切回文件面板。
+      if (view === 'preview' && previewHtml) closeBrowserPreview()
       const tab = result.tabs.find((item) => item.id === result.id)
       if (!tab || !(result.created || result.retry)) return
       if (tab.kind === 'file') startRead(tab.id, false)
       else if (tab.status === 'loading') startDiff(tab.id)
     }
-    if (useDock.getState().view === null) transitionLayout('view', openTab)
+    const { view } = useDock.getState()
+    if (view === null || (view === 'preview' && previewHtml)) transitionLayout('view', openTab)
     else updateFileDock(!get().open, openTab)
   },
 

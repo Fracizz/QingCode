@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
 import type { connectSshPreview } from './sshPreview'
-import { TargetManager, retryDelay } from './targets'
+import { TargetManager, retryDelay, type TargetManagerOptions } from './targets'
 import type { DirectLinkContext, LinkHooks, LocalLinkContext, OpenSshPreview, SshLinkContext, TargetLink } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
@@ -38,7 +38,7 @@ interface Harness {
   responded: Array<[string, boolean]>
 }
 
-function harness(createLink = () => new FakeLink()): Harness {
+function harness(createLink = () => new FakeLink(), extra: Partial<TargetManagerOptions> = {}): Harness {
   const links: FakeLink[] = []
   const hooks: LinkHooks[] = []
   const emitted: Array<{ name: string; payload: unknown }> = []
@@ -71,6 +71,7 @@ function harness(createLink = () => new FakeLink()): Harness {
       },
       close: () => {},
     },
+    ...extra,
   })
   return { manager, links, hooks, emitted, responded }
 }
@@ -90,12 +91,14 @@ describe('TargetManager', () => {
       await manager.connect(target, {})
       const first = await manager.forwardBrowserPreview(target.id, { host: '::1', port: 3000 })
       expect(first.port).toBe(12000)
-      expect(openBrowserPreview.mock.calls[0]?.[0]).toEqual({ host: '::1', port: 3000 })
+      const route = openBrowserPreview.mock.calls[0]?.[0]
+      expect(route).toEqual({ host: '::1', port: 3000, localPort: expect.any(Number) })
       manager.closeBrowserPreview(first.id)
       expect(openBrowserPreview.mock.calls[0]?.[1].aborted).toBe(true)
       expect(emitted).not.toContainEqual({ name: 'browserPreview.closed', payload: { id: first.id } })
 
-      const second = await manager.forwardBrowserPreview(target.id, { port: 4000 })
+      const second = await manager.forwardBrowserPreview(target.id, { host: '::1', port: 3000 })
+      expect(openBrowserPreview.mock.calls[1]?.[0]).toEqual(route)
       hooks[0]?.onClose(new Error('Disconnected'))
       expect(openBrowserPreview.mock.calls[1]?.[1].aborted).toBe(true)
       expect(emitted).toContainEqual({ name: 'browserPreview.closed', payload: { id: second.id } })
@@ -121,7 +124,8 @@ describe('TargetManager', () => {
       await manager.connect(target, credentials)
       const preview = await manager.forwardBrowserPreview(target.id, { port: 3000 })
       expect(preview.port).toBe(12000)
-      expect(openSshPreview).toHaveBeenCalledWith(expect.objectContaining({ target, credentials, gate }), { port: 3000 }, expect.any(AbortSignal), expect.any(Function))
+      expect(openSshPreview).toHaveBeenCalledWith(expect.objectContaining({ target, credentials, gate }),
+        { port: 3000, localPort: expect.any(Number) }, expect.any(AbortSignal), expect.any(Function))
       manager.closeBrowserPreviews()
       expect(openSshPreview.mock.calls[0]?.[2].aborted).toBe(true)
       expect(directLink.closed).toBe(false)
@@ -363,18 +367,43 @@ describe('TargetManager', () => {
       await manager.request('local', 'codex.open', {})
       hooks[0]?.onCodexRecv(7, { method: 'turn/completed' }, 'codex')
       hooks[0]?.onClose(new Error('连接中断'))
-      expect(manager.getState('local')).toBe('error')
-      expect(emitted.some((e) => e.name === 'target.state' &&
-        (e.payload as { detail?: string }).detail === '连接中断')).toBe(true)
+      expect(manager.getState('local')).toBe('connecting')
+      expect(emitted.at(-1)).toEqual({
+        name: 'target.state',
+        payload: { id: 'local', state: 'connecting', detail: '重新连接（第 1 次，上次断开：连接中断）' },
+      })
 
       await vi.advanceTimersByTimeAsync(1000)
       expect(links).toHaveLength(2)
       expect(links[1]?.requests[0]).toEqual({ method: 'codex.attach', params: { sinceSeq: 7 } })
       expect(manager.getState('local')).toBe('ready')
-      expect(emitted).toContainEqual({
-        name: 'target.state',
-        payload: { id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' },
+      expect(emitted.filter((e) => e.name === 'target.state').map((e) => e.payload)).toEqual([
+        { id: 'local', state: 'ready' },
+        { id: 'local', state: 'connecting', detail: '重新连接（第 1 次，上次断开：连接中断）' },
+        { id: 'local', state: 'ready' },
+      ])
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('断线重连提示与诊断带上对端给出的原因，普通断线只显示次数', async () => {
+    vi.useFakeTimers()
+    const retries: Array<[number, string]> = []
+    const { manager, hooks, emitted } = harness(undefined, {
+      onRetry: (_id, attempt, _delay, reason) => retries.push([attempt, reason]),
+    })
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      hooks[0]?.onClose()
+      expect(emitted.at(-1)?.payload).toEqual({ id: 'local', state: 'connecting', detail: '重新连接（第 1 次）' })
+      await vi.advanceTimersByTimeAsync(1000)
+      hooks[1]?.onClose(new ServerClientError('server_restart', '目标机 Server 正在从 v1 切换到 v2'))
+      expect(emitted.at(-1)?.payload).toEqual({
+        id: 'local', state: 'connecting', detail: '重新连接（第 2 次，上次断开：目标机 Server 正在从 v1 切换到 v2）',
       })
+      expect(retries).toEqual([[1, 'closed'], [2, 'server_restart']])
     } finally {
       manager.shutdown()
       vi.useRealTimers()
@@ -400,6 +429,111 @@ describe('TargetManager', () => {
       manager.shutdown()
       vi.useRealTimers()
     }
+  })
+
+  describe('checkAfterResume', () => {
+    class SilentLink extends FakeLink {
+      // 模拟真实连接：对端无响应时由请求超时兜底。
+      override async request(method: string, params?: unknown, timeoutMs = 30_000): Promise<unknown> {
+        this.requests.push({ method, params })
+        return await new Promise<never>((_resolve, reject) => {
+          setTimeout(() => reject(new ServerClientError('timeout', `等待 ${method} 响应超时`)), timeoutMs)
+        })
+      }
+    }
+
+    it('唤醒后 ping 正常则保持连接', async () => {
+      vi.useFakeTimers()
+      const { manager, links } = harness()
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        await manager.checkAfterResume()
+        expect(links).toHaveLength(1)
+        expect(links[0]?.requests).toEqual([{ method: 'ping', params: undefined }])
+        expect(links[0]?.closed).toBe(false)
+        expect(manager.getState('local')).toBe('ready')
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('ping 超时按断线处理，立即重连而不等退避', async () => {
+      vi.useFakeTimers()
+      let created = 0
+      const retries: number[] = []
+      const { manager, links, emitted } = harness(() => (created++ === 0 ? new SilentLink() : new FakeLink()), {
+        onRetry: (_id, _attempt, delay) => retries.push(delay),
+      })
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        const check = manager.checkAfterResume(5000)
+        await vi.advanceTimersByTimeAsync(5000)
+        await check
+        expect(links[0]?.closed).toBe(true)
+        expect(emitted.at(-1)?.payload).toMatchObject({ state: 'connecting' })
+        // 延迟为 0：只需让定时器队列跑一轮，而不是等 1s 起步的退避。
+        await vi.advanceTimersByTimeAsync(1)
+        expect(retries).toEqual([0])
+        expect(links).toHaveLength(2)
+        expect(manager.getState('local')).toBe('ready')
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('ping 收到业务错误说明连接仍然活着', async () => {
+      vi.useFakeTimers()
+      class BusyLink extends FakeLink {
+        override async request(): Promise<unknown> {
+          throw new ServerClientError('server_busy', 'daemon 正在退出')
+        }
+      }
+      const { manager, links } = harness(() => new BusyLink())
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        await manager.checkAfterResume()
+        expect(links[0]?.closed).toBe(false)
+        expect(links).toHaveLength(1)
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('重连退避等待中会跳过剩余等待立即重试', async () => {
+      vi.useFakeTimers()
+      const { manager, links, hooks } = harness()
+      try {
+        await manager.connect(LOCAL_TARGET, {})
+        hooks[0]?.onClose()
+        await vi.advanceTimersByTimeAsync(1000)
+        hooks[1]?.onClose()
+        // 第二次退避为 2s，唤醒后不必等。
+        expect(links).toHaveLength(2)
+        await manager.checkAfterResume()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(links).toHaveLength(3)
+        expect(manager.getState('local')).toBe('ready')
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(links).toHaveLength(3)
+      } finally {
+        manager.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
+    it('未连接或已断开的目标不受影响', async () => {
+      const { manager, links } = harness()
+      await manager.checkAfterResume()
+      await manager.connect(LOCAL_TARGET, {})
+      manager.disconnect('local')
+      await manager.checkAfterResume()
+      expect(links).toHaveLength(1)
+      expect(manager.getState('local')).toBe('idle')
+      manager.shutdown()
+    })
   })
 
   it('未连接时请求报 not_connected，hostKey.respond 转给 gate', async () => {
@@ -438,36 +572,73 @@ describe('TargetManager', () => {
     }
   })
 
-  it('已建立连接断开后，重试失败仍按退避继续重试', async () => {
+  it('SSH 自动重连失败后保留错误提示，后续部署进度不会覆盖它', async () => {
     vi.useFakeTimers()
-    const links: FakeLink[] = []
-    const hooks: LinkHooks[] = []
-    let attempts = 0
+    const emit = vi.fn()
+    const first = new FakeLink()
+    const restored = new FakeLink()
+    let finish!: (link: TargetLink) => void
+    const pending = new Promise<TargetLink>((resolve) => { finish = resolve })
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
+      .mockResolvedValueOnce(first)
+      .mockImplementationOnce(async ({ hooks }) => {
+        hooks.onState('connecting', 'SSH 转发连接 daemon')
+        throw new ServerClientError('closed', 'server 连接已关闭')
+      })
+      .mockImplementationOnce(({ hooks }) => {
+        hooks.onState('deploying', '正在检查 Server 版本')
+        return pending
+      })
+    const target: SshTarget = { kind: 'ssh', id: 'remote', name: '远程', host: 'example.test', port: 22,
+      username: 'dev', auth: { kind: 'agent' }, autoConnectOnStartup: false }
     const manager = new TargetManager({
-      userData: '',
-      resourcesPath: '',
-      electronPath: '',
-      appVersion: '',
-      emit: () => {},
-      createLocal: async (ctx) => {
-        attempts++
-        // 第二次（第一次重连）模拟远端仍不可用，第三次恢复。
-        if (attempts === 2) throw new Error('远端暂不可用')
-        hooks.push(ctx.hooks)
-        const link = new FakeLink()
-        links.push(link)
-        return link
-      },
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '', emit, createSsh,
     })
     try {
-      await manager.connect(LOCAL_TARGET, {})
-      expect(manager.getState('local')).toBe('ready')
-      hooks[0]?.onClose(new Error('连接中断'))
+      await manager.connect(target, {})
+      const reconnectStartedAt = Date.now()
+      createSsh.mock.calls[0]?.[0].hooks.onClose(new Error('连接中断'))
+      expect(manager.getState(target.id)).toBe('connecting')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(manager.getState('local')).toBe('error')
+      expect(emit).toHaveBeenLastCalledWith('target.state', {
+        id: target.id, state: 'error', detail: 'server 连接已关闭', reconnectStartedAt,
+      })
+
+      emit.mockClear()
       await vi.advanceTimersByTimeAsync(2000)
+      expect(createSsh).toHaveBeenCalledTimes(3)
+      expect(manager.getState(target.id)).toBe('error')
+      expect(emit).not.toHaveBeenCalled()
+      await expect(manager.forceUpdate(target.id)).rejects.toMatchObject({ code: 'target_busy' })
+      const ready = manager.waitUntilReady(target.id)
+      finish(restored)
+      await expect(ready).resolves.toBeUndefined()
+      expect(manager.getState(target.id)).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('短时间反复断线时继续增加退避，稳定连接 30 秒后恢复 1 秒', async () => {
+    vi.useFakeTimers()
+    const { manager, links, hooks } = harness()
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      hooks[0]?.onClose()
+      await vi.advanceTimersByTimeAsync(1000)
       expect(links).toHaveLength(2)
-      expect(manager.getState('local')).toBe('ready')
+
+      hooks[1]?.onClose()
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(links).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(links).toHaveLength(3)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      hooks[2]?.onClose()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(links).toHaveLength(4)
     } finally {
       manager.shutdown()
       vi.useRealTimers()
@@ -702,6 +873,82 @@ describe('TargetManager 直连加速', () => {
     }
   })
 
+  it('手动 SSH 连接超时后释放拨号，下一次连接忽略旧通道的迟到结果', async () => {
+    vi.useFakeTimers()
+    const emit = vi.fn()
+    const stale = new FakeLink()
+    const live = new FakeLink()
+    let finish!: (link: TargetLink) => void
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(live)
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit, createSsh,
+      loadSecret: async () => ({ password: 'saved' }),
+    })
+    const ssh = { ...target, direct: undefined }
+    try {
+      const connecting = manager.connect(ssh, {})
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(manager.getState(ssh.id)).toBe('connecting')
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      await connecting
+      expect(createSsh.mock.calls[0]?.[0].signal?.aborted).toBe(true)
+      expect(emit).toHaveBeenLastCalledWith('target.state', {
+        id: ssh.id, state: 'error', detail: '目标连接或 Server 更新超时，请重试',
+      })
+
+      await manager.connect(ssh, {})
+      finish(stale)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stale.closed).toBe(true)
+      expect(live.closed).toBe(false)
+      expect(manager.getState(ssh.id)).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('SSH 重连时回放未返回，超时后关闭通道并继续退避重试', async () => {
+    vi.useFakeTimers()
+    const emit = vi.fn()
+    const waiting = new FakeLink()
+    vi.spyOn(waiting, 'request').mockImplementation(() => new Promise(() => {}))
+    const createSsh = vi.fn<(context: SshLinkContext) => Promise<TargetLink>>()
+      .mockResolvedValueOnce(new FakeLink())
+      .mockResolvedValueOnce(waiting)
+      .mockResolvedValueOnce(new FakeLink())
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit, createSsh,
+      loadSecret: async () => null,
+    })
+    const ssh = { ...target, direct: undefined }
+    try {
+      await manager.connect(ssh, {})
+      await manager.request(ssh.id, 'codex.open', { agent: 'pi' })
+      const reconnectStartedAt = Date.now()
+      createSsh.mock.calls[0]?.[0].hooks.onClose(new Error('连接已断开'))
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(waiting.request).toHaveBeenCalledWith('codex.attach', { agent: 'pi', sinceSeq: 0 })
+      expect(manager.getState(ssh.id)).toBe('connecting')
+
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(waiting.closed).toBe(true)
+      expect(emit).toHaveBeenLastCalledWith('target.state', {
+        id: ssh.id, state: 'error', detail: '目标连接或 Server 更新超时，请重试', reconnectStartedAt,
+      })
+
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(createSsh).toHaveBeenCalledTimes(3)
+      expect(manager.getState(ssh.id)).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
   it.each([false, true])('SSH 初次部署推迟或失败后保留直连，空闲时重试（部署失败 %s）', async (deploymentFails) => {
     const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-target-idle-update-'))
     const current = { pid: 2, version: '1.0.0+abcdef012345' }
@@ -741,7 +988,7 @@ describe('TargetManager 直连加速', () => {
     }
   })
 
-  it('读取启动凭据期间手动断开，迟到的数据不会恢复连接', async () => {
+  it.each([true, false])('读取 SSH 凭据时取消，迟到的数据不会恢复连接（启动自动连接 %s）', async (startup) => {
     let finish!: (credentials: { password: string }) => void
     const pending = new Promise<{ password: string }>((resolve) => { finish = resolve })
     const createSsh = vi.fn(async () => new FakeLink())
@@ -750,9 +997,9 @@ describe('TargetManager 直连加速', () => {
       loadSecret: () => pending,
       createSsh,
     })
-    const startup = manager.connect(target, {}, false, true)
+    const connecting = manager.connect(target, {}, false, startup)
     manager.disconnect(target.id)
-    await startup
+    await connecting
     finish({ password: 'saved' })
     await pending
     expect(createSsh).not.toHaveBeenCalled()

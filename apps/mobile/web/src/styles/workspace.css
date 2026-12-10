@@ -175,9 +175,49 @@
   font-size: 14px;
 }
 
+.qn-project-host-dialog > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 82%;
+  overflow: clip;
+}
+
+.qn-project-host-dialog > .qn-dialog-panel::before { flex-shrink: 0; }
+
+/* 搜索结果变少时保持输入框位置，避免键盘打开后弹层跟着跳动。 */
+.qn-project-host-dialog > .qn-dialog-panel:has(> .qn-project-host-search) { height: min(82%, 38rem); }
+
+.qn-project-host-search {
+  flex-shrink: 0;
+  margin-bottom: 8px;
+  border: 1px solid var(--color-qn-outline);
+  background: var(--color-qn-field);
+}
+
+.qn-project-host-list {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
 .qn-project-filter-option {
-  padding: 8px 12px;
+  min-height: 48px;
+  padding: 6px 10px;
   border-radius: var(--qn-radius);
+}
+
+.qn-project-host-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+  color: var(--color-qn-muted);
 }
 
 .qn-project-filter-option[aria-pressed="true"] {
@@ -185,10 +225,14 @@
   font-weight: 650;
 }
 
+.qn-project-filter-option[aria-pressed="true"] .qn-project-host-icon { color: var(--color-qn-accent); }
+
 .qn-project-filter:is(:active, [aria-expanded="true"]) { background: var(--color-qn-control-active); }
 
-.qn-project-filter-option:active {
-  background: var(--qn-press);
+.qn-project-filter-option:active { background: var(--color-qn-control-active); }
+
+@media (hover: hover) {
+  .qn-project-filter-option:not([aria-pressed="true"]):hover { background: var(--qn-press); }
 }
 
 :where(:root:not([data-qn-pointer-focus])) .qn-project-filter-option:focus-visible {
@@ -702,37 +746,34 @@
   font-weight: 600;
 }
 
-.qn-workspace-sort {
-  --qn-segment-height: 36px;
-  margin-block: 2px;
+.qn-button.qn-workspace-sort {
+  min-height: 44px;
+  max-width: 100%;
   margin-inline-start: auto;
-}
-
-.qn-workspace-sort > button {
-  position: relative;
-  min-width: 72px;
-  padding-inline: 12px;
-  white-space: nowrap;
-}
-
-/* 触控区沿上下延伸至轨道边缘，覆盖全部 44px 高度。 */
-.qn-workspace-sort > button::after {
-  position: absolute;
-  inset: calc(-1 * var(--qn-segment-inset)) -1px;
-  content: '';
-}
-
-/* 窄屏为较长的英文排序文案和左侧对话列表按钮留出空间。 */
-@media (max-width: 420px) {
-  .qn-workspace-sort > button {
-    padding-inline: 4px;
-    font-size: var(--text-compact);
-  }
-}
-
-:where(:root[data-qn-narrow-viewport]) .qn-workspace-sort > button {
-  padding-inline: 4px;
+  padding-inline: 10px;
   font-size: var(--text-compact);
+}
+
+.qn-button.qn-workspace-sort[data-active="true"] {
+  background-color: var(--color-qn-nav-selected);
+}
+
+.qn-workspace-sort-clock {
+  position: relative;
+  flex: none;
+}
+
+.qn-workspace-sort[data-active="true"] .qn-workspace-sort-clock { color: var(--color-qn-accent); }
+
+.qn-workspace-sort-dot {
+  position: absolute;
+  inset-block-start: -3px;
+  inset-inline-end: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-qn-accent);
+  pointer-events: none;
 }
 
 .qn-hint {

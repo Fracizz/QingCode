@@ -1,6 +1,7 @@
-import { attentionStatus, t } from '@qn/codex-client'
+import { attentionStatus, isTerminalRunning, t } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useId, useState } from 'react'
+import { terminalLinkOf, useAgentTerminals, useProjectTerminalSync } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { useMobilePreferences } from '../mobilePreferences'
 import { useApp } from '../store'
@@ -13,11 +14,17 @@ import { WorkspaceThreadRow } from './WorkspaceThreadRow'
 export function useProjectRunning(targetId: string, threads: WorkspaceThread[]): boolean {
   const desktopId = useApp((s) => s.activeId)
   const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, targetId)] : undefined)
-  return useApp((s) => s.eventsConnected && s.targetStates[targetId]?.state === 'ready' && threads.some((thread) => {
+  // 与电脑侧栏一致：终端里的 Agent 正在工作也算有运行中的对话。
+  const terminalRunning = useAgentTerminals((state) => !!desktopId && threads.some((thread) => {
+    const link = terminalLinkOf(state, desktopId, targetId, thread.projectId, thread.agent, thread.id)
+    return !!link && isTerminalRunning(link.status, link.busy)
+  }))
+  const chatRunning = useApp((s) => s.eventsConnected && s.targetStates[targetId]?.state === 'ready' && threads.some((thread) => {
     const status = recentThreadStatus(thread, s.sessions[sessionKey(targetId, thread.agent)]?.state.threads)
     const entry = attention?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
     return attentionStatus(entry, status) === 'running'
   }))
+  return terminalRunning || chatRunning
 }
 
 export function ProjectRunningDot({ id }: { id?: string }) {
@@ -62,6 +69,8 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
   onOpen: (thread: WorkspaceThread) => void
 }) {
   const desktopId = useApp((s) => s.activeId)
+  // 展开的项目分组才同步终端：收起时行不显示，不必轮询。
+  useProjectTerminalSync(project)
   const previewCount = useMobilePreferences((s) => s.sessionPreviewCount)
   const [expanded, setExpanded] = useState(false)
   const remaining = threads.length - previewCount
@@ -82,7 +91,7 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
           // 预览的末项可能是当前对话，拖动时按完整列表中的位置保存。
           if (desktopId) placeWorkspaceThread(desktopId, project, threads, threads.indexOf(shown[from]!), threads.indexOf(shown[to]!))
         }}>
-        {(thread) => <WorkspaceThreadRow thread={thread} selected={workspaceThreadKey(thread) === selectedKey}
+        {(thread) => <WorkspaceThreadRow thread={thread} project={project} selected={workspaceThreadKey(thread) === selectedKey}
           onOpen={() => onOpen(thread)} />}
       </SortableList>
       {!searching && remaining > 0 && (

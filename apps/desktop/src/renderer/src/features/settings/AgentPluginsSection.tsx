@@ -27,11 +27,11 @@ export function AgentPluginsSection({ targetId, targetName, ready }: AgentPlugin
   const canStart = useSettings((state) => Boolean(targetId && agentPrefs(state.settings, targetId, 'codex').enabled))
 
   return (
-    <section className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)]">
+    <section className="rounded-lg bg-qn-inset p-4">
       {ready && targetId && loaded
         ? <CodexPluginList key={JSON.stringify([targetId, codexHome])} targetId={targetId} codexHome={codexHome} canStart={canStart} />
         : <>
-          <h3 className="font-medium">{t('Agent 插件')}</h3>
+          <h3 className="font-medium">{t('Codex 插件')}</h3>
           {!ready && <p className="mt-2 text-ui-sm text-qn-muted">{t('请先连接目标')}</p>}
           {ready && !settingsError && <Spinner label={t('正在读取 Codex 插件…')} />}
         </>}
@@ -78,7 +78,7 @@ function CodexPluginList({ targetId, codexHome, canStart }: { targetId: string; 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{t('Agent 插件')}</h3>
+        <h3 className="font-medium">{t('Codex 插件')}</h3>
         {state.kind === 'idle'
           ? <button type="button" className="qn-button-subtle" onClick={() => refresh(false)}>{t('读取已安装插件')}</button>
           : <IconButton label={t('刷新 Codex 插件')} disabled={state.kind === 'loading'} onClick={() => refresh(false)}>
@@ -106,7 +106,7 @@ function CodexPluginList({ targetId, codexHome, canStart }: { targetId: string; 
         )}
         {state.inventory.plugins.length > 0 && (
           <ul
-            aria-label={t('Agent 插件')}
+            aria-label={t('Codex 插件')}
             className="qn-scroll max-h-[min(18rem,28dvh)] divide-y divide-qn-card-divider overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
           >
             {state.inventory.plugins.map((plugin) => (

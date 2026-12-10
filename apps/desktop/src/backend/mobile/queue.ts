@@ -33,6 +33,7 @@ const MAX_SENT_IDS = 200
 const MAX_UNACKNOWLEDGED_RECEIPTS = 64
 /** 限制未交接会话的轮次观察记录，避免随历史会话数增长。 */
 const MAX_OBSERVED_THREADS = 2_000
+const RELAY_RETRY_DELAY_MS = 1000
 
 type FinishedStatus = 'completed' | 'failed' | 'interrupted'
 type ObservedTurn = { id: string; status: 'inProgress' | FinishedStatus; seq?: number }
@@ -49,6 +50,8 @@ type Lane = {
   activeTurnId?: string
   error?: string
   inflight: Promise<void> | null
+  retryId?: string
+  retryTimer?: ReturnType<typeof setTimeout>
   lifetime: AbortController
   /** 发送回包前就已收到结束事件的轮次，回包到达时据此判断这一轮是否还在运行。 */
   finished: Map<string, string>
@@ -164,7 +167,10 @@ export class MobileQueueRelay {
   /** 收回该设备交给网关的全部队列；正在发送的那条先等结果，避免收回后两边各发一次。 */
   async take(deviceId: string, session?: string): Promise<RelayTake[]> {
     const lanes = [...this.lanes.entries()].filter(([, lane]) => lane.deviceId === deviceId && lane.session === session)
-    for (const [key] of lanes) this.lanes.delete(key)
+    for (const [key, lane] of lanes) {
+      clearTimeout(lane.retryTimer)
+      this.lanes.delete(key)
+    }
     for (const [, lane] of lanes) {
       // 先从表中移除再等待：等待期间到达的事件不再触发后续发送。
       lane.items = lane.items.slice(0, lane.inflight ? 1 : 0)
@@ -266,7 +272,10 @@ export class MobileQueueRelay {
     this.sessions.delete(deviceId)
     this.receipts.delete(deviceId)
     for (const [key, lane] of this.lanes) {
-      if (lane.deviceId === deviceId) this.lanes.delete(key)
+      if (lane.deviceId === deviceId) {
+        clearTimeout(lane.retryTimer)
+        this.lanes.delete(key)
+      }
     }
     for (const lane of this.sending) {
       if (lane.deviceId === deviceId) lane.lifetime.abort()
@@ -275,6 +284,7 @@ export class MobileQueueRelay {
 
   /** 网关停止时丢弃全部暂存；手机收回时会把未确认的消息标为暂停。 */
   clear(): void {
+    for (const lane of this.lanes.values()) clearTimeout(lane.retryTimer)
     this.lanes.clear()
     this.observedTurns.clear()
     this.interruptedTurns.clear()
@@ -289,7 +299,7 @@ export class MobileQueueRelay {
   }
 
   private pump(lane: Lane): void {
-    if (lane.inflight || lane.running || lane.error || lane.items.length === 0) return
+    if (lane.inflight || lane.retryTimer || lane.running || lane.error || lane.items.length === 0) return
     if (lane.session && this.unavailableTargets.has(lane.address.targetId)) return
     if (this.lanes.get(laneKey(lane.deviceId, lane.address)) !== lane) return
     const item = lane.items[0]!
@@ -308,6 +318,7 @@ export class MobileQueueRelay {
           return
         }
         const turn = isRecord(reply) && isRecord(reply.result) && isRecord(reply.result.turn) ? reply.result.turn : {}
+        lane.retryId = undefined
         lane.items = lane.items.filter((entry) => entry.id !== item.id)
         if (lane.sentIds.length === MAX_SENT_IDS) lane.sentIdsTruncated = true
         lane.sentIds = [...lane.sentIds, item.id].slice(-MAX_SENT_IDS)
@@ -321,7 +332,17 @@ export class MobileQueueRelay {
         if ((status === 'failed' || status === 'interrupted') && lane.items.length > 0) lane.error = RELAY_TURN_FAILED
       } catch (error) {
         if (lane.session && isRecord(error) && error.code === 'not_connected') {
-          this.setTargetAvailable(lane.address.targetId, false)
+          // 网关明确还没转发，可以延迟试一次。再次断开则等目标报告就绪。
+          if (this.lanes.get(laneKey(lane.deviceId, lane.address)) !== lane) return
+          if (lane.retryId !== item.id) {
+            lane.retryId = item.id
+            lane.retryTimer = setTimeout(() => {
+              lane.retryTimer = undefined
+              this.pump(lane)
+            }, RELAY_RETRY_DELAY_MS)
+          } else {
+            this.setTargetAvailable(lane.address.targetId, false)
+          }
           return
         }
         lane.error = isRecord(error) && error.unconfirmed === true ? RELAY_UNCONFIRMED : errorMessage(error)

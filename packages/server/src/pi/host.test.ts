@@ -99,7 +99,7 @@ function harness(sessions: PiSessionInfo[] = [], stateDir?: string, idleTimeoutM
   const state: FakeState = { commands: [], closed: false, cancelSwitch: false, cancelNew: false, messages: [] }
   let rpc = fakeRpc(state)
   const rpcOptions: PiRpcOptions[] = []
-  const host = createPiHost(hub, '0.0.1', {
+  const host = createPiHost(hub, {
     stateDir,
     idleTimeoutMs,
     resolve: () => ({ command: 'pi', args: [], shell: false, path: 'pi', version: '1.6.1' }),
@@ -183,6 +183,39 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       h.host.shutdown()
       restarted.host.shutdown()
       rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('手动刷新模型时重启空闲的 pi 进程，读取到目标机新改的模型配置', async () => {
+    const h = harness()
+    let input = ['text']
+    h.state.handleCommand = (type) => {
+      const model = { provider: 'test', id: 'flash', name: 'Flash', input }
+      if (type === 'get_available_models') return { success: true, data: { models: [model] } }
+      if (type === 'get_state') return { success: true, data: { sessionId: 'fake-session', model, thinkingLevel: 'high' } }
+      if (type === 'get_available_thinking_levels') return { success: true, data: { levels: ['off', 'high'] } }
+    }
+    try {
+      await h.host.open({})
+      h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+      await flush()
+      const before = h.rpc()
+      expect(before.running).toBe(true)
+      h.host.handleClientMessage(1, { id: 2, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 2)?.result).toMatchObject({ data: [{ inputModalities: ['text'] }] })
+
+      // 用户在目标机改了 models.json：旧进程不会重读，刷新后换新进程。
+      input = ['text', 'image']
+      const spawned = h.rpcOptions.length
+      h.host.handleClientMessage(1, { id: 3, method: 'model/list', params: { refresh: true } })
+      await flush()
+      expect(responseFor(h.sent, 3)?.result).toMatchObject({ data: [{ inputModalities: ['text', 'image'] }] })
+      expect(before.running).toBe(false)
+      expect(h.rpcOptions.length).toBe(spawned + 1)
+      expect(h.rpc().running).toBe(true)
+    } finally {
+      h.host.shutdown()
     }
   })
 

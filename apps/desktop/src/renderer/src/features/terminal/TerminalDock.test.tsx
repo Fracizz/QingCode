@@ -3,16 +3,19 @@ import type { TermInfo } from '@qn/protocol'
 import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
+import { openAgentTerminal } from './agentConversation'
+import { useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
 const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
-vi.mock('../workspace/serverCall', () => ({ serverCall: request }))
+vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: () => () => undefined }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
-  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, dispose() {} }),
+  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
 }))
 vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../components/ui', () => ({
@@ -39,7 +42,10 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
   request.mockImplementation(async (_targetId, method, params) => {
     if (method === 'term.list') return { terminals: [...tabs] }
     if (method === 'term.open') {
-      const info = { ...existing, termId: `new-${tabs.length}`, shell: '/bin/bash', startedAt: tabs.length + 1 }
+      const { agent } = params as { agent?: { kind: 'codex' } }
+      // Agent 终端模拟 daemon 领取到预热终端：只有返回 prewarmed 时标签才显示预热标记。
+      const info: TermInfo = { ...existing, termId: `new-${tabs.length}`, shell: '/bin/bash', startedAt: tabs.length + 1,
+        ...(agent ? { agent: { kind: agent.kind }, prewarmed: true as const } : {}) }
       tabs.push(info)
       return info
     }
@@ -50,15 +56,16 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     }
     return {}
   })
-  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
   useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
   const host = document.createElement('div')
   const root = createRoot(host)
   const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
 
   try {
-    await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
-    expect(request).not.toHaveBeenCalled()
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    // 面板收起时只在后台读终端列表（侧栏标记 Agent 终端），不新建也不接入终端。
+    expect(request.mock.calls.every(([, method]) => method === 'term.list')).toBe(true)
     await act(() => dock.toggle())
     expect(selectedTab()).toBe('sh 1')
     expect(request.mock.calls.some(([, method]) => method === 'term.open')).toBe(false)
@@ -74,7 +81,8 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
 
     await act(async () => { await vi.dynamicImportSettled() })
     const search = host.querySelectorAll<HTMLButtonElement>('[aria-label="搜索终端（Ctrl Shift F）"]')
-    const newTerminal = host.querySelector('[aria-label="新建终端"]')!
+    // 「＋」跟随新对话默认 Agent（默认 Codex，已启用且未确认不可用），普通 shell 改由下拉菜单新建。
+    const newTerminal = host.querySelector('[aria-label="在终端中启动 Codex"]')!
     expect(search).toHaveLength(1)
     expect(search[0]?.parentElement?.parentElement).toBe(newTerminal.parentElement)
     await act(() => search[0]?.click())
@@ -83,6 +91,16 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     await act(() => firstTab.click())
     expect(host.querySelectorAll('[aria-label="搜索终端（Ctrl Shift F）"]')).toHaveLength(1)
     expect(host.querySelector('[aria-label="搜索终端（Ctrl Shift F）"]')?.getAttribute('aria-expanded')).toBe('false')
+    // 侧栏点击在终端中运行的对话：选中对应标签。
+    await act(() => dock.focus({ ...project, termId: 'old' }))
+    expect(selectedTab()).toBe('sh 1')
+    expect(useTerminalDock.getState().focusRequest).toBeNull()
+    // 排在后面的隐藏标签页外壳同样铺满区域，必须不接收点击，否则会盖住当前终端和它的快捷键栏。
+    const shells = [...host.querySelectorAll('[data-terminal-input][aria-hidden]')].map((view) => view.parentElement!)
+    expect(shells.length).toBeGreaterThan(1)
+    expect(shells.map((shell) => shell.classList.contains('pointer-events-none')))
+      .toEqual(shells.map((shell) => shell.querySelector('[aria-hidden="true"][data-terminal-input]') !== null))
+    expect(shells.filter((shell) => !shell.classList.contains('pointer-events-none'))).toHaveLength(1)
     await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="bash 3"]')!.click())
 
     const scope = terminalScope(project.targetId, project.cwd)
@@ -90,6 +108,8 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="最大化终端面板"]')!.click())
     expect(host.querySelector('section')?.style.height).toBe('')
     await act(() => useCodex.setState({ currentCwd: '/another-project' }))
+    expect(host.querySelector('section')).toBeNull()
+    await act(() => dock.toggle())
     expect(host.querySelector('section')?.style.height).toBe('264px')
     await act(() => useCodex.setState({ currentCwd: project.cwd }))
     expect(host.querySelector('section')?.style.height).toBe('')
@@ -112,11 +132,265 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     expect(host.querySelector('button[data-qn-tip="sh 1"]')).toBeNull()
     expect(host.querySelector('button[data-qn-tip="zsh 2"]')).not.toBeNull()
     expect(selectedTab()).toBe('bash 1')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="在终端中启动 Codex"]')!.click())
+    expect(request).toHaveBeenCalledWith('host', 'term.open', { cwd: '/work', agent: { kind: 'codex' } })
+    // 预热只在标签提示里说明，标签上不常驻图标。
+    expect(host.querySelectorAll('[role="img"][aria-label="预热"]')).toHaveLength(0)
+    expect(host.querySelectorAll('button[data-qn-tip="新对话（由预热终端打开）"]')).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('同项目的聊天各自保留终端，切换时不会接回另一聊天正在启动的标签', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const existing: TermInfo = {
+    termId: 'project-shell', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs = [existing]
+  let finishStarting = () => {}
+  const starting = new Promise<void>((resolve) => { finishStarting = resolve })
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.open') {
+      const { termId, agent } = params as { termId: string; agent?: TermInfo['agent'] }
+      const info = { ...existing, termId, shell: '/bin/bash', agent, startedAt: tabs.length + 1 }
+      tabs.push(info)
+      if (agent) await starting
+      return info
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd,
+    currentThreadId: 'thread-a', currentAgent: 'codex', openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const pane = () => host.querySelector('section')
+  const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
+
+  try {
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    await act(() => openAgentTerminal(project.targetId, project.cwd, { kind: 'codex' }))
+    expect(request).toHaveBeenCalledWith('host', 'term.open', {
+      cwd: '/work', termId: expect.any(String), agent: { kind: 'codex' },
+    })
+    expect(pane()?.style.height).toBe('')
+
+    await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
+    expect(pane()?.classList.contains('hidden')).toBe(true)
+    await act(() => dock.toggle())
+    expect(pane()?.style.height).toBe('264px')
+    expect(selectedTab()).toBeUndefined()
+    await act(finishStarting)
+    expect(selectedTab()).toBeUndefined()
+    await act(() => dock.openNew(project))
+    expect(selectedTab()).toBe('bash 1')
+
+    await act(() => useCodex.setState({ currentThreadId: 'thread-a' }))
+    expect(pane()?.classList.contains('hidden')).toBe(false)
+    expect(selectedTab()).toBe('新对话')
+    expect(host.textContent).not.toContain('bash 1')
+    await act(() => useCodex.setState({ currentAgent: 'claude' }))
+    expect(pane()?.classList.contains('hidden')).toBe(true)
+    await act(() => useCodex.setState({ currentThreadId: null }))
+    await act(() => dock.toggle())
+    expect(selectedTab()).toBe('sh 1')
+    expect(host.textContent).not.toContain('新对话')
+    expect(host.textContent).not.toContain('bash 1')
+
+    // 显式从侧栏转到聊天 A 的终端时，只在项目草稿页接回该标签。
+    const agentTab = tabs.find((tab) => tab.agent)!
+    await act(() => useCodex.setState({ currentThreadId: 'thread-b', currentAgent: 'codex' }))
+    await act(() => dock.focus({ ...project, termId: agentTab.termId }))
+    expect(useCodex.getState().currentThreadId).toBeNull()
+    expect(selectedTab()).toBe('新对话')
+    await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
+    expect(selectedTab()).toBe('bash 1')
+    expect(host.textContent).not.toContain('Codex')
+    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
+    expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
+  } finally {
+    finishStarting()
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    localStorage.removeItem('qn-terminal-owners')
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('分屏组同时显示多块终端，可移出分屏，关闭一块时焦点交给相邻块', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const scope = terminalScope(project.targetId, project.cwd)
+  const make = (termId: string, startedAt: number): TermInfo => ({
+    termId, cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt,
+  })
+  const tabs = [make('a', 1), make('b', 2), make('c', 3)]
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.close') {
+      const index = tabs.findIndex((tab) => tab.termId === (params as { termId: string }).termId)
+      if (index !== -1) tabs.splice(index, 1)
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  // 保存的布局里还有已关闭的终端 gone，读取列表后应被清理。
+  useTerminalDock.setState({ preferences: { [scope]: { activeId: 'c', splits: [{ ids: ['c', 'a', 'gone'], direction: 'row' }] } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
+  const shownPanes = () => host.querySelectorAll('div[data-terminal-input][aria-hidden="false"]').length
+
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.toggle())
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(useTerminalDock.getState().preferences[scope]?.splits).toEqual([{ ids: ['c', 'a'], direction: 'row' }])
+    const group = host.querySelector('[role="group"][aria-label="分屏组"]')!
+    expect(Array.from(group.querySelectorAll('button[data-qn-tip]'), (item) => item.textContent)).toEqual(['sh 3', 'sh 1'])
+    expect(selectedTab()).toBe('sh 3')
+    expect(shownPanes()).toBe(2)
+
+    // 切到组外的标签只显示它一块。
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="sh 2"]')!.click())
+    expect(shownPanes()).toBe(1)
+    expect(host.querySelector('[aria-label="将当前终端移出分屏"]')).toBeNull()
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="sh 3"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="改为上下排列"]')!.click())
+    expect(useTerminalDock.getState().preferences[scope]?.splits?.[0]?.direction).toBe('column')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 3"]')!.click())
+    expect(selectedTab()).toBe('sh 1')
+    expect(useTerminalDock.getState().preferences[scope]?.splits).toEqual([])
+    expect(host.querySelector('[role="group"]')).toBeNull()
+    expect(shownPanes()).toBe(1)
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端标签右键菜单可关闭右侧与其他终端', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const base: TermInfo = {
+    termId: 'a', cwd: '/work', shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs = ['a', 'b', 'c'].map((termId, index) => ({ ...base, termId, startedAt: index + 1 }))
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.close') {
+      const index = tabs.findIndex((tab) => tab.termId === (params as { termId: string }).termId)
+      if (index !== -1) tabs.splice(index, 1)
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: 'host', currentCwd: '/work', currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const pick = async (tab: string, item: string) => {
+    const trigger = host.querySelector(`button[data-qn-tip="${tab}"]`)!.parentElement!
+    await act(() => trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === item)!
+    await act(() => entry.click())
+  }
+  const closed = () => request.mock.calls.filter(([, method]) => method === 'term.close').map(([, , params]) => (params as { termId: string }).termId)
+
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.toggle())
+    await act(async () => { await vi.dynamicImportSettled() })
+    await pick('sh 2', '关闭右侧终端')
+    expect(closed()).toEqual(['c'])
+    await pick('sh 1', '关闭其他终端')
+    expect(closed()).toEqual(['c', 'b'])
+    expect(host.querySelector('button[data-qn-tip="sh 2"]')).toBeNull()
+    expect(host.querySelector('button[data-qn-tip="sh 1"]')).not.toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；侧栏结束后同步移除', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const agentTerminals = useAgentTerminals.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const base: TermInfo = {
+    termId: 'shell', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs: TermInfo[] = [
+    base,
+    { ...base, termId: 'a1', startedAt: 2, agent: { kind: 'claude', sessionId: 's1' } },
+    { ...base, termId: 'a2', startedAt: 3, agent: { kind: 'claude', sessionId: 's2' } },
+  ]
+  request.mockImplementation(async (_targetId, method) => method === 'term.list' ? { terminals: [...tabs] } : {})
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const tabLabels = () => [...host.querySelectorAll('button[aria-pressed]')].map((button) => button.getAttribute('data-qn-tip'))
+
+  try {
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    await act(() => dock.focus({ ...project, termId: 'a1' }))
+    // 当前显示的 Agent 终端排在开头，另一个运行中的 Agent 终端只在侧栏出现。
+    expect(tabLabels()).toEqual(['新对话', 'sh 1'])
+    await act(() => dock.focus({ ...project, termId: 'shell' }))
+    expect(tabLabels()).toEqual(['sh 1'])
+    await act(() => dock.focus({ ...project, termId: 'a2' }))
+    expect(tabLabels()).toEqual(['新对话', 'sh 1'])
+    await act(() => useTerminalDock.getState().drop('host', 'a2'))
+    expect(tabLabels()).toEqual(['sh 1'])
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agentTerminals, true)
     request.mockReset()
     vi.unstubAllGlobals()
   }

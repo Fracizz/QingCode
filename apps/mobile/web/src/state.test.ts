@@ -47,10 +47,10 @@ describe('parseTargets / parseProjects', () => {
 
   it('透传电脑上是否已保存密码', () => {
     const targets = parseTargets([
-      { id: 'a', kind: 'ssh', name: 'a', host: 'h', port: 22, username: 'u', auth: { kind: 'password' }, hasSavedSecret: true },
+      { id: 'a', kind: 'ssh', name: 'a', host: 'h', port: 22, username: 'u', auth: { kind: 'password' }, hasSavedSecret: true, enabled: false },
       { id: 'b', kind: 'ssh', name: 'b', host: 'h', port: 22, username: 'u', auth: { kind: 'password' } },
     ])
-    expect(targets[0]).toMatchObject({ hasSavedSecret: true })
+    expect(targets[0]).toMatchObject({ hasSavedSecret: true, enabled: false })
     expect(targets[1]).not.toHaveProperty('hasSavedSecret')
   })
 
@@ -70,9 +70,9 @@ describe('parseTargets / parseProjects', () => {
 
   it('保留电脑已有的直连目标和地址，丢弃不需要的授权字段', () => {
     expect(parseTargets([
-      { id: 'direct-a', kind: 'direct', name: '直连工作机', host: 'fd00::1', port: 47390, fingerprint: FP },
+      { id: 'direct-a', kind: 'direct', name: '直连工作机', host: 'fd00::1', port: 47390, fingerprint: FP, enabled: false },
       { id: 'direct-b', kind: 'direct', name: '无效目标', host: 'host', port: 65536 },
-    ])).toEqual([{ id: 'direct-a', kind: 'direct', name: '直连工作机', host: 'fd00::1', port: 47390 }])
+    ])).toEqual([{ id: 'direct-a', kind: 'direct', name: '直连工作机', host: 'fd00::1', port: 47390, enabled: false }])
   })
 
   it('解析 key 认证与秒/毫秒时间戳', () => {

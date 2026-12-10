@@ -15,6 +15,7 @@ vi.mock('@xterm/xterm', () => ({
     options = { disableStdin: true }
     unicode = { activeVersion: '' }
     modes = { applicationCursorKeysMode: true }
+    parser = { registerOscHandler() { return { dispose() {} } } }
     loadAddon() {}
     open() {}
     dispose() {}
@@ -55,18 +56,19 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
   const host = document.createElement('div')
   const root = createRoot(host)
   const picker = () => host.querySelector<HTMLButtonElement>('button[aria-label="切换终端"]')!
+  const pickerName = () => picker().querySelector('.qn-terminal-picker-label > .truncate')?.textContent
 
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>)
+      root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>)
     })
-    expect(picker().textContent).toBe('终端 1')
+    expect(pickerName()).toBe('sh 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(0)
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
-    expect(picker().textContent).toBe('终端 2')
+    expect(pickerName()).toBe('sh 2')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'new', sinceSeq: 0 }, 'desktop')
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送 上方向键"]')!.click())
@@ -75,22 +77,22 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     await act(() => picker().click())
     const options = [...host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')]
     expect(options.map((option) => [option.textContent, option.getAttribute('aria-pressed')])).toEqual([
-      ['终端 1sh', 'false'], ['终端 2sh', 'true'],
+      ['sh 1sh', 'false'], ['sh 2sh', 'true'],
     ])
     await act(() => options[0]!.click())
     expect(host.querySelector('dialog')).toBeNull()
-    expect(picker().textContent).toBe('终端 1')
+    expect(pickerName()).toBe('sh 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
 
     await act(() => useApp.setState({ eventsConnected: false }))
     await act(() => useApp.setState({ eventsConnected: true }))
-    expect(picker().textContent).toBe('终端 1')
+    expect(pickerName()).toBe('sh 1')
     await act(() => picker().click())
     await act(() => host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')[1]!.click())
     await act(() => root.render(null))
-    await act(() => root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>))
+    await act(() => root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>))
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(1)
-    expect(picker().textContent).toBe('终端 2')
+    expect(pickerName()).toBe('sh 2')
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial, true)
@@ -118,7 +120,7 @@ it('新建失败后点重试，会再次请求新建终端', async () => {
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} />)
+      root.render(<TerminalPanel project={project} onClose={() => {}} />)
     })
     expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
@@ -152,7 +154,7 @@ it.each([
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} />)
+      root.render(<TerminalPanel project={project} onClose={() => {}} />)
     })
     expect(host.textContent).toContain(hint)
     expect(host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')?.disabled).toBe(true)
@@ -162,5 +164,85 @@ it.each([
     useApp.setState(initial, true)
     request.mockReset()
     vi.unstubAllGlobals()
+  }
+})
+
+it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const dialog = HTMLDialogElement.prototype
+  const dialogMethods = ['showModal', 'close'] as const
+  const descriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of dialogMethods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const initial = useApp.getState()
+  localStorage.clear()
+  const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const base: TermInfo = {
+    termId: 't1', cwd: project.path, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: false, alive: true, lastSeq: 0,
+    cols: 80, rows: 20, startedAt: 1,
+  }
+  let tabs = [1, 2, 3, 4].map((index) => ({ ...base, termId: `t${index}`, startedAt: index }))
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method, params) => {
+    if (method === 'mobile.term.list') return { terminals: [...tabs] }
+    if (method === 'mobile.term.close') {
+      tabs = tabs.filter((item) => item.termId !== params?.termId)
+      return {}
+    }
+    if (method === 'mobile.term.attach') return { ...tabs.find((item) => item.termId === params?.termId)!, mode: 'replay', chunks: [] }
+    return {}
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === text)!
+  const closed = () => request.mock.calls.filter(([, method]) => method === 'mobile.term.close').map(([, , params]) => params?.termId)
+  const openSwitch = () => act(() => host.querySelector<HTMLButtonElement>('button[aria-label="切换终端"]')!.click())
+
+  try {
+    await act(() => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true })
+      root.render(<TerminalPanel project={project} onClose={() => {}} />)
+    })
+    await openSwitch()
+    // 行内关闭先弹确认，取消后回到列表且不发请求。
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 2"]')!.click())
+    expect(host.textContent).toContain('关闭会终止「sh 2」。')
+    await act(() => button('取消').click())
+    expect(closed()).toEqual([])
+    expect(host.querySelectorAll('dialog button[aria-pressed]')).toHaveLength(4)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 2"]')!.click())
+    await act(() => button('关闭').click())
+    expect(closed()).toEqual(['t2'])
+    expect(host.querySelectorAll('dialog button[aria-pressed]')).toHaveLength(3)
+
+    // 管理模式勾选两项后批量关闭。
+    await act(() => button('管理').click())
+    const boxes = [...host.querySelectorAll<HTMLButtonElement>('dialog button[role="checkbox"]')]
+    await act(() => boxes[0]!.click())
+    await act(() => boxes[1]!.click())
+    await act(() => button('关闭所选（2）').click())
+    expect(host.textContent).toContain('关闭 2 个终端')
+    await act(() => button('关闭').click())
+    expect(closed()).toEqual(['t2', 't1', 't3'])
+    expect(host.querySelector('dialog')).toBeNull()
+
+    // 只剩一个时列表不再显示全部关闭；再开一个后可全部关闭。
+    tabs.push({ ...base, termId: 't5', startedAt: 5 })
+    await openSwitch()
+    await act(() => button('全部关闭').click())
+    await act(() => button('关闭').click())
+    expect(closed().slice(3).sort()).toEqual(['t4', 't5'])
+    expect(host.textContent).toContain('该项目还没有手机终端。')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+    dialogMethods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
   }
 })

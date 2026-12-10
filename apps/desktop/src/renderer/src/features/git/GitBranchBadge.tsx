@@ -27,9 +27,9 @@ export function GitBranchBadge({ targetId, cwd }: { targetId: string; cwd: strin
 
   return (
     <Tip label={upstream ? `${branch} · ${aheadBehindText(ahead, behind)}` : branch}>
-      <span className="inline-flex min-w-0 max-w-40 items-center gap-1 rounded-md bg-qn-fg/5 px-1.5 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:max-w-28"
+      <span className="inline-flex min-w-0 max-w-40 items-baseline gap-1 rounded-md bg-qn-fg/5 px-1.5 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:max-w-28"
         tabIndex={0}>
-        <GitBranch size={12} className="shrink-0" aria-hidden />
+        <GitBranch size={12} className="shrink-0 self-center" aria-hidden />
         <span className="truncate font-mono">{branch}</span>
         {badge && <span className="shrink-0 font-mono text-qn-accent">{badge}</span>}
       </span>

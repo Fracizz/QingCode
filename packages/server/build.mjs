@@ -9,8 +9,15 @@ import { prepareNodeRuntime } from '../../apps/desktop/build/prepare-node-runtim
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '../../apps/desktop')
 
-// 构建 ID 取产物内容哈希：先用占位符构建，再按内容哈希回填，同一份源码产物仍然可复现。
+// 构建 ID 取产物内容哈希：先用占位符构建，再按内容哈希回填，同一份源码的构建 ID 不变。
 const BUILD_ID_PLACEHOLDER = 'QN_BUILD_ID_PLACEHOLDER'
+// 构建时间在算完哈希后回填，不影响构建 ID；设置 SOURCE_DATE_EPOCH（秒）可得到逐字节一致的产物。
+const BUILT_AT_PLACEHOLDER = 'QN_BUILT_AT_PLACEHOLDER'
+
+function buildTime() {
+  const epoch = Number(process.env.SOURCE_DATE_EPOCH)
+  return Number.isSafeInteger(epoch) && epoch > 0 ? epoch * 1000 : Date.now()
+}
 
 export async function buildServerBundle(outDir, version) {
   const outFile = path.join(outDir, 'qn-server.cjs')
@@ -30,6 +37,7 @@ export async function buildServerBundle(outDir, version) {
       'import.meta.url': '__qn_import_meta_url',
       __QN_RELEASE_VERSION__: JSON.stringify(version),
       __QN_BUILD_ID__: JSON.stringify(BUILD_ID_PLACEHOLDER),
+      __QN_BUILT_AT__: JSON.stringify(BUILT_AT_PLACEHOLDER),
     },
     banner: {
       js: `/* qingcode-next server v${version} (protocol 1) */
@@ -42,15 +50,21 @@ const __qn_import_meta_url = require('node:url').pathToFileURL(__filename).href;
 
   const draft = await readFile(outFile, 'utf8')
   if (!draft.includes(BUILD_ID_PLACEHOLDER)) throw new Error('qn-server.cjs 中缺少构建 ID 占位符')
+  if (!draft.includes(BUILT_AT_PLACEHOLDER)) throw new Error('qn-server.cjs 中缺少构建时间占位符')
   const buildId = createHash('sha256').update(draft).digest('hex').slice(0, 12)
   const runtimeVersion = `${version}+${buildId}`
-  await writeFile(outFile, draft.replaceAll(BUILD_ID_PLACEHOLDER, buildId), 'utf8')
+  const builtAt = buildTime()
+  await writeFile(
+    outFile,
+    draft.replaceAll(BUILD_ID_PLACEHOLDER, buildId).replaceAll(BUILT_AT_PLACEHOLDER, String(builtAt)),
+    'utf8',
+  )
 
   const bytes = await readFile(outFile)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   await writeFile(
     path.join(outDir, 'qn-server.json'),
-    `${JSON.stringify({ version, runtimeVersion, sha256 }, null, 2)}\n`,
+    `${JSON.stringify({ version, runtimeVersion, builtAt, sha256 }, null, 2)}\n`,
     'utf8',
   )
   console.log(`built ${outFile} v${runtimeVersion} (${bytes.byteLength} bytes, sha256 ${sha256.slice(0, 12)})`)

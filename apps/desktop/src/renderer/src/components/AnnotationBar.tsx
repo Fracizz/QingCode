@@ -1,12 +1,8 @@
-import { useState } from 'react'
-import { ChevronRight, MessageSquareText, Trash2 } from 'lucide-react'
+import { useId, useState } from 'react'
+import { ChevronDown, MessageSquareText, Quote, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import {
-  annotationExcerpt,
-  annotationLabel,
-  quoteBlock,
-  type Annotation,
-} from '../lib/annotations'
+import { annotationLabel, type Annotation } from '../lib/annotations'
+import { Collapse } from './Collapse'
 import { IconButton } from './ui'
 
 export function AnnotationBar({
@@ -19,44 +15,49 @@ export function AnnotationBar({
   contentWidthClassName: string
 }) {
   const [open, setOpen] = useState(false)
+  const listId = useId()
   if (annotations.length === 0) return null
 
   return (
-    <div className="px-6 pt-1">
-      <div className={`mx-auto rounded-lg bg-qn-panel text-ui-sm ${contentWidthClassName}`}>
+    <div className="shrink-0 px-6 pt-1">
+      <div className={`mx-auto rounded-lg bg-qn-card text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}>
         <button
           type="button"
           aria-expanded={open}
-          className="group/disclosure flex min-h-8 w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-3 py-1 text-left text-qn-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
+          aria-controls={listId}
+          className="group/disclosure flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-3 py-1 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
           onClick={() => setOpen((value) => !value)}
         >
-          <span className="inline-flex items-center gap-1">
-            <ChevronRight size={12} className="text-qn-muted group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-90" aria-hidden />
-            {/* 线性图标与界面其他图标一致，不用彩色 emoji。 */}
-            <MessageSquareText size={13} strokeWidth={1.75} aria-hidden />
-            {annotationLabel(annotations.length)}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="inline-flex items-center gap-1 font-medium text-qn-text">
+              <MessageSquareText size={14} className="shrink-0 text-qn-muted" aria-hidden />
+              {annotationLabel(annotations.length)}
+            </span>
+            <span className="text-ui-xs text-qn-muted">{t('随下一条消息发送')}</span>
           </span>
-          <span className="text-qn-muted">{t('随下一条消息发送')}</span>
+          <ChevronDown size={14} className="shrink-0 text-qn-muted group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
         </button>
-        {open && (
-          <div className="qn-scroll max-h-40 space-y-2 overflow-y-auto px-3 pb-2 pt-1">
+        <Collapse id={listId} open={open}>
+          <ul className="qn-scroll max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pt-1 pb-2">
             {annotations.map((annotation) => (
-              <div key={annotation.id} className="flex items-start gap-2 rounded-lg bg-qn-inset p-2">
-                <div className="min-w-0 flex-1 wrap-anywhere">
-                  <div className="whitespace-pre-wrap font-mono text-ui-sm leading-4 text-qn-muted">
-                    {quoteBlock(annotationExcerpt(annotation, 200))}
+              <li key={annotation.id}>
+                <figure className="qn-sent-source relative pr-8">
+                  <figcaption className="qn-sent-label text-ui-xs"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <blockquote className="qn-sent-quote whitespace-pre-wrap">{annotation.quote}</blockquote>
+                  <IconButton label={t('删除注释')} size="sm" className="absolute top-1 right-1" danger onClick={() => onRemove(annotation.id)}>
+                    <X size={13} aria-hidden />
+                  </IconButton>
+                </figure>
+                {annotation.comment && (
+                  <div className="qn-sent-comment">
+                    <div className="qn-sent-label text-ui-xs">{t('评论')}</div>
+                    <p className="qn-sent-response whitespace-pre-wrap text-qn-text">{annotation.comment}</p>
                   </div>
-                  {annotation.comment && (
-                    <div className="mt-1 text-ui-sm">{annotation.comment}</div>
-                  )}
-                </div>
-                <IconButton label={t('删除注释')} size="sm" danger onClick={() => onRemove(annotation.id)}>
-                  <Trash2 size={13} />
-                </IconButton>
-              </div>
+                )}
+              </li>
             ))}
-          </div>
-        )}
+          </ul>
+        </Collapse>
       </div>
     </div>
   )

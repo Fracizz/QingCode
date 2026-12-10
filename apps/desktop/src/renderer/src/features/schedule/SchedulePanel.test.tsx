@@ -3,10 +3,14 @@ import type { ScheduleSummary } from '@qn/protocol'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { CodexRpc } from '@qn/codex-client'
 import { TooltipProvider } from '../../components/primitives'
+import { sessionKey } from '../../lib/agents'
+import { BackendCodexTransport } from '../../lib/codexTransport'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
+import { useSkills } from '../../store/skills'
 import { useTargets } from '../../store/targets'
 import { SchedulePanel } from './SchedulePanel'
 
@@ -70,11 +74,23 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => {} })
   seedProjects()
   const oldCodex = useCodex.getState()
+  const oldSkills = useSkills.getState()
+  const key = sessionKey('local', 'codex')
+  const transport = new BackendCodexTransport('local', 'codex', { onRecv: () => () => {}, send: async () => {} })
+  const rpc = new CodexRpc(transport)
+  const skill = { name: 'emop-backfill', path: '/other/.agents/skills/emop-backfill/SKILL.md' }
+  const request = vi.spyOn(rpc, 'request').mockImplementation(async (method) => ({
+    data: method === 'skills/list' ? [{ cwd: '/other', skills: [skill] }] : [],
+  }))
   const refreshThreads = vi.fn(async () => {})
   const list = (cwd: string, title: string) => ({ targetId: 'local', cwd, loading: false, error: null, threads: [
     { id: cwd, cwd, title, preview: '', agent: 'codex' as const, updatedAt: 0 },
   ] })
-  useCodex.setState({ refreshThreads, threadLists: {
+  useCodex.setState({ ensureOpen: vi.fn(async () => true), sessions: { [key]: {
+    key, targetId: 'local', agent: 'codex', rpc, transport, state: { threads: {} },
+    threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+    opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+  } }, refreshThreads, threadLists: {
     [threadListKey({ targetId: 'local', cwd: '/work' })]: list('/work', '工作对话'),
     [threadListKey({ targetId: 'local', cwd: '/other' })]: list('/other', '目标对话'),
   } })
@@ -125,7 +141,15 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     expect(feedback.textContent).toContain('请填写每次运行时要发送的提示词。')
     await enter(prompt, '   ')
     expect(save.disabled).toBe(true)
-    await enter(prompt, '检查进展')
+    await enter(prompt, '/emop 检查进展')
+    prompt.setSelectionRange(5, 5)
+    const selectSkill = [...dialog().querySelectorAll('button')].find((button) => button.textContent?.trim() === '选择技能')!
+    await act(async () => selectSkill.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    expect(request).toHaveBeenCalledWith('skills/list', { cwds: ['/other'] })
+    const skillOption = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((element) => element.textContent === '/emop-backfill')!
+    await act(() => skillOption.click())
+    expect(prompt.value).toBe('/emop-backfill 检查进展')
     const time = dialog().querySelector<HTMLInputElement>('input[placeholder="HH:MM"]')!
     expect(time.value).toBe('09:00')
     await enter(time, '24:00')
@@ -148,15 +172,18 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     expect(call).toHaveBeenCalledWith('server.req', expect.objectContaining({
       targetId: 'local', method: 'schedule.upsert',
       params: expect.objectContaining({
-        cwd: '/other', threadId: '/other', prompt: '检查进展', enabled: false,
+        cwd: '/other', threadId: '/other', prompt: '/emop-backfill 检查进展', skills: [skill], enabled: false,
         cadence: expect.objectContaining({ time: '23:59' }),
       }),
     }))
     expect(feedback.textContent).toContain('定时任务保存失败')
-    expect(prompt.value).toBe('检查进展')
+    expect(prompt.value).toBe('/emop-backfill 检查进展')
     expect(save.disabled).toBe(false)
     rejectSave = false
+    await enter(prompt, '检查进展')
     await act(async () => { save.click() })
+    expect(call.mock.calls.findLast(([, args]) => args.method === 'schedule.upsert')?.[1].params)
+      .toMatchObject({ prompt: '检查进展', skills: [] })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
@@ -164,6 +191,9 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
     useCodex.setState(oldCodex)
+    useSkills.setState(oldSkills)
+    rpc.dispose()
+    transport.dispose()
     call.mockReset()
     vi.unstubAllGlobals()
   }

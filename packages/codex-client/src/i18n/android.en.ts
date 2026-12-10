@@ -85,6 +85,7 @@ export default {
   '请先完成或取消当前下载': 'Finish or cancel the current download first',
   '当前设备无法打开系统文件保存界面': 'This device cannot open the system save dialog',
   '系统未返回可写入的位置': 'The system did not return a writable location',
+  '表格内容过长或格式不正确': 'The table is too large or its format is invalid',
   '下载分块大小不正确': 'Invalid download chunk size',
   '下载分块不是有效的 base64': 'The download chunk is not valid base64',
   '无法在下载目录创建文件，请检查存储空间': 'Cannot create the file in Downloads. Check free storage',

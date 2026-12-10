@@ -6,6 +6,7 @@ import { MOTION_SHORT, motionEnabled } from '../lib/motion'
 export function DialogFrame({
   open = true,
   onClose,
+  beforeClose,
   described,
   overlayClassName,
   className,
@@ -13,6 +14,8 @@ export function DialogFrame({
 }: Omit<ComponentPropsWithoutRef<typeof Dialog.Content>, 'onEscapeKeyDown' | 'onPointerDownOutside'> & {
   open?: boolean
   onClose?: () => void
+  /** Esc、遮罩或关闭按钮请求关闭前调用；返回 false 时保持打开（如有未保存的修改需要先确认）。 */
+  beforeClose?: () => boolean
   described?: boolean
   overlayClassName?: string
 }) {
@@ -26,6 +29,7 @@ export function DialogFrame({
   }, [])
   const requestClose = () => {
     if (!onClose || closing) return
+    if (beforeClose && !beforeClose()) return
     if (!motionEnabled()) {
       onClose()
       return

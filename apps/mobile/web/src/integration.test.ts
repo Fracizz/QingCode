@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { composeAttachmentText, insertImagePlaceholders } from '@qn/codex-client'
 import { ACCESS_PREFS_STORAGE_KEY, accessPreferenceKey } from './accessPrefs'
-import { archivedThreadKey, sessionKey } from './agents'
+import { AGENTS, archivedThreadKey, sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { buildConnectionInfo } from './link'
 import { MOCK_FP, MockNativePort } from './mock'
@@ -11,7 +11,7 @@ import { UNCONFIRMED_QUEUED_SEND } from './queuedSends'
 import { draftKey, parseConnections, serializeConnections } from './state'
 import { defaultAgentFor, displayedAccessMode, selectedAccessMode, selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
 import { EventStreamController } from './transport'
-import type { ProbeResult, Project } from './types'
+import type { AgentKind, ProbeResult, Project } from './types'
 import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useWorkspace } from './workspace'
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -302,6 +302,56 @@ describe('模拟网关全链路', () => {
     }
   })
 
+  it('项目对话列表跳过未找到的三种 Agent，保留其他打开错误', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const conn = {
+      id: 'missing-agents', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const before = useApp.getState()
+    const state = useApp.getState
+    const missing = {
+      codex: { code: 'internal', message: '未找到 codex 命令：请先安装 Codex CLI' },
+      claude: { code: 'agent_unavailable', message: '未找到 claude (/custom/claude)；请在目标机安装官方 Claude CLI' },
+      pi: { code: 'agent_unavailable', message: '未找到 pi；请先由用户本人在目标机安装并登录 pi' },
+    }
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method, params) => {
+      const request = params as { method?: string; params?: { agent: AgentKind } }
+      if (method === 'server.req' && request.method === 'codex.open' && request.params) {
+        const { code, message } = missing[request.params.agent]
+        throw Object.assign(new Error(message), { code })
+      }
+      throw new Error(`意外的请求 ${method}`)
+    })
+
+    try {
+      useApp.setState({ connections: [conn], activeId: conn.id, selectedTargetId: 'local', selectedProjectId: null,
+        agentSettings: { defaultAgent: 'codex', agents: {} }, sessions: {}, threads: [], eventsConnected: true, needsRepair: {} })
+      await state().refreshThreads()
+      expect(state()).toMatchObject({ threads: [], agentErrors: {}, threadsError: null, threadsLoading: false })
+      for (const agent of AGENTS) {
+        expect(state().sessions[sessionKey('local', agent)]).toMatchObject({
+          openError: missing[agent].message, openErrorCode: missing[agent].code,
+        })
+      }
+      rpc.mockClear()
+      await state().refreshThreads({ skipFailed: true })
+      expect(rpc).not.toHaveBeenCalled()
+      expect(state().agentErrors).toEqual({})
+      expect(state().threadsError).toBeNull()
+
+      missing.claude.message = 'Claude SDK 加载失败: test'
+      await state().refreshThreads()
+      expect(state().agentErrors).toEqual({ claude: missing.claude.message })
+      expect(state().threadsError).toBeNull()
+    } finally {
+      rpc.mockRestore()
+      useApp.setState(before)
+      setGateway(null)
+    }
+  })
+
   it('从剪贴板导入到流式回复都能走通', async () => {
     let port!: MockNativePort
     const gateway = createGateway((hub) => port = new MockNativePort(hub))
@@ -423,6 +473,18 @@ describe('模拟网关全链路', () => {
 
     state().requestConnect('ssh-93')
     expect(state().credential?.targetId).toBe('ssh-93')
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'ssh-93', enabled: false } })
+    expect(state().credential).toBeNull()
+    const disabledRpc = vi.spyOn(gateway, 'rpc')
+    state().requestConnect('ssh-93')
+    await state().connect('ssh-93', {})
+    expect(disabledRpc.mock.calls.some(([, method]) => method === 'target.connect')).toBe(false)
+    expect(state().notice).toContain('目标已禁用')
+    disabledRpc.mockRestore()
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'ssh-93', enabled: true } })
+
+    state().requestConnect('ssh-93')
+    expect(state().credential?.targetId).toBe('ssh-93')
     await state().submitCredentials('', false)
     await wait(320)
     expect(state().targetStates['ssh-93']?.state).toBe('ready')
@@ -441,9 +503,9 @@ describe('模拟网关全链路', () => {
     await state().selectProject('p-local')
     expect(state().sessions['codex:local']?.opened).toBe(true)
     expect(state().sessions['claude:local']?.opened).toBe(true)
-    // pi 打开失败只记在 pi 名下，Codex / Claude 的会话照常合并显示。
+    // pi 未安装时不提示，Codex / Claude 的会话照常合并显示。
     expect(state().sessions['pi:local']?.opened).toBe(false)
-    expect(state().agentErrors.pi).toContain('Pi')
+    expect(state().agentErrors.pi).toBeUndefined()
     expect(state().threadsError).toBeNull()
     expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
 
@@ -608,8 +670,8 @@ describe('模拟网关全链路', () => {
       clientUserMessageId: expect.any(String),
       input: [{ type: 'text', text: '你好', text_elements: [] }],
     })
-    // turn 完成后的后台刷新不重试打不开的 pi，但保留它的提示。
-    expect(state().agentErrors.pi).toContain('Pi')
+    // turn 完成后的后台刷新也不显示 pi 未安装的提示。
+    expect(state().agentErrors.pi).toBeUndefined()
     state().setAccessMode('auto')
     expect(selectedAccessMode(state())).toBe('auto')
     const callAccessRpc = gateway.rpc.bind(gateway)
@@ -973,6 +1035,22 @@ describe('模拟网关全链路', () => {
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
     await state().restoreConversation('local', codexThread)
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(codexThread)]))
+    archiveRpc.mockClear()
+    await expect(state().readStoragePath('local', codexThread)).resolves.toBe('C:\\Users\\demo\\.codex\\sessions\\rollout-t-demo.jsonl')
+    expect(archiveRpc).toHaveBeenCalledExactlyOnceWith(edited, 'codex.send', expect.objectContaining({
+      targetId: 'local', agent: 'codex', msg: expect.objectContaining({
+        method: 'thread/read', params: { threadId: codexThread.id, includeTurns: false },
+      }),
+    }))
+    archiveRpc.mockClear()
+    await expect(state().readStoragePath('local', { id: 'c-demo', agent: 'claude' }))
+      .resolves.toBe('C:\\Users\\demo\\.claude\\projects\\D--code-qingcode-next\\claude-session.jsonl')
+    expect(archiveRpc).toHaveBeenCalledExactlyOnceWith(edited, 'codex.send', expect.objectContaining({
+      targetId: 'local', agent: 'claude', msg: expect.objectContaining({
+        method: 'thread/read', params: { threadId: 'c-demo', includeTurns: false, qingcodeStoragePathOnly: true },
+      }),
+    }))
+    expect(state()).toMatchObject({ page: 'threads', selectedThreadId: null })
     await state().renameConversation('local', codexThread.id, '手机重命名的对话')
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining({ ...codexThread, title: '手机重命名的对话' })]))
     await state().archiveConversation('local', codexThread)
@@ -1125,6 +1203,13 @@ describe('模拟网关全链路', () => {
         await expect(state().openThread('c-demo', 'claude')).resolves.toBe(true)
         expect(disconnected.mock.calls.filter(([, method]) => method === 'target.connect')).toHaveLength(1)
         expect(state()).toMatchObject({ selectedThreadId: 'c-demo', openingThread: null, error: null })
+        // 模拟目标稍后才回到就绪，随后的会话恢复会重读当前对话；等它接回并补读完，再测「已加载对话立即切换」。
+        await vi.waitFor(() => {
+          const claude = state().sessions[sessionKey('local', 'claude')]
+          expect(state().targetStates.local?.state).toBe('ready')
+          expect(claude?.linkInterrupted).toBeFalsy()
+          expect(claude?.loadedThreads.has('c-demo')).toBe(true)
+        })
       } finally {
         disconnected.mockRestore()
       }

@@ -1,7 +1,7 @@
 /** getSessionMessages / listSessions 的历史 → v2 Thread/turns/items（纯函数）。 */
 import { emptyMapState, mapHistoryMessage } from './items'
 import { isForkNotice, peerMessage } from './injected'
-import { parseLocalCommand } from './localCommand'
+import { isLocalSlashCommand, parseLocalCommand } from './localCommand'
 import { userTaskNotification } from './taskNotification'
 import type { PlanStep, PlanTracker } from './plan'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
@@ -48,10 +48,12 @@ export function msToSeconds(value: unknown): number | undefined {
 
 export function sessionInfoToMeta(info: unknown, fallbackCwd: string): SessionMeta {
   const record = asRecord(info) ?? {}
+  const preview = [scalarText(record.summary), scalarText(record.firstPrompt)].find((text) => text && !isLocalSlashCommand(text)) ?? ''
   return {
     id: scalarText(record.sessionId),
     cwd: scalarText(record.cwd) || fallbackCwd,
-    preview: scalarText(record.summary) || scalarText(record.firstPrompt),
+    // SDK 在没有真实提问时以 /clear 等本地命令作标题：跳过它们，都没有就留空，由客户端显示默认名称。
+    preview,
     ...(typeof record.customTitle === 'string' ? { name: record.customTitle } : {}),
     ...(msToSeconds(record.createdAt) !== undefined
       ? { createdAt: msToSeconds(record.createdAt) }

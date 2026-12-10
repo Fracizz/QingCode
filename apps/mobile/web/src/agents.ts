@@ -1,5 +1,5 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
-import { readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, t, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
 import { byCreatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
 
@@ -46,6 +46,7 @@ export type MobileAgentSettings = {
   agentPresets?: AgentPresets
   agentAuthRuntimeIds?: true
   fastHistoryOpen?: true
+  fastHistoryRead?: true
   operationReceipts?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
@@ -56,8 +57,37 @@ export type MobileAgentSettings = {
   globalAccessModes?: GlobalAccessModes
   /** 电脑端设置的隐藏模型名单（只读）。 */
   hiddenModels?: HiddenModels
-  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>>>
+  /** 网关支持终端对话模式：带 Agent 启动终端、接管同项目 Agent 终端、上传附件。 */
+  agentTerminals?: true
+  /** 各 Agent 未设置时的默认入口；旧网关不下发，一律视为对话。 */
+  conversationDefaults?: Partial<Record<AgentKind, ConversationMode>>
+  /** 电脑已开启手机终端。 */
+  terminalEnabled?: boolean
+  /** 电脑终端快捷键栏的自定义键（只读）；手机终端在快捷键行末尾显示。 */
+  terminalKeys?: MobileTerminalKey[]
+  agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
+
+/** 电脑按“目标 × Agent”保存的偏好；conversationMode 缺省时按网关下发的各 Agent 默认入口。 */
+export type MobileTerminalKey = { name: string; text: string; enter: boolean }
+
+/** 只接受单行、无控制字符的文本，与电脑端校验一致；电脑端已经过滤，这里再防一次旧版或异常数据。 */
+export function parseTerminalKeys(value: unknown): MobileTerminalKey[] {
+  if (!Array.isArray(value)) return []
+  const keys: MobileTerminalKey[] = []
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.text !== 'string') continue
+    const { text } = item
+    if (!text.trim() || text.length > 200 || /[\x00-\x1f\x7f]/.test(text)) continue
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 24) : ''
+    keys.push({ name, text, enter: item.enter !== false })
+    if (keys.length >= 30) break
+  }
+  return keys
+}
+
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode }
+type ConversationMode = 'chat' | 'terminal'
 
 export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   if (!isRecord(value)) return null
@@ -65,11 +95,14 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   const raw = isRecord(value.agents) ? value.agents : {}
   for (const [targetId, entry] of Object.entries(raw)) {
     if (!isRecord(entry)) continue
-    const prefs: Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>> = {}
+    const prefs: Partial<Record<AgentKind, MobileAgentPrefs>> = {}
     for (const agent of AGENTS) {
       const item = entry[agent]
       if (isRecord(item) && typeof item.enabled === 'boolean') {
-        prefs[agent] = { enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}) }
+        prefs[agent] = {
+          enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}),
+          ...(item.conversationMode === 'terminal' || item.conversationMode === 'chat' ? { conversationMode: item.conversationMode } : {}),
+        }
       }
     }
     agents[targetId] = prefs
@@ -83,16 +116,23 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   const hiddenModels = sanitizeHiddenModels(value.hiddenModels)
   const agentPresets = sanitizeAgentPresets(value.agentPresets)
   const globalAccessModes = readGlobalAccessModes(value.globalAccessModes, value.globalAccessMode)
+  const terminalKeys = parseTerminalKeys(value.terminalKeys)
+  const conversationDefaults = parseConversationDefaults(value.conversationDefaults)
   return {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
     ...(isRecord(value.defaultAgents) ? { defaultAgents } : {}),
     ...(agentPresets ? { agentPresets } : {}),
     ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
+    ...(value.fastHistoryRead === true ? { fastHistoryRead: true } : {}),
     ...(value.operationReceipts === true ? { operationReceipts: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
     ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
+    ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
+    ...(conversationDefaults ? { conversationDefaults } : {}),
+    ...(typeof value.terminalEnabled === 'boolean' ? { terminalEnabled: value.terminalEnabled } : {}),
+    ...(terminalKeys.length ? { terminalKeys } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
     agents,
@@ -128,6 +168,16 @@ export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadS
     .sort((a, b) => byCreatedAt(a, b) || a.agent.localeCompare(b.agent))
 }
 
+/** 服务端列表里有名称或摘要；刚建好、摘要还没写入的会话只有「未命名对话」占位。 */
+export function hasListedTitle(thread: Pick<ThreadSummary, 'title' | 'preview'>): boolean {
+  return thread.preview.trim() !== '' || thread.title !== t('未命名对话')
+}
+
+/** 用本地首条消息补上空白行的标题和摘要，其余字段以服务端为准。 */
+export function withLocalTitle<T extends ThreadSummary>(row: T, local: Pick<ThreadSummary, 'title' | 'preview'>): T {
+  return { ...row, title: local.title, preview: local.preview }
+}
+
 /** 不同 Agent 的会话 id 各自独立，列表 key 必须带 agent。 */
 export function threadKey(agent: AgentKind, id: string): string {
   return `${agent}:${id}`
@@ -135,4 +185,24 @@ export function threadKey(agent: AgentKind, id: string): string {
 
 export function archivedThreadKey(desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>): string {
   return JSON.stringify([desktopId, targetId, thread.agent, thread.id])
+}
+
+/**
+ * 新建对话的入口：电脑把该目标该 Agent 设为终端、网关支持且 Agent 能在终端运行时返回 terminal。
+ * 旧电脑版本没有这些字段，一律走对话。
+ */
+export function agentConversationMode(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' {
+  if (!settings?.agentTerminals || !AGENT_CAPABILITIES[agent].terminalMode) return 'chat'
+  const mode = settings.agents[targetId]?.[agent]?.conversationMode ?? settings.conversationDefaults?.[agent]
+  return mode === 'terminal' ? 'terminal' : 'chat'
+}
+
+function parseConversationDefaults(value: unknown): MobileAgentSettings['conversationDefaults'] | undefined {
+  if (!isRecord(value)) return undefined
+  const defaults: NonNullable<MobileAgentSettings['conversationDefaults']> = {}
+  for (const agent of AGENTS) {
+    const mode = value[agent]
+    if (mode === 'chat' || mode === 'terminal') defaults[agent] = mode
+  }
+  return Object.keys(defaults).length ? defaults : undefined
 }

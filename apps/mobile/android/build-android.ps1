@@ -126,6 +126,7 @@ if ($legacySigner -notmatch '\A[0-9a-f]{64}\z') {
 $buildRoot = Join-Path $android 'build'
 $stage = Join-Path $buildRoot ('stage-' + [Guid]::NewGuid().ToString('N'))
 $classes = Join-Path $stage 'classes'
+$classArchive = Join-Path $stage 'classes.jar'
 $generatedJava = Join-Path $stage 'generated-java'
 $dexDir = Join-Path $stage 'dex'
 $apkAssets = Join-Path $stage 'apk-assets'
@@ -167,10 +168,11 @@ try {
     ForEach-Object { $_.FullName })
   Invoke-Tool $javac (@('--release', '17', '-encoding', 'UTF-8', '-Xlint:-options',
     '-cp', $androidJar, '-d', $classes) + $javaSources)
-  $classFiles = @(Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse -File |
-    ForEach-Object { $_.FullName })
-  if ($classFiles.Count -eq 0) { throw 'javac produced no class files' }
-  Invoke-Tool $d8 (@('--min-api', '26', '--lib', $androidJar, '--output', $dexDir) + $classFiles)
+  $firstClass = Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse -File | Select-Object -First 1
+  if (-not $firstClass) { throw 'javac produced no class files' }
+  # d8.bat 经 cmd.exe 启动，逐个传入类文件会超过 Windows 命令行长度上限。
+  Invoke-Tool $jar @('--create', '--file', $classArchive, '--no-manifest', '-C', $classes, '.')
+  Invoke-Tool $d8 @('--min-api', '26', '--lib', $androidJar, '--output', $dexDir, $classArchive)
   Invoke-Tool $jar @('uf', $unsigned, '-C', $dexDir, 'classes.dex')
   Add-WebAssets $unsigned $apkAssets
   Invoke-Tool $zipalign @('-f', '-p', '4', $unsigned, $aligned)

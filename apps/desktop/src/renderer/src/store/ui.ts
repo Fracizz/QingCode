@@ -4,7 +4,11 @@ import { transitionLayout } from '../lib/viewTransition'
 
 const LAYOUT_KEY = 'qn-layout'
 
-export type ThreadListReveal = { targetId: string; projectId: string; threadKey: string | null; focusProject?: boolean }
+export type ThreadListReveal = {
+  targetId: string; projectId: string; threadKey: string | null; focusProject?: boolean
+  /** 从终端标签定位：终端对话不是当前对话，按终端找对应的会话行或占位行。 */
+  termId?: string
+}
 
 type UiState = LayoutPrefs & {
   /** "添加项目"目录选择器：侧栏与欢迎页都能打开，所以放全局。 */
@@ -12,6 +16,8 @@ type UiState = LayoutPrefs & {
   /** 目录选择器要把项目加到哪个目标；为空时用当前活动目标。 */
   directoryPickerTarget: string | null
   threadListReveal: ThreadListReveal | null
+  /** 侧栏收起再展开时沿用已经应用的最近更新顺序。 */
+  recentProjectRecency: ReadonlyMap<string, number> | null
   setSidebarWidth: (width: number) => void
   toggleSidebar: () => void
   revealThreadList: (request: ThreadListReveal) => void
@@ -42,6 +48,7 @@ export const useUi = create<UiState>((set, get) => ({
   directoryPickerOpen: false,
   directoryPickerTarget: null,
   threadListReveal: null,
+  recentProjectRecency: null,
 
   setSidebarWidth: (width) => {
     const sidebarWidth = clampSidebarWidth(width, typeof window === 'undefined' ? undefined : window.innerWidth)

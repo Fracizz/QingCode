@@ -1,8 +1,9 @@
 import type { StoreApi } from 'zustand'
 import type {
   ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
-  SendMode, TrackedSteer, TurnOverrides, UserInput,
+  MessageRevisionMode, SendMode, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
+import { t, threadDisplayStatus } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import type { AccessAddress, AccessMemory, SessionAccessSelection } from '../features/access/accessModel'
 import { sessionKey, type AgentAvailability } from '../lib/agents'
@@ -23,7 +24,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
+  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -100,6 +101,8 @@ export type SideChatState = {
   /** 会话尚未建立时，先在侧聊显示首条消息。 */
   initialSend?: PendingUser
   ending?: boolean
+  /** 重启后按本机记录接回持久分支，正在读取分支历史。 */
+  restoring?: true
   firstMessage: string
   expired: boolean
   error: string | null
@@ -130,6 +133,23 @@ const noApprovals: readonly ApprovalView[] = []
 
 export function isMainChat(state: CodexState, { targetId, agent, threadId }: ChatAddress): boolean {
   return state.currentTargetId === targetId && state.currentAgent === agent && state.currentThreadId === threadId
+}
+
+/** 持久分支切到主区前须先处理的原因；没有阻碍时返回 null。 */
+export function sidePromotionBlock(side: SideChatState | undefined): string | null {
+  if (!side?.forked || !side.threadId) return t('临时对话不能在主区打开')
+  if (side.busy || side.ending || side.restoring) return t('请先等待当前操作结束')
+  // 主聊草稿只在输入框组件内，侧聊草稿无法带过去。
+  if (side.draft.trim() || side.attachments?.length || side.annotations.length) return t('请先发送或清空侧聊中未发送的内容')
+  return null
+}
+
+/** 某条主聊名下的侧聊是否正在运行，只看侧聊自己的会话状态，与主聊状态无关。 */
+export function sideChatRunning(state: CodexState, { targetId, agent, threadId }: ChatAddress): boolean {
+  const threads = state.sessions[sessionKey(targetId, agent)]?.state.threads
+  return Object.values(state.sideChats).some((side) => side.targetId === targetId && side.agent === agent
+    && side.parentThreadId === threadId && !!side.threadId && !side.expired
+    && threadDisplayStatus(threads, side.threadId) === 'running')
 }
 
 export function parentAddress(side: SideChatState): ChatAddress {
@@ -239,7 +259,8 @@ export type CodexState = {
   ensureOpen: (targetId: string, agent?: AgentKind) => Promise<boolean>
   /** force 为 true（用户点"重新检测"）时忽略失败冷却，重新打开所有 Agent。 */
   probeAgents: (targetId: string, force?: boolean) => Promise<void>
-  refreshThreads: (scope?: ThreadListScope) => Promise<void>
+  /** quiet：后台定期刷新已加载的列表时不切换 loading，内容不变就不发新状态。 */
+  refreshThreads: (scope?: ThreadListScope, options?: { quiet?: boolean }) => Promise<void>
   listArchivedThreads: (targetId: string, options?: {
     cwd?: string
     signal?: AbortSignal
@@ -249,6 +270,8 @@ export type CodexState = {
   restoreProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
   /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
   startDraft: (agent?: AgentKind) => void
+  /** 目标上新对话的默认 Agent（设置里的默认项，不可用时自动挑选）。 */
+  defaultAgentFor: (targetId: string) => AgentKind
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
   setDraftAgent: (agent: AgentKind) => void
   setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection, sideKey?: string) => void
@@ -262,8 +285,8 @@ export type CodexState = {
   dismissMissingThread: () => void
   /** 返回是否成功提交；失败时调用方要把输入框内容还回去。 */
   send: (text: string, options?: SendOptions) => Promise<boolean>
-  /** 修改已发送的消息后重发：支持回退的 Agent 在原会话截断历史，其他支持分支的 Agent 分出新会话。 */
-  sendRevision: (chat: ChatAddress, itemId: string, input: UserInput[]) => Promise<boolean>
+  /** 修改后在原对话重发。中断且无法回退时追加新轮次。 */
+  sendRevision: (chat: ChatAddress, itemId: string, input: UserInput[], options?: { mode?: MessageRevisionMode; sideKey?: string }) => Promise<boolean>
   /** 读取轮次外仍在运行的后台任务（重新打开会话或重连后）。 */
   refreshBackgroundTasks: (chat: ChatAddress) => Promise<void>
   stopBackgroundTask: (chat: ChatAddress, taskId: string) => Promise<boolean>
@@ -290,7 +313,10 @@ export type CodexState = {
   editSideAnnotation: (id: string, quote: string) => void
   removeSideAnnotation: (id: string) => void
   restartSideChat: () => Promise<void>
-  endSideChat: (discardUnsent?: boolean) => Promise<void>
+  /** 把当前侧聊的持久分支切到主区继续，成功后侧聊卸下。 */
+  promoteSideChat: () => Promise<boolean>
+  /** branch：持久分支关闭后保留在会话列表（keep），或按 Agent 能力删除或归档（remove）。 */
+  endSideChat: (discardUnsent?: boolean, branch?: 'keep' | 'remove') => Promise<void>
   setSideDraft: (draft: string) => void
   clearSideError: () => void
   closeSideChat: () => void

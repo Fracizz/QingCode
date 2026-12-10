@@ -9,7 +9,7 @@ import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
 import { useSkills } from '../skills'
-import { connectionRepairReason, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
+import { connectionRepairReason, errorCode, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
 import { EventStreamController, reconnectDelay } from '../transport'
 import type { AgentKind, Connection, ConnectionDraft, ConnectionStatus, ProbeResult } from '../types'
 import type { AppState, Page } from '../store'
@@ -165,7 +165,17 @@ export function createDesktopConnection({
     for (const session of Object.values(get().sessions)) session.transport.interruptReplay(session.opened)
   }
 
+  const setVersionError = (id: string, message?: string): void => {
+    if (get().connectionVersionErrors[id] === message) return
+    const connectionVersionErrors = { ...get().connectionVersionErrors }
+    if (message === undefined) delete connectionVersionErrors[id]
+    else connectionVersionErrors[id] = message
+    set({ connectionVersionErrors })
+    if (message && get().activeId === id && get().eventsConnected) controller?.wake(true)
+  }
+
   const markRepair = (id: string, reason: RepairReason, message: string): void => {
+    setVersionError(id)
     const showingCache = get().activeId === id && get().cachedConversation?.desktopId === id
     set((state) => {
       const active = state.activeId === id
@@ -193,6 +203,10 @@ export function createDesktopConnection({
     if (epoch !== desktopEpoch) return
     const active = activeConnection(get())
     if (active?.host !== conn.host || active.port !== conn.port || active.token !== conn.token) return
+    if (errorCode(err) === 'incompatible_protocol') {
+      setVersionError(conn.id, friendlyError(err, t('版本不兼容')))
+      return
+    }
     const reason = connectionRepairReason(err)
     if (reason) markRepair(conn.id, reason, friendlyError(err, t('请重新配对电脑')))
   }
@@ -298,7 +312,7 @@ export function createDesktopConnection({
       }
       const check = () => {
         const state = get()
-        if (!alive() || state.needsRepair[desktopId] || state.activeId !== desktopId) finish(false)
+        if (!alive() || state.needsRepair[desktopId] || state.connectionVersionErrors[desktopId] || state.activeId !== desktopId) finish(false)
         else if (state.eventsConnected) finish(true)
       }
       const unsubscribe = subscribe(check)
@@ -317,7 +331,7 @@ export function createDesktopConnection({
       const routeChanged = syncRouteForRetry?.() ?? false
       await controller?.retry(force || routeChanged)
       const current = get()
-      if (epoch !== desktopEpoch || activeConnection(current) !== conn || current.needsRepair[conn.id]) return false
+      if (epoch !== desktopEpoch || activeConnection(current) !== conn || current.needsRepair[conn.id] || current.connectionVersionErrors[conn.id]) return false
       if (!current.eventsConnected) {
         set({ eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : EVENTS_UNAVAILABLE_MESSAGE })
         return false
@@ -352,6 +366,7 @@ export function createDesktopConnection({
         }).catch(() => undefined)
         let syncing = Promise.resolve<unknown>(undefined)
         const hasDesktop = (state: AppState) => !!state.activeId && !state.needsRepair[state.activeId]
+          && !state.connectionVersionErrors[state.activeId]
         subscribe((state, previous) => {
           const active = hasDesktop(state)
           if (active === hasDesktop(previous)) return
@@ -438,9 +453,8 @@ export function createDesktopConnection({
         // 流仍有新近心跳就继续用，避免每次解锁、选图都整轮重连回放。
         // 浏览器切后台后可能暂停读取，久离仍强制重连。
         const keptAlive = !gateway.browser && keepBackgroundConnection() && !suspendedForBackground
-        const force = networkChanged || (gateway.browser
-          ? Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
-          : !keptAlive)
+        const longPause = Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
+        const force = networkChanged || (gateway.browser ? longPause : !keptAlive || (longPause && !get().eventsConnected))
         hiddenAt = null
         networkChanged = false
         const reconnecting = controller?.setForeground(true, force) ?? true
@@ -585,10 +599,11 @@ export function createDesktopConnection({
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
         onEvent: (event) => get().handleGatewayEvent(event),
         onOpen: (reconnected) => {
+          const conn = activeConnection(get())
+          if (conn && get().connectionVersionErrors[conn.id]) setVersionError(conn.id)
           if (reconnected || (get().page === 'chat' && get().selectedThreadId)) recoverSessions()
           set({ eventsConnected: true, eventsError: null })
           if (!inBackground()) resumeQueues()
-          const conn = activeConnection(get())
           if (conn && pendingRestore) void restoreSavedChat(conn)
         },
         onClose: () => {
@@ -598,6 +613,10 @@ export function createDesktopConnection({
           set({ eventsConnected: false })
         },
         onUnavailable: () => set({ eventsError: EVENTS_UNAVAILABLE_MESSAGE }),
+        onIncompatibleProtocol: (message) => {
+          const id = get().activeId
+          if (id) setVersionError(id, message)
+        },
         onRepair: (reason, message) => {
           const id = get().activeId
           if (id) markRepair(id, reason, message)
@@ -631,7 +650,7 @@ export function createDesktopConnection({
         const existing = connectionProbes.get(item)
         if (existing) return existing
         const { activeId, eventsConnected, needsRepair } = get()
-        if (reason === 'reuse' && (needsRepair[item.id] || (activeId === item.id && eventsConnected) ||
+        if (reason === 'reuse' && (needsRepair[item.id] || (activeId === item.id && eventsConnected && getGateway().browser) ||
           Date.now() - (lastProbeAt.get(item) ?? -Infinity) < CONNECTION_PROBE_MAX_AGE_MS)) return
         const task = (async () => {
           if (!get().needsRepair[item.id]) {
@@ -639,18 +658,22 @@ export function createDesktopConnection({
           }
           let status: ConnectionStatus = 'offline'
           let latencyMs: number | null = null
+          let versionError: string | undefined
           try {
             const started = performance.now()
-            const probe = await getGateway().probe(item.host, item.port)
+            const probe = await getGateway().probe(item.host, item.port, item.fp)
             status = normalizeFingerprint(probe.fingerprint) === item.fp ? 'online' : 'mismatch'
             if (status === 'online') latencyMs = Math.ceil(performance.now() - started)
-          } catch {
-            status = 'offline'
+          } catch (err) {
+            if (errorCode(err) === 'incompatible_protocol') {
+              versionError = friendlyError(err, t('版本不兼容'))
+            }
           }
           if (!get().connections.includes(item)) return
           lastProbeAt.set(item, Date.now())
           if (status === 'mismatch') markRepair(item.id, 'fingerprint', FINGERPRINT_MISMATCH_HINT)
           else if (!get().needsRepair[item.id]) {
+            if (status === 'online' || versionError) setVersionError(item.id, versionError)
             set((state) => ({
               connectionStatus: { ...state.connectionStatus, [item.id]: status },
               connectionLatencyMs: { ...state.connectionLatencyMs, [item.id]: latencyMs },
@@ -780,7 +803,7 @@ export function createDesktopConnection({
       const pending = { ...form, testing: true, error: null, fpMismatch: null, probe: null }
       set({ form: pending })
       try {
-        const result = await getGateway().probe(endpoint.host, endpoint.port)
+        const result = await getGateway().probe(endpoint.host, endpoint.port, fp)
         const actual = normalizeFingerprint(result.fingerprint)
         if (get().form !== pending) return
         if (actual === null) {
@@ -857,6 +880,7 @@ export function createDesktopConnection({
           connections, needsRepair, form: null, page: 'connections',
           connectionLatencyMs: { ...state.connectionLatencyMs, [conn.id]: null },
         }))
+        setVersionError(conn.id)
         void get().refreshStatuses('reuse')
         await get().activate(conn.id)
       } catch (err) {
@@ -888,6 +912,7 @@ export function createDesktopConnection({
         return
       }
       const changedEndpoint = updated.host !== previous.host || updated.port !== previous.port
+      if (changedEndpoint) setVersionError(updated.id)
       set((state) => ({
         connections, form: null, page: form.returnPage,
         ...(changedEndpoint ? { connectionLatencyMs: { ...state.connectionLatencyMs, [updated.id]: null } } : {}),
@@ -961,10 +986,12 @@ export function createDesktopConnection({
       delete needsRepair[id]
       set((state) => {
         const connectionStatus = { ...state.connectionStatus }
+        const connectionVersionErrors = { ...state.connectionVersionErrors }
         const connectionLatencyMs = { ...state.connectionLatencyMs }
         delete connectionStatus[id]
+        delete connectionVersionErrors[id]
         delete connectionLatencyMs[id]
-        return { connections, activeId, needsRepair, connectionStatus, connectionLatencyMs, page: wasActive ? 'connections' : state.page }
+        return { connections, activeId, needsRepair, connectionStatus, connectionVersionErrors, connectionLatencyMs, page: wasActive ? 'connections' : state.page }
       })
       try {
         await persistConnections(connections)

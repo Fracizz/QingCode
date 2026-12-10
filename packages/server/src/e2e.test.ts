@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { logId } from './log'
@@ -96,8 +97,8 @@ class Bridge {
     })
   }
 
-  async hello(token: string, protocol = PROTOCOL_VERSION, timeoutMs = 8000): Promise<Frame> {
-    this.send({ t: 'hello', protocol, token, client: { name: 'e2e', version: '0.0.1' } })
+  async hello(token: string, protocol = PROTOCOL_VERSION, timeoutMs = 8000, clientVersion = '0.0.1'): Promise<Frame> {
+    this.send({ t: 'hello', protocol, token, client: { name: 'e2e', version: clientVersion } })
     return this.take((f) => f.t === 'welcome' || f.t === 'error', timeoutMs)
   }
 
@@ -245,6 +246,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
 
     expect(await bridge.req('ping')).toMatchObject({ protocol: PROTOCOL_VERSION })
     expect((await bridge.req('fs.home')).path).toBeTypeOf('string')
+    // term.open 的 agent 是对象，应交给终端模块校验，而不是被当作 Agent 路由参数拒绝。
+    await expect(bridge.req('term.open', { cwd: root, agent: { kind: 'other' } })).rejects.toThrow(/agent\.kind/)
     bridge.close()
 
     for (const flag of ['--replace', '--force-replace']) {
@@ -304,6 +307,22 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(metrics.memoryUsed).toBeGreaterThanOrEqual(0)
     expect(metrics.memoryUsed).toBeLessThanOrEqual(os.totalmem())
   })
+
+  it('system.processes 返回 daemon 自身的进程占用，直连之外的客户端第二次采样带 CPU', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    await bridge.hello(token)
+    const first = await bridge.req('system.processes') as SystemProcessesResult
+    const second = await bridge.req('system.processes')
+    bridge.close()
+
+    expect(first.cpuUsage).toBeNull()
+    expect(first.server.processes).toBeGreaterThanOrEqual(1)
+    expect(first.server.memory).toBeGreaterThan(0)
+    expect(first.memoryTotal).toBe(os.totalmem())
+    expect(first.memoryMetric).toBe(process.platform === 'win32' ? 'working-set' : 'rss')
+    expect(first.terminals).toEqual([])
+    expect(second.memoryUsed).toBeGreaterThanOrEqual(0)
+  }, 30_000)
 
   it('读取插件状态不会启动 Codex', async () => {
     const bridge = new Bridge(bundle, stateDir)
@@ -741,8 +760,13 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     badToken.close()
 
     const badProtocol = new Bridge(bundle, stateDir)
-    expect(await badProtocol.hello(token, 2)).toMatchObject({ t: 'error', code: 'protocol' })
+    expect(await badProtocol.hello(token, 0)).toMatchObject({ t: 'error', code: 'protocol' })
     badProtocol.close()
+
+    // 协议按范围协商：更新的客户端得到双方都支持的最高协议号。
+    const newerProtocol = new Bridge(bundle, stateDir)
+    expect(await newerProtocol.hello(token, PROTOCOL_VERSION + 1)).toMatchObject({ t: 'welcome', protocol: PROTOCOL_VERSION })
+    newerProtocol.close()
 
     const second = spawnSync(
       process.execPath,
@@ -751,10 +775,22 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     )
     expect(second.status).toBe(0)
 
+    // 旧版客户端不能把较新的 daemon 降级，否则多台电脑会来回替换。
+    const older = new Bridge(bundle, stateDir)
+    expect((await older.hello(token, PROTOCOL_VERSION, 8000, '0.0.0')).t).toBe('welcome')
+    await expect(older.req('server.shutdown')).rejects.toThrow('已拒绝降级')
+    expect(await older.req('ping')).toMatchObject({ serverVersion: '0.0.1' })
+
     const bridge = new Bridge(bundle, stateDir)
     expect((await bridge.hello(token)).t).toBe('welcome')
     expect(await bridge.req('server.shutdown')).toEqual({})
+    // 其他连接在断开前收到原因；请求方已收到 res，不再重复通知。
+    expect(await older.take((frame) => frame.t === 'error')).toMatchObject({
+      code: 'server_restart', message: '目标机 Server 正在重启',
+    })
     await until(() => !alive(daemonPid), 5_000)
+    expect(bridge.all.some((frame) => frame.t === 'error')).toBe(false)
+    older.close()
     bridge.close()
   }, 60_000)
 })

@@ -10,7 +10,60 @@ import { useUi } from '../../store/ui'
 import { TooltipProvider } from '../primitives'
 import { MainHeader } from './MainHeader'
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 主聊顶栏依次显示项目、标题、状态和定位', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 点击刷新对话列表后，焦点回到菜单按钮且提示不重开', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useCodex.getState()
+  const refreshThreads = vi.fn(async () => {})
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const tooltip = () => document.querySelector('[role="tooltip"]')
+  try {
+    useCodex.setState({ currentTargetId: 'local', currentCwd: '/project', currentAgent: agent, refreshThreads })
+    await act(() => root.render(<TooltipProvider delayDuration={0}><MainHeader /></TooltipProvider>))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!
+    const hoverTrigger = () => act(() => {
+      trigger.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      return new Promise<void>((resolve) => setTimeout(resolve, 0))
+    })
+
+    await hoverTrigger()
+    expect(tooltip()?.textContent).toBe('对话操作')
+    await act(() => {
+      trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }))
+      trigger.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+      trigger.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body }))
+    })
+    expect(tooltip()).toBeNull()
+    const refresh = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === '刷新对话列表')
+    assert(refresh)
+    await act(() => refresh.click())
+    await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(trigger)) })
+    expect(refreshThreads).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(tooltip()).toBeNull()
+
+    await hoverTrigger()
+    expect(tooltip()?.textContent).toBe('对话操作')
+    await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const menu = document.querySelector('[role="menu"]')
+    assert(menu)
+    await act(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(trigger)) })
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(tooltip()).toBeNull()
+
+    await act(() => { trigger.blur(); trigger.focus() })
+    expect(tooltip()?.textContent).toBe('对话操作')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 主聊顶栏依次显示项目、标题和状态，点标题在侧栏定位', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useCodex.getState()
   const initialProjects = useProjects.getState()
@@ -33,16 +86,17 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊顶栏依次显示项目�
     })
     await act(() => root.render(<TooltipProvider><MainHeader /></TooltipProvider>))
 
-    const [projectLabel, titleButton, status, locateButton] = Array.from(host.firstElementChild!.children)
-    assert(projectLabel && titleButton && status && locateButton instanceof HTMLButtonElement)
+    const [projectLabel, titleButton, status] = Array.from(host.firstElementChild!.children)
+    assert(projectLabel && titleButton instanceof HTMLButtonElement && status)
     expect(projectLabel.textContent).toBe(project.name)
     expect(titleButton.textContent).toBe(title)
     expect(titleButton.getAttribute('data-qn-tip')).toContain(title)
     expect(status.getAttribute('role')).toBe('status')
     expect(status.textContent).toBe('运行中')
-    expect(locateButton.getAttribute('aria-label')).toBe(locateLabel)
+    expect(titleButton.getAttribute('aria-label')).toBe(`${locateLabel}：${title}`)
+    expect(host.querySelector(`button[aria-label="${locateLabel}"]`)).toBeNull()
 
-    await act(() => locateButton.click())
+    await act(() => titleButton.click())
     expect(useUi.getState().threadListReveal).toEqual({ targetId: scope.targetId, projectId: project.id, threadKey: threadKey(agent, id) })
   } finally {
     await act(() => root.unmount())

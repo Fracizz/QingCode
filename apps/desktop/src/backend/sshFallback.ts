@@ -23,12 +23,12 @@ export async function connectSshWithFallback(
   createSsh: LinkFactory<SshLinkContext>,
   createDirect: LinkFactory<DirectLinkContext>,
 ): Promise<TargetLink> {
-  const { target, credentials, gate, hooks, signal, forceReplace } = context
+  const { target, credentials, gate, hooks, signal, forceReplace, startup } = context
   const view = directViewOf(target)
   const token = credentials.directToken
   const ssh = () => createSsh({
     ...context,
-    gate: signal && !forceReplace ? { verify: (host, port, fingerprint) => gate.verify(host, port, fingerprint, false) } : gate,
+    gate: startup ? { verify: (host, port, fingerprint) => gate.verify(host, port, fingerprint, false) } : gate,
   })
   if (forceReplace) return ssh()
   if (view && token) {
@@ -49,7 +49,7 @@ export async function connectSshWithFallback(
         return await ssh()
       } catch (sshError) {
         signal?.throwIfAborted()
-        if (!signal) throw sshError
+        if (!startup) throw sshError
         throw new Error(`直连不可用（${reason}），SSH 也失败（${describe(sshError)}）`)
       }
     }

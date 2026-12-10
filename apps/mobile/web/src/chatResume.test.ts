@@ -97,6 +97,33 @@ it.each(['codex', 'claude', 'pi'] as const)('解锁后恢复 %s 对话，保留�
     await expect(advance(state().send(state().draftText))).resolves.toBe(true)
     expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '继续刚才的话题')).toHaveLength(1)
     expect(state().draftText).toBe('')
+
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(view()?.status).toBe('idle')
+    expect(state().queuedSends).toEqual({})
+    window.__qnNetworkLost?.()
+    expect(state().eventsConnected).toBe(false)
+    const desktopMessages = ['电脑离线期间第一轮', '电脑离线期间第二轮', '电脑离线期间第三轮']
+    for (const [index, text] of desktopMessages.entries()) {
+      await advance(actualRpc(conn, 'codex.send', { targetId: 'local', agent, msg: {
+        id: `desktop-${index}`, method: 'turn/start', params: { threadId: 't-demo', input: [{ type: 'text', text }] },
+      } }), 1500)
+    }
+    const desktopUsers = () => view()?.items.flatMap((item) => item.kind === 'user' && desktopMessages.includes(item.text) ? [item.text] : [])
+    expect(desktopUsers()).toEqual([])
+    const readsBeforeReconnect = historyReads
+    historyTimeouts = 1
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(historyReads).toBe(readsBeforeReconnect + 1)
+    expect(desktopUsers()).toEqual([])
+    await vi.advanceTimersByTimeAsync(1700)
+    expect(historyReads).toBe(readsBeforeReconnect + 2)
+    expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', eventsConnected: true })
+    expect(desktopUsers()).toEqual(desktopMessages)
+    for (const text of desktopMessages) {
+      expect(view()?.items.filter((item) => item.kind === 'agent' && item.text.startsWith(`收到：${text}`))).toHaveLength(1)
+    }
   } finally {
     await advance(state().removeConnection(conn.id))
     setGateway(null)

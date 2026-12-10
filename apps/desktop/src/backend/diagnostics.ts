@@ -4,6 +4,10 @@ import type { BackendEvents } from '../shared/backendApi'
 
 type Outcome = 'acknowledged' | 'agent_error' | 'send_failed' | 'timeout' | 'disconnected'
 type Complete = (outcome: Outcome, code?: number) => void
+export type MobileRecoveryPhase = 'codex.open' | 'codex.attach' | 'mobile.history.open' | 'mobile.history.read'
+const mobileRecoveryCodes = new Set([
+  'timeout', 'not_connected', 'disconnected', 'response_too_large', 'invalid_response', 'invalid_params', 'forbidden', 'internal',
+])
 const turnKey = (targetId: string, agent: AgentKind, id: JsonRpcId) => JSON.stringify([targetId, agent, id])
 
 export class BackendDiagnostics {
@@ -25,8 +29,17 @@ export class BackendDiagnostics {
     else this.logger.info(event)
   }
 
-  retry(id: string, attempt: number, delayMs: number): void {
-    this.logger.info(`target.reconnect target=${logId(id)} attempt=${attempt} delayMs=${delayMs}`)
+  retry(id: string, attempt: number, delayMs: number, reason?: string): void {
+    const cause = reason ? ` reason=${reason}` : ''
+    this.logger.info(`target.reconnect target=${logId(id)} attempt=${attempt} delayMs=${delayMs}${cause}`)
+  }
+
+  mobileRecovery(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void {
+    // 只记录网关阶段和已知错误码，目标响应、地址和对话内容不进入诊断日志。
+    const result = errorCode === undefined ? 'ok' : mobileRecoveryCodes.has(errorCode) ? errorCode : 'other'
+    const entry = `mobile.recovery phase=${phase} outcome=${result} elapsedMs=${Math.round(elapsedMs)}`
+    if (errorCode === undefined) this.logger.info(entry)
+    else this.logger.warn(entry)
   }
 
   startTurn(source: 'desktop' | 'mobile', targetId: string, agent: AgentKind, msg: unknown, timeoutMs: number): Complete | undefined {

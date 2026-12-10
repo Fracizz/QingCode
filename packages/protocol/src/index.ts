@@ -1,4 +1,6 @@
-export { PROTOCOL_VERSION, MAX_FRAME_BYTES } from './constants'
+export { PROTOCOL_VERSION, MIN_CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, MAX_FRAME_BYTES } from './constants'
+export { acceptServerProtocol, describeServerProtocolIssue, isProtocolNumber, negotiateClientProtocol } from './protocolCompat'
+export type { ProtocolCompat, ProtocolIssue } from './protocolCompat'
 export { FrameError, encodeFrame, FrameDecoder } from './frame'
 export {
   BINARY_SAMPLE_BYTES, MAX_BASE64_READ_BYTES, MAX_UTF8_READ_BYTES,
@@ -49,6 +51,10 @@ export type {
   ServerMethod,
   ServerParams,
   ServerResult,
+  UiNotifyParams,
+  UiOpenParams,
+  UiNotifyEvt,
+  UiOpenEvt,
   ThreadUnreadEntry,
   ThreadUnreadEvent,
   ThreadAttentionEntry,
@@ -57,11 +63,16 @@ export type {
 
 export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities, PiExtensionUi } from './agents'
+export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId } from './agentTerminal'
+export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 export {
   AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
   agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
 } from './agentInstall'
 export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
+export { AGENT_UPDATES_CACHE_MS, AGENT_UPDATES_FAILURE_CACHE_MS, AGENT_UPDATE_TIMEOUT_MS } from './agentUpdates'
+export type { AgentUpdateInfo, AgentUpdateMethod, AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
+export type { ProcessAgentEntry, ProcessTerminalEntry, ProcessUsage, SystemProcessesResult } from './systemProcesses'
 export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 export * from './usageReports'
@@ -105,11 +116,18 @@ export type {
   TermSnapshot,
   TermAttachParams,
   TermAttachResult,
+  TermActivityEvt,
+  TermAgentState,
+  TermAgentBlockKind,
+  TermAgentStatus,
+  TermUrlEvt,
   TermDataEvt,
   TermExitEvt,
   TermResizedEvt,
   TermErrorEvt,
+  TermHibernateParams,
 } from './workspace'
+export { TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERM_HIBERNATE_MAX_MS } from './workspace'
 
 export {
   DIRECT_CODE_PREFIX,
@@ -126,14 +144,23 @@ export { redact } from './redact'
 
 export type {
   ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
-  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSummary,
+  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSkill, ScheduleSummary,
 } from './schedule'
-export { defaultScheduleAccess, parseScheduleAccess, parseScheduleModel, scheduleAccessModes, SCHEDULE_MODEL_MAX } from './schedule'
+export {
+  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleModel,
+  scheduleAccessModes, scheduleSkillsInPrompt, SCHEDULE_MODEL_MAX,
+} from './schedule'
 
 export {
   MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS,
-  isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
+  isOfflinePluginTool, isPluginManagementMethod, offlinePluginAssetName, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
 } from './plugins'
+export { isUpdateDownloadHost } from './appUpdates'
+export type { UpdateSource } from './appUpdates'
+export {
+  AUTO_INSTALL_PLUGINS, autoInstallPlugin, isAutoInstallPluginTool, pluginDownloads, pluginReleaseTag,
+} from './pluginCatalog'
+export type { AutoInstallPluginTool, PluginDownload } from './pluginCatalog'
 export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'
 
 export {
