@@ -454,8 +454,9 @@ export interface RemainingWindowPart {
 }
 
 /**
- * 紧凑胶囊按窗口逐项展示剩余额度，最紧张的排最前，用户一眼先看到快用完的那个窗口。
- * 剩余相同时保持 primary 在前（sort 稳定）。
+ * 紧凑胶囊按窗口逐项展示剩余额度，固定 primary（5h）在前、secondary（周）在后。
+ * 不按剩余排序：两窗口剩余接近时顺序会随刷新来回跳，用户难以按位置辨认；
+ * 最紧张的窗口已由圆环和各窗口着色提示。
  */
 export function remainingWindowParts(snapshot: RateLimitSnapshot | null | undefined): RemainingWindowPart[] {
   if (!snapshot) return []
@@ -469,5 +470,4 @@ export function remainingWindowParts(snapshot: RateLimitSnapshot | null | undefi
       remaining: Math.round(remainingQuotaPercent(value.usedPercent)),
       usedPercent: value.usedPercent,
     }] : [])
-    .sort((a, b) => a.remaining - b.remaining)
 }

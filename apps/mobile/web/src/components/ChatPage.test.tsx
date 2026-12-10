@@ -90,8 +90,9 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
     expect(spinner()).toBeNull()
     expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
-    const received = applyNotification(start, { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', completedAtMs: 123,
-      item: { id: 'remote-message', clientId: null, type: 'userMessage', content: [{ type: 'text', text: pending.text, text_elements: [] }] } } })
+    const echo: ServerNotification = { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', completedAtMs: 123,
+      item: { id: 'remote-message', clientId: null, type: 'userMessage', content: [{ type: 'text', text: pending.text, text_elements: [] }] } } }
+    const received = applyNotification(start, echo)
     await act(() => useApp.setState({ sessions: { [key]: { ...session, state: received } } }))
     expect(host.querySelectorAll('.qn-user-bubble')).toHaveLength(1)
     expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
@@ -101,14 +102,61 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
     await act(() => useApp.setState({ sessions: { [key]: { ...session, state: start } } }))
     expect(bubble()).toBeNull()
     expect(progress()).toBeNull()
-    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: received } } }))
-    expect(bubble()?.closest('.qn-message-enter')).toBeNull()
-    expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    // 思考条目在手机上隐藏，即使它先到也不能单独显示回复进度。
+    const thinking = applyNotification(start, { method: 'item/started', params: { threadId: 'thread', turnId: 'turn', startedAtMs: 100,
+      item: { type: 'reasoning', id: 'reasoning', summary: [], content: [] } } })
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: thinking } } }))
+    expect(bubble()).toBeNull()
+    expect(progress()).toBeNull()
+    const active = thinking.threads.thread!
+    const withHistory: typeof thinking = { threads: { thread: {
+      ...active, items: [{ kind: 'user', id: 'older-message', text: '上一轮消息' }, ...active.items],
+    } } }
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: withHistory } } }))
+    expect(bubble()?.textContent).toBe('上一轮消息')
+    expect(progress()).toBeNull()
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: applyNotification(withHistory, echo) } } }))
+    const echoedBubble = host.querySelectorAll('.qn-user-bubble').item(1)
+    expect(echoedBubble?.textContent).toBe('首条消息')
+    expect(echoedBubble?.closest('.qn-message-enter')).toBeNull()
+    expect(echoedBubble?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   } finally {
     await act(() => root.unmount())
     host.remove()
     useApp.setState(initial, true)
     rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('首发待核对时可以从提示打开原对话', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const project = { id: 'project', targetId: 'local', name: '项目', path: '/project', lastOpenedAt: 0 }
+  const pending = { createId: 'create', sendId: 'send', createAttempt: 'legacy' as const, threadId: 'original',
+    text: '首条消息', error: '发送结果待核对', annotations: [], attachments: [], delegate: false,
+    prefs: { model: null, effort: null, serviceTier: null } }
+  const continueLocalDraftConversation = vi.fn(async () => true)
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', activeId: 'desktop', selectedLocalDraftId: 'draft', selectedThreadId: null,
+        selectedTargetId: 'local', selectedProjectId: project.id, selectedAgent: 'claude', projects: [project],
+        localDrafts: { draft: { id: 'draft', desktopId: 'desktop', fp: 'fp', project, agent: 'claude', pending } },
+        continueLocalDraftConversation })
+      root.render(<ChatPage />)
+    })
+    expect(host.querySelector('.qn-user-bubble')?.textContent).toBe('首条消息')
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent === '打开原对话')
+    expect(button).toBeDefined()
+    await act(() => button!.click())
+    expect(continueLocalDraftConversation).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
     vi.unstubAllGlobals()
   }
 })
@@ -278,6 +326,7 @@ it('手机 /model 复用模型列表，模型按钮随速度档位显示对应�
     await act(() => {
       useApp.setState({
         activeId: 'speed-test-desktop', selectedAgent: 'codex', selectedTargetId: 'local', selectedThreadId: 'speed-test',
+        eventsConnected: true,
         draftText: '', setDraftText: (draftText) => useApp.setState({ draftText }),
         modelPrefs: {}, sessions: { [session.key]: session }, loadModels,
         models: { [session.key]: { models, loading: false, error: null } },
@@ -364,7 +413,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
 
 it.each([
   { agent: 'codex', storagePath: ['复制对话存储路径'] },
-  { agent: 'claude', storagePath: [] },
+  { agent: 'claude', storagePath: ['复制对话存储路径'] },
   { agent: 'pi', storagePath: ['复制对话存储路径'] },
 ] as const)('手机版 $agent 的对话菜单保留项目工具和复制操作', async ({ agent, storagePath }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -1064,7 +1113,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('修改后开始')
     expect(sendRevision).not.toHaveBeenCalled()
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
-    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [])
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [], 'revert')
     expect(host.querySelector('dialog')).toBeNull()
     expect(host.querySelector('.qn-turn-interrupted button')).toBeNull()
     await act(() => useApp.setState({ queuedSends: {
@@ -1119,6 +1168,24 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     const error = host.querySelector('[role="alert"]')?.textContent
     expect(error).toContain('模型服务暂时不可用（503）')
     expect(error).toContain('upstream down')
+
+    const image = { type: 'image' as const, url: 'data:image/png;base64,cGljdHVyZQ==' }
+    const first: ThreadView = {
+      ...thread, id: 'claude-thread', status: 'error', activity: 'interrupted', activeTurnId: null,
+      items: [{ kind: 'user', id: 'first', text: '拉取代码', inputExtras: [image] }],
+      turns: [{ id: 'first-turn', ...stopped, itemIds: ['first'] }],
+    }
+    await act(() => useApp.setState({ selectedAgent: 'claude', selectedThreadId: first.id, draftText: '另一条草稿',
+      sessions: { 'claude:local': { ...session, agent: 'claude', key: 'claude:local', state: { threads: { [first.id]: first } } } },
+    }))
+    const firstEdit = continueButton()?.parentElement?.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')
+    expect(firstEdit).toBeDefined()
+    await act(() => firstEdit?.click())
+    expect(host.querySelector('dialog')?.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('拉取代码')
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'append')
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-composer textarea')?.value).toBe('另一条草稿')
   } finally {
     copyError.mockRestore()
     await act(() => root.unmount())

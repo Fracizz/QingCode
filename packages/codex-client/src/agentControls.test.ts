@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  backgroundTaskProgressLabel, backgroundTaskRows, backgroundTaskTypeLabel, listBackgroundTasks, listMcpStatus, listSlashCommands, mergeSlashCommands, parseBackgroundTasks,
+  backgroundTaskDetails, backgroundTaskProgressLabel, backgroundTaskRows, backgroundTaskTypeLabel, listBackgroundTasks, listMcpStatus, listSlashCommands, mergeSlashCommands, parseBackgroundTasks,
   rewindFiles, stopBackgroundTask, supportsMcpStatus,
 } from './agentControls'
 import type { CodexRpcLike } from './api'
 import {
-  applyBackgroundTaskList, applyNotification, emptyState, failActiveThreads, loadThread, type ConversationState,
+  applyBackgroundTaskList, applyNotification, emptyState, failActiveThreads, loadThread, type ConversationState, type ItemView,
 } from './conversation'
 import type { ServerNotification } from './codex-types'
 import { sessionDisplayStatus, sessionStatus } from './threadStatus'
@@ -54,6 +54,24 @@ it('MCP 状态保留旧版 Claude 的工具数，并用固定状态表示 Codex 
 })
 
 describe('后台任务', () => {
+  it('详情只显示明确关联的条目或同一次任务运行的输出', () => {
+    const active = { active: true, connected: true, stopping: false }
+    const command: ItemView = { kind: 'command', id: 'c1', command: '构建', output: '当前进程', status: 'inProgress' }
+    const other = { ...command, id: 'c2', output: '同名命令' }
+    expect(backgroundTaskDetails({ ...task, itemId: 'c1' }, [command, other], 'codex', active).output).toBe('当前进程')
+    expect(backgroundTaskDetails({ ...task, itemId: 'c1' }, [other], 'codex', active).output).toBeUndefined()
+    expect(backgroundTaskDetails(task, [command], 'codex', active).output).toBeUndefined()
+    const record: ItemView = { kind: 'backgroundTask', id: 'n', taskId: 'build', runId: 'old',
+      status: 'completed', summary: '完成', result: '原始结果' }
+    expect(backgroundTaskDetails({ ...task, runId: 'new' }, [record], 'claude', active)).toMatchObject({
+      label: '运行中', output: undefined, finished: false,
+    })
+    expect(backgroundTaskDetails({ ...task, runId: 'old' }, [record], 'claude', { ...active, active: false })).toMatchObject({
+      label: '已完成', output: '原始结果', finished: true,
+    })
+    expect(backgroundTaskDetails(task, [record], 'claude', { ...active, active: false }).label).toBe('已结束')
+  })
+
   it('后台任务先展示父任务，再展示子任务，并保留缺少父项的旧数据', () => {
     const child = { id: 'test', parentTaskId: task.id, type: 'local_bash', description: '测试',
       progress: { summary: '正在验证', lastTool: 'Bash', toolCalls: 2 } }

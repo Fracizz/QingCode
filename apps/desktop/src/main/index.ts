@@ -19,7 +19,11 @@ import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
 import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
+import { registerAppMetricsHandler } from './appMetrics'
 import { registerSecretHandlers } from './secrets'
+import { registerTerminalClipboard } from './terminalClipboard'
+import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
+import { BackendRestartThrottle } from './restartGuard'
 
 addEnglishMessages(nodeMessages)
 
@@ -33,7 +37,8 @@ if (process.platform === 'win32' && !isDev) {
   app.setPath('userData', userData)
 }
 const appRoot = app.getAppPath()
-const preloadPath = join(appRoot, 'out', 'preload', 'index.cjs')
+const preloadDirectory = join(appRoot, 'out', 'preload')
+const preloadPath = join(preloadDirectory, 'index.cjs')
 const backendPath = join(appRoot, 'out', 'main', 'backend.js')
 const rendererHtml = join(appRoot, 'out', 'renderer', 'index.html')
 // 打包后 resourcesPath 下由 electron-builder 放 server/，开发时直接用仓库内 resources/。
@@ -50,6 +55,10 @@ let windowReady = false
 let shuttingDown = false
 let smokeTimer: NodeJS.Timeout | null = null
 let restartTimer: NodeJS.Timeout | null = null
+const backendRestartThrottle = new BackendRestartThrottle()
+// 崩溃记录与防休眠在 app ready 后（userData 路径确定后）创建。
+let crashLog: ReturnType<typeof createCrashLog> | null = null
+let keepAwake: ReturnType<typeof createPowerControl>['keepAwake'] | null = null
 let tray: Tray | null = null
 let trayHintShown = false
 
@@ -96,6 +105,7 @@ function startBackend(): void {
   child = forked
   childSpawned = false
   registerSecretHandlers(forked)
+  registerAppMetricsHandler(forked)
 
   forked.on('spawn', () => {
     childSpawned = true
@@ -105,18 +115,21 @@ function startBackend(): void {
       forked.postMessage({ type: 'port' }, [port])
     }
   })
-  forked.on('exit', () => {
+  forked.on('exit', (code) => {
     if (child === forked) {
       child = null
       childSpawned = false
     }
     if (shuttingDown) return
+    // 60 秒内最多快速重启 5 次，超出后退避 30 秒再试，避免 backend 启动即崩时空转。
+    const decision = backendRestartThrottle.decide()
+    crashLog?.record({ type: 'backend', reason: 'exit', exitCode: code, action: decision.throttled ? 'backoff' : 'restart' })
     if (restartTimer) clearTimeout(restartTimer)
     restartTimer = setTimeout(() => {
       restartTimer = null
       startBackend()
       if (windowReady) createChannel()
-    }, 500)
+    }, decision.delayMs)
   })
 }
 
@@ -142,7 +155,7 @@ const CHROME_SYMBOL = '#a1a1aa'
 // 与 styles.css 各主题的 --color-qn-chrome 保持一致，系统窗口按钮区才不会出现色块。
 const THEME_CHROME: Record<string, { color: string; symbolColor: string }> = {
   dark: { color: CHROME_COLOR, symbolColor: CHROME_SYMBOL },
-  gray: { color: '#232427', symbolColor: '#b4b4b8' },
+  gray: { color: '#1c2128', symbolColor: '#9aa6b2' },
   light: { color: '#ebebeb', symbolColor: '#4a4a4a' },
 }
 const TITLEBAR_HEIGHT = 38
@@ -193,11 +206,17 @@ function createWindow(): void {
     if (!window.isDestroyed() && !window.isVisible()) window.show()
   }, 3000)
   if (isDev) installDevShortcuts(window)
+  if (crashLog) installRendererRecovery(window, crashLog, () => shuttingDown)
 
   window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
     // 文件预览会加载子框架，后端端口仍属于应用主文档。
-    if (isMainFrame && !isSameDocument) windowReady = false
+    if (isMainFrame && !isSameDocument) {
+      windowReady = false
+      // 主文档重载后 renderer 状态已重置，防休眠由新页面按需重新申请。
+      keepAwake?.release()
+    }
   })
+  window.webContents.on('render-process-gone', () => keepAwake?.release())
   window.webContents.on('did-finish-load', () => {
     windowReady = true
     createChannel()
@@ -222,6 +241,7 @@ function createWindow(): void {
   window.on('closed', () => {
     if (win === window) win = null
     windowReady = false
+    keepAwake?.release()
   })
 
   const devUrl = process.env['ELECTRON_RENDERER_URL']
@@ -264,13 +284,21 @@ function updateTrayMenu(): void {
 
 function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
-  registerBrowserPreviewIpc(() => win)
-  ipcMain.handle('terminal:readClipboard', (event) => {
+  registerBrowserPreviewIpc(() => win, preloadDirectory)
+  registerTerminalClipboard(() => win)
+  // 防休眠：renderer 在有对话轮次或 Agent 终端工作期间发 true（每 2 分钟重发），否则发 false；
+  // 主进程只负责持有/释放，10 分钟没收到 true 自动释放。
+  ipcMain.on('power:setKeepAwake', (event, active: unknown) => {
+    if (typeof active !== 'boolean' || !win || event.sender !== win.webContents) return
+    keepAwake?.set(active)
+  })
+  // Electron 45 的 clipboard.readText() 返回 Promise；ipcMain.handle 会等待它。
+  ipcMain.handle('terminal:readClipboard', async (event): Promise<string> => {
     const frame = event.senderFrame
     if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {
       throw new Error('Invalid terminal clipboard request')
     }
-    return clipboard.readText()
+    return await clipboard.readText()
   })
   ipcMain.handle('link:openExternal', async (event, href: unknown) => {
     const frame = event.senderFrame
@@ -380,6 +408,7 @@ function registerIpc(): void {
 
 app.on('before-quit', () => {
   shuttingDown = true
+  keepAwake?.release()
   if (restartTimer) clearTimeout(restartTimer)
   tray?.destroy()
   tray = null
@@ -397,6 +426,16 @@ if (!app.requestSingleInstanceLock()) {
     // 自绘标题栏，不要系统菜单栏（Alt 也不会唤出）；复制粘贴等编辑快捷键由 Chromium 原生处理。
     // macOS 的 Cmd+C/V/Q 依赖应用菜单，只在其他平台去掉。
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+    crashLog = createCrashLog()
+    registerChildProcessLogging(crashLog)
+    const power = createPowerControl({
+      // 休眠期间 TCP 多半已失效，通知 backend 立即检查并重连，而不是等心跳超时。
+      onResume: () => {
+        if (child && childSpawned) child.postMessage({ type: 'resume' })
+      },
+    })
+    keepAwake = power.keepAwake
+    power.registerResume()
     registerIpc()
     startBackend()
     if (!smoke) createTray()

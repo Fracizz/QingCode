@@ -125,7 +125,8 @@
   border-radius: 999px;
   background: var(--color-qn-status-dock);
   box-shadow: var(--qn-float-shadow);
-  max-height: 180px;
+  /* 子代理、任务清单、后台任务与待回答最多四项。 */
+  max-height: 230px;
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -260,7 +261,7 @@
   position: absolute;
   top: 8px;
   right: 8px;
-  color: var(--color-qn-accent);
+  color: var(--color-qn-ok);
 }
 
 /* 工具步骤：一行紧凑摘要，点开看细节。 */
@@ -377,6 +378,15 @@
 .qn-chat-surface .qn-diff-preview {
   font-size: max(8px, calc(var(--chat-font, 16px) - 2px));
   line-height: 1.5;
+}
+
+.qn-dialog.qn-table-preview[data-placement="full"] > .qn-dialog-panel {
+  overflow: hidden;
+}
+
+.qn-table-preview > .qn-dialog-panel > :first-child {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
 /* 消息区其余文字保持原有层级，按所选字号与默认 14px 的差值一起增减，最小 8px。 */

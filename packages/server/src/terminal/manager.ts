@@ -1,7 +1,14 @@
 // 终端托管：终端归 daemon 所有、与连接解耦；连接只是订阅者。
+// 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
+import { TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
+  TermActivityEvt,
+  TermAgentInfo,
+  TermAgentStatus,
+  TermAgentLaunch,
   TermAttachResult,
   TermDataEvt,
   TermErrorEvt,
@@ -11,23 +18,125 @@ import type {
   TermOpenResult,
   TermResizedEvt,
   TermSnapshot,
+  TermUrlEvt,
 } from './types'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
+import { TerminalActivity } from './activity'
+import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
+import { AgentStatusInference } from './agentInference'
+import { ClaudeHookTracker, claudeHookCwd, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
+import { createClaudeVersionProbe } from './claudeVersion'
+import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
+import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
+import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
   MAX_WRITE_QUEUE_BYTES,
   buildEnv,
   defaultShell,
   generateTermId,
   termError,
   type OpenRequest,
+  type PrewarmRequest,
 } from './logic'
+import {
+  PREWARM_TTL_MS,
+  ROAMING_CD_TIMEOUT_MS,
+  ROAMING_RESUME_TIMEOUT_MS,
+  ROAMING_GRACE_MS,
+  ROAMING_KEY,
+  ROAMING_MIN_AGE_MS,
+  ROAMING_QUIET_MS,
+  ROAMING_SUBMIT_DELAY_MS,
+  ROAMING_WAIT_MS,
+  ROAMING_WAIT_POLL_MS,
+  agentSpec,
+  claimSpec,
+  desiredSpecs,
+  diffSpecs,
+  hasVisibleText,
+  isExpired,
+  isRoamingAgent,
+  isTrustPrompt,
+  needsUser,
+  planDeclarations,
+  prewarmPathKey,
+  prewarmRetryDelay,
+  roamingCdCommand,
+  roamingMoveConfirmed,
+  roamingResumeCommand,
+  roamingResumeSpec,
+  terminalPlainText,
+  type PrewarmDeclarationState,
+} from './prewarm'
 import { createDefaultResolver } from './posix'
+import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from './agentLaunch'
 
 const FLUSH_DELAY_MS = 8
 const EXITED_RETENTION_MS = 10 * 60 * 1000
 const MAX_TERMINALS = 32
+/** 有 Agent 终端运行中时，按此间隔检查是否转为空闲。 */
+const ACTIVITY_TICK_MS = 1000
+
+/** 声明里的一个规格：普通 Shell 或某 Agent 的常驻启动计划。 */
+interface PrewarmTarget {
+  spec: string
+  agent?: TermAgentLaunch
+}
+
+interface PrewarmDeclaration {
+  key: string
+  cwd: string
+  plans: PrewarmTarget[]
+  declaredAt: number
+  expireTimer: ReturnType<typeof setTimeout> | null
+}
+
+/** 续接原会话：切换目录后输入的命令与要等到的会话 id。 */
+interface RoamingResume {
+  sessionId: string
+  command: string
+}
+
+interface RoamingCandidate {
+  entries: Map<string, PrewarmEntry>
+  entry: PrewarmEntry
+  spec: string
+  command: string
+  resume?: RoamingResume
+}
+
+interface ReservedRoaming {
+  term: Terminal
+  command: string
+  resume?: RoamingResume
+}
+
+/** 跨项目条目的声明：由哪些项目声明过，全部撤销后延迟关闭。 */
+interface RoamingState {
+  owners: Set<string>
+  graceTimer: ReturnType<typeof setTimeout> | null
+}
+
+interface PrewarmEntry {
+  key: string
+  spec: string
+  cwd: string
+  agent?: TermAgentLaunch
+  term: Terminal | null
+  spawning: boolean
+  failures: number
+  retryTimer: ReturnType<typeof setTimeout> | null
+  /** 跨项目条目：最近一次输出时刻、是否已确认专用目录的信任提示、是否卡在需要用户处理的提示 */
+  lastOutputAt?: number
+  trustAnswered?: boolean
+  blocked?: boolean
+  /** 最近输出的纯文本尾部，用于识别提示 */
+  tail?: string
+}
 
 export interface TerminalManagerOptions {
   resolveBackend?: PtyBackendResolver
@@ -42,6 +151,18 @@ export interface TerminalManagerOptions {
   bufferBytes?: number
   /** cwd 不存在或不是目录时抛 WorkspaceError */
   checkCwd?: (cwd: string) => Promise<void>
+  /** 终端对话模式的可执行文件解析与会话 id 生成（测试注入） */
+  agentLaunch?: Partial<AgentLaunchDeps>
+  /** 跨项目 CLI 预热的专用空目录；不设则所有 Agent 都按项目预热 */
+  roamingDir?: string
+  /** Agent 终端空闲休眠时长，0 关闭；缺省 30 分钟，客户端可经 term.hibernate 修改 */
+  hibernateMs?: number
+  /** 确保专用目录存在（测试注入） */
+  ensureRoamingDir?: (dir: string) => Promise<void>
+  /** Claude 终端的状态 Hook 通道；不设则只靠 OSC 7501 与输出推断 */
+  claudeHooks?: ClaudeHookChannel
+  /** 读取 Claude CLI 版本，决定登记哪些 Hook（测试注入）；缺省按可执行文件探测并缓存 */
+  claudeVersion?: (file: string | null) => Promise<string | undefined>
 }
 
 interface Terminal {
@@ -65,6 +186,45 @@ interface Terminal {
   exit: TermExitInfo | null
   exitedAt: number | null
   snapshot: TermSnapshot | null
+  agent?: TermAgentInfo
+  /** 隐藏的预热终端：不出现在 term.list，也不能按 id attach/write */
+  hidden: boolean
+  prewarmEntry: PrewarmEntry | null
+  /** 由预热领取而来 */
+  prewarmed?: true
+  /** 跨项目领取切换目录期间观察输出 */
+  watcher?: (text: string) => void
+  /** 跨项目续接期间等待 CLI 换到原会话：会话跟随后调用 */
+  sessionWatcher?: () => void
+  /** Agent 终端的运行状态（按输出节奏推断） */
+  activity: TerminalActivity
+  /** 没有自报时的推断：标题标记、对话框文字与一轮完成 */
+  inference: AgentStatusInference
+  /** CLI 自报的 OSC 7501 根记录；有记录时以它为准 */
+  program: ProgramStatusTracker
+  /** Claude 经 HTTP Hook 上报的状态；收到过 Hook 时优先于其他来源 */
+  hooks: ClaudeHookTracker
+  /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
+  hookLease: ClaudeHookLease | null
+  /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
+  statusKey: string
+  /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
+  lastActiveAt: number
+  /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
+  hibernating?: true
+  /** CLI 里 /clear、/resume 结束了 agent 记录的会话、新 id 还没到：期间不休眠，免得接回旧会话 */
+  sessionStale?: true
+  /** Claude 在 CLI 里 /cd 后的当前目录（由 Hook 上报），与 cwd 相同时不记录 */
+  agentCwd?: string
+  /** 输出里发现的本地服务地址（非隐藏终端） */
+  urls: LocalUrlTracker
+}
+
+async function defaultEnsureRoamingDir(dir: string): Promise<void> {
+  await fsp.mkdir(dir, { recursive: true })
+  const stat = await fsp.lstat(dir)
+  // 专用目录必须是真实目录：链接可能指向用户项目，CLI 会在那里启动。
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw termError('params', '预热目录不是普通目录')
 }
 
 async function defaultCheckCwd(cwd: string): Promise<void> {
@@ -77,10 +237,22 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
   if (!stat.isDirectory()) throw termError('params', 'cwd 不是目录')
 }
 
+/** 状态的比较键；无状态为空串。 */
+function statusKey(status: TermAgentStatus | undefined): string {
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source]) : ''
+}
+
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>()
   private readonly opening = new Map<string, Promise<Terminal>>()
+  private readonly prewarmDeclarations = new Map<string, PrewarmDeclaration>()
+  private readonly prewarmEntries = new Map<string, Map<string, PrewarmEntry>>()
   private readonly watchedContexts = new WeakSet<WorkspaceContext>()
+  /** 关心终端列表的连接：运行状态变化要让侧栏等未接回终端的界面也能看到。 */
+  private readonly listeners = new Set<WorkspaceContext>()
+  private activityTimer: ReturnType<typeof setInterval> | null = null
+  private hibernateTimer: ReturnType<typeof setInterval> | null = null
+  private hibernateMs: number
   private resolveBackend: PtyBackendResolver
   private readonly env: NodeJS.ProcessEnv
   private readonly now: () => number
@@ -90,6 +262,12 @@ export class TerminalManager {
   private readonly maxTerminals: number
   private readonly bufferBytes: number | undefined
   private readonly checkCwd: (cwd: string) => Promise<void>
+  private readonly agentLaunch: Partial<AgentLaunchDeps>
+  private readonly roamingDir: string | undefined
+  private readonly ensureRoamingDir: (dir: string) => Promise<void>
+  private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
+  private readonly claudeHooks: ClaudeHookChannel | null
+  private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -103,6 +281,25 @@ export class TerminalManager {
     this.maxTerminals = options.maxTerminals ?? MAX_TERMINALS
     this.bufferBytes = options.bufferBytes
     this.checkCwd = options.checkCwd ?? defaultCheckCwd
+    this.agentLaunch = options.agentLaunch ?? {}
+    this.roamingDir = options.roamingDir
+    this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
+    this.claudeHooks = options.claudeHooks ?? null
+    this.claudeVersion = options.claudeVersion ?? createClaudeVersionProbe()
+    this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
+  }
+
+  /** 设置空闲休眠时长（毫秒，0 关闭），对已在运行的终端同样生效；返回生效值。 */
+  setHibernate(idleMs: number): { idleMs: number } {
+    this.hibernateMs = idleMs
+    if (idleMs > 0) {
+      for (const term of this.terminals.values()) if (term.agent && term.proc) this.ensureHibernateTimer()
+    } else this.stopHibernateTimer()
+    return { idleMs }
+  }
+
+  private agentLaunchDeps(): AgentLaunchDeps {
+    return { ...defaultAgentLaunchDeps(this.env, defaultShell(this.env)), ...this.agentLaunch }
   }
 
   /** T31：Windows 上换成 ConPTY 解析器（可在内部回退到默认解析器）。 */
@@ -133,13 +330,19 @@ export class TerminalManager {
         return { ...this.info(existing), created: false }
       }
     }
+    // 先领取同 cwd 同规格的隐藏终端；任何失败都回退为正常 spawn，不让打开终端因预热失败而失败。
+    const claimed = this.claimPrewarmed(req, ctx)
+    if (claimed) return { ...claimed, created: true }
     // 从这里到 opening.set 之间不能有 await，否则同 termId 的并发 open 会各起一个终端。
     if (this.activeCount >= this.maxTerminals) {
       throw termError('term_limit', `同时运行的终端已达上限 ${this.maxTerminals}`)
     }
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
-    const pending = this.spawn(id, req)
+    const roaming = this.reserveRoaming(req)
+    const pending = roaming
+      ? this.relocateOrSpawn(id, req, roaming)
+      : this.roamingPending(req) ? this.awaitRoamingOrSpawn(id, req) : this.spawn(id, req)
     this.opening.set(id, pending)
     let term: Terminal
     try {
@@ -159,7 +362,13 @@ export class TerminalManager {
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
+    term.activity.input(this.now())
+    term.lastActiveAt = this.now()
+    const text = data.toString('utf8')
+    term.inference.input(text)
+    term.hooks.input(text)
     term.proc.write(data)
+    if (term.agent) this.refreshStatus(term)
     return { acceptedBytes: data.byteLength }
   }
 
@@ -216,14 +425,30 @@ export class TerminalManager {
     return { stored: true }
   }
 
-  list(): { terminals: TermInfo[] } {
+  list(ctx?: WorkspaceContext): { terminals: TermInfo[] } {
+    if (ctx) this.listen(ctx)
     // 主动关闭后仍等进程退出以发送 term.exit，但终端列表已无需恢复它。
     return { terminals: [...this.terminals.values()].filter((term) => !term.closing).map((term) => this.info(term)) }
   }
 
-  /** daemon 退出时调用：结束全部终端（PTY 宿主在控制通道断开时也会自行收尾）。 */
+  /** 只读：system.processes 用。terminals 为存活终端，spare 为预热中的隐藏终端 pid。 */
+  processRoots(): { terminals: Array<{ termId: string; pid: number | null; cwd: string; agent?: AgentKind }>; spare: number[] } {
+    const terminals = [...this.terminals.values()]
+      .filter((term) => !term.closing && term.proc !== null)
+      .map((term) => ({ termId: term.id, pid: term.pid, cwd: term.cwd, ...(term.agent ? { agent: term.agent.kind } : {}) }))
+    const spare: number[] = []
+    for (const entries of this.prewarmEntries.values()) {
+      for (const entry of entries.values()) if (typeof entry.term?.pid === 'number') spare.push(entry.term.pid)
+    }
+    return { terminals, spare }
+  }
+
+  /** daemon 退出时调用：结束全部终端与全部预热条目（PTY 宿主在控制通道断开时也会自行收尾）。 */
   shutdown(): void {
     this.stopped = true
+    if (this.activityTimer) clearInterval(this.activityTimer)
+    this.activityTimer = null
+    this.stopHibernateTimer()
     for (const term of this.terminals.values()) {
       if (term.flushTimer) clearTimeout(term.flushTimer)
       if (term.retentionTimer) clearTimeout(term.retentionTimer)
@@ -231,21 +456,49 @@ export class TerminalManager {
       term.proc?.kill()
     }
     this.terminals.clear()
+    this.clearPrewarm()
+    this.claudeHooks?.close()
   }
 
-  private async spawn(id: string, req: OpenRequest): Promise<Terminal> {
+  private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
-    const shell = req.shell ?? defaultShell(this.env)
-    const proc = await backend.spawn({
-      shell,
-      args: req.args,
-      cwd: req.cwd,
-      cols: req.cols,
-      rows: req.rows,
-      env: buildEnv(this.env, req.env, req.cols, req.rows),
-    })
+    // Claude 的 Hook 事件先于终端对象到达也无妨：只有启动时的 SessionStart，会话 id 与启动时一致，丢弃即可。
+    let hookTarget: Terminal | null = null
+    const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
+      ? await this.leaseClaudeHooks(req.agent, (event) => {
+        if (hookTarget?.proc) this.onClaudeHook(hookTarget, event)
+      })
+      : req.agent?.kind === 'pi' && this.claudeHooks?.leasePi
+        ? await this.claudeHooks.leasePi((event) => {
+          if (hookTarget?.proc) this.followAgentSession(hookTarget, 'pi', event.sessionId)
+        }).catch(() => null)
+        : null
+    let plan
+    try {
+      plan = req.agent ? planAgentLaunch(req.agent, this.agentLaunchDeps(), hookLease ?? undefined) : null
+    } catch (error) {
+      hookLease?.release()
+      throw error
+    }
+    const shell = plan?.shell ?? req.shell ?? defaultShell(this.env)
+    const args = plan?.args ?? req.args
+    let proc: PtyProcess
+    try {
+      proc = await backend.spawn({
+        shell,
+        args,
+        cwd: req.cwd,
+        cols: req.cols,
+        rows: req.rows,
+        env: buildEnv(this.env, { ...req.env, ...plan?.env }, req.cols, req.rows),
+      })
+    } catch (error) {
+      hookLease?.release()
+      throw error
+    }
     if (this.stopped) {
+      hookLease?.release()
       proc.kill()
       throw termError('term_spawn_failed', 'daemon 正在退出')
     }
@@ -253,7 +506,8 @@ export class TerminalManager {
       id,
       cwd: req.cwd,
       shell,
-      args: req.args,
+      args,
+      ...(plan ? { agent: plan.info } : {}),
       backend: proc.backend,
       supportsResize: proc.supportsResize,
       pid: proc.pid,
@@ -270,14 +524,31 @@ export class TerminalManager {
       exit: null,
       exitedAt: null,
       snapshot: null,
+      hidden: prewarmEntry !== null,
+      prewarmEntry,
+      activity: new TerminalActivity(),
+      inference: new AgentStatusInference(),
+      program: new ProgramStatusTracker(),
+      hooks: new ClaudeHookTracker(),
+      hookLease,
+      statusKey: '',
+      lastActiveAt: this.now(),
+      urls: new LocalUrlTracker(),
     }
-    this.terminals.set(id, term)
+    hookTarget = term
+    term.statusKey = statusKey(this.status(term))
+    // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
+    if (!term.hidden) this.register(term)
     proc.onData((chunk) => this.onData(term, chunk))
     proc.onExit((exit) => this.onExit(term, exit))
     return term
   }
 
   private onData(term: Terminal, chunk: Buffer): void {
+    if (term.watcher) term.watcher(chunk.toString('utf8'))
+    const entry = term.prewarmEntry
+    if (term.hidden && entry?.key === ROAMING_KEY) this.observeRoaming(entry, term, chunk)
+    this.observeOutput(term, chunk)
     for (const ready of term.coalescer.push(chunk)) this.emitChunk(term, ready)
     if (term.coalescer.pendingBytes > 0 && !term.flushTimer) {
       term.flushTimer = setTimeout(() => {
@@ -286,6 +557,139 @@ export class TerminalManager {
       }, this.flushDelayMs)
       term.flushTimer.unref?.()
     }
+  }
+
+  /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
+  private observeOutput(term: Terminal, chunk: Buffer): void {
+    const text = chunk.toString('utf8')
+    const seen = term.program.feed(text)
+    if (seen.query) this.answerProgramQuery(term)
+    let changed = seen.changed
+    if (!term.hidden) {
+      term.lastActiveAt = this.now()
+      if (term.agent) {
+        if (term.activity.output(this.now()) !== null) changed = true
+        if (term.activity.busy) this.ensureActivityTimer()
+        if (term.inference.output(term.agent.kind, text, term.activity.busy)) changed = true
+      }
+      for (const found of term.urls.feed(text)) this.emitUrl(term, found)
+    }
+    if (changed) this.refreshStatus(term)
+  }
+
+  /** 应答终端能力查询。直接写 PTY，不经 write()：应答不是用户输入，不能计入 activity.input。 */
+  private answerProgramQuery(term: Terminal): void {
+    const proc = term.proc
+    const reply = Buffer.from(PROGRAM_STATUS_QUERY_REPLY)
+    if (!proc || term.closing || proc.pendingWriteBytes() + reply.byteLength > MAX_WRITE_QUEUE_BYTES) return
+    try {
+      proc.write(reply)
+    } catch {
+      // PTY 刚好退出：onExit 会收尾，应答丢失无碍
+    }
+  }
+
+  /**
+   * 状态合并：Claude 的 Hook 最及时，收到过就以它为准（OSC 7501 或标题只用来识别中断与 Hook 不覆盖的工作）；
+   * 其次是 CLI 自报的记录；否则 Agent 终端退回输出节奏推断，普通终端无状态。
+   */
+  private status(term: Terminal): TermAgentStatus | undefined {
+    const root = term.program.root
+    if (term.hooks.active) {
+      const secondary: SecondaryActivity = root ? (root.state === 'working' ? 'working' : 'idle')
+        : term.inference.title
+      const hooked = term.hooks.resolve(secondary)
+      if (hooked) {
+        // 状态一致时带上 CLI 自报的一行说明
+        const msg = root && root.state === hooked.state ? root.msg : undefined
+        return { ...hooked, ...(msg ? { msg } : {}), source: 'hook' }
+      }
+    }
+    if (root) return { state: root.state, ...(root.kind ? { kind: root.kind } : {}), ...(root.msg ? { msg: root.msg } : {}), source: 'program' }
+    if (term.agent) return { ...term.inference.resolve(term.agent.kind, term.activity.busy), source: 'output' }
+    return undefined
+  }
+
+  /** 按本次启动的 CLI 版本领取 Hook 登记；版本探测或登记失败都不影响启动。 */
+  private async leaseClaudeHooks(agent: TermAgentLaunch, onEvent: (event: ClaudeHookEvent) => void): Promise<ClaudeHookLease | null> {
+    if (!this.claudeHooks) return null
+    try {
+      const file = this.agentLaunchDeps().resolveExecutable('claude', agent.runtime ?? {})
+      const version = await this.claudeVersion(file).catch(() => undefined)
+      return await this.claudeHooks.lease(onEvent, version ? { version } : {})
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Claude Hook 事件：先跟随会话切换，再更新状态。
+   * CLI 里 /clear、/resume 会换成另一个会话 id，新 id 由 command 形式的 SessionStart 立即带来（旧版 CLI 随下一次提交等事件到达）；
+   * 不跟随的话侧栏仍把终端关联在旧会话上，休眠后也会续接旧会话。SessionEnd 属于被结束的旧会话，不据此切换。
+   */
+  private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
+    this.followAgentCwd(term, event)
+    const changed = term.hooks.event(event)
+    const id = event.sessionId
+    // /clear、/resume 结束了当前会话：新 id 由随后的 SessionStart（或旧版 CLI 的下一次提交）带来。
+    if (event.name === 'SessionEnd' && (event.reason === 'clear' || event.reason === 'resume') && id === term.agent?.sessionId) term.sessionStale = true
+    if (event.name !== 'SessionEnd' && this.followAgentSession(term, 'claude', id)) return
+    if (changed) this.refreshStatus(term)
+  }
+
+  /**
+   * Codex 终端的当前会话由客户端按对话列表推断后告知（Codex 交互式 CLI 不能预先指定会话 id，也没有不改用户配置的 Hook）。
+   * 只改仍在运行的 Codex 终端。
+   */
+  setCodexSession(termId: string, sessionId: string): { applied: boolean } {
+    const term = this.terminals.get(termId)
+    if (!term?.proc || term.hidden) return { applied: false }
+    return { applied: this.followAgentSession(term, 'codex', sessionId) }
+  }
+
+  /**
+   * 终端里的 CLI 换到另一个会话（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork）：改关联到新会话并随状态下发，
+   * 客户端据此移动侧栏标记，空闲休眠后也接续新会话。换绑后不再沿用启动时的 from 与 fork。返回是否换绑。
+   */
+  private followAgentSession(term: Terminal, kind: AgentKind, id: string | undefined): boolean {
+    if (term.agent?.kind !== kind || !isAgentSessionId(id) || id === term.agent.sessionId) return false
+    term.agent = { kind, sessionId: id }
+    delete term.sessionStale
+    term.sessionWatcher?.()
+    const status = this.status(term)
+    term.statusKey = statusKey(status)
+    if (!term.hidden) this.emitActivity(term, status, true)
+    return true
+  }
+
+  /**
+   * 跟随 CLI 里的 /cd：记下 Claude 上报的当前目录，供客户端解析输出里的相对路径。
+   * 只改 agentCwd，不改 cwd：终端仍归属启动它的项目，休眠接续也仍在启动目录。
+   */
+  private followAgentCwd(term: Terminal, event: ClaudeHookEvent): void {
+    const cwd = claudeHookCwd(event)
+    if (!cwd) return
+    const next = prewarmPathKey(cwd) === prewarmPathKey(term.cwd) ? undefined : cwd
+    if (next === term.agentCwd) return
+    if (next === undefined) delete term.agentCwd
+    else term.agentCwd = next
+    if (term.hidden) return
+    const status = this.status(term)
+    this.emitToListeners('term.activity', {
+      termId: term.id,
+      busy: status?.state === 'working',
+      ...(status ? { status } : {}),
+      agentCwd: next ?? term.cwd,
+    })
+  }
+
+  /** state/kind/msg/source 任一变化才发 term.activity；隐藏终端只同步键，不对外发。 */
+  private refreshStatus(term: Terminal): void {
+    const status = this.status(term)
+    const key = statusKey(status)
+    if (key === term.statusKey) return
+    term.statusKey = key
+    if (!term.hidden) this.emitActivity(term, status)
   }
 
   private flush(term: Terminal): void {
@@ -307,8 +711,29 @@ export class TerminalManager {
   private onExit(term: Terminal, exit: PtyExit): void {
     this.flush(term)
     term.proc = null
-    term.exit = { code: exit.code, signal: exit.signal }
+    // 进程已退出：自报状态与忙闲都作废
+    term.program.reset()
+    term.inference.reset()
+    term.hooks.reset()
+    term.hookLease?.release()
+    term.hookLease = null
+    term.activity.busy = false
+    this.refreshStatus(term)
+    term.watcher?.('')
+    term.exit = { code: exit.code, signal: exit.signal, ...(term.hibernating ? { reason: 'hibernated' as const } : {}) }
     term.exitedAt = this.now()
+    if (term.hidden) {
+      // 隐藏终端无人订阅，异常退出只触发退避重试；启动输出随丢弃的条目一起释放。
+      const entry = term.prewarmEntry
+      term.prewarmEntry = null
+      this.dispose(term)
+      if (entry && this.prewarmEntries.get(entry.key)?.get(entry.spec) === entry) {
+        entry.term = null
+        entry.spawning = false
+        this.schedulePrewarmRetry(entry)
+      }
+      return
+    }
     const evt: TermExitEvt = { termId: term.id, ...term.exit }
     this.broadcast(term, 'term.exit', evt)
     this.onWorkEnded?.()
@@ -321,16 +746,120 @@ export class TerminalManager {
     term.retentionTimer.unref?.()
   }
 
-  private remove(term: Terminal): void {
+  private dispose(term: Terminal): void {
+    term.hookLease?.release()
+    term.hookLease = null
     if (term.flushTimer) clearTimeout(term.flushTimer)
     if (term.retentionTimer) clearTimeout(term.retentionTimer)
+    term.flushTimer = null
+    term.retentionTimer = null
     term.subscribers.clear()
     term.buffer.clear()
     term.snapshot = null
+  }
+
+  private remove(term: Terminal): void {
+    this.dispose(term)
     if (this.terminals.get(term.id) === term) this.terminals.delete(term.id)
   }
 
+  private listen(ctx: WorkspaceContext): void {
+    if (this.listeners.has(ctx)) return
+    this.listeners.add(ctx)
+    ctx.onClose(() => this.listeners.delete(ctx))
+  }
+
+  /** 发给调用过 term.list/open/attach 的全部连接，连接已断开时静默跳过。 */
+  private emitToListeners(name: string, payload: TermActivityEvt | TermUrlEvt): void {
+    for (const ctx of this.listeners) {
+      try {
+        ctx.emit(name, payload)
+      } catch {
+        // 连接已断开：onClose 会把它移出集合。
+      }
+    }
+  }
+
+  private emitUrl(term: Terminal, found: LocalUrl): void {
+    this.emitToListeners('term.url', { termId: term.id, url: found.url, host: found.host, port: found.port })
+  }
+
+  private emitActivity(term: Terminal, status: TermAgentStatus | undefined = this.status(term), withAgent = false): void {
+    const evt: TermActivityEvt = {
+      termId: term.id,
+      busy: status?.state === 'working',
+      ...(status ? { status } : {}),
+      ...(withAgent && term.agent ? { agent: { ...term.agent } } : {}),
+    }
+    this.emitToListeners('term.activity', evt)
+  }
+
+  /** 输出节奏判定为忙时才需要定时检查静默；与是否发事件无关（有自报状态时事件不变，但推断状态仍要收尾）。 */
+  private ensureActivityTimer(): void {
+    if (this.activityTimer) return
+    this.activityTimer = setInterval(() => this.tickActivity(), ACTIVITY_TICK_MS)
+    this.activityTimer.unref?.()
+  }
+
+  private tickActivity(): void {
+    const now = this.now()
+    let busy = false
+    for (const term of this.terminals.values()) {
+      if (term.activity.tick(now) !== null) this.refreshStatus(term)
+      busy ||= term.activity.busy
+    }
+    if (!busy && this.activityTimer) {
+      clearInterval(this.activityTimer)
+      this.activityTimer = null
+    }
+  }
+
+  /** 终端对外可见：进入列表，空闲计时从此刻开始。 */
+  private register(term: Terminal): void {
+    term.lastActiveAt = this.now()
+    this.terminals.set(term.id, term)
+    if (term.agent) this.ensureHibernateTimer()
+  }
+
+  private ensureHibernateTimer(): void {
+    if (this.hibernateTimer || this.hibernateMs <= 0 || this.stopped) return
+    this.hibernateTimer = setInterval(() => this.tickHibernate(), HIBERNATE_TICK_MS)
+    this.hibernateTimer.unref?.()
+  }
+
+  private stopHibernateTimer(): void {
+    if (this.hibernateTimer) clearInterval(this.hibernateTimer)
+    this.hibernateTimer = null
+  }
+
+  /** 结束空闲过久的 Agent 终端；终端保留在列表里直到保留期结束，客户端看到退出原因。 */
+  private tickHibernate(): void {
+    const now = this.now()
+    let live = false
+    for (const term of this.terminals.values()) {
+      if (!term.agent || !term.proc) continue
+      if (term.sessionStale) {
+        live = true
+        continue
+      }
+      const candidate = {
+        agent: true,
+        hidden: term.hidden,
+        alive: true,
+        closing: term.closing,
+        state: this.status(term)?.state,
+        lastActiveAt: term.lastActiveAt,
+      }
+      if (shouldHibernate(candidate, now, this.hibernateMs)) {
+        term.hibernating = true
+        term.proc.kill()
+      } else live = true
+    }
+    if (!live) this.stopHibernateTimer()
+  }
+
   private subscribe(term: Terminal, ctx: WorkspaceContext): void {
+    this.listen(ctx)
     term.subscribers.add(ctx)
     if (this.watchedContexts.has(ctx)) return
     this.watchedContexts.add(ctx)
@@ -357,6 +886,8 @@ export class TerminalManager {
   }
 
   private info(term: Terminal): TermInfo {
+    const status = this.status(term)
+    const urls = term.urls.recent()
     return {
       termId: term.id,
       cwd: term.cwd,
@@ -372,6 +903,527 @@ export class TerminalManager {
       rows: term.rows,
       startedAt: term.startedAt,
       ...(term.exitedAt !== null ? { exitedAt: term.exitedAt } : {}),
+      ...(term.agent ? { agent: { ...term.agent } } : {}),
+      ...(status ? { status, busy: status.state === 'working' } : {}),
+      ...(urls.length > 0 ? { urls } : {}),
+      ...(term.prewarmed ? { prewarmed: true as const } : {}),
+      ...(term.agentCwd ? { agentCwd: term.agentCwd } : {}),
     }
+  }
+
+  /** 声明式预热：对该 cwd 算差集，立即结束不再需要的条目，异步补齐缺少的条目。 */
+  prewarm(req: PrewarmRequest): TermPrewarmResult {
+    if (this.stopped) return { ready: 0, preparing: 0 }
+    const key = prewarmPathKey(req.cwd)
+    const at = this.now()
+    const all = this.prewarmTargets(req)
+    // 可切换目录的 CLI 交给跨项目条目，其余仍按项目预热。
+    const roamingTargets = this.roamingDir ? all.filter((target) => isRoamingAgent(target.agent)) : []
+    const targets = this.roamingDir ? all.filter((target) => !isRoamingAgent(target.agent)) : all
+    const plan = planDeclarations(this.declarationStates(), {
+      key,
+      cwd: req.cwd,
+      specs: targets.map((target) => target.spec),
+      at,
+    })
+    for (const closed of new Set(plan.closedKeys)) this.closePrewarmCwd(closed)
+    // 其他 cwd 的启动计划对象留在原声明里，纯逻辑只负责规格与声明时刻。
+    const plansByKey = new Map<string, PrewarmTarget[]>()
+    for (const decl of this.prewarmDeclarations.values()) plansByKey.set(decl.key, decl.plans)
+    const nextKeys = new Set(plan.declarations.map((decl) => decl.key))
+    for (const stored of [...this.prewarmDeclarations.keys()]) {
+      if (stored !== ROAMING_KEY && !nextKeys.has(stored)) this.closePrewarmCwd(stored)
+    }
+    for (const state of plan.declarations) {
+      const previous = this.prewarmDeclarations.get(state.key)
+      if (previous?.expireTimer) clearTimeout(previous.expireTimer)
+      // 未重新声明的 cwd 只续上剩余寿命，避免计时器与 isExpired 判定不一致。
+      const remaining = Math.min(PREWARM_TTL_MS, Math.max(0, PREWARM_TTL_MS - (at - state.declaredAt)))
+      const expireTimer = setTimeout(() => this.expirePrewarm(state.key, state.declaredAt), remaining)
+      expireTimer.unref?.()
+      this.prewarmDeclarations.set(state.key, {
+        key: state.key,
+        cwd: state.cwd,
+        plans: state.key === key ? targets : plansByKey.get(state.key) ?? [],
+        declaredAt: state.declaredAt,
+        expireTimer,
+      })
+    }
+    this.declareRoaming(key, roamingTargets, at)
+    // 空集合已清除该 cwd 的声明与全部条目。
+    if (nextKeys.has(key)) this.syncPrewarmEntries(key, req.cwd, targets)
+    const local = nextKeys.has(key) ? this.prewarmCounts(key) : { ready: 0, preparing: 0 }
+    const roaming = roamingTargets.length ? this.prewarmCounts(ROAMING_KEY) : { ready: 0, preparing: 0 }
+    return { ready: local.ready + roaming.ready, preparing: local.preparing + roaming.preparing }
+  }
+
+  /** 按声明对某个键的条目算差集：结束多余的，重试失败的，补齐缺少的。 */
+  private syncPrewarmEntries(key: string, cwd: string, targets: PrewarmTarget[]): void {
+    const wanted = targets.map((target) => target.spec)
+    const existing = [...(this.prewarmEntries.get(key)?.keys() ?? [])]
+    const diff = diffSpecs(wanted, existing)
+    for (const spec of diff.remove) {
+      const entry = this.prewarmEntries.get(key)?.get(spec)
+      if (entry) this.dropPrewarmEntry(entry)
+    }
+    for (const spec of diff.keep) {
+      const entry = this.prewarmEntries.get(key)?.get(spec)
+      if (!entry) continue
+      // 下次声明给失败或在途的条目一次全新机会：退避计数归零并立即重试。
+      entry.failures = 0
+      if (!entry.term?.proc && !entry.spawning) {
+        if (entry.retryTimer) clearTimeout(entry.retryTimer)
+        entry.retryTimer = null
+        this.startPrewarm(entry)
+      }
+    }
+    for (const target of targets) {
+      if (!diff.add.includes(target.spec)) continue
+      this.startPrewarm(this.createPrewarmEntry(key, target, cwd))
+    }
+  }
+
+  private roamingDirReady: Promise<boolean> | null = null
+
+  /** 跨项目条目随任一项目的声明续期；全部项目撤销后宽限一段时间再结束。 */
+  private declareRoaming(ownerKey: string, targets: PrewarmTarget[], at: number): void {
+    const dir = this.roamingDir
+    if (!dir) return
+    if (targets.length === 0) {
+      this.releaseRoaming(ownerKey)
+      return
+    }
+    this.roaming.owners.add(ownerKey)
+    if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
+    this.roaming.graceTimer = null
+    const previous = this.prewarmDeclarations.get(ROAMING_KEY)
+    if (previous?.expireTimer) clearTimeout(previous.expireTimer)
+    const expireTimer = setTimeout(() => this.expirePrewarm(ROAMING_KEY, at), PREWARM_TTL_MS)
+    expireTimer.unref?.()
+    this.prewarmDeclarations.set(ROAMING_KEY, { key: ROAMING_KEY, cwd: dir, plans: targets, declaredAt: at, expireTimer })
+    this.roamingDirReady ??= this.ensureRoamingDir(dir).then(() => true, () => false)
+    void this.roamingDirReady.then((ok) => {
+      if (!ok) {
+        // 目录不可用时下次声明再试。
+        this.roamingDirReady = null
+        return
+      }
+      if (this.stopped || this.prewarmDeclarations.get(ROAMING_KEY)?.declaredAt !== at) return
+      this.syncPrewarmEntries(ROAMING_KEY, dir, targets)
+    })
+  }
+
+  private releaseRoaming(ownerKey: string): void {
+    this.roaming.owners.delete(ownerKey)
+    if (this.roaming.owners.size > 0 || this.roaming.graceTimer || !this.prewarmDeclarations.has(ROAMING_KEY)) return
+    this.roaming.graceTimer = setTimeout(() => {
+      this.roaming.graceTimer = null
+      if (this.roaming.owners.size === 0) this.closePrewarmCwd(ROAMING_KEY)
+    }, ROAMING_GRACE_MS)
+    this.roaming.graceTimer.unref?.()
+  }
+
+  private prewarmTargets(req: PrewarmRequest): PrewarmTarget[] {
+    const launches = new Map(req.agents.map((agent) => [agentSpec(agent), agent]))
+    return desiredSpecs(req.shell, req.agents).map((spec) => {
+      const agent = launches.get(spec)
+      return agent ? { spec, agent } : { spec }
+    })
+  }
+
+  private declarationStates(): PrewarmDeclarationState[] {
+    // 跨项目条目不占项目数量上限，单独续期。
+    return [...this.prewarmDeclarations.values()].filter((decl) => decl.key !== ROAMING_KEY).map((decl) => ({
+      key: decl.key,
+      cwd: decl.cwd,
+      specs: decl.plans.map((plan) => plan.spec),
+      declaredAt: decl.declaredAt,
+    }))
+  }
+
+  private prewarmCounts(key: string): TermPrewarmResult {
+    const entries = [...(this.prewarmEntries.get(key)?.values() ?? [])]
+    const ready = entries.filter((entry) => !!entry.term?.proc && !entry.spawning).length
+    return { ready, preparing: entries.length - ready }
+  }
+
+  private createPrewarmEntry(key: string, target: PrewarmTarget, cwd: string): PrewarmEntry {
+    let entries = this.prewarmEntries.get(key)
+    if (!entries) {
+      entries = new Map()
+      this.prewarmEntries.set(key, entries)
+    }
+    const entry: PrewarmEntry = {
+      key,
+      spec: target.spec,
+      cwd: this.prewarmDeclarations.get(key)?.cwd ?? cwd,
+      ...(target.agent ? { agent: target.agent } : {}),
+      term: null,
+      spawning: false,
+      failures: 0,
+      retryTimer: null,
+    }
+    entries.set(target.spec, entry)
+    return entry
+  }
+
+  private startPrewarm(entry: PrewarmEntry): void {
+    if (this.stopped || !this.isPrewarmEntryCurrent(entry) || entry.spawning || entry.term?.proc) return
+    entry.spawning = true
+    // 只用官方公开参数启动 CLI；预热全程不向 PTY 写入任何输入。
+    const req: OpenRequest = {
+      cwd: this.prewarmDeclarations.get(entry.key)?.cwd ?? entry.cwd,
+      args: [],
+      cols: DEFAULT_COLS,
+      rows: DEFAULT_ROWS,
+      env: {},
+      backend: 'auto',
+      ...(entry.agent ? { agent: entry.agent } : {}),
+    }
+    void this.spawn(`pw-${this.randomId()}`, req, entry).then(
+      (term) => {
+        entry.spawning = false
+        if (!this.isPrewarmEntryCurrent(entry)) {
+          term.proc?.kill()
+          this.dispose(term)
+          return
+        }
+        // spawn 与回调之间若已退出，onExit 已安排退避重试。
+        if (term.proc) entry.term = term
+      },
+      () => {
+        entry.spawning = false
+        if (this.isPrewarmEntryCurrent(entry)) this.schedulePrewarmRetry(entry)
+      },
+    )
+  }
+
+  private schedulePrewarmRetry(entry: PrewarmEntry): void {
+    if (!this.isPrewarmEntryCurrent(entry)) return
+    entry.term = null
+    entry.failures += 1
+    const delay = prewarmRetryDelay(entry.failures)
+    if (delay === null) {
+      // 退避用尽：移除条目，等下次声明再补齐。
+      this.dropPrewarmEntry(entry)
+      return
+    }
+    if (entry.retryTimer) clearTimeout(entry.retryTimer)
+    entry.retryTimer = setTimeout(() => {
+      entry.retryTimer = null
+      if (this.isPrewarmEntryCurrent(entry)) this.startPrewarm(entry)
+    }, delay)
+    entry.retryTimer.unref?.()
+  }
+
+  private hasValidDeclaration(key: string): boolean {
+    const decl = this.prewarmDeclarations.get(key)
+    return !!decl && !isExpired(decl.declaredAt, this.now())
+  }
+
+  private isPrewarmEntryCurrent(entry: PrewarmEntry): boolean {
+    return !this.stopped &&
+      this.prewarmEntries.get(entry.key)?.get(entry.spec) === entry &&
+      this.hasValidDeclaration(entry.key)
+  }
+
+  private dropPrewarmEntry(entry: PrewarmEntry): void {
+    if (entry.retryTimer) clearTimeout(entry.retryTimer)
+    entry.retryTimer = null
+    const entries = this.prewarmEntries.get(entry.key)
+    if (entries?.get(entry.spec) === entry) {
+      entries.delete(entry.spec)
+      if (entries.size === 0) this.prewarmEntries.delete(entry.key)
+    }
+    const term = entry.term
+    entry.term = null
+    if (!term) return
+    // 断开关联后退出回调不会再安排重试。
+    term.prewarmEntry = null
+    if (term.proc) {
+      term.closing = true
+      term.proc.kill()
+    }
+    this.dispose(term)
+  }
+
+  private closePrewarmCwd(key: string): void {
+    if (key === ROAMING_KEY) {
+      this.roaming.owners.clear()
+      if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
+      this.roaming.graceTimer = null
+    } else {
+      this.releaseRoaming(key)
+    }
+    const decl = this.prewarmDeclarations.get(key)
+    if (decl?.expireTimer) clearTimeout(decl.expireTimer)
+    this.prewarmDeclarations.delete(key)
+    const entries = this.prewarmEntries.get(key)
+    if (!entries) return
+    this.prewarmEntries.delete(key)
+    for (const entry of entries.values()) this.dropPrewarmEntry(entry)
+  }
+
+  private expirePrewarm(key: string, declaredAt: number): void {
+    if (this.prewarmDeclarations.get(key)?.declaredAt !== declaredAt) return
+    this.closePrewarmCwd(key)
+  }
+
+  private clearPrewarm(): void {
+    this.roaming.owners.clear()
+    if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
+    this.roaming.graceTimer = null
+    for (const decl of this.prewarmDeclarations.values()) {
+      if (decl.expireTimer) clearTimeout(decl.expireTimer)
+    }
+    this.prewarmDeclarations.clear()
+    for (const [key, entries] of this.prewarmEntries) {
+      for (const entry of entries.values()) {
+        if (entry.retryTimer) clearTimeout(entry.retryTimer)
+        entry.retryTimer = null
+        const term = entry.term
+        entry.term = null
+        if (!term) continue
+        term.prewarmEntry = null
+        if (term.proc) {
+          term.closing = true
+          term.proc.kill()
+        }
+        this.dispose(term)
+      }
+      this.prewarmEntries.delete(key)
+    }
+  }
+
+  /** 领取同 cwd 同规格的存活隐藏终端；任何失败都返回 null，由 open 走正常 spawn。 */
+  private claimPrewarmed(req: OpenRequest, ctx: WorkspaceContext): TermInfo | null {
+    // 自定义 shell/args/env/backend 改变启动计划；from/fork 是一次性会话，都不领取。
+    if (this.stopped || this.activeCount >= this.maxTerminals) return null
+    if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
+    const spec = claimSpec(req.agent)
+    if (!spec) return null
+    try {
+      const key = prewarmPathKey(req.cwd)
+      const entries = this.prewarmEntries.get(key)
+      const entry = entries?.get(spec)
+      if (!entries || !entry) return null
+      if (entry.spawning) return null
+      const term = entry.term
+      if (!term?.proc || term.closing) {
+        // 条目进程已退出：丢弃失效条目、补位，term.open 回退为正常 spawn。
+        this.dropPrewarmEntry(entry)
+        if (this.hasValidDeclaration(key)) {
+          this.startPrewarm(this.createPrewarmEntry(key, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
+        }
+        return null
+      }
+      const resized = term.supportsResize
+        ? term.proc.resize(req.cols, req.rows)
+        : term.cols === req.cols && term.rows === req.rows
+      if (!resized && (req.cols !== term.cols || req.rows !== term.rows)) return null
+      const id = req.termId ?? generateTermId(this.randomId)
+      if (!req.termId && (this.terminals.has(id) || this.opening.has(id))) return null
+      // 原子领取：先移出预热集合，再转成正常终端。
+      entries.delete(spec)
+      if (entries.size === 0) this.prewarmEntries.delete(key)
+      if (entry.retryTimer) {
+        clearTimeout(entry.retryTimer)
+        entry.retryTimer = null
+      }
+      term.prewarmEntry = null
+      term.hidden = false
+      term.id = id
+      term.cols = req.cols
+      term.rows = req.rows
+      // Codex 终端转对话按启动时间匹配会话；领取时刻才是用户可见的启动时间。
+      term.startedAt = this.now()
+      term.prewarmed = true
+      this.register(term)
+      // 声明仍有效时立即异步补一个同规格条目。
+      if (this.hasValidDeclaration(key)) {
+        this.startPrewarm(this.createPrewarmEntry(key, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
+      }
+      this.subscribe(term, ctx)
+      return this.info(term)
+    } catch {
+      return null
+    }
+  }
+
+  /** 跨项目条目的启动输出：记录静止时刻；专用目录的信任提示自动确认一次，登录类提示标记为需用户处理。 */
+  private observeRoaming(entry: PrewarmEntry, term: Terminal, chunk: Buffer): void {
+    entry.lastOutputAt = this.now()
+    entry.tail = `${entry.tail ?? ''}${terminalPlainText(chunk.toString('utf8'))}`.slice(-4000)
+    if (!entry.trustAnswered && isTrustPrompt(entry.tail)) {
+      entry.trustAnswered = true
+      entry.tail = ''
+      // 等提示渲染完成再回车，确认的是 QingCode 专用空目录，不是用户项目。
+      const timer = setTimeout(() => {
+        if (term.proc && !term.closing && term.prewarmEntry === entry) term.proc.write(Buffer.from('\r'))
+      }, ROAMING_SUBMIT_DELAY_MS)
+      timer.unref?.()
+      return
+    }
+    if (needsUser(entry.tail)) entry.blocked = true
+  }
+
+  /** 可用于本次打开的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
+  private roamingCandidate(req: OpenRequest): RoamingCandidate | null {
+    if (this.stopped || !this.roamingDir || !isRoamingAgent(req.agent)) return null
+    if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
+    const resumeSpec = roamingResumeSpec(req.agent)
+    const spec = claimSpec(req.agent) ?? resumeSpec
+    const command = roamingCdCommand(req.cwd)
+    if (!spec || !command) return null
+    const entries = this.prewarmEntries.get(ROAMING_KEY)
+    const entry = entries?.get(spec)
+    if (!entries || !entry || entry.blocked) return null
+    if (!resumeSpec || !req.agent?.from) return { entries, entry, spec, command }
+    // 续接要靠 SessionStart 确认换到了原会话；没登记它（旧版 CLI、Hook 不可用）就不领取，直接冷启动。
+    if (entry.term && !entry.term.hookLease?.sessionStart) return null
+    return { entries, entry, spec, command, resume: { sessionId: req.agent.from, command: roamingResumeCommand(req.agent.from) } }
+  }
+
+  /** 跨项目条目仍在启动（刚领取后补位、或输出未静止）：值得等它就绪，而不是另起一个冷启动。 */
+  private roamingPending(req: OpenRequest): boolean {
+    const entry = this.roamingCandidate(req)?.entry
+    if (!entry) return false
+    return entry.spawning || (!!entry.term?.proc && !entry.term.closing)
+  }
+
+  /** 连续打开同一 Agent 时补位条目尚未就绪：限时等待后领取，超时或条目失效再正常启动。 */
+  private async awaitRoamingOrSpawn(id: string, req: OpenRequest): Promise<Terminal> {
+    for (let waited = 0; waited < ROAMING_WAIT_MS && this.roamingPending(req); waited += ROAMING_WAIT_POLL_MS) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, ROAMING_WAIT_POLL_MS)
+        timer.unref?.()
+      })
+      const reserved = this.reserveRoaming(req)
+      if (reserved) return this.relocateOrSpawn(id, req, reserved)
+    }
+    return this.spawn(id, req)
+  }
+
+  /** 取出一个已就绪的跨项目条目。 */
+  private reserveRoaming(req: OpenRequest): ReservedRoaming | null {
+    const candidate = this.roamingCandidate(req)
+    if (!candidate) return null
+    const { entries, entry, spec, command, resume } = candidate
+    const term = entry.term
+    if (entry.spawning || !term?.proc || term.closing) return null
+    const now = this.now()
+    // 启动初期只有控制序列、界面未渲染时也会短暂静止，此时输入的 /cd 会丢失，必须等到有可见文字。
+    if (entry.lastOutputAt === undefined || now - entry.lastOutputAt < ROAMING_QUIET_MS || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
+    if (!hasVisibleText(entry.tail ?? '')) return null
+    entries.delete(spec)
+    if (entries.size === 0) this.prewarmEntries.delete(ROAMING_KEY)
+    if (entry.retryTimer) clearTimeout(entry.retryTimer)
+    entry.retryTimer = null
+    // 断开关联：之后的退出不再触发预热重试。
+    term.prewarmEntry = null
+    if (this.hasValidDeclaration(ROAMING_KEY)) {
+      this.startPrewarm(this.createPrewarmEntry(ROAMING_KEY, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
+    }
+    return { term, command, ...(resume ? { resume } : {}) }
+  }
+
+  /** 切到目标目录并确认；失败则结束该进程，在目标目录正常启动。 */
+  private async relocateOrSpawn(id: string, req: OpenRequest, reserved: ReservedRoaming): Promise<Terminal> {
+    const { term, resume } = reserved
+    let moved = false
+    try {
+      moved = await this.relocate(term, reserved.command, req)
+      // 续接：目录切换成功后再换到原会话；失败同样结束该进程、冷启动续接。
+      if (moved && resume) moved = await this.resumeIn(term, resume)
+    } catch {
+      moved = false
+    }
+    term.watcher = undefined
+    term.sessionWatcher = undefined
+    if (moved && term.proc && !term.closing && !this.stopped) {
+      term.hidden = false
+      term.id = id
+      term.cwd = req.cwd
+      // 预热目录里上报的目录不属于目标项目；之后的 Hook 会带来切换后的目录。
+      delete term.agentCwd
+      // 与冷启动 --resume 的元数据一致，客户端据 from 识别这是续接。
+      if (resume && req.agent) term.agent = { kind: req.agent.kind, sessionId: resume.sessionId, from: resume.sessionId }
+      term.cols = req.cols
+      term.rows = req.rows
+      term.startedAt = this.now()
+      term.prewarmed = true
+      this.register(term)
+      return term
+    }
+    if (term.proc) {
+      term.closing = true
+      term.proc.kill()
+    }
+    this.dispose(term)
+    return this.spawn(id, req)
+  }
+
+  /** 在已切到目标目录的 CLI 里输入 `/resume <id>`，等 SessionStart 带回该会话 id。 */
+  private async resumeIn(term: Terminal, resume: { sessionId: string; command: string }): Promise<boolean> {
+    const proc = term.proc
+    if (!proc || term.closing) return false
+    const confirmed = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), ROAMING_RESUME_TIMEOUT_MS)
+      timer.unref?.()
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        resolve(ok)
+      }
+      term.sessionWatcher = () => {
+        if (term.agent?.sessionId === resume.sessionId) done(true)
+      }
+      // 进程退出时 onExit 以空串调用 watcher。
+      term.watcher = () => {
+        if (!term.proc) done(false)
+      }
+    })
+    proc.write(Buffer.from(resume.command))
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, ROAMING_SUBMIT_DELAY_MS)
+      timer.unref?.()
+    })
+    if (!term.proc || term.closing) return false
+    term.proc.write(Buffer.from('\r'))
+    return confirmed
+  }
+
+  private async relocate(term: Terminal, command: string, req: OpenRequest): Promise<boolean> {
+    const proc = term.proc
+    if (!proc) return false
+    if (term.supportsResize ? proc.resize(req.cols, req.rows) : term.cols === req.cols && term.rows === req.rows) {
+      term.cols = req.cols
+      term.rows = req.rows
+    }
+    let text = ''
+    const confirmed = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), ROAMING_CD_TIMEOUT_MS)
+      timer.unref?.()
+      term.watcher = (chunk) => {
+        if (!term.proc) {
+          clearTimeout(timer)
+          resolve(false)
+          return
+        }
+        text = `${text}${terminalPlainText(chunk)}`.slice(-20000)
+        if (roamingMoveConfirmed(text, req.cwd)) {
+          clearTimeout(timer)
+          resolve(true)
+        }
+      }
+    })
+    // 命令与回车分两次写：同一块写入会被当成粘贴，回车只换行不提交。
+    proc.write(Buffer.from(command))
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, ROAMING_SUBMIT_DELAY_MS)
+      timer.unref?.()
+    })
+    if (!term.proc || term.closing) return false
+    term.proc.write(Buffer.from('\r'))
+    return confirmed
   }
 }

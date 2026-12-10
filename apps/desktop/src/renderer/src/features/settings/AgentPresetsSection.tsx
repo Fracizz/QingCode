@@ -24,7 +24,8 @@ export function AgentPresetsSection({ targetId }: { targetId: string }) {
   const [edit, setEdit] = useState<AgentPreset>()
 
   return <section>
-    <SettingRow title={t('对话预设')}>
+    <SettingRow title={t('对话预设')} description={presets.length ? undefined
+      : available.length ? t('暂无预设。可把常用的 Agent、模型和访问模式保存为预设。') : t('请先启用至少一个 Agent。')}>
       <button type="button" className="qn-button-subtle" disabled={!ready || saving || !available.length}
         onClick={() => setEdit({ id: globalThis.crypto.randomUUID(), name: '', agent: available[0]!, model: null, effort: null, accessMode: 'default' })}>
         {t('添加预设')}

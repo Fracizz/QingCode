@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
-import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedTurnUserId, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
+import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
 
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView =>
   ({ kind: 'user', id, text: id, ...extra })
@@ -88,5 +89,20 @@ describe('停止后的继续消息', () => {
     expect(interruptedContinueUserId({ ...view, activity: 'failed' })).toBeUndefined()
     expect(interruptedContinueUserId({ ...view, turns: [...turns, stopped('unknown')] })).toBeUndefined()
     expect(interruptedContinueUserId({ ...view, turns: undefined, items: [user('u1'), agent('a1'), user('bad', { sendError: 'failed' })] })).toBe('u1')
+  })
+
+  it.each(['claude', 'codex', 'pi'] as const)('%s 中断首轮、临时会话与普通会话的编辑方式', (kind) => {
+    const caps = AGENT_CAPABILITIES[kind]
+    const view: ThreadView = {
+      id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
+      items: [user('u1', { pending: true }), user('retry', { text: '继续' })],
+      turns: [stopped('one', 'u1'), stopped('two', 'retry')],
+    }
+    expect(messageRevisionModes(view, caps).get('u1')).toBe(kind === 'claude' ? 'append' : 'revert')
+    expect([...messageRevisionModes(view, caps, true)]).toEqual([['u1', 'append']])
+    expect(messageRevisionModes({ ...view, status: 'running' }, caps).size).toBe(0)
+    const later = { ...view, items: [user('earlier'), ...view.items], turns: [turn('prior', 'earlier'), ...view.turns!] }
+    expect(messageRevisionModes(later, caps).get('u1')).toBe('revert')
+    expect([...messageRevisionModes({ ...view, turns: undefined, items: [user('old')] }, caps)]).toEqual([['old', 'append']])
   })
 })

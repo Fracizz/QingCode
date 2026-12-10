@@ -1,12 +1,14 @@
 import net from 'node:net'
 import {
   PROTOCOL_VERSION,
+  acceptServerProtocol,
   attachFramedStream,
+  describeServerProtocolIssue,
   type FramedConnection,
 } from '@qn/protocol'
 import { readToken, type ServerPaths } from './paths'
 import { SocketStream } from './socketStream'
-import { VERSION } from './version'
+import { BUILT_AT, VERSION } from './version'
 
 interface Waiter {
   resolve(value: unknown): void
@@ -28,26 +30,44 @@ export class IpcClient {
   private welcomeWaiter: { resolve(): void; reject(err: Error): void; timer: ReturnType<typeof setTimeout> } | null = null
   private nextId = 1
   private closed = false
+  private clientName = 'qingcode-next-ensure'
+  /** res/welcome/error 以外的帧（evt、codex.recv）交给它；qn 的会话命令靠它收通知。 */
+  onFrame: ((frame: Record<string, unknown>) => void) | null = null
+  onClose: (() => void) | null = null
 
   private constructor(socket: net.Socket) {
     this.conn = attachFramedStream(new SocketStream(socket), {
       onMessage: (msg: unknown) => this.onMessage(msg),
-      onClose: () => this.failAll(new Error('daemon 连接已关闭')),
+      onClose: () => {
+        this.failAll(new Error('daemon 连接已关闭'))
+        this.onClose?.()
+      },
     })
   }
 
   static async connect(paths: ServerPaths, token?: string, timeoutMs = 1500): Promise<IpcClient> {
     const auth = token ?? readToken(paths)
     if (!auth) throw new Error('daemon token 不存在')
-    const socket = await openSocket(paths.endpoint, timeoutMs)
+    return IpcClient.connectEndpoint(paths.endpoint, auth, timeoutMs)
+  }
+
+  static async connectEndpoint(endpoint: string, token: string, timeoutMs = 1500, clientName?: string): Promise<IpcClient> {
+    const socket = await openSocket(endpoint, timeoutMs)
     const client = new IpcClient(socket)
+    if (clientName) client.clientName = clientName
     try {
-      await client.handshake(auth, timeoutMs)
+      await client.handshake(token, timeoutMs)
       return client
     } catch (error) {
       client.close()
       throw error
     }
+  }
+
+  /** 发送 req 以外的帧（codex.send）。 */
+  send(frame: Record<string, unknown>): void {
+    if (this.closed) throw new Error('daemon 连接已关闭')
+    this.conn.send(frame)
   }
 
   get pid(): number {
@@ -93,7 +113,7 @@ export class IpcClient {
         t: 'hello',
         protocol: PROTOCOL_VERSION,
         token,
-        client: { name: 'qingcode-next-ensure', version: VERSION },
+        client: { name: this.clientName, version: VERSION, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) },
       })
     })
   }
@@ -104,6 +124,11 @@ export class IpcClient {
       const waiter = this.welcomeWaiter
       this.welcomeWaiter = null
       clearTimeout(waiter.timer)
+      const compat = acceptServerProtocol(raw.protocol)
+      if (!compat.ok) {
+        waiter.reject(new Error(describeServerProtocolIssue(compat)))
+        return
+      }
       this.welcomeValue = {
         pid: typeof raw.pid === 'number' ? raw.pid : 0,
         serverVersion: typeof raw.serverVersion === 'string' ? raw.serverVersion : VERSION,
@@ -129,7 +154,9 @@ export class IpcClient {
       const code = typeof error.code === 'string' ? error.code : 'internal'
       const detail = typeof error.message === 'string' ? error.message : '请求失败'
       waiter.reject(new IpcRequestError(code, detail))
+      return
     }
+    this.onFrame?.(raw)
   }
 
   private failAll(err: Error): void {

@@ -83,3 +83,32 @@ it.each([true, false])('多个问题分页作答，下一题和提交始终在�
     vi.unstubAllGlobals()
   }
 })
+
+it('同步期间可填写自由回答，接回后保留原答案并允许提交', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const onSubmit = vi.fn()
+  const approval = { title: 'Agent 需要你的回答', questions: [{ ...question('repo'), isOther: true, options: [] }] }
+  const render = (offline: boolean) => act(() =>
+    root.render(<UserInputCard approval={approval} submitting={false} offline={offline} onSubmit={onSubmit} allowSkip={false} />))
+  try {
+    await render(true)
+    const input = host.querySelector('input')!
+    const submit = host.querySelector('button')!
+    expect(input.matches(':disabled')).toBe(false)
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'org/repo')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(submit.disabled).toBe(true)
+    await render(false)
+    expect(input.value).toBe('org/repo')
+    expect(submit.disabled).toBe(false)
+    await act(() => submit.click())
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ repo: ['org/repo'] })
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

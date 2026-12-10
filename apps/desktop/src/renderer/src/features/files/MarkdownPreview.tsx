@@ -39,7 +39,7 @@ export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddRe
   const [menu, setMenu] = useState({ selection: '', href: '', label: '', reference: '' })
   const addedToChat = useRef(false)
   const components = useMemo<Components>(() => {
-    const FileLink = createMarkdownLink(() => ({ targetId, cwd }), false)
+    const FileLink = createMarkdownLink(() => ({ targetId, cwd }), { withMenu: false })
     return {
       a: ({ href, node, className, title, ...props }) => {
         if (!href?.startsWith('#')) return <FileLink {...props} href={href} node={node} className={className} title={title} />

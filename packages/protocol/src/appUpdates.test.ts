@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { compareUpdateVersions, findAppUpdate, parseUpdateNotes, updateChecksum } from './appUpdates'
+import { compareUpdateVersions, findAppUpdate, orderUpdateSources, parseUpdateNotes, updateChecksum } from './appUpdates'
 
 const repo = 'Fracizz/QingCode'
 const github = `https://api.github.com/repos/${repo}/releases?per_page=100`
@@ -74,6 +74,34 @@ it('Windows 要求摘要或同版校验清单，清单按准确的安装包文�
   })
   expect(updateChecksum(`${hash.toUpperCase()} *${exe.name}\r\n`, exe.name)).toBe(hash)
   expect(updateChecksum(`${hash}  ${exe.name}\n${'cd'.repeat(32)}  ${exe.name}`, exe.name)).toBeUndefined()
+})
+
+it('从 Gitee 读取连续的 Windows 分片，并按界面语言排序下载来源', async () => {
+  const version = '0.0.4'
+  const name = `QingCode-Next-${version}-x64.exe`
+  const part = (file: string, size: number) => ({ name: file, size,
+    browser_download_url: `https://gitee.com/qingcode/next/releases/download/next-v${version}/${file}` })
+  const manifest = part(`SHA256SUMS-${version}.txt`, 100)
+  const first = part(`${name}.part01`, 140)
+  const second = part(`${name}.part02`, 120)
+  let files = [manifest, second, first]
+  const read = vi.fn(async (url: string) => url === github ? [release(version, platformAsset(version, 'x64.exe'))]
+    : url === `${gitee}?per_page=100` ? [{ ...release(version), id: 42 }] : files)
+  const update = await findAppUpdate('0.0.3', 'windows', read, 'qingcode/next')
+  expect(update?.assets[1]).toMatchObject({ name, size: 260, checksumUrl: manifest.browser_download_url, parts: [
+    { url: first.browser_download_url, size: 140 }, { url: second.browser_download_url, size: 120 },
+  ] })
+  expect(orderUpdateSources(update!.assets, 'zh').map(({ source }) => source)).toEqual(['Gitee', 'GitHub'])
+  expect(orderUpdateSources(update!.assets, 'en').map(({ source }) => source)).toEqual(['GitHub', 'Gitee'])
+
+  files = [manifest, first, part(`${name}.part03`, 130)]
+  expect((await findAppUpdate('0.0.3', 'windows', read, 'qingcode/next'))?.assets).toHaveLength(1)
+  files = [first, second]
+  expect((await findAppUpdate('0.0.3', 'windows', read, 'qingcode/next'))?.assets).toHaveLength(1)
+
+  const inline = vi.fn(async (url: string) => url === github ? [] : [{ ...release(version, manifest, first, second), id: 42 }])
+  expect((await findAppUpdate('0.0.3', 'windows', inline, 'qingcode/next'))?.assets[0]?.parts).toHaveLength(2)
+  expect(inline).toHaveBeenCalledTimes(2)
 })
 
 it('升级说明支持双语标题以及只有一种语言的现有发行版', () => {

@@ -8,14 +8,20 @@ export const SIDEBAR_MAX_WIDTH = 460
 export const MAIN_MIN_WIDTH = 480
 export const SIDE_CHAT_DEFAULT_WIDTH = 600
 const SIDE_CHAT_MIN_WIDTH = 240
-const SIDE_CHAT_MAIN_MIN_WIDTH = 320
+const SIDE_CHAT_DOCK_MIN_WIDTH = 640
+
+export function sidePanelMaxWidth(availableWidth: number): number {
+  return Math.max(0, Math.floor(availableWidth * 3 / 4))
+}
+
+export function panelWidthLayout(preferredWidth: number, minWidth: number, max: number) {
+  const min = Math.min(minWidth, max)
+  return { min, max, width: Math.min(max, Math.max(min, preferredWidth)) }
+}
 
 export function sideChatLayout(preferredWidth: number, availableWidth: number) {
-  const docked = availableWidth >= SIDE_CHAT_MAIN_MIN_WIDTH * 2
-  const max = Math.max(0, availableWidth - (docked ? SIDE_CHAT_MAIN_MIN_WIDTH : 48))
-  const min = Math.min(SIDE_CHAT_MIN_WIDTH, max)
-  const width = Math.min(max, Math.max(min, preferredWidth))
-  return { docked, min, max, width }
+  const docked = availableWidth >= SIDE_CHAT_DOCK_MIN_WIDTH
+  return { docked, ...panelWidthLayout(preferredWidth, SIDE_CHAT_MIN_WIDTH, sidePanelMaxWidth(availableWidth)) }
 }
 
 export type ChatWidth = 'default' | 'wide'

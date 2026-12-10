@@ -55,6 +55,24 @@ Use **Add direct target** to connect straight to the remote server's TLS port, s
 
 **Settings → Connections** lists saved local and remote targets, where you can edit or delete them and manage SSH host fingerprints.
 
+### Status dots
+
+The sidebar and the bottom status bar use dots to show the connection state of a target. Hover over a dot to see its label.
+
+| Dot | Meaning |
+| --- | --- |
+| Hollow circle | Not connected |
+| Blinking yellow | Connecting or deploying |
+| Green | Ready |
+| Red | Connection failed |
+| Blue | The project has running sessions, including an agent working in a terminal |
+
+The blue dot only appears while the target is ready. Where it shows depends on the sidebar layout:
+
+- **Show by project**: the dot in the host tag on the project row turns blue, whether the project is expanded or collapsed.
+- **Group by host**: a collapsed project shows a blue dot at the end of its row.
+- **Phone**: a project with running sessions shows a blue dot.
+
 ---
 
 ## Projects and trust

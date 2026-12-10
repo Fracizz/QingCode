@@ -1,5 +1,5 @@
 import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
-import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
+import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -27,8 +27,12 @@ const DIFF_CLASS: Record<DiffRow['kind'], string> = {
 }
 
 function HtmlPreview({ content, title }: { content: string; title: string }) {
-  const srcDoc = useMemo(() => htmlPreviewDocument(content), [content])
-  return <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+  const { document: srcDoc, scriptsRemoved } = useMemo(() => prepareHtmlPreview(content), [content])
+  return <>
+    {/* 手机没有网页预览运行入口，只说明脚本内容为何缺失。 */}
+    {scriptsRemoved && <Note message={t('页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。')} />}
+    <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+  </>
 }
 
 function TextView({ content, line }: { content: string; line: number | null }) {
@@ -210,7 +214,7 @@ export function FileViewer() {
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
                 <div className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={file.content} streaming={false} />
+                  <Markdown text={file.content} streaming={false} interactiveTables={false} />
                 </div>
               </FileActionsContext.Provider>
             )}

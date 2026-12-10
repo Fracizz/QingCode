@@ -35,6 +35,7 @@ function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
 export function ConnectionsPage() {
   const connections = useApp((s) => s.connections)
   const statuses = useApp((s) => s.connectionStatus)
+  const versionErrors = useApp((s) => s.connectionVersionErrors)
   const latencies = useApp((s) => s.connectionLatencyMs)
   const activeId = useApp((s) => s.activeId)
   const booting = useApp((s) => s.booting)
@@ -127,12 +128,13 @@ export function ConnectionsPage() {
               {connections.map((conn) => {
                 const current = conn.id === activeId
                 const repair = needsRepair[conn.id]
+                const incompatible = !!versionErrors[conn.id]
                 // HTTPS 探测只能确认地址可达。与当前手机建立配对事件流后才显示已连接。
                 const connected = current && gatewayConnected
                 const probe = statuses[conn.id] ?? 'unknown'
-                const tone = repair ? 'danger' : connected ? 'ok' : probeTone(probe)
-                const label = repair ? t('重新配对') : connected ? t('已连接') : stateText[probe]
-                const latency = !repair && (connected || probe === 'online') ? latencies[conn.id] : null
+                const tone = repair || incompatible ? 'danger' : connected ? 'ok' : probeTone(probe)
+                const label = repair ? t('重新配对') : incompatible ? t('版本不兼容') : connected ? t('已连接') : stateText[probe]
+                const latency = !repair && !incompatible && (connected || probe === 'online') ? latencies[conn.id] : null
                 return (
                   <div key={conn.id} className="qn-connection-card pr-3" data-current={current || undefined}>
                     <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'targets')}>

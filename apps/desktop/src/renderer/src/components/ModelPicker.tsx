@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { modelSpeedOptions, estimatedTurnUsage, hiddenCurrentModelLabel, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
-import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
+import { modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
@@ -11,7 +11,6 @@ import {
   filterModels,
   localizeModelDescription,
   resolveSelection,
-  triggerLabel,
   type ModelPrefs,
 } from '../lib/models'
 import { useSetting, useSettings } from '../features/settings/settingsStore'
@@ -24,7 +23,8 @@ import { PopoverContent, PopoverRoot, PopoverTrigger, Tip } from './primitives'
 import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
-const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
+const MODEL_LIST_RETRY_MS = 3_000
+const triggerClass ='qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
@@ -87,12 +87,39 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     if (open && agent === 'codex' && !rpc) void ensureOpen(targetId, agent)
   }, [open, agent, rpc, targetId, ensureOpen])
 
+  // 会话切换中途的 model/list 偶尔失败且之后没有依赖变化触发重拉，按钮会一直停在通用名称；打开选择器时自动重试。
+  // 每次打开只重试一次，仍失败就交给列表里的“重试”，避免失败与重拉来回循环。
   const models = list?.models ?? []
+  const failedEmpty = !!list?.error && !list.loading && models.length === 0
+  const retriedOnOpen = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      retriedOnOpen.current = false
+      return
+    }
+    if (rpc && failedEmpty && !retriedOnOpen.current) {
+      retriedOnOpen.current = true
+      void load(targetId, agent, rpc, true)
+    }
+  }, [open, rpc, failedEmpty, load, targetId, agent])
+
+  // 不打开选择器时按钮也会停在通用名称“模型”：失败后稍等自动重拉一次（会话刚切换时多半已就绪）。
+  // 每个 rpc 只自动重试一次，成功拿到列表后清零，之后再失败还能再试。
+  const autoRetried = useRef<unknown>(null)
+  useEffect(() => {
+    if (models.length > 0) autoRetried.current = null
+    if (!rpc || !failedEmpty || autoRetried.current === rpc) return
+    const timer = setTimeout(() => {
+      autoRetried.current = rpc
+      void load(targetId, agent, rpc, true)
+    }, MODEL_LIST_RETRY_MS)
+    return () => clearTimeout(timer)
+  }, [rpc, failedEmpty, models.length, load, targetId, agent])
+
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const hiddenCurrent = !managing && !query.trim() ? hiddenCurrentModelLabel(selection.model, hiddenList) : undefined
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
-  const effort = effortLabel(selection.effort)
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
   const filtered = useMemo(() => filterModels(models, query), [models, query])
   const visible = useMemo(
     () => managing ? filtered : withoutHiddenModels(filtered, hiddenList),
@@ -131,7 +158,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           className={triggerClass}
           aria-label={t('选择模型与推理强度')}
           aria-description={selectedSpeed?.label}
-          data-qn-tip={open ? undefined : triggerLabel(selection) || undefined}
+          data-qn-tip={open || !selection.model ? undefined : tooltip}
           data-qn-tip-align="start"
         >
           {list?.loading && models.length === 0 ? (
@@ -146,7 +173,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
               ) : <Zap size={13} />}
             </span>
           )}
-          <span className="truncate">{selection.model ? translateMessage(selection.model.displayName) : t('模型')}</span>
+          <span className="truncate">{name}</span>
           {effort && <span className="shrink-0">· {effort}</span>}
           <ChevronDown size={14} className="shrink-0" />
         </button>
@@ -184,6 +211,17 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                 ? t('隐藏的模型不会出现在电脑和手机的模型列表中')
                 : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : ''}
             </span>
+            <span className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              size="sm"
+              className="h-7 w-7"
+              // pi 只在进程启动时加载模型配置，刷新会重启空闲的 Pi 进程。
+              label={agent === 'pi' ? t('刷新模型列表（重新读取 Pi 模型配置）') : t('刷新模型列表')}
+              disabled={list?.loading}
+              onClick={() => void load(targetId, agent, rpc, true, true)}
+            >
+              <RotateCw size={13} className={cn(list?.loading && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+            </IconButton>
             <button
               type="button"
               aria-pressed={managing}
@@ -195,13 +233,8 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
             >
               {managing ? t('完成') : <><SlidersHorizontal size={13} aria-hidden /> {t('管理模型')}</>}
             </button>
+            </span>
           </div>
-        )}
-
-        {hiddenCurrent && (
-          <p className="shrink-0 wrap-anywhere border-b border-qn-border px-3.5 py-2 text-ui-sm text-qn-muted">
-            {hiddenCurrent}
-          </p>
         )}
 
         <div className="qn-scroll min-h-12 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>

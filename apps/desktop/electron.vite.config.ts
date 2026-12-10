@@ -62,7 +62,7 @@ export default defineConfig({
     build: {
       // sandbox:true 的 preload 只能是 CJS，用 .cjs 后缀避免 package.json 的 type:module 影响。
       rolldownOptions: {
-        input: { index: r('src/preload/index.ts') },
+        input: { index: r('src/preload/index.ts'), browserLogin: r('src/preload/browserLogin.ts') },
         output: {
           format: 'cjs',
           entryFileNames: '[name].cjs',

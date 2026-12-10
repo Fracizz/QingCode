@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import {
@@ -26,6 +27,8 @@ import {
   type AgentHostHub,
 } from './agentHost'
 import { CodexHost, isCodexAvailable } from './codexHost'
+import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
+import { AGENT_REQ_METHODS } from './agentctl/policy'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeBridge, createClaudeHost, type ClaudeUsageProbe } from './claude/bridge'
 import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
@@ -43,11 +46,14 @@ import {
 } from './paths'
 import { SocketStream } from './socketStream'
 import { readSystemMetrics } from './systemMetrics'
+import { closeProcessScanner, createProcessSampler, defaultProcessSamplerDeps } from './processScan'
 import { checkHello } from './validation'
+import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
 import { createWorktreeHandlers } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
+import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
@@ -56,6 +62,12 @@ import { RgPlugin } from './rgPlugin'
 import { AgentInstallError, installAgent } from './workspace/agents/install'
 import { createAgentAuthProbe } from './workspace/agents/authStatus'
 import { parseInstallParams } from './workspace/agents/installLogic'
+import { createUpdatesChecker, defaultUpdatesDeps } from './workspace/agents/updates'
+import { AgentUpdateError, defaultUpdateDeps, updateAgent } from './workspace/agents/update'
+import { parseUpdateParams } from './workspace/agents/updateLogic'
+import { parseUpdatesParams } from './workspace/agents/updatesLogic'
+import { startEventLoopProbe } from './eventLoopProbe'
+import { raiseInteractivePriority } from './processPriority'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
 import { ProjectBridge, resolveBridgeDirectory } from './projectBridge'
@@ -64,10 +76,14 @@ import { installProjectSkill } from './projectSkill'
 export interface DaemonOptions {
   stateDir?: string
   version: string
+  /** 构建时间（毫秒）；源码直跑时没有 */
+  builtAt?: number
   idleTimeoutMs?: number
   idleCheckMs?: number
   /** 测试钩子：注入带假 query 工厂的 Claude host，避免在 e2e 里拉起真实 claude。 */
-  createClaudeHost?: (hub: AgentHostHub, version: string) => AgentHost
+  createClaudeHost?: (hub: AgentHostHub) => AgentHost
+  /** Windows 上启动后在后台编译终端宿主 exe，让首次打开终端也不必等 PowerShell 编译；测试不开启。 */
+  prepareTerminalHost?: boolean
 }
 
 export type DaemonOutcome = 'started' | 'existing'
@@ -83,19 +99,31 @@ interface ClientSession {
   /** 文件/Git 处理函数登记的连接级清理（监听、搜索） */
   cleanups: Array<() => void>
   workspace?: WorkspaceContext
-  /** ipc：本机命名管道/unix socket（持主 token）；direct：TLS 直连（持可撤销授权） */
-  origin: 'ipc' | 'direct'
+  /** ipc：本机命名管道/unix socket（持主 token）；direct：TLS 直连（持可撤销授权）；
+   * agent：daemon 拉起的 Agent 经 qn 命令连回（持进程内 agent token，只能调用白名单方法） */
+  origin: 'ipc' | 'direct' | 'agent'
   peer?: string
   grantId?: string
+  /** hello 中声明的客户端版本与构建时间，用于拒绝旧版发起的降级替换。 */
+  clientVersion?: string
+  clientBuiltAt?: number
+  /** 本连接协商后的协议号；以后升协议时按它决定对旧客户端的行为。 */
+  protocol?: number
 }
 
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
   'codex.mcpReload',
-  'agent.restart', 'agent.install',
+  'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
 ])
+
+interface ShutdownFarewell {
+  /** 发起替换的连接，已经收到 res，不再重复通知。 */
+  requester: number
+  notice: string
+}
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_CHECK_MS = 5_000
@@ -109,13 +137,19 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   ensureRunDir(paths)
   const logger = new Logger(paths.daemonLog)
   const token = readOrCreateToken(paths)
+  // agent token 只存在于本进程及其子进程环境中，daemon 重启即失效；与主 token 分开以便收窄权限。
+  const agentToken = newAgentToken()
 
   const server = await listenSingleInstance(paths)
   if (!server) return 'existing'
+  // 终端按键经 daemon 转发：CPU 满载时也要及时处理。
+  raiseInteractivePriority(process.pid)
   const stopLogMaintenance = logger.startMaintenance()
+  const stopEventLoopProbe = startEventLoopProbe({ warn: (message) => logger.warn(message) })
 
   writeDaemonJson(paths, { pid: process.pid, version: options.version, startedAt: Date.now() })
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
+  prepareAgentCli(paths, agentToken, logger)
 
   const runs = new RunManager({ log: (message) => logger.info(message), onWorkEnded: () => notifyIdleWaiters() })
   const probeAgentAuth = createAgentAuthProbe()
@@ -150,8 +184,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const quota = new QuotaActivity()
   const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
   const restarting = new Set<AgentKind>()
-  // 同一 Agent 同时只跑一次 npm 安装，避免两个客户端并发写同一全局目录。
+  // 同一 Agent 同时只跑一次 npm 安装或官方升级（agent.install 与 agent.update 共用），避免并发写同一全局目录。
   const installing = new Set<AgentKind>()
+  // agent.updates 的最新版本缓存落盘在状态目录，同一 daemon 内共用并合并并发查询。
+  // system.processes 的采样器：并发请求共用在途扫描，上一次快照作为 CPU 基线。
+  const processSampler = createProcessSampler(defaultProcessSamplerDeps(
+    (error) => logger.warn(`进程扫描失败: ${error instanceof Error ? error.message : 'unknown'}`), // i18n-ignore: 仅进日志
+  ))
+  const updatesDeps = defaultUpdatesDeps(paths.stateDir, (message) => logger.info(message))
+  const agentUpdates = createUpdatesChecker(updatesDeps)
+  const agentUpdateDeps = defaultUpdateDeps(agentUpdates, updatesDeps)
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
     replay: replay[agent],
@@ -220,10 +262,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir }
-    if (agent === 'codex') return new CodexHost(hub, options.version, hostOptions)
-    if (agent === 'pi') return createPiHost(hub, options.version, hostOptions)
-    return options.createClaudeHost?.(hub, options.version)
-      ?? createClaudeHost(hub, options.version, { ...hostOptions, usageProbes: claudeUsageProbes })
+    if (agent === 'codex') return new CodexHost(hub, hostOptions)
+    if (agent === 'pi') return createPiHost(hub, hostOptions)
+    return options.createClaudeHost?.(hub)
+      ?? createClaudeHost(hub, { ...hostOptions, usageProbes: claudeUsageProbes })
   }
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
@@ -294,6 +336,17 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     setTimeout(() => session.conn.close(), 40).unref()
   }
 
+  /** 界面事件只发给真正的界面客户端（桌面/直连），不回发给 qn 连接。 */
+  const broadcastUi = (name: string, payload: unknown): number => {
+    let delivered = 0
+    for (const session of clients.values()) {
+      if (!session.hello || session.origin === 'agent') continue
+      session.conn.send({ t: 'evt', name, payload })
+      delivered++
+    }
+    return delivered
+  }
+
   const workspaceContext = (session: ClientSession): WorkspaceContext => {
     session.workspace ??= {
       clientId: session.id,
@@ -316,17 +369,24 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     // 关停期间升级器仍用 ping 等待旧实例退出。
     if (shuttingDown && method !== 'ping') return sendErr(session, id, 'server_busy', 'daemon 正在退出')
     const p = asRecord(params)
-    const agent = parseAgent(p?.agent)
+    // term.* 的 agent 是终端里要启动的 Agent 描述（对象），由终端模块自行校验，不参与 Agent 路由。
+    const agent = method.startsWith('term.') ? parseAgent(undefined) : parseAgent(p?.agent)
     if (agent === null) {
       return sendErr(session, id, 'params', 'agent 只能是 codex、claude 或 pi')
     }
     if (session.origin === 'direct' && (ADMIN_METHODS.has(method) || isPluginManagementMethod(method))) {
       return sendErr(session, id, 'forbidden', `直连客户端不能调用 ${method}`)
     }
+    if (session.origin === 'agent' && !AGENT_REQ_METHODS.has(method)) {
+      return sendErr(session, id, 'forbidden', `qn 不允许调用 ${method}：只开放查询与界面提醒，命令请用 Agent 自己的工具执行`)
+    }
     try {
       switch (method) {
         case 'ping':
-          return sendOk(session, id, { serverVersion: options.version, protocol: PROTOCOL_VERSION })
+          return sendOk(session, id, {
+            serverVersion: options.version, protocol: PROTOCOL_VERSION,
+            ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
+          })
         case PROJECT_BRIDGE.open:
           return sendOk(session, id, projectBridge.open(session.id, (frame) => session.conn.send(frame), paths.stateDir))
         case PROJECT_BRIDGE.installSkill:
@@ -350,6 +410,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return
         case 'system.metrics':
           return sendOk(session, id, await readSystemMetrics())
+        case 'system.processes':
+          return sendOk(session, id, await processSampler.read(() => {
+            const term = terminalManager().processRoots()
+            return {
+              daemonPid: process.pid,
+              terminals: term.terminals,
+              spare: term.spare,
+              agents: (['codex', 'claude', 'pi'] as const).map((kind) => ({ agent: kind, ...(hosts[kind].processRoots?.() ?? { pids: [], unattributed: 0 }) })),
+            }
+          }))
         case 'plugins.rgStatus':
           return sendOk(session, id, await rgPlugin.status(true))
         case 'plugins.ccusageRead': {
@@ -410,6 +480,34 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             notifyIdleWaiters()
           }
         }
+        case 'agent.update': {
+          const params = parseUpdateParams(p)
+          if (!params) return sendErr(session, id, 'params', 'agent.update 需要有效的 agent 与安装源')
+          if (installing.has(params.agent)) return sendErr(session, id, 'update_busy', '该 Agent 正在安装或升级，请稍候')
+          installing.add(params.agent)
+          logger.info(`用户发起升级 ${params.agent}`) // i18n-ignore: 仅进日志
+          try {
+            const result = await updateAgent(params, agentUpdateDeps)
+            logger.info(`升级 ${params.agent} ${result.ok ? '完成' : '未达到最新版本'}`) // i18n-ignore: 仅进日志，不含命令输出
+            return sendOk(session, id, result)
+          } catch (error) {
+            if (!(error instanceof AgentUpdateError)) throw error
+            logger.warn(`升级 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含命令输出
+            return sendErr(session, id, error.code, error.message)
+          } finally {
+            installing.delete(params.agent)
+            notifyIdleWaiters()
+          }
+        }
+        case 'agent.updates': {
+          const params = parseUpdatesParams(p)
+          if (!params) return sendErr(session, id, 'params', 'agent.updates 参数无效')
+          // 与 agent.authStatus 一致：直连客户端不能指定要运行的程序路径。
+          if (session.origin === 'direct' && Object.keys(params.paths).length > 0) {
+            return sendErr(session, id, 'forbidden', '直连客户端不能指定 Agent 程序路径')
+          }
+          return sendOk(session, id, await agentUpdates.check(params))
+        }
         case 'agent.restart':
         case 'codex.open': {
           const restart = method === 'agent.restart'
@@ -425,6 +523,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(agent === 'codex' ? {
               codexHome: p?.codexHome,
               codexPromptSuggestions: session.origin === 'ipc' && p?.codexPromptSuggestions === true,
+              codexBackgroundTasks: session.origin === 'ipc' && p?.codexBackgroundTasks === true,
             } : {}),
             ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir } : {}),
           }
@@ -463,7 +562,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               : {}),
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
             capabilities: host instanceof CodexHost
-              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable }
+              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable, backgroundTasks: host.backgroundTasksAvailable }
               : host instanceof ClaudeBridge
                 ? { ...AGENT_CAPABILITIES.claude, ephemeralFork: host.ephemeralForkAvailable }
                 : AGENT_CAPABILITIES[agent],
@@ -512,8 +611,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               ? { backgroundTaskSnapshot: hosts[agent].backgroundTaskSnapshot() } : {}),
           })
         }
-        case 'codex.status':
-          return sendOk(session, id, hosts[agent].status())
+        case 'codex.status': {
+          const host = hosts[agent]
+          return sendOk(session, id, {
+            ...host.status(),
+            ...(host instanceof CodexHost && host.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
+          })
+        }
         case 'codex.mcpReload': {
           const host = hosts.codex
           if (restarting.has('codex') || !(host instanceof CodexHost)) {
@@ -552,13 +656,47 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await direct.reload().then(afterDirectReload))
         case 'direct.status':
           return sendOk(session, id, direct.status())
+        case 'ui.notify': {
+          const body = typeof p?.body === 'string' ? p.body.trim().slice(0, 2000) : ''
+          if (!body) return sendErr(session, id, 'params', 'ui.notify 需要 body')
+          const title = typeof p?.title === 'string' ? p.title.trim().slice(0, 120) : ''
+          return sendOk(session, id, {
+            delivered: broadcastUi('ui.notify', { body, ...(title ? { title } : {}) }),
+          })
+        }
+        case 'ui.open': {
+          if (typeof p?.path !== 'string' || p.path.length === 0) {
+            return sendErr(session, id, 'params', 'ui.open 需要 path')
+          }
+          return sendOk(session, id, {
+            delivered: broadcastUi('ui.open', {
+              path: p.path,
+              ...(positiveInt(p.line) ? { line: p.line } : {}),
+              ...(positiveInt(p.column) ? { column: p.column } : {}),
+            }),
+          })
+        }
         case 'server.shutdown': {
+          const requester = session.clientVersion
+          // 多台电脑版本不同时，旧版会把新版 daemon 降级，双方随后来回替换，所有连接反复断开。
+          const self: BuildInfo = options.builtAt === undefined
+            ? { version: options.version } : { version: options.version, builtAt: options.builtAt }
+          const candidate: BuildInfo = session.clientBuiltAt === undefined
+            ? { version: requester ?? '' } : { version: requester ?? '', builtAt: session.clientBuiltAt }
+          if (requester && isOlderBuild(candidate, self)) {
+            logger.info(`拒绝 v${requester} 替换当前 Server`) // i18n-ignore: 仅进日志
+            return sendErr(session, id, 'server_newer', `目标机 Server v${options.version} 比请求方 v${requester} 新，已拒绝降级`)
+          }
           const whenIdle = p?.whenIdle === true
           if (whenIdle && hasActiveWork()) {
             return sendErr(session, id, 'server_busy', '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级')
           }
           sendOk(session, id, {})
-          scheduleShutdown('server.shutdown', whenIdle)
+          const notice = requester && requester !== options.version
+            ? `目标机 Server 正在从 v${options.version} 切换到 v${requester}`
+            : '目标机 Server 正在重启'
+          // i18n-ignore: 退出原因仅进日志
+          scheduleShutdown(`server.shutdown${requester ? ` 请求方 v${requester}` : ''}`, whenIdle, { requester: session.id, notice })
           return
         }
         default: {
@@ -585,17 +723,27 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     removeDaemonJson(paths)
   }
 
-  const shutdown = async (reason: string): Promise<void> => {
+  const shutdown = async (reason: string, farewell?: ShutdownFarewell): Promise<void> => {
     if (shuttingDown) return
     shuttingDown = true
     logger.info(`daemon 退出: ${reason}`) // i18n-ignore: 仅进日志
+    if (farewell) {
+      // 先告知其他客户端断开原因，后面的清理留出写出时间；请求方已收到 res，无需再通知。
+      for (const session of clients.values()) {
+        if (session.hello && session.id !== farewell.requester) {
+          session.conn.send({ t: 'error', code: 'server_restart', message: farewell.notice })
+        }
+      }
+    }
     clearInterval(idleTimer)
     stopLogMaintenance()
+    stopEventLoopProbe()
     schedule.stop()
     runner.stop()
     for (const host of Object.values(hosts)) host.shutdown()
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()
+    closeProcessScanner()
     await runs.shutdown()
     server.close()
     void direct.close()
@@ -622,11 +770,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     idleWaiters.clear()
   }
   terminalManager().setWorkEndedListener(notifyIdleWaiters)
+  if (options.prepareTerminalHost && process.platform === 'win32') void conptyHost().prepare()
 
-  const scheduleShutdown = (reason: string, whenIdle = false): void => {
+  const scheduleShutdown = (reason: string, whenIdle = false, farewell?: ShutdownFarewell): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。
     setTimeout(() => {
-      if (!whenIdle || !hasActiveWork()) void shutdown(reason)
+      if (!whenIdle || !hasActiveWork()) void shutdown(reason, farewell)
     }, 100).unref()
   }
 
@@ -658,8 +807,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       onMessage(raw: unknown) {
         if (!session.hello) {
           let grantId: string | null = null
+          let viaAgentToken = false
           const check = origin === 'ipc'
-            ? checkHello(raw, { token })
+            ? checkHello(raw, {
+                authorize: (candidate) => {
+                  if (sameToken(candidate, token)) return true
+                  viaAgentToken = sameToken(candidate, agentToken)
+                  return viaAgentToken
+                },
+              })
             : checkHello(raw, {
                 authorize: (candidate) => {
                   if (peer && direct.isLocked(peer)) return false
@@ -673,12 +829,17 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return
           }
           if (grantId) session.grantId = grantId
+          if (viaAgentToken) session.origin = 'agent'
+          session.clientVersion = check.client.version
+          if (check.client.builtAt !== undefined) session.clientBuiltAt = check.client.builtAt
+          session.protocol = check.protocol
           if (origin === 'direct') logger.info(`直连 ${peer ?? '?'} 已接入（授权 ${grantId ?? '?'}）`) // i18n-ignore: 仅进日志
           session.hello = true
           session.conn.send({
             t: 'welcome',
-            protocol: PROTOCOL_VERSION,
+            protocol: check.protocol,
             serverVersion: options.version,
+            ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
             pid: process.pid,
           })
           return
@@ -689,18 +850,24 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return
         }
         if (parsed.t === 'hello') return
-        if (parsed.t === 'req') void handleReq(session, parsed)
-        else {
-          const agent = parsed.agent ?? 'codex'
-          const msg = asRecord(parsed.msg)
-          const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
-          if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
-          if (msg && classifyJsonRpc(msg) === 'request' && runner.blocksClientRequest(agent, msg)) {
-            hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
-              id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
-            } })
-          } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct')
+        if (parsed.t === 'req') {
+          void handleReq(session, parsed)
+          return
         }
+        // qn 连接不经手 Agent 官方协议：codex.send 直接断开，避免借此代答审批或改会话参数。
+        if (session.origin === 'agent') {
+          fail(session, 'forbidden', 'qn 连接不能收发 Agent 协议消息')
+          return
+        }
+        const agent = parsed.agent ?? 'codex'
+        const msg = asRecord(parsed.msg)
+        const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
+        if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
+        if (msg && classifyJsonRpc(msg) === 'request' && runner.blocksClientRequest(agent, msg)) {
+          hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
+            id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
+          } })
+        } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct')
       },
       onClose() {
         clients.delete(id)
@@ -808,6 +975,33 @@ function canConnect(endpoint: string, timeoutMs: number): Promise<boolean> {
     socket.once('connect', () => finish(true))
     socket.once('error', () => finish(false))
   })
+}
+
+/** 写 qn 启动脚本并把连接信息放进本进程环境：之后拉起的 Agent 与终端都会继承。 */
+function prepareAgentCli(paths: ServerPaths, agentToken: string, logger: Logger): void {
+  const script = process.argv[1]
+  if (!script) return
+  try {
+    const { binDir, cli } = installShim(paths.runDir, {
+      execPath: process.execPath,
+      script,
+      electronAsNode: process.env.ELECTRON_RUN_AS_NODE === '1',
+    })
+    applyAgentEnv(process.env, { endpoint: paths.endpoint, token: agentToken, binDir, cli })
+  } catch (err) {
+    logger.warn(`准备 qn 命令失败: ${describe(err)}`)
+  }
+}
+
+function sameToken(candidate: unknown, expected: string): boolean {
+  if (typeof candidate !== 'string') return false
+  const left = Buffer.from(candidate, 'utf8')
+  const right = Buffer.from(expected, 'utf8')
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+function positiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

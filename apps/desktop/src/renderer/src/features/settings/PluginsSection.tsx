@@ -3,14 +3,14 @@ import { RotateCw, Trash2 } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { OfflinePluginTool, RgPluginInfo, RgPluginStatus } from '@qn/protocol'
 import type { Target } from '../../../../shared/backendApi'
-import { Select } from '../../components/primitives'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { targetDisplayName } from '../../components/targetName'
 import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
-import { useTargets } from '../../store/targets'
 import { AgentPluginsSection } from './AgentPluginsSection'
 import { PluginDistributionDialog, type OfflinePackage } from './PluginDistributionDialog'
+import { useTargets } from '../../store/targets'
+import { TargetPicker, useSettingsTarget } from './fields'
 
 const sourceLabel = (status: RgPluginStatus, tool: OfflinePluginTool): string => {
   if (status.source === 'system') return t('系统 {tool} {version}', { tool, version: status.version ?? '' }).trim()
@@ -19,16 +19,13 @@ const sourceLabel = (status: RgPluginStatus, tool: OfflinePluginTool): string =>
 }
 
 export function PluginsSection({ visible }: { visible: (itemId: string) => boolean }) {
-  const targets = useTargets((state) => state.targets)
-  const selected = useTargets((state) => state.selectedId)
-  const [selection, setSelection] = useState(selected)
+  const { targets, target, select } = useSettingsTarget()
   const [catalogRevision, setCatalogRevision] = useState(0)
   const [installationRevisions, setInstallationRevisions] = useState({ rg: 0, ccusage: 0 })
   const [importing, setImporting] = useState(false)
   const [imported, setImported] = useState<OfflinePackage | null>(null)
   const [distribution, setDistribution] = useState<OfflinePackage | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
-  const target = targets.find((item) => item.id === selection) ?? targets[0]
   const id = target?.id
   const ready = useTargets((state) => id !== undefined && state.states[id]?.state === 'ready')
   const name = target && targetDisplayName(target)
@@ -55,14 +52,11 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
 
   return (
     <div className="@container space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-ui-sm text-qn-muted">{t('插件目标机')}</span>
-        <Select aria-label={t('插件目标机')} className="w-60 max-w-full" value={id ?? ''} onValueChange={setSelection}
-          options={targets.map((item) => ({ value: item.id, label: targetDisplayName(item) }))} />
+      <TargetPicker targets={targets} value={id} onChange={select}>
         {(showRg || showCcusage) && <button type="button" className="qn-button-subtle" disabled={importing} onClick={() => void importPackage()}>
           {t('导入离线包')}
         </button>}
-      </div>
+      </TargetPicker>
       {(showRg || showCcusage) && <>
         <ErrorNote message={importError} onClose={() => setImportError(null)} />
         {imported && <p className="text-ui-sm text-qn-muted" role="status">
@@ -174,7 +168,7 @@ function OfflineToolCard({ target, targetName, ready, catalogRevision, installat
   }
 
   return (
-    <section className="min-w-0 space-y-3 rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)]">
+    <section className="min-w-0 space-y-3 rounded-lg bg-qn-inset p-4">
       <header>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 py-1">
@@ -186,7 +180,7 @@ function OfflineToolCard({ target, targetName, ready, catalogRevision, installat
           </IconButton>
         </div>
         <p className="text-ui-sm text-qn-muted">
-          {isRg ? t('加速目标机上的文件名和内容搜索。') : t('读取目标机的历史用量。')}
+          {isRg ? t('加速目标机上的文件名和内容搜索。') : t('读取目标机的历史用量，报表在「用量与额度」中查看。')}
         </p>
       </header>
       <ErrorNote message={error && (!error.id || error.id === id) ? error.message : null} onClose={() => setError(undefined)} />

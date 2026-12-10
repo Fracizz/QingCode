@@ -1,9 +1,7 @@
 // 内联进 qn-server.cjs，Windows 本机和远端都只需要系统自带的 PowerShell 与 ConPTY。
+// 同一份 C# 既可在 PowerShell 里经 Add-Type 即时编译运行，也可编译成独立 exe 缓存复用（见 windowsConptyHost.ts）。
 // i18n-ignore: 下方中文仅用于内联桥接代码的注释。
-export const CONPTY_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
-try {
-  Add-Type -TypeDefinition @'
-using System;
+export const CONPTY_SOURCE = String.raw`using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -71,6 +69,15 @@ public sealed class QingCodeConPty {
 
     public static int Run() {
         return new QingCodeConPty().RunSession();
+    }
+
+    // 编译成独立 exe 时的入口；异常与 PowerShell 版一样以退出码 1 结束，不输出诊断。
+    public static int Main() {
+        try {
+            return Run();
+        } catch {
+            return 1;
+        }
     }
 
     private int RunSession() {
@@ -207,7 +214,12 @@ public sealed class QingCodeConPty {
             conpty = IntPtr.Zero;
         }
     }
-}
+}`
+
+export const CONPTY_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
+try {
+  Add-Type -TypeDefinition @'
+${CONPTY_SOURCE}
 '@
   exit [QingCodeConPty]::Run()
 } catch {

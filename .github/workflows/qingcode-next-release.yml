@@ -28,6 +28,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#next-v}"
           node scripts/qn-release-version.mjs android "$version" >/dev/null
+          node scripts/validate-release-notes.mjs "docs/release-notes/$GITHUB_REF_NAME.md"
           channel=stable
           if [[ "$version" == *-beta.* ]]; then channel=beta; fi
           printf 'number=%s\nbase=%s\nchannel=%s\n' "$version" "${version%%-beta.*}" "$channel" >> "$GITHUB_OUTPUT"
@@ -132,7 +133,8 @@ jobs:
           test "$(lipo -archs "$executable")" = "$expected_arch"
           test -s "$app/Contents/Resources/server/qn-server.cjs"
           codesign --verify --deep --strict "$app"
-          node -e 'require("node:child_process").execFileSync(process.argv[1], ["--smoke", "--user-data-dir=" + process.env.RUNNER_TEMP + "/qn-smoke"], { stdio: "inherit", timeout: 45000 })' "$executable"
+          # 托管 macOS runner 的 EGL 初始化可能失败，启动检查使用软件渲染。
+          node -e 'require("node:child_process").execFileSync(process.argv[1], ["--smoke", "--disable-gpu", "--enable-logging=stderr", "--user-data-dir=" + process.env.RUNNER_TEMP + "/qn-smoke"], { stdio: "inherit", timeout: 45000 })' "$executable"
           hdiutil verify "$output/$QN_ARTIFACT"
       - name: Build Android web assets
         if: matrix.platform == 'android'
@@ -201,16 +203,6 @@ jobs:
           for index in "${!assets[@]}"; do assets[$index]="release-assets/${assets[$index]}"; done
 
           notes="docs/release-notes/$GITHUB_REF_NAME.md"
-          if [[ ! -s "$notes" ]]; then
-            notes="$RUNNER_TEMP/qingcode-release-notes.md"
-            cat > "$notes" <<EOF
-          ## 中文
-          QingCode Next $QN_VERSION 提供 Windows x64、Android APK、Linux x64 和 macOS（Apple Silicon、Intel）。macOS 安装包采用临时签名，未经过 Apple 公证。
-
-          ## English
-          QingCode Next $QN_VERSION is available for Windows x64, Android, Linux x64, and macOS (Apple Silicon and Intel). The macOS packages are ad-hoc signed and have no Apple notarization.
-          EOF
-          fi
           flags=()
           if [[ "$QN_CHANNEL" == beta ]]; then
             flags+=(--prerelease --latest=false)
@@ -230,6 +222,6 @@ jobs:
             --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
           printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$QN_CHANNEL" == stable ]]; then
-            printf '\nUpload verified local plugins before publishing this draft.\n\n```sh\nnode --experimental-strip-types scripts/upload-release-plugins.mjs %s\n```\n' \
-              "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+            printf '\nOffline plugins are published separately as plugin-<tool>-<version> releases (scripts/release-plugins.mjs). Review and publish this draft.\n' \
+              >> "$GITHUB_STEP_SUMMARY"
           fi

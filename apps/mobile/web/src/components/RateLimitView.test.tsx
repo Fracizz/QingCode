@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   eventsConnected: true,
   activeId: '',
   connections: [] as Connection[],
+  targets: [] as { id: string; kind: string }[],
   needsRepair: {},
   targetStates: {} as Record<string, { state: string }>,
 }))

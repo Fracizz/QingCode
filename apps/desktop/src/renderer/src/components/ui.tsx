@@ -92,6 +92,7 @@ export function Modal({
   children,
   footer,
   onClose,
+  beforeClose,
   width = 'max-w-lg',
   className,
   bodyClassName,
@@ -106,11 +107,12 @@ export function Modal({
   width?: string
   className?: string
   bodyClassName?: string
-} & Pick<ComponentProps<typeof DialogFrame>, 'onOpenAutoFocus' | 'onCloseAutoFocus'>) {
+} & Pick<ComponentProps<typeof DialogFrame>, 'onOpenAutoFocus' | 'onCloseAutoFocus' | 'beforeClose'>) {
   return (
     <DialogFrame
       described={Boolean(description)}
       onClose={onClose}
+      beforeClose={beforeClose}
       onOpenAutoFocus={onOpenAutoFocus}
       onCloseAutoFocus={onCloseAutoFocus}
       overlayClassName="qn-overlay grid place-items-center p-6"

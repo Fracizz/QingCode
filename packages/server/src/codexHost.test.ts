@@ -9,6 +9,8 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
   const samples = [];
   const cancellations = [];
+  const terminalStops = [];
+  let terminals = [];
   let held;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
@@ -39,6 +41,24 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       return send({ id, result: {} });
     }
     if (method === 'test/sampleState') return send({ id, result: { samples, cancellations } });
+    if (method === 'test/terminals') {
+      terminals = params.terminals;
+      return send({ id, result: {} });
+    }
+    if (method === 'thread/backgroundTerminals/list') {
+      const data = terminals.filter((terminal) => terminal.threadId === params.threadId);
+      return send({ id, result: params.cursor
+        ? { data: data.slice(1), nextCursor: null }
+        : { data: data.slice(0, 1), nextCursor: data.length > 1 ? 'next' : null } });
+    }
+    if (method === 'thread/backgroundTerminals/terminate') {
+      terminalStops.push(params);
+      const remaining = terminals.filter((terminal) => terminal.threadId !== params.threadId || terminal.processId !== params.processId);
+      const terminated = remaining.length !== terminals.length;
+      terminals = remaining;
+      return send({ id, result: { terminated } });
+    }
+    if (method === 'test/terminalStops') return send({ id, result: terminalStops });
     if (method === 'account/read' && params.refreshToken === false) return send({ id, result: {
       account: { type: 'chatgpt', email: 'local@example.test' }, requiresOpenaiAuth: true,
     } });
@@ -132,6 +152,57 @@ it.each([undefined, '0.171.0'])('默认关闭或 CLI 版本 %s 太旧时不采�
   }
 })
 
+it('协商后台终端后按会话同步分页快照与原始条目，并用官方进程 ID 逐项停止', async () => {
+  const { host, request, broadcasts } = harness()
+  const terminal = (threadId: string, processId: string, command: string, itemId?: string) => ({ threadId, processId, command, itemId })
+  const task = (id: string, description: string) => ({ id, type: 'local_bash', description })
+  const tasks = [{ ...task('1', 'pnpm test'), itemId: 'test-item' }, { ...task('2', 'pnpm build'), itemId: 'build-item' }]
+  const snapshot = (threads: unknown[]) => ({
+    method: 'qingcode/backgroundTasks/snapshot', params: { threads },
+  })
+  try {
+    const opened = await host.open({ codexPath: fakeCodex, codexBackgroundTasks: true })
+    expect(opened.initialize).toMatchObject({ capabilities: { experimentalApi: true } })
+    expect(host.backgroundTasksAvailable).toBe(true)
+    expect(host.promptSuggestionsAvailable).toBe(false)
+    await request('seed', 'test/terminals', { terminals: [
+      terminal('thread', '1', 'pnpm test', 'test-item'), terminal('thread', '2', 'pnpm build', 'build-item'), terminal('other', '1', 'git status'),
+    ] })
+    await request('turn', 'turn/start', { threadId: 'thread', testTurnId: 't1' })
+    await vi.waitFor(() => expect(broadcasts).toContainEqual({
+      method: 'qingcode/backgroundTasks/updated', params: { threadId: 'thread', tasks },
+    }))
+    expect(host.backgroundTasks).toBe(2)
+    expect(host.backgroundTaskSnapshot()).toEqual(snapshot([{ threadId: 'thread', tasks }]))
+    await expect(request('list', 'qingcode/backgroundTasks/list', { threadId: 'thread' })).resolves.toMatchObject({ result: { tasks } })
+    await expect(request('raw-stop', 'thread/backgroundTerminals/terminate', { threadId: 'thread', processId: '2' }))
+      .resolves.toMatchObject({ error: { code: -32601 } })
+    await expect(request('stop', 'qingcode/backgroundTasks/stop', { threadId: 'thread', taskId: '1' })).resolves.toMatchObject({ result: {} })
+    expect(host.backgroundTaskSnapshot()).toEqual(snapshot([{ threadId: 'thread', tasks: [tasks[1]] }]))
+    await expect(request('stops', 'test/terminalStops')).resolves.toMatchObject({ result: [{ threadId: 'thread', processId: '1' }] })
+    await expect(request('other', 'qingcode/backgroundTasks/list', { threadId: 'other' }))
+      .resolves.toMatchObject({ result: { tasks: [task('1', 'git status')] } })
+  } finally {
+    host.shutdown()
+  }
+})
+
+it.each([undefined, '0.171.0'])('没有启用后台终端或版本 %s 过旧时不开放管理接口', async (oldVersion) => {
+  const { host, request } = harness()
+  try {
+    const opened = await host.open({
+      codexPath: oldVersion ? fakeCodex.replace('0.172.0', oldVersion) : fakeCodex,
+      codexBackgroundTasks: !!oldVersion,
+    })
+    if (!oldVersion) expect(opened.initialize).not.toHaveProperty('capabilities')
+    expect(host.backgroundTasksAvailable).toBe(false)
+    await expect(request('list', 'qingcode/backgroundTasks/list', { threadId: 'thread' }))
+      .resolves.toMatchObject({ error: { code: -32601 } })
+  } finally {
+    host.shutdown()
+  }
+})
+
 function harness() {
   const messages: ServerMessage[] = []
   const broadcasts: Record<string, unknown>[] = []
@@ -156,7 +227,7 @@ function harness() {
   return { host, request, messages, broadcasts, logs }
 }
 
-it('握手使用产品名，子进程 stderr 只记录固定摘要', async () => {
+it('握手使用产品名和固定版本，子进程 stderr 只记录固定摘要', async () => {
   const { host, logs } = harness()
   const codexPath = JSON.stringify([process.execPath, '-e', `
     const readline = require('node:readline');
@@ -168,7 +239,9 @@ it('握手使用产品名，子进程 stderr 只记录固定摘要', async () =>
   `])
   try {
     const opened = await host.open({ codexPath })
-    expect(opened.initialize).toMatchObject({ clientInfo: { name: 'qingcode-next', title: 'QingCode Next' } })
+    expect(opened.initialize).toMatchObject({
+      clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+    })
     await vi.waitFor(() => expect(logs).toContain('codex app-server 有诊断输出'))
     expect(logs.join('\n')).not.toContain('synthetic stderr marker')
   } finally {
@@ -384,6 +457,21 @@ it('经管理入口重载 MCP 配置，活动轮次和不同配置目录都会�
     const reload = host.reloadMcp(current)
     expect(host.reloadMcp(current)).toBe(reload)
     await expect(reload).resolves.toEqual({})
+  } finally {
+    host.shutdown()
+  }
+})
+
+it('终端转对话：thread/list 与 thread/fork 原样转发给官方 app-server', async () => {
+  const { host, request } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    // Codex CLI 在终端里自行生成 thread id 并写入官方 rollout；daemon 只负责透传，
+    // 会话的可见性与分支完全由官方 thread/list、thread/fork 处理，不解析私有存储。
+    const listParams = { cwd: '/work/demo', limit: 20 }
+    expect(await request('term-list', 'thread/list', listParams)).toMatchObject({ result: listParams })
+    const forkParams = { threadId: 'cli-generated-thread-id' }
+    expect(await request('term-fork', 'thread/fork', forkParams)).toMatchObject({ result: forkParams })
   } finally {
     host.shutdown()
   }

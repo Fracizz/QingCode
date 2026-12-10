@@ -91,15 +91,20 @@ final class BackgroundDownloads {
 
   JSONObject start(Request request) throws Exception {
     Task task = new Task(request);
+    Task previous;
     synchronized (this) {
-      reserved = false;
+      previous = current;
       current = task;
     }
     try {
       context.startForegroundService(new Intent(context, ProjectDownloadService.class));
-    } catch (RuntimeException ignored) {
-      // 前台服务受限时仍在进程内下载，只是切后台后可能被系统暂停。
+    } catch (RuntimeException error) {
+      synchronized (this) {
+        current = previous;
+      }
+      throw new BridgeException("download_background", "无法启动后台下载，请回到应用前台重试");
     }
+    release();
     Thread thread = new Thread(() -> run(task), "qn-download");
     thread.setDaemon(true);
     thread.start();
@@ -233,7 +238,9 @@ final class BackgroundDownloads {
         Object result = PinnedHttps.exchangeJson(request.rpc, request.fingerprint, request.token, body);
         if (!(result instanceof JSONObject)) throw new BridgeException("protocol", "电脑返回了无效的文件信息");
         return (JSONObject) result;
-      } catch (IOException error) {
+      } catch (IOException | BridgeException error) {
+        if (error instanceof BridgeException bridge && !("timeout".equals(bridge.code) ||
+          "network".equals(bridge.code) || "not_connected".equals(bridge.code))) throw error;
         if (attempt >= MAX_ATTEMPTS || PinnedHttps.isFingerprintFailure(error)) throw error;
         try {
           Thread.sleep(1500L * attempt);

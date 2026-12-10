@@ -21,7 +21,7 @@ async function harness() {
     broadcastRecv: (_seq, message) => { notes.push(message as Reply) },
     broadcastEvt: () => undefined,
     log: () => undefined,
-  }, '0', { deps, resolve: () => ({ path: '/fake/claude', version: '0' }) })
+  }, { deps, resolve: () => ({ path: '/fake/claude', version: '0' }) })
   await bridge.open({})
   const call = async (id: string, method: string, params: Record<string, unknown>) => {
     bridge.handleClientMessage(1, { id, method, params })

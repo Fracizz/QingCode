@@ -1,10 +1,11 @@
 import { t } from '@qn/codex-client'
 import { useId, useMemo, useRef, useState } from 'react'
 import { isAgentKind } from '../agents'
+import { draftKey } from '../state'
 import { useApp, type AppState } from '../store'
 import type { Project, Target } from '../types'
 import {
-  applyGroupOrder, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
+  applyGroupOrder, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
   useWorkspace, useWorkspacePreferences, visibleWorkspaceThreads, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
   type WorkspaceThread,
 } from '../workspace'
@@ -22,6 +23,8 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const targetId = useApp((s) => s.selectedTargetId)
   const projectId = useApp((s) => s.selectedProjectId)
   const threadId = useApp((s) => s.selectedThreadId)
+  const localDraftId = useApp((s) => s.selectedLocalDraftId)
+  const localDrafts = useApp((s) => s.localDrafts)
   const agent = useApp((s) => s.selectedAgent)
   const currentThreads = useApp((s) => s.threads)
   const currentProjects = useApp((s) => s.projects)
@@ -34,11 +37,15 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const [scope, setScope] = useState<'project' | 'all'>('all')
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
-  const selectedKey = threadId && targetId && projectId ? workspaceThreadKey({ id: threadId, targetId, projectId, agent }) : undefined
+  const selectedId = localDraftId ? `draft:${localDraftId}` : threadId
+  const selectedKey = selectedId && targetId && projectId ? workspaceThreadKey({ id: selectedId, targetId, projectId, agent }) : undefined
   const pendingOpen = useRef<{ task: Promise<boolean>; address: AppState['openingThread'] } | null>(null)
-  const currentProject = currentProjects.find((project) => project.id === projectId && project.targetId === targetId)
-  const projectsByKey = useMemo(() => new Map([...(allProjects ?? []), ...currentProjects]
-    .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects])
+  const desktopDrafts = useMemo(() => Object.values(localDrafts)
+    .filter((draft) => draft.desktopId === activeId && draft.fp === fingerprint), [localDrafts, activeId, fingerprint])
+  const projectsByKey = useMemo(() => new Map(filterWorkspaceTargets([...(allProjects ?? []), ...currentProjects], targets)
+    .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects, targets])
+  const currentProject = filterWorkspaceTargets(currentProjects, targets)
+    .find((project) => project.id === projectId && project.targetId === targetId)
   const groups = useMemo(() => {
     const cached = new Map(recentThreads.map((thread) => [workspaceThreadKey(thread), thread]))
     if (targetId && projectId) {
@@ -48,30 +55,41 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
         cached.set(key, { ...cached.get(key), ...item })
       }
     }
-    // 新建对话填写草稿后才能从这里切回，工作台仍沿用发送后收录会话的规则。
-    if (activeId && fingerprint) {
-      for (const key of draftKeys) {
-        if (!key.startsWith(`[${JSON.stringify(activeId)},`)) continue
-        let address: unknown
-        try { address = JSON.parse(key) } catch { continue }
-        if (!Array.isArray(address)) continue
-        const [, draftTarget, draftProject, draftAgent, id, fp] = address
-        if (fp !== fingerprint || typeof draftTarget !== 'string' || typeof draftProject !== 'string'
-          || !isAgentKind(draftAgent) || typeof id !== 'string' || !id) continue
-        const project = projectsByKey.get(workspaceProjectKey({ targetId: draftTarget, id: draftProject }))
-        if (!project) continue
-        const thread = { id, targetId: draftTarget, projectId: draftProject, agent: draftAgent,
-          title: t('草稿'), preview: '', cwd: project.path, updatedAt: 0 }
-        const threadKey = workspaceThreadKey(thread)
-        if (!cached.has(threadKey)) cached.set(threadKey, thread)
-      }
+    const editedDrafts = new Set(draftKeys)
+    const groupProjects = new Map(projectsByKey)
+    for (const key of editedDrafts) {
+      if (!activeId || !fingerprint || !key.startsWith(`[${JSON.stringify(activeId)},`)) continue
+      let address: unknown
+      try { address = JSON.parse(key) } catch { continue }
+      if (!Array.isArray(address)) continue
+      const [, draftTarget, draftProject, draftAgent, id, fp] = address
+      if (fp !== fingerprint || typeof draftTarget !== 'string' || typeof draftProject !== 'string' || !isAgentKind(draftAgent) ||
+        typeof id !== 'string' || !id || id.startsWith('draft:')) continue
+      const project = projectsByKey.get(workspaceProjectKey({ targetId: draftTarget, id: draftProject }))
+      if (!project) continue
+      const thread = { id, targetId: draftTarget, projectId: draftProject, agent: draftAgent,
+        title: t('草稿'), preview: '', cwd: project.path, updatedAt: 0 }
+      const threadKey = workspaceThreadKey(thread)
+      if (!cached.has(threadKey)) cached.set(threadKey, thread)
+    }
+    // 发送后输入框会清空，待发正文仍通过本机草稿记录找回。
+    for (const draft of desktopDrafts) {
+      const { desktopId, fp, agent, project, pending } = draft
+      const id = `draft:${draft.id}`
+      if (!pending && !editedDrafts.has(draftKey(desktopId, project.targetId, project.id, agent, id, fp))) continue
+      const thread: WorkspaceThread = { id, localDraftId: draft.id, agent, targetId: project.targetId, projectId: project.id,
+        title: pending?.error ?? (pending ? t('待发送') : t('草稿')), preview: pending?.text ?? '', cwd: project.path, updatedAt: 0 }
+      cached.set(workspaceThreadKey(thread), thread)
+      const projectKey = workspaceProjectKey(project)
+      if (!groupProjects.has(projectKey)) groupProjects.set(projectKey, project)
     }
     const candidates = [...cached.values()].filter((thread) => scope === 'all'
       || (thread.targetId === targetId && thread.projectId === projectId))
-    const grouped = groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived), [...projectsByKey.values()], query, preferences)
+    const grouped = groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived),
+      filterWorkspaceTargets([...groupProjects.values()], targets), query, preferences)
     const order = stickyGroupOrder(grouped.map(workspaceGroupKey), preferences?.groupOrder ?? [])
     return applyGroupOrder(grouped, pinnedFirst(order, preferences?.pinnedProjects, (key) => key))
-  }, [scope, recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, archived, draftKeys, fingerprint, query, preferences])
+  }, [scope, recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, archived, draftKeys, fingerprint, desktopDrafts, query, preferences, targets])
 
   function close() {
     const state = useApp.getState()

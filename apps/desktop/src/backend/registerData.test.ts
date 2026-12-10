@@ -7,6 +7,7 @@ import { registerDataMethods } from './registerData'
 import { BackendRouter, RouterError, type WirePort } from './router'
 import { scheduleProjectMutation } from './scheduleProjects'
 import { readSecretStore } from './secretStore'
+import { writeTargets } from './targetStore'
 
 class FakePort implements WirePort {
   readonly messages: unknown[] = []
@@ -34,6 +35,9 @@ const originalUserData = backendConfig.userData
 beforeAll(async () => {
   userData = await mkdtemp(join(tmpdir(), 'qn-register-data-'))
   backendConfig.userData = userData
+  await writeTargets(userData, ['ssh-test', 'ssh-remove'].map((id) => ({
+    id, kind: 'ssh', name: id, host: 'host.invalid', port: 22, username: 'dev', auth: { kind: 'agent' },
+  })))
 })
 
 afterAll(async () => {

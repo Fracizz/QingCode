@@ -10,9 +10,10 @@ import {
   Puzzle,
   SlidersHorizontal,
   Smartphone,
+  SquareTerminal,
 } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import type { SshTarget } from '../../../../shared/backendApi'
+import type { DirectTarget, SshTarget } from '../../../../shared/backendApi'
 import { cn } from '../../lib/cn'
 import { MobileSettings } from '../../components/MobileSettings'
 import { SearchField } from '../../components/SearchField'
@@ -23,6 +24,7 @@ import { AgentSection } from './AgentSection'
 import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
+import { TerminalSection } from './TerminalSection'
 import { UsageReportsSection } from './UsageReportsSection'
 import { closeSettings, openSettings, useSettingsDialog } from './dialogState'
 import { SectionHeading } from './fields'
@@ -40,9 +42,11 @@ export type SettingsPageProps = {
   /** 复用宿主的 SSH 凭据和主机指纹确认流程。 */
   onConnectTarget?: (id: string) => void
   /** 编辑连接表单由宿主提供；不传时只隐藏编辑按钮。 */
-  onEditTarget?: (target: SshTarget) => void
+  onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
   /** 删除连接由宿主确认后执行；不传时只隐藏删除按钮。 */
   onRemoveTarget?: (id: string) => void
+  /** 打开首次使用引导的「检查 Agent」一步；不传时不显示入口。 */
+  onCheckAgents?: () => void
 }
 
 function SectionIcon({ id }: { id: SettingsSectionId }) {
@@ -53,6 +57,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Palette size={15} />
     case 'agents':
       return <Bot size={15} />
+    case 'terminal':
+      return <SquareTerminal size={15} />
     case 'connections':
       return <Network size={15} />
     case 'plugins':
@@ -71,6 +77,7 @@ export function SettingsPage({
   onConnectTarget,
   onEditTarget,
   onRemoveTarget,
+  onCheckAgents,
 }: SettingsPageProps) {
   const load = useSettings((state) => state.load)
   const loading = useSettings((state) => state.loading)
@@ -117,13 +124,15 @@ export function SettingsPage({
       case 'appearance':
         return <AppearanceSection visible={visible} />
       case 'agents':
-        return <AgentSection visible={visible} searching={searching} />
+        return <AgentSection visible={visible} searching={searching} onCheckAgents={onCheckAgents} />
+      case 'terminal':
+        return <TerminalSection visible={visible} />
       case 'connections':
-        return <ConnectionSection onConnectTarget={onConnectTarget} onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
+        return <ConnectionSection visible={visible} onConnectTarget={onConnectTarget} onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
       case 'plugins':
         return <PluginsSection visible={visible} />
       case 'usage':
-        return <UsageReportsSection />
+        return <UsageReportsSection visible={visible} />
       case 'mobile':
         return <MobileSettings />
       case 'about':
@@ -158,49 +167,54 @@ export function SettingsPage({
         <div className="ml-auto text-qn-muted" role="status">
           {loading ? <Spinner label={t('加载设置…')} /> : saving ? <Spinner label={t('保存中…')} /> : null}
         </div>
-        <SearchField
-          ref={searchRef}
-          boxed
-          className="w-72 max-w-[40vw] shrink"
-          label={t('搜索设置')}
-          placeholder={t('搜索设置…')}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onClear={query ? clearSearch : undefined}
-        />
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <nav
-          aria-label={t('设置分类')}
-          className="qn-scroll w-48 shrink-0 space-y-1 overflow-y-auto border-r border-qn-border bg-qn-sidebar px-3 py-4"
-        >
-          {SETTINGS_SECTIONS.map((section) => {
-            const current = active === section.id && !searching
-            return (
-              <button
-                key={section.id}
-                type="button"
-                aria-current={current ? 'page' : undefined}
-                onClick={() => {
-                  setQuery('')
-                  openSettings(section.id)
-                }}
-                className={cn(
-                  'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-qn-outline-hover forced-colors:aria-[current=page]:outline',
-                  current
-                    ? 'bg-qn-nav-selected font-semibold text-qn-text'
-                    : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
-                )}
-              >
-                <span aria-hidden="true" className={cn('shrink-0', current ? 'text-qn-brand' : 'text-qn-muted')}>
-                  <SectionIcon id={section.id} />
-                </span>
-                <span className="min-w-0 flex-1 truncate">{section.label}</span>
-              </button>
-            )
-          })}
-        </nav>
+        {/* 搜索放在分类上方，与分类导航同列，跨分类结果显示在右侧内容区。 */}
+        <div className="flex w-52 shrink-0 flex-col border-r border-qn-border bg-qn-sidebar">
+          <div className="shrink-0 px-3 pt-4 pb-2">
+            <SearchField
+              ref={searchRef}
+              boxed
+              className="w-full"
+              label={t('搜索设置')}
+              placeholder={t('搜索设置…')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onClear={query ? clearSearch : undefined}
+            />
+          </div>
+          <nav
+            aria-label={t('设置分类')}
+            className="qn-scroll min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pt-1 pb-4"
+          >
+            {SETTINGS_SECTIONS.map((section) => {
+              const current = active === section.id && !searching
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  aria-current={current ? 'page' : undefined}
+                  onClick={() => {
+                    setQuery('')
+                    openSettings(section.id)
+                  }}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-qn-outline-hover forced-colors:aria-[current=page]:outline',
+                    current
+                      ? 'bg-qn-nav-selected font-semibold text-qn-text'
+                      : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
+                  )}
+                >
+                  <span aria-hidden="true" className={cn('shrink-0', current ? 'text-qn-brand' : 'text-qn-muted')}>
+                    <SectionIcon id={section.id} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{section.label}</span>
+                </button>
+              )
+            })}
+          </nav>
+        </div>
 
         <div ref={scrollRef} className="qn-scroll min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-5xl px-8 py-6">
@@ -233,9 +247,7 @@ export function SettingsPage({
                         </button>
                       )}
                     />
-                    {id === 'plugins' ? content : (
-                      <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">{content}</div>
-                    )}
+                    <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">{content}</div>
                   </section>
                 )
               })

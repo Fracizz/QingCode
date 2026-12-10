@@ -91,7 +91,7 @@ function harness(options: { failModels?: boolean } = {}): Harness {
     listSessions: async () => [],
     getSessionMessages: async () => [],
   }
-  const bridge = new ClaudeBridge(hub, '0.0.1', {
+  const bridge = new ClaudeBridge(hub, {
     deps,
     resolve: () => ({ path: 'C:/fake/claude.exe', version: '2.1.331' }),
     idleTimeoutMs: 60_000,

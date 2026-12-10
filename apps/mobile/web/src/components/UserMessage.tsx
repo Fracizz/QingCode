@@ -1,14 +1,13 @@
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
+import { useContext, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
   type ItemView, type UserInput } from '@qn/codex-client'
-import { copyWithFeedback } from '../clipboard'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ImagePreviewGroup } from './ImageThumbnail'
-import { MessageActions } from './MessageActions'
+import { MessageActions, MessageCopyButton } from './MessageActions'
 import { canPreviewMessageImage, FileActionsContext, MessageImage } from './MessageMarkdown'
 import { Button, Dialog, LoadingIcon } from './ui'
 
@@ -34,17 +33,10 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
   const edit = onResend || revisionDraft?.saving ? revisionDraft : null
   const saving = edit?.saving === true
   const [menu, setMenu] = useState(false)
-  const [copied, setCopied] = useState(false)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills)
   const timestamp = formatSentTime(item.sentAt)
-  // 与电脑版一致：复制成功后按钮短暂显示对勾，再恢复复制图标。
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1600)
-    return () => window.clearTimeout(timer)
-  }, [copied])
   const body = userMessageDraft(parsed)
   const files = userFileReferences(item, parsed)
   const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
@@ -76,7 +68,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = parsed.skills.map((name) => ({ name }))
-  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens).map(({ text, kind }, index) => {
+  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens, true).map(({ text, kind }, index) => {
     if (kind === 'skill') {
       const name = text.slice(1)
       const skill = attachments.find((entry) => entry.type === 'skill' && entry.name === name)
@@ -179,12 +171,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
             <LoadingIcon size={12} />
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
-          {parsed.text.trim() && (
-            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={copied ? t('已复制') : t('复制消息')}
-              onClick={() => void copyWithFeedback(parsed.text).then(setCopied)}>
-              {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
-            </Button>
-          )}
+          {parsed.text.trim() && <MessageCopyButton text={parsed.text} label={t('复制消息')} className="qn-user-action" />}
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />

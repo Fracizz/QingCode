@@ -143,6 +143,7 @@ export function Empty({ children }: { children: ReactNode }) {
 export function Dialog({
   title,
   headerActions,
+  hideHeader = false,
   children,
   onClose,
   placement = 'bottom',
@@ -150,6 +151,8 @@ export function Dialog({
 }: {
   title: string
   headerActions?: ReactNode
+  /** 内容自带标题栏（如全屏终端把标题、切换与关闭合并为一行）时隐藏默认标题栏，title 仍作为弹窗的无障碍名称。 */
+  hideHeader?: boolean
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
@@ -233,13 +236,13 @@ export function Dialog({
         if (event.target === event.currentTarget) onClose()
       }}>
       <div className="qn-dialog-panel" {...(placement === 'bottom' ? swipe : {})}>
-        <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
+        {!hideHeader && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
           <h2 className="qn-title flex-1">{title}</h2>
           {headerActions}
           <Button variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
             <X size={20} />
           </Button>
-        </div>
+        </div>}
         {children}
       </div>
     </dialog>

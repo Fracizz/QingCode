@@ -1,7 +1,7 @@
 import type { AgentKind } from '../shared/backendApi'
 import type { BackendParams, DirectTarget, SshTarget, TargetState } from '../shared/backendApi'
 
-export type SshPreviewEndpoint = Pick<BackendParams<'browserPreview.forward'>, 'host' | 'port'>
+export type SshPreviewEndpoint = Pick<BackendParams<'browserPreview.forward'>, 'host' | 'port'> & { localPort?: number }
 export type OpenSshPreview = (endpoint: SshPreviewEndpoint, signal: AbortSignal, onDisconnect: () => void) => Promise<number>
 
 // 后端与具体传输（本机命名管道 / SSH exec 通道）之间只依赖这组形状，便于单测替换。
@@ -18,7 +18,7 @@ export type TargetCredentials = {
 export interface TargetLink {
   viaDirect?: true
   /** 连接的是哪一个 daemon，供重连时判断事件序号是否仍有效。 */
-  server?: { pid: number; version: string }
+  server?: { pid: number; version: string; builtAt?: number }
   /** 连接可用但需要提醒用户的情况（如旧版 server 未能替换），就绪时随状态展示。 */
   notice?: string
   /** 初次部署因旧 daemon 忙而推迟，复用已校验的包再试一次。 */
@@ -61,6 +61,7 @@ export interface SshLinkContext extends SshTestContext {
   userData: string
   appVersion: string
   signal?: AbortSignal
+  startup?: boolean
   forceReplace?: boolean
   replaceWhenIdle?: boolean
 }

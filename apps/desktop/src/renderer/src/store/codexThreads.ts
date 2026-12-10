@@ -6,7 +6,7 @@ import {
 import type { AgentKind } from '../../../shared/backendApi'
 import { friendlyError, isActiveWriterError } from '../lib/errors'
 import {
-  mergeThreadSummaries, refreshThreadOrder, threadKey, toThreadSummaries, withLocalThreads,
+  mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, toThreadSummaries, withLocalThreads,
   type ThreadSummary,
 } from '../lib/threads'
 import { archivedThreadSummaries, isInactiveForArchive } from '../lib/threadPrefs'
@@ -51,8 +51,22 @@ export function createCodexThreads({ get, set }: CodexStore, {
     }
     return result
   }
+  /**
+   * 本窗口已归档或删除的会话：pendingSendKey → 移除序号。移除前发出的 thread/list 回包仍带着它，
+   * 刷新又会复用进行中的请求，不滤掉就会重新出现在侧栏，看起来像归档没生效。
+   * 只过滤移除之前发出的请求，之后的请求以目标机为准；没有进行中的列表请求时清空。
+   */
+  const removedThreads = new Map<string, number>()
+  let removalSeq = 0
+  const withoutRemoved = (targetId: string, threads: ThreadSummary[], since: number): ThreadSummary[] => {
+    if (!removedThreads.size) return threads
+    const kept = threads.filter((thread) =>
+      (removedThreads.get(pendingSendKey({ targetId, agent: thread.agent, threadId: thread.id })) ?? 0) <= since)
+    return kept.length === threads.length ? threads : kept
+  }
   /** 记下本地新建的会话，并立即插入已加载的匹配列表；不等 probe + thread/list 往返，侧栏马上可见。 */
   const rememberLocalThread = (key: string, targetId: string, summary: ThreadSummary) => {
+    if (removedThreads.has(key)) return
     localThreads.set(key, { targetId, summary })
     set((state) => {
       let changed = false
@@ -92,6 +106,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
   }
 
   function onThreadUnarchived(targetId: string, agent: AgentKind, threadId: string) {
+    removedThreads.delete(pendingSendKey({ targetId, agent, threadId }))
     const batch = pendingRestoreRefreshes.get(pendingSendKey({ targetId, agent, threadId }))
     refreshThreadListsFor(targetId, agent, threadId, batch?.cwd, batch?.paths)
   }
@@ -106,6 +121,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
     try {
       const session = await requireThreadSession(targetId, agent)
       await session.rpc.request('thread/unarchive', { threadId })
+      removedThreads.delete(key)
       useThreadPrefs.getState().setArchived(targetId, agent, threadId, false)
       batch?.paths.add(batch.cwd)
       refreshThreadListsFor(targetId, agent, threadId, cwd, batch?.paths)
@@ -116,7 +132,9 @@ export function createCodexThreads({ get, set }: CodexStore, {
   }
 
   function removeFromThreadLists({ targetId, agent, threadId }: ChatAddress) {
-    localThreads.delete(pendingSendKey({ targetId, agent, threadId }))
+    const key = pendingSendKey({ targetId, agent, threadId })
+    removedThreads.set(key, ++removalSeq)
+    localThreads.delete(key)
     const config = get().sessions[sessionKey(targetId, agent)]?.openedConfig
     if (config) loadedHistories.get(config)?.delete(threadId)
     set((state) => ({
@@ -254,19 +272,27 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
   const actions: Pick<CodexState, 'refreshThreads' | 'listArchivedThreads' | 'restoreThread' | 'restoreProjectThreads' |
     'openThread' | 'loadEarlierHistory'> = {
-    refreshThreads: (scope) => {
+    refreshThreads: (scope, options) => {
       const { targetId, cwd } = scope ?? { targetId: get().currentTargetId, cwd: get().currentCwd }
       if (!targetId) return Promise.resolve()
       const key = threadListKey({ targetId, cwd })
       const existing = threadListRequests.get(key)
       if (existing) return existing
       const update = (threads: ThreadSummary[], loading: boolean, error: string | null) => {
-        set((state) => ({
-          threadLists: { ...state.threadLists, [key]: { targetId, cwd, threads, loading, error } },
-        }))
+        set((state) => {
+          const current = state.threadLists[key]
+          const rows = reuseThreadSummaries(current?.threads ?? noThreads, threads)
+          // 内容没变时不发新状态：Agent 终端运行时会定期刷新列表，每次都换引用会让侧栏整树重绘。
+          if (current && current.threads === rows && current.loading === loading && current.error === error) return state
+          return { threadLists: { ...state.threadLists, [key]: { targetId, cwd, threads: rows, loading, error } } }
+        })
       }
+      const since = removalSeq
       const request = Promise.resolve().then(async () => {
-        update(get().threadLists[key]?.threads ?? noThreads, true, null)
+        const loaded = get().threadLists[key]
+        // 后台刷新已正常加载的列表时保持 loading 为 false：每轮切一次会让侧栏与欢迎页整片重绘，打断终端输入。
+        const showLoading = !(options?.quiet && loaded && !loaded.loading && loaded.error === null)
+        update(loaded?.threads ?? noThreads, showLoading, null)
         // 同一目标多个项目同时展开时，限制查历史的并发，给进行中的对话留出带宽。
         const slots = threadListSlots.get(targetId) ?? { active: 0, waiting: [] }
         threadListSlots.set(targetId, slots)
@@ -277,10 +303,11 @@ export function createCodexThreads({ get, set }: CodexStore, {
           const probing = get().probeAgents(targetId)
           const listing = loadThreadList(targetId, cwd, (page) => {
             const previous = get().threadLists[key]?.threads ?? noThreads
-            update(refreshThreadOrder(previous, page, { partial: true }), true, null)
+            update(refreshThreadOrder(previous, withoutRemoved(targetId, page, since), { partial: true }), showLoading, null)
           })
           const [{ threads, error }] = await Promise.all([listing, probing])
-          const merged = withLocalThreads(threads, localThreadsFor(targetId, threads), cwd)
+          const listed = withoutRemoved(targetId, threads, since)
+          const merged = withLocalThreads(listed, localThreadsFor(targetId, listed), cwd)
           update(refreshThreadOrder(get().threadLists[key]?.threads ?? noThreads, merged), false, error)
         } catch (err) {
           update(get().threadLists[key]?.threads ?? noThreads, false, friendlyError(err, t('加载对话列表失败')))
@@ -289,7 +316,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
           if (next) next()
           else if (--slots.active === 0) threadListSlots.delete(targetId)
         }
-      }).finally(() => { threadListRequests.delete(key) })
+      }).finally(() => {
+        threadListRequests.delete(key)
+        if (!threadListRequests.size) removedThreads.clear()
+      })
       threadListRequests.set(key, request)
       return request
     },

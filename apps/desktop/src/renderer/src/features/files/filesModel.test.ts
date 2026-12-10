@@ -103,6 +103,10 @@ describe('标签工厂与去重', () => {
     const result = upsertTab([existing], createTab({ ...fileReq(), line: 42, column: 5 } as OpenRequest, 'f2'))
     expect(result).toMatchObject({ id: 'f1', created: false, retry: false })
     expect(result.tabs[0]).toMatchObject({ content: 'kept', status: 'ready', line: 42, column: 5 })
+    const repeated = upsertTab(result.tabs, createTab({ ...fileReq(), line: 42, column: 5 } as OpenRequest, 'f3'))
+    expect(repeated.tabs[0]).toMatchObject({ id: 'f1', locationRequestId: 'f3', line: 42, column: 5 })
+    const lineOnly = upsertTab(repeated.tabs, createTab({ ...fileReq(), line: 42 } as OpenRequest, 'f4'))
+    expect(lineOnly.tabs[0]).toMatchObject({ id: 'f1', locationRequestId: 'f4', line: 42, column: undefined })
   })
 
   it('复用错误态标签时要求重试；新标签要求读取', () => {

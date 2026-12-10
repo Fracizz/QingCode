@@ -296,6 +296,7 @@ export class MockNativePort implements NativePort {
           preview: '帮我看看这个项目',
           name: '示例对话',
           cwd: 'D:\\code\\qingcode-next',
+          path: 'C:\\Users\\demo\\.codex\\sessions\\rollout-t-demo.jsonl',
           updatedAt: Math.floor(Date.now() / SECOND),
         },
         {
@@ -315,6 +316,7 @@ export class MockNativePort implements NativePort {
           preview: '用 Claude 审查一下改动',
           name: 'Claude 示例对话',
           cwd: 'D:\\code\\qingcode-next',
+          path: 'C:\\Users\\demo\\.claude\\projects\\D--code-qingcode-next\\claude-session.jsonl',
           updatedAt: Math.floor(Date.now() / SECOND) - 60,
         },
       ],
@@ -432,6 +434,10 @@ export class MockNativePort implements NativePort {
       case 'mobile.agentAuth':
       case 'usageReports.list':
         return {}
+      case 'plugins.installCcusage':
+        return { platform: 'linux-x64', source: 'managed' }
+      case 'plugins.cancelInstall':
+        return { cancelled: false }
       case 'mobile.image.preview':
         throw new MockError('not_found', '文件不存在')
       case 'mobile.files.searchCancel':
@@ -479,7 +485,7 @@ export class MockNativePort implements NativePort {
         const agent = agentOf(params.agent ?? request.agent)
         if (params.inheritAccess === true &&
             (this.accessDefaults === undefined || resolveAccessMode(agent, this.accessDefaults) !== params.accessMode)) {
-          throw new MockError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
+          throw new MockError('access_mode_changed', '默认权限已更新，请检查当前访问模式后重试')
         }
         const msg = isRecord(params.msg) ? params.msg : {}
         const inner = isRecord(msg.params) ? msg.params : {}
@@ -487,6 +493,7 @@ export class MockNativePort implements NativePort {
         return null
       }
       case 'mobile.history.open':
+      case 'mobile.history.read':
       case 'mobile.operation.get':
       case 'mobile.queue.put':
       case 'mobile.queue.status':
@@ -582,7 +589,7 @@ export class MockNativePort implements NativePort {
         }
       case 'codex.open':
         // 模拟"目标机上没装 pi"：只影响 pi，不影响其他 Agent。
-        if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 Pi（模拟）')
+        if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 pi；请先在目标机安装 pi（模拟）')
         return { initialize: { userAgent: `mock-${agent}` }, lastSeq: this.seq, agentVersion: '0.0.0-mock' }
       case 'codex.attach':
         this.emitQuotaActivity(str(params.targetId, 'local'), agent, true)
@@ -742,6 +749,7 @@ export class MockNativePort implements NativePort {
           result: {
             thread: {
               id: threadId,
+              path: threads.find((thread) => thread.id === threadId)?.path ?? null,
               cwd: '',
               name: '',
               preview: '',

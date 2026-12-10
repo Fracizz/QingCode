@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { SystemProcessesResult } from '@qn/protocol'
+import { BackendCallError, call } from '../../lib/backend'
+import { useProjects } from '../../store/projects'
+import { TooltipProvider } from '../primitives'
+import { ResourcePanel } from './ResourcePanel'
+
+vi.mock('../../lib/backend', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/backend')>(),
+  call: vi.fn(),
+}))
+
+const request = vi.mocked(call)
+const MiB = 1024 ** 2
+const usage = (memory: number, cpu: number | null = 1.5) => ({ cpu, memory, processes: 2 })
+const processes: SystemProcessesResult = {
+  collectedAt: 0, memoryMetric: 'working-set', memoryUsed: 1800 * MiB, memoryTotal: 128 * 1024 * MiB, cpuUsage: 3, cpuThreads: 20,
+  server: usage(60 * MiB),
+  terminals: [{ termId: 't1', pid: 10, cwd: 'D:\\code\\app', usage: usage(72 * MiB) }],
+  agents: [{ agent: 'claude', usage: usage(300 * MiB) }],
+}
+const terminal = { termId: 't1', cwd: 'D:\\code\\app', shell: 'pwsh.exe', args: [], pid: 10, backend: 'conpty', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1 }
+let host: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+let previousProjects: ReturnType<typeof useProjects.getState>
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  request.mockReset()
+  previousProjects = useProjects.getState()
+  useProjects.setState({ byTarget: { local: { projects: [
+    { id: 'p', targetId: 'local', name: 'App', path: 'D:\\code\\app', lastOpenedAt: 0, trusted: true },
+  ], loading: false, error: null } } })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(() => root.unmount())
+  host.remove()
+  useProjects.setState(previousProjects, true)
+  vi.unstubAllGlobals()
+})
+
+function respond(overrides: Record<string, unknown> = {}) {
+  request.mockImplementation(async (method, params) => {
+    if (method === 'app.metrics') return { main: usage(150 * MiB), renderer: usage(400 * MiB), other: usage(100 * MiB) }
+    const { method: serverMethod } = params as { method: string }
+    if (serverMethod in overrides) {
+      const value = overrides[serverMethod]
+      if (value instanceof Error) throw value
+      return value
+    }
+    if (serverMethod === 'system.processes') return processes
+    if (serverMethod === 'term.list') return { terminals: [terminal] }
+    if (serverMethod === 'term.close') return {}
+    throw new Error(`unexpected ${serverMethod}`)
+  })
+}
+
+it('本机目标显示三类汇总、项目分组和应用自身进程', async () => {
+  respond()
+  await act(() => root.render(<TooltipProvider><ResourcePanel targetId="local" local titleId="t" /></TooltipProvider>))
+  const text = host.textContent ?? ''
+  expect(text).toContain('1.8 GiB / 128 GiB')
+  // QingCode = 目标服务 60 + 应用 650；智能体 = 对话 Claude 300；其他终端 = 72。
+  expect(text).toContain('QingCode710 MiB')
+  expect(text).toContain('智能体300 MiB')
+  expect(text).toContain('其他终端72 MiB')
+  expect(host.querySelector('[data-qn-tip="内存（工作集）"]')?.textContent).toBe('内存')
+  expect(text).toContain('App')
+  expect(text).toContain('pwsh.exe 1')
+  expect(text).toContain('Claude 对话')
+  expect(request).toHaveBeenCalledWith('app.metrics')
+})
+
+it('结束终端需要行内二次确认', async () => {
+  respond()
+  await act(() => root.render(<TooltipProvider><ResourcePanel targetId="local" local titleId="t" /></TooltipProvider>))
+  const end = host.querySelector<HTMLButtonElement>('button[aria-label="结束「pwsh.exe 1」"]')!
+  await act(() => end.click())
+  expect(request).not.toHaveBeenCalledWith('server.req', expect.objectContaining({ method: 'term.close' }))
+  const confirm = [...host.querySelectorAll('button')].find((button) => button.textContent === '结束终端')!
+  await act(() => confirm.click())
+  expect(request).toHaveBeenCalledWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 't1' } })
+})
+
+it('远程目标不读应用进程；旧目标服务提示升级', async () => {
+  respond({ 'system.processes': new BackendCallError('method', 'unknown method') })
+  await act(() => root.render(<TooltipProvider><ResourcePanel targetId="ssh1" local={false} titleId="t" /></TooltipProvider>))
+  expect(request).not.toHaveBeenCalledWith('app.metrics')
+  expect(host.textContent).toContain('目标服务版本较旧')
+})

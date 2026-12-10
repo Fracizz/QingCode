@@ -44,6 +44,7 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
   let releaseClaudeAttach: (() => void) | undefined
   let holdQueueSave: Promise<void> | undefined
   let releaseQueueSave: (() => void) | undefined
+  let manualHistoryFailures = 0
   const actualStorageSet = gateway.storageSet.bind(gateway)
   vi.spyOn(gateway, 'storageSet').mockImplementation(async (key, value) => {
     if (key === QUEUE_STORAGE_KEY) await holdQueueSave
@@ -68,6 +69,10 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     }
     if (method === 'codex.send') {
       const request = params as { msg?: { id: string; method: string }; replyViaHttp?: boolean }
+      if (request.msg?.method === 'thread/resume' && manualHistoryFailures > 0) {
+        manualHistoryFailures--
+        throw Object.assign(new Error('历史请求超时'), { code: 'timeout' })
+      }
       if (request.msg?.method === 'thread/start') {
         expect(request.replyViaHttp).toBe(true)
         await new Promise<void>((resolve) => { completeCreate = resolve })
@@ -240,10 +245,28 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     expect(waiting.error).toBeUndefined()
     await advance(state().retryQueuedSend('已离开队列的消息'))
     expect(queue()[0]?.id).toBe(waiting.id)
-    await advance(state().retryQueuedSend(waiting.id), 300)
+    manualHistoryFailures = 1
+    const retry = state().retryQueuedSend(waiting.id)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(manualHistoryFailures).toBe(0)
+    expect(queue()[0]?.id).toBe(waiting.id)
+    await advance(retry, 1100)
     expect(state().queuedSends[queueKey]).toBeUndefined()
     expect(view()?.items.filter((item) => item.kind === 'user' && item.text === waiting.text)).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(30_000)
+
+    state().sessions['codex:local']?.queueHistoryPending.add('t-demo')
+    await expect(advance(state().send('核对期间取消'))).resolves.toBe(true)
+    const cancelled = queue()[0]!
+    manualHistoryFailures = 1
+    const pending = state().retryQueuedSend(cancelled.id)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(manualHistoryFailures).toBe(0)
+    state().removeQueuedSend(cancelled.id)
+    await advance(pending, 1100)
+    expect(queue()).toEqual([])
+    expect(view()?.items.some((item) => item.kind === 'user' && item.text === cancelled.text)).toBe(false)
+    state().sessions['codex:local']?.queueHistoryPending.delete('t-demo')
 
     await expect(advance(state().send('切换网络前的一轮'), 30)).resolves.toBe(true)
     window.__qnNetworkLost?.()

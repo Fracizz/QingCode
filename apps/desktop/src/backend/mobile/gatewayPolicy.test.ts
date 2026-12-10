@@ -1,5 +1,11 @@
-import { expect, it } from 'vitest'
-import { checkRpcWhitelist, forwardRpcParams } from './gatewayPolicy'
+import { describe, expect, it } from 'vitest'
+import { checkRpcWhitelist, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
+
+it('向手机同步远程目标启用状态，切换状态由电脑处理', () => {
+  const payload = { id: 'remote', enabled: false }
+  expect(mobileEventFromRouter('target.enabled', payload)).toEqual({ name: 'target.enabled', payload })
+  expect(checkRpcWhitelist('target.setEnabled', payload)).toMatchObject({ ok: false, code: 'forbidden' })
+})
 
 it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', () => {
   const params = { targetId: 'remote', agent: 'pi', text: '{}', preferLive: true, refresh: true, configDir: '/other', timeZone: 'Asia/Shanghai' }
@@ -8,6 +14,14 @@ it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', (
   expect(checkRpcWhitelist('usageReports.read', params).ok).toBe(false)
   expect(checkRpcWhitelist('usageReports.import', params).ok).toBe(false)
   expect(checkRpcWhitelist('usageReports.remove', params).ok).toBe(false)
+})
+
+it('手机只能为指定目标一键安装 ccusage，工具和下载来源不由手机指定', () => {
+  const params = { targetId: 'remote', id: 'other', tool: 'rg', info: { platform: 'linux-x64' }, url: 'https://evil.example/x' }
+  expect(checkRpcWhitelist('plugins.installCcusage', params).ok).toBe(true)
+  expect(forwardRpcParams({ params }, 'plugins.installCcusage')).toEqual({ id: 'remote' })
+  expect(checkRpcWhitelist('plugins.installCcusage', {}).ok).toBe(false)
+  for (const method of ['plugins.install', 'plugins.remove', 'plugins.import']) expect(checkRpcWhitelist(method, params).ok).toBe(false)
 })
 
 it('手机可查询 pi 技能列表，并只转发工作目录', () => {
@@ -43,4 +57,36 @@ it('手机 Claude 额度读取只转发缓存或详情模式', () => {
   expect(checkRpcWhitelist('codex.send', request('claude', { mode: 'manual' })).ok).toBe(false)
   expect(checkRpcWhitelist('codex.send', request('codex', { mode: 'cache' })).ok).toBe(false)
   expect(checkRpcWhitelist('codex.send', request('pi', { mode: 'cache' })).ok).toBe(false)
+})
+
+describe('手机 Agent 设置下发', () => {
+  it('下发保存过的对话模式，不下发路径', async () => {
+    const { mobileAgentsFromSettings } = await import('./gatewayPolicy')
+    const result = mobileAgentsFromSettings({ agents: { local: {
+      claude: { enabled: true, path: '/opt/claude', conversationMode: 'terminal' },
+      codex: { enabled: true, conversationMode: 'chat' },
+    } } })
+    expect(result.agents.local?.claude).toMatchObject({ enabled: true, conversationMode: 'terminal' })
+    expect(result.agents.local?.claude).not.toHaveProperty('path')
+    expect(result.agents.local?.codex).toEqual({ enabled: true, conversationMode: 'chat' })
+    expect(result.agents.local?.pi).toBeUndefined()
+  })
+
+  it('只下发电脑自定义键的名称、文本与回车设置', () => {
+    const result = mobileAgentsFromSettings({ agents: {}, terminalShortcuts: {
+      keys: [
+        { id: 'a', name: '压缩', text: '/compact', enter: true, shortcut: 'Ctrl+Alt+1' },
+        { id: 'b', name: 'x', text: 'a\nb', enter: false, shortcut: 'F2' },
+        { id: 'c', name: '', text: 'ls' },
+      ],
+      hidden: ['a'], collapsed: true,
+    } })
+    expect(result.terminalKeys).toEqual([
+      { name: '压缩', text: '/compact', enter: true },
+      { name: '', text: 'ls', enter: true },
+    ])
+    expect(JSON.stringify(result)).not.toContain('Ctrl+Alt+1')
+    expect(JSON.stringify(result)).not.toContain('hidden')
+    expect('terminalKeys' in mobileAgentsFromSettings({ agents: {}, terminalShortcuts: { keys: [], hidden: [], collapsed: false } })).toBe(false)
+  })
 })

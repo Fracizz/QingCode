@@ -45,3 +45,122 @@ describe('手机终端授权', () => {
     expect(mobile.toDevice(output)).toBeNull()
   })
 })
+
+describe('终端运行状态', () => {
+  it('term.list 保留 busy，term.activity 只转发给已接回该终端的设备', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    // 同项目的 Agent 终端：可接管，且 busy 字段随列表原样透传。
+    const info = { termId: 'desktop-agent', cwd: '/work/demo', backend: 'python', agent: { kind: 'codex' }, busy: true, alive: true }
+    const invoke = vi.fn(async (method: string, raw: unknown) => {
+      if (method === 'projects.list') return projects
+      const outer = raw as { method: string; params: Record<string, unknown> }
+      if (outer.method === 'term.list') return { terminals: [info] }
+      if (outer.method === 'term.open') return info
+      return info
+    })
+    expect(await mobile.run(invoke, 'a', 'mobile.term.open', request)).toEqual(info)
+    expect(await mobile.run(invoke, 'a', 'mobile.term.list', request)).toEqual({ terminals: [info] })
+
+    const activity = { targetId: 'local', name: 'term.activity', payload: { termId: info.termId, busy: true } }
+    expect(mobile.toDevice(activity)).toBeNull()
+    await mobile.run(invoke, 'a', 'mobile.term.attach', { ...request, termId: info.termId, sinceSeq: 0 })
+    expect(mobile.toDevice(activity)).toEqual({
+      deviceId: 'a',
+      event: { name: 'mobile.terminal', payload: { ...activity, projectId: 'project' } },
+    })
+    const idle = { ...activity, payload: { termId: info.termId, busy: false } }
+    expect(mobile.toDevice(idle)).toMatchObject({ event: { payload: { payload: { busy: false } } } })
+    expect(mobile.toDevice({ ...activity, name: 'term.unknown' })).toBeNull()
+  })
+})
+
+describe('手机终端对话模式', () => {
+  function fakeTarget(settings: unknown = {}) {
+    const terminals: Record<string, unknown>[] = []
+    const calls: { method: string; params: Record<string, unknown> }[] = []
+    const invoke = vi.fn(async (method: string, raw: unknown) => {
+      if (method === 'projects.list') return projects
+      if (method === 'settings.get') return settings
+      const outer = raw as { method: string; params: Record<string, unknown> }
+      calls.push(outer)
+      if (outer.method === 'term.open') {
+        const info = { ...outer.params, cwd: outer.params.cwd, backend: 'python', ...(outer.params.agent ? { agent: { kind: (outer.params.agent as { kind: string }).kind } } : {}) }
+        terminals.push(info)
+        return info
+      }
+      if (outer.method === 'term.list') return { terminals }
+      if (outer.method === 'fs.stat') throw Object.assign(new Error('不存在'), { code: 'not_found' })
+      return {}
+    })
+    return { invoke, terminals, calls }
+  }
+
+  it('启动 Agent 时由电脑设置填路径，手机传入的路径被忽略', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget({ agents: { local: { claude: { enabled: true, path: '/opt/claude', configDir: '/cfg' } } } })
+    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'abc', fork: true, runtime: { claudePath: '/evil' } } })
+    expect(calls[0]!.params.agent).toEqual({ kind: 'claude', from: 'abc', fork: true, runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' } })
+    await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'a;b' } })).rejects.toMatchObject({ code: 'invalid_params' })
+    await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
+  })
+
+  it('已禁用的 Agent 不能在终端启动', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke } = fakeTarget({ agents: { local: { pi: { enabled: false } } } })
+    await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'pi' } })).rejects.toMatchObject({ code: 'forbidden' })
+  })
+
+  it('同项目的 Agent 终端可被其他设备接管，普通终端和其他项目的仍隔离', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, terminals } = fakeTarget()
+    terminals.push(
+      { termId: 'desktop-agent', cwd: '/work/demo/', backend: 'python', agent: { kind: 'codex' } },
+      { termId: 'desktop-shell', cwd: '/work/demo', backend: 'python' },
+      { termId: 'other-agent', cwd: '/work/other', backend: 'python', agent: { kind: 'claude' } },
+    )
+    const own = await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude' } }) as { termId: string }
+    const listed = await mobile.run(invoke, 'b', 'mobile.term.list', request) as { terminals: { termId: string }[] }
+    expect(listed.terminals.map((item) => item.termId).sort()).toEqual(['desktop-agent', own.termId].sort())
+    await mobile.run(invoke, 'b', 'mobile.term.attach', { ...request, termId: own.termId })
+    const output = { targetId: 'local', name: 'term.data', payload: { termId: own.termId, seq: 1, data: 'YQ==' } }
+    expect(mobile.toDevice(output)?.deviceId).toBe('b')
+    // a 接回时接管事件流；b 随后 detach 不会取消 a 的订阅。
+    await mobile.run(invoke, 'a', 'mobile.term.attach', { ...request, termId: own.termId })
+    await mobile.run(invoke, 'b', 'mobile.term.detach', { ...request, termId: own.termId })
+    expect(mobile.toDevice(output)?.deviceId).toBe('a')
+    await expect(mobile.run(invoke, 'b', 'mobile.term.write', { ...request, termId: 'desktop-shell', data: 'YQ==' })).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(mobile.run(invoke, 'b', 'mobile.term.write', { ...request, termId: 'other-agent', data: 'YQ==' })).rejects.toMatchObject({ code: 'forbidden' })
+    // 未列出前也能按需核实后写入。
+    const fresh = new MobileTerminals()
+    fresh.setEnabled(true)
+    await expect(fresh.run(invoke, 'c', 'mobile.term.write', { ...request, termId: 'desktop-agent', data: 'YQ==' })).resolves.toBeDefined()
+  })
+
+  it('上传写到项目的 terminal-paste 目录并返回目标机路径', async () => {
+    const mobile = new MobileTerminals({ now: () => new Date(2026, 11, 7, 9, 5, 3, 42) })
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget()
+    const result = await mobile.run(invoke, 'a', 'mobile.term.upload', { ...request, name: '../截图 (1).png', data: 'aGVsbG8=' })
+    expect(result).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1_.png' })
+    expect(calls.map((call) => call.method)).toEqual(['fs.mkdir', 'fs.write', 'fs.write'])
+    expect(calls[0]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042', recursive: false })
+    expect(calls[1]!.params).toMatchObject({ path: '/work/demo/.qingcode/terminal-paste/.gitignore', content: '*\n' })
+    expect(calls[2]!.params).toMatchObject({ encoding: 'base64', content: 'aGVsbG8=' })
+    await expect(mobile.run(invoke, 'a', 'mobile.term.upload', { ...request, name: 'a', data: 'not base64!' })).rejects.toMatchObject({ code: 'invalid_params' })
+  })
+})
+
+describe('终端路径工具', () => {
+  it('按目标机风格拼路径与比较目录', async () => {
+    const { joinTargetPath, terminalPathKey, safeUploadName } = await import('./terminals')
+    expect(joinTargetPath('D:\\code\\demo\\', '.qingcode', 'x')).toBe('D:\\code\\demo\\.qingcode\\x')
+    expect(joinTargetPath('/D:/code/demo', 'a')).toBe('D:/code/demo/a')
+    expect(terminalPathKey('/D:/Code/Demo', true)).toBe(terminalPathKey('d:\\code\\demo\\', true))
+    expect(safeUploadName('..\\..\\a$b.txt')).toBe('a_b.txt')
+    expect(safeUploadName('')).toBe('file')
+  })
+})

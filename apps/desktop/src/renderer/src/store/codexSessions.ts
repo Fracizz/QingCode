@@ -75,6 +75,9 @@ export function createCodexSessions({ get, set }: CodexStore, {
   }
 
   const patchAgent = (targetId: string, agent: AgentKind, status: AgentAvailability): void => {
+    const current = get().agents[targetId]?.[agent]
+    // 定期探测多半结果不变：不换引用，免得订阅 Agent 状态的界面每轮都重绘。
+    if (current && current.state === status.state && current.detail === status.detail && current.version === status.version) return
     set((state) => ({
       agents: {
         ...state.agents,
@@ -242,7 +245,8 @@ export function createCodexSessions({ get, set }: CodexStore, {
           openedConfig: { directory, accessModes: capabilities?.accessModes === true,
             ephemeralFork: capabilities?.ephemeralFork,
             mcpStatus: capabilities?.mcpStatus === true,
-            mcpReload: capabilities?.mcpReload === true },
+            mcpReload: capabilities?.mcpReload === true,
+            backgroundTasks: capabilities?.backgroundTasks },
           opening: false,
           openError: null,
           openFailure: null,
@@ -311,8 +315,10 @@ export function createCodexSessions({ get, set }: CodexStore, {
         })
         return
       }
+      // 已有探测结果时静默复查，不先切回“检查中”：列表刷新每轮都会探测，来回切换会让订阅界面整片重绘。
+      const recheckQuietly = !force && statusFor(targetId, agent) !== undefined
       if (agent === 'codex') {
-        patchAgent(targetId, agent, { state: 'checking' })
+        if (!recheckQuietly) patchAgent(targetId, agent, { state: 'checking' })
         let status: AgentAvailability
         try {
           const { codexPath } = openParams(targetId, agent)
@@ -334,7 +340,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         Date.now() - session.openFailedAt < OPEN_RETRY_COOLDOWN_MS &&
         (status?.state === 'unavailable' || status?.state === 'error')
       ) return
-      patchAgent(targetId, agent, { state: 'checking' })
+      if (!recheckQuietly) patchAgent(targetId, agent, { state: 'checking' })
       const ok = await ensureOpen(targetId, agent, false)
       const after = get().sessions[key]
       patchAgent(

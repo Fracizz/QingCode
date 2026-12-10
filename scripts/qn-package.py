@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -27,6 +28,11 @@ def build_remote(args, branch, commit, transfer):
     channel = "stable" if args.stable else "beta"
     remote = {"BRANCH": branch, "COMMIT": commit, "TARGET": args.target,
               "CHANNEL": channel, "BASE_VERSION": args.base_version or "", "TRANSFER": transfer}
+    repository = os.environ.get("QINGCODE_GITEE_RELEASE_REPOSITORY", "").strip()
+    if repository:
+        if not re.fullmatch(r"[A-Za-z0-9_][\w.-]*/[A-Za-z0-9_][\w.-]*", repository, re.ASCII):
+            raise ValueError("QINGCODE_GITEE_RELEASE_REPOSITORY must have the form owner/repo")
+        remote["GITEE_REPOSITORY"] = repository
     command = ["agent-cli-x", "exec", BUILD_PEER, "--cwd", TRANSFER_WORKSPACE,
                "--timeout", "1800", "--detach", "--json"]
     for key, value in remote.items():
@@ -98,7 +104,16 @@ def retrieve(version, target, transfer):
     print(f"已取回并校验 {version}，产物位于 {release}")
 
 
+def use_utf8_output():
+    # 输出被重定向到文件或管道时，Windows 上 Python 按本地代码页（如 cp1252）编码，
+    # 打印中文会抛 UnicodeEncodeError；它是 ValueError 的子类，会在已派发远程构建后被当成打包失败。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main():
+    use_utf8_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=("all", "desktop", "android"), default="all",
                         help="构建目标，默认 all")

@@ -70,7 +70,8 @@ it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可�
     expect(preview.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')).toContain("default-src 'none'")
     expect(preview.querySelector('[data-variant="平板"]')?.hasAttribute('hidden')).toBe(false)
     expect(preview.querySelector('details[open] summary')?.textContent).toBe('分支')
-    expect(preview.querySelector('body style')?.textContent).toContain('summary { color: purple }')
+    expect([...preview.querySelectorAll('style')].some((style) => style.textContent?.includes('summary { color: purple }'))).toBe(true)
+    expect(host.textContent).toContain('页面脚本已停用')
     expect(preview.querySelector('img[alt="本地图"]')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
     expect(preview.querySelector('script, iframe, link, meta[http-equiv="refresh"], input, [srcset], [onclick], [onerror], [href], [ping]')).toBeNull()
     expect(preview.querySelector('img[src^="http"]')).toBeNull()
@@ -83,6 +84,38 @@ it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可�
     expect(host.querySelector('iframe')).toBeNull()
   } finally {
     await act(() => root.unmount())
+  }
+})
+
+it('HTML 原型保留根元素主题和自定义变量，无脚本时不提示', async () => {
+  const state = viewer('/repo/prototype.html')
+  const html = `<!doctype html><html lang="zh-CN" class="light" onload="x()"><head><title>原型</title>
+    <style>.dark { --muted: #a1a1aa }</style></head><body class="dark" data-theme="dark" style="margin: 0">
+    <p style="color: var(--muted)">说明</p></body></html>`
+  const { host, root } = await mount({ ...state, file: { ...state.file!, content: html, size: html.length, length: html.length } })
+  try {
+    const preview = new DOMParser().parseFromString(host.querySelector('iframe')!.srcdoc, 'text/html')
+    expect(preview.documentElement.getAttribute('class')).toBe('light')
+    expect(preview.documentElement.getAttribute('lang')).toBe('zh-CN')
+    expect(preview.documentElement.hasAttribute('onload')).toBe(false)
+    expect(preview.body.getAttribute('class')).toBe('dark')
+    expect(preview.body.dataset.theme).toBe('dark')
+    expect(preview.querySelector('title')).toBeNull()
+    // 预览默认变量放在层里，页面同名变量不再被覆盖。
+    const styles = [...preview.querySelectorAll('head style')].map((style) => style.textContent)
+    expect(styles[0]).toMatch(/^@layer qn-preview \{/)
+    expect(styles[1]).toContain('.dark { --muted: #a1a1aa }')
+    // onload 属于脚本，仍提示。
+    expect(host.textContent).toContain('页面脚本已停用')
+  } finally {
+    await act(() => root.unmount())
+  }
+  const plain = '<p>静态内容</p>'
+  const again = await mount({ ...state, file: { ...state.file!, content: plain, size: plain.length, length: plain.length } })
+  try {
+    expect(again.host.textContent).not.toContain('页面脚本已停用')
+  } finally {
+    await act(() => again.root.unmount())
   }
 })
 

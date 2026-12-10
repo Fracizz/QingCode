@@ -55,6 +55,43 @@ describe('锁屏排队代发', () => {
     expect(send).toHaveBeenCalledOnce()
   })
 
+  it.each(['codex', 'claude', 'pi'] as const)('%s 明确未转发时隔一秒再试一次，收回队列可取消重试', async (agent) => {
+    vi.useFakeTimers()
+    try {
+      const chat = { ...address, agent }
+      const queued = (id: string): RelayItem => {
+        const { request } = item(id)
+        return { id, request: { ...request, params: { ...request.params, agent } } }
+      }
+      const disconnected = { code: 'not_connected' }
+      const send = vi.fn(async () => reply('sent', 'completed'))
+        .mockRejectedValueOnce(disconnected)
+        .mockRejectedValueOnce(disconnected)
+      const { relay } = setup(send)
+      const session = relay.sessionFor('phone')
+      relay.put('phone', chat, queued('first'), false, undefined, session)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(send).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(send).toHaveBeenCalledTimes(2)
+      expect(relay.status('phone', session)).toEqual([{ ...chat, remaining: 1, sentIds: [], session }])
+      relay.setTargetAvailable(chat.targetId, true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(send).toHaveBeenCalledTimes(3)
+      expect(relay.status('phone', session)).toEqual([{ ...chat, remaining: 0, sentIds: ['first'], session }])
+
+      send.mockRejectedValueOnce(disconnected)
+      relay.put('phone', chat, queued('cancelled'), false, undefined, session)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(send).toHaveBeenCalledTimes(4)
+      await expect(relay.takeSession('phone', session)).resolves.toMatchObject({ queues: [{ ...chat, sentIds: ['first'] }] })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(send).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['completed', 'failed', 'interrupted'])('交接前已收到同一轮的 %s 事件时沿用该结果', async (status) => {
     const send = vi.fn(async () => reply('next'))
     const { relay } = setup(send)

@@ -44,7 +44,7 @@ function defaultEnv(): InstallEnv {
   }
 }
 
-function runNpm(npm: string, args: readonly string[], timeoutMs: number): Promise<NpmRun> {
+export function runNpm(npm: string, args: readonly string[], timeoutMs: number): Promise<NpmRun> {
   const spec = buildNpmCommand(npm, args, process.platform, process.env['ComSpec'] ?? 'cmd.exe')
   return new Promise((resolve) => {
     let stdout = ''

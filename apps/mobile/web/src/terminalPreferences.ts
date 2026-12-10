@@ -1,5 +1,6 @@
 const fontKey = 'qn.mobile.terminalFontSize'
 const keysKey = 'qn.mobile.terminalQuickKeys'
+const composerKey = 'qn.mobile.terminalComposer'
 export const DEFAULT_TERMINAL_FONT = 13
 export const MIN_TERMINAL_FONT = 8
 export const MAX_TERMINAL_FONT = 20
@@ -26,6 +27,15 @@ export function readTerminalQuickKeys(): string[] | null {
 
 export function saveTerminalQuickKeys(keys: readonly string[]): void {
   try { localStorage.setItem(keysKey, JSON.stringify(keys)) } catch { /* 当前页面仍保留修改。 */ }
+}
+
+/** 草稿输入框默认收起：键盘直接输入终端（与 orca 一致），需要输入法整句编辑或附件时再展开。 */
+export function readTerminalComposer(): boolean {
+  try { return localStorage.getItem(composerKey) === '1' } catch { return false }
+}
+
+export function saveTerminalComposer(open: boolean): void {
+  try { localStorage.setItem(composerKey, open ? '1' : '0') } catch { /* 当前页面仍保留修改。 */ }
 }
 
 export type TerminalPreferences = { selectedId?: string; names: Record<string, string> }

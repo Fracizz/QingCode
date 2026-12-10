@@ -15,7 +15,7 @@ import android.os.Looper;
 
 /** 下载期间的前台服务：保持进程存活并在通知栏显示进度、取消与完成结果。 */
 public final class ProjectDownloadService extends Service implements BackgroundDownloads.Listener {
-  private static final String CHANNEL = "project_downloads";
+  static final String CHANNEL = "project_downloads";
   private static final String ACTION_CANCEL = "com.qingcode.next.DOWNLOAD_CANCEL";
   private static final int PROGRESS_ID = 2;
   private static final int RESULT_ID = 3;
@@ -23,6 +23,7 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   private final Handler main = new Handler(Looper.getMainLooper());
   private BackgroundDownloads downloads;
   private boolean foreground;
+  private int latestStartId;
 
   @Override public void onCreate() {
     super.onCreate();
@@ -31,6 +32,7 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   }
 
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
+    latestStartId = startId;
     if (intent != null && ACTION_CANCEL.equals(intent.getAction())) {
       BackgroundDownloads.Task task = downloads.current();
       if (task != null) downloads.cancel(task.id);
@@ -79,14 +81,14 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   }
 
   private void finish(BackgroundDownloads.Task task) {
-    if (foreground) {
+    // 新任务已请求启动时，旧任务的完成回调不能停掉它的服务。
+    if (stopSelfResult(latestStartId) && foreground) {
       stopForeground(STOP_FOREGROUND_REMOVE);
       foreground = false;
     }
     if (task != null && !task.running() && !"cancelled".equals(task.state)) {
       notifications().notify(RESULT_ID, result(task));
     }
-    stopSelf();
   }
 
   private Notification progress(BackgroundDownloads.Task task) {
@@ -150,7 +152,7 @@ public final class ProjectDownloadService extends Service implements BackgroundD
     if (notifications.getNotificationChannel(CHANNEL) != null) createChannel(context, notifications);
   }
 
-  private static void createChannel(Context context, NotificationManager notifications) {
+  static void createChannel(Context context, NotificationManager notifications) {
     notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
       NativeLocale.string(context, R.string.download_channel), NotificationManager.IMPORTANCE_LOW));
   }

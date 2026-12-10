@@ -87,9 +87,11 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await choose('每个项目默认显示的对话数', '10')
     await choose('发送按键', '回车发送')
     await choose('Codex 额度自动刷新间隔', '6 小时')
+    await choose('终端 GPU 加速', '关')
+    await choose('终端草稿回车', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
       theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
-      sessionPreviewCount: 10, chatSidebarWidth: 300, codexQuotaRefreshMinutes: 360,
+      sessionPreviewCount: 10, chatSidebarWidth: 300, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
     })
     await choose('Codex 额度自动刷新间隔', '5 分钟')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toMatchObject({ codexQuotaRefreshMinutes: 5 })

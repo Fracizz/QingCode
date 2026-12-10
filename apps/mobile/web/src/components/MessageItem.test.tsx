@@ -537,10 +537,12 @@ it('在回复上方显示完成时间，跨午夜后补上本地日期', async (
   }
 })
 
-it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息另有编辑入口', async () => {
+it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己的消息另有编辑入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const originalExec = Object.getOwnPropertyDescriptor(document, 'execCommand')
   const dialogMethods = Object.entries({
     showModal(this: HTMLDialogElement) { this.open = true },
     close(this: HTMLDialogElement) { this.open = false },
@@ -555,10 +557,20 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
   const text = '**原文**'
   const buttons = () => [...host.querySelectorAll('button')]
   const toolbar = () => host.querySelector<HTMLButtonElement>('button[aria-label="消息操作"]')!
+  const copyReply = () => host.querySelector<HTMLButtonElement>('button[aria-label="复制 Markdown 源文"]')!
   const action = (label: string) => buttons().find((button) => button.textContent === label)!
   try {
-    await act(() => root.render(<MessageItem item={{ kind: 'agent', id: 'reply', text, streaming: false }} onQuote={onQuote} />))
-    expect(buttons()).toEqual([toolbar()])
+    const reply = { kind: 'agent' as const, id: 'reply', text }
+    await act(() => root.render(<MessageItem item={{ ...reply, streaming: true }} onQuote={onQuote} />))
+    expect(buttons()).toEqual([])
+    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} />))
+    expect(buttons()).toEqual([copyReply(), toolbar()])
+    await act(async () => copyReply().click())
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(host.querySelector('button[aria-label="已复制"] .lucide-check')).not.toBeNull()
+    await act(() => vi.advanceTimersByTime(1600))
+    expect(copyReply()).not.toBeNull()
     Object.defineProperty(host.querySelector('.qn-markdown')!, 'innerText', { value: '原文' })
     await act(() => toolbar().click())
     await act(async () => action('复制纯文本').click())
@@ -584,6 +596,20 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     await act(() => action('引用到对话').click())
     expect(onQuote).toHaveBeenCalledWith(text)
     expect(host.querySelector('dialog')).toBeNull()
+
+    const fallbackCopy = vi.fn(() => {
+      expect(host.querySelector('dialog')).toBeNull()
+      expect(document.querySelector('textarea')?.value).toBe('原文')
+      return true
+    })
+    Object.defineProperty(document, 'execCommand', { value: fallbackCopy, configurable: true })
+    vi.stubGlobal('navigator', {})
+    await act(() => toolbar().click())
+    await act(() => action('复制纯文本').click())
+    expect(fallbackCopy).toHaveBeenCalledExactlyOnceWith('copy')
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+
     const onResend = vi.fn().mockResolvedValue(true)
     const annotated = '> 60 秒节流\n加大一点'
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
@@ -631,6 +657,9 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
   } finally {
     await act(() => root.unmount())
     clearToasts()
+    vi.useRealTimers()
+    if (originalExec) Object.defineProperty(document, 'execCommand', originalExec)
+    else Reflect.deleteProperty(document, 'execCommand')
     for (const { name, descriptor } of dialogMethods) {
       if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
       else Reflect.deleteProperty(HTMLDialogElement.prototype, name)

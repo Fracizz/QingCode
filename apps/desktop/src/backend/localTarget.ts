@@ -117,7 +117,7 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
       },
     })
     return {
-      server: { pid: server.pid, version: server.serverVersion },
+      server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
       ...(ensure.stale && ensure.version === server.serverVersion ? {
         notice: STALE_SERVER_NOTICE,
         retryUpgrade: async (signal: AbortSignal) => {

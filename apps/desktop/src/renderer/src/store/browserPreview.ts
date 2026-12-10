@@ -1,15 +1,20 @@
 import { create } from 'zustand'
 import { toWorkspaceRoot } from '../features/explorer/treeModel'
+import { readWorkspaceBrowserAddress, rememberBrowserAddress, rememberWorkspaceBrowserAddress } from '../lib/browserAddresses'
 import { useDock } from './dock'
 
 export type BrowserPreviewRequest = {
   id: number
   scope: string
+  sourceScope?: string
   targetId: string | null
-  canAnnotate: boolean
   initialUrl?: string
   lastUrl?: string
+  // 从文件面板打开的 HTML 文件，存在时预览加载这份内容而不是网址。
+  document?: BrowserPreviewDocument
 }
+
+export type BrowserPreviewDocument = { name: string; html: string }
 
 export type BrowserPreviewContext = { targetId: string; cwd: string }
 
@@ -22,14 +27,19 @@ export function browserPreviewScope(targetId: string | null, cwd: string | null)
 
 export function openBrowserPreview(
   targetId: string | null, cwd: string | null, initialUrl?: string, source?: BrowserPreviewContext | null,
+  document?: BrowserPreviewDocument,
 ): void {
   const scope = browserPreviewScope(targetId, cwd)
+  const sourceScope = source ? browserPreviewScope(source.targetId, source.cwd) : undefined
+  const previewTarget = source?.targetId ?? targetId
+  if (initialUrl && !document) rememberBrowserAddress(previewTarget ?? 'local', initialUrl)
   useBrowserPreview.setState({ request: {
     id: ++nextPreviewId,
     scope,
-    initialUrl,
-    targetId: source?.targetId ?? targetId,
-    canAnnotate: !!cwd && (!source || browserPreviewScope(source.targetId, source.cwd) === scope),
+    sourceScope,
+    initialUrl: document ? undefined : initialUrl ?? readWorkspaceBrowserAddress(sourceScope ?? scope),
+    document,
+    targetId: previewTarget,
   } })
   useDock.getState().setView('preview')
 }
@@ -41,7 +51,9 @@ export function closeBrowserPreview(): void {
 
 export function rememberBrowserPreviewUrl(id: number, url: string): void {
   const { request } = useBrowserPreview.getState()
-  if (request?.id === id && request.lastUrl !== url) useBrowserPreview.setState({ request: { ...request, lastUrl: url } })
+  if (request?.id !== id || request.document || request.lastUrl === url) return
+  rememberWorkspaceBrowserAddress(request.sourceScope ?? request.scope, url)
+  useBrowserPreview.setState({ request: { ...request, lastUrl: url } })
 }
 
 export function restoreBrowserPreview(request: BrowserPreviewRequest): void {

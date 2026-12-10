@@ -42,6 +42,16 @@ export type FileAttachment = {
 
 export type Attachment = (ImageAttachment | FileAttachment) & { sourceFile?: File }
 
+/**
+ * 按占位在正文里的先后插入附件。图片异步读取，读完的先后不等于添加顺序，
+ * 直接追加会让附件条和正文里的占位、批注顺序对不上。
+ */
+export function insertInPlaceholderOrder<T extends { name: string }>(list: readonly T[], item: T, text: string): T[] {
+  const at = text.indexOf(imagePlaceholder(item.name))
+  const index = at < 0 ? -1 : list.findIndex((other) => text.indexOf(imagePlaceholder(other.name)) > at)
+  return index < 0 ? [...list, item] : [...list.slice(0, index), item, ...list.slice(index)]
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0).replace(/\.0$/, '')} KB`

@@ -4,7 +4,7 @@ import { MOCK_FP, MockNativePort } from './mock'
 import { selectedAccessMode, useApp } from './store'
 import { EventStreamController } from './transport'
 
-it('回退后切走或发送失败时把修改留在原对话队列', async () => {
+it('手机修订处理中断首轮、发送失败和切走后的历史与队列', async () => {
   let port!: MockNativePort
   const gateway = createGateway((hub) => port = new MockNativePort(hub))
   port.setGlobalAccessMode('default')
@@ -73,13 +73,33 @@ it('回退后切走或发送失败时把修改留在原对话队列', async () =
     expect(await advance(state().openThread('c-demo', 'claude'))).toBe(true)
     state().setAccessMode('fullAccess')
     expect(selectedAccessMode(state())).toBe('fullAccess')
+    const session = state().sessions['claude:local']!
+    const first = session.state.threads['c-demo']!
+    useApp.setState({ sessions: { ...state().sessions, [session.key]: { ...session, state: { threads: {
+      ...session.state.threads, 'c-demo': { ...first, status: 'error', activity: 'interrupted',
+        turns: first.turns?.map((turn) => ({ ...turn, outcome: 'interrupted' })),
+      },
+    } } } } })
+    const image = { type: 'image' as const, url: 'data:image/png;base64,cGljdHVyZQ==' }
+    const beforeAppend = rpc.mock.calls.length
+    expect(await advance(state().sendRevision('u-c-demo', '修改首轮消息', [image], 'append'))).toBe(true)
+    expect(rpc.mock.calls.slice(beforeAppend)).not.toContainEqual([conn, 'codex.send', expect.objectContaining({
+      msg: expect.objectContaining({ method: 'thread/revert' }),
+    })])
+    expect(port.lastTurnParams?.input).toContainEqual(image)
+    await vi.advanceTimersByTimeAsync(1500)
+    const revisedView = state().sessions[session.key]!.state.threads['c-demo']!
+    const second = revisedView.items.find((item) => item.kind === 'user' && item.text.includes('修改首轮消息'))!
+    expect(revisedView.items[0]?.id).toBe('u-c-demo')
     rejectClaude = true
-    expect(await advance(state().sendRevision('u-c-demo', '原对话的修改', []))).toBe(false)
+    expect(await advance(state().sendRevision(second.id, '原对话的修改', []))).toBe(false)
     expect(state().selectedThreadId).toBe('c-demo')
-    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items).toEqual([])
+    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items.map(({ id }) => id)).toEqual(['u-c-demo', 'a-c-demo'])
     expect(rpc.mock.calls).toContainEqual([conn, 'mobile.turn.start', expect.objectContaining({
       agent: 'claude', accessMode: 'fullAccess',
-      msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId: 'c-demo' }) }),
+      msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId: 'c-demo', input: [
+        expect.objectContaining({ type: 'text', text: '原对话的修改' }),
+      ] }) }),
     })])
     expect(rpc.mock.calls).not.toContainEqual([conn, 'codex.send', expect.objectContaining({
       agent: 'claude',

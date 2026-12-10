@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
-  isAgentKind, parseScheduleAccess, parseScheduleModel, type AgentKind, type ScheduleAccessMode, type ScheduleInput, type ScheduleRun,
-  type ScheduleRuntime, type ScheduleSummary,
+  formatScheduleSkillTokens, isAgentKind, parseScheduleAccess, parseScheduleModel, scheduleSkillsInPrompt,
+  type AgentKind, type ScheduleAccessMode, type ScheduleInput, type ScheduleRun, type ScheduleRuntime, type ScheduleSummary,
 } from '@qn/protocol'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { WorkspaceError } from '../workspace/index'
@@ -70,7 +70,7 @@ export class ScheduleService {
   }
 
   request(method: string, params: Json): unknown {
-    if (method === 'schedule.capabilities') return { continueThread: true, listAll: true }
+    if (method === 'schedule.capabilities') return { continueThread: true, listAll: true, skills: true }
     if (method === 'schedule.preview') {
       const cadence = parseCadence(params.cadence)
       if (!cadence) throw new WorkspaceError('params', '定时规则无效')
@@ -155,9 +155,12 @@ export class ScheduleService {
     if (previous?.runs.some(unfinished)) throw new WorkspaceError('conflict', '任务正在运行，请等待结束后再编辑')
     const realCwd = resolveProject(cwd)
     const runtime = parseRuntime(agent, params.runtime)
+    const skills = scheduleSkillsInPrompt(prompt, params.skills ?? (previous?.agent === agent ? previous.skills : undefined))
     const task: Task = {
-      id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, prompt, cadence, enabled, access,
+      id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, cadence, enabled, access,
+      prompt: formatScheduleSkillTokens(prompt, skills, '/'),
       model, effort,
+      ...(skills.length ? { skills } : {}),
       threadId: selection ?? undefined, runtime, nextRunAt: null, runs: previous?.runs ?? [],
     }
     task.nextRunAt = enabled ? this.next(task) : null
@@ -170,6 +173,7 @@ export class ScheduleService {
     return {
       id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, access: parseScheduleAccess(agent, task.access),
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
+      ...(task.skills?.length ? { skills: task.skills } : {}),
       rateLimitedUntil: this.blockedUntil(agent), requiresManualResume: this.data.blockedUntil[agent] === null,
       activeRun: runs.find(unfinished), lastRun: runs[0],
     }
@@ -267,12 +271,13 @@ export class ScheduleService {
   }
 
   private dispatch(task: Task, scheduledAt: number | null): string {
-    const run = this.makeRun(task.agent, scheduledAt, 'running')
+    const access = parseScheduleAccess(task.agent, task.access)
+    const run = { ...this.makeRun(task.agent, scheduledAt, 'running'), access }
     // 游标和运行记录先在同一原子写入里落盘，再调用 Agent。
     this.put({ ...this.withRun(task, run), nextRunAt: scheduledAt === null ? task.nextRunAt : this.next(task) })
     this.runner.start({
       taskId: task.id, agent: task.agent, cwd: task.realCwd, continueThreadId: task.threadId,
-      prompt: task.prompt, runtime: task.runtime, access: parseScheduleAccess(task.agent, task.access),
+      prompt: task.prompt, skills: task.skills, runtime: task.runtime, access,
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false

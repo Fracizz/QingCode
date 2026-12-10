@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, prepareProjectDiffAnnotation, receiveProjectMentions } from './projectMention'
+import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, prepareProjectDiffAnnotation, receiveProjectMentions, receiveTerminalProjectInput } from './projectMention'
 
 it('只向同一目标、同一项目的活动输入框添加路径', () => {
   const receive = vi.fn()
@@ -85,4 +85,38 @@ it('差异批注只写入打开时绑定的草稿，输入框重渲染后仍可�
   } finally {
     close()
   }
+})
+
+it('终端对话最大化时引用填进 Agent 终端，不写进被盖住的主对话草稿', () => {
+  const mention = vi.fn()
+  const quote = vi.fn()
+  const fileReference = vi.fn()
+  const fill = vi.fn(() => true)
+  let preferred = true
+  const closeChat = receiveProjectMentions('ssh', '/work', { mention, quote, quoteKey: 'draft', fileReference })
+  const closeTerminal = receiveTerminalProjectInput('ssh', '/work', { preferred: () => preferred, fill })
+  try {
+    expect(addProjectMention('ssh', '/work', 'my dir/a.ts')).toBe(true)
+    expect(addProjectFileReference('ssh', '/work', 'a.ts:3-4')).toBe(true)
+    expect(addProjectTerminalQuote('ssh', '/work', '第一行\n\n第二行')).toBe(true)
+    expect(prepareProjectDiffAnnotation('ssh', '/work', 'draft', '+ 改动')!('看下这里')).toBe(true)
+    expect(fill.mock.calls).toEqual([
+      ['@"my dir/a.ts" '], ['a.ts:3-4 '], ['> 第一行\n>\n> 第二行'], ['> + 改动\n\n看下这里'],
+    ])
+    // 其他项目不受影响。
+    expect(addProjectMention('ssh', '/other', 'a.ts')).toBe(false)
+    expect(mention).not.toHaveBeenCalled()
+
+    // 终端没有最大化时仍进主对话；主对话没有输入框（只读）时交给终端。
+    preferred = false
+    expect(addProjectMention('ssh', '/work', 'b.ts')).toBe(true)
+    expect(mention).toHaveBeenCalledExactlyOnceWith('b.ts')
+    closeChat()
+    expect(addProjectMention('ssh', '/work', 'c.ts')).toBe(true)
+    expect(fill).toHaveBeenLastCalledWith('@c.ts ')
+  } finally {
+    closeChat()
+    closeTerminal()
+  }
+  expect(addProjectMention('ssh', '/work', 'a.ts')).toBe(false)
 })

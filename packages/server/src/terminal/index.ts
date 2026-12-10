@@ -1,15 +1,22 @@
 // term.* 处理函数登记与 daemon 级终端管理器单例。
+import os from 'node:os'
+import path from 'node:path'
+import { isAgentSessionId } from '@qn/protocol'
 import type { WorkspaceHandlers } from '../workspace/registry'
 import type { PtyBackendResolver } from './backend'
 import {
   parseAttachParams,
   parseOpenParams,
+  parsePrewarmParams,
   parseResizeParams,
   parseSnapshotParams,
   parseTermId,
   parseWriteParams,
 } from './logic'
+import { ClaudeHookServer } from './claudeHookServer'
 import { TerminalManager } from './manager'
+import { normalizeHibernateMs } from './hibernate'
+import { termError } from './logic'
 
 export type { PtyBackendImpl, PtyBackendResolver, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
 export { createDefaultResolver } from './posix'
@@ -19,7 +26,12 @@ let manager: TerminalManager | null = null
 
 /** 一个 daemon 进程一份：终端跨连接存活，必须挂在进程级而不是连接级。 */
 export function terminalManager(): TerminalManager {
-  manager ??= new TerminalManager()
+  // 可切换目录的 CLI 在专用空目录预热，领取时切到目标项目（docs/agent-adapters.md §2.2）。
+  // Claude 终端经官方 --settings 登记 HTTP Hook 上报状态（docs/agent-adapters.md §2.4 状态识别）。
+  manager ??= new TerminalManager({
+    roamingDir: path.join(os.homedir(), '.qingcode', 'cli-prewarm'),
+    claudeHooks: new ClaudeHookServer(),
+  })
   return manager
 }
 
@@ -35,6 +47,7 @@ export function setTerminalManagerForTest(next: TerminalManager | null): void {
 
 export const terminalHandlers: WorkspaceHandlers = {
   'term.open': async (p, ctx) => terminalManager().open(parseOpenParams(p), ctx),
+  'term.prewarm': async (p) => terminalManager().prewarm(parsePrewarmParams(p)),
   'term.write': async (p) => {
     const { termId, data } = parseWriteParams(p)
     return terminalManager().write(termId, data)
@@ -53,5 +66,15 @@ export const terminalHandlers: WorkspaceHandlers = {
     const { termId, ...snapshot } = parseSnapshotParams(p)
     return terminalManager().snapshot(termId, snapshot)
   },
-  'term.list': async () => terminalManager().list(),
+  'term.list': async (_p, ctx) => terminalManager().list(ctx),
+  'term.hibernate': async (p) => {
+    const idleMs = normalizeHibernateMs(p.idleMs)
+    if (idleMs === null) throw termError('params', 'term.hibernate 的 idleMs 必须是非负毫秒数')
+    return terminalManager().setHibernate(idleMs)
+  },
+  'term.agentSession': async (p) => {
+    const termId = parseTermId(p.termId, 'term.agentSession')
+    if (!isAgentSessionId(p.sessionId)) throw termError('params', 'term.agentSession 的 sessionId 不合法')
+    return terminalManager().setCodexSession(termId, p.sessionId)
+  },
 }

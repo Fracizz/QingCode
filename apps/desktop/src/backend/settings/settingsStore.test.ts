@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppSettings } from '../../shared/backendApi'
-import { defaultAppSettings, sanitizeAppSettings } from './appSettings'
+import { defaultAppSettings, mergeAppSettings, sanitizeAppSettings } from './appSettings'
 import { readAppSettings, writeAppSettings } from './settingsStore'
 
 let userData = ''
@@ -51,5 +51,18 @@ describe('settingsStore 文件 IO', () => {
     await writeAppSettings(userData, sample())
     await writeAppSettings(userData, defaultAppSettings())
     expect(await readAppSettings(userData)).toEqual(defaultAppSettings())
+  })
+
+  it('GPU 加速开/关落盘可读回，改回自动后字段消失', async () => {
+    for (const mode of ['on', 'off'] as const) {
+      await writeAppSettings(userData, mergeAppSettings(sample(), { general: { terminalGpuAcceleration: mode } }))
+      expect((await readAppSettings(userData)).general.terminalGpuAcceleration).toBe(mode)
+      expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')).general.terminalGpuAcceleration).toBe(mode)
+    }
+    const reverted = mergeAppSettings(await readAppSettings(userData), { general: { terminalGpuAcceleration: 'auto' } })
+    await writeAppSettings(userData, reverted)
+    expect((await readAppSettings(userData)).general.terminalGpuAcceleration).toBeUndefined()
+    expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')).general)
+      .not.toHaveProperty('terminalGpuAcceleration')
   })
 })

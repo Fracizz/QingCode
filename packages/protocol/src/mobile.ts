@@ -3,7 +3,14 @@ import type { JsonRpcResponse } from './jsonrpc'
 
 const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
 export type TargetState = typeof targetStates[number]
-export type TargetStateEvent = { id: string; state: TargetState; detail?: string; serverUpToDate?: boolean }
+export type TargetStateEvent = {
+  id: string
+  state: TargetState
+  detail?: string
+  serverUpToDate?: boolean
+  /** 自动重连仍在后台进行时，记录本次断线的时间。 */
+  reconnectStartedAt?: number
+}
 export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
 
 export function isTargetState(value: unknown): value is TargetState {
@@ -33,6 +40,8 @@ export function mergeTargetListStates(
 export const MOBILE_TERMINAL_METHODS = [
   'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
   'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
+  // 把手机选的图片或文件写到项目 .qingcode/terminal-paste 下，返回路径供粘贴进终端。
+  'mobile.term.upload',
 ] as const
 
 export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 'mobile.files.searchCancel', 'mobile.files.read'] as const
@@ -47,8 +56,8 @@ export const usesMobileAgentHttpReply = (method: string): boolean => agentHttpRe
 /** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
 export const MOBILE_RPC_METHODS = [
   'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',
-  'usageReports.list',
-  'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open',
+  'usageReports.list', 'plugins.installCcusage', 'plugins.cancelInstall',
+  'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
   'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const

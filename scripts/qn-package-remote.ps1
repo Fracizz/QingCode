@@ -109,6 +109,9 @@ $commit = $env:QN_PACKAGE_COMMIT
 $target = $env:QN_PACKAGE_TARGET
 $channel = $env:QN_PACKAGE_CHANNEL
 $base = $env:QN_PACKAGE_BASE_VERSION
+if ($env:QN_PACKAGE_GITEE_REPOSITORY) {
+  $env:QINGCODE_GITEE_RELEASE_REPOSITORY = $env:QN_PACKAGE_GITEE_REPOSITORY
+}
 $transferName = $env:QN_PACKAGE_TRANSFER
 if ($target -notin @('all', 'desktop', 'android') -or $channel -notin @('beta', 'stable') -or
     $commit -notmatch '^[0-9a-f]{40}$' -or $transferName -notmatch '^qn-package-[0-9a-f]{12}$' -or

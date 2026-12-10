@@ -79,7 +79,7 @@ describe('GatewayClient', () => {
     const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }))
 
     await gateway.probe('192.168.1.2', 38500)
-    expect(call).toHaveBeenCalledWith('probe', { host: '192.168.1.2', port: 38500 })
+    expect(call).toHaveBeenCalledWith('probe', { host: '192.168.1.2', port: 38500 }, undefined)
 
     await gateway.pair(
       { host: 'h', port: 38500, fp: CONN.fp, name: 'PC', code: 'secret' },
@@ -112,6 +112,99 @@ describe('GatewayClient', () => {
     const call = vi.fn(async () => ({ stream: 1 }))
     const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }))
     await expect(gateway.openEvents(CONN)).rejects.toBeInstanceOf(NativeRequestError)
+  })
+
+  it.each([1, undefined])('版本号不同时允许协议 %s 的电脑配对和使用', async (protocol) => {
+    const draft = { host: CONN.host, port: CONN.port, fp: CONN.fp, name: CONN.name, code: 'pair-code' }
+    let fingerprint = 'ab'.repeat(32)
+    const call = vi.fn(async (method: string) => {
+      if (method === 'probe') return { fingerprint, version: '0.0.5-beta.76', protocol }
+      if (method === 'updates.status') return { versionName: '0.0.5-beta.75' }
+      if (method === 'pair') return { token: CONN.token }
+      if (method === 'events.open') return 's7'
+      if (method === 'rpc') return { lastSeq: 1 }
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+
+    await expect(gateway.pair(draft, 'Android')).rejects.toMatchObject({ code: 'fingerprint' })
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['probe'])
+    fingerprint = CONN.fp
+    await expect(gateway.probe(CONN.host, CONN.port, CONN.fp)).resolves.toMatchObject({ version: '0.0.5-beta.76' })
+    await expect(gateway.pair(draft, 'Android')).resolves.toMatchObject({ token: CONN.token })
+    await expect(gateway.openEvents(CONN)).resolves.toBe('s7')
+    await expect(gateway.rpc(CONN, 'server.req', { targetId: 'local', method: 'codex.attach', params: { sinceSeq: 0 } })).resolves.toEqual({ lastSeq: 1 })
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'probe', 'probe', 'pair', 'probe', 'events.open', 'rpc'])
+  })
+
+  it('协议不受支持时拦截配对和重连，恢复后沿用原来令牌', async () => {
+    let protocol: number | null = 1
+    const call = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === 'probe') {
+        if (protocol === null) throw new NativeRequestError('探测超时', 'timeout')
+        return { fingerprint: CONN.fp, version: '0.0.5-beta.49', protocol }
+      }
+      if (method === 'updates.status') return { versionName: '0.0.5' }
+      if (method === 'events.open') return 's7'
+      if (method === 'rpc') return []
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+
+    await expect(Promise.all([gateway.openEvents(CONN), gateway.rpc(CONN, 'targets.list')])).resolves.toEqual(['s7', []])
+    expect(call.mock.calls.filter(([method]) => method === 'probe')).toHaveLength(1)
+    protocol = 2
+    const mismatched = await Promise.allSettled([gateway.openEvents(CONN), gateway.rpc(CONN, 'targets.list')])
+    expect(mismatched).toMatchObject([
+      { status: 'rejected', reason: { code: 'incompatible_protocol', message: expect.stringMatching(/0\.0\.5.*0\.0\.5-beta\.49/) } },
+      { status: 'rejected', reason: { code: 'incompatible_protocol' } },
+    ])
+    await expect(gateway.pair({ ...CONN, code: 'pair-code' }, 'Android')).rejects.toMatchObject({ code: 'incompatible_protocol' })
+    protocol = null
+    await expect(gateway.openEvents(CONN)).rejects.toMatchObject({ code: 'incompatible_protocol' })
+    await expect(gateway.rpc(CONN, 'targets.list')).rejects.toMatchObject({ code: 'incompatible_protocol' })
+    expect(call.mock.calls.some(([method]) => method === 'pair')).toBe(false)
+    expect(call.mock.calls.filter(([method]) => method === 'events.open' || method === 'rpc')).toHaveLength(2)
+    protocol = 1
+    await expect(gateway.openEvents(CONN)).resolves.toBe('s7')
+    expect(call).toHaveBeenLastCalledWith('events.open', expect.objectContaining({ token: CONN.token }))
+    expect(call.mock.calls.filter(([method]) => method === 'updates.status')).toHaveLength(1)
+    protocol = 2
+    await expect(gateway.probe(CONN.host, CONN.port, CONN.fp)).rejects.toMatchObject({ code: 'incompatible_protocol' })
+    protocol = null
+    await expect(gateway.openEvents({ ...CONN })).rejects.toMatchObject({ code: 'incompatible_protocol' })
+  })
+
+  it('版本探测不可用时尝试按配对指纹连接', async () => {
+    const call = vi.fn(async (method: string) => {
+      if (method === 'probe') throw new NativeRequestError('网关不支持探测', 'gateway')
+      if (method === 'events.open') return 's7'
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    await expect(gateway.openEvents(CONN)).resolves.toBe('s7')
+    expect(call).toHaveBeenLastCalledWith('events.open', expect.objectContaining({ fp: CONN.fp, token: CONN.token }))
+  })
+
+  it('已接入的旧版网关可继续读取模型，重连时再检查协议', async () => {
+    vi.useFakeTimers()
+    const call = vi.fn(async (method: string) => {
+      if (method === 'probe') return { fingerprint: CONN.fp, version: '0.0.5-beta.49' }
+      if (method === 'events.open') return 'legacy-stream'
+      if (method === 'rpc') return null
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    try {
+      await gateway.openEvents(CONN)
+      await vi.advanceTimersByTimeAsync(31_000)
+      await gateway.rpc(CONN, 'codex.send', { targetId: 'local', msg: { id: 'model', method: 'model/list' } })
+      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'events.open', 'rpc'])
+      await gateway.openEvents(CONN)
+      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'events.open', 'rpc', 'probe', 'events.open'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

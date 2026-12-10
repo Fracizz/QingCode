@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
-import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
+import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
+import { terminalKeysForMobile, type MobileTerminalKey } from '../../shared/terminalShortcuts'
 import { RouterError } from '../router'
 import type { GatewayEvent } from './gatewayEvents'
 
@@ -23,7 +24,7 @@ const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clie
 const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['thread/list', ['cwd', 'limit', 'archived', 'cursor', 'sortKey']],
   ['thread/start', ['cwd']],
-  ['thread/read', ['threadId', 'includeTurns']],
+  ['thread/read', ['threadId', 'includeTurns', 'qingcodeStoragePathOnly']],
   ['thread/resume', ['threadId', 'excludeTurns']],
   ['thread/turns/list', PAGE],
   ['thread/items/list', [...PAGE, 'turnId']],
@@ -58,8 +59,8 @@ const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['account/usage/read', ['codex']],
   ['account/rateLimitResetCredit/consume', ['codex']],
   ['mcpServerStatus/list', ['codex']],
-  ['qingcode/backgroundTasks/list', ['claude']],
-  ['qingcode/backgroundTasks/stop', ['claude']],
+  ['qingcode/backgroundTasks/list', ['claude', 'codex']],
+  ['qingcode/backgroundTasks/stop', ['claude', 'codex']],
   ['qingcode/commands/list', ['claude', 'pi']],
   ['qingcode/mcp/status', ['claude']],
 ])
@@ -68,7 +69,7 @@ function pickFields(value: JsonRecord, fields: readonly string[]): JsonRecord {
   return Object.fromEntries(fields.filter((key) => hasOwn(value, key)).map((key) => [key, value[key]]))
 }
 
-const FORWARDED_EVENTS = new Set(['target.state', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
+const FORWARDED_EVENTS = new Set(['target.state', 'target.enabled', 'target.removed', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
 
 export type RpcWhitelistResult =
   | { ok: true; method: MobileRpcMethod }
@@ -81,6 +82,9 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   }
   if (!isMobileRpcMethod(method)) {
     return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
+  }
+  if ((method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
+    return { ok: false, code: 'invalid_params', message: '缺少目标' }
   }
   if (method === 'server.req') {
     if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
@@ -187,6 +191,9 @@ function ownRecord(value: unknown, key: string): JsonRecord | null {
   return isRecord(item) ? item : null
 }
 
+/** 手机可见的单个 Agent 偏好；conversationMode 只在电脑保存过时下发，缺省按 conversationDefaults。 */
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: AgentConversationMode }
+
 export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
   defaultAgent: AgentKind
@@ -196,10 +203,12 @@ export type MobileAgentsResult = {
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
   hiddenModels?: HiddenModels
-  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>>>
+  /** 电脑终端快捷键栏的自定义键；只下发名称、单行文本与回车设置。 */
+  terminalKeys?: MobileTerminalKey[]
+  agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
 
-/** settings.get → 手机可见的 Agent 启用状态；刻意丢弃路径、配置目录等其余字段。 */
+/** settings.get → 手机可见的 Agent 启用状态与只读快捷键栏；刻意丢弃路径、配置目录和终端内组合键。 */
 export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult {
   const general = ownRecord(settings, 'general')
   const defaultAgent = isAgentKind(general?.defaultAgent) ? general.defaultAgent : 'codex'
@@ -210,7 +219,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   for (const targetId of Object.keys(source)) {
     const prefs = ownRecord(source, targetId)
     if (!prefs) continue
-    const picked: Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>> = {}
+    const picked: Partial<Record<AgentKind, MobileAgentPrefs>> = {}
     for (const agent of AGENT_NAMES) {
       const item = ownRecord(prefs, agent)
       if (!item) continue
@@ -219,13 +228,18 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
         configDir: typeof item.configDir === 'string' ? item.configDir : undefined,
       })
       const runtimeId = Object.keys(runtime).length ? createHash('sha256').update(JSON.stringify(runtime)).digest('hex') : undefined
-      picked[agent] = { enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}) }
+      picked[agent] = {
+        enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
+        // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
+        ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
+      }
     }
     agents[targetId] = picked
   }
   const globalAccessModes = readGlobalAccessModes(general?.globalAccessModes, general?.globalAccessMode)
   const globalAccessMode = legacyGlobalAccessMode(globalAccessModes)
   const hiddenModels = sanitizeHiddenModels(general?.hiddenModels)
+  const terminalKeys = terminalKeysForMobile(ownRecord(settings, 'terminalShortcuts'))
   return {
     defaultAgent,
     ...(defaultAgents ? { defaultAgents: sanitizeDefaultAgents(defaultAgents) } : {}),
@@ -234,6 +248,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(globalAccessMode ? { globalAccessMode } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
+    ...(terminalKeys.length ? { terminalKeys } : {}),
   }
 }
 
@@ -246,17 +261,21 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
   const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
   if (serverReqParams.method === 'agent.authStatus' && raw.force === true) inner.force = true
-  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions']) delete inner[key]
+  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions', 'codexBackgroundTasks']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
   const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''
   const prefs = targetId ? ownRecord(ownRecord(ownRecord(settings, 'agents'), targetId), agent) : null
   const path = typeof prefs?.path === 'string' ? prefs.path : undefined
   const configDir = typeof prefs?.configDir === 'string' ? prefs.configDir : undefined
   const runtime = configuredAgentRuntime(agent, { path, configDir })
+  const preferences = configuredAgentOpen(agent, {
+    promptSuggestions: prefs?.promptSuggestions === true,
+    backgroundTasks: prefs?.backgroundTasks === true,
+  })
   return { ...serverReqParams, params: {
     ...inner, ...runtime,
-    ...(serverReqParams.method === 'codex.open' && agent === 'codex' && prefs?.promptSuggestions === true
-      ? { codexPromptSuggestions: true } : {}),
+    ...(serverReqParams.method === 'codex.open' && preferences.codexPromptSuggestions ? { codexPromptSuggestions: true } : {}),
+    ...(serverReqParams.method === 'codex.open' && preferences.codexBackgroundTasks ? { codexBackgroundTasks: true } : {}),
   } }
 }
 
@@ -265,6 +284,8 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const params = body.params
   const agent = isAgentKind(body.agent) ? body.agent : undefined
   if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive', 'agent', 'refresh', 'timeZone']) : {}
+  // 手机只能指定目标，工具与来源固定为应用清单中的 ccusage。
+  if (method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') return { id: isRecord(params) ? params.targetId : undefined }
   if (method === 'codex.send' || method === 'mobile.turn.start') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
     if (agent && !hasOwn(next, 'agent')) next.agent = agent
@@ -297,7 +318,7 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
   }
   if (!forceDefault && params.inheritAccess === true) {
     if (resolveAccessMode(params.agent, mobileGlobalAccessModes(settings)) !== params.accessMode) {
-      throw new RouterError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
+      throw new RouterError('access_mode_changed', '默认权限已更新，请检查当前访问模式后重试')
     }
   }
   const access = turnAccessOverride(params.agent, params.accessMode)
@@ -327,6 +348,6 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
 export function mobileGlobalAccessModes(settings: unknown): GlobalAccessModes {
   const general = ownRecord(settings, 'general')
   const modes = readGlobalAccessModes(general?.globalAccessModes, general?.globalAccessMode)
-  if (!modes) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的权限总控，请重试')
+  if (!modes) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的默认权限，请重试')
   return modes
 }

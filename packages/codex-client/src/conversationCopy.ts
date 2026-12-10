@@ -1,4 +1,5 @@
 import { t } from '../../protocol/src/i18n'
+import type { AgentKind } from '../../protocol/src/messages'
 import { openThreadHistory, readThreadHistoryPage, type CodexRpcLike } from './api'
 import { emptyState, loadThread, mergeSubagentHistory, type ItemView, type ThreadView } from './conversation'
 
@@ -70,9 +71,10 @@ export async function readConversationMarkdown({ rpc, threadId, view, title, age
   return sections.length ? `# ${inlineMarkdown(title.trim())}\n\n${sections.reverse().join('\n\n')}\n` : null
 }
 
-export async function readConversationStoragePath(rpc: CodexRpcLike | undefined, threadId: string): Promise<string | null> {
+export async function readConversationStoragePath(rpc: CodexRpcLike | undefined, threadId: string, agent?: AgentKind): Promise<string | null> {
   if (!rpc) throw new Error(t('请先连接当前 Agent'))
-  const { thread } = await rpc.request('thread/read', { threadId, includeTurns: false })
+  const { thread } = await rpc.request('thread/read', { threadId, includeTurns: false,
+    ...(agent === 'claude' ? { qingcodeStoragePathOnly: true } : {}) })
   if (thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
   const path = thread.path
   if (thread.ephemeral || typeof path !== 'string' || !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)) return null

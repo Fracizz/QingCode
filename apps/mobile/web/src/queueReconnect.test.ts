@@ -22,6 +22,7 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
   let readHeld = false
   let releaseRead: (() => void) | undefined
   let lostReply: string | undefined
+  let sendUnavailable = false
   const actualOnStream = gateway.onStream.bind(gateway)
   vi.spyOn(gateway, 'onStream').mockImplementation((listener) => actualOnStream((message) => {
     if ('event' in message && message.event.name === 'codex.recv') {
@@ -46,6 +47,9 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     }
     if (method === 'codex.send' && msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === '结果丢失') {
       lostReply = msg.id
+    }
+    if (sendUnavailable && method === 'codex.send' && msg?.method === 'turn/start') {
+      throw Object.assign(new Error('目标未连接'), { code: 'not_connected' })
     }
     const result = await actualRpc(...args)
     if (method === 'server.req' && typeof params === 'object' && params !== null && 'method' in params) {
@@ -121,6 +125,55 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(queue()).toEqual([])
     expect(state().sessions['codex:local']?.accessSupported).toBe(true)
     expect(state().backgroundConnectionEnabled).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1500)
+    sendUnavailable = true
+    await expect(advance(state().send('目标短暂失联'), 100)).resolves.toBe(true)
+    expect(queue()[0]?.text).toBe('目标短暂失联')
+    expect(sent('目标短暂失联')).toHaveLength(1)
+    sendUnavailable = false
+    await vi.advanceTimersByTimeAsync(800)
+    expect(sent('目标短暂失联')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(sent('目标短暂失联')).toHaveLength(2)
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '目标短暂失联')).toHaveLength(1)
+    expect(queue()).toEqual([])
+
+    sendUnavailable = true
+    await expect(advance(state().send('等待重试时移除'), 100)).resolves.toBe(true)
+    state().removeQueuedSend(queue()[0]!.id)
+    sendUnavailable = false
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(sent('等待重试时移除')).toHaveLength(1)
+    expect(queue()).toEqual([])
+
+    state().sessions['codex:local']?.queueHistoryPending.add('t-demo')
+    await expect(advance(state().send('立即发送失败后移除'))).resolves.toBe(true)
+    const cancelled = queue()[0]!
+    sendUnavailable = true
+    const sending = state().retryQueuedSend(cancelled.id)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sent(cancelled.text)).toHaveLength(1)
+    expect(queue()[0]?.sending).toBe(false)
+    state().removeQueuedSend(cancelled.id)
+    sendUnavailable = false
+    await advance(sending, 1500)
+    expect(sent(cancelled.text)).toHaveLength(1)
+    expect(queue()).toEqual([])
+
+    state().sessions['codex:local']?.queueHistoryPending.add('t-demo')
+    await expect(advance(state().send('立即发送时重试'), 100)).resolves.toBe(true)
+    const manualId = queue()[0]!.id
+    sendUnavailable = true
+    const manual = state().retryQueuedSend(manualId)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(sent('立即发送时重试')).toHaveLength(1)
+    expect(queue()[0]?.id).toBe(manualId)
+    sendUnavailable = false
+    await advance(manual, 1700)
+    expect(sent('立即发送时重试')).toHaveLength(2)
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '立即发送时重试')).toHaveLength(1)
+    expect(queue()).toEqual([])
 
     await expect(advance(state().send('目标掉线前的一轮'), 30)).resolves.toBe(true)
     await expect(advance(state().send('等待目标自动重连'), 30)).resolves.toBe(true)

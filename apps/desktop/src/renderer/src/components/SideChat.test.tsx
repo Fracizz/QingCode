@@ -39,15 +39,15 @@ it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟�
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     const side = host.querySelector<HTMLElement>('.qn-side-chat')!
     expect(side.querySelector('header h2')?.textContent).toBe('侧边对话')
-    expect(side.style.width).toBe('580px')
+    expect(side.style.width).toBe('600px')
     expect(side.classList.contains('relative')).toBe(true)
 
     await resize(0)
-    expect(side.style.width).toBe('580px')
+    expect(side.style.width).toBe('600px')
     expect(side.classList.contains('relative')).toBe(true)
 
     await resize(510)
-    expect(side.style.width).toBe('462px')
+    expect(side.style.width).toBe('382px')
     expect(side.classList.contains('absolute')).toBe(true)
 
     await resize(1200)
@@ -105,6 +105,7 @@ it.each([
     expect(labels).toEqual(running ? ['Codex', '·', '临时分支', '·', '正在运行'] : ['Codex', '·', '临时分支'])
     expect(host.querySelector('[aria-label="原始错误"]')?.textContent).toBe(running ? '503: {"message":"provider unavailable"}' : undefined)
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
+    expect(host.querySelector('button[aria-label="在主区打开分支"]')).toBeNull()
     const composer = host.querySelector('.qn-vt-composer')!
     expect(composer.querySelector('button[aria-label^="访问模式"]')).not.toBeNull()
     expect(composer.querySelector('button[aria-label="添加附件"]')).not.toBeNull()
@@ -130,7 +131,7 @@ it.each([
   }
 })
 
-it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从用户消息继续', async (agent) => {
+it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从中断消息继续和编辑', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -141,6 +142,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
   const send = vi.fn(async () => true)
+  const sendRevision = vi.fn(async () => true)
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
     sessions: { [key]: {
@@ -159,7 +161,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
-    send,
+    send, sendRevision,
   })
   useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
   useCodex.getState().openSideChat()
@@ -176,6 +178,13 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     </TooltipProvider>))
     expect(host.querySelector('aside header h2')?.textContent).toBe('分支会话')
     expect(host.querySelector('aside header [role="status"]')?.textContent).toBe('分支对话')
+    const promote = host.querySelector<HTMLButtonElement>('button[aria-label="在主区打开分支"]')!
+    expect(promote.getAttribute('aria-disabled')).toBe('false')
+    expect(promote.getAttribute('data-qn-tip')).toBe('在主区打开分支')
+    await act(() => useCodex.getState().setSideDraft('未发送'))
+    expect(promote.getAttribute('aria-disabled')).toBe('true')
+    expect(promote.getAttribute('data-qn-tip')).toBe('请先发送或清空侧聊中未发送的内容')
+    await act(() => useCodex.getState().setSideDraft(''))
     const scope = { targetId: chat.targetId, cwd: '/work' }
     await act(() => useCodex.setState({ threadLists: { [threadListKey(scope)]: {
       ...scope, threads: [{ agent, id: chat.threadId, title: '同步后的标题', preview: '', cwd: scope.cwd, updatedAt: 0 }],
@@ -208,11 +217,20 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => resume.click())
     expect(send).toHaveBeenCalledExactlyOnceWith('继续', { ...chat, sideKey })
+    const stoppedMessage = resume.closest('[data-chat-item]')!
+    const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
+    await act(() => edit.click())
+    expect(stoppedMessage.querySelector('textarea')?.value).toBe('检查配置')
+    await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith(chat, 'request', [
+      { type: 'text', text: '检查配置', text_elements: [] },
+    ], { sideKey, mode: agent === 'claude' ? 'append' : 'revert' })
     await act(() => useCodex.setState({ sessions: { [key]: session } }))
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('分支历史将保留')
-    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '关闭分支对话')!
+    expect(dialog.textContent).toContain('可保留分支，之后在会话列表中继续，也可删除这条分支。')
+    expect([...dialog.querySelectorAll('button')].map((button) => button.textContent).filter(Boolean)).toEqual(['取消', '删除分支', '保留分支'])
+    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '保留分支')!
     await act(() => confirm.click())
     expect(useCodex.getState().sideChats[sideKey]).toBeUndefined()
     expect(useCodex.getState().sessions[key]?.state.threads.branch).toBeDefined()

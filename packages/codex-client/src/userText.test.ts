@@ -1,9 +1,22 @@
 import { expect, it } from 'vitest'
 import { appendImageNote, imagePlaceholder, removePlaceholder } from './attachmentText'
 import { editQueuedMessage, editUserMessage, queuedMessageDraft, splitUserText, userMessageDraft } from './userText'
+import { splitComposerTokens } from './skillTokens'
 
 const firstImage = { type: 'image', url: 'data:image/png;base64,AA==' } as const
 const secondImage = { type: 'image', url: 'data:image/png;base64,AQ==' } as const
+
+it('定时任务的 Codex 回显保留一个美元前缀技能标记，编辑时保留对应技能', () => {
+  const skill = { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' } as const
+  const item = { kind: 'user' as const, id: 'scheduled', text: '$review 检查进展', skills: ['review'], inputExtras: [skill] }
+  const draft = userMessageDraft(splitUserText(item.text, item.skills))
+  expect(draft).toBe(item.text)
+  expect(splitComposerTokens(draft, null, [skill], true)).toEqual([
+    { text: '$review', kind: 'skill' }, { text: ' 检查进展', kind: 'text' },
+  ])
+  expect(editUserMessage(item, '$review 汇报进展')).toEqual({ text: '$review 汇报进展', attachments: [skill] })
+  expect(editUserMessage(item, '汇报进展').attachments).toEqual([])
+})
 
 it('编辑桥接历史时保留原有的技能位置、参数和附件说明', () => {
   const draft = '/review all 先检查  /review all 再检查'

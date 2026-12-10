@@ -1,9 +1,10 @@
 // 纯逻辑：term.* 参数校验、环境变量组装、后端选择、控制通道编解码。不碰任何 IO。
 import path from 'node:path'
-import type { WorkspaceErrorCode } from '@qn/protocol'
+import type { TermAgentLaunch, WorkspaceErrorCode } from '@qn/protocol'
 import type { TermBackend, TermBackendPreference, TermErrorCode } from './types'
 import { WorkspaceError } from '../workspace/registry'
 import { fromWindowsSftpPath } from '../workspace/paths'
+import { parseAgentLaunch } from './agentLaunch'
 
 /** term.write 单次上限（原始字节）。 */
 export const MAX_WRITE_BYTES = 1024 * 1024
@@ -25,6 +26,28 @@ const BLOCKED_ENV_RE = /^(LD_|DYLD_|PYTHON|QN_|QINGCODE)/i
 // daemon 自身配置不泄漏给用户 shell；其余继承的变量（含 LD_LIBRARY_PATH 等）原样保留。
 const DAEMON_ENV_RE = /^(QN_|QINGCODE|ELECTRON_RUN_AS_NODE$)/i
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+/**
+ * 父进程若运行在某个 Agent 会话里，会把会话标记传给 daemon；带进终端会让 CLI 误判为嵌套会话
+ * 或沿用父会话的入口标签。按名字精确剔除，不按前缀，以免误删 CLAUDE_CODE_GIT_BASH_PATH 等用户配置。
+ */
+const INHERITED_AGENT_SESSION_ENV = new Set([
+  'CLAUDECODE',
+  'CLAUDE_PID',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_MESSAGING_SOCKET',
+  'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS',
+  'CODEX_THREAD_ID',
+  'CODEX_SANDBOX',
+  'CODEX_SANDBOX_NETWORK_DISABLED',
+])
+
+export function isInheritedAgentSessionEnv(name: string): boolean {
+  return INHERITED_AGENT_SESSION_ENV.has(name.toUpperCase())
+}
 
 export function termError(code: TermErrorCode | WorkspaceErrorCode, message: string): WorkspaceError {
   return new WorkspaceError(code, message)
@@ -88,6 +111,7 @@ const PREFERENCES: readonly TermBackendPreference[] = ['auto', 'python', 'script
 
 export interface OpenRequest {
   termId?: string
+  agent?: TermAgentLaunch
   cwd: string
   shell?: string
   args: string[]
@@ -97,17 +121,27 @@ export interface OpenRequest {
   backend: TermBackendPreference
 }
 
+/** 项目根按平台规整：term.open 与 term.prewarm 的 cwd 必须可比较。 */
+function parseCwd(
+  p: Record<string, unknown>,
+  platform: NodeJS.Platform,
+  message: string,
+): string {
+  // 项目根可能是 SFTP 风格 `/D:/code/repo`，Windows 上需转成盘符路径，否则 stat 会失败
+  const cwd = platform === 'win32' && typeof p.cwd === 'string' ? fromWindowsSftpPath(p.cwd) : p.cwd
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+  if (typeof cwd !== 'string' || cwd.length === 0 || hasNul(cwd) || !pathApi.isAbsolute(cwd)) {
+    throw paramsError(message)
+  }
+  return pathApi.normalize(cwd)
+}
+
 export function parseOpenParams(
   p: Record<string, unknown>,
   platform: NodeJS.Platform = process.platform,
 ): OpenRequest {
   const termId = p.termId === undefined ? undefined : parseTermId(p.termId, 'term.open')
-  // 项目根可能是 SFTP 风格 `/D:/code/repo`，Windows 上需转成盘符路径，否则 stat 会失败
-  const cwd = platform === 'win32' && typeof p.cwd === 'string' ? fromWindowsSftpPath(p.cwd) : p.cwd
-  const pathApi = platform === 'win32' ? path.win32 : path.posix
-  if (typeof cwd !== 'string' || cwd.length === 0 || hasNul(cwd) || !pathApi.isAbsolute(cwd)) {
-    throw paramsError('term.open 需要绝对路径 cwd')
-  }
+  const cwd = parseCwd(p, platform, 'term.open 需要绝对路径 cwd')
   let shell: string | undefined
   if (p.shell !== undefined) {
     if (typeof p.shell !== 'string' || p.shell.length === 0 || p.shell.length > MAX_ARG_LENGTH || hasNul(p.shell)) {
@@ -121,7 +155,8 @@ export function parseOpenParams(
   }
   return {
     ...(termId !== undefined ? { termId } : {}),
-    cwd: pathApi.normalize(cwd),
+    ...(p.agent !== undefined ? { agent: parseAgentLaunch(p.agent, platform) } : {}),
+    cwd,
     ...(shell !== undefined ? { shell } : {}),
     args: parseStringArray(p.args, 'args'),
     cols: clampSize(p.cols, DEFAULT_COLS),
@@ -129,6 +164,35 @@ export function parseOpenParams(
     env: parseEnv(p.env),
     backend: backend as TermBackendPreference,
   }
+}
+
+export interface PrewarmRequest {
+  cwd: string
+  shell: boolean
+  agents: TermAgentLaunch[]
+}
+
+const MAX_PREWARM_AGENTS = 8
+
+/** term.prewarm 是声明式：空集合清除声明；Agent 复用 term.open 的形状，但拒绝一次性启动参数。 */
+export function parsePrewarmParams(
+  p: Record<string, unknown>,
+  platform: NodeJS.Platform = process.platform,
+): PrewarmRequest {
+  const cwd = parseCwd(p, platform, 'term.prewarm 需要绝对路径 cwd')
+  if (typeof p.shell !== 'boolean') throw paramsError('term.prewarm 的 shell 必须是布尔值')
+  if (!Array.isArray(p.agents) || p.agents.length > MAX_PREWARM_AGENTS) {
+    throw paramsError('term.prewarm 的 agents 必须是最多 8 项的数组')
+  }
+  const agents = p.agents.map((item) => {
+    const launch = parseAgentLaunch(item, platform)
+    // 续接与分支是一次性启动，预热只保留常驻规格对应的启动计划。
+    if (launch.from !== undefined || launch.fork !== undefined) {
+      throw paramsError('term.prewarm 的 agent 不支持 from/fork')
+    }
+    return launch
+  })
+  return { cwd, shell: p.shell, agents }
 }
 
 /** 由 base64 长度推算原始字节数，避免先解码 1 MiB 以上的大串再判断超限。 */
@@ -198,17 +262,27 @@ export function defaultShell(env: NodeJS.ProcessEnv, platform = process.platform
   return typeof shell === 'string' && shell.startsWith('/') && !hasNul(shell) ? shell : '/bin/sh'
 }
 
+/**
+ * Windows 目标的 daemon 经 SSH 拉起时会继承这些变量。终端由 daemon 自己的 ConPTY 承载，输出经 exec 管道回传，
+ * 不经过 sshd 的会话 ConPTY；留着它们会让 Claude Code 误判为「Windows over SSH」而关掉全屏渲染，
+ * 进而 /focus、viewMode=focus 都无法生效。
+ */
+const WINDOWS_SSH_SESSION_ENV = new Set(['SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'])
+
 /** 子进程环境：daemon 环境 + 客户端 env，再补终端必需变量。 */
 export function buildEnv(
   base: NodeJS.ProcessEnv,
   extra: Record<string, string>,
   cols: number,
   rows: number,
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const out: Record<string, string> = {}
+  const windows = platform === 'win32'
   for (const [key, value] of Object.entries(base)) {
     // ELECTRON_RUN_AS_NODE 会让终端里启动的 electron 程序退化成 node。
-    if (typeof value === 'string' && !DAEMON_ENV_RE.test(key)) {
+    if (typeof value === 'string' && !DAEMON_ENV_RE.test(key) && !isInheritedAgentSessionEnv(key)
+      && !(windows && WINDOWS_SSH_SESSION_ENV.has(key.toUpperCase()))) {
       out[key] = value
     }
   }
@@ -216,6 +290,9 @@ export function buildEnv(
   // daemon 由 ssh exec 拉起时常没有 TERM / 是 dumb，全屏程序会退化。
   if (!out.TERM || out.TERM === 'dumb') out.TERM = 'xterm-256color'
   out.COLORTERM ??= 'truecolor'
+  // 终端由 xterm 渲染并处理 OSC 8 超链接；Claude Code 等只在识别出 WT_SESSION、TERM_PROGRAM 等时才输出链接，
+  // 安装版从开始菜单启动时没有这些变量，`[Image #1]` 便不可点击，因此显式声明。
+  out.FORCE_HYPERLINK ??= '1'
   out.COLUMNS = String(cols)
   out.LINES = String(rows)
   return out

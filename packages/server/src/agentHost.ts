@@ -8,7 +8,6 @@ import { PendingRequests } from './pendingRequests'
 import { ReplayBuffer } from './replayBuffer'
 import { ThreadUsage } from './threadUsage'
 import { TurnTiming } from './turnTiming'
-import { VERSION } from './version'
 
 export interface AgentHostHub {
   replay?: ReplayBuffer
@@ -31,6 +30,7 @@ export interface AgentOpenOptions {
   piPath?: unknown
   codexHome?: unknown
   codexPromptSuggestions?: boolean
+  codexBackgroundTasks?: boolean
   claudeConfigDir?: unknown
   requireSameConfiguration?: boolean
 }
@@ -49,6 +49,8 @@ export interface AgentHost {
   handleClientMessage(clientId: number, msg: unknown, direct?: boolean): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
+  /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
+  processRoots?(): { pids: number[]; unattributed: number }
   retire(): Promise<void>
   shutdown(): void
 }
@@ -128,7 +130,6 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   constructor(
     protected readonly hub: AgentHostHub,
-    protected readonly version: string = VERSION,
     protected readonly agentLabel: string = 'codex app-server',
     protected readonly eventName: string = 'codex',
     /** 给出时会话用量落盘，daemon 重启后打开历史会话仍有读数。 */
@@ -152,6 +153,16 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   status(): { running: boolean; pid?: number; activeTurns: number } {
     return { ...(this.closed ? { running: false } : this.agentStatus()), activeTurns: this.turns }
+  }
+
+  /**
+   * 只读：对话 Agent 的进程根，供 system.processes 归集资源占用。
+   * pids 为已知进程；unattributed 为拿不到 pid 的存活进程数（Claude SDK 自行拉起的 CLI）。
+   */
+  processRoots(): { pids: number[]; unattributed: number } {
+    if (this.closed) return { pids: [], unattributed: 0 }
+    const { pid } = this.agentStatus()
+    return { pids: typeof pid === 'number' ? [pid] : [], unattributed: 0 }
   }
 
   /** 懒启动 agent，等内部 initialize 完成后返回缓存的 InitializeResponse。 */

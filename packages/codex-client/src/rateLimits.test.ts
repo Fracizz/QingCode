@@ -254,16 +254,16 @@ describe('severity / tightestPercent / compactText', () => {
     expect(compactText(null, 'remaining')).toBe('暂无额度数据')
   })
 
-  it('紧凑胶囊按剩余从少到多排列窗口', () => {
+  it('紧凑胶囊固定 5h 在前、周在后，不随剩余多少换位', () => {
     expect(remainingWindowParts(snap({
       primary: makeWindow(28, { windowDurationMins: 300 }),
       secondary: makeWindow(92, { windowDurationMins: 10080 }),
     }))).toEqual([
-      { label: '周', remaining: 8, usedPercent: 92 },
       { label: '5h', remaining: 72, usedPercent: 28 },
+      { label: '周', remaining: 8, usedPercent: 92 },
     ])
-    // 剩余相同时 primary 在前
-    expect(remainingWindowParts(snap({ primary: makeWindow(50), secondary: makeWindow(50) })).map((part) => part.label))
+    // 5h 更紧张时顺序也不变
+    expect(remainingWindowParts(snap({ primary: makeWindow(0), secondary: makeWindow(17) })).map((part) => part.label))
       .toEqual(['5h', '周'])
     expect(remainingWindowParts(snap())).toEqual([])
     expect(remainingWindowParts(null)).toEqual([])

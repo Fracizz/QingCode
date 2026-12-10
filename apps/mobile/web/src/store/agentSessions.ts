@@ -1,4 +1,4 @@
-import { isMessageDeliveryUnconfirmed, loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
+import { isMessageDeliveryUnconfirmed, isTargetDisabled, loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../agents'
 import { getGateway, serverRpc } from '../client'
@@ -6,8 +6,8 @@ import { NativeRequestError } from '../native'
 import { agentOpenErrorText, errorCode, friendlyError, isRecord } from '../state'
 import type { AgentSession, AppState } from '../store'
 import { attachResult, maxSeq, openSeq, reconnectDelay } from '../transport'
-import type { AgentKind, Connection } from '../types'
-import { activeConnection, sendKey, type SendAddress } from './chatState'
+import type { AgentKind, Connection, Target } from '../types'
+import { activeConnection, isCachedAddress, sendKey, type SendAddress } from './chatState'
 
 const REPLAY_COMPLETION_TIMEOUT_MS = 10_000
 // 按 1s→30s 退避，约一分钟后仍失败才放弃自动接回。
@@ -15,6 +15,11 @@ const MAX_VISIBLE_RECOVERY_RETRIES = 5
 
 function supportsMobileAccess(result: unknown): boolean {
   return isRecord(result) && result.mobileAccessModes === true
+}
+
+function backgroundTaskCapability(opened: unknown): boolean | undefined {
+  const capability = isRecord(opened) && isRecord(opened.capabilities) ? opened.capabilities.backgroundTasks : undefined
+  return typeof capability === 'boolean' ? capability : undefined
 }
 
 const openFailureMessage = (agent: AgentKind, err: unknown): string =>
@@ -34,13 +39,18 @@ export function isRetryableSessionRecovery(err: unknown): boolean {
 
 export function disconnectedHostMessage(state: AppState, targetId: string): string {
   const target = state.targets.find(({ id }) => id === targetId)
+  if (isTargetDisabled(target)) return t('目标已禁用，请在电脑的连接设置中启用。')
   return state.targetErrors[targetId] ?? (target
     ? t('主机「{name}」未连接', { name: target.kind === 'local' ? t('本机') : target.name })
     : t('项目主机未连接'))
 }
 
-export const connectSavedTarget = (conn: Connection, targetId: string): Promise<unknown> =>
-  getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
+export async function connectSavedTarget(conn: Connection, targetId: string, targets: Target[]): Promise<unknown> {
+  if (isTargetDisabled(targets.find(({ id }) => id === targetId))) {
+    throw new NativeRequestError(t('目标已禁用，请在电脑的连接设置中启用。'), 'target_disabled')
+  }
+  return getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
+}
 
 export type AgentSessionActions = {
   ensureOpen: (targetId: string, agent?: AgentKind, options?: { waitFor?: 'agent' | 'replay' }) => Promise<boolean>
@@ -48,6 +58,7 @@ export type AgentSessionActions = {
 }
 
 type RecoveryOptions = { targetsReady?: Promise<void>; attempt?: number; reconnectTarget?: boolean }
+type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
 
 type AgentSessionsContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   connection: () => {
@@ -63,6 +74,7 @@ type AgentSessionsContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & 
   patchSession: (key: string, update: (session: AgentSession) => AgentSession, source?: AgentSession) => void
   clearPendingApprovals: (session: AgentSession) => void
   readClaudeQuota: (session: AgentSession) => Promise<boolean>
+  conversationRecovered: (address: SendAddress) => void
   reconcilePlanExit: (address: SendAddress) => void
   scheduleSteerCheck: (address: SendAddress) => void
   pendingQueueAddresses: (id: string) => SendAddress[]
@@ -72,7 +84,7 @@ type AgentSessionsContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & 
 
 export function createAgentSessions({
   getState: get, setState: set, connection, navigationEpoch, targetLinkEpoch, sessionFor, patchSession,
-  clearPendingApprovals, readClaudeQuota, reconcilePlanExit, scheduleSteerCheck, pendingQueueAddresses, pauseQueue, resumeQueue,
+  clearPendingApprovals, readClaudeQuota, conversationRecovered, reconcilePlanExit, scheduleSteerCheck, pendingQueueAddresses, pauseQueue, resumeQueue,
 }: AgentSessionsContext) {
   const opening = new Map<string, Promise<boolean>>()
   const recovering = new Map<string, {
@@ -107,12 +119,33 @@ export function createAgentSessions({
     return get().sessions[sessionKey(targetId, agent)] ?? null
   }
 
+  const readGatewayHistory = async (conn: Connection, targetId: string, agent: AgentKind, threadId: string, mode: 'resume' | 'read') => {
+    const settings = get().agentSettings
+    if (!(mode === 'read' ? settings?.fastHistoryRead : settings?.fastHistoryOpen)) return undefined
+    try {
+      const method = mode === 'read' ? 'mobile.history.read' : 'mobile.history.open'
+      return await getGateway().rpc<OpenedHistory>(conn, method, { targetId, agent, threadId })
+    } catch (err) {
+      // 旧网关、HTTP 超时或超限时，仍可由已连接的事件流读取。
+      if (err instanceof TypeError || ['forbidden', 'unknown_method', 'method_not_found', 'response_too_large',
+        'network', 'timeout', 'disconnected'].includes(errorCode(err))) return undefined
+      throw err
+    }
+  }
+
   const reloadConversation = async (session: AgentSession, threadId: string, isCurrent = () => true,
     { onError, preserveEarlier }: { onError?: (err: unknown) => void; preserveEarlier?: boolean } = {}): Promise<boolean> => {
+    const current = () => isCurrent() && get().sessions[session.key]?.transport === session.transport &&
+      get().sessions[session.key]?.restartEpoch === session.restartEpoch
     try {
+      if (!current()) return false
       const before = get().sessions[session.key]?.state.threads[threadId]
-      const result = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
-      if (!isCurrent() || get().sessions[session.key]?.transport !== session.transport) return false
+      const conn = activeConnection(get())
+      const direct = conn ? await connection().whileConnected(() =>
+        readGatewayHistory(conn, session.targetId, session.agent, threadId, 'read')) : undefined
+      if (!current()) return false
+      const result = direct ?? await connection().whileConnected(() => openThreadHistory(session.rpc, threadId, 'read', current))
+      if (!current()) return false
       if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
       patchSession(session.key, (value) => ({
         ...value, state: loadRecentThreadHistory(value.state, result.thread, result.earlier, before, { preserveEarlier }),
@@ -129,7 +162,7 @@ export function createAgentSessions({
       }
       return true
     } catch (err) {
-      if (!isCurrent() || get().sessions[session.key]?.transport !== session.transport) return false
+      if (!current()) return false
       onError?.(err)
       if (!onError && showsConversation(session) && get().selectedThreadId === threadId) {
         set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
@@ -222,6 +255,7 @@ export function createAgentSessions({
             ...current,
             opened: true,
             accessSupported: supportsMobileAccess(result) || undefined,
+            backgroundTasksSupported: typeof status.backgroundTasks === 'boolean' ? status.backgroundTasks : undefined,
             openError: null,
             lastSeq: attached.lastSeq,
           }), session)
@@ -336,11 +370,13 @@ export function createAgentSessions({
             ...value,
             opened: true,
             accessSupported,
+            backgroundTasksSupported: backgroundTaskCapability(opened),
             opening: false,
             openError: null,
             openErrorCode: undefined,
             lastSeq,
             linkInterrupted: false,
+            recoveryError: undefined,
           }), session)
           if (truncated) void reloadActiveConversation(session)
           if (agent === 'codex') void get().refreshRateLimits(targetId)
@@ -462,48 +498,60 @@ export function createAgentSessions({
       .filter((address) => address.targetId === session.targetId && address.agent === session.agent)
     for (const { threadId } of queued()) session.queueHistoryPending.add(threadId)
     try {
-      const cursor = session.transport.getLastSeq() ?? 0
+      let cursor = session.transport.getLastSeq()
       let accessSupported = session.accessSupported
+      let backgroundTasksSupported = session.backgroundTasksSupported
       const openAgent = () => serverRpc(conn, { targetId: session.targetId, method: 'codex.open', params: { agent: session.agent } })
       const attach = async () => {
         if (!session.opened) {
           const opened = await openAgent()
           if (!isCurrent()) return undefined
+          // 从缓存恢复且没有事件游标时，会读取所选对话的历史。按 Agent 当前游标接入，
+          // 避免把同一目标的全部旧事件重放一次，拖慢弱网下的重连。
+          cursor ??= openSeq(opened)
           accessSupported = supportsMobileAccess(opened)
+          backgroundTasksSupported = backgroundTaskCapability(opened)
           session.resumedCodexThreads.clear()
         }
-        return attachSession(conn, session, cursor)
+        return attachSession(conn, session, cursor ?? 0)
       }
       let attached
       try {
         attached = await attach()
       } catch (err) {
         if (!isCurrent() || !canReconnectTarget() || !isTargetDisconnected(err)) throw err
-        await connectSavedTarget(conn, session.targetId)
+        await connectSavedTarget(conn, session.targetId, get().targets)
         if (!isCurrent()) return
         attached = await attach()
       }
       if (!isCurrent()) return
       let info = attachResult(attached)
-      const restarted = info.lastSeq !== null && info.lastSeq < cursor
+      const restarted = cursor !== null && info.lastSeq !== null && info.lastSeq < cursor
       if (restarted) {
         session.transport.resetSequence()
         session.resumedCodexThreads.clear()
         clearPendingApprovals(session)
-        if (session.opened) accessSupported = undefined
+        if (session.opened) {
+          accessSupported = undefined
+          backgroundTasksSupported = undefined
+        }
         // 接回用户操作的 Agent 时才主动启动重启后尚未恢复的进程。
         if (session.opened && canReconnectTarget()) {
-          accessSupported = supportsMobileAccess(await openAgent())
+          const opened = await openAgent()
+          accessSupported = supportsMobileAccess(opened)
+          backgroundTasksSupported = backgroundTaskCapability(opened)
           if (!isCurrent()) return
         }
         attached = await attachSession(conn, session, 0)
         info = attachResult(attached)
         if (!isCurrent()) return
       }
+      if (!restarted) session.transport.setLastSeq(cursor)
       patchSession(session.key, (value) => ({
         ...value,
         opened: true,
         accessSupported: supportsMobileAccess(attached) || accessSupported,
+        backgroundTasksSupported,
         openError: null,
         openErrorCode: undefined,
         lastSeq: restarted ? info.lastSeq : maxSeq(value.lastSeq, info.lastSeq),
@@ -516,32 +564,48 @@ export function createAgentSessions({
       const queueAddresses = new Map(queued().map((address) => [address.threadId, address]))
       const threadIds = new Set([...session.queueHistoryPending, ...queueAddresses.keys()])
       const selected = showsConversation(session) ? get().selectedThreadId : null
-      // 断线期间可能错过 turn/completed：正在看的会话仍显示运行中时也重新读取，避免卡在运行中。
+      const selectedAddress = selected ? { desktopId: conn.id, targetId: session.targetId, agent: session.agent, threadId: selected } : null
+      // 旧网关可能只返回目标游标。手机尚未应用到该游标时，空闲对话也可能漏掉整轮消息。
+      const replayBehind = info.lastSeq !== null && info.lastSeq > (session.transport.getLastSeq() ?? 0)
       const selectedView = selected ? get().sessions[session.key]?.state.threads[selected] : undefined
       const overflow = session.transport.consumeReplayOverflow()
-      if (selected && (!session.opened || session.linkInterrupted || restarted || info.truncated || overflow ||
-          !selectedView || selectedView.status === 'running' || (!selectedView.items.length && !selectedView.historyCursor))) threadIds.add(selected)
-      // attach 的 HTTP 回包可能早于事件流；用当前会话状态判断队列能否继续。
-      let activeHistoryPending = false
+      if (selectedAddress && (!session.opened || session.linkInterrupted || restarted || info.truncated || overflow || replayBehind ||
+          isCachedAddress(get(), selectedAddress) ||
+          !selectedView || selectedView.status === 'running' || (!selectedView.items.length && !selectedView.historyCursor))) threadIds.add(selectedAddress.threadId)
+      if (!selected || !threadIds.has(selected)) {
+        patchSession(session.key, (value) => ({ ...value, linkInterrupted: false, recoveryError: undefined }), session)
+      }
       const needsRetry = await Promise.all([...threadIds].map(async (threadId) => {
         const address = queueAddresses.get(threadId)
         const key = address && sendKey(address)
         if (key) session.queueHistoryPending.add(threadId)
         let retryable = false
+        let historyError: string | undefined
         const loaded = await reloadConversation(session, threadId, isCurrent, {
           preserveEarlier: threadId === selected && !restarted,
           onError(err) {
             retryable = isRetryableSessionRecovery(err)
-            if (!retryable && !key && showsConversation(session) && get().selectedThreadId === threadId) {
-              set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
-            }
+            historyError = retryable ? t('暂时无法补齐对话历史，请重试') :
+              friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话'))
           },
         })
         if (!isCurrent()) return
-        const retryActive = !loaded && retryable && threadId === selected && showsConversation(session) && get().selectedThreadId === threadId
+        const stillSelected = threadId === selected && showsConversation(session) && get().selectedThreadId === threadId
+        const retryActive = !loaded && retryable && stillSelected
+        if (threadId === selected) {
+          // 当前对话读完即可结束同步，其他排队对话的补读可以继续。
+          // 队列有自己的历史校验，需保留电脑代发收回后立即再次补读的入口。
+          patchSession(session.key, (value) => ({
+            ...value, linkInterrupted: retryActive && !key,
+            recoveryError: stillSelected && !loaded ? historyError : undefined,
+          }), session)
+          if (loaded && selectedAddress) conversationRecovered(selectedAddress)
+          else if (historyError && stillSelected && !retryable && !key && selectedAddress && !isCachedAddress(get(), selectedAddress)) {
+            set({ notice: historyError })
+          }
+        }
         if (!key) {
           session.queueHistoryPending.delete(threadId)
-          if (retryActive) activeHistoryPending = true
           return retryActive
         }
         const view = get().sessions[session.key]?.state.threads[threadId]
@@ -558,20 +622,28 @@ export function createAgentSessions({
         }
       }))
       if (queueAddresses.size) await quotaRead
-      if (isCurrent()) {
-        patchSession(session.key, (value) => ({ ...value, linkInterrupted: activeHistoryPending }), session)
-        if (session.agent === 'codex') void get().refreshRateLimits(session.targetId)
+      if (isCurrent() && session.agent === 'codex') {
+        void get().refreshRateLimits(session.targetId)
       }
       return needsRetry.some(Boolean)
     } catch (err) {
       if (!isCurrent()) return
       connection().markRepairError(conn, epoch, err)
+      if (!isCurrent() || errorCode(err) === 'incompatible_protocol' || get().needsRepair[conn.id]) return
+      const retryable = isRetryableSessionRecovery(err)
       // 正在查看的对话遇到非网络错误也按退避再试几次，避免停在旧内容上不再更新。
-      if (isRetryableSessionRecovery(err) || (showsConversation(session) && attempt < MAX_VISIBLE_RECOVERY_RETRIES)) {
-        patchSession(session.key, (value) => ({ ...value, linkInterrupted: true }), session)
+      if (retryable || (showsConversation(session) && attempt < MAX_VISIBLE_RECOVERY_RETRIES)) {
+        // 事件流还在线时先自动重试一次。持续失败后再提示当前对话的接入问题。
+        const recoveryError = retryable ? (attempt > 0 ? t('暂时无法接回对话') : undefined)
+          : friendlyError(err, t('暂时无法接回对话'))
+        patchSession(session.key, (value) => ({
+          ...value, linkInterrupted: true, recoveryError,
+        }), session)
         return true
       }
-      patchSession(session.key, (value) => ({ ...value, opened: false, openError: t('对话连接已断开，操作时会尝试重新连接') }), session)
+      patchSession(session.key, (value) => ({
+        ...value, opened: false, recoveryError: undefined, openError: t('对话连接已断开，操作时会尝试重新连接'),
+      }), session)
       session.queueHistoryPending.clear()
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       for (const address of queued()) pauseQueue(sendKey(address), '未能确认对话状态，队列已暂停')
@@ -582,6 +654,7 @@ export function createAgentSessions({
     actions,
     attachExisting,
     withSession,
+    readGatewayHistory,
     reloadConversation,
     retryQueueHistory: (conn: Connection, session: AgentSession, threadId: string) => {
       session.queueHistoryPending.add(threadId)

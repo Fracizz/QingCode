@@ -1,7 +1,8 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
+import type { TerminalShortcutBar } from './terminalShortcuts'
 
 /** 目标上可用的对话 Agent（mvp §11、T22）；缺省为 codex。 */
 export type { AgentKind }
@@ -19,6 +20,8 @@ export type AgentProjectAccess = { enabled: boolean; trustRoot?: string }
 export type SshTargetInput = {
   id?: string
   name: string
+  /** 编辑时省略则沿用原备注，空字符串清除。 */
+  note?: string
   host: string
   port: number
   username: string
@@ -30,11 +33,14 @@ export type SshTarget = {
   id: string
   kind: 'ssh'
   name: string
+  note?: string
   host: string
   port: number
   username: string
   auth: SshAuth
   agentProjects?: AgentProjectAccess
+  /** 缺省为启用，兼容旧连接。 */
+  enabled?: boolean
   /** 旧连接未保存此项时默认开启。 */
   autoConnectOnStartup?: boolean
   /** 已经 SSH 开启的直连加速：连接时先试 TLS 直连，失败回退 SSH；授权 token 存 secrets（directToken） */
@@ -81,8 +87,10 @@ export type DirectTarget = {
   id: string
   kind: 'direct'
   name: string
+  note?: string
   host: string
   port: number
+  enabled?: boolean
   /** 证书 DER 的 SHA-256，小写十六进制 */
   fingerprint: string
 }
@@ -91,6 +99,8 @@ export type DirectTargetInput = {
   id?: string
   kind: 'direct'
   name: string
+  /** 编辑时省略则沿用原备注，空字符串清除。 */
+  note?: string
   host: string
   port: number
   fingerprint: string
@@ -206,6 +216,8 @@ export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
 export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'
+/** 终端 GPU 渲染档位：自动尝试 WebGL 并按需回退 DOM；开强制尝试；关只用 DOM。 */
+export type TerminalGpuAcceleration = 'auto' | 'on' | 'off'
 export type SettingsAgentKind = AgentKind
 export type DefaultAgents = Partial<Record<string, SettingsAgentKind>>
 export const AUTO_ARCHIVE_DAYS = [0, 1, 7, 14, 30, 60, 90, 180] as const
@@ -221,6 +233,14 @@ export function isSessionPreviewCount(value: unknown): value is number {
   return typeof value === 'number' && SESSION_PREVIEW_COUNTS.includes(value)
 }
 
+/** 底栏资源胶囊与资源面板的采样间隔（秒）。 */
+export const DEFAULT_RESOURCE_REFRESH_SECONDS = 5
+export const RESOURCE_REFRESH_SECONDS = [3, 4, 5, 6, 7, 8, 9, 10] as const
+
+export function isResourceRefreshSeconds(value: unknown): value is number {
+  return typeof value === 'number' && (RESOURCE_REFRESH_SECONDS as readonly number[]).includes(value)
+}
+
 export type AgentPrefs = {
   enabled: boolean
   /** 可执行文件绝对路径；留空表示由目标机自动解析 */
@@ -229,6 +249,10 @@ export type AgentPrefs = {
   configDir?: string
   /** 仅 Codex：启动时协商官方实验预测接口。 */
   promptSuggestions?: boolean
+  /** 仅 Codex：启动时协商官方实验后台终端接口。 */
+  backgroundTasks?: boolean
+  /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
+  conversationMode?: AgentConversationMode
 }
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
@@ -243,16 +267,30 @@ export type AppSettings = {
     sessionPreviewCount: number
     codexQuotaRefreshMinutes: number
     showTurnDelivery: boolean
+    /** 底栏显示 CPU 与内存胶囊；关闭后不再采样。 */
+    showResourceMetrics: boolean
+    /** 资源胶囊与资源面板的采样间隔，3～10 秒。 */
+    resourceRefreshSeconds: number
+    /** 有对话轮次在运行或 Agent 终端在工作时阻止系统休眠 */
+    keepAwake: boolean
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
     hiddenModels?: HiddenModels
     /** 设置页一键安装 Agent 用的 npm 源；缺省为官方源，选过中国镜像才写入。 */
     agentInstallSource?: AgentInstallSource
+    /** 终端 GPU 加速档位；缺省即 auto；auto 不写入，保持旧设置文件形状。 */
+    terminalGpuAcceleration?: TerminalGpuAcceleration
   }
   /** 按目标 id 分组，每个 agent 一份偏好 */
   agents: Record<string, Partial<Record<SettingsAgentKind, AgentPrefs>>>
   /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
   defaultAgents: DefaultAgents
   agentPresets?: AgentPresets
+  /** 按目标 id 开启终端预热：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
+  terminalPrewarm?: Record<string, true>
+  /** 按目标 id 设置 Agent 终端空闲休眠的分钟数，0 关闭；缺省 30 分钟，默认值不写入。 */
+  terminalHibernate?: Record<string, number>
+  /** 电脑终端快捷键栏的自定义键；默认空栏不写入文件，手机经网关只读名称与文本。 */
+  terminalShortcuts?: TerminalShortcutBar
 }
 export type AppSettingsPatch = {
   general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
@@ -261,10 +299,30 @@ export type AppSettingsPatch = {
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
   /** null 清除该目标的默认项。 */
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+  /** false 关闭该目标的终端预热。 */
+  terminalPrewarm?: Record<string, boolean>
+  /** 目标 id → 空闲休眠分钟数，0 关闭；写入 30 即恢复默认。 */
+  terminalHibernate?: Record<string, number>
   /** 按目标替换该目标的预设，空数组表示清除。 */
   agentPresets?: AgentPresets
+  /** 整份替换快捷键栏；默认空栏表示清除所有自定义键。 */
+  terminalShortcuts?: TerminalShortcutBar
 }
-export type AppInfo = { name: string; version: string }
+export type AppInfo = {
+  name: string
+  version: string
+  /** 仅 Linux 填写：终端自动模式在 Wayland 下回退 DOM 渲染。 */
+  displayServer?: 'wayland' | 'x11'
+}
+
+/** 本机 QingCode 应用自身的资源占用（`app.metrics`），口径与目标机的 ProcessUsage 一致。 */
+export type AppMetrics = {
+  /** 与 ProcessUsage 同口径（cpu 为整机百分比，memory 字节） */
+  main: ProcessUsage
+  renderer: ProcessUsage
+  /** GPU、utility（含 backend 自身）等其他 Electron 进程 */
+  other: ProcessUsage
+}
 
 export interface BackendMethods {
   'plugins.list': { params: void; result: RgPluginInfo[] }
@@ -273,6 +331,8 @@ export interface BackendMethods {
   'plugins.forget': { params: { platform: RgPluginPlatform; tool?: OfflinePluginTool }; result: void }
   'plugins.status': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
   'plugins.install': { params: { id: string; info: RgPluginInfo; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'plugins.installCcusage': { params: { id: string }; result: RgPluginStatus }
+  'plugins.cancelInstall': { params: { id: string }; result: { cancelled: boolean } }
   'plugins.remove': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
   'usageReports.list': { params: { targetId: string; preferLive?: boolean; agent?: AgentKind; refresh?: boolean; timeZone?: string }; result: UsageReports }
   'usageReports.read': { params: { targetId: string; agent: AgentKind; refresh?: boolean; timeZone?: string }; result: CcusageReport | null }
@@ -281,6 +341,7 @@ export interface BackendMethods {
   'targets.list': { params: void; result: Array<Target & TargetListState> }
   'targets.save': { params: SshTargetInput | DirectTargetInput; result: SshTarget | DirectTarget }
   'targets.remove': { params: { id: string }; result: void }
+  'target.setEnabled': { params: { id: string; enabled: boolean }; result: void }
   'target.setAutoConnectOnStartup': { params: { id: string; enabled: boolean }; result: void }
   'target.connect': {
     params: { id: string; password?: string; passphrase?: string; remember?: boolean; startup?: boolean }
@@ -337,6 +398,8 @@ export interface BackendMethods {
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
   'app.info': { params: void; result: AppInfo }
+  /** 本机应用自身进程的 CPU/内存；只能由 main 的 app.getAppMetrics() 取得，经 parentPort 转发。 */
+  'app.metrics': { params: void; result: AppMetrics }
 }
 
 export type BackendMethod = keyof BackendMethods
@@ -348,6 +411,8 @@ export interface BackendEvents {
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  'target.enabled': { id: string; enabled: boolean }
+  'target.removed': { id: string }
   'browserPreview.closed': { id: string }
   'target.nodeInstallProgress': { operationId: string; phase: SshNodeInstallPhase }
   'hostKey.prompt': HostKeyPrompt

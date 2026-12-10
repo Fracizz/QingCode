@@ -7,8 +7,9 @@ import { Readable } from 'node:stream'
 import { app, ipcMain, net, type IncomingMessage, type WebContents } from 'electron'
 import {
   findAppUpdate, isUpdateDownloadHost, updateChecksum,
-  type AppUpdate, type UpdateAsset, type UpdateProgress, type UpdateSource,
+  type AppUpdate, type UpdateAsset, type UpdateSource,
 } from '../../../../packages/protocol/src/appUpdates'
+import type { AppUpdateDownloadProgress, AppUpdateInstallResult } from '../shared/appUpdates'
 
 const maxInstallerBytes = 512 * 1024 * 1024
 type UpdateResponse = Readable & Pick<IncomingMessage, 'statusCode' | 'headers'>
@@ -92,50 +93,61 @@ async function installerChecksum(asset: UpdateAsset): Promise<string> {
   return digest
 }
 
-async function downloadInstaller(asset: UpdateAsset, file: string, report: (progress: UpdateProgress) => void) {
+async function downloadInstaller(asset: UpdateAsset, file: string, report: (progress: AppUpdateDownloadProgress) => void) {
   const sha256 = await installerChecksum(asset)
-  const response = await get(asset.url, 10 * 60_000, asset.source)
-  const length = Number(response.headers['content-length'])
-  const total = asset.size ?? (Number.isSafeInteger(length) && length > 0 ? length : undefined)
+  let total = asset.size
+  const output = await open(file, 'wx', 0o600)
+  const hash = createHash('sha256')
+  let received = 0
+  let reportedAt = 0
   try {
-    if (total && total > maxInstallerBytes) throw new Error('Installer is too large')
-    const output = await open(file, 'wx', 0o600)
-    const hash = createHash('sha256')
-    let received = 0
-    let reportedAt = 0
-    try {
-      report({ received, total })
-      for await (const value of response) {
-        received += value.byteLength
-        if (received > (total ?? maxInstallerBytes)) throw new Error('Installer exceeds the declared size')
-        hash.update(value)
-        await output.writeFile(value)
-        if (Date.now() - reportedAt >= 250) {
-          report({ received, total })
-          reportedAt = Date.now()
+    for (const part of asset.parts ?? [asset]) {
+      const response = await get(part.url, 10 * 60_000, asset.source)
+      const length = Number(response.headers['content-length'])
+      const partSize = part.size ?? (Number.isSafeInteger(length) && length > 0 ? length : undefined)
+      if (!asset.parts) total ??= partSize
+      const before = received
+      try {
+        if ((total ?? 0) > maxInstallerBytes || before + (partSize ?? 0) > maxInstallerBytes) throw new Error('Installer is too large')
+        if (!before) report({ stage: 'downloading', received, total })
+        for await (const value of response) {
+          received += value.byteLength
+          if (received > (total ?? maxInstallerBytes) || received - before > (partSize ?? maxInstallerBytes)) {
+            throw new Error('Installer exceeds the declared size')
+          }
+          hash.update(value)
+          await output.writeFile(value)
+          if (Date.now() - reportedAt >= 250) {
+            report({ stage: 'downloading', received, total })
+            reportedAt = Date.now()
+          }
         }
+        if (received === before || (partSize !== undefined && received - before !== partSize)) throw new Error('Installer part is incomplete')
+      } finally {
+        response.destroy()
       }
-    } finally {
-      await output.close()
     }
+    report({ stage: 'verifying' })
     if (!received || (total && total !== received) || hash.digest('hex') !== sha256) {
       throw new Error('Installer integrity check failed')
     }
-    report({ received, total: received })
     return { file, sha256 }
   } finally {
-    response.destroy()
+    await output.close()
   }
 }
 
-async function launchInstaller(file: string, sha256: string): Promise<void> {
+async function verifyInstaller(file: string, sha256: string): Promise<boolean> {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(file)) hash.update(chunk)
-  if (hash.digest('hex') !== sha256) throw new Error('Installer integrity check failed')
-  await new Promise<void>((resolve, reject) => {
-    // NSIS 在覆盖安装完成后重新打开 QingCode。
-    const installer = spawn(file, ['/S', '--updated', '--force-run'], {
-      detached: true, stdio: 'ignore', windowsHide: true, cwd: app.getPath('userData'),
+  return hash.digest('hex') === sha256
+}
+
+function launchInstaller(file: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    // 新安装包接续显示安装状态，旧安装包会忽略额外参数并照常重启。
+    const installer = spawn(file, ['/S', '--updated', '--force-run', '--qn-update-window'], {
+      detached: true, stdio: 'ignore', cwd: app.getPath('userData'),
     })
     installer.once('error', reject)
     installer.once('spawn', () => {
@@ -182,7 +194,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     if (!selected) return false
     if (staged?.version === update.version) return true
     busy = true
-    const report = (progress: UpdateProgress) => {
+    const report = (progress: AppUpdateDownloadProgress) => {
       if (!contents.isDestroyed()) contents.send('updates:progress', progress)
     }
     try {
@@ -204,19 +216,29 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     }
   })
 
-  ipcMain.handle('updates:install', async (event, version: unknown) => {
-    if (event.senderFrame !== windowContents()?.mainFrame || !staged || staged.version !== version || busy) return false
+  ipcMain.handle('updates:install', async (event, version: unknown): Promise<AppUpdateInstallResult> => {
+    const contents = windowContents()
+    if (!contents || event.senderFrame !== contents.mainFrame || !staged || staged.version !== version || busy) return 'unavailable'
     const { file, sha256 } = staged
     busy = true
+    let started = false
     try {
-      await launchInstaller(file, sha256)
-      setImmediate(() => app.quit())
-      return true
-    } catch (error) {
-      staged = undefined
-      await rm(file, { force: true }).catch(() => undefined)
-      busy = false
-      throw error
+      contents.send('updates:install-stage', 'verifying')
+      if (!(await verifyInstaller(file, sha256).catch(() => false))) {
+        staged = undefined
+        await rm(file, { force: true }).catch(() => undefined)
+        return 'invalid'
+      }
+      if (!contents.isDestroyed()) contents.send('updates:install-stage', 'starting')
+      await launchInstaller(file)
+      started = true
+      // 安装器已在启动，留一帧给旧窗口绘制交接状态再退出。
+      setTimeout(() => app.quit(), 120)
+      return 'started'
+    } catch {
+      return 'launch-failed'
+    } finally {
+      if (!started) busy = false
     }
   })
 }

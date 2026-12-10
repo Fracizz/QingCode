@@ -647,7 +647,7 @@ function RunOutputArea({
         </div>
         <div className="flex shrink-0 items-center">
           {previewUrl && (
-            <IconButton label={t('在网页预览中打开 {url}', { url: previewUrl })} size="sm"
+            <IconButton label={t('在内置浏览器中打开 {url}', { url: previewUrl })} size="sm"
               onClick={() => openBrowserPreview(targetId, active.cwd, previewUrl)}>
               <Globe size={13} />
             </IconButton>

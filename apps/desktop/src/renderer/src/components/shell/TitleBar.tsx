@@ -1,9 +1,8 @@
 import { FolderOpen, MessageSquare, PanelLeft, Terminal } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { TERMINAL_SHORTCUT, terminalScope, useTerminalDock, useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { collapseTerminal, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
-import type { BrowserPreviewRequest } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useDock } from '../../store/dock'
@@ -18,16 +17,13 @@ import { RightPanelControls } from './RightPanelControls'
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
  * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
-export function TitleBar({ showWorkspace = true, preview }: {
-  showWorkspace?: boolean
-  preview?: BrowserPreviewRequest | null
-}) {
+export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) {
   const view = useDock((s) => s.view)
   const collapsed = useUi((s) => s.sidebarCollapsed)
   const toggleSidebar = useUi((s) => s.toggleSidebar)
   const selectedId = useTargets((s) => s.selectedId)
   const agent = useCodex((s) => s.currentAgent)
-  const terminalOpen = useTerminalDock((s) => s.open)
+  const terminalOpen = useTerminalDockOpen()
   const terminalExpanded = useTerminalDockExpanded()
 
   const side = windowControlsSide(window.qn?.platform)
@@ -63,8 +59,7 @@ export function TitleBar({ showWorkspace = true, preview }: {
               className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
               onClick={() => transitionLayout('view', () => {
                 if (terminalExpanded) {
-                  const { currentTargetId, currentCwd } = useCodex.getState()
-                  useTerminalDock.getState().remember(terminalScope(currentTargetId, currentCwd), { expanded: false })
+                  collapseTerminal()
                   useDock.getState().setView(mode)
                 } else {
                   useDock.getState().toggleView(mode)
@@ -101,7 +96,7 @@ export function TitleBar({ showWorkspace = true, preview }: {
         </div>
       )}
 
-      <RightPanelControls showWorkspace={showWorkspace} terminalExpanded={terminalExpanded} preview={preview} />
+      <RightPanelControls showWorkspace={showWorkspace} />
       {side === 'right' && <div className="qn-wco-spacer" />}
     </header>
   )

@@ -2,8 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { router } from './index'
+import { readProjects, writeProjects } from './projectStore'
 import {
   normalizeTargets,
   readTargets,
@@ -111,7 +113,36 @@ describe('upsertTarget / removeTarget', () => {
 })
 
 describe('readTargets / writeTargets', () => {
-  it('单独保存 SSH 自动连接偏好，编辑连接后仍可读回并重新开启', async () => {
+  it.each([
+    ssh('remote', 'host.invalid'),
+    { id: 'direct', kind: 'direct' as const, name: '直连', host: 'host.invalid', port: 47390, fingerprint: 'a'.repeat(64) },
+  ])('$kind 备注按字符长度校验，保存后可读回、保留和清除', async (target) => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-target-note-'))
+    tempDirs.push(userData)
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    try {
+      if (target.kind === 'direct') await writeTargets(userData, [target])
+      const note = '𠮷'.repeat(200)
+      const saved = await router.invoke('targets.save', { ...target, note })
+      expect(saved).toEqual({ ...target, note })
+      expect(await router.invoke('targets.list', undefined)).toContainEqual(expect.objectContaining({ id: target.id, note }))
+
+      await expect(router.invoke('targets.save', { ...target, note: `${note}字` })).rejects.toMatchObject({ code: 'invalid_params' })
+      await expect(router.invoke('targets.save', { ...target, note: 123 })).rejects.toMatchObject({ code: 'invalid_params' })
+      await router.invoke('targets.save', { ...target, name: '改名' })
+      expect(await readTargets(userData)).toContainEqual({ ...target, name: '改名', note })
+
+      await router.invoke('targets.save', { ...target, note: '  数据库备机\n定期维护  ' })
+      expect(await readTargets(userData)).toContainEqual({ ...target, note: '数据库备机\n定期维护' })
+      expect(await router.invoke('targets.save', { ...target, note: '' })).toEqual(target)
+      expect(await readTargets(userData)).toContainEqual(target)
+    } finally {
+      backendConfig.userData = previous
+    }
+  })
+
+  it('单独保存 SSH 启用状态和自动连接偏好，编辑连接后仍可读回并重新开启', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-target-auto-connect-'))
     tempDirs.push(userData)
     const previous = backendConfig.userData
@@ -122,12 +153,15 @@ describe('readTargets / writeTargets', () => {
       expect(await readTargets(userData)).toContainEqual(target)
 
       await router.invoke('target.setAutoConnectOnStartup', { id: target.id, enabled: false })
+      await router.invoke('target.setEnabled', { id: target.id, enabled: false })
       await router.invoke('targets.save', { ...target, name: '新名称' })
-      const edited = { ...target, name: '新名称', autoConnectOnStartup: false }
+      const edited = { ...target, name: '新名称', autoConnectOnStartup: false, enabled: false }
       expect(await readTargets(userData)).toContainEqual(edited)
 
+      await router.invoke('target.setEnabled', { id: target.id, enabled: true })
+      expect(await readTargets(userData)).toContainEqual({ ...edited, enabled: true })
       await router.invoke('target.setAutoConnectOnStartup', { id: target.id, enabled: true })
-      expect(await readTargets(userData)).toContainEqual({ ...edited, autoConnectOnStartup: true })
+      expect(await readTargets(userData)).toContainEqual({ ...edited, autoConnectOnStartup: true, enabled: true })
     } finally {
       backendConfig.userData = previous
     }
@@ -152,6 +186,44 @@ describe('readTargets / writeTargets', () => {
       expect(writes.map(({ status }) => status)).toEqual(['rejected', 'fulfilled', 'fulfilled'])
       expect(ids(await readTargets(userData))).toEqual(['local', 'second', 'third'])
     } finally {
+      backendConfig.userData = previous
+    }
+  })
+
+  it('删除连接及读取旧项目列表时清理已移除目标的登记', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-target-projects-'))
+    tempDirs.push(userData)
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    const events: unknown[] = []
+    const stop = router.onEmit((name, payload) => {
+      if (name === 'target.removed') events.push(payload)
+    })
+    try {
+      const target = ssh('remote', 'host.invalid')
+      const retained = { ...ssh('disabled', 'other.invalid'), enabled: false }
+      await writeTargets(userData, [target, retained])
+      const keep = await Promise.all(['local', retained.id].map((targetId) =>
+        router.invoke('projects.save', { targetId, path: '/project' })))
+      const project = await router.invoke('projects.save', { targetId: target.id, path: '/project' }) as Project
+
+      await router.invoke('targets.remove', { id: target.id })
+      expect(events).toEqual([{ id: target.id }])
+      expect(await readProjects(userData)).toEqual(expect.arrayContaining(keep))
+      expect(await readProjects(userData)).toHaveLength(2)
+      await expect(router.invoke('projects.save', { targetId: target.id, path: '/project' })).rejects.toMatchObject({ code: 'not_found' })
+
+      // 模拟升级前留下的项目。损坏的目标文件不能作为清理依据。
+      await writeProjects(userData, [...await readProjects(userData), project])
+      await writeFile(join(userData, 'targets.json'), '{broken')
+      expect(await router.invoke('projects.list', {})).toHaveLength(3)
+      expect(await readProjects(userData)).toHaveLength(3)
+
+      await writeTargets(userData, [retained])
+      expect(await router.invoke('projects.list', { targetId: target.id })).toEqual([])
+      expect(await readProjects(userData)).toHaveLength(2)
+    } finally {
+      stop()
       backendConfig.userData = previous
     }
   })

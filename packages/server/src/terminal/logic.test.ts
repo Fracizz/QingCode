@@ -13,6 +13,7 @@ import {
   parseAttachParams,
   parseEnv,
   parseOpenParams,
+  parsePrewarmParams,
   parsePythonProbe,
   parseResizeParams,
   parseScriptProbe,
@@ -137,7 +138,7 @@ describe('环境与 shell', () => {
     expect(defaultShell({ SHELL: '/bin/zsh' }, 'win32')).toBe('cmd.exe')
   })
 
-  it('buildEnv 去掉 daemon 自身变量，补 TERM/COLORTERM/COLUMNS/LINES', () => {
+  it('buildEnv 去掉 daemon 自身变量，补 TERM/COLORTERM/FORCE_HYPERLINK/COLUMNS/LINES', () => {
     const env = buildEnv(
       { PATH: '/usr/bin', TERM: 'dumb', QN_STATE: 'x', ELECTRON_RUN_AS_NODE: '1', LD_LIBRARY_PATH: '/opt/lib', U: undefined },
       { FOO: 'bar' },
@@ -149,11 +150,22 @@ describe('环境与 shell', () => {
       LD_LIBRARY_PATH: '/opt/lib',
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
+      FORCE_HYPERLINK: '1',
       FOO: 'bar',
       COLUMNS: '120',
       LINES: '40',
     })
-    expect(buildEnv({ TERM: 'screen' }, { COLORTERM: '24bit' }, 80, 24)).toMatchObject({ TERM: 'screen', COLORTERM: '24bit' })
+    expect(buildEnv({ TERM: 'screen' }, { COLORTERM: '24bit', FORCE_HYPERLINK: '0' }, 80, 24)).toMatchObject({ TERM: 'screen', COLORTERM: '24bit', FORCE_HYPERLINK: '0' })
+  })
+
+  it('Windows 目标剔除继承的 SSH 会话变量，POSIX 保留', () => {
+    const base = { SSH_CONNECTION: '1 2 3 4', SSH_CLIENT: '1 2 3', SSH_TTY: '/dev/pts/1', PATH: 'C:\\bin' }
+    const win = buildEnv(base, {}, 80, 24, 'win32')
+    expect(win.SSH_CONNECTION).toBeUndefined()
+    expect(win.SSH_CLIENT).toBeUndefined()
+    expect(win.SSH_TTY).toBeUndefined()
+    expect(win.PATH).toBe('C:\\bin')
+    expect(buildEnv(base, {}, 80, 24, 'linux')).toMatchObject({ SSH_CONNECTION: '1 2 3 4', SSH_TTY: '/dev/pts/1' })
   })
 })
 
@@ -227,5 +239,26 @@ describe('控制通道', () => {
     expect(normalizeSignal('SIGTERM')).toBe('SIGTERM')
     expect(normalizeSignal(null)).toBeNull()
     expect(normalizeSignal(0)).toBeNull()
+  })
+})
+
+describe('term.prewarm 参数校验', () => {
+  it('cwd 与 term.open 同一套平台规整，shell 必须是布尔值', () => {
+    expect(parsePrewarmParams({ cwd: '/work/./a/../a', shell: true, agents: [] }, 'linux'))
+      .toEqual({ cwd: '/work/a', shell: true, agents: [] })
+    expect(parsePrewarmParams({ cwd: '/D:/code/repo', shell: false, agents: [] }, 'win32').cwd).toBe('D:\\code\\repo')
+    expect(codeOf(() => parsePrewarmParams({ cwd: 'rel', shell: true, agents: [] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', agents: [] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: 1, agents: [] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true }, 'linux'))).toBe('params')
+  })
+
+  it('agent 复用 parseAgentLaunch，出现 from/fork 一律拒绝', () => {
+    const parsed = parsePrewarmParams({ cwd: '/work', shell: false, agents: [{ kind: 'claude', runtime: { claudePath: ' /opt/claude ' } }] }, 'linux')
+    expect(parsed.agents).toEqual([{ kind: 'claude', runtime: { claudePath: '/opt/claude' } }])
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: [{ kind: 'claude', from: 'session-1' }] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: [{ kind: 'claude', from: 'session-1', fork: true }] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: [{ kind: 'unknown' }] }, 'linux'))).toBe('params')
+    expect(codeOf(() => parsePrewarmParams({ cwd: '/work', shell: true, agents: Array(9).fill({ kind: 'pi' }) }, 'linux'))).toBe('params')
   })
 })

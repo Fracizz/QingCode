@@ -77,6 +77,20 @@ describe('定时会话执行器', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  it.each(agents)('把 %s 的已选任务技能和正文一起发送', async (agent) => {
+    const { runner, send, threadId, turnId, update } = setup(agent)
+    const skill = { name: agent === 'pi' ? 'skill:review' : 'review', path: '/skills/review/SKILL.md' }
+    const prompt = `/${skill.name} 检查进展 $UNKNOWN /tmp/status`
+    runner.start({ taskId: 'task', agent, cwd: project, prompt, skills: [skill], runtime: {}, update })
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[1]).toMatchObject({
+      method: 'turn/start', params: { input: [
+        { type: 'skill', ...skill },
+        { type: 'text', text: agent === 'codex' ? `$${skill.name} 检查进展 $UNKNOWN /tmp/status` : '检查进展 $UNKNOWN /tmp/status' },
+      ] },
+    }))
+    runner.receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+  })
+
   it.each(agents)('继续 %s 对话时把提示词发到原 ID，并按实际轮次更新历史', async (agent) => {
     const { runner, send, start, threadId, turnId, update } = setup(agent)
     start(threadId)

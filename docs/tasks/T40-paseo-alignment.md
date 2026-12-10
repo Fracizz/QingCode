@@ -28,12 +28,14 @@
 
 | 能力 | codex | claude | pi |
 |---|---|---|---|
-| `backgroundTasks` | false | true | false |
+| `backgroundTasks` | 默认关闭，按目标协商 | true | false |
 | `commandList` | false | true | true |
 | `rewindFiles` | false | true | false |
 | `planMode` | false | true | false |
 
 做不到某项时（官方公开接口不支持），保持 `false`，在报告里写明原因，不模拟。
+
+Codex 0.172.0 起的后台终端列表和逐项停止接入见 [Agent 适配规范](../agent-adapters.md#31-客户端身份)。桌面主聊卡片显示会话任务，空间不足时回到输入框上方，侧聊和手机沿用各自的任务入口。pi 原生 RPC 无对应的任务列表与逐项停止接口。
 
 ## A. pi 桥（`packages/server/src/pi/**`）
 
@@ -72,6 +74,8 @@
 ## 验收
 
 各部分带就近单测。运行改动目录的 `vitest`、相关包类型检查；手机 Web 改动运行 `pnpm --filter @qn/mobile build:web`。报告列出改动文件、验证结果、未完成项与假设。
+
+后台任务详情验收覆盖桌面主聊右侧卡片、输入框上方、侧聊及手机底部弹层。点任务行读取全名、状态和进展，确认停止前保持任务运行，任务结束后保留当前详情。Codex 用后台终端上的会话条目 ID，Claude 用任务 ID 和运行 ID 匹配已加载的输出。旧记录缺标识或没有输出时仍可查看状态和进展。
 
 ### 2026-11-28 · 10.87 实测记录
 

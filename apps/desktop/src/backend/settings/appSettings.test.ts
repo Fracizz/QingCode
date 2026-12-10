@@ -28,6 +28,20 @@ it('Codex 建议默认关闭，按目标保存并由电脑向手机网关注入'
   expect(injectAgentPath(request, disabled)).toEqual({ ...request, params: { agent: 'codex' } })
 })
 
+it('按目标和 Agent 保存默认对话方式，只存与默认不同的值', () => {
+  const updated = mergeAppSettings(defaultAppSettings(), { agents: { local: {
+    claude: { conversationMode: 'chat' }, codex: { conversationMode: 'terminal' }, pi: { conversationMode: 'chat' },
+  } } })
+  // Claude 默认终端，Codex 与 pi 默认对话。
+  expect(updated.agents.local?.claude?.conversationMode).toBe('chat')
+  expect(updated.agents.local?.codex?.conversationMode).toBe('terminal')
+  expect(updated.agents.local?.pi?.conversationMode).toBeUndefined()
+  expect(sanitizeAgentPrefs('pi', { conversationMode: 'shell' }).conversationMode).toBeUndefined()
+  expect(sanitizeSettingsPatch({ agents: { local: { pi: { conversationMode: 'nope' } } } }).agents).toBeUndefined()
+  const reverted = mergeAppSettings(updated, { agents: { local: { claude: { conversationMode: 'terminal' } } } })
+  expect(reverted.agents.local?.claude?.conversationMode).toBeUndefined()
+})
+
 it('按目标保存预设并过滤不支持的权限或额外字段', () => {
   const preset = { id: 'review', name: ' 审查 ', agent: 'claude', model: 'sonnet', effort: 'high', accessMode: 'plan' } as const
   const first = mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({
@@ -51,6 +65,9 @@ describe('defaultAppSettings', () => {
         sessionPreviewCount: 10,
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
+        showResourceMetrics: true,
+        resourceRefreshSeconds: 5,
+        keepAwake: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
@@ -111,6 +128,9 @@ describe('sanitizeAppSettings', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: 5,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'light',
@@ -185,6 +205,16 @@ describe('mergeAppSettings', () => {
     expect(sanitizeAppSettings({}).general.showTurnDelivery).toBe(true)
   })
 
+  it('资源占用默认显示、每 5 秒采样，间隔只接受 3～10 秒', () => {
+    expect(sanitizeAppSettings({}).general).toMatchObject({ showResourceMetrics: true, resourceRefreshSeconds: 5 })
+    const saved = mergeAppSettings(defaultAppSettings(), { general: { showResourceMetrics: false, resourceRefreshSeconds: 10 } })
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general).toMatchObject({ showResourceMetrics: false, resourceRefreshSeconds: 10 })
+    expect(sanitizeSettingsPatch({ general: { resourceRefreshSeconds: 2 } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { resourceRefreshSeconds: 11 } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { resourceRefreshSeconds: 4.5, showResourceMetrics: 'no' } })).toEqual({})
+    expect(sanitizeAppSettings({ general: { resourceRefreshSeconds: 60 } }).general.resourceRefreshSeconds).toBe(5)
+  })
+
   it('保存有效的归档期限并忽略非法补丁', () => {
     const enabled = mergeAppSettings(defaultAppSettings(), { general: { autoArchiveDays: 90 } })
     expect(enabled.general.autoArchiveDays).toBe(90)
@@ -214,6 +244,9 @@ describe('mergeAppSettings', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: 5,
+      keepAwake: true,
       globalAccessModes: { codex: 'auto', claude: 'default' },
       density: 'compact',
       theme: 'dark',
@@ -266,6 +299,41 @@ describe('mergeAppSettings', () => {
   })
 })
 
+describe('终端快捷键栏', () => {
+  const bar = {
+    keys: [{ id: 'a', name: '压缩', text: '/compact', enter: true, shortcut: 'Ctrl+Alt+1' }],
+    hidden: ['a'],
+    collapsed: false,
+  }
+
+  it('默认省略字段，落盘数据过滤坏键并保留有效隐藏项', () => {
+    expect(defaultAppSettings().terminalShortcuts).toBeUndefined()
+    const settings = sanitizeAppSettings({ terminalShortcuts: {
+      keys: [bar.keys[0], { id: 'bad', text: 'a\nb' }, { ...bar.keys[0], id: 'a' }, { id: 'c', name: 'x', text: 'ls', shortcut: 'Ctrl+C' }],
+      hidden: ['a', 'missing', 'a'], collapsed: 'yes', extra: 1,
+    } })
+    expect(settings.terminalShortcuts).toEqual({
+      keys: [bar.keys[0], { id: 'c', name: 'x', text: 'ls', enter: true, shortcut: '' }],
+      hidden: ['a'], collapsed: false,
+    })
+    expect(sanitizeAppSettings({ terminalShortcuts: { keys: [], hidden: [], collapsed: false } }).terminalShortcuts).toBeUndefined()
+    expect(sanitizeAppSettings({ terminalShortcuts: { keys: [], hidden: [], collapsed: true } }).terminalShortcuts)
+      .toEqual({ keys: [], hidden: [], collapsed: true })
+  })
+
+  it('补丁整份替换，默认空栏可清空，非法补丁保持原值', () => {
+    const first = mergeAppSettings(defaultAppSettings(), { terminalShortcuts: bar })
+    expect(first.terminalShortcuts).toEqual(bar)
+    expect(JSON.parse(JSON.stringify(first)).terminalShortcuts.keys[0].shortcut).toBe('Ctrl+Alt+1')
+    const empty = { keys: [], hidden: [], collapsed: false }
+    expect(sanitizeSettingsPatch({ terminalShortcuts: empty }).terminalShortcuts).toEqual(empty)
+    expect(mergeAppSettings(first, { terminalShortcuts: empty }).terminalShortcuts).toBeUndefined()
+    expect(sanitizeSettingsPatch({ terminalShortcuts: 'bad' } as never).terminalShortcuts).toBeUndefined()
+    expect(mergeAppSettings(first, { terminalShortcuts: 'bad' } as never).terminalShortcuts).toEqual(bar)
+    expect(mergeAppSettings(first, {}).terminalShortcuts).toEqual(bar)
+  })
+})
+
 describe('hiddenModels', () => {
   it('默认不写字段，按 Agent 合并补丁，空数组清空', () => {
     expect(defaultAppSettings().general.hiddenModels).toBeUndefined()
@@ -280,5 +348,45 @@ describe('hiddenModels', () => {
   it('落盘数据里的坏名单被丢弃', () => {
     const settings = sanitizeAppSettings({ general: { hiddenModels: { claude: [1, '', 'haiku'], gpt: ['x'] } } })
     expect(settings.general.hiddenModels).toEqual({ claude: ['haiku'] })
+  })
+})
+
+describe('terminalGpuAcceleration', () => {
+  it('缺省即自动，默认设置与落盘形状都不写字段', () => {
+    expect(defaultAppSettings().general.terminalGpuAcceleration).toBeUndefined()
+    expect('terminalGpuAcceleration' in defaultAppSettings().general).toBe(false)
+    expect(sanitizeAppSettings({ general: { terminalGpuAcceleration: 'auto' } })).toEqual(defaultAppSettings())
+    expect(JSON.stringify(defaultAppSettings())).not.toContain('terminalGpuAcceleration')
+  })
+
+  it.each(['on', 'off'] as const)('%s 可以保存并读回', (mode) => {
+    const saved = mergeAppSettings(defaultAppSettings(), { general: { terminalGpuAcceleration: mode } })
+    expect(saved.general.terminalGpuAcceleration).toBe(mode)
+    expect(JSON.stringify(saved)).toContain(`"terminalGpuAcceleration":"${mode}"`)
+    // 模拟落盘后重新读取，字段仍保留。
+    const reread = sanitizeAppSettings(JSON.parse(JSON.stringify(saved)))
+    expect(reread.general.terminalGpuAcceleration).toBe(mode)
+    expect(reread).toEqual(saved)
+  })
+
+  it('补丁里的 auto 清掉已存的开或关', () => {
+    expect(sanitizeSettingsPatch({ general: { terminalGpuAcceleration: 'auto' } }))
+      .toEqual({ general: { terminalGpuAcceleration: 'auto' } })
+    for (const mode of ['on', 'off'] as const) {
+      const forced = mergeAppSettings(defaultAppSettings(), { general: { terminalGpuAcceleration: mode } })
+      const reverted = mergeAppSettings(forced, { general: { terminalGpuAcceleration: 'auto' } })
+      expect(reverted.general.terminalGpuAcceleration).toBeUndefined()
+      expect('terminalGpuAcceleration' in reverted.general).toBe(false)
+      expect(JSON.stringify(reverted)).not.toContain('terminalGpuAcceleration')
+    }
+  })
+
+  it('非法值被丢弃，且不会覆盖已保存的开', () => {
+    const forced = mergeAppSettings(defaultAppSettings(), { general: { terminalGpuAcceleration: 'on' } })
+    for (const value of ['turbo', 'AUTO', 1, null, undefined, {}]) {
+      expect(sanitizeSettingsPatch({ general: { terminalGpuAcceleration: value } })).toEqual({})
+      expect(sanitizeAppSettings({ general: { terminalGpuAcceleration: value } }).general.terminalGpuAcceleration).toBeUndefined()
+      expect(mergeAppSettings(forced, { general: { terminalGpuAcceleration: value } } as never).general.terminalGpuAcceleration).toBe('on')
+    }
   })
 })

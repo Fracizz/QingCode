@@ -1,8 +1,8 @@
 import { timingSafeEqual } from 'node:crypto'
-import { PROTOCOL_VERSION } from '@qn/protocol'
+import { MIN_CLIENT_PROTOCOL, PROTOCOL_VERSION, negotiateClientProtocol } from '@qn/protocol'
 
 export type HelloCheck =
-  | { ok: true; client: { name: string; version: string } }
+  | { ok: true; client: { name: string; version: string; builtAt?: number }; protocol: number }
   | { ok: false; code: 'protocol' | 'auth'; message: string }
 
 export interface HelloRule {
@@ -10,7 +10,10 @@ export interface HelloRule {
   token?: string
   /** 直连：由授权表判定；提供时优先于 token */
   authorize?: (token: unknown) => boolean
+  /** 本端协议号，默认 PROTOCOL_VERSION */
   protocol?: number
+  /** 可服务的最低客户端协议号，默认 MIN_CLIENT_PROTOCOL */
+  minClientProtocol?: number
 }
 
 /** 首帧校验独立于 parseClientMessage：后者对 protocol≠1 的 hello 直接返回 null，无法区分错误码。 */
@@ -18,9 +21,12 @@ export function checkHello(raw: unknown, rule: HelloRule): HelloCheck {
   if (!isRecord(raw) || raw.t !== 'hello') {
     return protocolError('首帧必须是 hello')
   }
-  const expectedProtocol = rule.protocol ?? PROTOCOL_VERSION
-  if (raw.protocol !== expectedProtocol) {
-    return protocolError(`协议版本不符，需要 ${expectedProtocol}`)
+  const minClient = rule.minClientProtocol ?? MIN_CLIENT_PROTOCOL
+  const negotiated = negotiateClientProtocol(raw.protocol, rule.protocol ?? PROTOCOL_VERSION, minClient)
+  if (!negotiated.ok) {
+    return protocolError(negotiated.issue === 'client_too_old'
+      ? `客户端协议版本 ${String(raw.protocol)} 过旧，Server 需要至少 ${minClient}，请更新客户端`
+      : '客户端协议版本无效')
   }
   const authorized = rule.authorize
     ? rule.authorize(raw.token)
@@ -32,7 +38,10 @@ export function checkHello(raw: unknown, rule: HelloRule): HelloCheck {
   if (!isRecord(client) || typeof client.name !== 'string' || typeof client.version !== 'string') {
     return protocolError('hello.client 不完整')
   }
-  return { ok: true, client: { name: client.name, version: client.version } }
+  // builtAt 可选：旧客户端不带，格式不对时忽略而不拒绝连接。
+  const builtAt = typeof client.builtAt === 'number' && Number.isSafeInteger(client.builtAt) && client.builtAt > 0
+    ? { builtAt: client.builtAt } : {}
+  return { ok: true, client: { name: client.name, version: client.version, ...builtAt }, protocol: negotiated.protocol }
 }
 
 function protocolError(message: string): HelloCheck {

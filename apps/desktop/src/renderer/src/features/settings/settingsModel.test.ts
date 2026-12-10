@@ -17,6 +17,7 @@ import {
   mergeAppSettings,
   sanitizeAppSettings,
   sanitizeSettingsPatch,
+  settingText,
 } from './settingsModel'
 
 describe('默认设置与白名单', () => {
@@ -35,6 +36,9 @@ describe('默认设置与白名单', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: 5,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
@@ -66,6 +70,9 @@ describe('默认设置与白名单', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: 5,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'dark',
@@ -82,6 +89,15 @@ describe('默认设置与白名单', () => {
     expect(result.defaultAgents).toEqual({ local: 'pi' })
     expect(JSON.stringify(result)).not.toContain('junk')
     expect(result.agents['__proto__']).toBeUndefined()
+  })
+
+  it('默认对话方式按目标和 Agent 保存，设回对话即清除', () => {
+    const updated = mergeAppSettings(defaultAppSettings(), { agents: { ssh1: { pi: { conversationMode: 'terminal' } } } })
+    expect(agentPrefs(updated, 'ssh1', 'pi').conversationMode).toBe('terminal')
+    expect(agentPrefs(updated, 'local', 'pi').conversationMode).toBeUndefined()
+    const reverted = mergeAppSettings(updated, { agents: { ssh1: { pi: { conversationMode: 'chat' } } } })
+    expect(agentPrefs(reverted, 'ssh1', 'pi').conversationMode).toBeUndefined()
+    expect(sanitizeSettingsPatch({ agents: { ssh1: { pi: { conversationMode: 1 } } } }).agents).toBeUndefined()
   })
 
   it('补丁只保留已知字段，空字符串用于清空路径', () => {
@@ -133,6 +149,16 @@ describe('默认设置与白名单', () => {
     expect(agentPrefs(defaultAppSettings(), 'local', 'claude')).toEqual({ enabled: true })
     expect(densityAttribute('compact')).toBe('compact')
   })
+
+  it('终端 GPU 加速：自动不落盘，开关可往返，补丁写 auto 可清掉已存档位', () => {
+    expect(defaultAppSettings().general.terminalGpuAcceleration).toBeUndefined()
+    expect(sanitizeAppSettings({ general: { terminalGpuAcceleration: 'gpu' } }).general.terminalGpuAcceleration).toBeUndefined()
+    expect(sanitizeSettingsPatch({ general: { terminalGpuAcceleration: 'gpu' } })).toEqual({})
+    const on = mergeAppSettings(defaultAppSettings(), { general: { terminalGpuAcceleration: 'on' } })
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(on))).general.terminalGpuAcceleration).toBe('on')
+    expect(sanitizeSettingsPatch({ general: { terminalGpuAcceleration: 'auto' } })).toEqual({ general: { terminalGpuAcceleration: 'auto' } })
+    expect('terminalGpuAcceleration' in mergeAppSettings(on, { general: { terminalGpuAcceleration: 'auto' } }).general).toBe(false)
+  })
 })
 
 describe('界面元数据与合规文案', () => {
@@ -161,9 +187,18 @@ describe('界面元数据与合规文案', () => {
     expect(defaultAppSettings().general.theme).toBe('dark')
   })
 
+  it('终端快捷键栏在终端分区可用标题或英文搜到', () => {
+    expect(filterSettings('终端快捷键栏').itemIds).toEqual(['terminalShortcuts'])
+    expect(filterSettings('terminal shortcut bar').itemIds).toEqual(['terminalShortcuts'])
+    expect(settingText('terminalShortcuts').title).toBe('终端快捷键栏')
+    expect(mergeAppSettings(defaultAppSettings(), { terminalShortcuts: { keys: [
+      { id: 'a', name: '', text: 'git status', enter: true, shortcut: 'Ctrl+Alt+1' },
+    ], hidden: [], collapsed: false } }).terminalShortcuts?.keys[0]?.shortcut).toBe('Ctrl+Alt+1')
+  })
+
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'appearance', 'agents', 'connections', 'plugins', 'usage', 'mobile', 'about',
+      'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -183,8 +218,10 @@ describe('filterSettings', () => {
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
     expect(filterSettings('外观 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('webgl').itemIds).toEqual(['terminalGpuAcceleration'])
+    expect(filterSettings('webgl').sections).toEqual([{ id: 'terminal', itemIds: ['terminalGpuAcceleration'] }])
     expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])
-    expect(filterSettings('快捷键').itemIds).toEqual(['sendKey'])
+    expect(filterSettings('快捷键').itemIds).toEqual(['sendKey', 'terminalShortcuts'])
     expect(filterSettings('ctrl+enter').itemIds).toEqual(['sendKey'])
     expect(filterSettings('手机 证书').itemIds).toEqual(['mobile'])
     expect(filterSettings('codex_home').itemIds).toEqual(['agents'])
@@ -200,6 +237,8 @@ describe('filterSettings', () => {
     expect(filterSettings('interface font size').itemIds).toEqual(['uiFontSize'])
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
     expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
+    expect(filterSettings('终端预热').sections).toEqual([{ id: 'terminal', itemIds: ['terminalPrewarm'] }])
+    expect(filterSettings('在终端中打开').sections).toEqual([{ id: 'terminal', itemIds: ['terminalMode'] }])
   })
 
   it('中文界面下也能用英文叫法搜到，语言项两种写法都可搜', () => {
@@ -218,6 +257,25 @@ describe('filterSettings', () => {
     ])
     expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep', 'ccusage-tool'])
     expect(filterSettings('历史用量').sections).toEqual([{ id: 'usage', itemIds: ['ccusage-reports'] }])
+  })
+
+  it('设置项按用途归类：显示类在外观，权限在 Agent，启动连接在连接，额度在用量', () => {
+    const sectionOf = (id: string) => SETTING_ITEMS.find((item) => item.id === id)?.section
+    expect(sectionOf('showTurnDelivery')).toBe('appearance')
+    expect(sectionOf('sessionPreviewCount')).toBe('appearance')
+    expect(sectionOf('globalAccessModes')).toBe('agents')
+    expect(sectionOf('agentInstallSource')).toBe('agents')
+    expect(sectionOf('restoreLastTargetOnStartup')).toBe('connections')
+    expect(sectionOf('codexQuotaRefreshMinutes')).toBe('usage')
+    expect(filterSettings('权限总控').itemIds).toEqual(['globalAccessModes'])
+  })
+
+  it('静态说明也参与搜索，组件与索引共用同一份文案', () => {
+    expect(filterSettings('npmmirror').itemIds).toEqual(['agentInstallSource'])
+    expect(filterSettings('置顶').itemIds).toEqual(['autoArchiveDays'])
+    expect(filterSettings('推理摘要').itemIds).toEqual(['chatFontSize'])
+    expect(settingText('sessionPreviewCount').description).toContain('显示更多')
+    expect(() => settingText('missing')).toThrow()
   })
 
   it('无匹配时给出空结果', () => {

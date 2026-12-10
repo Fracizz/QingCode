@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as layout from '../lib/viewTransition'
-import { DEFAULT_DOCK, FILES_MAX, TOOL_MIN, parseDockPrefs, toolPanelLayout, useDock } from './dock'
+import { DEFAULT_DOCK, DEFAULT_PINNED, FILES_MIN, TOOL_MIN, parseDockPrefs, toolPanelLayout, useDock } from './dock'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -14,24 +14,43 @@ describe('停靠栏偏好解析', () => {
   })
 
   it('宽度夹紧到范围内，未知工具视为收起', () => {
-    expect(parseDockPrefs(JSON.stringify({ tool: 'git', filesWidth: 99999, toolWidth: 10 }))).toEqual({
+    expect(parseDockPrefs(JSON.stringify({ tool: 'git', filesWidth: 10, toolWidth: 10 }))).toEqual({
       tool: 'git',
-      filesWidth: FILES_MAX,
+      filesWidth: FILES_MIN,
       toolWidth: TOOL_MIN,
       previewWidth: null,
+      pinned: DEFAULT_PINNED,
     })
     expect(parseDockPrefs(JSON.stringify({ tool: 'terminal' })).tool).toBeNull()
   })
 
-  it('保存和读取超过旧上限的工具宽度，显示时随可用宽度调整', () => {
-    useDock.getState().setToolWidth(900)
-    const prefs = parseDockPrefs(JSON.stringify({ toolWidth: useDock.getState().toolWidth }))
-    expect(prefs.toolWidth).toBe(900)
-    expect(toolPanelLayout(prefs.toolWidth, 1201)).toEqual({ min: 200, max: 800, width: 800 })
-    expect(toolPanelLayout(prefs.toolWidth, 1500)).toEqual({ min: 200, max: 1000, width: 900 })
+  it('固定面板过滤旧版侧边对话和未知项，并按清单顺序保存', () => {
+    expect(parseDockPrefs(null).pinned).toEqual(['preview', 'explorer', 'git'])
+    expect(parseDockPrefs(JSON.stringify({ pinned: ['sideChat', 'terminal', 'run', 'git'] })).pinned).toEqual(['git', 'run'])
+    expect(parseDockPrefs(JSON.stringify({ pinned: [] })).pinned).toEqual([])
+    const original = useDock.getState().pinned
+    try {
+      useDock.setState({ pinned: ['git'] })
+      useDock.getState().togglePinned('explorer')
+      expect(useDock.getState().pinned).toEqual(['explorer', 'git'])
+      useDock.getState().togglePinned('git')
+      expect(parseDockPrefs(JSON.stringify(useDock.getState())).pinned).toEqual(['explorer'])
+    } finally {
+      useDock.getState().togglePinned('explorer')
+      useDock.setState({ pinned: original })
+    }
   })
 
-  it('网页预览宽度独立保存，复位时使用默认宽度', () => {
+  it('保存和读取超过旧上限的工具宽度，显示时随可用宽度调整', () => {
+    useDock.getState().setToolWidth(1000)
+    useDock.getState().setFilesWidth(1800)
+    const prefs = parseDockPrefs(JSON.stringify(useDock.getState()))
+    expect(prefs).toMatchObject({ toolWidth: 1000, filesWidth: 1800 })
+    expect(toolPanelLayout(prefs.toolWidth, 1201)).toEqual({ min: 200, max: 900, width: 900 })
+    expect(toolPanelLayout(prefs.toolWidth, 1500)).toEqual({ min: 200, max: 1125, width: 1000 })
+  })
+
+  it('浏览器面板宽度独立保存，复位时使用默认宽度', () => {
     const { setPreviewWidth } = useDock.getState()
     setPreviewWidth(900)
     const saved = parseDockPrefs(JSON.stringify(useDock.getState()))

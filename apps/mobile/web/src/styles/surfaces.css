@@ -53,9 +53,9 @@
 }
 
 .qn-connection-address {
-  font-size: 12px;
   overflow-wrap: anywhere;
   white-space: normal;
+  font-size: 12px;
 }
 
 .qn-connection-status {

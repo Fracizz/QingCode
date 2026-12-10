@@ -2,23 +2,23 @@
 
 import type { FileDownloadProgress } from '../../shared/backendApi'
 import type { BrowserPreviewApi } from '../../shared/browserPreview'
-import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../../packages/protocol/src/appUpdates'
+import type { AppUpdatesApi } from '../../shared/appUpdates'
+import type { TerminalClipboardPayload, TerminalLocalFile } from '../../shared/terminalClipboard'
 
 declare global {
   interface Window {
     qn: {
       browserPreview?: BrowserPreviewApi
       readTerminalClipboard(): Promise<string>
+      readTerminalClipboardPayload?(): Promise<TerminalClipboardPayload>
+      readTerminalLocalFile?(path: string): Promise<TerminalLocalFile>
+      saveTerminalText?(name: string, text: string): Promise<boolean>
       openExternalLink(href: string): Promise<boolean>
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>
       downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>
       version(): Promise<string>
-      updates?: {
-        check(refresh?: boolean): Promise<AppUpdate | null>
-        download(version: string, source: UpdateSource, onProgress: (progress: UpdateProgress) => void): Promise<boolean>
-        install(version: string): Promise<boolean>
-      }
+      updates?: AppUpdatesApi
       smokeDone(): void
       requestPort(): void
       isSmoke: boolean
@@ -27,6 +27,13 @@ declare global {
       /** 让主进程把系统窗口按钮（titleBarOverlay）和窗口底色切到对应主题 */
       setTheme?: (theme: 'dark' | 'gray' | 'light') => void
       setLocale?: (locale: 'zh' | 'en') => void
+      /**
+       * 阻止系统休眠（主进程 powerSaveBlocker 'prevent-app-suspension'）。
+       * 约定：有对话轮次在跑或 Agent 终端在工作、且用户设置开启时传 true，否则传 false；
+       * 活跃期间每 2 分钟重发一次 true 续租，主进程 10 分钟没收到 true 就自动释放；
+       * 窗口关闭、renderer 崩溃或重载、退出时主进程也会释放。去抖由 renderer 自己做。
+       */
+      setKeepAwake?: (active: boolean) => void
     }
   }
 }

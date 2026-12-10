@@ -1,5 +1,5 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -70,6 +70,25 @@ export function MenuItem({
     >
       <MenuItemContent icon={icon} hint={hint} danger={danger}>{children}</MenuItemContent>
     </DropdownMenu.Item>
+  )
+}
+
+export const MenuSub = DropdownMenu.Sub
+
+/** 子菜单入口：外观同菜单项，右侧箭头表示还有下一级。 */
+export function MenuSubTrigger({ className, icon, children, ...props }: ComponentProps<typeof DropdownMenu.SubTrigger> & Pick<MenuItemProps, 'icon'>) {
+  return (
+    <DropdownMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text', className)} {...props}>
+      <MenuItemContent icon={icon} hint={<ChevronRight size={14} aria-hidden />}>{children}</MenuItemContent>
+    </DropdownMenu.SubTrigger>
+  )
+}
+
+export function MenuSubContent({ className, sideOffset = 4, ...props }: ComponentProps<typeof DropdownMenu.SubContent>) {
+  return (
+    <DropdownMenu.Portal>
+      <DropdownMenu.SubContent sideOffset={sideOffset} collisionPadding={8} className={cn(floatSurface, 'min-w-44 p-1', className)} {...props} />
+    </DropdownMenu.Portal>
   )
 }
 
@@ -157,12 +176,49 @@ export function PopoverContent({
 
 // ---------- 提示 ----------
 
-export const TooltipProvider = Tooltip.Provider
 export const tooltipDelay = 400
 // 原生窗口按钮会盖住标题栏内的网页内容，提示从标题栏下沿开始避让。
 export const tooltipCollisionPadding = { top: TITLEBAR_HEIGHT, right: 8, bottom: 8, left: 8 }
 export const tooltipSurface = 'qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-[max(1rem,1.2em)] wrap-anywhere'
 export const tooltipEvents = new EventTarget()
+const TooltipWindowContext = createContext({ revision: 0, active: true, restoringFocus: false })
+
+export function TooltipProvider(props: ComponentProps<typeof Tooltip.Provider>) {
+  const activity = useRef({ revision: 0, active: true, restoringFocus: false }).current
+
+  useEffect(() => {
+    const deactivate = () => {
+      if (!activity.active) return
+      activity.active = false
+      activity.restoringFocus = true
+      activity.revision++
+      tooltipEvents.dispatchEvent(new Event('window-inactive'))
+    }
+    const activate = () => { activity.active = !document.hidden }
+    const onVisibilityChange = () => {
+      if (document.hidden) deactivate()
+      else if (document.hasFocus()) activate()
+    }
+    const onInput = () => {
+      if (activity.active) activity.restoringFocus = false
+    }
+
+    window.addEventListener('blur', deactivate)
+    window.addEventListener('focus', activate)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    document.addEventListener('keydown', onInput, true)
+    document.addEventListener('pointerdown', onInput, true)
+    return () => {
+      window.removeEventListener('blur', deactivate)
+      window.removeEventListener('focus', activate)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      document.removeEventListener('keydown', onInput, true)
+      document.removeEventListener('pointerdown', onInput, true)
+    }
+  }, [activity])
+
+  return <TooltipWindowContext.Provider value={activity}><Tooltip.Provider {...props} /></TooltipWindowContext.Provider>
+}
 
 /** 悬停提示，替代原生 title（原生提示延迟长、样式不可控）。children 必须是能接收 ref 的单个元素。 */
 export function Tip({
@@ -178,21 +234,49 @@ export function Tip({
   className?: string
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const activity = useContext(TooltipWindowContext)
+  const [openRevision, setOpenRevision] = useState<number | null>(null)
+  const open = openRevision === activity.revision
+  const requestRevision = useRef(-1)
+  const hovering = useRef(false)
   useEffect(() => {
     if (!open) return
-    const close = () => setOpen(false)
+    const close = () => setOpenRevision(null)
     // 鼠标进入另一个需要提示的列表项时，不保留 Radix 的悬停过渡区域。
     tooltipEvents.addEventListener('shared-open', close)
-    return () => tooltipEvents.removeEventListener('shared-open', close)
+    tooltipEvents.addEventListener('window-inactive', close)
+    return () => {
+      tooltipEvents.removeEventListener('shared-open', close)
+      tooltipEvents.removeEventListener('window-inactive', close)
+    }
   }, [open])
 
   return (
     <Tooltip.Root open={open} onOpenChange={(value) => {
-      if (value) tooltipEvents.dispatchEvent(new Event('tip-open'))
-      setOpen(value)
+      if (!value) {
+        setOpenRevision(null)
+        return
+      }
+      // Radix 的悬停计时可能跨过窗口失焦，旧请求在回到窗口后也要作废。
+      if (!activity.active || requestRevision.current !== activity.revision) return
+      tooltipEvents.dispatchEvent(new Event('tip-open'))
+      setOpenRevision(activity.revision)
     }}>
-      <Tooltip.Trigger asChild data-qn-tip-trigger="">{children}</Tooltip.Trigger>
+      <Tooltip.Trigger asChild data-qn-tip-trigger=""
+        onPointerMove={(event) => {
+          if (!activity.active) event.preventDefault()
+          else if (event.pointerType !== 'touch' && !hovering.current) {
+            hovering.current = true
+            requestRevision.current = activity.revision
+          }
+        }}
+        onPointerLeave={() => { hovering.current = false }}
+        onFocus={(event) => {
+          // 切回窗口可能恢复原控件的焦点，无须移动焦点来关闭提示。
+          if (!activity.active || (activity.restoringFocus && !event.relatedTarget)) event.preventDefault()
+          else requestRevision.current = activity.revision
+        }}
+      >{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
           side={side}

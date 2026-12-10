@@ -1,5 +1,5 @@
 import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
-import { isAgentInstallSource } from '@qn/protocol'
+import { AGENT_CAPABILITIES, DEFAULT_AGENT_CONVERSATION_MODES, isAgentConversationMode, isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -7,11 +7,15 @@ import type {
   SettingsAgentKind,
   SettingsDensity,
   SettingsTheme,
+  TerminalGpuAcceleration,
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
-import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
+import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
+import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../shared/terminalHibernate'
+import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
+import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../shared/terminalShortcuts'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
 // 只保存路径字符串，不读取 CODEX_HOME / CLAUDE_CONFIG_DIR 的内容（合规 §3.2）。
@@ -35,6 +39,11 @@ export function isSettingsTheme(value: unknown): value is SettingsTheme {
   return value === 'dark' || value === 'gray' || value === 'light'
 }
 
+/** 终端 GPU 加速档位；补丁必须接受 auto，才能让用户从开或关改回自动。 */
+export function isTerminalGpuAcceleration(value: unknown): value is TerminalGpuAcceleration {
+  return value === 'auto' || value === 'on' || value === 'off'
+}
+
 export function isSettingsAgent(value: unknown): value is SettingsAgentKind {
   return value === 'codex' || value === 'claude' || value === 'pi'
 }
@@ -48,6 +57,9 @@ export function defaultAppSettings(): AppSettings {
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
+      showResourceMetrics: true,
+      resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
+      keepAwake: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
@@ -88,6 +100,10 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
+  if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
+  // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
+  if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
+    && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -124,6 +140,9 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
+      showResourceMetrics: general.showResourceMetrics !== false,
+      resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
+      keepAwake: general.keepAwake !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
@@ -133,15 +152,25 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
       // 官方源是默认值，不写入，保持旧设置文件形状。
       ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
+      // 自动是默认值，不写入，保持旧设置文件形状。
+      ...terminalGpuField(general.terminalGpuAcceleration),
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
     ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
+    ...terminalPrewarmField(readTerminalPrewarm(root.terminalPrewarm)),
+    ...terminalHibernateField(readTerminalHibernate(root.terminalHibernate)),
+    ...terminalShortcutsField(sanitizeTerminalShortcutBar(root.terminalShortcuts)),
   }
 }
 
 function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
   return value ? { agentPresets: value } : {}
+}
+
+// 自动是默认值，不写字段，保持旧设置文件形状；非法值也丢弃。
+function terminalGpuField(value: unknown): Pick<AppSettings['general'], 'terminalGpuAcceleration'> {
+  return value === 'on' || value === 'off' ? { terminalGpuAcceleration: value } : {}
 }
 
 // 没有隐藏项时不写字段，保持旧设置文件形状。
@@ -164,6 +193,9 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
+  if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
+  if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
@@ -172,6 +204,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
   if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
+  // 补丁要能写入 auto，用户才能从开/关改回自动；合并后由 sanitizeAppSettings 省略。
+  if (isTerminalGpuAcceleration(general.terminalGpuAcceleration)) nextGeneral.terminalGpuAcceleration = general.terminalGpuAcceleration
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
@@ -187,6 +221,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       const prefs: Partial<AgentPrefs> = {}
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
+      if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
+      if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -209,6 +245,14 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
+  const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
+  if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
+  const terminalHibernate = sanitizeTerminalHibernatePatch(root.terminalHibernate)
+  if (Object.keys(terminalHibernate).length > 0) patch.terminalHibernate = terminalHibernate
+  // 空栏也是有效补丁（清空所有自定义键），因此按字段是否出现判断，不能按对象内容过滤。
+  if (Object.hasOwn(root, 'terminalShortcuts') && (isRecord(root.terminalShortcuts) || root.terminalShortcuts === null)) {
+    patch.terminalShortcuts = sanitizeTerminalShortcutBar(root.terminalShortcuts)
+  }
   return patch
 }
 
@@ -237,5 +281,9 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     agents[targetId] = merged
   }
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
-    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets },
+    terminalPrewarm: { ...base.terminalPrewarm, ...delta.terminalPrewarm },
+    terminalHibernate: { ...base.terminalHibernate, ...delta.terminalHibernate },
+    // 快捷键栏整份替换；补丁里的默认空栏会清掉旧键，再在落盘时省略字段。
+    terminalShortcuts: delta.terminalShortcuts ?? base.terminalShortcuts })
 }

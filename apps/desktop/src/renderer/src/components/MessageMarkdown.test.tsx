@@ -9,6 +9,7 @@ import * as clipboard from '../lib/clipboard'
 import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from '../store/browserPreview'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { useMessageFileContext } from './useMessageFileContext'
+import { TooltipProvider } from './primitives'
 
 vi.mock(import('../features/workspace/serverCall'), async (importOriginal) => ({
   ...await importOriginal(), serverCall: vi.fn(),
@@ -41,7 +42,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-it('回复链接默认打开网页预览，右键可用系统浏览器或复制原地址', async () => {
+it('回复链接默认打开内置浏览器，右键可用系统浏览器或复制原地址', async () => {
   const url = 'https://example.com/docs?q=one%20two#start'
   const openExternalLink = vi.fn(async () => true)
   vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })
@@ -67,7 +68,8 @@ it('回复链接默认打开网页预览，右键可用系统浏览器或复制�
     expect(useBrowserPreview.getState().request).toBeNull()
     await act(() => web!.click())
     const preview = useBrowserPreview.getState().request
-    expect(preview).toMatchObject({ initialUrl: url, scope: browserPreviewScope(null, null), targetId: 'ssh-target', canAnnotate: false })
+    expect(preview).toMatchObject({ initialUrl: url, scope: browserPreviewScope(null, null),
+      sourceScope: browserPreviewScope('ssh-target', '/workspace'), targetId: 'ssh-target' })
     expect(openExternalLink).toHaveBeenCalledOnce()
     await act(() => web!.click())
     expect(useBrowserPreview.getState().request?.id).not.toBe(preview?.id)
@@ -98,7 +100,7 @@ it('回复链接默认打开网页预览，右键可用系统浏览器或复制�
   }
 })
 
-it('没有项目时点击链接也能从设置页打开网页预览', async () => {
+it('没有项目时点击链接也能从设置页打开内置浏览器', async () => {
   const url = 'https://example.com/help'
   const openExternalLink = vi.fn(async () => true)
   vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })
@@ -109,12 +111,39 @@ it('没有项目时点击链接也能从设置页打开网页预览', async () =
     await act(() => host.querySelector('a')!.click())
     expect(useSettingsDialog.getState().open).toBe(false)
     expect(useBrowserPreview.getState().request).toMatchObject({
-      scope: browserPreviewScope(null, null), targetId: null, initialUrl: url, canAnnotate: false,
+      scope: browserPreviewScope(null, null), targetId: null, initialUrl: url,
     })
     expect(openExternalLink).not.toHaveBeenCalled()
   } finally {
     useSettingsDialog.setState({ open: false, section: undefined })
   }
+})
+
+it('Markdown 表格按列复制和导出 CSV，展开时保留原始对齐', async () => {
+  const table = '| 名称 | 值 |\n| --- | ---: |\n| **甲**, "乙" | =1+1 |\n| `  丙  ` | -42 |'
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
+  let csv: Blob | undefined
+  const createUrl = vi.fn((blob: Blob) => { csv = blob; return 'blob:table' })
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL = createUrl
+    static override revokeObjectURL = vi.fn()
+  })
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    expect(this.download).toBe('table.csv')
+  })
+  const button = (label: string, scope: ParentNode = host) => scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  await act(() => root.render(<TooltipProvider><ReplyMarkdown streaming={false} text={table} /></TooltipProvider>))
+  await act(() => button('复制表格').click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith('名称\t值\n甲, "乙"\t\'=1+1\n 丙 \t-42', button('复制表格'))
+  await act(() => button('展开表格').click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.querySelector('th:last-child')?.getAttribute('style')).toBe('text-align: right;')
+  expect(dialog.querySelectorAll('tr')).toHaveLength(3)
+  await act(() => button('下载 CSV', dialog).click())
+  expect(download).toHaveBeenCalledOnce()
+  expect(csv?.type).toBe('text/csv;charset=utf-8')
+  expect(await csv?.text()).toBe('名称,值\r\n"甲, ""乙""",\'=1+1\r\n" 丙 ",-42')
+  expect([...(new Uint8Array(await csv!.arrayBuffer()).slice(0, 3))]).toEqual([0xef, 0xbb, 0xbf])
 })
 
 it('在回复完成后从会话目标读取沙箱图片并接入预览', async () => {

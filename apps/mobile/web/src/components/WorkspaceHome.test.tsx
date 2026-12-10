@@ -11,6 +11,7 @@ import { useApp, type AgentSession } from '../store'
 import { MobileCodexTransport } from '../transport'
 import type { Connection } from '../types'
 import { useWorkspace, type WorkspaceThread } from '../workspace'
+import { SessionSwitcher } from './SessionSwitcher'
 import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
 
@@ -67,6 +68,41 @@ it('离线冷开时可从缓存项目打开新建对话入口', async () => {
     useApp.setState(app)
     useWorkspace.setState(workspace)
     restoreDialog()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('工作台和切换对话在旧项目缓存清理前也会隐藏已移除目标', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const desktopId = 'removed-target-desktop'
+  const present = { id: 'present', targetId: 'local', name: '可用项目', path: '/present', lastOpenedAt: 0 }
+  const removed = { id: 'removed', targetId: 'deleted-ssh', name: '旧主机项目', path: '/removed', lastOpenedAt: 0 }
+  const items = [present, removed]
+  const threads: WorkspaceThread[] = items.map((project) => ({
+    id: project.id, title: `${project.name}对话`, preview: '', cwd: project.path, agent: 'codex',
+    updatedAt: 1, targetId: project.targetId, projectId: project.id,
+  }))
+  try {
+    await act(() => {
+      useApp.setState({ activeId: desktopId, eventsConnected: false, targets: [{ id: 'local', kind: 'local', name: '本机' }], projects: items })
+      useWorkspace.setState({ tab: 'sessions', projects: { [desktopId]: { items, loading: false, error: false, loaded: true } },
+        threads: { [desktopId]: threads } })
+      root.render(<><WorkspaceHome /><SessionSwitcher sidebar onClose={() => {}} /></>)
+    })
+    expect(host.querySelector('.qn-workspace-home')?.textContent).toContain('可用项目对话')
+    expect(host.querySelector('.qn-session-sidebar')?.textContent).toContain('可用项目对话')
+    expect(host.textContent).not.toContain('旧主机项目')
+    await act(() => useWorkspace.setState({ tab: 'projects' }))
+    expect(host.querySelector('.qn-workspace-home')?.textContent).toContain('可用项目')
+    expect(host.textContent).not.toContain('旧主机项目')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(app)
+    useWorkspace.setState(workspace)
     vi.unstubAllGlobals()
   }
 })
@@ -372,6 +408,14 @@ it('连接状态跨标签页更新，持续失联只显示一条提示', async (
     expect(host.textContent).toContain('368 ms')
     await act(() => vi.advanceTimersByTime(1500))
     expect(host.textContent).not.toContain(warning)
+
+    const versionWarning = '手机与电脑版的版本不兼容。手机版 0.0.5-beta.49，电脑版 0.0.5-beta.48。请检查两端更新后重试。'
+    await act(() => useApp.setState({ eventsConnected: false, connectionVersionErrors: { desktop: versionWarning } }))
+    expect(host.querySelector('.qn-note-error')?.textContent).toContain(versionWarning)
+    expect(host.querySelector('.qn-connection-status')?.textContent).toContain('版本不兼容')
+    expect(host.textContent).not.toContain('重新配对')
+    await act(() => useApp.setState({ eventsConnected: true, connectionVersionErrors: {} }))
+    expect(host.textContent).not.toContain(versionWarning)
   } finally {
     await act(() => root.unmount())
     useApp.setState(app)
@@ -381,7 +425,7 @@ it('连接状态跨标签页更新，持续失联只显示一条提示', async (
   }
 })
 
-it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
+it('按名称或地址查找主机，切换项目筛选并恢复全部项目', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const restoreDialog = mockDialogMethods()
   const app = useApp.getState()
@@ -390,7 +434,13 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
   const root = createRoot(host)
   const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][aria-expanded]')
   const option = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')]
-    .find((button) => button.firstElementChild?.firstElementChild?.textContent === text)
+    .find((button) => button.textContent?.startsWith(text))
+  const search = () => host.querySelector<HTMLInputElement>('dialog input[type="search"]')!
+  const findHost = async (query: string) => {
+    const input = search()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+    await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })) })
+  }
 
   try {
     await act(() => {
@@ -402,6 +452,8 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
           { id: 'direct', name: 'CI 主机', kind: 'direct', host: '192.0.2.10', port: 47390 },
           { id: 'ssh', name: '开发机', kind: 'ssh', host: 'dev.test', port: 22, username: 'dev', auth: { kind: 'agent' } },
           { id: 'ip-name', name: '192.0.2.20', kind: 'direct', host: '192.0.2.20', port: 47390 },
+          ...Array.from({ length: 4 }, (_, index) => ({ id: `runner-${index}`, name: `Runner ${index}`,
+            kind: 'direct' as const, host: `runner-${index}.test`, port: 47390 })),
         ],
       })
       useWorkspace.setState({
@@ -424,8 +476,17 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
     expect(option('全部主机')?.getAttribute('aria-pressed')).toBe('true')
     expect(option('本机')?.textContent).toBe('本机')
     expect(option('192.0.2.20')?.textContent).toBe('192.0.2.20')
-    expect(option('CI 主机')?.firstElementChild?.lastElementChild?.textContent).toBe('192.0.2.10')
+    expect(option('CI 主机')?.textContent).toContain('192.0.2.10')
     expect(option('开发机')?.textContent).toContain('dev.test')
+    await findHost(' 开发机 ')
+    expect(option('开发机')).toBeDefined()
+    expect(option('CI 主机')).toBeUndefined()
+    await findHost('missing-host')
+    expect(host.querySelector('dialog [role="status"]')?.textContent).toBe('没有匹配的主机。')
+    expect(option('全部主机')?.getAttribute('aria-pressed')).toBe('true')
+    await findHost('192.0.2.10')
+    expect(option('CI 主机')).toBeDefined()
+    expect(option('开发机')).toBeUndefined()
     await act(() => option('CI 主机')?.click())
     expect(trigger()?.textContent).toContain('CI 主机')
     expect(trigger()?.textContent).toContain('192.0.2.10')
@@ -433,6 +494,7 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
     expect(host.textContent).not.toContain('本地项目')
     expect(host.textContent).toContain('远端项目')
     await act(() => trigger()?.click())
+    expect(search().value).toBe('')
     expect(option('CI 主机')?.getAttribute('aria-pressed')).toBe('true')
     await act(() => option('全部主机')?.click())
     expect(host.textContent).toContain('本地项目')

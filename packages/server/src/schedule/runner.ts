@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import {
-  classifyJsonRpc, defaultScheduleAccess,
-  type AgentKind, type JsonRpcId, type ScheduleAccessMode, type ScheduleRun, type ScheduleRuntime,
+  classifyJsonRpc, defaultScheduleAccess, formatScheduleSkillTokens, scheduleSkillsInPrompt,
+  type AgentKind, type JsonRpcId, type ScheduleAccessMode, type ScheduleRun, type ScheduleRuntime, type ScheduleSkill,
 } from '@qn/protocol'
 import type { TurnStartParams } from '../../../../vendor/codex-protocol/ts/v2/TurnStartParams'
 import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/ThreadStartParams'
@@ -27,6 +27,7 @@ export type ScheduledExecution = {
   cwd: string
   continueThreadId?: string
   prompt: string
+  skills?: ScheduleSkill[]
   runtime: ScheduleRuntime
   /** 本次运行的权限档位；缺省按 Agent 的默认档位。 */
   access?: ScheduleAccessMode
@@ -190,7 +191,11 @@ export class ScheduleRunner {
         this.finish(active, 'failed', 'startFailed')
         return
       }
-      const input = [{ type: 'text', text: active.prompt, text_elements: [] }] satisfies TurnStartParams['input']
+      const skills = scheduleSkillsInPrompt(active.prompt, active.skills)
+      // Codex 显式调用使用美元前缀，Claude 和 pi 的桥根据技能输入补上原生斜杠前缀。
+      const text = formatScheduleSkillTokens(active.prompt, skills, active.agent === 'codex' ? '$' : '')
+      const input: TurnStartParams['input'] = skills.map((skill) => ({ type: 'skill', ...skill }))
+      if (text) input.push({ type: 'text', text, text_elements: [] })
       active.sending = true
       const result = asRecord(await this.request(active, 'turn/start', {
         threadId, input,

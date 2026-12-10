@@ -12,7 +12,7 @@ const webRoot = dirname(fileURLToPath(import.meta.url))
 const desktopRequire = createRequire(resolve(webRoot, '../../desktop/package.json'))
 
 // 终端与图标（xterm、lucide）和桌面共用同一份依赖，图标因此与电脑版一致；pnpm 隔离安装时从桌面包解析。
-const terminalAliases = ['@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-unicode11', 'lucide-react']
+const terminalAliases = ['@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-unicode11', '@xterm/addon-webgl', 'lucide-react']
   .map((name) => {
     const manifest = desktopRequire.resolve(`${name}/package.json`)
     const { module, main } = desktopRequire(manifest) as { module?: string; main: string }

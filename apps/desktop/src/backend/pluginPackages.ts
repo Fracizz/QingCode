@@ -82,7 +82,11 @@ export class PluginPackages {
   }
 
   async import(path: string): Promise<RgPluginInfo & { tool: OfflinePluginTool }> {
-    const archive = await readArchive(path)
+    return this.save(await readArchive(path))
+  }
+
+  /** 校验并缓存已读入内存的插件包，手动导入与自动下载共用。 */
+  async save(archive: Buffer): Promise<RgPluginInfo & { tool: OfflinePluginTool }> {
     const { tool, info } = await unpackToolPlugin(archive)
     await mkdir(join(this.#directory, tool), { recursive: true, mode: 0o700 })
     const destination = this.#path(tool, info.platform)

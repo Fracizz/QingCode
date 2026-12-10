@@ -65,7 +65,7 @@ export type ClientRequestMap = {
   'thread/list': { params: ThreadListParams; result: ThreadListResponse }
   'thread/start': { params: ThreadStartParams; result: ThreadStartResponse }
   'thread/resume': { params: ThreadResumeParams; result: ThreadResumeResponse }
-  'thread/read': { params: ThreadReadParams; result: ThreadReadResponse }
+  'thread/read': { params: ThreadReadParams & { qingcodeStoragePathOnly?: true }; result: ThreadReadResponse }
   'thread/turns/list': { params: ThreadTurnsListParams; result: ThreadTurnsListResponse }
   'thread/items/list': { params: ThreadItemsListParams; result: ThreadItemsListResponse }
   'thread/name/set': { params: ThreadSetNameParams; result: ThreadSetNameResponse }

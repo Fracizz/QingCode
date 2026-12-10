@@ -9,7 +9,7 @@ import type {
   BackendError,
 } from '../shared/backendApi'
 import { isBackendRequest } from '../shared/backendApi'
-import type { BackendDiagnostics } from './diagnostics'
+import type { BackendDiagnostics, MobileRecoveryPhase } from './diagnostics'
 
 export class RouterError extends Error {
   constructor(
@@ -72,6 +72,10 @@ export class BackendRouter {
   private port: WirePort | null = null
 
   constructor(private readonly diagnostics?: BackendDiagnostics) {}
+
+  logMobileRecovery(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void {
+    this.diagnostics?.mobileRecovery(phase, elapsedMs, errorCode)
+  }
 
   register<M extends BackendMethod>(method: M, handler: MethodHandler<M>): void {
     this.handlers.set(method, handler as AnyHandler)
