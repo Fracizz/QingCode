@@ -26,6 +26,7 @@ import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { LaunchingTerminalRow, PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
+import { revealRowCentered } from './revealScroll'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
@@ -211,6 +212,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const listId = useId()
   const [worktreesOpen, setWorktreesOpen] = useState(false)
   const projectButtonRef = useRef<HTMLButtonElement>(null)
+  const stopRevealScroll = useRef<(() => void) | null>(null)
 
   useLayoutEffect(() => {
     const button = projectButtonRef.current
@@ -225,9 +227,13 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
     if (!reveal?.focusProject || !active || !expanded || !button) return
     button.focus({ preventScroll: true })
     button.dataset.projectRevealed = ''
-    button.scrollIntoView({ block: 'center', inline: 'nearest' })
+    stopRevealScroll.current?.()
+    stopRevealScroll.current = revealRowCentered(button)
     useUi.getState().finishThreadListReveal(reveal)
   }, [reveal, active, expanded])
+
+  // 定位请求完成后 reveal 会清空，跟随居中只在卸载时停止。
+  useEffect(() => () => stopRevealScroll.current?.(), [])
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
