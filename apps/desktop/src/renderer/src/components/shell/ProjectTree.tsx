@@ -443,9 +443,10 @@ function ProjectRow({
       </button>
       {hostActions && (
         <span
-          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
+          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal text-qn-muted ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
           data-qn-tip={`${targetName} · ${targetLabel}`}
         >
+          {/* 省略样式会裁剪超出文字行高的笔画，使用正常行高保留字母下伸部。 */}
           <span className="truncate">{targetName}</span>
           <StatusDot className={hasRunningSessions ? 'bg-qn-accent' : targetDotClass[targetState]} title={targetLabel} />
         </span>
