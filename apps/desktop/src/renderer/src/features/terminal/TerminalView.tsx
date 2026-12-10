@@ -15,7 +15,8 @@ import { useTargets } from '../../store/targets'
 import { addProjectTerminalQuote, receiveTerminalProjectInput } from '../composer/projectMention'
 import { useSetting, useSettings } from '../settings/settingsStore'
 import { openFile } from '../workspace/openers'
-import { collapseTerminal, isTerminalDockExpanded } from './dockState'
+import { collapseTerminal, isTerminalDockExpanded, useTerminalDock, useTerminalLaunch } from './dockState'
+import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { resolveTerminalGpuAcceleration } from './terminalGpu'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
 import { TerminalComposer, type ComposerSeed } from './TerminalComposer'
@@ -110,6 +111,7 @@ export default function TerminalView({
       displayServer: () => useSettings.getState().appInfo?.displayServer,
       customKey: (event) => terminalKeyForEvent(event),
       onFileLinkHover: fileLink.onLinkHover,
+      onFirstContent: () => finishLaunchOf(original.current.termId),
     })
     session.current = mounted
     return () => {
@@ -118,6 +120,12 @@ export default function TerminalView({
     }
   }, [targetId])
   useEffect(() => session.current?.setReady(ready), [ready])
+  // 启动中的 Agent 终端在出现第一屏内容前显示启动动效；退出或出错时立即结束，露出原因。
+  const launch = useTerminalLaunch(info.termId)
+  const launchFailed = Boolean(status.exit || status.error || status.attachFailed)
+  useEffect(() => {
+    if (launch && launchFailed) finishLaunchOf(info.termId)
+  }, [launch, launchFailed, info.termId])
   const focusedRef = useRef(focused)
   focusedRef.current = focused
   useEffect(() => {
@@ -234,6 +242,7 @@ export default function TerminalView({
   return (
     <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} data-terminal-input
       onFocusCapture={() => { if (visible && !focused) onFocusPane?.() }}>
+      {launch && !launchFailed && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
         {exitLabel && <span>{exitLabel}</span>}
         {status.attaching && <span>{t('正在接回终端…')}</span>}
@@ -415,4 +424,9 @@ export default function TerminalView({
       )}
     </div>
   )
+}
+
+function finishLaunchOf(termId: string): void {
+  const dock = useTerminalDock.getState()
+  dock.finishLaunch(dock.launches.find((launch) => launch.termId === termId)?.id)
 }

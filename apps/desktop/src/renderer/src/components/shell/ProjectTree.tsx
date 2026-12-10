@@ -24,12 +24,12 @@ import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
-import { PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
+import { LaunchingTerminalRow, PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
-import { useExpandedDraftTerminalId } from '../../features/terminal/dockState'
+import { useExpandedDraftTerminalId, useProjectLaunches } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
 
@@ -611,6 +611,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
   // 列表按原始会话比对：被偏好隐藏的会话也算已在列表中，不再占位。
   const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
+  const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [showAll, setShowAll] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -671,17 +672,18 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
+      {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
       {pendingTerminals.map((entry) => (
         <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
       ))}
 
-      {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && (
+      {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && !launches.length && (
         <div className="py-1.5 pl-(--qn-tree-title-start)">
           <Spinner label={t('加载对话…')} />
         </div>
       )}
 
-      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && !pendingTerminals.length && (
+      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && !pendingTerminals.length && !launches.length && (
         <button
           type="button"
           className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"

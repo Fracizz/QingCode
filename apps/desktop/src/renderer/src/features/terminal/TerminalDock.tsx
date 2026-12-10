@@ -24,6 +24,7 @@ import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, type TerminalFocusRequest } from './dockState'
+import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
 import { useTerminalShortcutBar } from './terminalShortcutBarState'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
@@ -151,10 +152,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   }, [targetId, scope, ready, open, reload])
 
   /** splitFrom 不为空时，新终端与该终端分屏并排。 */
-  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null) => {
+  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string) => {
     setBusy(true)
     setWarning(null)
     const dock = useTerminalDock.getState()
+    // Agent CLI 冷启动较慢：从这里到终端出现第一屏内容之间显示启动动效。
+    const launchId = requestLaunchId ?? (agent ? dock.startLaunch({ targetId, cwd, scope, agent: agent.kind }) : undefined)
     const termId = scope === projectScope ? undefined : crypto.randomUUID()
     // 先登记归属，切换对话后并行返回的 term.list 也能正确识别新标签。
     if (termId) dock.rememberOwner(targetId, termId, scope)
@@ -163,6 +166,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       const launch = agent ? terminalAgentLaunch(useSettings.getState().settings, targetId, agent) : undefined
       const info = await serverCall(targetId, 'term.open', { cwd, ...(termId ? { termId } : {}), ...(launch ? { agent: launch } : {}) })
       changes.current++
+      if (launchId) dock.bindLaunch(launchId, info.termId)
       dock.remember(scope, { activeId: info.termId })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
@@ -182,6 +186,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         setTerminals((previous) => [...previous.filter((tab) => tab.termId !== info.termId), info])
       }
     } catch (err) {
+      dock.finishLaunch(launchId)
       if (mounted.current) setWarning({ scope, message: translateMessage(friendlyError(err, t('新建终端失败'))) })
     } finally {
       if (mounted.current) setBusy(false)
@@ -194,7 +199,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     // 先消费请求，避免同一次点击在重新运行 effect 时重复建终端。
     if (useTerminalDock.getState().newRequest !== newRequest) return
     useTerminalDock.setState({ newRequest: null })
-    if (ready && !unsupported) void create(newRequest.agent)
+    if (ready && !unsupported) void create(newRequest.agent, null, newRequest.launchId)
+    else useTerminalDock.getState().finishLaunch(newRequest.launchId)
   }, [open, newRequest, scope, ready, loading, busy, unsupported, create])
 
   useEffect(() => {
@@ -259,6 +265,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   }
 
   const disabled = !ready || busy || loading || unsupported
+  const pendingLaunch = useTerminalDock((state) => state.launches.find((launch) => launch.scope === scope && !launch.termId))
   const settings = useSettings((state) => state.settings)
   const availability = useCodex((state) => state.agents[targetId])
   const launchable = terminalAgents(settings, targetId, availability)
@@ -621,8 +628,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         </Modal>
       )}
       <div ref={setPaneBox} className="relative min-h-0 flex-1">
-        {ready && loading && !tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
-        {!tabs.length && !(ready && loading) && !unsupported && (
+        {pendingLaunch ? (
+          // term.open 返回前盖住旧标签与空状态，点击后立即看到正在启动的 Agent。
+          <TerminalLaunchOverlay agent={pendingLaunch.agent} startedAt={pendingLaunch.startedAt} phase="connecting" className="z-30" />
+        ) : ready && loading && !tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
+        {!tabs.length && !(ready && loading) && !unsupported && !pendingLaunch && (
           <EmptyState>{ready ? t('点击新建终端，在当前项目中启动 shell。') : t('连接目标后可打开终端。')}</EmptyState>
         )}
         {tabs.map((info) => {
@@ -693,7 +703,10 @@ export function TerminalDock() {
 
   useEffect(() => {
     const { newRequest, focusRequest } = useTerminalDock.getState()
-    if (newRequest && newRequest.scope !== scope) useTerminalDock.setState({ newRequest: null })
+    if (newRequest && newRequest.scope !== scope) {
+      useTerminalDock.getState().finishLaunch(newRequest.launchId)
+      useTerminalDock.setState({ newRequest: null })
+    }
     if (focusRequest && focusRequest.scope !== scope) useTerminalDock.setState({ focusRequest: null })
   }, [scope])
 

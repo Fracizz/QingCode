@@ -40,6 +40,8 @@ export type TerminalSessionHooks = {
   onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>) => void
   /** 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。 */
   onFileLinkHover?: (hover: TerminalFileLinkHover | null) => void
+  /** 屏幕上第一次出现可见字符（不只是控制序列）时通知一次，界面据此结束启动动效。 */
+  onFirstContent?: () => void
 }
 
 export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number }
@@ -265,6 +267,18 @@ export function mountTerminalSession(
   })
   let lastSeq = 0
   let renderedSeq = 0
+  // 只在有人关心时逐次检查可见区域，找到第一个可见字符后不再检查。
+  let contentSeen = !hooks.onFirstContent
+  const checkContent = () => {
+    if (contentSeen || disposed) return
+    const buffer = terminal.buffer.active
+    for (let row = 0; row < terminal.rows; row++) {
+      if (!buffer.getLine(buffer.viewportY + row)?.translateToString(true).trim()) continue
+      contentSeen = true
+      hooks.onFirstContent?.()
+      return
+    }
+  }
   let savedSnapshot = { seq: 0, cols: 0, rows: 0 }
   let snapshotTimer: ReturnType<typeof setTimeout> | undefined
   let snapshotInFlight = false
@@ -486,6 +500,7 @@ export function mountTerminalSession(
         if (!current()) return
         renderedSeq = chunk.seq
         scheduleSnapshot()
+        checkContent()
       })
     }
     const onTerminalEvent = <T extends { termId: string }>(name: string, event: (payload: T) => void) =>
@@ -564,6 +579,7 @@ export function mountTerminalSession(
           terminal.write('', () => {
             if (!current()) return
             renderedSeq = replayedThrough
+            checkContent()
             update({ attaching: false, writable: result.alive && !status.exit })
             if (replay.historyLost && status.writable && status.supportsResize) repaint()
             else scheduleFit()
