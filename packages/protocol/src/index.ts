@@ -96,6 +96,8 @@ export type {
   ProjectFileEntry,
   ProjectFileList,
   ProjectFileChunk,
+  FsRepoCandidate,
+  FsRepoScan,
   GitFileStatus,
   GitBranchStatus,
   GitStatusResult,

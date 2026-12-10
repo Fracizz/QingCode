@@ -37,6 +37,7 @@
 | [T50](tasks/T50-agent-project-management.md) | 通过远程对话查询、添加和移除电脑项目 | 已接入，待 Windows、SSH 和手机实机验收 |
 | [T51](tasks/T51-terminal-output.md) | 桌面终端输出定位源码与复制可见输出 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | [T52](tasks/T52-agent-terminal-mode.md) | Agent 终端对话模式（按连接 × Agent 默认方式）、电脑与手机互相接管、终端附件与长文本 | 已实现，待三种 Agent 在 Windows 本机、Linux SSH 与手机实机验收 |
+| [T53](tasks/T53-project-groups.md) | 项目组：按物理父目录组织多个仓库，参考 Orca 项目组与目录工作空间 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

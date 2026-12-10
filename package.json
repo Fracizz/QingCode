@@ -14,7 +14,7 @@
     "build": "pnpm build:server && pnpm --filter @qn/desktop build",
     "package": "pnpm build && pnpm --filter @qn/desktop package",
     "check": "pnpm typecheck && pnpm test",
-    "icons": "electron scripts/render-icons.cjs"
+    "icons": "pnpm --filter @qn/desktop exec electron ../../scripts/render-icons.cjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

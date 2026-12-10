@@ -36,8 +36,25 @@ function buildIco(images) {
   return Buffer.concat([header, dir, ...images.map((x) => x.png)])
 }
 
+// 外框描边按目标尺寸换算：≤128px 固定 1 物理像素（母版 4 单位缩到小图只剩零点几像素，会发虚或消失），
+// 更大尺寸沿用母版 4 单位（256px 为 2 像素）。描边居中在内缩半宽处，整体落在底块内侧。
+const BORDER_RE = /<rect data-border=""[^>]*\/>/
+if (!BORDER_RE.test(svg)) throw new Error('branding/icon.svg 缺少 data-border 描边元素')
+function svgForSize(size) {
+  const w = size <= 128 ? 512 / size : 4
+  const h = w / 2
+  const border = BORDER_RE.exec(svg)[0]
+    .replace(/ x="[^"]*"/, ` x="${h}"`)
+    .replace(/ y="[^"]*"/, ` y="${h}"`)
+    .replace(/ width="[^"]*"/, ` width="${512 - w}"`)
+    .replace(/ height="[^"]*"/, ` height="${512 - w}"`)
+    .replace(/ rx="[^"]*"/, ` rx="${112 - h}"`)
+    .replace(/ stroke-width="[^"]*"/, ` stroke-width="${w}"`)
+  return svg.replace(BORDER_RE, border).replace('<svg ', `<svg width="${size}" height="${size}" `)
+}
+
 async function render(win, size) {
-  const html = `<html><body style="margin:0;background:transparent">${svg.replace('<svg ', `<svg width="${size}" height="${size}" `)}</body></html>`
+  const html = `<html><body style="margin:0;background:transparent">${svgForSize(size)}</body></html>`
   await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
   win.setContentSize(size, size)
   await new Promise((r) => setTimeout(r, 150))

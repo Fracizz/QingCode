@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTargetDisabled, t } from '@qn/codex-client'
+import type { FsRepoScan } from '@qn/protocol'
 import { LOCAL_TARGET, type AgentKind, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
@@ -19,6 +20,8 @@ import { TitleBar } from './components/shell/TitleBar'
 import { TargetForm } from './components/TargetForm'
 import { targetDisplayName } from './components/targetName'
 import { TrustProjectDialog } from './components/TrustProjectDialog'
+import { ImportProjectGroupDialog, type ProjectImportChoice } from './components/ImportProjectGroupDialog'
+import { scanProjectRepos } from './lib/projectGroups'
 import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { installAgentUiEvents } from './features/agentctl/agentUiEvents'
@@ -130,6 +133,12 @@ export default function App() {
     path: string
     name?: string
     fromCreateDialog: boolean
+  } | null>(null)
+  // 所选目录下有多个仓库时，改为询问导入方式。
+  const [pendingGroup, setPendingGroup] = useState<{
+    project: NonNullable<typeof pendingProject>
+    scan: FsRepoScan
+    regroup: boolean
   } | null>(null)
 
   const [targetForm, setTargetForm] = useState<{
@@ -401,10 +410,14 @@ export default function App() {
   const revealProject = ({ targetId, id }: Project) => {
     useUi.getState().revealThreadList({ targetId, projectId: id, threadKey: null, focusProject: true })
   }
-  const saveProject = async (project: NonNullable<typeof pendingProject>, trusted?: boolean) => {
-    const { targetId, path, name, fromCreateDialog } = project
+  const saveProject = async (
+    project: NonNullable<typeof pendingProject>,
+    trusted?: boolean,
+    save: () => Promise<Project | null> = () => useProjects.getState().add(project.targetId, project.path, trusted, project.name),
+  ) => {
+    const { targetId, fromCreateDialog } = project
     if (fromCreateDialog) setSavingProject(true)
-    const saved = await useProjects.getState().add(targetId, path, trusted, name)
+    const saved = await save()
     if (fromCreateDialog) setSavingProject(false)
     if (saved) {
       if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
@@ -433,15 +446,48 @@ export default function App() {
         : projectListOf(useProjects.getState(), targetId).projects
       const trimmed = path.trim()
       const savedPath = trimmed.replace(/[\\/]+$/, '') || trimmed
-      const existing = projects.some((item) => item.path === savedPath)
-      // 已保存的项目由后端保留当时的信任状态。
-      if (existing) await saveProject(project)
-      else setPendingProject(project)
+      const existing = projects.find((item) => item.path === savedPath)
+      // 已保存的普通项目直接打开，由后端保留当时的信任状态。
+      if (existing && !existing.group) {
+        await saveProject(project)
+        return
+      }
+      // 新目录或已有项目组先扫描子仓库；旧 daemon 不支持扫描时按普通项目处理。
+      const scan = await scanProjectRepos(targetId, savedPath)
+      if (scan && !scan.isRepo && scan.repos.length >= (existing ? 1 : 2)) {
+        setPendingGroup({ project, scan, regroup: Boolean(existing) })
+      } else if (existing) {
+        await saveProject(project)
+      } else {
+        setPendingProject(project)
+      }
     } catch (err) {
       setProjectSaveError(friendlyError(err, t('加载项目失败')))
     } finally {
       if (fromCreateDialog) setSavingProject(false)
     }
+  }
+
+  const importProjects = async (project: NonNullable<typeof pendingProject>, choice: ProjectImportChoice) => {
+    const { targetId, name } = project
+    const store = useProjects.getState()
+    const trimmed = project.path.trim()
+    const groupPath = trimmed.replace(/[\\/]+$/, '') || trimmed
+    if (choice.mode === 'folder') return saveProject(project, choice.trusted)
+    if (choice.mode === 'group') {
+      return saveProject(project, choice.trusted, () => store.importGroup({
+        targetId, path: groupPath, trusted: choice.trusted, memberPaths: choice.memberPaths, ...(name ? { name } : {}),
+      }))
+    }
+    // 分别添加：已保存的项目不传信任选择，沿用原状态；每次添加都会打开该项目，最后停在最后一个。
+    return saveProject(project, choice.trusted, async () => {
+      const known = new Set(projectListOf(useProjects.getState(), targetId).projects.map(({ path }) => path))
+      let last: Project | null = null
+      for (const path of choice.memberPaths) {
+        last = await useProjects.getState().add(targetId, path, known.has(path) ? undefined : choice.trusted) ?? last
+      }
+      return last
+    })
   }
 
   return (
@@ -635,6 +681,17 @@ export default function App() {
           onConfirm={(path) => {
             useUi.getState().closeDirectoryPicker()
             void confirmProject(pickerTargetId, path, false)
+          }}
+        />
+      )}
+      {pendingGroup && (
+        <ImportProjectGroupDialog
+          scan={pendingGroup.scan}
+          regroup={pendingGroup.regroup}
+          onClose={() => setPendingGroup(null)}
+          onChoose={(choice) => {
+            setPendingGroup(null)
+            void importProjects(pendingGroup.project, choice)
           }}
         />
       )}

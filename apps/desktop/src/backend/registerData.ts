@@ -7,6 +7,7 @@ import {
   readProjects,
   removeProject,
   upsertProject,
+  upsertProjectGroup,
   writeProjects,
 } from './projectStore'
 import { RouterError, type BackendRouter } from './router'
@@ -74,10 +75,12 @@ export function registerDataMethods(router: BackendRouter): void {
     const name = typeof p.name === 'string' ? p.name : undefined
     const trusted = typeof p.trusted === 'boolean' ? p.trusted : undefined
     const hidden = typeof p.hidden === 'boolean' ? p.hidden : undefined
+    // 只支持移出项目组；加入项目组走 projects.importGroup，由它校验目录关系。
+    const groupId = p.groupId === null ? null : undefined
     const current = await readProjects(backendConfig.userData)
     const { projects, project } = upsertProject(
       current,
-      { id, targetId, name, path, trusted, hidden },
+      { id, targetId, name, path, trusted, hidden, groupId },
       createProjectId()
     )
     if (trusted === false) {
@@ -86,6 +89,33 @@ export function registerDataMethods(router: BackendRouter): void {
     }
     await writeProjects(backendConfig.userData, projects)
     return project
+  }))
+
+  router.register('projects.importGroup', (params) => withProjectMutation(async () => {
+    const p = asRecord(params)
+    const targetId = typeof p.targetId === 'string' ? p.targetId.trim() : ''
+    const path = typeof p.path === 'string' ? p.path.trim() : ''
+    const memberPaths = Array.isArray(p.memberPaths)
+      ? p.memberPaths.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      : []
+    if (targetId === '') throw new RouterError('invalid_params', '目标不能为空')
+    if (path === '') throw new RouterError('invalid_params', '项目路径不能为空')
+    if (typeof p.trusted !== 'boolean') throw new RouterError('invalid_params', '缺少信任选择')
+    if (!(await readTargets(backendConfig.userData)).some((target) => target.id === targetId)) {
+      throw new RouterError('not_found', '目标不存在')
+    }
+    const current = await readProjects(backendConfig.userData)
+    let result: ReturnType<typeof upsertProjectGroup>
+    try {
+      result = upsertProjectGroup(current, {
+        targetId, path, trusted: p.trusted, memberPaths,
+        ...(typeof p.name === 'string' ? { name: p.name } : {}),
+      }, createProjectId)
+    } catch (error) {
+      throw new RouterError('invalid_params', error instanceof Error ? error.message : String(error))
+    }
+    await writeProjects(backendConfig.userData, result.projects)
+    return { group: result.group, members: result.members }
   }))
 
   router.register('projects.remove', async (params) => {

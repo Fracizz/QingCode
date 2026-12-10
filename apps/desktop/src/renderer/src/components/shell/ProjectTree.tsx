@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
@@ -7,6 +7,7 @@ import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
 import { moveId, type ListPlacement } from '../../lib/listOrder'
+import { splitProjectGroups } from '../../lib/projectGroups'
 import { sortByRecency } from '../../lib/projectRecency'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
@@ -64,9 +65,11 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
 }) {
   const allProjects = useProjects((s) => projectListOf(s, target.id).projects)
   const projects = useMemo(() => allProjects.filter((project) => !project.hidden), [allProjects])
+  // 项目组成员显示在项目组下面，只有顶层项目参与排序。
+  const { topLevel, membersOf } = useMemo(() => splitProjectGroups(projects), [projects])
   const move = useProjects((s) => s.move)
   const pinned = useProjects((s) => s.pinned)
-  const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
+  const ordered = recency ? sortByRecency(topLevel, recency, pinned) : topLevel
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: pinned.includes(project.id) ? 1 : 0,
   })), useProjectMove(target.id, ordered, recency, move, onManualSort))
@@ -76,7 +79,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
-          onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
+          onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} members={membersOf.get(project.id)} />
       ))}
     </div>
   )
@@ -94,9 +97,10 @@ export function MixedProjectTree({ targets, hostActions, recency, onManualSort, 
   const projects = useProjects(useShallow((state) =>
     mixedProjectsOf(state, [...targetById.keys()]).filter((project) => !project.hidden),
   ))
+  const { topLevel, membersOf } = useMemo(() => splitProjectGroups(projects), [projects])
   const move = useProjects((s) => s.moveMixed)
   const pinned = useProjects((s) => s.pinned)
-  const ordered = recency ? sortByRecency(projects, recency, pinned) : projects
+  const ordered = recency ? sortByRecency(topLevel, recency, pinned) : topLevel
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: pinned.includes(project.id) ? 1 : 0,
   })), useProjectMove(null, ordered, recency, move, onManualSort))
@@ -105,7 +109,7 @@ export function MixedProjectTree({ targets, hostActions, recency, onManualSort, 
     <div className="qn-project-tree pb-1">
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
-          onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} />
+          onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} members={membersOf.get(project.id)} />
       ))}
     </div>
   )
@@ -164,7 +168,7 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   )
 }
 
-function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenProject, hostActions }: {
+function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenProject, hostActions, members }: {
   project: Project
   target: Target
   index: number
@@ -172,6 +176,8 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
+  /** 项目组的成员，缩进显示在项目组的对话列表下面 */
+  members?: readonly Project[]
 }) {
   const targetId = target.id
   const targetState = useTargets((s) => s.states[targetId]?.state ?? 'idle')
@@ -289,6 +295,15 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
       <Collapse id={listId} open={expanded} animate={!reveal}>
         <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
+        {members && members.length > 0 && (
+          // 成员同在一台目标机上，不再重复显示主机标签；组内不支持拖动排序。
+          <div className="qn-project-group-members mt-1" role="group" aria-label={t('{name} 中的项目', { name: project.name })}>
+            {members.map((member, memberIndex) => (
+              <ProjectBranch key={member.id} project={member} target={target} index={memberIndex}
+                onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} />
+            ))}
+          </div>
+        )}
       </Collapse>
       {worktreesOpen && <WorktreeDialog project={project} onClose={() => setWorktreesOpen(false)} onNewDraft={async (worktree, label) => {
         if (useTargets.getState().selectedId !== targetId) onSelectTarget(targetId)
@@ -353,6 +368,7 @@ function ProjectRow({
   const setTrusted = useProjects((s) => s.setTrusted)
   const remove = useProjects((s) => s.remove)
   const setHidden = useProjects((s) => s.setHidden)
+  const leaveGroup = useProjects((s) => s.leaveGroup)
   const [menuOpen, setMenuOpen] = useState(false)
   const [manageThreadsOpen, setManageThreadsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -428,6 +444,7 @@ function ProjectRow({
       >
         <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        {project.group && <FolderTree size={12} className="shrink-0 text-qn-dim" aria-label={t('项目组')} />}
         {showRunningDot && <span className="sr-only">{runningLabel}</span>}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover/project:flex group-has-focus-visible/project:flex">
@@ -501,6 +518,11 @@ function ProjectRow({
                 onSelect={() => void setTrusted(project, true)}
               >
                 {t('信任项目')}
+              </MenuItem>
+            )}
+            {project.groupId && (
+              <MenuItem icon={<FolderOutput size={14} />} data-qn-tip={t('项目保留，回到顶层显示')} onSelect={() => void leaveGroup(project)}>
+                {t('移出项目组')}
               </MenuItem>
             )}
             <MenuSeparator />

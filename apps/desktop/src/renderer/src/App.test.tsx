@@ -523,6 +523,87 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
   }
 })
 
+it('选中包含多个仓库的目录时可作为项目组导入，成员显示在项目组下面', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalProjects = useProjects.getState()
+  const originalTrust = useProjectTrust.getState()
+  const originalCodex = useCodex.getState()
+  const originalUi = useUi.getState()
+  const stored = Object.entries(localStorage)
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  let projects: Project[] = []
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    const request = params as { method?: string; params?: { path?: string } } | undefined
+    if (method === 'server.req' && request?.method === 'fs.findRepos') {
+      return { path: '/projects', isRepo: false, truncated: false, repos: [
+        { path: '/projects/api', name: 'api', depth: 1 },
+        { path: '/projects/web', name: 'web', depth: 1 },
+      ] }
+    }
+    if (method === 'projects.importGroup') {
+      const input = params as { targetId: string; path: string; trusted: boolean; memberPaths: string[] }
+      const group: Project = { id: 'group', targetId: input.targetId, name: 'projects', path: input.path, lastOpenedAt: 2, trusted: input.trusted, group: true }
+      const members = input.memberPaths.map((path, index): Project => ({
+        id: `member-${index}`, targetId: input.targetId, name: path.split('/').at(-1)!, path, lastOpenedAt: 1, trusted: input.trusted, groupId: 'group',
+      }))
+      projects = [group, ...members]
+      return { group, members }
+    }
+    if (method === 'projects.list') return projects
+    return fallback(method, params)
+  })
+  useTargets.setState({
+    targets: [LOCAL_TARGET], loaded: true, selectedId: LOCAL_TARGET.id, prompts: [], notice: null, sidebarIds: [],
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, load: vi.fn(async () => undefined),
+  })
+  useProjects.setState({ byTarget: {}, selectedId: null })
+  useUi.setState({ sidebarCollapsed: false, directoryPickerOpen: false, directoryPickerTarget: null, threadListReveal: null })
+  localStorage.setItem('qn-first-run-complete', '1')
+  const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (parent: ParentNode, label: string) => [...parent.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label)!
+  const dialog = (title: string) => [...document.querySelectorAll('[role="dialog"]')]
+    .find((item) => item.querySelector('h2')?.textContent === title)!
+
+  try {
+    await act(() => root.render(<App />))
+    await act(() => useUi.getState().openDirectoryPicker(LOCAL_TARGET.id))
+    await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
+    expect(dialog('信任此项目？')).toBeUndefined()
+    const groupDialog = dialog('添加项目组？')
+    expect(groupDialog.textContent).toContain('api')
+    await act(() => button(groupDialog, '信任').click())
+    expect(rpc).toHaveBeenCalledWith('projects.importGroup', {
+      targetId: LOCAL_TARGET.id, path: '/projects', trusted: true, memberPaths: ['/projects/api', '/projects/web'],
+    })
+    expect(useProjects.getState().selectedId).toBe('group')
+    expect(useCodex.getState().currentCwd).toBe('/projects')
+    const members = host.querySelector('[role="group"][aria-label="projects 中的项目"]')
+    expect(members?.textContent).toContain('api')
+    expect(members?.textContent).toContain('web')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    useTargets.setState(originalTargets, true)
+    useProjects.setState(originalProjects, true)
+    useProjectTrust.setState(originalTrust, true)
+    useCodex.setState(originalCodex, true)
+    useUi.setState(originalUi, true)
+    localStorage.clear()
+    stored.forEach(([key, value]) => localStorage.setItem(key, value))
+    rpc.mockImplementation(fallback)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', async (option) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

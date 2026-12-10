@@ -5,9 +5,13 @@
      图形宽约占底块 64%。按面积质心而非外框居中：质心落在 (256,253)，水平居中、略高于几何中心（视觉中心），
      因此光标条一侧右边距 86 小于左边距 100，下边距 120 大于上边距 102。改几何后需重新核算质心。
      颜色：底块 #0E0F11 比标题栏 #141414 略深，应用内仍能看出底块；青色 #4ECDB5 即主题 token --color-qn-brand。
+     外框描边：底块与 Win11 深色任务栏、深色壁纸几乎同色，轮廓会消失，因此在底块内侧加一圈 16% 白色细描边（内缩，不改尺寸），
+     浅色背景上它落在黑底块里不可见。母版宽 4 单位（256px 时 2 物理像素）；pnpm icons 在 ≤128px 时按尺寸改为 1 物理像素，
+     避免小图标描边发虚。Android 自适应图标会被启动器按形状裁切，不加描边。
      改动后运行 pnpm icons 重新生成各平台图标，并同步 Logo.tsx、index.html 进场页和 Android 自适应图标。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <rect width="512" height="512" rx="112" fill="#0E0F11"/>
+  <rect data-border="" x="2" y="2" width="508" height="508" rx="110" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="4"/>
   <path fill="#4ECDB5" d="M256 391.58A145 145 0 1 1 376.08 309H310.24A90 90 0 1 0 256 336.33Z"/>
   <rect x="276" y="329" width="150" height="52" rx="11" fill="#FFFFFF"/>
 </svg>

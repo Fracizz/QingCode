@@ -262,4 +262,6 @@ export default {
   '停止后台任务失败': 'Failed to stop the background task',
   '当前对话不支持回滚文件': 'This session does not support rewinding files',
   '更新项目显示状态失败': 'Failed to update project visibility',
+  '添加项目组失败': 'Failed to add the project group',
+  '移出项目组失败': 'Failed to remove the project from its group',
 } satisfies Record<string, string>

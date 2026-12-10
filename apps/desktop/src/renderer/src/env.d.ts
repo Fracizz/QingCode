@@ -2,6 +2,7 @@
 
 import type { FileDownloadProgress } from '../../shared/backendApi'
 import type { BrowserPreviewApi } from '../../shared/browserPreview'
+import type { LocalFileOpenMode, LocalFileOpenResult } from '../../shared/localFileOpen'
 import type { AppUpdatesApi } from '../../shared/appUpdates'
 import type { TerminalClipboardPayload, TerminalLocalFile } from '../../shared/terminalClipboard'
 
@@ -14,6 +15,8 @@ declare global {
       readTerminalLocalFile?(path: string): Promise<TerminalLocalFile>
       saveTerminalText?(name: string, text: string): Promise<boolean>
       openExternalLink(href: string): Promise<boolean>
+      /** 本机文件用默认程序打开或在文件管理器中显示；仅用于本机目标。 */
+      openLocalPath?(path: string, mode: LocalFileOpenMode): Promise<LocalFileOpenResult>
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>
       downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>

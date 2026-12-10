@@ -22,6 +22,7 @@ import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerAppMetricsHandler } from './appMetrics'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
+import { registerLocalFileOpen } from './localFileOpen'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
 import { BackendRestartThrottle } from './restartGuard'
 
@@ -294,6 +295,7 @@ function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
+  registerLocalFileOpen(() => win)
   // 防休眠：renderer 在有对话轮次或 Agent 终端工作期间发 true（每 2 分钟重发），否则发 false；
   // 主进程只负责持有/释放，10 分钟没收到 true 自动释放。
   ipcMain.on('power:setKeepAwake', (event, active: unknown) => {

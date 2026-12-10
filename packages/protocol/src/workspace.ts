@@ -109,7 +109,10 @@ export type FsChangedEvt = { paths: string[] }
 
 export type ProjectFileEntry = { path: string; name: string; kind: 'dir' | 'file'; size: number; mtimeMs: number }
 export type ProjectFileList = { entries: ProjectFileEntry[]; truncated: boolean }
-export type ProjectFileChunk = { content: string; length: number; size: number; version: string }
+export type FsRepoCandidate = { path: string; name: string; depth: number }
+/** isRepo：所选目录自身就是 Git 仓库；truncated：达到数量或时间上限，结果不完整 */
+export type FsRepoScan = { path: string; isRepo: boolean; repos: FsRepoCandidate[]; truncated: boolean }
+export type ProjectFileChunk ={ content: string; length: number; size: number; version: string }
 
 export function isProjectCredentialFile(name: string): boolean {
   // CODEX_HOME 可指向任意目录，不能只检查默认的 .codex。
@@ -177,6 +180,8 @@ export interface WorkspaceMethods {
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
+  /** 扫描父目录下的 Git 仓库，供添加项目组时选择；不跟随符号链接，进入仓库后不再向下 */
+  'fs.findRepos': { params: { path: string; maxDepth?: number; limit?: number }; result: FsRepoScan }
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }

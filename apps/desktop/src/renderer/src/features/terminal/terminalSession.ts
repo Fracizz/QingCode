@@ -16,6 +16,7 @@ import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
 import { createTerminalPathExistence } from './terminalPathExistence'
+import { terminalFileLinkGesture } from './terminalFileLinkActions'
 import { terminalBufferText, terminalFileLinks, terminalOscFileLocation, visibleTerminalOutput } from './terminalOutput'
 import { formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
 import { isTerminalAgentForeground, terminalKeyAction, terminalNewlineSequence } from './terminalKeys'
@@ -38,13 +39,18 @@ export type TerminalSessionHooks = {
   customKey?: (event: KeyboardEvent) => TerminalKeyInput | null
   /** 附件路径成功粘贴进终端后通知界面记入附件列表。 */
   onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>) => void
-  /** 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。 */
+  /**
+   * 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。
+   * 单击链接时带 pinned，卡片立即出现并保持到点击别处、按 Esc 或滚动。
+   */
   onFileLinkHover?: (hover: TerminalFileLinkHover | null) => void
+  /** Shift+Ctrl（macOS Shift+⌘）单击文件链接：交给运行 QingCode 的电脑上的默认程序。 */
+  onFileLinkSystemOpen?: (location: FileLocation) => void
   /** 屏幕上第一次出现可见字符（不只是控制序列）时通知一次，界面据此结束启动动效。 */
   onFirstContent?: () => void
 }
 
-export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number }
+export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number; pinned?: boolean }
 
 export type { TerminalKeyInput } from './terminalKeySender'
 
@@ -244,8 +250,12 @@ export function mountTerminalSession(
     appSelection = ''
     reportSelection()
   }
+  // 记下左键按下位置，抬起时移动过就算拖选，不弹出链接卡片。
+  let pointerDownAt: { x: number; y: number } | null = null
   const onPointerDown = (event: MouseEvent) => {
-    if (event.button === 0) clearAppSelection()
+    if (event.button !== 0) return
+    pointerDownAt = { x: event.clientX, y: event.clientY }
+    clearAppSelection()
   }
   const onPointerUp = (event: MouseEvent) => {
     if (event.button === 0) lastPointerUp = Date.now()
@@ -359,13 +369,18 @@ export function mountTerminalSession(
     })
   }
 
-  /** Ctrl/Cmd+单击打开终端里的文件；与正文路径识别共用同一手势与目录检查。 */
+  /**
+   * 终端里的文件链接（OSC 8 与正文路径共用）：单击弹出操作卡片，Ctrl/Cmd+单击在应用内打开，
+   * Shift+Ctrl/Cmd+单击用默认程序打开。有选区或拖选时不响应。
+   */
   const openTerminalFile = (event: MouseEvent, location: FileLocation) => {
-    if (!onOpenFile) return
-    const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
-    if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
+    if (!onOpenFile || !visible || terminal.hasSelection()) return
+    const gesture = terminalFileLinkGesture(event, window.qn?.platform === 'darwin', pointerDownAt)
+    if (!gesture) return
     event.preventDefault()
-    openFileLocation(location)
+    if (gesture === 'open') openFileLocation(location)
+    else if (gesture === 'system') hooks.onFileLinkSystemOpen?.(location)
+    else hooks.onFileLinkHover?.({ location, x: event.clientX, y: event.clientY, pinned: true })
   }
 
   function hoverFileLink(event: MouseEvent, location: FileLocation | null) {
