@@ -143,6 +143,8 @@ export const ROAMING_GRACE_MS = 15 * 1000
 /** 输出静止这么久且启动满 ROAMING_MIN_AGE_MS 才视为可输入。 */
 export const ROAMING_QUIET_MS = 1000
 export const ROAMING_MIN_AGE_MS = 2000
+/** 已画出 Claude 输入提示符时只等一轮重绘，免受启动后状态栏刷新影响。 */
+export const ROAMING_PROMPT_QUIET_MS = 300
 /** 输入 `/cd` 与回车之间的间隔：一次写入会被 CLI 当作粘贴，回车只换行不提交。 */
 export const ROAMING_SUBMIT_DELAY_MS = 300
 /** 等待切换确认的上限，超时结束该进程并在目标目录正常启动。 */
@@ -195,6 +197,13 @@ export function roamingCdCommand(cwd: string): string | null {
 /** CLI 界面是否已渲染出可见文字（输出里除控制序列外还有内容）。 */
 export function hasVisibleText(plain: string): boolean {
   return compact(plain).length > 0
+}
+
+/** Claude 欢迎屏已经绘制输入区时，启动阶段无需等满通用的静止时间。 */
+export function hasRoamingInputPrompt(plain: string): boolean {
+  const text = compact(plain)
+  const banner = text.lastIndexOf('claudecode')
+  return banner >= 0 && text.indexOf('❯', banner) >= 0 && !isTrustPrompt(plain)
 }
 
 /** 专用空目录的首次信任提示；只在该目录自动确认，目标项目的信任提示交给用户。 */

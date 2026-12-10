@@ -1,7 +1,7 @@
 import type { TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
@@ -85,6 +85,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
+  const tabMenuId = useId()
   // Agent 正在工作时关闭会中断它，先确认；记下要关闭的终端与正在工作的标签名。
   const [confirmClose, setConfirmClose] = useState<{ termIds: string[]; label: string } | null>(null)
   const mounted = useRef(false)
@@ -392,6 +393,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     const label = tabLabel(info)
     const active = info.termId === activeId
     const group = splitGroupOf(splits, info.termId)
+    const prewarmStatusId = info.prewarmed ? `${tabMenuId}-${info.termId}-prewarmed` : undefined
     return (
       <ContextMenu.Root key={info.termId}>
       <ContextMenu.Trigger asChild>
@@ -433,7 +435,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
           aria-pressed={active}
           aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
-          // prewarmed 只由 daemon 在领取到已启动、仍存活的预热终端时置位。它只对排查有用，放在提示里，标签上不常驻图标。
           data-qn-tip={info.prewarmed ? t('{name}（由预热终端打开）', { name: label }) : label}
           onClick={() => focusPane(info.termId)}
           onKeyDown={(event) => {
@@ -472,7 +473,16 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         </IconButton>
       </div>
       </ContextMenu.Trigger>
-      <ContextMenuContent aria-label={t('终端标签操作')}>
+      <ContextMenuContent aria-label={t('终端标签操作')} aria-describedby={prewarmStatusId}>
+        {prewarmStatusId && (
+          <>
+            <ContextMenu.Label id={prewarmStatusId} className="flex select-none items-center gap-2.5 px-2.5 py-1.5 text-ui-sm text-qn-muted">
+              <CircleCheck size={14} className="shrink-0 text-qn-ok" aria-hidden />
+              {t('预热成功')}
+            </ContextMenu.Label>
+            <ContextMenuSeparator />
+          </>
+        )}
         <ContextMenuItem icon={<Columns2 size={14} />} disabled={disabled || (group?.ids.length ?? 1) >= MAX_SPLIT_PANES}
           onSelect={() => { focusPane(info.termId); void create(undefined, info.termId) }}>{t('拆分并新建终端')}</ContextMenuItem>
         {group && (

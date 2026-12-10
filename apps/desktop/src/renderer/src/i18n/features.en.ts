@@ -840,6 +840,7 @@ export default {
   '在终端中启动 Agent': 'Start an agent in the terminal',
   '在终端中启动 {agent}': 'Start {agent} in the terminal',
   '{name}（由预热终端打开）': '{name} (opened from a prewarmed terminal)',
+  '预热成功': 'Prewarmed successfully',
   '预热': 'Prewarmed',
   '已跳过无法上传的项目（如文件夹）：{names}': 'Skipped items that can’t be uploaded (such as folders): {names}',
   '附件路径包含无法安全粘贴的字符': 'The attachment path contains characters that can’t be pasted safely',

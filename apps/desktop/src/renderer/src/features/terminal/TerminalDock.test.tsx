@@ -297,7 +297,7 @@ it('分屏组同时显示多块终端，可移出分屏，关闭一块时焦点�
   }
 })
 
-it('终端标签右键菜单可关闭右侧与其他终端', async () => {
+it('终端标签右键菜单标识预热结果，并可关闭右侧与其他终端', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const codex = useCodex.getState()
   const targets = useTargets.getState()
@@ -307,7 +307,8 @@ it('终端标签右键菜单可关闭右侧与其他终端', async () => {
     backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
     cols: 80, rows: 24, startedAt: 1,
   }
-  const tabs = ['a', 'b', 'c'].map((termId, index) => ({ ...base, termId, startedAt: index + 1 }))
+  const tabs: TermInfo[] = ['a', 'b', 'c'].map((termId, index) => ({ ...base, termId, startedAt: index + 1 }))
+  tabs[1]!.prewarmed = true
   request.mockImplementation(async (_targetId, method, params) => {
     if (method === 'term.list') return { terminals: [...tabs] }
     if (method === 'term.close') {
@@ -321,10 +322,21 @@ it('终端标签右键菜单可关闭右侧与其他终端', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const pick = async (tab: string, item: string) => {
+  const prewarmedTab = 'sh 2（由预热终端打开）'
+  const pick = async (tab: string, item: string, prewarmed: boolean) => {
     const trigger = host.querySelector(`button[data-qn-tip="${tab}"]`)!.parentElement!
     await act(() => trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
-    const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === item)!
+    const menu = document.querySelector('[role="menu"][aria-label="终端标签操作"]')!
+    const statusId = menu.getAttribute('aria-describedby')
+    expect(menu.textContent?.includes('预热成功')).toBe(prewarmed)
+    if (prewarmed) {
+      expect(menu.firstElementChild?.id).toBe(statusId)
+      expect(menu.firstElementChild?.textContent).toBe('预热成功')
+      expect(menu.firstElementChild?.matches('[role="menuitem"], [tabindex]')).toBe(false)
+    } else {
+      expect(statusId).toBeNull()
+    }
+    const entry = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === item)!
     await act(() => entry.click())
   }
   const closed = () => request.mock.calls.filter(([, method]) => method === 'term.close').map(([, , params]) => (params as { termId: string }).termId)
@@ -333,11 +345,11 @@ it('终端标签右键菜单可关闭右侧与其他终端', async () => {
     await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
     await act(() => dock.toggle())
     await act(async () => { await vi.dynamicImportSettled() })
-    await pick('sh 2', '关闭右侧终端')
+    await pick(prewarmedTab, '关闭右侧终端', true)
     expect(closed()).toEqual(['c'])
-    await pick('sh 1', '关闭其他终端')
+    await pick('sh 1', '关闭其他终端', false)
     expect(closed()).toEqual(['c', 'b'])
-    expect(host.querySelector('button[data-qn-tip="sh 2"]')).toBeNull()
+    expect(host.querySelector(`button[data-qn-tip="${prewarmedTab}"]`)).toBeNull()
     expect(host.querySelector('button[data-qn-tip="sh 1"]')).not.toBeNull()
   } finally {
     await act(() => root.unmount())
