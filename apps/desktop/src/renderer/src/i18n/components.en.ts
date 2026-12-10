@@ -876,4 +876,10 @@ export default {
   '读取资源占用失败': 'Failed to read resource usage',
   '资源占用': 'Resource usage',
   '{count} 秒后刷新': 'Refresh in {count}s',
+  '预览 {path}': 'Preview {path}',
+  '下载 {path}': 'Download {path}',
+  '在应用内打开': 'Open in app',
+  '图片操作': 'Image actions',
+  '查看大图': 'View larger',
+  '图片另存为…': 'Save image as…',
 } satisfies Record<string, string>

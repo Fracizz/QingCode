@@ -1,11 +1,17 @@
 import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
+import { ContextMenu } from 'radix-ui'
+import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, markdownPreview, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, isHtmlPath, markdownPreview, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
 import { openFile } from '../features/workspace/openers'
+import { downloadProjectFile } from '../features/workspace/download'
+import { copyText } from '../lib/clipboard'
+import { useTargets } from '../store/targets'
+import { ContextMenuContent, ContextMenuItem } from './primitives'
 import { serverCall } from '../features/workspace/serverCall'
 import { langFromClassName } from '../lib/highlight'
 import { CodeBlock } from './CodeBlock'
@@ -48,10 +54,40 @@ function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
   if (preview) return children ?? <span>{label}</span>
   if (src === undefined) return <span>{children ?? label}</span>
   if (src === null) return <UnavailableImage label={label} />
-  if (children != null) return <MessageImage src={src} label={label}>{children}</MessageImage>
+  // 另存为按原文件下载，避免重新编码；右键可复制目标机上的路径。
+  const fullPath = `${SANDBOX_IMAGE_ROOT}/${path}`
+  const save = () => void downloadProjectFile(targetId, SANDBOX_IMAGE_ROOT, fullPath)
+  if (children != null) return <MessageImage src={src} label={label} onSave={save} path={fullPath}>{children}</MessageImage>
   return linked
     ? <img src={src} alt={label} onError={() => setSrc(null)} />
-    : <MessageImage src={src} label={label} inline onImageError={() => setSrc(null)} />
+    : <MessageImage src={src} label={label} inline onSave={save} path={fullPath} onImageError={() => setSrc(null)} />
+}
+
+/** 沙箱里的非图片文件（PDF、压缩包、HTML 等）：单击下载到本机，HTML 在应用内预览，右键提供其余操作。 */
+function SandboxFileLink({ targetId, path, children }: { targetId: string; path: string; children: ReactNode }) {
+  const fullPath = `${SANDBOX_IMAGE_ROOT}/${path}`
+  const html = isHtmlPath(path)
+  const download = (openAfterDownload = false) => void downloadProjectFile(targetId, SANDBOX_IMAGE_ROOT, fullPath, openAfterDownload)
+  const openInApp = () => openFile({ targetId, path: fullPath, ...(html ? { preview: true } : {}) })
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <button type="button" data-qn-tip={html ? t('预览 {path}', { path: fullPath }) : t('下载 {path}', { path: fullPath })}
+          className="inline max-w-full text-start text-qn-accent underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+          onClick={() => html ? openInApp() : download()}>
+          {children}
+          <Download size={12} className="ml-0.5 inline-block align-[-0.1em]" aria-hidden />
+        </button>
+      </ContextMenu.Trigger>
+      <ContextMenuContent aria-label={t('链接操作')}>
+        <ContextMenuItem icon={<Download size={14} />} onSelect={() => download()}>{t('下载到本机')}</ContextMenuItem>
+        <ContextMenuItem icon={<ExternalLink size={14} />} onSelect={() => download(true)}>{t('下载并打开')}</ContextMenuItem>
+        <ContextMenuItem icon={<FileText size={14} />} onSelect={openInApp}>{t('在应用内打开')}</ContextMenuItem>
+        <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyText(fullPath).then((ok) =>
+          useTargets.setState({ notice: ok ? t('已复制路径') : t('复制失败') }))}>{t('复制路径')}</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu.Root>
+  )
 }
 
 function MarkdownImage({ src, alt, targetId }: {
@@ -88,7 +124,11 @@ function markdownComponents(context: LinkContext | null): Components {
       const children = <LinkedContentContext.Provider value>{props.children}</LinkedContentContext.Provider>
       if (props.href && SANDBOX_SCHEME.test(props.href)) {
         const path = sandboxImagePath(props.href)
-        if (!path) return children
+        if (!path) {
+          // 非图片沙箱文件（报告 PDF、ZIP、HTML 源稿）原先只剩纯文本，这里给出可点的下载链接。
+          const filePath = sandboxFilePath(props.href)
+          return filePath && context ? <SandboxFileLink targetId={context.targetId} path={filePath}>{children}</SandboxFileLink> : children
+        }
         const label = plainText(props.children) || basename(path)
         if (!context) return <UnavailableImage label={label} />
         return <SandboxMarkdownImage key={`${context.targetId}:${path}`} targetId={context.targetId} path={path} label={label}>
