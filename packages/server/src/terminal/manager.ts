@@ -49,6 +49,7 @@ import {
   ROAMING_GRACE_MS,
   ROAMING_KEY,
   ROAMING_MIN_AGE_MS,
+  ROAMING_PROMPT_QUIET_MS,
   ROAMING_QUIET_MS,
   ROAMING_SUBMIT_DELAY_MS,
   ROAMING_WAIT_MS,
@@ -57,6 +58,7 @@ import {
   claimSpec,
   desiredSpecs,
   diffSpecs,
+  hasRoamingInputPrompt,
   hasVisibleText,
   isExpired,
   isRoamingAgent,
@@ -102,8 +104,8 @@ interface RoamingResume {
 }
 
 interface RoamingCandidate {
-  entries: Map<string, PrewarmEntry>
-  entry: PrewarmEntry
+  entries: Map<string, PrewarmEntry> | undefined
+  entry: PrewarmEntry | undefined
   spec: string
   command: string
   resume?: RoamingResume
@@ -984,6 +986,7 @@ export class TerminalManager {
   }
 
   private roamingDirReady: Promise<boolean> | null = null
+  private initializingRoaming: PrewarmDeclaration | undefined
 
   /** 跨项目条目随任一项目的声明续期；全部项目撤销后宽限一段时间再结束。 */
   private declareRoaming(ownerKey: string, targets: PrewarmTarget[], at: number): void {
@@ -1000,15 +1003,17 @@ export class TerminalManager {
     if (previous?.expireTimer) clearTimeout(previous.expireTimer)
     const expireTimer = setTimeout(() => this.expirePrewarm(ROAMING_KEY, at), PREWARM_TTL_MS)
     expireTimer.unref?.()
-    this.prewarmDeclarations.set(ROAMING_KEY, { key: ROAMING_KEY, cwd: dir, plans: targets, declaredAt: at, expireTimer })
-    this.roamingDirReady ??= this.ensureRoamingDir(dir).then(() => true, () => false)
-    void this.roamingDirReady.then((ok) => {
-      if (!ok) {
+    const declaration = { key: ROAMING_KEY, cwd: dir, plans: targets, declaredAt: at, expireTimer }
+    this.prewarmDeclarations.set(ROAMING_KEY, declaration)
+    this.initializingRoaming = declaration
+    const directoryReady = this.roamingDirReady ??= this.ensureRoamingDir(dir).then(() => true, () => false)
+    void directoryReady.then((ok) => {
+      if (!ok && this.roamingDirReady === directoryReady) {
         // 目录不可用时下次声明再试。
         this.roamingDirReady = null
-        return
       }
-      if (this.stopped || this.prewarmDeclarations.get(ROAMING_KEY)?.declaredAt !== at) return
+      if (this.initializingRoaming === declaration) this.initializingRoaming = undefined
+      if (!ok || this.stopped || this.prewarmDeclarations.get(ROAMING_KEY) !== declaration) return
       this.syncPrewarmEntries(ROAMING_KEY, dir, targets)
     })
   }
@@ -1149,6 +1154,7 @@ export class TerminalManager {
 
   private closePrewarmCwd(key: string): void {
     if (key === ROAMING_KEY) {
+      this.initializingRoaming = undefined
       this.roaming.owners.clear()
       if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
       this.roaming.graceTimer = null
@@ -1170,6 +1176,7 @@ export class TerminalManager {
   }
 
   private clearPrewarm(): void {
+    this.initializingRoaming = undefined
     this.roaming.owners.clear()
     if (this.roaming.graceTimer) clearTimeout(this.roaming.graceTimer)
     this.roaming.graceTimer = null
@@ -1277,18 +1284,23 @@ export class TerminalManager {
     if (!spec || !command) return null
     const entries = this.prewarmEntries.get(ROAMING_KEY)
     const entry = entries?.get(spec)
-    if (!entries || !entry || entry.blocked) return null
+    if (entry?.blocked) return null
+    // 首次声明先准备专用目录，再创建条目。这段时间打开终端也应等待对应的预热进程。
+    const initializing = this.initializingRoaming
+    if (!entry && (this.prewarmDeclarations.get(ROAMING_KEY) !== initializing ||
+      !initializing?.plans.some((plan) => plan.spec === spec))) return null
     if (!resumeSpec || !req.agent?.from) return { entries, entry, spec, command }
     // 续接要靠 SessionStart 确认换到了原会话；没登记它（旧版 CLI、Hook 不可用）就不领取，直接冷启动。
-    if (entry.term && !entry.term.hookLease?.sessionStart) return null
+    if (entry?.term && !entry.term.hookLease?.sessionStart) return null
     return { entries, entry, spec, command, resume: { sessionId: req.agent.from, command: roamingResumeCommand(req.agent.from) } }
   }
 
   /** 跨项目条目仍在启动（刚领取后补位、或输出未静止）：值得等它就绪，而不是另起一个冷启动。 */
   private roamingPending(req: OpenRequest): boolean {
-    const entry = this.roamingCandidate(req)?.entry
-    if (!entry) return false
-    return entry.spawning || (!!entry.term?.proc && !entry.term.closing)
+    const candidate = this.roamingCandidate(req)
+    if (!candidate) return false
+    const { entry } = candidate
+    return !entry || entry.spawning || (!!entry.term?.proc && !entry.term.closing)
   }
 
   /** 连续打开同一 Agent 时补位条目尚未就绪：限时等待后领取，超时或条目失效再正常启动。 */
@@ -1309,12 +1321,15 @@ export class TerminalManager {
     const candidate = this.roamingCandidate(req)
     if (!candidate) return null
     const { entries, entry, spec, command, resume } = candidate
+    if (!entries || !entry) return null
     const term = entry.term
     if (entry.spawning || !term?.proc || term.closing) return null
     const now = this.now()
     // 启动初期只有控制序列、界面未渲染时也会短暂静止，此时输入的 /cd 会丢失，必须等到有可见文字。
-    if (entry.lastOutputAt === undefined || now - entry.lastOutputAt < ROAMING_QUIET_MS || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
-    if (!hasVisibleText(entry.tail ?? '')) return null
+    const tail = entry.tail ?? ''
+    const quietMs = hasRoamingInputPrompt(tail) ? ROAMING_PROMPT_QUIET_MS : ROAMING_QUIET_MS
+    if (entry.lastOutputAt === undefined || now - entry.lastOutputAt < quietMs || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
+    if (!hasVisibleText(tail)) return null
     entries.delete(spec)
     if (entries.size === 0) this.prewarmEntries.delete(ROAMING_KEY)
     if (entry.retryTimer) clearTimeout(entry.retryTimer)

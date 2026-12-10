@@ -10,9 +10,13 @@ import { TerminalManager } from './manager'
 import {
   ROAMING_CD_TIMEOUT_MS,
   ROAMING_GRACE_MS,
+  ROAMING_MIN_AGE_MS,
+  ROAMING_PROMPT_QUIET_MS,
   ROAMING_RESUME_TIMEOUT_MS,
+  ROAMING_SUBMIT_DELAY_MS,
   ROAMING_WAIT_MS,
   ROAMING_WAIT_POLL_MS,
+  hasRoamingInputPrompt,
   hasVisibleText,
   isTrustPrompt,
   needsUser,
@@ -60,6 +64,8 @@ describe('跨项目预热的纯逻辑', () => {
   it('识别目录信任提示与需要用户处理的登录提示', () => {
     expect(isTrustPrompt('Do you trust the files in this folder?')).toBe(true)
     expect(isTrustPrompt('Yes, I trust this folder')).toBe(true)
+    expect(hasRoamingInputPrompt('Claude Code\r\nDo you trust the files in this folder?\r\n❯ 1. Yes')).toBe(false)
+    expect(hasRoamingInputPrompt('Claude Code\r\n────────\r\n❯ \r\n────────')).toBe(true)
     expect(isTrustPrompt('Try "refactor <filepath>"')).toBe(false)
     expect(needsUser('Not logged in · Run /login')).toBe(true)
     expect(needsUser('❯ Try "how do I log an error?"')).toBe(false)
@@ -141,7 +147,7 @@ function fakeHooks(sessionStart: boolean): { channel: ClaudeHookChannel; handler
   }
 }
 
-function makeManager(hooks?: ClaudeHookChannel): TerminalManager {
+function makeManager(hooks?: ClaudeHookChannel, ensureRoamingDir: (dir: string) => Promise<void> = async () => {}): TerminalManager {
   const backend: PtyBackendImpl = {
     name: 'python',
     supportsResize: true,
@@ -160,7 +166,7 @@ function makeManager(hooks?: ClaudeHookChannel): TerminalManager {
     now: () => clock,
     agentLaunch: { newSessionId: () => `session-${ids}`, resolveExecutable: () => null },
     roamingDir: DIR,
-    ensureRoamingDir: async () => {},
+    ensureRoamingDir,
     ...(hooks ? { claudeHooks: hooks, claudeVersion: async () => '2.1.340' } : {}),
   })
 }
@@ -189,6 +195,35 @@ afterEach(() => {
 })
 
 describe('TerminalManager 跨项目预热', () => {
+  it('首次声明时立即打开也会等待预热，输入提示符出现后无需等满通用静止时间', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    const pending = m.open(req({ cwd: '/a' }), makeCtx())
+    await advance(0)
+    await advance(ROAMING_MIN_AGE_MS)
+    expect(ptys.map((pty) => pty.options.cwd)).toEqual([DIR])
+    const warm = ptys[0]!
+    warm.onSubmit = () => MOVED_A
+    warm.emitData('Claude Code\r\n────────\r\n❯ \r\n────────')
+    await advance(ROAMING_PROMPT_QUIET_MS - 1)
+    expect(warm.written).toEqual([])
+    await advance(ROAMING_WAIT_POLL_MS)
+    expect(warm.written).toEqual(['/cd /a'])
+    await advance(ROAMING_SUBMIT_DELAY_MS)
+    expect(await pending).toMatchObject({ cwd: '/a', prewarmed: true })
+  })
+
+  it('专用目录无法准备时立即回退为正常启动', async () => {
+    const m = makeManager(undefined, async () => { throw new Error('directory unavailable') })
+    m.prewarm(declare())
+    const pending = m.open(req({ cwd: '/a' }), makeCtx())
+    await advance(ROAMING_WAIT_POLL_MS)
+    const opened = await pending
+    expect(opened.cwd).toBe('/a')
+    expect(opened.prewarmed).toBeUndefined()
+    expect(ptys.map((pty) => pty.options.cwd)).toEqual(['/a'])
+  })
+
   it('Claude 在专用目录预热，Shell 仍在项目目录；从未写入任何输入', async () => {
     const m = makeManager()
     m.prewarm(declare({ shell: true }))
