@@ -815,4 +815,5 @@ export default {
   'ui.open 需要 path': 'ui.open requires path',
   'qn 连接不能收发 Agent 协议消息': 'qn connections cannot send or receive agent protocol messages',
   '准备 qn 命令失败: {0}': 'Failed to prepare the qn command: {0}',
+  '附加目录必须是路径列表': 'Additional folders must be a list of paths',
 } satisfies Record<string, string>

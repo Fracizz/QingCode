@@ -50,11 +50,16 @@ function describeDirectoryReadError(error: unknown): string {
 
 export function DirectoryPicker({
   targetId,
+  title,
+  initialPath,
   onClose,
   onCloseAutoFocus,
   onConfirm,
 }: {
   targetId: string
+  title?: string
+  /** 从这个目录开始浏览，省略时从主目录开始。 */
+  initialPath?: string
   onClose: () => void
   onCloseAutoFocus?: (event: Event) => void
   onConfirm: (path: string) => void
@@ -108,7 +113,7 @@ export function DirectoryPicker({
     let cancelled = false
     void (async () => {
       try {
-        const home = await call('server.req', { targetId, method: 'fs.home', params: {} })
+        const home = initialPath ? { path: initialPath } : await call('server.req', { targetId, method: 'fs.home', params: {} })
         const path =
           typeof (home as { path?: unknown } | null)?.path === 'string'
             ? (home as { path: string }).path
@@ -131,7 +136,7 @@ export function DirectoryPicker({
     return () => {
       cancelled = true
     }
-  }, [targetId, loadDir])
+  }, [targetId, initialPath, loadDir])
 
   const validateInputPath = (path: string) => {
     if (!path) {
@@ -239,7 +244,7 @@ export function DirectoryPicker({
 
   return (
     <Modal
-      title={t('选择项目目录')}
+      title={title ?? t('选择项目目录')}
       width="max-w-2xl"
       onClose={saving ? undefined : onClose}
       onCloseAutoFocus={onCloseAutoFocus}

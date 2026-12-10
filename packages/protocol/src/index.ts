@@ -168,3 +168,7 @@ export {
   parseProjectBridgeAction, withoutProjectToolGuide,
 } from './projectBridge'
 export type { ProjectBridgeAction } from './projectBridge'
+export {
+  MAX_PROJECT_EXTRA_DIRS, PROJECT_EXTRA_DIRS_METHOD, isAbsoluteTargetPath, sanitizeProjectExtraDirs, targetPathKey, trimTargetPath,
+} from './projectDirs'
+export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirsSetResult } from './projectDirs'

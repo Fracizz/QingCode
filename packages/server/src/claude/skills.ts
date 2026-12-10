@@ -188,13 +188,17 @@ export interface ScanResult {
   errors: SkillError[]
 }
 
-/** 项目级优先于用户级；同级 skill 优先于同名命令。 */
-export async function scanSkills(cwd: string, home: string = homedir()): Promise<ScanResult> {
+/**
+ * 项目级优先于用户级；同级 skill 优先于同名命令。
+ * 附加目录的技能由 Claude 经 additionalDirectories 加载，排在主项目之后、用户级之前。
+ */
+export async function scanSkills(cwd: string, home: string = homedir(), extraDirs: readonly string[] = []): Promise<ScanResult> {
   const entries: SkillEntry[] = []
   const errors: SkillError[] = []
   await scanSkillDirs(join(cwd, '.claude', 'skills'), 'repo', entries, errors)
   const projectCommands = join(cwd, '.claude', 'commands')
   await scanCommandDir(projectCommands, projectCommands, 'repo', entries, errors)
+  for (const dir of extraDirs) await scanSkillDirs(join(dir, '.claude', 'skills'), 'repo', entries, errors)
   await scanSkillDirs(join(home, '.claude', 'skills'), 'user', entries, errors)
   const userCommands = join(home, '.claude', 'commands')
   await scanCommandDir(userCommands, userCommands, 'user', entries, errors)
@@ -207,13 +211,16 @@ export class SkillsCatalog {
 
   constructor(private readonly home: string = homedir()) {}
 
-  async list(cwds: string[], forceReload = false): Promise<Json> {
+  async list(cwds: string[], forceReload = false, extrasFor: (cwd: string) => string[] = () => []): Promise<Json> {
     const data: Json[] = []
     for (const cwd of cwds) {
-      let result = forceReload ? undefined : this.cache.get(cwd)
+      const extras = extrasFor(cwd)
+      // 附加目录变化后缓存键随之变化，下次列表会重新扫描。
+      const key = [cwd, ...extras].join('\0')
+      let result = forceReload ? undefined : this.cache.get(key)
       if (!result) {
-        result = await scanSkills(cwd, this.home)
-        this.cache.set(cwd, result)
+        result = await scanSkills(cwd, this.home, extras)
+        this.cache.set(key, result)
       }
       data.push({
         cwd,

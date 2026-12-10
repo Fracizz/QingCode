@@ -136,6 +136,8 @@ export type Project = {
   trusted: boolean
   /** 用户在项目管理里隐藏的项目：电脑侧栏与手机端都不显示。缺省为显示。 */
   hidden?: boolean
+  /** 同一目标上的附加目录（绝对路径）：对话仍以 path 为工作目录，Agent 可读写这些目录并加载其中的技能。 */
+  extraDirs?: string[]
 }
 
 export type FileDownloadProgress = { written: number; total: number }
@@ -365,7 +367,11 @@ export interface BackendMethods {
   }
   'projects.list': { params: { targetId?: string }; result: Project[] }
   'projects.save': {
-    params: { id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean }
+    params: {
+      id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean
+      /** 省略时沿用已保存的附加目录，空数组清除 */
+      extraDirs?: string[]
+    }
     result: Project
   }
   'projects.remove': { params: { id: string }; result: void }

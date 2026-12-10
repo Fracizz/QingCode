@@ -28,6 +28,8 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { HistoryPageCache } from '../historyPages'
+import type { ProjectExtraDirs } from '../projectDirs'
+import { piExtraDirsLaunchArgs } from './extraDirs'
 import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
@@ -66,6 +68,8 @@ export interface PiHostOptions {
   listSessions?: (cwd?: string | string[], threadId?: string) => Promise<PiSessionInfo[]>
   idleTimeoutMs?: number
   stateDir?: string
+  /** 目标机保存的项目附加目录，启动会话进程时加载其中的技能。 */
+  extraDirs?: ProjectExtraDirs
 }
 
 interface PiSession extends PiHistorySession {
@@ -1226,10 +1230,14 @@ export class PiHost extends JsonRpcAgentHost {
         this.hub.log('pi 对话回退扩展准备失败') // i18n-ignore: 仅进日志
       }
     }
+    // 临时侧聊不带工具，也就不加载附加目录的技能。
+    const extraDirArgs = session.meta.ephemeral
+      ? []
+      : piExtraDirsLaunchArgs(this.options.extraDirs, session.meta.cwd, this.options.stateDir, pi.shell, (message) => this.hub.log(message))
     const rpcOptions: PiRpcOptions = {
       command: { command: pi.command, args: pi.args, shell: pi.shell },
       cwd: session.meta.cwd,
-      extraArgs: session.meta.ephemeral ? ['--no-session', '--no-tools', '--no-extensions'] : this.revertArgs ?? [],
+      extraArgs: session.meta.ephemeral ? ['--no-session', '--no-tools', '--no-extensions'] : [...this.revertArgs ?? [], ...extraDirArgs],
       log: (message) => this.hub.log(message),
     }
     const rpc = this.options.createRpc

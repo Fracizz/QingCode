@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
+import { ProjectExtraDirs } from '../projectDirs'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
 vi.mock('@anthropic-ai/claude-agent-sdk', () => mockSdk)
@@ -151,6 +152,7 @@ function harness(options: {
   idleTimeoutMs?: number
   usageProbe?: boolean
   commands?: unknown[]
+  extraDirs?: ProjectExtraDirs
 } = {}): Harness {
   const sent: Harness['sent'] = []
   const recv: Harness['recv'] = []
@@ -196,6 +198,7 @@ function harness(options: {
     },
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
     usageProbe: options.usageProbe ?? false,
+    extraDirs: options.extraDirs,
   })
   return { bridge, sent, recv, events, queries }
 }
@@ -2010,6 +2013,32 @@ describe('Claude 会话空闲状态', () => {
     } finally {
       h.bridge.shutdown()
       vi.unstubAllEnvs()
+    }
+  })
+
+  it('项目附加目录交给 additionalDirectories，并读取其中的 CLAUDE.md', async () => {
+    const extra = mkdtempSync(path.join(tmpdir(), 'qn-claude-extra-'))
+    const extraDirs = new ProjectExtraDirs()
+    extraDirs.set([{ cwd: '/work', dirs: [extra, path.join(extra, 'missing')] }])
+    const h = harness({ extraDirs })
+    try {
+      const { query } = await startedTurn(h)
+      expect(query.options?.additionalDirectories).toEqual([extra])
+      expect(query.options?.env?.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD).toBe('1')
+    } finally {
+      h.bridge.shutdown()
+      rmSync(extra, { recursive: true, force: true })
+    }
+  })
+
+  it('没有附加目录时不传相关选项', async () => {
+    const h = harness()
+    try {
+      const { query } = await startedTurn(h)
+      expect(query.options).not.toHaveProperty('additionalDirectories')
+      expect(query.options?.env).not.toHaveProperty('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD')
+    } finally {
+      h.bridge.shutdown()
     }
   })
 

@@ -261,4 +261,5 @@ export default {
   '停止后台任务失败': 'Failed to stop the background task',
   '当前对话不支持回滚文件': 'This session does not support rewinding files',
   '更新项目显示状态失败': 'Failed to update project visibility',
+  '更新附加目录失败': 'Failed to update additional folders',
 } satisfies Record<string, string>

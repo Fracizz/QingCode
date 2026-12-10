@@ -1,3 +1,4 @@
+import type { Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
 import { defaultLegacyDbPath, isDefaultWindowsLegacyDb, purgeRetiredLegacyDirectory } from './legacy/readLegacyDb'
@@ -9,6 +10,7 @@ import {
   upsertProject,
   writeProjects,
 } from './projectStore'
+import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { RouterError, type BackendRouter } from './router'
 import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
 import { removeSecret } from './secretStore'
@@ -28,6 +30,16 @@ function requireId(params: unknown): string {
   return id
 }
 
+/**
+ * 保存后把附加目录同步给 daemon，不占用项目写锁。目标未连接时等下次连接再同步，不影响保存。
+ */
+async function syncTargetExtraDirs(router: BackendRouter, targetId: string, projects: readonly Project[]): Promise<void> {
+  await syncProjectExtraDirs(
+    (method, params) => router.invoke('server.req', { targetId, method, params }),
+    extraDirsEntries(projects, targetId),
+  ).catch(() => undefined)
+}
+
 export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>) {
   return withProjectMutation(async () => {
     await authorized?.()
@@ -40,6 +52,9 @@ export function removeRegisteredProject(router: BackendRouter, id: string, targe
     await writeProjects(backendConfig.userData, targetId === undefined
       ? removeProject(current, id)
       : current.filter((item) => item !== project))
+    if (project.extraDirs) {
+      void syncTargetExtraDirs(router, project.targetId, [{ ...project, extraDirs: [] }])
+    }
     return true
   })
 }
@@ -74,10 +89,12 @@ export function registerDataMethods(router: BackendRouter): void {
     const name = typeof p.name === 'string' ? p.name : undefined
     const trusted = typeof p.trusted === 'boolean' ? p.trusted : undefined
     const hidden = typeof p.hidden === 'boolean' ? p.hidden : undefined
+    const extraDirs = p.extraDirs === undefined ? undefined : Array.isArray(p.extraDirs) ? p.extraDirs : null
+    if (extraDirs === null) throw new RouterError('invalid_params', '附加目录必须是路径列表')
     const current = await readProjects(backendConfig.userData)
     const { projects, project } = upsertProject(
       current,
-      { id, targetId, name, path, trusted, hidden },
+      { id, targetId, name, path, trusted, hidden, ...(extraDirs ? { extraDirs } : {}) },
       createProjectId()
     )
     if (trusted === false) {
@@ -85,6 +102,12 @@ export function registerDataMethods(router: BackendRouter): void {
       if (previous) await pauseProjectSchedules(router, previous)
     }
     await writeProjects(backendConfig.userData, projects)
+    const previous = current.find((item) => item.id === project.id)
+    // 附加目录或信任变化都会改变交给 Agent 的目录。
+    if (JSON.stringify(previous?.extraDirs ?? []) !== JSON.stringify(project.extraDirs ?? []) ||
+      (previous?.trusted ?? false) !== project.trusted) {
+      if (project.extraDirs || previous?.extraDirs) void syncTargetExtraDirs(router, targetId, [project])
+    }
     return project
   }))
 
