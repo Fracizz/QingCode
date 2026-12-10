@@ -16,7 +16,8 @@ export function launchElapsedSeconds(startedAt: number, now: number): number | n
 }
 
 /**
- * Agent 终端启动动效：两个阶段共用同一外观，切换阶段时只换说明文字，看起来是一个连续过程。
+ * Agent 终端启动动效：与进场页同一语言（标识 + 标题 + 品牌色往返光条），不另起一套视觉。
+ * 两个阶段共用同一外观，切换阶段时只换说明文字，看起来是一个连续过程。
  * 不拦截指针，终端就绪前的点击与按键仍落到终端上。
  */
 export function TerminalLaunchOverlay({ agent, startedAt, phase, className }: {
@@ -37,11 +38,9 @@ export function TerminalLaunchOverlay({ agent, startedAt, phase, className }: {
   return (
     <div role="status" aria-live="polite"
       className={cn('qn-launch pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-qn-bg', fresh && 'qn-launch-fresh', className)}>
-      <span className="qn-launch-mark relative flex size-14 items-center justify-center rounded-2xl border border-qn-border bg-qn-elevated">
-        <span aria-hidden className="qn-launch-ring absolute inset-0 rounded-2xl border border-qn-accent" />
-        <AgentIcon agent={agent} size={26} />
-      </span>
-      <span className="text-ui text-qn-text">{t('正在启动 {agent}', { agent: name })}<span className="qn-launch-dots" aria-hidden /></span>
+      <AgentIcon agent={agent} size={28} />
+      <span className="mt-1 text-ui text-qn-text">{t('正在启动 {agent}', { agent: name })}</span>
+      <span aria-hidden className="qn-launch-bar relative h-0.5 w-40 overflow-hidden rounded-full"><span /></span>
       <span className="text-ui-xs text-qn-muted">
         {phase === 'connecting' ? t('正在创建终端') : t('等待 {agent} 就绪', { agent: name })}
         {seconds !== null && ` · ${t('已等待 {seconds} 秒', { seconds })}`}
