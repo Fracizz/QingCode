@@ -49,6 +49,8 @@ export interface TargetManagerOptions {
   emit: BackendEmit
   onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
+  /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
+  beforeReady?: (targetId: string, link: TargetLink) => Promise<void>
   autoAcceptHostKey?: boolean
   loadSecret?: (id: string, userData?: string) => Promise<TargetCredentials | null>
   saveSecret?: (id: string, credentials: TargetCredentials, userData?: string) => Promise<void>
@@ -65,6 +67,7 @@ const STARTUP_CONNECT_TIMEOUT_MS = 60_000
 // 手动连接时，首次确认 SSH 指纹最长可等待两分钟。
 const CONNECT_TIMEOUT_MS = 180_000
 const STABLE_CONNECTION_MS = 30_000
+const BEFORE_READY_TIMEOUT_MS = 3_000
 
 export { directViewOf } from './sshFallback'
 
@@ -805,6 +808,15 @@ export class TargetManager {
           this.options.emit('server.evt', { targetId: session.id, name: 'server.restarted', payload: {} })
         }
         session.server = link.server
+      }
+      if (this.options.beforeReady) {
+        // 就绪前同步项目设置，之后打开的对话立即可用；失败或超时不阻断连接。
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          this.options.beforeReady(session.id, link).catch(() => undefined),
+          new Promise<void>((resolve) => { timer = setTimeout(resolve, BEFORE_READY_TIMEOUT_MS) }),
+        ])
+        clearTimeout(timer)
       }
       // server 只向调用过 attach 的客户端广播 codex.recv，重连必须按 agent 各补一次。
       for (const agent of session.codexOpened) {
