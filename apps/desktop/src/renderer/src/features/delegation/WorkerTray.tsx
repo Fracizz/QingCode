@@ -7,14 +7,14 @@ import { t } from '@qn/codex-client'
 import type { DelegatedTask } from '../../../../shared/backendApi'
 import { AgentIcon } from '../../components/AgentIcon'
 import { targetDisplayName } from '../../components/targetName'
-import { IconButton, Spinner } from '../../components/ui'
+import { IconButton } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
-import { friendlyError } from '../../lib/errors'
 import { useTargets } from '../../store/targets'
 import { reviewEntry, taskActivity, tasksForThread, traySummary } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
+import { FollowUpForm } from './FollowUpForm'
 
 export function WorkerTray({ targetId, threadId, contentWidthClassName }: { targetId: string; threadId: string; contentWidthClassName: string }) {
   const tasks = useDelegation(useShallow((state) => tasksForThread(Object.values(state.tasks), targetId, threadId)))
@@ -52,33 +52,14 @@ export function WorkerTray({ targetId, threadId, contentWidthClassName }: { targ
 function TrayRow({ task }: { task: DelegatedTask }) {
   const target = useTargets((state) => state.targets.find((item) => item.id === task.workerTargetId))
   const stop = useDelegation((state) => state.stop)
-  const send = useDelegation((state) => state.send)
   const openReview = useDelegation((state) => state.openReview)
   const wakeNow = useDelegation((state) => state.wakeNow)
   // Agent 派发的任务结束时主控会话未加载，自动通知没送达，由用户手动补发。
   const pendingWake = useDelegation((state) => !!state.pendingWakes[task.id])
   const entry = reviewEntry(task)
   const [asking, setAsking] = useState(false)
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const done = isTerminalDelegationStatus(task.status)
   const name = target ? targetDisplayName(target) : task.workerTargetId
-
-  const submit = async () => {
-    if (!text.trim() || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await send(task.id, text.trim())
-      setText('')
-      setAsking(false)
-    } catch (reason) {
-      setError(friendlyError(reason, t('追问失败')))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <li className={cn('group/tray px-2', task.status === 'waiting' && 'bg-qn-warn/8')}>
@@ -123,17 +104,7 @@ function TrayRow({ task }: { task: DelegatedTask }) {
           )}
         </span>
       </div>
-      {asking && (
-        <form className="flex items-center gap-2 px-1 pb-1.5 pl-8" onSubmit={(event) => { event.preventDefault(); void submit() }}>
-          <input className="qn-input min-w-0 flex-1 text-ui-sm" autoFocus value={text} maxLength={32000} disabled={busy}
-            placeholder={t('告诉执行方还要改什么')} onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Escape') setAsking(false) }} />
-          <button type="submit" className="qn-button px-2.5 py-1 text-ui-sm" disabled={!text.trim() || busy}>
-            {busy ? <Spinner /> : t('发送')}
-          </button>
-        </form>
-      )}
-      {error && <p role="alert" className="px-1 pb-1.5 pl-8 text-ui-sm text-qn-danger">{error}</p>}
+      {asking && <FollowUpForm taskId={task.id} onDone={() => setAsking(false)} className="px-1 pb-1.5 pl-8" />}
     </li>
   )
 }

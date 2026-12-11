@@ -6,9 +6,14 @@ import { targetDisplayName } from '../../components/targetName'
 import { sessionKey } from '../../lib/agents'
 import { call, on, onBackendRestart } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
+import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
-import { approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, shouldWake, shouldWakeForApproval, statusLabel, wakeKey, wakeText } from './delegationModel'
+import {
+  approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, MAX_REVIEW_NOTES, shouldWake, shouldWakeForApproval, statusLabel,
+  wakeKey, wakeText, type ReviewNote,
+} from './delegationModel'
 
 /** 已唤醒过的任务轮次，存本机：界面重载后不重复投递。 */
 const WOKEN_STORAGE_KEY = 'qn.delegation.woken'
@@ -47,6 +52,19 @@ type DelegationState = {
   /** 给已结束的执行方会话追加一句要求。 */
   send: (id: string, prompt: string) => Promise<void>
   apply: (id: string, mode: DelegationApplyMode) => Promise<DelegationApplyResult>
+  /** 看板「关闭」或「恢复」：失败时抛出。 */
+  dismiss: (id: string, dismissed: boolean) => Promise<void>
+  /** 审阅页的行内批注，按任务暂存在本窗口，发回执行方后清空。 */
+  notes: Record<string, ReviewNote[]>
+  addNote: (taskId: string, note: Omit<ReviewNote, 'id'>) => boolean
+  removeNote: (taskId: string, noteId: string) => void
+  clearNotes: (taskId: string) => void
+}
+
+/** 主区切到派发看板。 */
+export function openDelegationBoard(): void {
+  if (useDock.getState().view === 'delegations') return
+  transitionLayout('view', () => useDock.getState().setView('delegations'))
 }
 
 function readWoken(): Set<string> {
@@ -145,6 +163,25 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   async apply(id, mode) {
     return call('delegation.apply', { id, mode })
   },
+  async dismiss(id, dismissed) {
+    get().receive(await call('delegation.dismiss', { id, dismissed }))
+  },
+  notes: {},
+  addNote(taskId, note) {
+    const list = get().notes[taskId] ?? []
+    if (list.length >= MAX_REVIEW_NOTES) return false
+    set((state) => ({ notes: { ...state.notes, [taskId]: [...list, { ...note, id: crypto.randomUUID() }] } }))
+    return true
+  },
+  removeNote(taskId, noteId) {
+    set((state) => ({ notes: { ...state.notes, [taskId]: (state.notes[taskId] ?? []).filter((note) => note.id !== noteId) } }))
+  },
+  clearNotes(taskId) {
+    set((state) => {
+      const { [taskId]: _removed, ...rest } = state.notes
+      return { notes: rest }
+    })
+  },
   async load() {
     try {
       const [settings, tasks] = await Promise.all([call('delegation.getSettings'), call('delegation.list')])
@@ -222,6 +259,18 @@ export const useDelegation = create<DelegationState>((set, get) => ({
 function openCoordinator(task: DelegatedTask): void {
   const targets = useTargets.getState()
   if (targets.selectedId !== task.originTargetId) targets.select(task.originTargetId)
+}
+
+/** 打开发起任务的对话（看板用）：先切到发起目标和项目，再打开对话。 */
+export function openOriginThread(task: DelegatedTask): void {
+  if (!task.originThreadId) return
+  const targets = useTargets.getState()
+  if (targets.selectedId !== task.originTargetId) targets.select(task.originTargetId)
+  const codex = useCodex.getState()
+  if (task.originCwd && (codex.currentTargetId !== task.originTargetId || codex.currentCwd !== task.originCwd)) {
+    codex.setContext(task.originTargetId, task.originCwd)
+  }
+  void codex.openThread(task.originThreadId, task.originAgent)
 }
 
 /** 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文。 */
