@@ -9,7 +9,6 @@ import {
   type ManagedGitWorktree, type ScheduleAccessMode,
 } from '@qn/protocol'
 import { agentRuntime } from '../shared/agentOpenConfig'
-import { SSH_ROUTES } from '../shared/backendApi'
 import type {
   DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationCandidate, DelegationDispatchRoute, DelegationReview, DelegationSettings,
   DelegationBaseParams, DelegationGrantParams, DelegationStartParams, DelegationWorker, Project, Target,
@@ -88,14 +87,18 @@ type Worker = {
   request(id: string, method: string, params?: unknown, timeoutMs?: number, onDispatchRoute?: (route: DelegationDispatchRoute) => void): Promise<unknown>
 }
 
-function parseEntry(value: unknown): StoredTask | undefined {
+// 旧版经 Agent CLI X 中转或回退时记录的路由，底层都是 SSH。
+const LEGACY_SSH_ROUTES = new Set(['agent-cli-x', 'agent-cli-x-bundled', 'ssh-fallback', 'missing', 'no-peer', 'peers-unavailable'])
+
+export function parseEntry(value: unknown): StoredTask | undefined {
   if (!isRecord(value) || !isRecord(value.task)) return
   const { originTargetId, originThreadId, originTerminalId, originAgent, workerTargetId, dispatchedAt, dispatchRoute,
     prompt, title, initiator, originCwd, workerBranch, groupId, applied, coordinatorApproved, dismissed, attentionIgnored } = value.task
   const task = parseDelegationTask(value.task)
   if (!task || !isTargetId(originTargetId) || !isTargetId(workerTargetId) || typeof prompt !== 'string') return
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
-  const route = dispatchRoute === 'local' || dispatchRoute === 'ssh' ? dispatchRoute : SSH_ROUTES.find((item) => item === dispatchRoute)
+  const route = dispatchRoute === 'local' || dispatchRoute === 'direct' || dispatchRoute === 'ssh' ? dispatchRoute
+    : LEGACY_SSH_ROUTES.has(String(dispatchRoute)) ? 'ssh' : undefined
   return { confirmed: value.confirmed === true, sourceCwd,
     ...(scheduleAccessModes(task.agent).find((mode) => mode === value.access) ? { access: value.access as ScheduleAccessMode } : {}),
     ...(value.granted === true ? { granted: true as const } : {}),

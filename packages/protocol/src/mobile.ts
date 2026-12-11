@@ -3,13 +3,13 @@ import type { JsonRpcResponse } from './jsonrpc'
 
 const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
 export type TargetState = typeof targetStates[number]
-export type DispatchTransport = 'local' | 'agent-cli-x' | 'ssh' | 'on-dispatch'
+export type DispatchTransport = 'local' | 'direct' | 'ssh' | 'on-dispatch'
 export type TargetStateEvent = {
   id: string
   state: TargetState
   detail?: string
   serverUpToDate?: boolean
-  /** 派发复用的通道。TLS 直连的 SSH 目标要到派发时才建立管理通道。 */
+  /** 派发复用的通道。TLS 直连的授权缺派发权限（旧版开启）时，要到派发时才建立 SSH 管理通道。 */
   dispatchTransport?: DispatchTransport
   /** 自动重连仍在后台进行时，记录本次断线的时间。 */
   reconnectStartedAt?: number

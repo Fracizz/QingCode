@@ -79,7 +79,7 @@ export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAct
 - `delegation.read` 和 `delegation.list` 返回 DelegationTask。
 - 每次状态变化都用 `broadcastUi` 推送 `delegation.update`。
 - 任务记录落盘到 `<stateDir>/delegation/tasks.json`，只保留最近 200 条。daemon 重启后，未结束的任务记为 `failed`，`error: 'daemon_restart'`。
-- 这些方法只接受 `ipc` 连接（主 token，包括经 SSH 的 connect --stdio）。`direct` 和 `agent` 来源一律拒绝。`agentctl/policy.ts` 的白名单不变。
+- 这些方法接受 `ipc` 连接（主 token，包括经 SSH 的 connect --stdio），以及授权带 `delegation` 权限的 `direct` 连接（见 §12.12）。其他直连授权和 `agent` 来源一律拒绝。`agentctl/policy.ts` 的白名单不变。
 
 ### 3. 主控 CLI：`qn-server.cjs agents`
 
@@ -489,12 +489,13 @@ qn-server.cjs agents --state-dir D --route R [--thread T] skill
 
 本机冒烟用 Claude CLI 2.1.341 和「请求批准」档位。临时克隆的 worktree 提示信任整个源仓库，daemon 等待，测试从终端选择确认后提交了短任务。daemon 收到 `UserPromptSubmit`，任务进入运行中。随后 CLI 报上游连接被拒绝，真实回复与续接未完成。自动测试覆盖了终端复用、退出后续接、结果、审批和中断。
 
-### 12.12 在执行机完成与 Agent CLI X
+### 12.12 在执行机完成与派发连接
 
-- SSH 连接默认在桌面电脑的 PATH 和用户安装目录查找 Agent CLI X，也可使用安装包内置客户端。按主机地址匹配唯一的已登记 peer，也可以在连接表单指定 peer 或关闭优先使用。连接测试显示使用系统版、内置版或回退 SSH 的原因。`forward` 从本机环回端口转到目标的 SSH 端口，认证与指纹仍按原 SSH 主机校验。证书指纹变化会报错。
-- `qn-package` 从现有构建工具链取 Agent CLI X 0.0.25 的 Windows x64 可执行文件，校验 SHA-256 后将客户端和 MIT 许可证放入 Windows 安装包。桌面启动内置副本时使用桌面用户已有的 peer 登记。发起端要有目标的 peer 登记，执行机的 Agent CLI X 服务要可用。
-- 桌面派发弹窗顶部按已选执行方显示本机连接、使用 Agent CLI X 或普通 SSH，并链接到 [Agent CLI X 开源仓库](https://github.com/Fracizz/agent-cli-x)。目标当前经 TLS 直连时，派发另开临时的 SSH 管理通道，界面显示「派发时确认连接方式」。
-- 桌面任务详情的「总览」按执行方显示初次提交任务时使用的连接，包括本机、普通 SSH、系统版或内置版 Agent CLI X。SSH 回退时显示已知原因。临时管理连接以本次实际选用的通道为准，重连或追问后仍保留初次派发的记录。未建立派发连接的任务和旧记录省略此项。
+- 派发复用目标现有的连接，不再依赖 Agent CLI X（早期版本经它中转 SSH，已移除）。本机走 IPC。SSH 目标未开直连加速时走 SSH 通道。
+- **直连派发**：桌面经 SSH 开启直连加速时执行 `direct grant --delegation`，为自己签发带派发权限的授权，并在目标配置的 `direct.delegation` 记下。daemon 对持此授权的 TLS 直连会话放行 `delegation.*`，`server.shutdown`、`direct.reload`、Agent 安装和升级等管理方法仍然禁止。授权被撤销后立即失效。粘贴连接码导入的纯直连目标不能作为执行方。
+- **回退**：旧版开启的授权没有派发权限，派发时另开临时 SSH 管理通道，界面显示「派发时临时建立 SSH 通道」，重新开启直连加速后改走直连。远端仍是旧版 server、以 `forbidden` 拒绝直连派发时，同样改开临时 SSH 通道。直连不通时整条连接按原逻辑回退 SSH。
+- 桌面派发弹窗顶部按已选执行方显示本机连接、TLS 直连、SSH 或派发时临时建立 SSH 通道。
+- 桌面任务详情的「总览」按执行方显示初次提交任务时使用的连接：本机、TLS 直连或 SSH。旧记录中经 Agent CLI X 中转或回退的路由按 SSH 显示。重连或追问后仍保留初次派发的记录。未建立派发连接的任务省略此项。
 - 桌面派发默认选「把改动留在执行机」，仍记住按项目选过的方式。执行方用其项目当前分支和提交创建 worktree。同一个任务可以反复审阅和续接。主控工具用 `--worktree worker` 或终端工具的 `worktree.delivery: "worker"`，无需准备发起方基线。也可选「把改动带回当前项目」或「直接用执行机项目目录」。
 - 执行机应用前校验目标项目、Git 工作区、分支、干净状态和审阅版本。目标 daemon 在本地三方应用并暂存，冲突留在执行机供用户处理。应用回执保存在执行机任务中，重连时同步。工作区与分支保留，最终提交由用户通过执行机项目处理。
 - 同机派发复用现有本机连接。配对手机通过电脑现有连接及 Agent 派发工具使用执行机方式。连接设置、派发看板审阅和应用入口位于桌面。

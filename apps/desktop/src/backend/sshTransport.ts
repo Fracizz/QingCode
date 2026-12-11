@@ -1,10 +1,8 @@
 import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { once } from 'node:events'
-import type { Socket } from 'node:net'
 import { pipeline } from 'node:stream/promises'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
-import { AgentCliXFingerprintError, openAgentCliXSocket, resolveAgentCliXRoute } from './agentCliX'
 import { fingerprintFromKey } from './hostKeys'
 import { redactToken } from './remoteCommands'
 import type { SshLinkContext, SshTestContext, TargetCredentials } from './types'
@@ -281,26 +279,12 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   const { target, gate } = context
   signal?.throwIfAborted()
   const auth = await buildAuthConfig(target, context.credentials)
-  const relay = context.resolvedAgentCliX ?? await resolveAgentCliXRoute(target, context.resourcesPath, signal)
-  let socket: Socket | undefined
-  if (relay.kind === 'relay') {
-    try {
-      socket = await openAgentCliXSocket(relay, target.port, signal)
-    } catch (error) {
-      signal?.throwIfAborted()
-      if (error instanceof AgentCliXFingerprintError) throw error
-    }
-  }
-  context.onSshTransport?.(relay.kind === 'relay'
-    ? socket ? (relay.bundled ? 'agent-cli-x-bundled' : 'agent-cli-x') : 'ssh-fallback'
-    : relay.kind === 'disabled' ? undefined : relay.kind)
   // 握手超时后 ssh2 会销毁 Client；迟到的指纹确认不能再回调已失效的 verify。
   let verifyingClient = true
   let promptPending = false
   const config: ConnectConfig = {
     host: target.host,
     port: target.port,
-    ...(socket ? { sock: socket } : {}),
     username: target.username,
     readyTimeout: READY_TIMEOUT_MS + HOST_KEY_PROMPT_MAX_MS,
     keepaliveInterval: KEEPALIVE_INTERVAL_MS,
@@ -327,13 +311,10 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   }
 
   try {
-    const opening = openSshClient(config, () => promptPending, signal)
-    socket?.resume()
-    const client = await opening
+    const client = await openSshClient(config, () => promptPending, signal)
     return { client, stopVerifying: () => { verifyingClient = false } }
   } catch (err) {
     verifyingClient = false
-    socket?.destroy()
     throw err
   }
 }
