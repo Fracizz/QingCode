@@ -54,6 +54,7 @@ import { useUi } from './store/ui'
 installAgentUiEvents()
 import { startConversation } from './features/terminal/agentConversation'
 import { startDelegationSync } from './features/delegation/delegationStore'
+import { DelegationDialogs } from './features/delegation/DelegationDialogs'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -721,6 +722,7 @@ export default function App() {
       <Notice />
       <AppUpdateDialog ready={entered} />
       <TerminalShortcutManagerHost />
+      <DelegationDialogs />
     </div>
     </TooltipProvider>
   )

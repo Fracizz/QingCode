@@ -127,3 +127,34 @@ it('原样输出或保存补丁，超限时保留已有文件', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it('approve 需要请求 id 与决定；waiting 且带待审批项时 wait 退出 4，让主控先决定', async () => {
+  expect(parseDelegationCli([...prefix, 'approve', 'task', '--request', 'r1', '--decision', 'decline']))
+    .toMatchObject({ action: { operation: 'approve', id: 'task', requestId: 'r1', decision: 'decline' } })
+  for (const args of [['approve', 'task'], ['approve', 'task', '--request', 'r1'], ['approve', 'task', '--request', 'r1', '--decision', 'always'],
+    ['approve', 'task', '--request', 'r1', '--decision', 'accept', '--session', 'x'], ['read', 'task', '--request', 'r1']]) {
+    expect(() => parseDelegationCli([...prefix, ...args])).toThrow()
+  }
+  const { io, client, connect } = setup()
+  expect(await runDelegationCli([...prefix, 'approve', 'task', '--request', 'r1', '--decision', 'accept'], io, connect)).toBe(0)
+  expect(client.request).toHaveBeenCalledWith(PROJECT_BRIDGE.call, expect.objectContaining({
+    action: { operation: 'approve', id: 'task', requestId: 'r1', decision: 'accept' },
+  }), expect.any(Number))
+  // 没有待审批项（开关未开或用户处理中）时按原样继续等待。
+  const pending = { ...running, pendingApproval: { requestId: 'r1', kind: 'command', summary: '$ make' } }
+  const approval = setup()
+  approval.client.request.mockResolvedValue({ ok: true, data: pending })
+  const delay = vi.fn(async () => undefined)
+  expect(await runDelegationCli([...prefix, 'wait', 'task', '--json'], approval.io, approval.connect, delay)).toBe(4)
+  expect(delay).not.toHaveBeenCalled()
+  expect(JSON.parse(approval.io.stdout.mock.calls[0]![0])).toMatchObject({ ok: true, data: { pendingApproval: { requestId: 'r1' } } })
+  expect(approval.io.stderr).toHaveBeenCalledWith(expect.stringContaining('approve'))
+  // start --wait 刚派发就处于待审批时同样退出 4。
+  const started = setup()
+  started.client.request.mockResolvedValue({ ok: true, data: pending })
+  expect(await runDelegationCli([...prefix, 'start', '--target', 'w', '--agent', 'codex', '--cwd', '/repo', '--prompt', 'x', '--wait'], started.io, started.connect)).toBe(4)
+  const plain = setup()
+  vi.useFakeTimers()
+  const pause = vi.fn(async (ms: number) => { vi.setSystemTime(Date.now() + ms) })
+  expect(await runDelegationCli([...prefix, 'wait', 'task', '--timeout', '4'], plain.io, plain.connect, pause)).toBe(3)
+})

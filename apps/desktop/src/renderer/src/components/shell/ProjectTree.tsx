@@ -1,10 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, Split, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
+import { ProjectDelegationRows, ThreadDelegationRows } from '../../features/delegation/DelegationChildRows'
+import { useDelegation } from '../../features/delegation/delegationStore'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
 import { moveId, type ListPlacement } from '../../lib/listOrder'
@@ -504,6 +506,11 @@ function ProjectRow({
             <MenuItem icon={<GitBranch size={14} />} disabled={targetState !== 'ready' || !project.trusted} onSelect={onWorktrees}>
               {t('独立工作区')}
             </MenuItem>
+            <MenuItem icon={<Split size={14} />} disabled={targetState !== 'ready'}
+              data-qn-tip={t('把任务交给其他连接或本机的另一个 Agent')}
+              onSelect={() => useDelegation.getState().openDispatch({ targetId: project.targetId, cwd: project.path })}>
+              {t('派发任务…')}
+            </MenuItem>
             <MenuItem icon={pinned ? <PinOff size={14} /> : <Pin size={14} />} hint="P" onSelect={() => togglePin(project.id)}>
               {pinned ? t('取消置顶') : t('置顶')}
             </MenuItem>
@@ -719,6 +726,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
 
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
+      <ProjectDelegationRows targetId={targetId} cwd={cwd} />
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
       {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
       {pendingTerminals.map((entry) => (
@@ -746,6 +754,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
         return (
           <div key={key} className="relative" data-sort-row={key}>
             <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadDelegationRows targetId={targetId} threadId={thread.id} />
           </div>
         )
       })}

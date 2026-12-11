@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentConversationMode, AgentInstallSource, DelegationTask, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, ScheduleAccessMode, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, DelegationTask, ManagedGitWorktree, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, ScheduleAccessMode, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 import type { TerminalShortcutBar } from './terminalShortcuts'
@@ -29,6 +29,8 @@ export type DelegationSettings = {
   coordinators: string[]
   workers: DelegationWorker[]
   maxRunning: number
+  /** 允许主控 Agent 代批执行方的工具审批（T55 §12.5）；缺省关闭，开启须确认。 */
+  coordinatorApprovals?: boolean
 }
 
 export type DelegatedTask = DelegationTask & {
@@ -37,6 +39,68 @@ export type DelegatedTask = DelegationTask & {
   originAgent?: AgentKind
   workerTargetId: string
   prompt: string
+  /** 用户在界面派发时为 'user'；缺省为 Agent 经 CLI 派发。 */
+  initiator?: 'user'
+  /** 发起方项目目录（界面派发必填），用于应用补丁。 */
+  originCwd?: string
+  /** 同一次多选派发的任务共用。 */
+  groupId?: string
+  /** 最近一次应用改动的记录。 */
+  applied?: { mode: DelegationApplyMode; at: number; branch?: string; path?: string }
+  /** 主控代批过的审批次数，界面据此标注；明细不落盘正文。 */
+  coordinatorApproved?: number
+}
+
+/** T55 §12：派发对话框里一个可选执行方。 */
+export type DelegationCandidate = {
+  targetId: string
+  name: string
+  ready: boolean
+  /** 与发起方是同一目标 */
+  self: boolean
+  /** 设置允许且目标上未停用的 Agent */
+  agents: { agent: AgentKind; access: ScheduleAccessMode }[]
+  /** 执行方上对应的项目目录：同目标即源目录；跨目标按 Git 远端匹配受信任项目，并映射子目录。 */
+  mirror?: { path: string; projectName: string; match: 'same' | 'remote'; git: boolean }
+  /** 自动基线：发起方 HEAD；present=false 时派发会先经桌面传 bundle。 */
+  base?: { sha: string; branch: string | null; present: boolean }
+  problem?: 'offline' | 'no_mirror' | 'no_agents' | 'not_git'
+}
+
+export type DelegationStartParams = {
+  originTargetId: string
+  originCwd: string
+  originThreadId?: string
+  prompt: string
+  /** 1–4 个；cwd 缺省用候选的 mirror.path */
+  workers: { targetId: string; agent: AgentKind; cwd?: string }[]
+  mode: 'worktree' | 'shared'
+  /** 仅 worktree 模式；缺省为发起方 HEAD */
+  base?: string
+}
+
+export type DelegationReviewFile = {
+  path: string
+  oldPath?: string
+  status: 'added' | 'modified' | 'deleted' | 'renamed'
+  binary: boolean
+  additions: number
+  deletions: number
+  /** 该文件的统一 diff 文本（含 diff --git 头）；二进制文件只有头部 */
+  diff: string
+}
+
+export type DelegationReview = { base: string; head: string; files: DelegationReviewFile[]; truncated?: true }
+
+export type DelegationApplyMode = 'branch' | 'current'
+
+export type DelegationApplyResult = {
+  mode: DelegationApplyMode
+  files: number
+  /** 3-way 合并留下冲突标记的文件 */
+  conflicts: string[]
+  /** mode=branch 时在发起方新建的独立工作区 */
+  worktree?: ManagedGitWorktree
 }
 
 export type SshTargetInput = {
@@ -367,6 +431,11 @@ export interface BackendMethods {
   'delegation.list': { params: void; result: DelegatedTask[] }
   'delegation.cleanup': { params: { id: string }; result: void }
   'delegation.stop': { params: { id: string }; result: void }
+  'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
+  'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
+  'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }
+  'delegation.review': { params: { id: string }; result: DelegationReview }
+  'delegation.apply': { params: { id: string; mode: DelegationApplyMode }; result: DelegationApplyResult }
   'plugins.list': { params: void; result: RgPluginInfo[] }
   'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
   'plugins.import': { params: { path: string }; result: RgPluginInfo & { tool: OfflinePluginTool } }
