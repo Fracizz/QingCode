@@ -1,0 +1,179 @@
+// 跨目标派发（T55）的界面状态：设置、任务列表，以及任务结束后把结果投递回主控会话。
+import { t } from '@qn/codex-client'
+import { create } from 'zustand'
+import type { DelegatedTask, DelegationSettings } from '../../../../shared/backendApi'
+import { targetDisplayName } from '../../components/targetName'
+import { sessionKey } from '../../lib/agents'
+import { call, on, onBackendRestart } from '../../lib/backend'
+import { friendlyError } from '../../lib/errors'
+import { useCodex } from '../../store/codex'
+import { useTargets } from '../../store/targets'
+import { DEFAULT_DELEGATION_SETTINGS, shouldWake, statusLabel, wakeKey, wakeText } from './delegationModel'
+
+/** 已唤醒过的任务轮次，存本机：界面重载后不重复投递。 */
+const WOKEN_STORAGE_KEY = 'qn.delegation.woken'
+const WOKEN_LIMIT = 200
+/** 全局发送锁被占用时的重试：发送一般在数秒内结束。 */
+const WAKE_RETRY_MS = 2000
+const WAKE_RETRIES = 15
+
+type DelegationState = {
+  settings: DelegationSettings
+  tasks: Record<string, DelegatedTask>
+  loaded: boolean
+  error: string | null
+  /** 主控会话尚未加载、无法自动投递的任务，界面提供「通知主控」。 */
+  pendingWakes: Record<string, true>
+  load: () => Promise<void>
+  save: (next: DelegationSettings) => Promise<boolean>
+  stop: (id: string) => Promise<void>
+  receive: (task: DelegatedTask) => void
+  /** 打开主控会话并投递结果，供未能自动投递时由用户触发。 */
+  wakeNow: (id: string) => Promise<void>
+}
+
+function readWoken(): Set<string> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(WOKEN_STORAGE_KEY) ?? '[]')
+    return new Set(Array.isArray(raw) ? raw.filter((value): value is string => typeof value === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const woken = readWoken()
+
+function markWoken(key: string): void {
+  woken.add(key)
+  const list = [...woken].slice(-WOKEN_LIMIT)
+  try {
+    localStorage.setItem(WOKEN_STORAGE_KEY, JSON.stringify(list))
+  } catch {
+    // 存储不可用时只在本次运行内去重。
+  }
+}
+
+function workerName(task: DelegatedTask): string {
+  const target = useTargets.getState().targets.find((item) => item.id === task.workerTargetId)
+  return target ? targetDisplayName(target) : task.workerTargetId
+}
+
+/** 主控会话已在本次运行中加载时才能安全地排队投递；未加载的会话直接 send 会跳过恢复步骤。 */
+function coordinatorLoaded(task: DelegatedTask): boolean {
+  if (!task.originThreadId || !task.originAgent) return false
+  const session = useCodex.getState().sessions[sessionKey(task.originTargetId, task.originAgent)]
+  return !!session?.state.threads[task.originThreadId]
+}
+
+async function deliver(task: DelegatedTask): Promise<boolean> {
+  if (!task.originThreadId || !task.originAgent) return false
+  const text = wakeText(task, workerName(task))
+  for (let attempt = 0; attempt < WAKE_RETRIES; attempt++) {
+    const sent = await useCodex.getState().send(text, {
+      targetId: task.originTargetId, agent: task.originAgent, threadId: task.originThreadId, mode: 'queue',
+    })
+    if (sent) return true
+    await new Promise((resolve) => setTimeout(resolve, WAKE_RETRY_MS))
+  }
+  return false
+}
+
+function notify(task: DelegatedTask): void {
+  try {
+    const notification = new Notification(t('派发任务已结束'), {
+      body: t('{target} 上的任务：{status}。打开主控会话后可把结果发给它。', { target: workerName(task), status: statusLabel(task.status) }),
+    })
+    notification.onclick = () => window.focus()
+  } catch {
+    // 系统禁用通知时静默，任务列表仍会提示。
+  }
+}
+
+export const useDelegation = create<DelegationState>((set, get) => ({
+  settings: DEFAULT_DELEGATION_SETTINGS,
+  tasks: {},
+  loaded: false,
+  error: null,
+  pendingWakes: {},
+  async load() {
+    try {
+      const [settings, tasks] = await Promise.all([call('delegation.getSettings'), call('delegation.list')])
+      // 首次加载的历史任务只记为已见，不补发唤醒：结束时界面可能没开，主控会话也早已继续。
+      for (const task of tasks) if (task.originThreadId) markWoken(wakeKey(task))
+      set({ settings, tasks: Object.fromEntries(tasks.map((task) => [task.id, task])), loaded: true, error: null })
+    } catch (error) {
+      set({ error: friendlyError(error), loaded: true })
+    }
+  },
+  async save(next) {
+    const previous = get().settings
+    set({ settings: next, error: null })
+    try {
+      set({ settings: await call('delegation.saveSettings', next) })
+      return true
+    } catch (error) {
+      set({ settings: previous, error: friendlyError(error) })
+      return false
+    }
+  },
+  async stop(id) {
+    try {
+      await call('delegation.stop', { id })
+    } catch (error) {
+      set({ error: friendlyError(error) })
+    }
+  },
+  receive(task) {
+    const previous = get().tasks[task.id]
+    set((state) => ({ tasks: { ...state.tasks, [task.id]: task } }))
+    if (!shouldWake(previous, task, woken)) return
+    markWoken(wakeKey(task))
+    if (!coordinatorLoaded(task)) {
+      set((state) => ({ pendingWakes: { ...state.pendingWakes, [task.id]: true } }))
+      notify(task)
+      return
+    }
+    void deliver(task).then((sent) => {
+      if (!sent) set((state) => ({ pendingWakes: { ...state.pendingWakes, [task.id]: true } }))
+    })
+  },
+  async wakeNow(id) {
+    const task = get().tasks[id]
+    if (!task?.originThreadId || !task.originAgent) return
+    openCoordinator(task)
+    await useCodex.getState().openThread(task.originThreadId, task.originAgent)
+    if (await deliver(task)) {
+      set((state) => {
+        const { [id]: _done, ...rest } = state.pendingWakes
+        return { pendingWakes: rest }
+      })
+    }
+  },
+}))
+
+/** 切到主控所在目标；cwd 未知时保持当前上下文，openThread 会按会话自身的目录显示。 */
+function openCoordinator(task: DelegatedTask): void {
+  const targets = useTargets.getState()
+  if (targets.selectedId !== task.originTargetId) targets.select(task.originTargetId)
+}
+
+/** 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文。 */
+export function openWorkerThread(task: DelegatedTask): void {
+  if (!task.threadId) return
+  const targets = useTargets.getState()
+  if (targets.selectedId !== task.workerTargetId) targets.select(task.workerTargetId)
+  const codex = useCodex.getState()
+  if (codex.currentTargetId !== task.workerTargetId || codex.currentCwd !== task.cwd) codex.setContext(task.workerTargetId, task.cwd)
+  void codex.openThread(task.threadId, task.agent)
+}
+
+let started = false
+
+/** 在应用启动时调用一次：加载设置与任务，订阅 backend 推送。 */
+export function startDelegationSync(): void {
+  if (started) return
+  started = true
+  void useDelegation.getState().load()
+  on('delegation.changed', ({ task }) => useDelegation.getState().receive(task))
+  onBackendRestart(() => { void useDelegation.getState().load() })
+}

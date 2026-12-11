@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DELEGATION } from '@qn/protocol'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { IpcClient } from '../client'
@@ -137,6 +138,9 @@ console.log('\\x1b[32mdone\\x1b[0m')
       await expect(agent.request('server.shutdown')).rejects.toThrow('qn 不允许调用')
       await expect(agent.request('codex.open', {})).rejects.toThrow('qn 不允许调用')
       await expect(agent.request('fs.write', { path: path.join(root, 'x'), content: '' })).rejects.toThrow('qn 不允许调用')
+      for (const method of [DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list]) {
+        await expect(agent.request(method)).rejects.toMatchObject({ code: 'forbidden' })
+      }
       let closed = false
       agent.onClose = () => { closed = true }
       agent.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'accept' } } })

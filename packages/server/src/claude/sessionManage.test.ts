@@ -1,15 +1,15 @@
 import type { ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { ClaudeBridge } from './bridge'
+import { ClaudeBridge, type ClaudeDeps } from './bridge'
 import { buildElicitationRequest, elicitationResult } from './elicitation'
 
 type Reply = { id?: string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
 
-async function harness() {
+async function harness(query: ClaudeDeps['query'] = () => { throw new Error('不应启动对话') }) {
   const replies: Reply[] = []
   const notes: Reply[] = []
   const deps = {
-    query: () => { throw new Error('不应启动对话') },
+    query,
     listSessions: async () => [],
     getSessionInfo: async (sessionId: string) => ({ sessionId, cwd: '/work', summary: '旧' }),
     getSessionMessages: async () => [],
@@ -40,6 +40,29 @@ describe('Claude 会话删除与重命名', () => {
     expect(deps.deleteSession).toHaveBeenCalledWith('s1', { dir: '/work' })
     expect(notes.map((note) => note.method)).toEqual(['thread/name/updated', 'thread/deleted'])
     bridge.shutdown()
+  })
+
+  it('在首轮之前命名时，由 SDK 启动参数持久化标题', async () => {
+    const query = vi.fn<ClaudeDeps['query']>(() => ({
+      async *[Symbol.asyncIterator]() {},
+      close() {},
+      async interrupt() {},
+    }))
+    const { bridge, deps, notes, call } = await harness(query)
+    try {
+      const started = await call('1', 'thread/start', { cwd: '/work', ephemeral: false })
+      const { thread } = started.result as { thread: { id: string } }
+      expect(await call('2', 'thread/name/set', { threadId: thread.id, name: '派发：检查' })).toMatchObject({ result: {} })
+      expect(notes.at(-1)).toMatchObject({ method: 'thread/name/updated', params: { threadName: '派发：检查' } })
+      expect(deps.renameSession).not.toHaveBeenCalled()
+      expect(query).not.toHaveBeenCalled()
+      await call('3', 'turn/start', { threadId: thread.id, input: [{ type: 'text', text: '检查' }] })
+      expect(query).toHaveBeenCalledWith(expect.objectContaining({
+        options: expect.objectContaining({ sessionId: thread.id, title: '派发：检查', persistSession: true }),
+      }))
+    } finally {
+      bridge.shutdown()
+    }
   })
 })
 

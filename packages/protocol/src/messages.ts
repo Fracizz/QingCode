@@ -1,6 +1,7 @@
 import type { AgentCapabilities } from './agents'
 import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
+import type { DelegationMethods } from './delegation'
 import type { PluginMethods } from './plugins'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
 import type { AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
@@ -90,7 +91,7 @@ export type WireMessage = ClientMessage | ServerMessage
 
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 
-export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, PluginMethods {
+export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, PluginMethods, DelegationMethods {
   ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
   'system.metrics': {
     params: void

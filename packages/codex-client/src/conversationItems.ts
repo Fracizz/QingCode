@@ -1,4 +1,5 @@
 import { t } from '../../protocol/src/i18n'
+import { withoutAgentToolGuide } from '../../protocol/src/delegation'
 import { withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import type { UserInput } from './codex-types'
 import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
@@ -161,7 +162,8 @@ function userText(value: unknown): string {
     const text = scalarText(record.text)
     if (text) parts.push(text)
   }
-  return withoutProjectToolGuide(parts.join('\n'))
+  // 桌面追加的项目工具与派发工具说明只给 Agent 看，界面不显示。
+  return withoutAgentToolGuide(withoutProjectToolGuide(parts.join('\n')))
 }
 
 function reasoningText(value: unknown): string {

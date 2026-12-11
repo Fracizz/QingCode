@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DELEGATION, PROJECT_BRIDGE } from '@qn/protocol'
 import { LOCAL_TARGET, type SshTarget } from '../shared/backendApi'
 import { describe, expect, it, vi } from 'vitest'
 import { RouterError } from './router'
@@ -83,6 +84,42 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it('为获准的本机会话注入派发说明，按原连接路由并隔离更新事件', async () => {
+    const onAgentDelegationRequest = vi.fn(async () => {})
+    const onDelegationUpdate = vi.fn()
+    const { manager, hooks, links, emitted } = harness(() => {
+      const link = new FakeLink()
+      const request = link.request.bind(link)
+      link.request = async (method, params) => {
+        await request(method, params)
+        return { argv: ['node', '/server.cjs', 'agents', '--state-dir', '/state', '--route', 'route'], shell: 'posix' }
+      }
+      return link
+    }, { delegationAllowed: async (target) => target.id === 'local', onAgentDelegationRequest, onDelegationUpdate })
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      const turn = { id: 1, method: 'turn/start', params: { threadId: 'thread', input: [{ type: 'text', text: 'hello' }] } }
+      await manager.codexSend('local', turn, 'claude')
+      await manager.codexSend('local', turn, 'claude')
+      expect(links[0]?.requests).toEqual([{ method: PROJECT_BRIDGE.open, params: { delegation: true, agent: 'claude' } }])
+      expect(links[0]?.sent[0]).toMatchObject({ params: { input: [
+        { text: 'hello' },
+        { text: expect.stringContaining("'agents' '--state-dir' '/state' '--route' 'route' '--thread' 'thread'") },
+      ] } })
+      const payload = { kind: 'delegation', id: 'request' }
+      hooks[0]?.onEvent(PROJECT_BRIDGE.event, payload)
+      expect(onAgentDelegationRequest).toHaveBeenCalledWith(LOCAL_TARGET, links[0], payload, expect.any(Function))
+      hooks[0]?.onEvent(DELEGATION.update, { id: 'task' })
+      expect(onDelegationUpdate).toHaveBeenCalledWith('local', { id: 'task' })
+      expect(emitted.some((event) => event.name === 'server.evt')).toBe(false)
+      manager.disconnect('local')
+      hooks[0]?.onEvent(PROJECT_BRIDGE.event, payload)
+      expect(onAgentDelegationRequest).toHaveBeenCalledOnce()
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('使用目标的 SSH 连接打开预览，主动关闭与断线都会释放转发', async () => {
     const openBrowserPreview = vi.fn<OpenSshPreview>().mockResolvedValue(12000)
     const { manager, hooks, emitted } = harness(() => Object.assign(new FakeLink(), { openBrowserPreview }))
@@ -128,6 +165,28 @@ describe('TargetManager', () => {
         { port: 3000, localPort: expect.any(Number) }, expect.any(AbortSignal), expect.any(Function))
       manager.closeBrowserPreviews()
       expect(openSshPreview.mock.calls[0]?.[2].aborted).toBe(true)
+      expect(directLink.closed).toBe(false)
+    } finally {
+      manager.shutdown()
+    }
+  })
+
+  it('SSH 直连加速时派发 RPC 仍经 IPC 管理通道', async () => {
+    const directLink = Object.assign(new FakeLink(), { viaDirect: true } as const)
+    const management = new FakeLink()
+    const createSsh = vi.fn(async (_ctx: SshLinkContext) => management)
+    const { manager } = harness(undefined, { createSsh, createDirect: async () => directLink })
+    const target: SshTarget = {
+      kind: 'ssh', id: 'worker', name: 'Worker', host: 'example.test', port: 22, username: 'dev', auth: { kind: 'agent' },
+      direct: { host: 'example.test', port: 47390, fingerprint: 'ab'.repeat(32), grantId: 'grant' },
+    }
+    try {
+      await manager.connect(target, { directToken: 'token' })
+      await manager.requestDelegation(target.id, DELEGATION.list, {})
+      expect(createSsh).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal) }))
+      expect(management.requests).toEqual([{ method: DELEGATION.list, params: {} }])
+      expect(management.closed).toBe(true)
+      expect(directLink.requests).not.toContainEqual(expect.objectContaining({ method: DELEGATION.list }))
       expect(directLink.closed).toBe(false)
     } finally {
       manager.shutdown()

@@ -2,16 +2,20 @@ import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
-  PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, parseProjectBridgeAction, type ServerMessage,
+  PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, isAgentKind, parseDelegationBridgeAction, parseProjectBridgeAction,
+  type AgentKind, type ServerMessage,
 } from '@qn/protocol'
 import { IpcClient, IpcRequestError } from './client'
+import { AgentHostError } from './agentHost'
 import { resolvePaths } from './paths'
 import { WorkspaceError } from './workspace/index'
+import { nativeAgentCwd } from './workspace/paths'
 
 interface Route {
   id: string
   owner: number
   send: (frame: ServerMessage) => void
+  agent?: AgentKind
 }
 
 interface Pending {
@@ -22,24 +26,38 @@ interface Pending {
 
 export class ProjectBridge {
   private readonly routes = new Map<string, Route>()
-  private readonly owners = new Map<number, Route>()
+  private readonly owners = new Map<number, Map<AgentKind | undefined, Route>>()
   private readonly pending = new Map<string, Pending>()
 
-  open(owner: number, send: Route['send'], stateDir: string) {
-    let route = this.owners.get(owner)
+  open(owner: number, send: Route['send'], stateDir: string, agent?: AgentKind) {
+    const owned = this.owners.get(owner) ?? new Map<AgentKind | undefined, Route>()
+    let route = owned.get(agent)
     if (!route) {
-      route = { id: randomUUID(), owner, send }
+      route = { id: randomUUID(), owner, send, agent }
       this.routes.set(route.id, route)
-      this.owners.set(owner, route)
+      owned.set(agent, route)
+      this.owners.set(owner, owned)
     }
     // 返回 argv，调用方按目标 shell 转义。路由号只选连接，CLI 还须通过本机 IPC 鉴权。
-    return { argv: [process.execPath, process.argv[1]!, 'projects', '--state-dir', stateDir, '--route', route.id],
-      shell: process.platform === 'win32' ? 'powershell' : 'posix' }
+    return {
+      argv: [process.execPath, process.argv[1]!, agent ? 'agents' : 'projects', '--state-dir', stateDir, '--route', route.id],
+      shell: process.platform === 'win32' ? 'powershell' : 'posix',
+      ...(agent && process.env.ELECTRON_RUN_AS_NODE === '1' ? { electronAsNode: true } : {}),
+    }
   }
 
   async call(caller: number, params: Record<string, unknown>) {
     const route = typeof params.route === 'string' ? this.routes.get(params.route) : undefined
-    const action = parseProjectBridgeAction(params.action)
+    const agent = route?.agent
+    const delegation = params.kind === 'delegation'
+    const action = delegation && isAgentKind(agent) ? parseDelegationBridgeAction(params.action)
+      : !delegation && !agent ? parseProjectBridgeAction(params.action) : undefined
+    const thread = params.thread
+    if (delegation && thread !== undefined &&
+        (typeof thread !== 'string' || !thread.trim() || thread.length > 4096 || thread.includes('\0'))) {
+      throw new WorkspaceError('params', '主控会话 id 无效。')
+    }
+    if (delegation && (!route || !action)) throw new WorkspaceError('params', '派发工具不可用，请在已授权的对话中重新发起请求。')
     if (!route || !action) throw new WorkspaceError('params', '项目工具不可用，请在已授权的对话中重新发起请求。')
     if (this.pending.size >= 32) throw new WorkspaceError('params', '项目工具正忙，请稍后重试。')
     const id = randomUUID()
@@ -51,8 +69,11 @@ export class ProjectBridge {
         resolve(value)
       }
       this.pending.set(id, { route, caller, finish })
-      route.send({ t: 'evt', name: PROJECT_BRIDGE.event, payload: { id, action } })
+      route.send({ t: 'evt', name: PROJECT_BRIDGE.event, payload: {
+        id, action, ...(delegation ? { kind: 'delegation', agent, thread } : {}),
+      } })
     })
+    if (!reply && delegation) throw new AgentHostError('timeout', '电脑未返回派发操作结果，请先查询任务列表。')
     if (!reply) throw new WorkspaceError('params', '电脑未返回项目操作结果，请先查询项目列表。')
     return reply
   }
@@ -64,10 +85,10 @@ export class ProjectBridge {
   }
 
   close(client: number): void {
-    const route = this.owners.get(client)
-    if (route) {
+    const owned = this.owners.get(client)
+    if (owned) {
       this.owners.delete(client)
-      this.routes.delete(route.id)
+      for (const route of owned.values()) this.routes.delete(route.id)
     }
     for (const call of this.pending.values()) {
       if (call.route.owner === client || call.caller === client) call.finish()
@@ -86,7 +107,8 @@ function isAbsoluteDirectory(path: string): boolean {
 }
 
 export async function resolveBridgeDirectory(params: Record<string, unknown>) {
-  const { path, trustRoot } = params
+  const { trustRoot } = params
+  const path = params.native === true && typeof params.path === 'string' ? nativeAgentCwd(params.path) : params.path
   if (typeof path !== 'string' || !isAbsoluteDirectory(path) || path !== path.trim()) {
     throw new WorkspaceError('params', '需要目标机上的绝对目录路径。')
   }

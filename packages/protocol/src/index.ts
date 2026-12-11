@@ -174,3 +174,9 @@ export {
   MAX_PROJECT_EXTRA_DIRS, PROJECT_EXTRA_DIRS_METHOD, isAbsoluteTargetPath, sanitizeProjectExtraDirs, targetPathKey, trimTargetPath,
 } from './projectDirs'
 export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirsSetResult } from './projectDirs'
+
+export {
+  AGENT_TOOL_GUIDE_START, AGENT_TOOL_GUIDE_END, DELEGATION, isTerminalDelegationStatus,
+  parseDelegationBridgeAction, parseDelegationTask, withoutAgentToolGuide,
+} from './delegation'
+export type { DelegationBridgeAction, DelegationMethods, DelegationRunParams, DelegationSendParams, DelegationStatus, DelegationTask } from './delegation'

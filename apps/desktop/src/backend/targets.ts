@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
-import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, DELEGATION, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -21,6 +21,7 @@ import { connectSshPreview } from './sshPreview'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
 import { authorizedProjectTarget, projectToolTurn, withProjectToolContext } from './agentProjects'
+import { withAgentToolContext } from './delegation'
 import type {
   BackendEmit,
   DirectLinkContext,
@@ -49,6 +50,9 @@ export interface TargetManagerOptions {
   emit: BackendEmit
   onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
+  delegationAllowed?: (target: Target) => Promise<boolean>
+  onAgentDelegationRequest?: (target: Target, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
+  onDelegationUpdate?: (targetId: string, payload: unknown) => void
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
   beforeReady?: (targetId: string, link: TargetLink) => Promise<void>
   autoAcceptHostKey?: boolean
@@ -155,6 +159,7 @@ function failureCode(err: unknown): string {
 /** id → TargetConnection：统一连接、重连、透传与事件加 targetId。 */
 export class TargetManager {
   private readonly projectTools = new WeakMap<TargetLink, Promise<unknown>>()
+  private readonly delegationTools = new WeakMap<TargetLink, Map<AgentKind, Promise<unknown>>>()
   private readonly projectSkills = new WeakMap<TargetLink, Map<AgentKind, Promise<string | undefined>>>()
   private readonly authReadings = new WeakMap<TargetLink, Map<AgentKind, AuthProbeEntry>>()
   private readonly sessions = new Map<string, Session>()
@@ -591,12 +596,22 @@ export class TargetManager {
     return this.requestManagement(id, 'codex.mcpReload', params, '请通过本机或 SSH 连接重新加载 MCP 配置')
   }
 
-  private async requestManagement(id: string, method: string, params: unknown, forbidden: string, timeoutMs?: number): Promise<unknown> {
+  requestDelegation(id: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+    if (this.getStateSnapshot(id).state !== 'ready') throw new RouterError('not_connected', '执行目标未连接。')
+    const deadline = Date.now() + (timeoutMs ?? 8000)
+    return this.requestManagement(id, method, params, '派发执行需要本机或 SSH 的 IPC 通道。', timeoutMs, deadline)
+  }
+
+  private async requestManagement(
+    id: string, method: string, params: unknown, forbidden: string, timeoutMs?: number, deadline?: number,
+  ): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', '请先连接目标')
     if (session.target.kind === 'direct') throw new RouterError('forbidden', forbidden)
     if (session.target.kind !== 'ssh' || !session.link.viaDirect) return this.request(id, method, params, timeoutMs)
     const generation = session.generation
+    const remaining = () => deadline === undefined ? timeoutMs : Math.max(0, deadline - Date.now())
+    const signal = deadline === undefined ? undefined : AbortSignal.timeout(remaining()!)
     // 日常会话可能走 TLS 加速。管理写入经临时 SSH 通道执行，现有会话继续使用原通道。
     const link = await this.createSsh({
       target: session.target,
@@ -605,11 +620,13 @@ export class TargetManager {
       resourcesPath: this.options.resourcesPath,
       appVersion: this.options.appVersion,
       gate: this.gate,
+      signal,
       hooks: { onState() {}, onEvent() {}, onCodexRecv() {}, onClose() {} },
     })
     try {
       if (session.generation !== generation) throw new RouterError('not_connected', '请先连接目标')
-      return await link.request(method, params, timeoutMs)
+      if (remaining() === 0) throw new RouterError('timeout', '等待 SSH 管理连接超时。')
+      return await link.request(method, params, remaining())
     } catch (error) {
       if (error instanceof ServerClientError) throw new RouterError(error.code, error.message)
       throw error
@@ -623,14 +640,16 @@ export class TargetManager {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
     const { link, target } = session
-    if (this.options.onAgentProjectRequest && target.kind === 'ssh' && target.agentProjects?.enabled && projectToolTurn(msg)) {
-      return this.sendWithProjectTool(session, target, link, msg, agent)
+    const projects = this.options.onAgentProjectRequest && target.kind === 'ssh' && target.agentProjects?.enabled ? target : undefined
+    const delegation = this.options.delegationAllowed && target.kind !== 'direct'
+    if ((projects || delegation) && projectToolTurn(msg)) {
+      return this.sendWithTools(session, projects, link, msg, agent)
     }
     this.sendAgentMessage(link, msg, agent)
   }
 
-  private async sendWithProjectTool(session: Session, target: SshTarget, link: TargetLink, msg: Record<string, unknown>, agent: AgentKind): Promise<void> {
-    if (await authorizedProjectTarget(this.options.userData, target).catch(() => undefined)) {
+  private async sendWithTools(session: Session, target: SshTarget | undefined, link: TargetLink, msg: Record<string, unknown>, agent: AgentKind): Promise<void> {
+    if (target && await authorizedProjectTarget(this.options.userData, target).catch(() => undefined)) {
       const skill = session.link === link ? await this.ensureProjectSkill(target.id, link, agent) : undefined
       if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
       let tool = this.projectTools.get(link)
@@ -642,6 +661,23 @@ export class TargetManager {
         this.projectTools.set(link, tool)
       }
       if (skill) msg = withProjectToolContext(msg, await tool)
+    }
+    if (session.link === link && await this.options.delegationAllowed?.(session.target).catch(() => false)) {
+      let tools = this.delegationTools.get(link)
+      if (!tools) {
+        tools = new Map()
+        this.delegationTools.set(link, tools)
+      }
+      let tool = tools.get(agent)
+      if (!tool) {
+        const byAgent = tools
+        tool = link.request(PROJECT_BRIDGE.open, { agent, delegation: true }, 2000).catch(() => {
+          byAgent.delete(agent)
+          return undefined
+        })
+        tools.set(agent, tool)
+      }
+      msg = withAgentToolContext(msg, await tool)
     }
     if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
     this.sendAgentMessage(link, msg, agent)
@@ -727,12 +763,21 @@ export class TargetManager {
         if (name === PROJECT_BRIDGE.event) {
           const link = connectedLink
           const connected = () => isCurrent() && opened && session.link === link
-          if (connectedTarget.kind === 'ssh' && link && connected()) {
+          if (isRecord(payload) && payload.kind === 'delegation') {
+            if (connectedTarget.kind !== 'direct' && link && connected()) {
+              void this.options.onAgentDelegationRequest?.(connectedTarget, link, payload, connected)
+            }
+          } else if (connectedTarget.kind === 'ssh' && link && connected()) {
             void this.options.onAgentProjectRequest?.(connectedTarget, link, payload, connected)
           }
           return
         }
         if (isCurrent()) {
+          if (name === DELEGATION.update) {
+            // 只向界面发布本机拥有的任务，原始结果不进入通用事件总线。
+            this.options.onDelegationUpdate?.(session.id, payload)
+            return
+          }
           this.options.emit('server.evt', { targetId: session.id, name, payload })
         }
       },
