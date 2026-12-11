@@ -5,6 +5,7 @@ import {
   togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
+  ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskElapsed,
 } from './delegationModel'
 
 const task = (patch: Partial<DelegatedTask> = {}): DelegatedTask => ({
@@ -202,5 +203,63 @@ describe('主控代批唤醒', () => {
     const text = approvalWakeText(waiting, '93')
     expect(text).toContain('approve t1 --request 7 --decision accept|decline')
     expect(text).toContain('pnpm test')
+  })
+})
+
+describe('派发看板', () => {
+  const wt = { path: '/w', branch: 'qn/t1', base: 'abc' }
+
+  it('按状态分栏：等你处理、失败与待应用的改动归「需要你」', () => {
+    expect(boardColumn(task({ status: 'running' }))).toBe('running')
+    expect(boardColumn(task({ status: 'starting' }))).toBe('running')
+    expect(boardColumn(task({ status: 'waiting' }))).toBe('attention')
+    expect(boardColumn(task({ status: 'failed' }))).toBe('attention')
+    expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 2 }))).toBe('attention')
+    expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 2, applied: { mode: 'branch', at: 2 } }))).toBe('done')
+    expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 0 }))).toBe('done')
+    expect(boardColumn(task({ status: 'completed', result: 'ok' }))).toBe('done')
+    expect(boardColumn(task({ status: 'interrupted' }))).toBe('done')
+  })
+
+  it('筛选项目、执行方与已关闭；关闭的任务不进托盘和侧栏', () => {
+    const list = [
+      task({ id: 'a', status: 'running', createdAt: 5, originCwd: '/p' }),
+      task({ id: 'b', status: 'running', createdAt: 3, originCwd: '/p', workerTargetId: 'local' }),
+      task({ id: 'c', status: 'completed', originCwd: '/q', dismissed: 9 }),
+    ]
+    const all = boardTasks(list, { project: ALL, target: ALL, closed: false })
+    expect(all.running.map(({ id }) => id)).toEqual(['b', 'a'])
+    expect(all.done).toEqual([])
+    expect(boardTasks(list, { project: ALL, target: ALL, closed: true }).done.map(({ id }) => id)).toEqual(['c'])
+    expect(boardTasks(list, { project: ALL, target: 'local', closed: false }).running.map(({ id }) => id)).toEqual(['b'])
+    expect(boardTasks(list, { project: boardProjectKey(list[2]!), target: ALL, closed: false }).running).toEqual([])
+    expect(boardAttention([task({ status: 'failed' }), task({ status: 'failed', dismissed: 1 })])).toBe(1)
+    expect(tasksForThread([task({ status: 'completed', dismissed: 1 })], 'local', 'th-1')).toEqual([])
+  })
+
+  it('用时：运行中算到现在，结束的算到最后变化', () => {
+    expect(taskElapsed(task({ status: 'running', createdAt: 1000 }), 4000)).toBe(3000)
+    expect(taskElapsed(task({ status: 'completed', createdAt: 1000, updatedAt: 2500 }), 9000)).toBe(1500)
+  })
+
+  it('采纳一个后，同组其余留着工作区的任务可以丢弃', () => {
+    const list = [
+      task({ id: 'a', groupId: 'g', status: 'completed', worktree: wt }),
+      task({ id: 'b', groupId: 'g', status: 'completed', worktree: wt }),
+      task({ id: 'c', groupId: 'g', status: 'completed', worktree: { ...wt, path: '' } }),
+      task({ id: 'd', groupId: 'g', status: 'running', worktree: wt }),
+    ]
+    expect(groupLeftovers(list, list[0]!).map(({ id }) => id)).toEqual(['b'])
+    expect(groupLeftovers(list, task({ id: 'x' }))).toEqual([])
+  })
+
+  it('批注合成一条发回消息，引用里的代码围栏不打断格式', () => {
+    const text = reviewNotesMessage([
+      { id: '1', path: 'a.ts', quote: 'a.ts#L3 (new)\nconst a = 1', comment: '改成 2' },
+      { id: '2', path: 'b.md', quote: 'b.md (new)\n```js', comment: 'remove fence' },
+    ])
+    expect(text).toContain('Review comments on your changes.')
+    expect(text).toContain('1.\n```\na.ts#L3 (new)\nconst a = 1\n```\nComment: 改成 2')
+    expect(text).toContain("b.md (new)\n'''js")
   })
 })

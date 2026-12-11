@@ -73,7 +73,7 @@ type Worker = {
 
 function parseEntry(value: unknown): StoredTask | undefined {
   if (!isRecord(value) || !isRecord(value.task)) return
-  const { originTargetId, originThreadId, originAgent, workerTargetId, prompt, initiator, originCwd, groupId, applied, coordinatorApproved } = value.task
+  const { originTargetId, originThreadId, originAgent, workerTargetId, prompt, initiator, originCwd, groupId, applied, coordinatorApproved, dismissed } = value.task
   const task = parseDelegationTask(value.task)
   if (!task || !isTargetId(originTargetId) || !isTargetId(workerTargetId) || typeof prompt !== 'string') return
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
@@ -86,6 +86,7 @@ function parseEntry(value: unknown): StoredTask | undefined {
     ...(isTargetId(groupId) ? { groupId } : {}),
     ...(parseApplied(applied) ? { applied: parseApplied(applied) } : {}),
     ...(typeof coordinatorApproved === 'number' && Number.isSafeInteger(coordinatorApproved) && coordinatorApproved > 0 ? { coordinatorApproved } : {}),
+    ...(typeof dismissed === 'number' && Number.isFinite(dismissed) ? { dismissed } : {}),
   } }
 }
 
@@ -228,6 +229,7 @@ export class DesktopDelegation {
     this.router.register('delegation.stop', async (params) => {
       await this.stop(await this.find(params?.id))
     })
+    this.router.register('delegation.dismiss', (params) => this.dismiss(params))
     this.router.register('delegation.candidates', (params) => this.candidates(params))
     this.router.register('delegation.start', (params) => this.startFromUser(params))
     this.router.register('delegation.send', (params) => this.sendFromUser(params))
@@ -821,6 +823,21 @@ export class DesktopDelegation {
       await this.writeThenEmit(state, [entry.task])
     })
     return { mode: params.mode, files: result.files, conflicts, ...(worktree ? { worktree } : {}) }
+  }
+
+  /** 看板「关闭」：只给已结束的任务打标记，执行方上的记录和工作区不变。 */
+  private dismiss(params: unknown): Promise<DelegatedTask> {
+    const { id, dismissed } = (params ?? {}) as { id?: unknown; dismissed?: unknown }
+    if (typeof dismissed !== 'boolean') throw new RouterError('invalid_params', '需要任务 id 和 dismissed。')
+    return this.mutate(async (state) => {
+      const entry = state.tasks.find(({ task }) => task.id === id)
+      if (!entry) throw new RouterError('not_found', '派发任务不存在。')
+      if (dismissed && !isTerminalDelegationStatus(entry.task.status)) throw new RouterError('busy', '任务还在运行，结束后才能关闭。')
+      const { dismissed: _previous, ...rest } = entry.task
+      entry.task = dismissed ? { ...rest, dismissed: Date.now() } : rest
+      await this.writeThenEmit(state, [entry.task])
+      return entry.task
+    })
   }
 
   private async find(id: unknown, originId?: string): Promise<DelegatedTask> {
