@@ -9,8 +9,9 @@ import {
   type ManagedGitWorktree, type ScheduleAccessMode,
 } from '@qn/protocol'
 import { agentRuntime } from '../shared/agentOpenConfig'
+import { SSH_ROUTES } from '../shared/backendApi'
 import type {
-  DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationCandidate, DelegationReview, DelegationSettings,
+  DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationCandidate, DelegationDispatchRoute, DelegationReview, DelegationSettings,
   DelegationBaseParams, DelegationGrantParams, DelegationStartParams, DelegationWorker, Project, Target,
 } from '../shared/backendApi'
 import { delegationAttentionKey } from '../shared/delegationAttention'
@@ -84,22 +85,24 @@ type TerminalOrigin = { id: string; scope: string; cwd: string }
 type Origin = { target: Target; thread?: string; agent: AgentKind; terminal?: TerminalOrigin; active: () => boolean }
 type Worker = {
   ready(id: string): boolean
-  request(id: string, method: string, params?: unknown, timeoutMs?: number): Promise<unknown>
+  request(id: string, method: string, params?: unknown, timeoutMs?: number, onDispatchRoute?: (route: DelegationDispatchRoute) => void): Promise<unknown>
 }
 
 function parseEntry(value: unknown): StoredTask | undefined {
   if (!isRecord(value) || !isRecord(value.task)) return
-  const { originTargetId, originThreadId, originTerminalId, originAgent, workerTargetId, dispatchedAt,
+  const { originTargetId, originThreadId, originTerminalId, originAgent, workerTargetId, dispatchedAt, dispatchRoute,
     prompt, title, initiator, originCwd, workerBranch, groupId, applied, coordinatorApproved, dismissed, attentionIgnored } = value.task
   const task = parseDelegationTask(value.task)
   if (!task || !isTargetId(originTargetId) || !isTargetId(workerTargetId) || typeof prompt !== 'string') return
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
+  const route = dispatchRoute === 'local' || dispatchRoute === 'ssh' ? dispatchRoute : SSH_ROUTES.find((item) => item === dispatchRoute)
   return { confirmed: value.confirmed === true, sourceCwd,
     ...(scheduleAccessModes(task.agent).find((mode) => mode === value.access) ? { access: value.access as ScheduleAccessMode } : {}),
     ...(value.granted === true ? { granted: true as const } : {}),
     ...(isTargetId(value.terminalScope) ? { terminalScope: value.terminalScope } : {}), task: {
     ...task, originTargetId, workerTargetId, prompt: prompt.slice(0, MAX_TASK_PROMPT),
     dispatchedAt: typeof dispatchedAt === 'number' && Number.isFinite(dispatchedAt) ? dispatchedAt : task.createdAt,
+    ...(route ? { dispatchRoute: route } : {}),
     ...(typeof title === 'string' && title.trim() ? { title: title.trim().slice(0, 80) } : {}),
     ...(typeof originThreadId === 'string' ? { originThreadId } : {}),
     ...(isDelegationTerminalId(originTerminalId) ? { originTerminalId } : {}),
@@ -662,12 +665,30 @@ export class DesktopDelegation {
 
   /** origin 缺省表示用户在界面发起，不受 coordinators 约束。 */
   private dispatch(task: DelegatedTask, method: string, params: unknown, timeout: number, origin: Origin | undefined, settings: DelegationSettings) {
-    const request = Promise.resolve().then(() => {
+    const request = Promise.resolve().then(async () => {
       if (origin) this.authorize(origin, settings)
-      return this.worker.request(task.workerTargetId, method, params, timeout)
+      if (method !== DELEGATION.run) return this.worker.request(task.workerTargetId, method, params, timeout)
+      let recording: Promise<void> | undefined
+      try {
+        return await this.worker.request(task.workerTargetId, method, params, timeout, (route) => {
+          // 连接选定后尽早保存，执行方之后的状态变化沿用这条记录。
+          recording = this.recordDispatchRoute(task.id, route).catch(() => undefined)
+        })
+      } finally {
+        await recording
+      }
     }).then((value) => ({ value }), (error: unknown) => ({ error }))
     this.dispatching.set(task.id, request)
     return request
+  }
+
+  private recordDispatchRoute(id: string, route: DelegationDispatchRoute): Promise<void> {
+    return this.mutate(async (state) => {
+      const entry = state.tasks.find(({ task }) => task.id === id)
+      if (!entry || entry.task.dispatchRoute) return
+      entry.task = { ...entry.task, dispatchRoute: route }
+      await this.writeThenEmit(state, [entry.task])
+    })
   }
 
   private async trustedDirectory(targetId: string, path: string, worktree = false): Promise<string> {

@@ -3,15 +3,18 @@ import type { JsonRpcResponse } from './jsonrpc'
 
 const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
 export type TargetState = typeof targetStates[number]
+export type DispatchTransport = 'local' | 'agent-cli-x' | 'ssh' | 'on-dispatch'
 export type TargetStateEvent = {
   id: string
   state: TargetState
   detail?: string
   serverUpToDate?: boolean
+  /** 派发复用的通道。TLS 直连的 SSH 目标要到派发时才建立管理通道。 */
+  dispatchTransport?: DispatchTransport
   /** 自动重连仍在后台进行时，记录本次断线的时间。 */
   reconnectStartedAt?: number
 }
-export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
+export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean; dispatchTransport?: DispatchTransport }
 
 export function isTargetState(value: unknown): value is TargetState {
   return targetStates.some((state) => state === value)
@@ -23,15 +26,16 @@ export function mergeTargetListStates(
   targets: readonly TargetListState[],
 ): Record<string, TargetStateEvent> {
   const updates: Array<[string, TargetStateEvent]> = []
-  for (const { id, connectionState, serverUpToDate } of targets) {
+  for (const { id, connectionState, serverUpToDate, dispatchTransport } of targets) {
     // 列表读取期间实时事件可能已经更新了状态，优先使用实时事件。
     const previous = current[id]
     if (!connectionState || previous !== beforeRequest[id]) continue
-    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate) continue
+    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate && previous.dispatchTransport === dispatchTransport) continue
     const detail = previous?.state === connectionState ? previous.detail : undefined
     updates.push([id, { id, state: connectionState,
       ...(detail !== undefined ? { detail } : {}),
       ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
+      ...(dispatchTransport !== undefined ? { dispatchTransport } : {}),
     }])
   }
   return updates.length ? { ...current, ...Object.fromEntries(updates) } : current

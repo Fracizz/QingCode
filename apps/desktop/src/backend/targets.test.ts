@@ -85,6 +85,29 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it('派发连接显示实际启用的中转，断开和改用普通 SSH 时更新', async () => {
+    const target: SshTarget = { id: 'remote', kind: 'ssh', name: '远程', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }
+    const createLink = vi.fn(() => new FakeLink())
+      .mockReturnValueOnce(Object.assign(new FakeLink(), { sshRoute: 'agent-cli-x-bundled' as const }))
+    const { manager, emitted } = harness(createLink)
+    const onDispatchRoute = vi.fn()
+    try {
+      await manager.connect(target, {})
+      expect(manager.getStateSnapshot(target.id)).toEqual({ id: target.id, state: 'ready', dispatchTransport: 'agent-cli-x' })
+      expect(emitted.at(-1)).toEqual({ name: 'target.state', payload: manager.getStateSnapshot(target.id) })
+      await manager.requestDelegation(target.id, DELEGATION.run, {}, undefined, onDispatchRoute)
+      expect(onDispatchRoute).toHaveBeenLastCalledWith('agent-cli-x-bundled')
+      manager.disconnect(target.id)
+      expect(manager.getStateSnapshot(target.id)).toEqual({ id: target.id, state: 'idle' })
+      await manager.connect(target, {})
+      expect(manager.getStateSnapshot(target.id)).toEqual({ id: target.id, state: 'ready', dispatchTransport: 'ssh' })
+      await manager.requestDelegation(target.id, DELEGATION.run, {}, undefined, onDispatchRoute)
+      expect(onDispatchRoute).toHaveBeenLastCalledWith('ssh')
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('为获准的本机会话注入派发说明，按原连接路由并隔离更新事件', async () => {
     const onAgentDelegationRequest = vi.fn(async () => {})
     const onDelegationUpdate = vi.fn()
@@ -172,22 +195,25 @@ describe('TargetManager', () => {
     }
   })
 
-  it('SSH 直连加速时派发 RPC 仍经 IPC 管理通道', async () => {
+  it.each(['agent-cli-x', 'ssh-fallback'] as const)('TLS 直连时派发记录临时 SSH 管理通道 %s', async (sshRoute) => {
     const directLink = Object.assign(new FakeLink(), { viaDirect: true } as const)
-    const management = new FakeLink()
+    const management = Object.assign(new FakeLink(), { sshRoute })
     const createSsh = vi.fn(async (_ctx: SshLinkContext) => management)
     const { manager } = harness(undefined, { createSsh, createDirect: async () => directLink })
+    const onDispatchRoute = vi.fn()
     const target: SshTarget = {
       kind: 'ssh', id: 'worker', name: 'Worker', host: 'example.test', port: 22, username: 'dev', auth: { kind: 'agent' },
       direct: { host: 'example.test', port: 47390, fingerprint: 'ab'.repeat(32), grantId: 'grant' },
     }
     try {
       await manager.connect(target, { directToken: 'token' })
-      await manager.requestDelegation(target.id, DELEGATION.list, {})
+      expect(manager.getStateSnapshot(target.id).dispatchTransport).toBe('on-dispatch')
+      await manager.requestDelegation(target.id, DELEGATION.run, {}, undefined, onDispatchRoute)
       expect(createSsh).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal) }))
-      expect(management.requests).toEqual([{ method: DELEGATION.list, params: {} }])
+      expect(onDispatchRoute).toHaveBeenCalledExactlyOnceWith(sshRoute)
+      expect(management.requests).toEqual([{ method: DELEGATION.run, params: {} }])
       expect(management.closed).toBe(true)
-      expect(directLink.requests).not.toContainEqual(expect.objectContaining({ method: DELEGATION.list }))
+      expect(directLink.requests).not.toContainEqual(expect.objectContaining({ method: DELEGATION.run }))
       expect(directLink.closed).toBe(false)
     } finally {
       manager.shutdown()
@@ -351,7 +377,7 @@ describe('TargetManager', () => {
     } as const
     try {
       await manager.connect(target, { password: 'session-password' })
-      expect(manager.getStateSnapshot(target.id)).toEqual({ id: target.id, state: 'ready', serverUpToDate: false })
+      expect(manager.getStateSnapshot(target.id)).toMatchObject({ id: target.id, state: 'ready', serverUpToDate: false })
       await manager.request(target.id, 'codex.open')
       createDirect.mock.calls[0]?.[0].hooks.onCodexRecv(9, { method: 'turn/started' }, 'codex')
       const pending = manager.forceUpdate(target.id)
@@ -364,7 +390,7 @@ describe('TargetManager', () => {
       }))
       expect(events).toHaveBeenCalledWith('server.evt', { targetId: target.id, name: 'server.restarted', payload: {} })
       expect(updated.requests).toEqual([{ method: 'codex.attach', params: { sinceSeq: 0 } }])
-      expect(events).toHaveBeenCalledWith('target.state', { id: target.id, state: 'ready', serverUpToDate: true })
+      expect(events).toHaveBeenCalledWith('target.state', { id: target.id, state: 'ready', serverUpToDate: true, dispatchTransport: 'ssh' })
       await expect(manager.forceUpdate(target.id)).resolves.toEqual({ version: expected, updated: false })
       expect(createSsh).toHaveBeenCalledOnce()
       expect(updated.closed).toBe(false)
@@ -410,7 +436,7 @@ describe('TargetManager', () => {
       name: 'codex.recv',
       payload: { targetId: 'local', agent: 'codex', seq: 5, msg: { method: 'turn/started' } },
     })
-    expect(emitted).toContainEqual({ name: 'target.state', payload: { id: 'local', state: 'ready' } })
+    expect(emitted).toContainEqual({ name: 'target.state', payload: { id: 'local', state: 'ready', dispatchTransport: 'local' } })
 
     manager.disconnect('local')
     expect(manager.getState('local')).toBe('idle')
@@ -438,9 +464,9 @@ describe('TargetManager', () => {
       expect(links[1]?.requests[0]).toEqual({ method: 'codex.attach', params: { sinceSeq: 7 } })
       expect(manager.getState('local')).toBe('ready')
       expect(emitted.filter((e) => e.name === 'target.state').map((e) => e.payload)).toEqual([
-        { id: 'local', state: 'ready' },
+        { id: 'local', state: 'ready', dispatchTransport: 'local' },
         { id: 'local', state: 'connecting', detail: '重新连接（第 1 次，上次断开：连接中断）' },
-        { id: 'local', state: 'ready' },
+        { id: 'local', state: 'ready', dispatchTransport: 'local' },
       ])
     } finally {
       manager.shutdown()
@@ -867,7 +893,7 @@ describe('TargetManager 直连加速', () => {
       await ssh?.gate.verify(target.host, target.port, 'SHA256:known')
       expect(verify).toHaveBeenCalledWith(target.host, target.port, 'SHA256:known', false)
       expect(emit).toHaveBeenLastCalledWith('target.state', {
-        id: target.id, state: 'ready', serverUpToDate: false,
+        id: target.id, state: 'ready', serverUpToDate: false, dispatchTransport: 'on-dispatch',
       })
 
       manager.disconnect(target.id)

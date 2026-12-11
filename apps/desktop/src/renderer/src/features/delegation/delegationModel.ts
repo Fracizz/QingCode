@@ -575,6 +575,20 @@ export type TaskDetailRow = {
   tone?: 'warn' | 'danger' | 'ok'
 }
 
+function dispatchRouteLabel(route: NonNullable<DelegatedTask['dispatchRoute']>): string {
+  const labels = {
+    local: t('本机连接'),
+    ssh: t('普通 SSH'),
+    'agent-cli-x': 'Agent CLI X',
+    'agent-cli-x-bundled': t('内置 Agent CLI X'),
+    'ssh-fallback': t('Agent CLI X 转发不可用，已使用普通 SSH'),
+    missing: t('本机未找到 Agent CLI X，已使用 SSH'),
+    'no-peer': t('Agent CLI X 已就绪，未匹配到此主机的 peer，已使用 SSH'),
+    'peers-unavailable': t('无法读取 Agent CLI X 的 peer 列表，已使用 SSH'),
+  }
+  return labels[route]
+}
+
 /** 总览先展示待处理事项与本轮结果，再展示可复制的工作区信息。 */
 export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0) {
   const progress: TaskDetailRow[] = []
@@ -594,6 +608,7 @@ export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0) 
     progress.push({ key: 'error', label: t('错误'), value: dispatchErrorText(task.error) ?? clip(task.error, 600), tone: 'danger' })
   }
   if (result) progress.push({ key: 'result', label: t('结果'), value: result, copyLabel: t('复制结果') })
+  if (task.dispatchRoute) fields.push({ key: 'dispatchRoute', label: t('派发时连接'), value: dispatchRouteLabel(task.dispatchRoute) })
   if (task.cwd) fields.push({ key: 'cwd', label: t('工作目录'), value: task.cwd, copyLabel: t('复制路径') })
   if (task.worktree?.branch) fields.push({ key: 'branch', label: t('分支名称'), value: task.worktree.branch, copyLabel: t('复制分支') })
   if (task.worktree?.base) fields.push({ key: 'base', label: t('基线'), value: task.worktree.base, copyLabel: t('复制基线') })

@@ -105,7 +105,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
   })
   const delegation = new DesktopDelegation(backendConfig.userData, {
     ready: (id) => manager.getStateSnapshot(id).state === 'ready',
-    request: (id, method, params, timeoutMs) => manager.requestDelegation(id, method, params, timeoutMs),
+    request: (id, method, params, timeoutMs, onDispatchRoute) => manager.requestDelegation(id, method, params, timeoutMs, onDispatchRoute),
   }, router)
   delegation.register()
   router.register('delegation.terminalGuide', async (params) => {
@@ -133,8 +133,9 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       return { ...target, hasSavedSecret }
     }))
     return entries.map((target) => {
-      const { state, serverUpToDate } = manager.getStateSnapshot(target.id)
-      return { ...target, connectionState: state, ...(serverUpToDate !== undefined ? { serverUpToDate } : {}) }
+      const { state, serverUpToDate, dispatchTransport } = manager.getStateSnapshot(target.id)
+      return { ...target, connectionState: state, ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
+        ...(dispatchTransport ? { dispatchTransport } : {}) }
     })
   })
 

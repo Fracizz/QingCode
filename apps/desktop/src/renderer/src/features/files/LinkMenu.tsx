@@ -59,9 +59,10 @@ export function LinkMenu({ link, children }: { link: LinkTarget; children: React
   )
 }
 
-export function WebLink({ href, onClick, withMenu = true, previewContext, ...props }: ComponentPropsWithoutRef<'a'> & {
+export function WebLink({ href, onClick, withMenu = true, external = false, previewContext, ...props }: ComponentPropsWithoutRef<'a'> & {
   href: string
   withMenu?: boolean
+  external?: boolean
   previewContext?: BrowserPreviewContext | null
 }) {
   const allowed = isWebLink(href)
@@ -69,7 +70,7 @@ export function WebLink({ href, onClick, withMenu = true, previewContext, ...pro
     onClick?.(event)
     if (event.defaultPrevented || !allowed) return
     event.preventDefault()
-    if (!openBrowserPreviewLink(href, previewContext)) void openExternalLink(href)
+    if (external || !openBrowserPreviewLink(href, previewContext)) void openExternalLink(href)
   }} />
   return allowed && withMenu ? <LinkMenu link={{ kind: 'web', href }}>{anchor}</LinkMenu> : anchor
 }

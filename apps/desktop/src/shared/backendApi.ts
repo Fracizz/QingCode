@@ -43,6 +43,8 @@ export type DelegatedTask = DelegationTask & {
   workerTargetId: string
   /** 桌面发起任务的时间，用于固定执行方顺序。旧记录可回退到 createdAt。 */
   dispatchedAt?: number
+  /** 桌面向执行方提交初始运行请求时选用的连接。 */
+  dispatchRoute?: DelegationDispatchRoute
   prompt: string
   /** Agent 派发时给出的短任务名；缺省由界面从 prompt 第一行推出。 */
   title?: string
@@ -203,8 +205,11 @@ export type EnableDirectParams = {
   passphrase?: string
 }
 
+export const SSH_ROUTES = ['agent-cli-x', 'agent-cli-x-bundled', 'ssh-fallback', 'missing', 'no-peer', 'peers-unavailable'] as const
+export type SshRoute = typeof SSH_ROUTES[number]
+export type DelegationDispatchRoute = 'local' | 'ssh' | SshRoute
+
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
-export type SshRoute = 'agent-cli-x' | 'agent-cli-x-bundled' | 'ssh-fallback' | 'missing' | 'no-peer' | 'peers-unavailable'
 export type TargetProbe = { os: string; nodeVersion: string; sshRoute?: SshRoute }
 
 export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'

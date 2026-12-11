@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DELEGATION, PROJECT_BRIDGE, type DelegationTask } from '@qn/protocol'
-import { LOCAL_TARGET, type DelegatedTask, type DelegationCandidate, type DelegationSettings, type SshTarget, type Target } from '../shared/backendApi'
+import { LOCAL_TARGET, type DelegatedTask, type DelegationCandidate, type DelegationDispatchRoute, type DelegationSettings, type SshTarget, type Target } from '../shared/backendApi'
 import { DesktopDelegation, applyWorktreeId, withAgentToolContext } from './delegation'
 import { writeProjects } from './projectStore'
 import { BackendRouter, RouterError } from './router'
@@ -42,9 +42,11 @@ async function setup(initial: Partial<DelegationSettings> = {}) {
     patch: { patch: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n', base: HEAD, head: 'c'.repeat(40), files: 1 } as Record<string, unknown>,
     applyResult: { files: 1, conflicts: [] as string[] },
     approveError: undefined as RouterError | undefined,
+    dispatchRoutes: new Map<string, DelegationDispatchRoute>(),
+    dispatchError: undefined as RouterError | undefined,
   }
   let clock = 0
-  const request = vi.fn(async (target: string, method: string, params?: unknown): Promise<unknown> => {
+  const request = vi.fn(async (target: string, method: string, params?: unknown, _timeout?: number, onDispatchRoute?: (route: DelegationDispatchRoute) => void): Promise<unknown> => {
     const input = (params ?? {}) as Record<string, any>
     calls.push({ target, method, params: input })
     if (method === PROJECT_BRIDGE.directory) {
@@ -77,6 +79,9 @@ async function setup(initial: Partial<DelegationSettings> = {}) {
     }
     if (method === DELEGATION.applyPatch) return behavior.applyResult
     if (method === DELEGATION.run) {
+      const route = behavior.dispatchRoutes.get(target)
+      if (route) onDispatchRoute?.(route)
+      if (behavior.dispatchError) throw behavior.dispatchError
       const worktree = input.worktree && { path: `/state/worktrees/${input.id}`, branch: `qn/${input.id}`, base: input.worktree.base }
       tasks.set(input.id, { id: input.id, agent: input.agent, cwd: worktree ? `${worktree.path}/src` : input.cwd, worktree, threadId: 'worker-thread',
         status: 'running', turns: 1, createdAt: ++clock, updatedAt: clock })
@@ -142,6 +147,43 @@ it('保存并重新读取人工和主控派发任务的长说明', async () => {
   const origin = await call({ operation: 'start', target: 'worker', agent: 'codex', cwd: '/mirror/app', prompt })
   expect(origin).toMatchObject({ ok: true })
   expect((await router.invoke('delegation.list')).map((task) => task.prompt)).toEqual([prompt, prompt])
+})
+
+it('同时派发时各自保存实际通道，执行方状态同步和主控派发沿用各自的记录', async () => {
+  const { router, backend, call, behavior, tasks } = await setup({ coordinators: ['local'] })
+  behavior.dispatchRoutes.set('local', 'local')
+  behavior.dispatchRoutes.set('worker', 'ssh-fallback')
+  const started = await router.invoke('delegation.start', { ...startParams, workers: [
+    ...startParams.workers, { targetId: 'local', agent: 'codex' },
+  ] })
+  await backend.idle()
+  const remote = started.find((task) => task.workerTargetId === 'worker')!
+  const result = tasks.get(remote.id)!
+  const completed = { ...result, status: 'completed' as const, updatedAt: result.updatedAt + 1 }
+  tasks.set(remote.id, completed)
+  await backend.update('worker', completed)
+  behavior.dispatchRoutes.set('worker', 'agent-cli-x-bundled')
+  const fromAgent = await call({ operation: 'start', target: 'worker', agent: 'codex', cwd: '/mirror/app', prompt: '检查改动' })
+  expect(fromAgent).toMatchObject({ ok: true, data: { dispatchRoute: 'agent-cli-x-bundled' } })
+  const stored = await router.invoke('delegation.list')
+  expect(stored).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: remote.id, status: 'completed', dispatchRoute: 'ssh-fallback' }),
+    expect.objectContaining({ workerTargetId: 'local', dispatchRoute: 'local' }),
+  ]))
+})
+
+it('派发请求失败时只保留已选定的连接', async () => {
+  const { router, backend, behavior } = await setup()
+  behavior.dispatchError = new RouterError('not_connected', '断开连接')
+  const [first] = await router.invoke('delegation.start', startParams)
+  await backend.idle()
+  behavior.dispatchRoutes.set('worker', 'no-peer')
+  const [second] = await router.invoke('delegation.start', startParams)
+  await backend.idle()
+  const stored = await router.invoke('delegation.list')
+  expect(stored.find((task) => task.id === first!.id)).toMatchObject({ status: 'failed' })
+  expect(stored.find((task) => task.id === first!.id)?.dispatchRoute).toBeUndefined()
+  expect(stored.find((task) => task.id === second!.id)).toMatchObject({ status: 'failed', dispatchRoute: 'no-peer' })
 })
 
 it('candidates：同目标、远端镜像（含子目录映射）、基线是否已在执行方，问题降级而不让调用失败', async () => {
