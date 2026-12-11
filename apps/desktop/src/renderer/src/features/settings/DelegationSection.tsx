@@ -42,6 +42,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
   const [confirmFull, setConfirmFull] = useState<{ targetId: string; agent: AgentKind } | null>(null)
   // 主控代批同样先确认：它把审批交给 Agent 决定。
   const [confirmApprovals, setConfirmApprovals] = useState(false)
+  const [confirmExec, setConfirmExec] = useState(false)
   const [confirmConnected, setConfirmConnected] = useState(false)
   const update = (next: DelegationSettings) => { void save(next) }
   const off = !settings.enabled
@@ -166,6 +167,19 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
           />
         </SettingRow>
       )}
+      {visible('delegationRemoteExec') && (
+        <SettingRow {...settingText('delegationRemoteExec')} controlClassName="sm:w-auto">
+          <Switch
+            checked={settings.remoteExec === true}
+            disabled={off}
+            label={settingText('delegationRemoteExec').title}
+            onChange={(on) => {
+              if (on) setConfirmExec(true)
+              else update({ ...settings, remoteExec: false })
+            }}
+          />
+        </SettingRow>
+      )}
       {visible('delegationMaxRunning') && (
         <SettingRow {...settingText('delegationMaxRunning')} controlClassName="sm:w-24">
           <Select
@@ -215,6 +229,26 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
           }
         >
           <p className="text-qn-muted">{t('派发由其他连接上的 Agent 发起，开启前请确认你信任所有已勾选的主控连接。')}</p>
+        </Modal>
+      )}
+      {confirmExec && (
+        <Modal
+          title={t('允许主控 Agent 远程运行命令？')}
+          description={t('主控 Agent 可以在执行机已信任的项目里运行任意单行命令，命令以执行机上运行 QingCode 的用户身份执行，不经过执行方的审批。')}
+          onClose={() => setConfirmExec(false)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmExec(false)}>{t('取消')}</button>
+              <button type="button" className="qn-button-subtle text-qn-danger" onClick={() => {
+                update({ ...settings, remoteExec: true })
+                setConfirmExec(false)
+              }}>
+                {t('允许远程命令')}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-qn-muted">{t('主控 Agent 自己运行该工具时仍按其访问档位请求你的批准，批准前请核对完整命令。')}</p>
         </Modal>
       )}
       {confirmApprovals && (

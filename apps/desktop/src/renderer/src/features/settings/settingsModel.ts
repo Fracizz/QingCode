@@ -453,6 +453,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['审批', '代批', 'approval', 'coordinator'], // i18n-ignore: 搜索关键词
   },
   {
+    id: 'delegationRemoteExec',
+    section: 'delegation',
+    title: t('允许主控 Agent 在执行机运行命令'),
+    description: t('打开后，主控 Agent 可以在其他连接上已信任的项目里直接运行单条命令，用于编译、测试或查看日志，不另起执行方 Agent。命令出现在执行机的运行列表里，可随时停止。不能在主控自己的连接上运行。默认关闭。'),
+    keywords: ['远程执行', '命令', 'exec', 'remote', 'coordinator'], // i18n-ignore: 搜索关键词
+  },
+  {
     id: 'delegationWorkers',
     section: 'delegation',
     title: t('执行方权限覆盖'),
