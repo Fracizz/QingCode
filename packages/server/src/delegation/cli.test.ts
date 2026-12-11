@@ -39,6 +39,9 @@ it('解析子命令、提示词互斥以及 wait 超时边界', () => {
   })
   expect(parseDelegationCli([...prefix, 'start', '--target', 'worker', '--agent', 'codex', '--cwd', '/repo',
     '--title', '导出接口', '--prompt', 'hello'])).toMatchObject({ action: { operation: 'start', title: '导出接口' } })
+  expect(parseDelegationCli([...prefix, 'start', '--target', 'worker', '--agent', 'codex', '--cwd', '/repo',
+    '--model', 'gpt-5.2', '--effort', 'high', '--prompt', 'hello'])).toMatchObject({ action: { model: 'gpt-5.2', effort: 'high' } })
+  expect(() => parseDelegationCli([...prefix, 'send', 'id', '--model', 'x', '--prompt', 'a'])).toThrow()
   expect(() => parseDelegationCli([...prefix, 'send', 'id', '--title', 'x', '--prompt', 'a'])).toThrow()
   expect(parseDelegationCli([...prefix, 'wait', 'id'])).toMatchObject({ timeout: 300 })
   expect(parseDelegationCli([...prefix, 'wait', 'id', '--timeout', '1800'])).toMatchObject({ timeout: 1800 })

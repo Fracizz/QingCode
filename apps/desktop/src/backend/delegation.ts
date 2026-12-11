@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join, posix, win32 } from 'node:path'
 import {
   AGENT_TOOL_GUIDE_END, AGENT_TOOL_GUIDE_START, DELEGATION, PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS,
-  defaultScheduleAccess, isAbsoluteTargetPath, isAgentKind, isDelegationTerminalId, isGitObjectId, isTerminalDelegationStatus,
+  DELEGATION_MODEL_LIMIT, defaultDelegationAccess, defaultScheduleAccess, delegationAccessModes, isAbsoluteTargetPath, isAgentKind, isDelegationTerminalId, isGitObjectId, isTerminalDelegationStatus,
   parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, scheduleAccessModes,
   type AgentKind, type DelegationBridgeAction, type DelegationRepoInfo, type DelegationRunParams, type DelegationTask,
   type ManagedGitWorktree, type ScheduleAccessMode,
@@ -11,7 +11,7 @@ import {
 import { agentRuntime } from '../shared/agentOpenConfig'
 import type {
   DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationCandidate, DelegationReview, DelegationSettings,
-  DelegationStartParams, DelegationWorker, Project, Target,
+  DelegationGrantParams, DelegationStartParams, DelegationWorker, Project, Target,
 } from '../shared/backendApi'
 import { appendBridgeGuide, bridgeCommand } from './agentProjects'
 import { workerBrief, workerThreadTitle } from './delegationBrief'
@@ -28,11 +28,13 @@ import type { TargetLink } from './types'
 const TASK_LIMIT = 200
 const MAX_RPC_TIME = 8000
 const REPO_CACHE_MS = 30_000
+/** 「交给当前对话安排」时用户为执行方确认的档位，留给主控随后的派发使用。 */
+const GRANT_MS = 30 * 60_000
 const DEFAULT_SETTINGS: DelegationSettings = { enabled: false, coordinators: [], workers: [], maxRunning: 4 }
 const DISPATCH_AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 
 function dispatchAccess(agent: AgentKind): ScheduleAccessMode {
-  return scheduleAccessModes(agent).includes('fullAccess') ? 'fullAccess' : defaultScheduleAccess(agent)
+  return scheduleAccessModes(agent).includes('fullAccess') ? 'fullAccess' : defaultDelegationAccess(agent) ?? defaultScheduleAccess(agent)
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -55,7 +57,8 @@ function parseSettings(value: unknown): DelegationSettings | undefined {
     const access: NonNullable<DelegationWorker['access']> = {}
     for (const agent of agents) {
       const mode = worker.access?.[agent]
-      if (mode === undefined) continue
+      // 旧设置里的 plan 档不再用于派发：执行方要自主做完，丢弃后按缺省档位。
+      if (mode === undefined || mode === 'plan') continue
       const allowed = scheduleAccessModes(agent).find((item) => item === mode)
       if (!allowed) return
       access[agent] = allowed
@@ -71,7 +74,9 @@ function parseSettings(value: unknown): DelegationSettings | undefined {
   }
 }
 
-type StoredTask = { task: DelegatedTask; confirmed: boolean; sourceCwd?: string; terminalScope?: string; access?: ScheduleAccessMode }
+/** granted：档位来自用户在派发对话框里的确认，追问沿用它，不再按设置重新取。 */
+type StoredTask = { task: DelegatedTask; confirmed: boolean; sourceCwd?: string; terminalScope?: string; access?: ScheduleAccessMode; granted?: true }
+type AccessGrant = { access: ScheduleAccessMode; expires: number; remaining: number }
 type State = { settings: DelegationSettings; tasks: StoredTask[]; terminalDesktopId?: string }
 type TerminalOrigin = { id: string; scope: string; cwd: string }
 type Origin = { target: Target; thread?: string; agent: AgentKind; terminal?: TerminalOrigin; active: () => boolean }
@@ -88,6 +93,7 @@ function parseEntry(value: unknown): StoredTask | undefined {
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
   return { confirmed: value.confirmed === true, sourceCwd,
     ...(scheduleAccessModes(task.agent).find((mode) => mode === value.access) ? { access: value.access as ScheduleAccessMode } : {}),
+    ...(value.granted === true ? { granted: true as const } : {}),
     ...(isTargetId(value.terminalScope) ? { terminalScope: value.terminalScope } : {}), task: {
     ...task, originTargetId, workerTargetId, prompt: prompt.slice(0, 2000),
     ...(typeof title === 'string' && title.trim() ? { title: title.trim().slice(0, 80) } : {}),
@@ -169,12 +175,19 @@ function parseStartParams(value: unknown): DelegationStartParams | undefined {
   for (const item of value.workers) {
     if (!isRecord(item) || !isTargetId(item.targetId) || !isAgentKind(item.agent)) return
     if (item.cwd !== undefined && (typeof item.cwd !== 'string' || item.cwd.length > 4096 || !isAbsoluteTargetPath(item.cwd))) return
-    const access = scheduleAccessModes(item.agent).find((mode) => mode === item.access)
+    const access = delegationAccessModes(item.agent).find((mode) => mode === item.access)
     if (item.access !== undefined && !access) return
     if (item.label !== undefined && (typeof item.label !== 'string' || item.label.length > 200 || /[\u0000-\u001f]/.test(item.label))) return
     const label = typeof item.label === 'string' ? item.label.trim() : ''
+    for (const option of [item.model, item.effort]) {
+      if (option !== undefined && (typeof option !== 'string' || !option.trim() || option.length > DELEGATION_MODEL_LIMIT ||
+        /[\u0000-\u001f\u007f]/.test(option))) return
+    }
+    const model = typeof item.model === 'string' ? item.model.trim() : ''
+    // 推理强度依附于所选模型，未选模型时不单独传。
+    const effort = model && typeof item.effort === 'string' ? item.effort.trim() : ''
     workers.push({ targetId: item.targetId, agent: item.agent, ...(item.cwd ? { cwd: item.cwd } : {}), ...(access ? { access } : {}),
-      ...(label ? { label } : {}) })
+      ...(label ? { label } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
   }
   return {
     originTargetId: value.originTargetId, originCwd: value.originCwd, prompt: value.prompt, mode: value.mode, workers,
@@ -184,6 +197,21 @@ function parseStartParams(value: unknown): DelegationStartParams | undefined {
     ...(value.fullAccessAcknowledged === true ? { fullAccessAcknowledged: true } : {}),
   }
 }
+
+function parseGrantParams(value: unknown): DelegationGrantParams | undefined {
+  if (!isRecord(value) || !isTargetId(value.originTargetId) || !Array.isArray(value.workers) ||
+      value.workers.length < 1 || value.workers.length > 4) return
+  const workers: DelegationGrantParams['workers'] = []
+  for (const item of value.workers) {
+    if (!isRecord(item) || !isTargetId(item.targetId) || !isAgentKind(item.agent)) return
+    const access = delegationAccessModes(item.agent).find((mode) => mode === item.access)
+    if (!access) return
+    workers.push({ targetId: item.targetId, agent: item.agent, access })
+  }
+  return { originTargetId: value.originTargetId, workers, ...(value.fullAccessAcknowledged === true ? { fullAccessAcknowledged: true } : {}) }
+}
+
+const grantKey = (origin: string, target: string, agent: AgentKind) => `${origin}\0${target}\0${agent}`
 
 function transportError(error: unknown): boolean {
   return !(error instanceof RouterError) || ['closed', 'not_connected', 'timeout', 'server_restart'].includes(error.code)
@@ -209,7 +237,7 @@ function agentGuide(command: string[], approvals: boolean): string[] {
     'To delegate work in QingCode Next, use this command prefix and append a command below.',
     ...command,
     'Use targets to discover ready workers and trusted project paths when needed. The same target and agent are allowed.',
-    'start --wait --target TARGET --agent AGENT --cwd WORKER_PATH --worktree new --base SHARED_REF --title SHORT_NAME --prompt TASK',
+    'start --wait --target TARGET --agent AGENT --cwd WORKER_PATH --worktree new --base SHARED_REF --title SHORT_NAME [--model MODEL] [--effort EFFORT] --prompt TASK',
     'read TASK_ID',
     'send TASK_ID --prompt FOLLOW_UP',
     'diff TASK_ID --out PATCH_FILE',
@@ -251,6 +279,7 @@ function pathWithin(root: string, path: string, pathApi: typeof posix | typeof w
 export class DesktopDelegation {
   private readonly file: string
   private readonly inFlight = new Set<string>()
+  private readonly grants = new Map<string, AccessGrant>()
   private readonly dispatching = new Map<string, Promise<unknown>>()
   private readonly jobs = new Set<Promise<void>>()
   private readonly repoCache = new Map<string, { at: number; info: Promise<DelegationRepoInfo> }>()
@@ -277,6 +306,7 @@ export class DesktopDelegation {
     this.router.register('delegation.dismiss', (params) => this.dismiss(params))
     this.router.register('delegation.candidates', (params) => this.candidates(params))
     this.router.register('delegation.start', (params) => this.startFromUser(params))
+    this.router.register('delegation.grantAccess', async (params) => this.grantAccess(params))
     this.router.register('delegation.send', (params) => this.sendFromUser(params))
     this.router.register('delegation.review', (params) => this.review(params))
     this.router.register('delegation.apply', (params) => this.applyPatch(params))
@@ -452,7 +482,10 @@ export class DesktopDelegation {
         return this.mutate(async (state) => {
           this.authorize(origin, state.settings)
           const worker = this.workerAllowed(state.settings, workerTargetId, action.agent)
-          const access = worker.access?.[action.agent] ?? (state.settings.useConnectedTargets ? dispatchAccess(action.agent) : undefined)
+          const granted = this.takeGrant(origin.target.id, workerTargetId, action.agent)
+          // 优先用用户在派发对话框里确认的档位；否则按设置，没有设置时执行方以「替我批准」自主做完。
+          const access = granted ?? worker.access?.[action.agent] ??
+            (state.settings.useConnectedTargets ? dispatchAccess(action.agent) : defaultDelegationAccess(action.agent))
           this.checkCapacity(state, id)
           const now = Date.now()
           const task: DelegatedTask = {
@@ -461,12 +494,12 @@ export class DesktopDelegation {
             ...(origin.terminal ? { originTerminalId: origin.terminal.id, originCwd: origin.terminal.cwd } : {}),
             createdAt: now, updatedAt: now,
           }
-          state.tasks.unshift({ task, confirmed: false, access, ...(action.worktree ? { sourceCwd: cwd } : {}),
+          state.tasks.unshift({ task, confirmed: false, access, ...(granted ? { granted: true as const } : {}), ...(action.worktree ? { sourceCwd: cwd } : {}),
             ...(origin.terminal ? { terminalScope: origin.terminal.scope } : {}) })
           await this.save(state)
           const params: DelegationRunParams = { id, agent: task.agent, cwd,
             prompt: workerBrief({ prompt: action.prompt, agent: task.agent, worker: workerName, worktree: action.worktree !== undefined }),
-            title: workerThreadTitle(action.title ?? action.prompt), runtime, access, model: null, effort: null,
+            title: workerThreadTitle(action.title ?? action.prompt), runtime, access, model: action.model ?? null, effort: action.effort ?? null,
             ...(action.worktree ? { worktree: action.worktree } : {}) }
           // 先保存路由记录，再发起请求，避免接收先于 RPC 回执到达的状态时找不到任务。
           const request = this.dispatch(task, DELEGATION.run, params, MAX_RPC_TIME, origin, state.settings)
@@ -494,7 +527,7 @@ export class DesktopDelegation {
     this.inFlight.add(task.id)
     try {
       const { request } = await withProjectMutation(async () => {
-        const { task: latest, sourceCwd, access } = await this.findEntry(task.id)
+        const { task: latest, sourceCwd, access, granted } = await this.findEntry(task.id)
         if (!isTerminalDelegationStatus(latest.status)) throw new RouterError('busy', '派发任务正忙。')
         const manual = latest.initiator === 'user'
         this.workerAllowed((await this.load()).settings, latest.workerTargetId, latest.agent, manual)
@@ -507,8 +540,9 @@ export class DesktopDelegation {
         const worker = this.workerAllowed(state.settings, latest.workerTargetId, latest.agent, manual)
         this.checkCapacity(state, latest.id)
         return { request: this.dispatch(latest, DELEGATION.send, {
-          id: latest.id, prompt, runtime, access: manual ? access ?? worker.access?.[latest.agent]
-            : worker.access?.[latest.agent] ?? (state.settings.useConnectedTargets ? access : undefined), model: null, effort: null,
+          id: latest.id, prompt, runtime, access: manual || granted ? access ?? worker.access?.[latest.agent]
+            : worker.access?.[latest.agent] ?? (state.settings.useConnectedTargets ? access : undefined) ?? defaultDelegationAccess(latest.agent),
+          model: null, effort: null,
         }, PROJECT_BRIDGE_TIMEOUT_MS - MAX_RPC_TIME, origin, state.settings) }
       })
       const reply = await request
@@ -700,6 +734,34 @@ export class DesktopDelegation {
     }
   }
 
+  /**
+   * 用户在「交给当前对话安排」里为每个执行方选好并确认的档位。主控随后派到同一执行方时按次取用，
+   * 主控自己仍不能指定或提升档位（R7、R8）；过期或用完后回到设置里的档位。
+   */
+  private grantAccess(params: unknown): void {
+    const input = parseGrantParams(params)
+    if (!input) throw new RouterError('invalid_params', '访问档位参数无效。')
+    if (input.workers.some(({ access }) => access === 'fullAccess') && !input.fullAccessAcknowledged) {
+      throw new RouterError('forbidden', '派发前请确认完全访问。')
+    }
+    const now = Date.now()
+    for (const [key, grant] of this.grants) if (grant.expires <= now) this.grants.delete(key)
+    const next = new Map<string, AccessGrant>()
+    for (const { targetId, agent, access } of input.workers) {
+      const key = grantKey(input.originTargetId, targetId, agent)
+      next.set(key, { access, expires: now + GRANT_MS, remaining: (next.get(key)?.remaining ?? 0) + 1 })
+    }
+    for (const [key, grant] of next) this.grants.set(key, grant)
+  }
+
+  private takeGrant(origin: string, target: string, agent: AgentKind): ScheduleAccessMode | undefined {
+    const key = grantKey(origin, target, agent)
+    const grant = this.grants.get(key)
+    if (!grant) return
+    if (grant.expires <= Date.now() || --grant.remaining <= 0) this.grants.delete(key)
+    return grant.expires <= Date.now() ? undefined : grant.access
+  }
+
   private async startFromUser(params: unknown): Promise<DelegatedTask[]> {
     const input = parseStartParams(params)
     if (!input) throw new RouterError('invalid_params', '派发参数无效。')
@@ -773,7 +835,7 @@ export class DesktopDelegation {
         this.inFlight.add(id)
         await this.save(state)
         this.router.emit('delegation.changed', { task })
-        return { task, run: { cwd, runtime, access, worktree } }
+        return { task, run: { cwd, runtime, access, worktree, model: item.model ?? null, effort: item.effort ?? null } }
       })
     } catch (error) {
       return this.mutate(async (state) => {
@@ -786,13 +848,16 @@ export class DesktopDelegation {
   }
 
   private async runUserTask(
-    task: DelegatedTask, run: { cwd: string; runtime: DelegationRunParams['runtime']; access: DelegationRunParams['access']; worktree: boolean },
+    task: DelegatedTask, run: {
+      cwd: string; runtime: DelegationRunParams['runtime']; access: DelegationRunParams['access']; worktree: boolean
+      model: string | null; effort: string | null
+    },
     prompt: string, originCwd: string, baseRef: string | undefined, title: string,
   ): Promise<void> {
     try {
       const base = run.worktree ? await this.ensureBase(task, run.cwd, originCwd, baseRef!) : undefined
       const params: DelegationRunParams = {
-        id: task.id, agent: task.agent, cwd: run.cwd, prompt, title, runtime: run.runtime, access: run.access, model: null, effort: null,
+        id: task.id, agent: task.agent, cwd: run.cwd, prompt, title, runtime: run.runtime, access: run.access, model: run.model, effort: run.effort,
         ...(run.worktree ? { worktree: { base } } : {}),
       }
       const reply = await this.dispatch(task, DELEGATION.run, params, MAX_RPC_TIME, undefined, (await this.load()).settings)

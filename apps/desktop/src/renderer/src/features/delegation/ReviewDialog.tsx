@@ -172,7 +172,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
           </button>
         )}
       </div>
-      <p className="shrink-0 border-b border-qn-border px-5 py-1.5 text-ui-sm text-qn-muted line-clamp-2" data-qn-tip={task.prompt}>{task.prompt}</p>
+      <p className="shrink-0 border-b border-qn-border px-5 py-1.5 text-ui-sm text-qn-muted line-clamp-2" data-qn-tip={task.prompt} data-qn-tip-align="start" data-qn-tip-size="compact">{task.prompt}</p>
 
       <div className="flex min-h-0 flex-1">
         {!done ? (

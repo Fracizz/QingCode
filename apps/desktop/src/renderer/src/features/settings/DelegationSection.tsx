@@ -1,7 +1,7 @@
 // 设置 → 跨目标派发（T55）：只放权限配置（开关、执行方与档位、Agent 派发与代批、并发上限）；任务在对话托盘和侧栏里操作。
 import { useState } from 'react'
 import { t, type AgentKind } from '@qn/codex-client'
-import { scheduleAccessModes, type ScheduleAccessMode } from '@qn/protocol'
+import { delegationAccessModes, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationSettings, Target } from '../../../../shared/backendApi'
 import { ChevronRight, Info, ShieldAlert } from 'lucide-react'
 import { Select, Tip } from '../../components/primitives'
@@ -94,7 +94,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
                     <div role="group" aria-label={name} className="mt-2 space-y-1 border-t border-qn-card-divider pt-2">
                       {DELEGATION_AGENTS.map((agent) => {
                         const enabled = worker.agents.includes(agent)
-                        const modes = scheduleAccessModes(agent)
+                        const modes = delegationAccessModes(agent)
                         const access = workerAccess(worker, agent, settings.useConnectedTargets)
                         return (
                           <div key={agent} className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">

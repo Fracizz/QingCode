@@ -14,7 +14,7 @@ import { useTargets } from '../../store/targets'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { openAgentTerminal, prefersTerminal } from '../terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals } from '../terminal/agentTerminals'
-import { useTerminalDock } from '../terminal/dockState'
+import { collapseTerminal, isTerminalDockExpanded, useTerminalDock } from '../terminal/dockState'
 import { useSettings } from '../settings/settingsStore'
 import {
   approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, MAX_REVIEW_NOTES, shouldWake, shouldWakeForApproval, statusLabel,
@@ -75,10 +75,13 @@ type DelegationState = {
   clearNotes: (taskId: string) => void
 }
 
-/** 主区切到派发看板。 */
+/** 主区切到派发看板；终端最大化盖住主区时先收起，否则点了看不到看板。 */
 export function openDelegationBoard(): void {
-  if (useDock.getState().view === 'delegations') return
-  transitionLayout('view', () => useDock.getState().setView('delegations'))
+  if (useDock.getState().view === 'delegations' && !isTerminalDockExpanded()) return
+  transitionLayout('view', () => {
+    collapseTerminal()
+    useDock.getState().setView('delegations')
+  })
 }
 
 function readWoken(): Set<string> {

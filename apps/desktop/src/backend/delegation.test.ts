@@ -119,6 +119,29 @@ it('逐项校验授权、执行目标、Agent、目录与并发', async () => {
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'busy' } })
 })
 
+it('主控派发：用户在对话框确认的档位按次取用，否则按设置，未设置时「替我批准」', async () => {
+  const { router, call, save, remote, dir } = await setup()
+  const prefs = defaultAppSettings()
+  await writeAppSettings(dir, { ...prefs, agents: { worker: { codex: { enabled: true } } } })
+  await save({ workers: [{ targetId: 'worker', agents: ['codex'] }], maxRunning: 4 })
+  const runAccess = () => (remote.request.mock.calls.filter(([, method]) => method === DELEGATION.run).at(-1)![2] as { access?: string }).access
+  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'fullAccess' }] }))
+    .rejects.toMatchObject({ code: 'forbidden' })
+  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'plan' }] }))
+    .rejects.toMatchObject({ code: 'invalid_params' })
+  await router.invoke('delegation.grantAccess', {
+    originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'fullAccess' }], fullAccessAcknowledged: true,
+  })
+  // 别的发起方拿不到这份确认。
+  expect(await call({ ...start, target: 'worker' }, other)).toMatchObject({ ok: true })
+  expect(runAccess()).toBe('auto')
+  expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: true })
+  expect(runAccess()).toBe('fullAccess')
+  // 确认只用一次，之后回到缺省档位。
+  expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: true })
+  expect(runAccess()).toBe('auto')
+})
+
 it('终端派发记录归属本次 CLI，任务回传不串到同目录的终端或普通对话', async () => {
   const { backend, router, call, save, dir, remote, tasks } = await setup()
   const terminal = { id: 'term-1', scope: 'first-run', cwd: '/origin/app' }

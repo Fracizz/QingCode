@@ -200,6 +200,7 @@ it('start：校验参数与项目，多执行方共用 groupId 且失败互不�
     { prompt: ' ' }, { prompt: 'p'.repeat(32001) }, { workers: [] }, { mode: 'other' }, { originCwd: 'rel' },
     { workers: Array(5).fill({ targetId: 'worker', agent: 'codex' }) }, { workers: [{ targetId: 'worker', agent: 'gpt' }] },
     { base: '-bad' }, { originThreadId: '' },
+    { workers: [{ targetId: 'worker', agent: 'codex', model: ' ' }] }, { workers: [{ targetId: 'worker', agent: 'codex', effort: 'a\nb' }] },
   ]
   for (const patch of invalid) await expect(router.invoke('delegation.start', { ...startParams, ...patch } as never)).rejects.toMatchObject({ code: 'invalid_params' })
   await expect(router.invoke('delegation.start', { ...startParams, originCwd: '/elsewhere' })).rejects.toMatchObject({ code: 'forbidden' })
@@ -207,7 +208,7 @@ it('start：校验参数与项目，多执行方共用 groupId 且失败互不�
 
   connected.add('other')
   const out = await router.invoke('delegation.start', {
-    ...startParams, workers: [{ targetId: 'worker', agent: 'codex' }, { targetId: 'worker', agent: 'pi' }, { targetId: 'other', agent: 'codex' }, { targetId: 'local', agent: 'codex' }],
+    ...startParams, workers: [{ targetId: 'worker', agent: 'codex' }, { targetId: 'worker', agent: 'pi' }, { targetId: 'other', agent: 'codex' }, { targetId: 'local', agent: 'codex', effort: 'high' }],
   })
   await backend.idle()
   expect(out.map(({ status, error }) => [status, error])).toEqual([['starting', undefined], ['failed', 'forbidden'], ['failed', 'no_mirror'], ['starting', undefined]])
@@ -221,6 +222,8 @@ it('start：校验参数与项目，多执行方共用 groupId 且失败互不�
   expect(methods(DELEGATION.run).find(({ target }) => target === 'worker')).toMatchObject({ params: {
     id: out[0]!.id, cwd: '/mirror/app', title: '派发：实现功能', access: 'default', worktree: { base: HEAD }, model: null, effort: null,
   } })
+  // 未选模型时不单独传推理强度。
+  expect(methods(DELEGATION.run).find(({ target }) => target === 'local')).toMatchObject({ params: { model: null, effort: null } })
   // 多个执行方收到同一正文时，各自的说明点明自己的称呼和同组其他执行方，避免越界做别人的分工。
   const brief = (methods(DELEGATION.run).find(({ target }) => target === 'worker')!.params as { prompt: string }).prompt
   expect(brief).toContain('You are the worker "Worker" (Codex)')
@@ -232,10 +235,13 @@ it('start：校验参数与项目，多执行方共用 groupId 且失败互不�
   expect(stored.find(({ id }) => id === out[0]!.id)).toMatchObject({ initiator: 'user', groupId: out[0]!.groupId, status: 'running' })
   expect(emit).toHaveBeenCalledWith('delegation.changed', { task: expect.objectContaining({ id: out[0]!.id }) })
 
-  // 单个执行方不分组。
-  const single = await router.invoke('delegation.start', { ...startParams, workers: [{ targetId: 'worker', agent: 'codex' }], mode: 'shared' })
+  // 单个执行方不分组；指定的模型与推理强度原样交给执行方，未选模型时不单独传推理强度。
+  const single = await router.invoke('delegation.start', { ...startParams,
+    workers: [{ targetId: 'worker', agent: 'codex', model: ' gpt-5.2 ', effort: 'high' }], mode: 'shared' })
   await backend.idle()
   expect(single[0]!.groupId).toBeUndefined()
+  expect(methods(DELEGATION.run).find(({ params }) => (params as { id: string }).id === single[0]!.id))
+    .toMatchObject({ params: { model: 'gpt-5.2', effort: 'high' } })
   // 自主派发关闭时，用户仍能手动发起任务。
   await router.invoke('delegation.saveSettings', { ...settings, enabled: false })
   await expect(router.invoke('delegation.start', startParams)).resolves.toMatchObject([{ status: 'starting' }])

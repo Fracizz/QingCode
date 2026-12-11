@@ -10,6 +10,10 @@ describe('派发协议', () => {
       { cwd: 'relative' }, { cwd: '/repo\0other' }, { prompt: '  ' },
     ]) expect(parseDelegationBridgeAction({ ...start, ...patch })).toBeUndefined()
     expect(parseDelegationBridgeAction({ ...start, agent: 'pi', cwd: 'C:\\repos\\app' })).toMatchObject({ agent: 'pi' })
+    expect(parseDelegationBridgeAction({ ...start, model: ' gpt-5.2 ', effort: 'high' })).toMatchObject({ model: 'gpt-5.2', effort: 'high' })
+    for (const patch of [{ model: '' }, { model: 'm'.repeat(201) }, { effort: 'a\nb' }, { model: 1 }]) {
+      expect(parseDelegationBridgeAction({ ...start, ...patch })).toBeUndefined()
+    }
     expect(parseDelegationBridgeAction({ operation: 'send', id: 'i'.repeat(128), prompt: start.prompt })).toBeDefined()
     expect(parseDelegationBridgeAction({ operation: 'stop', id: 'i'.repeat(129) })).toBeUndefined()
     expect(parseDelegationBridgeAction({ operation: 'read' })).toBeUndefined()

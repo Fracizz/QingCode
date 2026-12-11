@@ -1,5 +1,5 @@
 // 跨目标派发（T55）的纯逻辑：设置编辑、任务排序与唤醒主控的判断和文案。
-import { defaultScheduleAccess, isTerminalDelegationStatus, scheduleAccessModes, type AgentKind, type DelegationApprovalKind, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
+import { defaultDelegationAccess, delegationAccessModes, isTerminalDelegationStatus, type AgentKind, type DelegationApprovalKind, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
 import { projectPathKey, t } from '@qn/codex-client'
 import type { DelegatedTask, DelegationCandidate, DelegationReviewFile, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
 
@@ -34,11 +34,18 @@ export function setWorkerAgent(settings: DelegationSettings, targetId: string, a
   })
 }
 
+/** 设置里显示的执行方档位：与 backend 的缺省一致，未配置时按「使用已连接目标」取完全访问，否则「替我批准」。 */
 export function workerAccess(worker: DelegationWorker, agent: AgentKind, useConnectedTargets = false): ScheduleAccessMode {
   const value = worker.access?.[agent]
-  const modes = scheduleAccessModes(agent)
+  const modes = delegationAccessModes(agent)
   if (value && modes.includes(value)) return value
-  return useConnectedTargets && modes.includes('fullAccess') ? 'fullAccess' : defaultScheduleAccess(agent)
+  return useConnectedTargets && modes.includes('fullAccess') ? 'fullAccess' : defaultDelegationAccess(agent) ?? 'default'
+}
+
+/** 对话框里执行方的档位：候选给的档位不在派发可选范围（如旧设置的 plan）时回到缺省。 */
+export function pickAccess(agent: AgentKind, chosen: ScheduleAccessMode | undefined): ScheduleAccessMode | undefined {
+  const modes = delegationAccessModes(agent)
+  return chosen && modes.includes(chosen) ? chosen : defaultDelegationAccess(agent)
 }
 
 export function setWorkerAccess(settings: DelegationSettings, targetId: string, agent: AgentKind, access: ScheduleAccessMode): DelegationSettings {
@@ -144,7 +151,7 @@ export function taskTitle(prompt: string, title?: string): string {
   return prompt.split(/\r?\n/).map((line) => line.trim().replace(/^(?:任务|Task)\s*[:：]\s*/i, '').trim()).find(Boolean) ?? prompt.trim()
 }
 
-export type ArrangeWorker = { label: string; targetId: string; agent: AgentKind; cwd: string }
+export type ArrangeWorker = { label: string; targetId: string; agent: AgentKind; cwd: string; model?: string; effort?: string }
 
 /**
  * 「交给当前对话安排」发给主控的消息：主控看得到对话上下文，由它为每个执行方各写一份说明再用派发工具派出，
@@ -166,8 +173,14 @@ export function arrangeMessage({ prompt, workers, worktree, base }: {
     prompt.trim(),
     '',
     t('执行方：'),
-    ...workers.map(({ label, targetId, agent, cwd }) =>
-      t('- {label}（目标 {target}，Agent {agent}，目录 {cwd}，{place}）', { label, target: targetId, agent, cwd, place })),
+    ...workers.map(({ label, targetId, agent, cwd, model, effort }) => {
+      // 用户在对话框里指定的模型和推理强度要原样转给派发工具，未指定时由执行方按自身配置。
+      const options = model ? [effort ? t('模型 {model}，推理强度 {effort}', { model, effort }) : t('模型 {model}', { model })] : []
+      return t('- {label}（目标 {target}，Agent {agent}，目录 {cwd}，{place}）', {
+        label, target: targetId, agent, cwd, place: [...options, place].join(t('，')),
+      })
+    }),
+    ...(workers.some(({ model }) => model) ? [t('指定了模型或推理强度的执行方，派发时请原样传入对应参数。')] : []),
   ].join('\n')
 }
 
@@ -176,6 +189,13 @@ export function togglePick(picks: readonly DispatchPick[], pick: DispatchPick): 
   return picks.some((item) => pickKey(item) === key)
     ? picks.filter((item) => pickKey(item) !== key)
     : picks.length >= MAX_DISPATCH_WORKERS ? [...picks] : [...picks, pick]
+}
+
+/** 点执行方卡片：已选该连接的任一 Agent 时全部取消，否则选上第一个可用 Agent。 */
+export function toggleCandidate(picks: readonly DispatchPick[], targetId: string, available: readonly AgentKind[]): DispatchPick[] {
+  if (picks.some((pick) => pick.targetId === targetId)) return picks.filter((pick) => pick.targetId !== targetId)
+  const agent = available[0]
+  return agent ? togglePick(picks, { targetId, agent }) : [...picks]
 }
 
 /** 候选是否可选：离线、无镜像、无可用 Agent 都不能派。 */
@@ -244,6 +264,12 @@ export function workerThreadKeys(tasks: Iterable<DelegatedTask>, targetId: strin
     if (!task.dismissed && task.workerTargetId === targetId && task.threadId) keys.push(`${task.agent}:${task.threadId}`)
   }
   return keys.sort()
+}
+
+/** 执行方会话对应的任务名；同一会话被多次追问时任务相同，取最近一条。 */
+export function workerTaskTitle(tasks: Iterable<DelegatedTask>, targetId: string, agent: AgentKind, threadId: string): string | null {
+  const task = sortTasks([...tasks].filter((item) => item.workerTargetId === targetId && item.agent === agent && item.threadId === threadId))[0]
+  return task ? taskTitle(task.prompt, task.title) : null
 }
 
 /** 会话 id 可能要等 Agent 第一轮保存后才知道，终端托盘直接按终端 id 跟踪。 */
@@ -403,6 +429,9 @@ export function dispatchErrorText(code: string | undefined): string | null {
     case 'permissions_unavailable': return t('执行方的 Agent 不支持设置里选的权限档位')
     case 'timeout': return t('任务超时，已停止')
     case 'turn_failed': return t('Agent 报告这一轮执行失败')
+    // 建立独立工作区或取改动时执行方上的 Git 失败，原始代码对用户没有意义。
+    case 'git_failed': return t('执行方的 Git 命令失败，常见于建立独立工作区时基线或目录有问题')
+    case 'git_missing': return t('执行方没有安装 Git，无法建立独立工作区')
     default: return null
   }
 }
@@ -435,4 +464,15 @@ export function approvalWakeText(task: DelegatedTask, workerName: string): strin
     `Request summary: ${clip(approval.summary, 500)}`, // i18n-ignore: 发给 Agent 的固定英文
     `Decide with the QingCode agents tool: \`approve ${task.id} --request ${String(approval.requestId)} --decision accept|decline\`. Approve only what the task clearly needs; otherwise decline. Then wait again.`, // i18n-ignore: 发给 Agent 的固定英文
   ].join('\n')
+}
+
+/**
+ * 侧栏子行显示的状态：任务已结束（含被中断）后，用户可能在执行方终端或对话里接着让它干活，
+ * 这时派发记录不会再变，按执行方会话的实时状态显示，避免一边在跑一边显示「已中断」。
+ */
+export function workerRowStatus(status: DelegatedTask['status'], session: string | null | undefined): DelegatedTask['status'] {
+  if (!isTerminalDelegationStatus(status)) return status
+  if (session === 'running') return 'running'
+  if (session === 'pending' || session === 'input') return 'waiting'
+  return status
 }

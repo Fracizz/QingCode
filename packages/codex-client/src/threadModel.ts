@@ -79,12 +79,25 @@ export function matchModelOption(models: readonly ModelOptionLike[], id: string)
   let best: ModelOptionLike | undefined
   for (const item of models) {
     const alias = base(item.model)
-    if (!alias || item.model === 'default' || !target.includes(alias)) continue
+    if (!alias || item.model === 'default' || !containsAlias(target, alias)) continue
     const plain = item.model.toLowerCase() === alias
     const bestPlain = best ? best.model.toLowerCase() === base(best.model) : false
     if (!best || (plain && !bestPlain) || (plain === bestPlain && alias.length > base(best.model).length)) best = item
   }
   return best?.model ?? null
+}
+
+/**
+ * 别名出现在完整 ID 里；以版本号结尾的别名后面不能紧跟更细的版本号。
+ * 否则 claude-opus-5-5 会因包含更长的 claude-opus-5 而被对应成旧版本（该项常被隐藏，按钮只剩“模型”）。
+ * opus 这类不带版本的别名照常匹配 claude-opus-5-5。
+ */
+function containsAlias(target: string, alias: string): boolean {
+  if (!/\d$/.test(alias)) return target.includes(alias)
+  for (let index = target.indexOf(alias); index >= 0; index = target.indexOf(alias, index + 1)) {
+    if (!/^[-._]?\d/.test(target.slice(index + alias.length))) return true
+  }
+  return false
 }
 
 /** 配置 → 选项；模型为 null 表示跟随默认模型。 */
