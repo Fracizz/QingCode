@@ -91,7 +91,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     ...backendConfig,
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
-    delegationAllowed: (target) => delegation.enabled(target),
+    delegationAllowed: (target, agent, thread) => delegation.enabled(target, agent, thread),
     onAgentDelegationRequest: (target, link, payload, connected) => delegation.receive(target, link, payload, connected),
     onDelegationUpdate: (targetId, payload) => { void delegation.update(targetId, payload).catch(() => undefined) },
     beforeReady: async (targetId, link) => {

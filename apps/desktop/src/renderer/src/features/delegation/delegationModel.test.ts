@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DelegatedTask } from '../../../../shared/backendApi'
 import {
-  clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
+  canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
 } from './delegationModel'
 
@@ -84,4 +84,21 @@ it('进行中的任务排在前面，其余按更新时间倒序', () => {
     task({ id: 'c', status: 'failed', updatedAt: 9 }),
   ])
   expect(list.map((item) => item.id)).toEqual(['b', 'c', 'a'])
+})
+
+describe('独立工作区任务', () => {
+  const worktree = { path: '/state/worktrees/t1', branch: 'qn/t1', base: 'abc' }
+
+  it('唤醒消息带分支、改动数和 diff 提示', () => {
+    const text = wakeText(task({ status: 'completed', worktree, changes: 3 }), '93')
+    expect(text).toContain('Worktree branch: qn/t1, changed files: 3.')
+    expect(text).toContain('`diff t1 --out <file>`')
+  })
+
+  it('只有终态且工作区还在时可清理', () => {
+    expect(canCleanup(task({ status: 'completed', worktree }))).toBe(true)
+    expect(canCleanup(task({ status: 'running', worktree }))).toBe(false)
+    expect(canCleanup(task({ status: 'completed', worktree: { ...worktree, path: '' } }))).toBe(false)
+    expect(canCleanup(task({ status: 'completed' }))).toBe(false)
+  })
 })

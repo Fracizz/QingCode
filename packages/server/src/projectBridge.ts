@@ -9,6 +9,7 @@ import { IpcClient, IpcRequestError } from './client'
 import { AgentHostError } from './agentHost'
 import { resolvePaths } from './paths'
 import { WorkspaceError } from './workspace/index'
+import { gitRoot } from './workspace/git/run'
 import { nativeAgentCwd } from './workspace/paths'
 
 interface Route {
@@ -119,7 +120,8 @@ export async function resolveBridgeDirectory(params: Record<string, unknown>) {
   // 用真实项目路径和用户保存的目录边界比较，目录链接不能把信任扩展到边界以外。
   const withinTrustRoot = typeof trustRoot === 'string' && isAbsoluteDirectory(trustRoot) &&
     contained(resolve(trustRoot), resolve(path)) && contained(resolve(trustRoot), actual)
-  return { path: actual, windows: process.platform === 'win32', withinTrustRoot }
+  const git = params.git === true ? await gitRoot(actual).then(() => true, () => false) : undefined
+  return { path: actual, windows: process.platform === 'win32', withinTrustRoot, ...(git === undefined ? {} : { git }) }
 }
 
 const PROJECT_HELP = [

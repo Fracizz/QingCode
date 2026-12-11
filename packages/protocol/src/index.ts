@@ -177,6 +177,6 @@ export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirs
 
 export {
   AGENT_TOOL_GUIDE_START, AGENT_TOOL_GUIDE_END, DELEGATION, isTerminalDelegationStatus,
-  parseDelegationBridgeAction, parseDelegationTask, withoutAgentToolGuide,
+  parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, withoutAgentToolGuide,
 } from './delegation'
-export type { DelegationBridgeAction, DelegationMethods, DelegationRunParams, DelegationSendParams, DelegationStatus, DelegationTask } from './delegation'
+export type { DelegationBridgeAction, DelegationDiff, DelegationMethods, DelegationRunParams, DelegationSendParams, DelegationStatus, DelegationTask } from './delegation'

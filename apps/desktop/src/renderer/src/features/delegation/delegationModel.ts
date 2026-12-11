@@ -73,6 +73,11 @@ export function shouldWake(previous: DelegatedTask | undefined, task: DelegatedT
   return !previous || !isTerminalDelegationStatus(previous.status) || previous.turns !== task.turns
 }
 
+/** 终态且工作区还在时才能清理；运行中的任务由执行方拒绝，这里只决定是否显示入口。 */
+export function canCleanup(task: DelegatedTask): boolean {
+  return !!task.worktree?.path && isTerminalDelegationStatus(task.status)
+}
+
 export function statusLabel(status: DelegatedTask['status']): string {
   switch (status) {
     case 'starting': return t('启动中')
@@ -99,6 +104,10 @@ export function wakeText(task: DelegatedTask, workerName: string): string {
   ]
   if (task.error) lines.push(`Error: ${clip(task.error, 300)}`) // i18n-ignore: 发给 Agent 的固定英文
   if (task.result) lines.push('Result summary:', clip(task.result, WAKE_RESULT_LIMIT)) // i18n-ignore: 发给 Agent 的固定英文
+  if (task.worktree) {
+    // worktree 任务的代码改动经补丁交接（任务卡 §7），提示主控用 diff 取回。
+    lines.push(`Worktree branch: ${task.worktree.branch}, changed files: ${task.changes ?? 0}. Use \`diff ${task.id} --out <file>\` and apply it with \`git apply --3way\` to review the changes.`) // i18n-ignore: 发给 Agent 的固定英文
+  }
   lines.push(`Use the QingCode agents tool \`read ${task.id}\` for the full result, or \`send ${task.id}\` to follow up.`) // i18n-ignore: 发给 Agent 的固定英文
   return lines.join('\n')
 }

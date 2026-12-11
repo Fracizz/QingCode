@@ -365,6 +365,7 @@ export interface BackendMethods {
   'delegation.getSettings': { params: void; result: DelegationSettings }
   'delegation.saveSettings': { params: DelegationSettings; result: DelegationSettings }
   'delegation.list': { params: void; result: DelegatedTask[] }
+  'delegation.cleanup': { params: { id: string }; result: void }
   'delegation.stop': { params: { id: string }; result: void }
   'plugins.list': { params: void; result: RgPluginInfo[] }
   'plugins.ccusageList': { params: void; result: RgPluginInfo[] }

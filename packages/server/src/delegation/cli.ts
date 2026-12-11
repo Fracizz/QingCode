@@ -1,4 +1,4 @@
-import { open } from 'node:fs/promises'
+import { open, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
@@ -13,12 +13,17 @@ import { resolvePaths } from '../paths'
 const HELP = [
   'Use the QingCode command prefix from this conversation and append one of the following commands.',
   '  skill | targets | list',
-  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>)',
+  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
   '  read <id> | wait <id> [--timeout <seconds>] | stop <id>',
   '  send <id> (--prompt <text> | --prompt-file <file>)',
-  'All commands accept --json. Run targets first to see ready workers, available agents, and trusted projects.',
-  'Give each worker a self-contained task. Hand off code across machines by Git branch or commit. Do not include credentials or paths from your own machine in the task.',
-  'Use wait instead of frequent polling. It checks every 3 seconds, defaults to 300 seconds and accepts at most 1800.',
+  '  diff <id> [--out <file>]',
+  'All commands accept --json. Run targets to see ready workers, available agents, trusted projects and which projects are Git repositories. You can delegate to the same target and the same agent in a new session.',
+  'For file edits, prefer --worktree new and retrieve the full Git patch with diff <id> --out <file>. Review it in your own repository with git apply --3way and follow your repository rules for committing. This includes uncommitted and untracked edits and works across machines without a shared remote.',
+  'Set --base to a commit available on both machines. A shared remote ref such as origin/test also works when it resolves to the same commit on both sides. Avoid refs that exist only on your machine.',
+  'If repository rules permit, you can also ask the worker to commit and push its qn/<id> branch to a shared remote for review.',
+  'Without a worktree, both sessions use the same project directory. Use that mode for review, analysis or queries and configure the worker for read-only or plan access where supported.',
+  'Give the worker self-contained instructions. Keep credentials, coordinator-local paths and files available only on your machine out of the task.',
+  'Use start --wait to combine dispatch and waiting. Use wait to resume checking an existing task. Both check every 3 seconds by default, wait for 300 seconds unless specified and accept at most 1800 seconds.',
   'Users handle approvals and questions in QingCode. Agents must never answer on their behalf.',
 ].join('\n')
 
@@ -28,29 +33,34 @@ type Command = {
   route?: string
   thread?: string
   json: boolean
+  wait: boolean
   timeout: number
   action?: unknown
   promptFile?: string
+  out?: string
 }
 
 const GLOBAL_FLAGS = ['--state-dir', '--route', '--thread']
 const PROMPT_FLAGS = ['--prompt', '--prompt-file']
 const FLAGS: Readonly<Record<string, readonly string[]>> = {
   skill: [], targets: [], list: [],
-  start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS],
-  read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [],
+  start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--worktree', '--base', '--timeout'],
+  read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'],
 }
 
 export function parseDelegationCli(args: readonly string[]): Command {
   const fields = new Map<string, string>()
   const positional: string[] = []
-  const readId = new Set(['read', 'send', 'stop', 'wait'])
+  const readId = new Set(['read', 'send', 'stop', 'wait', 'diff'])
   let json = false
+  let wait = false
   let operation: string | undefined
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === '--json') {
       json = true
+    } else if (arg === '--wait' && operation === 'start' && !wait) {
+      wait = true
     } else if (arg === '--help' && !operation) {
       operation = 'skill'
     } else if (arg.startsWith('--')) {
@@ -78,6 +88,8 @@ export function parseDelegationCli(args: readonly string[]): Command {
   if (thread !== undefined && (!thread.trim() || thread.length > 4096 || thread.includes('\0'))) {
     throw new Error('Invalid coordinator thread id.')
   }
+  wait ||= operation === 'wait'
+  if (fields.has('--timeout') && !wait) throw new Error('--timeout requires wait or start --wait.')
   const timeoutValue = fields.get('--timeout') ?? '300'
   const timeout = Number(timeoutValue)
   if (!/^\d+$/.test(timeoutValue) || timeout < 1 || timeout > 1800) {
@@ -88,6 +100,11 @@ export function parseDelegationCli(args: readonly string[]): Command {
   if ((operation === 'start' || operation === 'send') && (prompt === undefined) === (promptFile === undefined)) {
     throw new Error('Provide exactly one of --prompt and --prompt-file.')
   }
+  const worktree = fields.get('--worktree')
+  const base = fields.get('--base')
+  if ((worktree !== undefined && worktree !== 'new') || (base !== undefined && worktree !== 'new')) {
+    throw new Error('Use --worktree new to create a worktree and optionally pass --base.')
+  }
   const action = operation === 'skill' ? undefined : {
     operation: operation === 'wait' ? 'read' : operation,
     id: positional[0],
@@ -95,9 +112,10 @@ export function parseDelegationCli(args: readonly string[]): Command {
     agent: fields.get('--agent'),
     cwd: fields.get('--cwd'),
     prompt: promptFile ? 'file' : prompt,
+    ...(worktree ? { worktree: { base } } : {}),
   }
   if (action && !parseDelegationBridgeAction(action)) throw new Error('Invalid task id, worker, project path or prompt.')
-  return { operation, stateDir, route, thread, json, timeout, action, promptFile }
+  return { operation, stateDir, route, thread, json, wait, timeout, action, promptFile, out: fields.get('--out') }
 }
 
 async function filePrompt(path: string): Promise<string> {
@@ -126,8 +144,8 @@ const defaultConnect = (stateDir: string): Promise<CliClient> => IpcClient.conne
 
 export async function runDelegationCli(
   args: readonly string[],
-  io: { stdout(line: string): void; stderr(line: string): void } = {
-    stdout: (line) => process.stdout.write(line + '\n'), stderr: (line) => process.stderr.write(line + '\n'),
+  io: { stdout(text: string): void; stderr(line: string): void } = {
+    stdout: (text) => process.stdout.write(text), stderr: (line) => process.stderr.write(line + '\n'),
   },
   connect = defaultConnect,
   pause: (ms: number) => Promise<unknown> = sleep,
@@ -135,8 +153,8 @@ export async function runDelegationCli(
   let client: CliClient | undefined
   let json = args.includes('--json')
   const print = (reply: Reply) => {
-    if (json) io.stdout(JSON.stringify(reply))
-    else if (reply.ok === true) io.stdout(typeof reply.data === 'string' ? reply.data : JSON.stringify(reply.data, null, 2))
+    if (json) io.stdout(JSON.stringify(reply) + '\n')
+    else if (reply.ok === true) io.stdout((typeof reply.data === 'string' ? reply.data : JSON.stringify(reply.data, null, 2)) + '\n')
     else io.stderr(String(asRecord(reply.error)?.message ?? 'The agents command failed.'))
   }
   try {
@@ -156,16 +174,49 @@ export async function runDelegationCli(
       }, timeout))
       return reply?.ok === true ? { ok: true, data: reply.data } : { ok: false, error: reply?.error }
     }
+    let last: unknown
+    let id = 'id' in action ? action.id : undefined
     if (command.operation !== 'wait') {
       const reply = await request(action)
-      print(reply)
-      return reply.ok ? 0 : 1
+      if (!reply.ok) {
+        print(reply)
+        return 1
+      }
+      if (action.operation === 'diff') {
+        const data = asRecord(reply.data)
+        if (typeof data?.patch !== 'string') throw new Error('The desktop returned an invalid patch.')
+        if (data.truncated === true) {
+          print({ ok: false, data, error: { code: 'too_large', message: 'The patch exceeds the transfer limit.' } })
+          return 1
+        }
+        if (!data.patch) {
+          // 实测：无改动时写出空文件，git apply 报 No valid patches，主控会误判为交接失败。
+          if (json) print(reply)
+          else io.stdout(`No changes relative to base ${typeof data.base === 'string' ? data.base : ''}; no patch was written.\n`)
+          return 0
+        }
+        if (command.out) await writeFile(command.out, data.patch, { mode: 0o600 })
+        if (json) print(reply)
+        else if (!command.out) io.stdout(data.patch)
+        return 0
+      }
+      if (!command.wait) {
+        print(reply)
+        return 0
+      }
+      const task = parseDelegationTask(reply.data)
+      if (!task) throw new Error('The desktop returned an invalid task.')
+      if (isTerminalDelegationStatus(task.status)) {
+        print(reply)
+        return 0
+      }
+      id = task.id
+      last = reply.data
     }
     const deadline = Date.now() + command.timeout * 1000
-    let last: unknown
     while (Date.now() < deadline) {
       const remaining = deadline - Date.now()
-      const reply = await request(action, Math.min(remaining, PROJECT_BRIDGE_TIMEOUT_MS + 1500)).catch((error: unknown) => {
+      const reply = await request({ operation: 'read', id: id! }, Math.min(remaining, PROJECT_BRIDGE_TIMEOUT_MS + 1500)).catch((error: unknown) => {
         if (Date.now() < deadline) throw error
         return undefined
       })
@@ -184,7 +235,7 @@ export async function runDelegationCli(
       const delay = Math.min(3000, deadline - Date.now())
       if (delay > 0) await pause(delay)
     }
-    print({ ok: false, data: last, error: { code: 'timeout', message: 'Task is still running. Run wait again to check its result.' } })
+    print({ ok: false, data: last, error: { code: 'timeout', message: `Task ${id} is still running. Run wait again with this task ID to check its result.` } })
     return 3
   } catch (error) {
     print({ ok: false, error: {

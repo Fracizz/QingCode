@@ -27,6 +27,8 @@ type DelegationState = {
   load: () => Promise<void>
   save: (next: DelegationSettings) => Promise<boolean>
   stop: (id: string) => Promise<void>
+  /** 清理 worktree 任务的独立工作区（保留分支）；执行方发现未提交或被忽略的文件时拒绝。 */
+  cleanup: (id: string) => Promise<boolean>
   receive: (task: DelegatedTask) => void
   /** 打开主控会话并投递结果，供未能自动投递时由用户触发。 */
   wakeNow: (id: string) => Promise<void>
@@ -121,6 +123,15 @@ export const useDelegation = create<DelegationState>((set, get) => ({
       await call('delegation.stop', { id })
     } catch (error) {
       set({ error: friendlyError(error) })
+    }
+  },
+  async cleanup(id) {
+    try {
+      await call('delegation.cleanup', { id })
+      return true
+    } catch (error) {
+      set({ error: friendlyError(error) })
+      return false
     }
   },
   receive(task) {

@@ -6,7 +6,7 @@ import { DELEGATION, PROJECT_BRIDGE, type DelegationTask } from '@qn/protocol'
 import { LOCAL_TARGET, type DelegatedTask, type DelegationSettings, type SshTarget, type Target } from '../shared/backendApi'
 import { DesktopDelegation, withAgentToolContext } from './delegation'
 import { writeProjects } from './projectStore'
-import { BackendRouter } from './router'
+import { BackendRouter, RouterError } from './router'
 import { defaultAppSettings } from './settings/appSettings'
 import { writeAppSettings } from './settings/settingsStore'
 import { writeTargets } from './targetStore'
@@ -33,15 +33,26 @@ async function setup() {
   const remote = {
     ready: (id: string) => connected.has(id),
     request: vi.fn(async (_id: string, method: string, params?: unknown): Promise<unknown> => {
-      const input = params as { id: string; cwd: string; path: string }
-      if (method === PROJECT_BRIDGE.directory) return { path: input.path.endsWith('/escape') ? '/outside' : input.path, windows: false }
+      const input = params as { id: string; cwd: string; path: string; agent: DelegationTask['agent']; worktree?: { base?: string } }
+      if (method === PROJECT_BRIDGE.directory) return {
+        path: input.path.endsWith('/escape') ? '/outside' : input.path, windows: false, git: input.path.startsWith('/projects/'),
+      }
       if (method === DELEGATION.list) return [...tasks.values()]
       if (method === DELEGATION.run) {
-        const task: DelegationTask = { id: input.id, agent: 'codex', cwd: input.cwd, threadId: 'worker-thread',
+        const worktree = input.worktree && { path: `/state/worktrees/${input.id}`, branch: `qn/${input.id}`, base: 'a'.repeat(40) }
+        const task: DelegationTask = { id: input.id, agent: input.agent, cwd: worktree ? `${worktree.path}/src` : input.cwd,
+          worktree, threadId: 'worker-thread',
           status: 'running', turns: 1, createdAt: ++next, updatedAt: next }
         tasks.set(input.id, task)
       }
       const task = tasks.get(input.id)!
+      if (method === DELEGATION.diff || method === DELEGATION.cleanup) {
+        if (task.status === 'running') throw new RouterError('busy', 'busy')
+        if (method === DELEGATION.diff) return { patch: 'patch', base: task.worktree?.base, head: 'b'.repeat(40), files: 2 }
+        const updated = { ...task, updatedAt: task.updatedAt + 1, worktree: { ...task.worktree!, path: '' } }
+        tasks.set(input.id, updated)
+        return updated
+      }
       if (method === DELEGATION.send || method === DELEGATION.stop) {
         const updated = { ...task, updatedAt: Math.max(++next, task.updatedAt + 1),
           status: method === DELEGATION.send ? 'running' as const : 'interrupted' as const,
@@ -109,12 +120,12 @@ it('仅同一发起目标能管理自己的任务，离线返回 stale，重连�
   const { backend, router, call, save, tasks, connected, emit } = await setup()
   await save()
   expect((await call({ operation: 'targets' })).data).toEqual([
-    { id: 'worker', name: 'Worker', agents: ['codex'], projects: [{ name: 'App', path: '/projects/app' }] },
+    { id: 'worker', name: 'Worker', agents: ['codex'], projects: [{ name: 'App', path: '/projects/app', git: true }] },
   ])
   const task = (await call({ ...start, prompt: 'a'.repeat(2001) })).data as DelegatedTask
   expect(task).toMatchObject({ originTargetId: 'local', originThreadId: 'main-thread', originAgent: 'claude',
     workerTargetId: 'worker', status: 'running', prompt: 'a'.repeat(2000) })
-  for (const operation of ['read', 'send', 'stop']) {
+  for (const operation of ['read', 'send', 'stop', 'diff']) {
     expect(await call({ operation, id: task.id, prompt: 'again' }, other)).toMatchObject({ ok: false, error: { code: 'not_found' } })
   }
   expect((await call({ operation: 'list' }, other)).data).toEqual([])
@@ -137,6 +148,63 @@ it('仅同一发起目标能管理自己的任务，离线返回 stale，重连�
   expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ status: 'interrupted' }])
 })
 
+it('允许同目标同种 Agent 派发，标注本机与 Git 项目，追问重新核对源目录', async () => {
+  const { backend, call, connected, dir, save, remote, tasks, router } = await setup()
+  connected.add('local')
+  await save({ workers: [{ targetId: 'local', agents: ['codex', 'claude', 'pi'] }] })
+  const project = { id: 'p', name: 'App', targetId: 'local', path: '/projects/app', trusted: true, lastOpenedAt: 2 }
+  const notes = { ...project, id: 'notes', name: 'Notes', path: '/notes', lastOpenedAt: 1 }
+  await writeProjects(dir, [project, notes])
+  expect((await call({ operation: 'targets' })).data).toEqual([{
+    id: 'local', name: LOCAL_TARGET.name, self: true, agents: ['codex', 'claude', 'pi'],
+    projects: [{ name: 'App', path: project.path, git: true }, { name: 'Notes', path: notes.path, git: false }],
+  }])
+  const worktree = { base: 'origin/test' }
+  const action = { ...start, agent: 'claude', target: 'local', worktree }
+  expect(await call({ ...action, cwd: '/notes' })).toMatchObject({ ok: false, error: { code: 'not_git_repo' } })
+  expect(await call({ ...action, cwd: '/projects/app/escape' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  const task = (await call(action)).data as DelegatedTask
+  expect(task).toMatchObject({ originTargetId: 'local', workerTargetId: 'local', originAgent: 'claude', agent: 'claude',
+    cwd: `/state/worktrees/${task.id}/src`, worktree: { path: `/state/worktrees/${task.id}`, branch: `qn/${task.id}` } })
+  expect(remote.request).toHaveBeenCalledWith('local', DELEGATION.run,
+    expect.objectContaining({ cwd: start.cwd, worktree }), expect.any(Number))
+  expect(await backend.enabled(LOCAL_TARGET, 'claude', 'main-thread')).toBe(true)
+  expect(await backend.enabled(LOCAL_TARGET, 'claude', 'worker-thread')).toBe(false)
+  await expect(router.invoke('delegation.cleanup', { id: task.id })).rejects.toMatchObject({ code: 'busy' })
+
+  const completed = { ...tasks.get(task.id)!, status: 'completed' as const, updatedAt: 10, changes: 2 }
+  tasks.set(task.id, completed)
+  await backend.update('local', completed)
+  expect(await call({ operation: 'diff', id: task.id }, other)).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  expect(await call({ operation: 'diff', id: task.id })).toMatchObject({ ok: true, data: { patch: 'patch', files: 2 } })
+
+  await writeProjects(dir, [{ ...project, trusted: false }])
+  const send = { operation: 'send', id: task.id, prompt: 'again' }
+  expect(await call(send)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  await writeProjects(dir, [project])
+  expect(await call(send)).toMatchObject({ ok: true, data: { turns: 2 } })
+  await router.invoke('delegation.stop', { id: task.id })
+  expect(await router.invoke('delegation.cleanup', { id: task.id })).toBeUndefined()
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ worktree: { path: '', branch: `qn/${task.id}` }, changes: 2 }])
+})
+
+it('重复状态只同步时间戳，顺序保护仍生效', async () => {
+  const { backend, call, save, router, emit, tasks } = await setup()
+  await save()
+  const { id } = (await call(start)).data as DelegatedTask
+  const running = tasks.get(id)!
+  emit.mockClear()
+  await backend.update('worker', running)
+  await backend.update('worker', { ...running, updatedAt: 10 })
+  await backend.update('worker', { ...running, status: 'waiting', updatedAt: 9 })
+  expect(emit).not.toHaveBeenCalled()
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ status: 'running', updatedAt: 10 }])
+  const completed = { ...running, status: 'completed', result: 'done', changes: 1, updatedAt: 11 }
+  await backend.update('worker', completed)
+  await backend.update('worker', { ...completed, updatedAt: 12 })
+  expect(emit).toHaveBeenCalledExactlyOnceWith('delegation.changed', { task: expect.objectContaining({ status: 'completed', changes: 1 }) })
+})
+
 it('对本机 Electron 和 Windows shell 生成带主控会话的命令前缀', () => {
   const msg = { method: 'turn/start', params: { threadId: "thread'id", input: [{ type: 'text', text: 'delegate it' }] } }
   const argv = ['C:\\Qing Code\\QingCode.exe', 'C:\\Qing Code\\qn-server.cjs', 'agents', '--state-dir', 'C:\\State Dir', '--route', 'route']
@@ -147,5 +215,6 @@ it('对本机 Electron 和 Windows shell 生成带主控会话的命令前缀', 
   expect(text).toContain("'--route' 'route' '--thread' 'thread''id'")
   // Git Bash 不改写 /home/... 一类的 Linux 目标路径（实机发现会变成 C:/Program Files/Git/home/...）。
   expect(text).toContain("For Git Bash on Windows, use: MSYS_NO_PATHCONV=1 ELECTRON_RUN_AS_NODE=1 'C:/Qing Code/QingCode.exe'")
+  expect(text).toMatch(/\nstart --wait .*\nread TASK_ID\nsend TASK_ID .*\ndiff TASK_ID --out PATCH_FILE\n/)
   expect(msg.params.input).toHaveLength(1)
 })
