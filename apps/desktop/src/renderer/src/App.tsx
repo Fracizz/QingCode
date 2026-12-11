@@ -12,7 +12,7 @@ import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
 import { SharedTooltip } from './components/SharedTooltip'
-import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
+import { CreateProjectDialog, type CreateProjectMode } from './components/shell/CreateProjectDialog'
 import { FirstRunAgentsPane } from './components/shell/FirstRunAgentsPane'
 import { FirstRunPane } from './components/shell/FirstRunPane'
 import { Sidebar } from './components/shell/Sidebar'
@@ -26,6 +26,7 @@ import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { installAgentUiEvents } from './features/agentctl/agentUiEvents'
 import { QuickOpen } from './features/explorer'
+import { isSamePath } from './features/explorer/treeModel'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
 import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { useScheduleSync } from './features/schedule/scheduleStore'
@@ -110,7 +111,7 @@ export default function App() {
   const projectTrigger = useRef<HTMLButtonElement | null>(null)
   const projectFolderTrigger = useRef<HTMLButtonElement | null>(null)
   const createdProject = useRef<Project | null>(null)
-  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string } | null>(null)
+  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
   const [savingProject, setSavingProject] = useState(false)
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
   const projectTarget = targets.find(({ id }) => id === projectDraft?.targetId)
@@ -141,6 +142,12 @@ export default function App() {
     scan: FsRepoScan
     regroup: boolean
   } | null>(null)
+  // 组合已有项目时组目录是新目录，先询问信任再保存；已保存的目录沿用原状态。
+  const [pendingWorkspace, setPendingWorkspace] = useState<{
+    project: NonNullable<typeof pendingProject>
+    memberPaths: string[]
+  } | null>(null)
+  const projectGroupRequest = useUi((s) => s.projectGroupRequest)
 
   const [targetForm, setTargetForm] = useState<{
     open: boolean
@@ -493,6 +500,22 @@ export default function App() {
     })
   }
 
+  const createProjectGroup = (targetId: string, path: string, memberPaths: string[], name?: string) => {
+    const project = { targetId, path, name, fromCreateDialog: true }
+    const existing = projectListOf(useProjects.getState(), targetId).projects.find((item) => isSamePath(item.path, path))
+    if (existing) void importProjects(project, { mode: 'group', trusted: existing.trusted, memberPaths })
+    else setPendingWorkspace({ project, memberPaths })
+  }
+
+  // 项目菜单「组成项目组」：打开创建项目对话框的组合模式，并预选该项目。
+  useEffect(() => {
+    if (!projectGroupRequest) return
+    useUi.setState({ projectGroupRequest: null })
+    projectTrigger.current = null
+    setProjectSaveError(null)
+    setProjectDraft({ targetId: projectGroupRequest.targetId, path: '', mode: 'group', members: [projectGroupRequest.path] })
+  }, [projectGroupRequest])
+
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
     <SharedTooltip />
@@ -578,6 +601,8 @@ export default function App() {
         <CreateProjectDialog
           target={projectTarget}
           path={projectDraft.path}
+          initialMode={projectDraft.mode}
+          initialMembers={projectDraft.members}
           saving={savingProject}
           error={projectSaveError}
           onCloseAutoFocus={(event) => {
@@ -609,6 +634,10 @@ export default function App() {
           onCreate={(targetId, path, name) => {
             setProjectSaveError(null)
             void confirmProject(targetId, path, true, name)
+          }}
+          onCreateGroup={(targetId, path, memberPaths, name) => {
+            setProjectSaveError(null)
+            createProjectGroup(targetId, path, memberPaths, name)
           }}
         />
       )}
@@ -705,6 +734,16 @@ export default function App() {
           onChoose={(trusted) => {
             setPendingProject(null)
             void saveProject(pendingProject, trusted)
+          }}
+        />
+      )}
+      {pendingWorkspace && (
+        <TrustProjectDialog
+          path={pendingWorkspace.project.path}
+          onClose={() => setPendingWorkspace(null)}
+          onChoose={(trusted) => {
+            setPendingWorkspace(null)
+            void importProjects(pendingWorkspace.project, { mode: 'group', trusted, memberPaths: pendingWorkspace.memberPaths })
           }}
         />
       )}

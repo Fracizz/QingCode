@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../../shared/backendApi'
-import { scanProjectRepos, splitProjectGroups } from './projectGroups'
+import { commonParentPath, isBroadGroupPath, projectGroupDraft, scanProjectRepos, splitProjectGroups } from './projectGroups'
 
 vi.mock('../features/workspace/serverCall', () => ({
   serverCall: vi.fn(async (_targetId: string, _method: string, params: { path: string }) => {
@@ -36,5 +36,33 @@ describe('扫描子仓库', () => {
   it('扫描失败时返回 null', async () => {
     expect(await scanProjectRepos('local', '/old')).toBeNull()
     expect(await scanProjectRepos('local', '/w')).toMatchObject({ path: '/w', repos: [] })
+  })
+})
+
+describe('用已有项目组成项目组', () => {
+  it('取最近的公共父目录，Windows 忽略大小写与分隔符差异', () => {
+    expect(commonParentPath(['/home/code/web', '/home/code/api/server'])).toBe('/home/code')
+    expect(commonParentPath(['D:\\code\\qingcode-next', 'd:/code/orca'])).toBe('D:\\code')
+    expect(commonParentPath(['D:\\a', 'D:\\b'])).toBe('D:\\')
+    expect(commonParentPath(['/a', '/b'])).toBe('/')
+  })
+
+  it('跨盘符没有公共目录', () => {
+    expect(commonParentPath(['C:\\work\\a', 'D:\\work\\b'])).toBeNull()
+    expect(projectGroupDraft(['C:\\work\\a', 'D:\\work\\b'])).toEqual({ ok: false, reason: 'noCommonParent' })
+  })
+
+  it('少于两个项目或项目互相包含时不能组成', () => {
+    expect(projectGroupDraft(['/w/a'])).toEqual({ ok: false, reason: 'tooFew' })
+    expect(projectGroupDraft(['/w/a', '/w/a/sub'])).toEqual({ ok: false, reason: 'nested' })
+  })
+
+  it('盘符根、主目录一类的组目录标记为范围过大', () => {
+    expect(projectGroupDraft(['D:\\code\\a', 'D:\\code\\b'])).toEqual({ ok: true, path: 'D:\\code', broad: false })
+    expect(projectGroupDraft(['D:\\a', 'D:\\b'])).toMatchObject({ ok: true, broad: true })
+    expect(isBroadGroupPath('C:\\Users\\admin')).toBe(true)
+    expect(isBroadGroupPath('C:\\Users\\admin\\code')).toBe(false)
+    expect(isBroadGroupPath('/home/dev')).toBe(true)
+    expect(isBroadGroupPath('/srv/projects')).toBe(false)
   })
 })

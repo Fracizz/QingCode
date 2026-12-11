@@ -16,6 +16,8 @@ type UiState = LayoutPrefs & {
   /** 目录选择器要把项目加到哪个目标；为空时用当前活动目标。 */
   directoryPickerTarget: string | null
   threadListReveal: ThreadListReveal | null
+  /** 项目菜单「组成项目组」的一次性请求，由 App 打开创建项目对话框的组合模式。 */
+  projectGroupRequest: { targetId: string; path: string } | null
   /** 侧栏收起再展开时沿用已经应用的最近更新顺序。 */
   recentProjectRecency: ReadonlyMap<string, number> | null
   setSidebarWidth: (width: number) => void
@@ -25,6 +27,7 @@ type UiState = LayoutPrefs & {
   setChatWidth: (width: ChatWidth) => void
   openDirectoryPicker: (targetId?: string) => void
   closeDirectoryPicker: () => void
+  requestProjectGroup: (targetId: string, path: string) => void
 }
 
 const readLayout = (): LayoutPrefs => {
@@ -48,6 +51,7 @@ export const useUi = create<UiState>((set, get) => ({
   directoryPickerOpen: false,
   directoryPickerTarget: null,
   threadListReveal: null,
+  projectGroupRequest: null,
   recentProjectRecency: null,
 
   setSidebarWidth: (width) => {
@@ -84,4 +88,5 @@ export const useUi = create<UiState>((set, get) => ({
 
   openDirectoryPicker: (targetId) => set({ directoryPickerOpen: true, directoryPickerTarget: targetId ?? null }),
   closeDirectoryPicker: () => set({ directoryPickerOpen: false, directoryPickerTarget: null }),
+  requestProjectGroup: (targetId, path) => set({ projectGroupRequest: { targetId, path } }),
 }))

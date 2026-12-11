@@ -148,11 +148,14 @@ export function ProjectHostPicker({
   onChange,
   actions,
   disabled,
+  localLabel = t('在此电脑上添加文件夹'),
 }: {
   selectedTarget: Target | undefined
   onChange: (targetId: string) => void
   actions: TargetActions
   disabled: boolean
+  /** 选中本机时按钮上的文字；组合已有项目时不是“添加文件夹”。 */
+  localLabel?: string
 }) {
   const targets = useTargets((s) => s.targets)
   const states = useTargets((s) => s.states)
@@ -185,7 +188,7 @@ export function ProjectHostPicker({
           className="inline-flex max-w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-ui text-qn-muted hover:bg-qn-hover hover:text-qn-text"
         >
           <span className="min-w-0 truncate">
-            {selectedTarget?.kind === 'local' ? t('在此电脑上添加文件夹') : selectedTarget ? targetDisplayName(selectedTarget) : t('选择主机')}
+            {selectedTarget?.kind === 'local' ? localLabel : selectedTarget ? targetDisplayName(selectedTarget) : t('选择主机')}
           </span>
           <ChevronDown size={15} className="shrink-0" aria-hidden />
         </button>

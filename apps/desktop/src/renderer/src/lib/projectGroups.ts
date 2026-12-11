@@ -1,5 +1,6 @@
 import type { FsRepoScan } from '@qn/protocol'
 import type { Project } from '../../../shared/backendApi'
+import { detectPathStyle, isSamePath, isWithinPath, parentPath } from '../features/explorer/treeModel'
 import { serverCall } from '../features/workspace/serverCall'
 
 /** 扫描失败（旧 daemon 没有该方法、目标未连接、无权限）时返回 null，调用方按普通项目处理。 */
@@ -40,4 +41,43 @@ export function splitProjectGroups(projects: readonly Project[]): {
   }
   for (const members of membersOf.values()) members.sort(byName)
   return { topLevel, membersOf }
+}
+
+/**
+ * 用已有项目组成项目组时的组目录：所选路径最近的公共父目录（可能就是某个所选项目本身，
+ * 由调用方按包含关系拒绝）。跨盘符等没有公共目录时返回 null。
+ */
+export function commonParentPath(paths: readonly string[]): string | null {
+  const first = paths[0]
+  if (first === undefined) return null
+  const style = detectPathStyle(first)
+  let candidate = first
+  for (;;) {
+    if (paths.every((path) => isSamePath(path, candidate, style) || isWithinPath(path, candidate, style))) return candidate
+    const parent = parentPath(candidate, style)
+    if (isSamePath(parent, candidate, style)) return null
+    candidate = parent
+  }
+}
+
+export type ProjectGroupDraft =
+  | { ok: true; path: string; broad: boolean }
+  | { ok: false; reason: 'tooFew' | 'noCommonParent' | 'nested' }
+
+/** 组目录过大时提示：对话以组目录为工作目录，盘符根、主目录一类会把无关文件也交给 Agent。 */
+export function isBroadGroupPath(path: string): boolean {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
+  if (detectPathStyle(path) === 'windows') {
+    return parts.length <= 1 || (parts[1]?.toLowerCase() === 'users' && parts.length <= 3)
+  }
+  return parts.length <= 1 || (['home', 'users'].includes(parts[0]!.toLowerCase()) && parts.length <= 2)
+}
+
+/** 校验所选项目能否组成项目组，并给出组目录。 */
+export function projectGroupDraft(paths: readonly string[]): ProjectGroupDraft {
+  if (paths.length < 2) return { ok: false, reason: 'tooFew' }
+  const path = commonParentPath(paths)
+  if (!path) return { ok: false, reason: 'noCommonParent' }
+  if (paths.some((item) => isSamePath(item, path))) return { ok: false, reason: 'nested' }
+  return { ok: true, path, broad: isBroadGroupPath(path) }
 }
