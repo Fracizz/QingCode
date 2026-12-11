@@ -1,6 +1,6 @@
-import { isTerminalRunning, t, terminalStatusLabel } from '@qn/codex-client'
+import { isTerminalRunning, t, terminalSessionId, terminalStatusLabel } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
-import type { TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
+import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals } from '../agentTerminals'
 import { agentLabel, enabledAgents } from '../agents'
@@ -19,6 +19,10 @@ import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
 type TerminalError =
   | { message: string; action: 'open'; agent?: MobileTerminalLaunch }
   | { message: string; action: 'list' | 'connect' | 'close' }
+
+function isTermAgent(value: unknown): value is TermAgentInfo {
+  return typeof value === 'object' && value !== null && typeof (value as { kind?: unknown }).kind === 'string'
+}
 
 /** 切换列表里的状态说明：等待审批、等待回答与出错带上 CLI 自报的说明，其余只标运行中。 */
 function termStatusText(item: TermInfo): string | null {
@@ -114,16 +118,20 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     if (!desktopId) return
     return subscribeTerminalEvents(desktopId, (event) => {
       if (event.name !== 'term.activity' || event.targetId !== project.targetId || event.projectId !== project.id) return
-      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus } | null
+      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus; agent?: unknown } | null
       if (typeof payload?.termId !== 'string' || typeof payload.busy !== 'boolean') return
       const id = payload.termId
       const running = payload.busy
       const { status } = payload
+      // 终端里换了会话（Claude 的 /clear、/resume，或电脑认领的 Codex 会话）时带上新的 agent，标题随之改关联。
+      const agent = isTermAgent(payload.agent) ? payload.agent : undefined
       setList((items) => items?.map((item) => {
         if (item.termId !== id) return item
         const { status: _status, ...rest } = item
-        return { ...rest, busy: running, ...(status ? { status } : {}) }
+        return { ...rest, busy: running, ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
       }) ?? null)
+      // 一轮结束时会话才写进对话列表；标题仍是占位时补拉一次列表，免得一直显示「新对话」。
+      if (!running) refreshUntitled.current(id, agent)
     })
   }, [desktopId, project.targetId, project.id])
 
@@ -140,6 +148,17 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   // 默认名称与电脑终端标签一致（会话标题或「Shell 名 序号」）；手机上的重命名仍然优先。
   const threadTitles = useProjectThreadTitles(project)
   const titles = useMemo(() => terminalTitles(list ?? [], threadTitles), [list, threadTitles])
+  const projectSelected = useApp((s) => s.selectedTargetId === project.targetId && s.selectedProjectId === project.id)
+  // 事件回调里读最新的列表与会话标题，订阅本身不随它们重建。
+  const refreshUntitled = useRef<(termId: string, agent?: TermAgentInfo) => void>(() => {})
+  refreshUntitled.current = (id, changed) => {
+    const item = list?.find((entry) => entry.termId === id)
+    const agent = changed ?? item?.agent
+    const sessionId = agent ? terminalSessionId({ agent }) : undefined
+    if (!agent || !projectSelected) return
+    if (sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId && thread.title.trim())) return
+    void useApp.getState().refreshThreads({ skipFailed: true })
+  }
   const label = (item: TermInfo, index: number) => names[item.termId] || (titles[item.termId] ?? t('终端 {index}', { index: index + 1 }))
   const needle = search.trim().toLocaleLowerCase()
   const visibleTerms = (list ?? []).flatMap((item, index) => {

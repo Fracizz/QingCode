@@ -15,6 +15,8 @@ import android.net.Uri;
 import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 
 import org.json.JSONException;
@@ -327,6 +329,7 @@ public final class NativeBridge {
     if ("clipboard.write".equals(method)) return writeClipboard(params);
     if ("table.saveCsv".equals(method)) return saveTableCsv(params);
     if ("images.pick".equals(method)) return inputs.pickImages(params);
+    if ("keyboard.show".equals(method)) return showKeyboard();
     if ("download.start".equals(method)) {
       Object result = downloads.start(params);
       if (result != JSONObject.NULL) requestDownloadNotifications();
@@ -346,6 +349,20 @@ public final class NativeBridge {
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);
     throw new BridgeException("unsupported", "不支持的原生方法");
+  }
+
+  /**
+   * 页面已把焦点放进输入框后弹出输入法。WebView 里没有用户手势的 focus() 不会弹出键盘，
+   * 例如选完图片、上传结束后回到终端草稿框。
+   */
+  private boolean showKeyboard() {
+    activity.runOnUiThread(() -> {
+      View view = activity.getCurrentFocus();
+      if (view == null) return;
+      InputMethodManager manager = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+      if (manager != null) manager.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+    });
+    return true;
   }
 
   private void requestDownloadNotifications() {

@@ -181,7 +181,7 @@ describe('手机终端对话模式', () => {
     mobile.setEnabled(true)
     const { invoke, calls } = fakeTarget()
     const result = await mobile.run(invoke, 'a', 'mobile.term.upload', { ...request, name: '../截图 (1).png', data: 'aGVsbG8=' })
-    expect(result).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1_.png' })
+    expect(result).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1.png' })
     expect(calls.map((call) => call.method)).toEqual(['fs.mkdir', 'fs.write', 'fs.write'])
     expect(calls[0]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042', recursive: false })
     expect(calls[1]!.params).toMatchObject({ path: '/work/demo/.qingcode/terminal-paste/.gitignore', content: '*\n' })
@@ -198,5 +198,39 @@ describe('终端路径工具', () => {
     expect(terminalPathKey('/D:/Code/Demo', true)).toBe(terminalPathKey('d:\\code\\demo\\', true))
     expect(safeUploadName('..\\..\\a$b.txt')).toBe('a_b.txt')
     expect(safeUploadName('')).toBe('file')
+  })
+})
+
+describe('手机项目终端预热', () => {
+  it('按连接开关声明 Shell 与默认走终端的 Agent，runtime 与手机 term.open 一致', async () => {
+    const { mobilePrewarmDeclaration } = await import('./terminals')
+    expect(mobilePrewarmDeclaration({}, 't1', '/work')).toBeNull()
+    expect(mobilePrewarmDeclaration({ terminalPrewarm: { t2: true } }, 't1', '/work')).toBeNull()
+    expect(mobilePrewarmDeclaration({ terminalPrewarm: { t1: true } }, 't1', '/work'))
+      .toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'claude' }] })
+    expect(mobilePrewarmDeclaration({
+      terminalPrewarm: { t1: true },
+      agents: { t1: { codex: { enabled: true, conversationMode: 'terminal', configDir: '/cfg' }, claude: { enabled: false } } },
+    }, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'codex', runtime: { codexHome: '/cfg' } }] })
+  })
+
+  it('读列表时替手机声明预热，4 分钟内不重复', async () => {
+    let now = 0
+    const mobile = new MobileTerminals({ now: () => new Date(now) })
+    mobile.setEnabled(true)
+    const calls: string[] = []
+    const invoke = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'projects.list') return projects
+      if (method === 'settings.get') return { terminalPrewarm: { local: true } }
+      const inner = params as { method: string; params: unknown }
+      calls.push(inner.method)
+      return inner.method === 'term.list' ? { terminals: [] } : {}
+    })
+    await mobile.run(invoke, 'a', 'mobile.term.list', request)
+    await vi.waitFor(() => expect(calls).toContain('term.prewarm'))
+    await mobile.run(invoke, 'a', 'mobile.term.list', request)
+    now += 5 * 60 * 1000
+    await mobile.run(invoke, 'a', 'mobile.term.list', request)
+    await vi.waitFor(() => expect(calls.filter((method) => method === 'term.prewarm')).toHaveLength(2))
   })
 })

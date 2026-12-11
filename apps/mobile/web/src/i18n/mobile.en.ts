@@ -911,6 +911,10 @@ export default {
   '向上翻一页': 'Page up',
   '向下翻一页': 'Page down',
   '终端草稿回车': 'Enter in terminal draft',
+  '草稿回车直接发送': 'Enter sends draft',
+  '草稿回车改为换行': 'Enter inserts new line',
+  '草稿框回车直接发送，Shift+Enter 换行': 'Enter now sends the draft; Shift+Enter inserts a new line',
+  '草稿框回车换行，Ctrl 或 ⌘+Enter 发送': 'Enter now inserts a new line; Ctrl or ⌘+Enter sends',
   '终端草稿框里按回车的行为。选回车发送时 Shift+Enter 换行；任何时候 Ctrl 或 ⌘+Enter 都会发送。':
     'What Enter does in the terminal draft. With Send, Shift+Enter adds a new line; Ctrl or ⌘+Enter always sends.',
   '发送 {key}': 'Send {key}',
