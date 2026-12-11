@@ -16,6 +16,10 @@ import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
 
+type TerminalError =
+  | { message: string; action: 'open'; agent?: MobileTerminalLaunch }
+  | { message: string; action: 'list' | 'connect' | 'close' }
+
 /** 切换列表里的状态说明：等待审批、等待回答与出错带上 CLI 自报的说明，其余只标运行中。 */
 function termStatusText(item: TermInfo): string | null {
   if (item.status?.state === 'blocked' || item.status?.state === 'error') return terminalStatusLabel(item.status)
@@ -36,7 +40,7 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [loadingList, setLoadingList] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ message: string; action: 'list' | 'open' | 'connect' | 'close' } | null>(null)
+  const [error, setError] = useState<TerminalError | null>(null)
   const needsTarget = error?.action === 'connect'
   const requestConnect = useApp((s) => s.requestConnect)
   const [refresh, setRefresh] = useState(0)
@@ -67,7 +71,7 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
       setList((items) => [...(items ?? []).filter((item) => item.termId !== terminal.termId), terminal])
       setTermId(terminal.termId)
     } catch (error) {
-      setError({ message: friendlyError(error, t('新建项目终端失败')), action: 'open' })
+      setError({ message: friendlyError(error, t('新建项目终端失败')), action: 'open', agent })
     } finally {
       setBusy(false)
     }
@@ -123,12 +127,11 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     })
   }, [desktopId, project.targetId, project.id])
 
-  // 列表就绪后执行一次外部请求（新建对话走终端、对话里「在终端中继续」）。
+  // 列表就绪后执行一次外部请求。读取列表失败时保留请求，等待重试或连接目标。
   useEffect(() => {
     const request = pendingLaunch.current
-    if (!request || list === null || loadingList || busy || !connected) return
+    if (!request || list === null || loadingList || busy || !connected || error) return
     pendingLaunch.current = undefined
-    if (error && error.action !== 'open') return
     void open(request)
   }, [list, loadingList, busy, connected, error, open])
 
@@ -201,7 +204,7 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     if (!connected || busy) return
     switch (error?.action) {
       case 'open':
-        void open()
+        void open(error.agent)
         return
       case 'list':
         setRefresh((attempt) => attempt + 1)

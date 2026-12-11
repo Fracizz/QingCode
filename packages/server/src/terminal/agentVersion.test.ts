@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createClaudeVersionProbe } from './claudeVersion'
+import { createTerminalVersionProbe } from './agentVersion'
 
 describe('Claude CLI 版本探测', () => {
   it('按路径缓存，失败不缓存，找不到文件返回未知', async () => {
@@ -11,7 +11,7 @@ describe('Claude CLI 版本探测', () => {
     fs.writeFileSync(file, '')
     const calls: string[] = []
     let answer = 'unknown'
-    const probe = createClaudeVersionProbe(async (spec) => {
+    const probe = createTerminalVersionProbe(async (spec) => {
       calls.push(spec.command)
       return answer
     })

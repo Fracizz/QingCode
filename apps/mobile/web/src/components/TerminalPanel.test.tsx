@@ -14,7 +14,8 @@ vi.mock('@xterm/xterm', () => ({
     rows = 20
     options = { disableStdin: true }
     unicode = { activeVersion: '' }
-    modes = { applicationCursorKeysMode: true }
+    modes = { applicationCursorKeysMode: true, mouseTrackingMode: 'none' }
+    buffer = { active: { type: 'normal', baseY: 0, viewportY: 0 } }
     parser = { registerOscHandler() { return { dispose() {} } } }
     loadAddon() {}
     open() {}
@@ -22,6 +23,7 @@ vi.mock('@xterm/xterm', () => ({
     onData() { return { dispose() {} } }
     onBinary() { return { dispose() {} } }
     onScroll() { return { dispose() {} } }
+    onResize() { return { dispose() {} } }
     onWriteParsed() { return { dispose() {} } }
   },
 }))
@@ -107,12 +109,16 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
   }
 })
 
-it('新建失败后点重试，会再次请求新建终端', async () => {
+it.each([undefined, { kind: 'claude', from: 'source', fork: true }] as const)('新建失败后按原参数重试（%j）', async (launch) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useApp.getState()
   const project = { id: 'project', targetId: 'windows', path: 'C:/work', name: 'Work', lastOpenedAt: 1 }
+  let failList = Boolean(launch)
   const request = vi.mocked(projectRpc).mockImplementation(async (_project, method) => {
-    if (method === 'mobile.term.list') return { terminals: [] }
+    if (method === 'mobile.term.list') {
+      if (failList) throw new Error('读取终端超时')
+      return { terminals: [] }
+    }
     throw new Error('Windows ConPTY 启动超时')
   })
   const host = document.createElement('div')
@@ -120,17 +126,20 @@ it('新建失败后点重试，会再次请求新建终端', async () => {
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} launch={launch} onClose={() => {}} />)
     })
     expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
+    const retry = () => [...host.querySelectorAll('button')].find((button) => button.textContent === '重试')!
+    if (launch) {
+      expect(host.textContent).toContain('读取终端超时')
+      failList = false
+      await act(() => retry().click())
+    } else await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
     expect(host.textContent).toContain('Windows ConPTY 启动超时')
-    const retry = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === '重试')
-    expect(retry).toBeDefined()
-    await act(() => retry?.click())
-    expect(request.mock.calls.map(([, method]) => method)).toEqual([
-      'mobile.term.list', 'mobile.term.open', 'mobile.term.open',
-    ])
+    await act(() => retry().click())
+    const opens = request.mock.calls.filter(([, method]) => method === 'mobile.term.open')
+    const params = { cols: 80, rows: 20, ...(launch ? { agent: launch } : {}) }
+    expect(opens).toEqual(Array.from({ length: 2 }, () => [project, 'mobile.term.open', params, 'desktop']))
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial, true)

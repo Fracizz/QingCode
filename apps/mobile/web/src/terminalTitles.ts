@@ -1,5 +1,5 @@
 // 手机终端的名称与电脑终端标签保持一致：Agent 终端显示关联会话的标题，普通终端显示「Shell 名 序号」。
-import { t, terminalSessionId } from '@qn/codex-client'
+import { t, terminalForkTitle, terminalSessionId } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
 import { useMemo } from 'react'
 import type { ThreadSummary } from './state'
@@ -13,7 +13,7 @@ type TitledThread = Pick<ThreadSummary, 'id' | 'agent' | 'title'>
 /**
  * 按启动时间排好的终端列表算出各终端的名称，规则同电脑 TerminalDock 的 tabLabel：
  * Agent 终端取会话标题；会话尚未进入列表时，续接沿用原标题、分支加「（分支）」，新建叫「新对话」。
- * Codex 新建、分支的会话 id 由电脑按创建时间认领，手机拿不到，这类终端在手机上保持「新对话」。
+ * Codex 新建、分支的会话 id 由电脑认领并告知 daemon；关联前先显示启动名称。
  */
 export function terminalTitles(terminals: readonly TermInfo[], threads: readonly TitledThread[]): Record<string, string> {
   const titleOf = (agent: string, id: string | undefined) => id
@@ -26,8 +26,9 @@ export function terminalTitles(terminals: readonly TermInfo[], threads: readonly
     }
     const own = titleOf(agent.kind, terminalSessionId(info))
     if (own) return [info.termId, own]
+    if (agent.forkName) return [info.termId, agent.forkName]
     const source = titleOf(agent.kind, agent.from)
-    if (source) return [info.termId, agent.fork ? t('{title}（分支）', { title: source }) : source]
+    if (source) return [info.termId, (agent.fork ? terminalForkTitle(source) : source) ?? t('新对话')]
     return [info.termId, t('新对话')]
   }))
 }
@@ -42,7 +43,7 @@ export function useProjectThreadTitles(project: Pick<Project, 'id' | 'targetId'>
   return useMemo(() => {
     const local = (thread: TitledThread) => preferences?.threads[preferenceKey({ targetId: project.targetId, agent: thread.agent, id: thread.id })]?.title
     const own = (cached ?? []).filter((thread) => thread.targetId === project.targetId && thread.projectId === project.id)
-    return [...own, ...(selected ? listed : [])].map((thread) => {
+    return [...(selected ? listed : []), ...own].map((thread) => {
       const title = local(thread)
       return title ? { ...thread, title } : thread
     })

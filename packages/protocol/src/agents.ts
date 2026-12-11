@@ -58,6 +58,8 @@ export type AgentCapabilities = {
   silentFirstRetry: boolean
   /** 可在终端里运行官方交互式 CLI（终端对话模式），并与对话互相分支接续。 */
   terminalMode: boolean
+  /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
+  terminalForkNameSince?: string
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
@@ -76,13 +78,13 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true,
+    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true, terminalForkNameSince: '2.1.76',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true,
+    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true, terminalForkNameSince: '0.78.0',
   },
 }
 

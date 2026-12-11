@@ -906,6 +906,8 @@ export default {
   '回到最新输出': 'Jump to latest output',
   '滚动终端输出': 'Scroll terminal output',
   '滚动到最早输出': 'Jump to earliest output',
+  '向上翻一页': 'Page up',
+  '向下翻一页': 'Page down',
   '终端草稿回车': 'Enter in terminal draft',
   '终端草稿框里按回车的行为。选回车发送时 Shift+Enter 换行；任何时候 Ctrl 或 ⌘+Enter 都会发送。':
     'What Enter does in the terminal draft. With Send, Shift+Enter adds a new line; Ctrl or ⌘+Enter always sends.',
@@ -1046,6 +1048,7 @@ export default {
   '下一题': 'Next',
   '第 {index} 题': 'Question {index}',
   '在终端中继续': 'Continue in terminal',
+  '在终端中创建分支': 'Branch in terminal',
   '在终端中打开': 'Open in terminal',
   '电脑未开启手机终端，将以对话打开': 'Mobile terminals are off on the computer, so this opens as a chat',
   'Agent 终端，可在电脑与手机间接管': 'Agent terminal, can be taken over between computer and phone',

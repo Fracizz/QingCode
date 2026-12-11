@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { isAgentSessionId, type AgentKind, type MobileTerminalMethod } from '@qn/protocol'
+import { isAgentSessionId, normalizeTerminalForkName, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
@@ -48,19 +48,21 @@ function sharedAgentTerminal(value: unknown, root: string): value is RecordValue
   return terminalPathKey(value.cwd, windows) === terminalPathKey(root, windows)
 }
 
-type AgentLaunch = { kind: AgentKind; from?: string; fork?: boolean }
-
-function parseAgent(value: unknown): AgentLaunch | undefined {
+function parseAgent(value: unknown): Omit<TermAgentLaunch, 'runtime'> | undefined {
   if (value === undefined) return undefined
   if (!isRecord(value) || !AGENT_KINDS.includes(value.kind as AgentKind)) throw new RouterError('invalid_params', 'Agent 类型无效')
-  const launch: AgentLaunch = { kind: value.kind as AgentKind }
+  const launch: Omit<TermAgentLaunch, 'runtime'> = { kind: value.kind as AgentKind }
   if (value.from !== undefined) {
     if (!isAgentSessionId(value.from)) throw new RouterError('invalid_params', '会话 id 无效')
     launch.from = value.from
   }
   if (value.fork !== undefined) {
     if (typeof value.fork !== 'boolean' || (value.fork && !launch.from)) throw new RouterError('invalid_params', '分支参数无效')
-    if (value.fork) launch.fork = true
+    if (value.fork) {
+      launch.fork = true
+      const name = normalizeTerminalForkName(value.forkName)
+      if (name) launch.forkName = name
+    }
   }
   return launch
 }

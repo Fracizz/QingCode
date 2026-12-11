@@ -1,7 +1,7 @@
 import { t } from '@qn/codex-client'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
-import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -17,6 +17,7 @@ import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTermina
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
 import { SearchField } from './SearchField'
+import { TerminalProgramScroll } from './TerminalProgramScroll'
 import { mountTerminal, type TerminalControls, type TerminalScrollState, type TerminalStatus } from './terminalSession'
 import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
@@ -59,7 +60,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [font, setFont] = useState(readTerminalFont)
   const [extra, setExtra] = useState<'keys' | 'font' | 'keySettings' | null>(null)
   const [preferredKeys, setPreferredKeys] = useState(() => readTerminalQuickKeys() ?? quickKeys().map(([name]) => name))
-  const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false })
+  const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false, program: null })
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
@@ -188,12 +189,14 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     focusDraft.current = next
     if (!next) controls.current?.focus()
   }
-  // 草稿框随内容长高，与对话输入框一致；上限由 CSS 控制，超出后内部滚动。
+  // 旧 WebView 用 scrollHeight 补齐按内容伸缩，行数上限仍由样式控制。
   useLayoutEffect(() => {
     const input = draftInput.current
-    if (!input) return
+    if (!input || globalThis.CSS?.supports('field-sizing', 'content')) return
+    const scrollTop = input.scrollTop
     input.style.height = 'auto'
     input.style.height = `${input.scrollHeight}px`
+    input.scrollTop = scrollTop
   }, [draft, composerOpen])
   useLayoutEffect(() => {
     if (!composerOpen || !focusDraft.current) return
@@ -219,6 +222,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     if (key.enter) setTimeout(() => { if (controls.current === current) current.sendKey('\r') }, 250)
   }
   const desktopKeyLabel = (key: MobileTerminalKey) => key.name || key.text
+  const scrollProgram = useCallback((lines: number) => controls.current?.scrollProgram(lines), [])
+  const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
 
   return (
     <>
@@ -267,6 +272,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       )}
       <div className="qn-terminal-surface">
         <div ref={host} className="qn-terminal-host" aria-label={t('终端输出')} />
+        {scroll.program && <TerminalProgramScroll key={scroll.program} mode={scroll.program} scroll={scrollProgram} page={pageProgram} />}
         {(scroll.reading || scroll.revealed) && <div className="qn-terminal-jump" role="group" aria-label={t('滚动终端输出')}>
           <Button className="size-[40px]" aria-label={t('滚动到最早输出')} disabled={scroll.atTop}
             onClick={() => controls.current?.scrollToTop()}><ArrowUpToLine size={18} aria-hidden /></Button>
@@ -312,21 +318,19 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           event.target.value = ''
           uploadImages(files)
         }} />}
-        {/* 与对话页输入框同一形态：上面书写区，下面工具行，上传图片与发送靠右、离拇指近。 */}
+        {/* 单行起步，按钮与书写区同排，草稿增高时按钮留在右下角。 */}
         {composerOpen && <div className="qn-composer qn-terminal-composer">
           <textarea ref={draftInput} className="qn-textarea" rows={1} aria-label={t('终端草稿')} value={draft} enterKeyHint={enterSends ? 'send' : 'enter'}
             onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
-          <div className="qn-composer-toolbar">
-            <div className="qn-composer-actions">
-              {canUpload && <Button variant="ghost" className="qn-icon-button" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
-                aria-busy={uploading} disabled={!status.writable || uploading} onClick={pickImages}>
-                {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
-              </Button>}
-              <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
-                onClick={() => void submit()} disabled={!status.writable || writing}>
-                {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
-              </Button>
-            </div>
+          <div className="qn-composer-actions">
+            {canUpload && <Button variant="ghost" className="qn-icon-button" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
+              aria-busy={uploading} disabled={!status.writable || uploading} onClick={pickImages}>
+              {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
+            </Button>}
+            <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
+              onClick={() => void submit()} disabled={!status.writable || writing}>
+              {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
+            </Button>
           </div>
         </div>}
       </footer>
