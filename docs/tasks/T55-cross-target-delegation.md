@@ -278,3 +278,143 @@ qn-server.cjs agents --state-dir D --route R [--thread T] skill
   - 改动文件数改用 `--shortstat` 统计，文件再多也不会报错；
   - 含非 UTF-8 文本的补丁按字节 base64 传输，`diff --out` 写文件时还原原始字节。
 - **待验收**：桌面界面（设置页、任务列表、清理确认、唤醒主控）在真实 Electron 中的交互，以及手机端隐藏派发说明块。
+
+## 12. 第三期：可视化派发
+
+第一、二期由主控 Agent 通过 CLI 派发，用户只能在设置里看任务列表。第三期把“派发 → 看进度 → 审阅 → 应用”做成界面操作，交互参照 Orca 的新建工作区对话框、Worker Dock、Agent 看板和 AI diff 审阅。Agent 经 CLI 派发保留不变。
+
+分两步：**3a** 是核心闭环（本节），**3b** 是派发看板、行内批注发回执行方、设置页卡片化。
+
+### 12.1 协议（`packages/protocol/src/delegation.ts`）
+
+- `DelegationTask` 新增可选字段：
+  - `stage?: 'base' | 'worktree' | 'agent'`：`starting` 期间的准备步骤。`base` 由桌面在同步基线时写入，`worktree` 和 `agent` 由执行方 runner 上报。进入 `running` 后清空。
+  - `activity?: string`：最近动态，最多 200 字符。运行中取 Agent 最近一条消息或工具调用的摘要；`waiting` 时取待审批内容的摘要。runner 至少间隔 2 秒推送一次，不写日志。
+  - `parseDelegationTask` 和 `sameDelegationTaskState` 都要纳入这两个字段。
+- 新增 daemon 方法，发起方和执行方都会被调用，只由桌面 backend 调用：
+  - `delegation.repo`：`{ path, has?: string[] }` → `{ root, head: string | null, branch: string | null, remotes: GitRemoteAddress[], remoteHeads: string[], has: string[] }`。
+    - `has` 是传入的提交号中本仓库已有的那些，最多查 32 个。
+    - `remoteHeads` 是本仓库远端跟踪分支指向的提交号（去重，最多 32 个），用于缩小 bundle。
+  - `delegation.bundle`：`{ path, sha, exclude: string[] }` → `{ data: string /* base64 */, bytes: number }`。
+    - 打包 `sha`，排除 `exclude` 中的提交。超过 32 MiB 时报 `bundle_too_large`。
+    - `sha` 必须是 40 或 64 位十六进制。
+  - `delegation.importBundle`：`{ path, sha, data }` → `{ ref }`。
+    - 校验 bundle 后写入 `refs/qn/base/<sha>`，使执行方仓库拥有该提交。
+    - 不改变任何分支、HEAD 和工作区。临时文件放在 daemon 状态目录，用完删除。
+  - `delegation.applyPatch`：`{ path, patch, encoding?: 'base64', check?: boolean }` → `{ files: number, conflicts: string[] }`。
+    - 在 `path` 所在仓库执行 `git apply --3way`。`check: true` 时只检查。
+    - 仓库有未解决的冲突时拒绝。
+    - 冲突文件列入 `conflicts`，不回滚。
+
+### 12.2 桌面 backend
+
+界面方法和类型见 `apps/desktop/src/shared/backendApi.ts`：`DelegationCandidate`、`DelegationStartParams`、`DelegationReview`、`DelegationApplyResult`，以及 `DelegatedTask` 新增的 `initiator`、`originCwd`、`groupId`、`applied`。
+
+- **`delegation.candidates { targetId, cwd }`**：列出 `settings.workers` 中的每个目标，离线的也列出，带 `problem`。
+  - `agents`：设置允许、且目标上未停用的 Agent，带上设置里的档位（缺省按 `defaultScheduleAccess`）。
+  - `mirror`：
+    - 同一目标时为源目录，`match: 'same'`。
+    - 跨目标时，先对源目录调用 `delegation.repo` 取远端地址，再与执行方各个受信任项目的远端地址比对。
+    - 远端地址先归一化再比较：去掉协议、用户名、`.git` 后缀和末尾 `/`，主机名不区分大小写，`git@host:a/b` 与 `https://host/a/b` 视为相同。
+    - 源目录是仓库子目录时，把相对路径映射到镜像仓库中。
+    - 没有匹配时 `problem: 'no_mirror'`。
+  - `base`：源仓库的 HEAD。`present` 表示执行方镜像仓库是否已有该提交。
+  - 远端查询失败时，该目标降级为 `problem`，不让整个调用失败。可以按 `(targetId, cwd)` 缓存 30 秒。
+- **`delegation.start`**（用户发起）：
+  - 要求总开关打开。不检查 `coordinators`，它只约束 Agent 经 CLI 发起的派发。
+  - `originCwd` 必须在发起目标的某个已登记项目内。
+  - 每个执行方逐项校验：在 `workers` 中、已连接、Agent 已允许、执行目录在受信任项目内（沿用 `trustedDirectory`）。
+  - 并发上限按全部任务计。多个执行方时共用一个 `groupId`，单个失败不影响其他，失败的那个按 `failed` 记录。
+  - 任务记录 `initiator: 'user'`、`originCwd`，`originThreadId` 可选。
+  - `worktree` 模式：
+    - 基线缺省为源方 HEAD。
+    - 执行方没有该提交时，先写 `stage: 'base'` 并推送，再调用源方 `delegation.bundle`（`exclude` 取执行方已有的源方远端跟踪提交），然后调用执行方 `delegation.importBundle`。
+    - 之后以该提交号作为 `worktree.base` 调用 `delegation.run`。
+  - `shared` 模式：不建 worktree，在镜像目录直接运行。
+- **`delegation.send { id, prompt }`**：用户追问，沿用现有 `send` 的校验，但不需要主控路由。
+- **`delegation.review { id }`**：
+  - 只用于终态的 worktree 任务。
+  - 调用执行方的 `delegation.diff`；base64 编码的补丁按 UTF-8 解码，解码失败的文件标为 binary。
+  - 用纯函数按文件拆分，统计每个文件的增删行数，识别新增、删除和重命名。
+- **`delegation.apply { id, mode }`**：
+  - 只用于终态的 worktree 任务，且必须有 `originCwd`。
+  - `branch` 模式：
+    - 在发起方用 `git.worktree.create { cwd: originCwd, id: <任务 id>, base: worktree.base }` 新建独立工作区和分支，再在其中执行 `delegation.applyPatch`。
+    - 发起方没有该基线时报 `base_missing`。
+  - `current` 模式：直接在 `originCwd` 执行 `delegation.applyPatch`。
+  - 成功后在任务上记录 `applied` 并推送 `delegation.changed`。
+- 日志只记任务 id、目标、Agent、状态和字节数。
+
+### 12.3 渲染进程（总管）
+
+- **派发对话框**：
+  - 入口有三个：输入框旁的「派发」按钮、对话行菜单「派发到…」、项目行菜单「派发任务…」。
+  - 字段依次为：任务、执行方卡片（可多选，显示在线状态、镜像、档位和问题）、方式（独立工作区或镜像目录）、基线（自动，可展开修改）。
+  - 派发后对话框立即关闭，进度在托盘和侧栏显示。
+- **执行方托盘**：发起对话的输入框上方显示「N 个执行方」，展开后每行显示状态、阶段或动态，提供打开对话、停止、追问。`waiting` 时这一行高亮，显示待审批内容。
+- **侧栏子行**：派出的任务挂在发起它的对话下面，用状态图标显示进度，父对话汇总显示。
+- **审阅**：
+  - 左侧文件列表，右侧复用 `DiffView`。
+  - 操作有：应用到新分支（默认）、应用到当前工作区（需确认，结果加入暂存区）、交给主控审查（仅限 Agent 发起的任务）、继续修改、丢弃。
+  - 丢弃（`delegation.cleanup`）：先关闭执行会话的 Agent 进程，再把没提交的改动提交到 `qn/<任务 id>`（仓库没配置身份时用 QingCode 身份，不跑钩子），然后强制删除独立工作区，被忽略的文件一并删除。
+  - 失败或中断且没有改动的任务不取差异，直接显示原因。
+  - 同一组任务可以切换着对比。
+- **唤醒**：界面派发的任务（`initiator: 'user'`）不自动唤醒主控。
+- **设置页只放权限配置**：总开关、接任务的连接（卡片：在线状态、开关、各 Agent 标签和档位）、可由 Agent 派发的连接、主控代批、并发上限。原来的任务列表去掉。任务的进度、通知主控、审阅和清理都在执行方托盘和侧栏子行里操作；没有改动的任务从「清理工作区」打开审阅页再丢弃。
+
+### 12.4 验收（3a）
+
+- 自动化：沿用 §验收的命令，并补充单测：
+  - 远端地址归一化与镜像匹配，包括子目录映射；
+  - 补丁按文件拆分，覆盖新增、删除、重命名、二进制和 base64；
+  - `start` 的校验与分组；
+  - 基线 bundle 流程（假 worker）；
+  - `apply` 两种模式；
+  - runner 的 `stage` 与 `activity` 节流；
+  - `repo`、`bundle`、`importBundle`、`applyPatch` 在真实临时 Git 仓库上的行为。
+- 实机：
+  - 用隔离 daemon，本机界面派发给 93 Codex：执行方镜像仓库缺少本机 HEAD 时自动传 bundle；完成后审阅，再应用到新分支。
+  - 单机：本机两个 Agent 用独立工作区互派，审阅后应用到当前工作区。
+
+### 12.5 主控代批审批（用户决定解除 R7 限制，2026-12-10）
+
+用户明确要求解除「审批只能由用户做」的限制，参照 Orca 的「Let coordinators approve worker permission prompts」，改为由用户显式开启的选项。
+
+- **设置**：`DelegationSettings.coordinatorApprovals?: boolean`，缺省关闭。在设置页开启时须确认，并说明主控 Agent 会替用户批准执行方的命令、改文件等请求。
+- **适用范围**：
+  - 只对 Agent 经 CLI 发起、并且有发起对话（`originThreadId`）的任务生效。界面派发的任务仍由用户审批。
+  - 只用于工具审批：Codex 的命令和补丁审批、Claude 的权限请求。Agent 向用户提的问题（AskUserQuestion、elicitation）仍由用户回答。
+  - pi 没有逐次审批，不涉及。
+  - 用户仍可以随时在执行方对话里自己批准；以先到的答复为准，后到的那个返回 `already_resolved`。
+- **协议与 daemon**：
+  - 执行方 runner 在任务进入 `waiting` 时记录待审批项：`{ requestId, kind: 'command' | 'patch' | 'permission', summary }`，`summary` 最多 500 字符，只给主控和界面，不写日志。
+  - 新增 daemon 方法 `delegation.approve { id, requestId, decision: 'accept' | 'decline' }`，经该 Agent 官方的审批应答通道回复。只接受单次批准或拒绝，不提供「本会话一直允许」，不改变访问档位，也不改写 Agent 配置（R8 不变）。
+- **主控 CLI**：
+  - `read` 在 `waiting` 时返回待审批项。
+  - 新增 `approve <id> --request <requestId> --decision accept|decline`。
+  - 桌面 backend 校验：设置已开启，任务由同一发起目标派出且有 `originThreadId`，待审批项存在。
+- **唤醒**：开启后，任务进入 `waiting` 且有待审批项时，桌面向主控会话投递一条英文消息，内容为任务 id、审批类型、摘要和 `approve` 用法。按 `任务 id + requestId` 去重。
+- **记录**：
+  - 主控每代批一次，任务的 `coordinatorApproved` 加 1。
+  - 界面在托盘、审阅页标注「主控代批 N 次」。
+  - 日志只记任务 id、requestId 和决定。
+- **文档**：`docs/agent-adapters.md` 的 R7 补充例外条款：用户显式开启此选项时，派发任务的工具审批可由主控 Agent 经官方应答通道答复。
+
+### 12.6 3a 实测记录（2026-12-10）
+
+本机与 93 各起一份隔离 daemon（`ensure --state-dir`），用 SSH 隧道连 93 的 socket，脚本按桌面 backend 的真实代码路径驱动。界面验收用 `pnpm dev`，daemon 隔离在独立的 `LOCALAPPDATA`，结束后还原 userData 中的文件。
+
+| 场景 | 结果 |
+| --- | --- |
+| 本机界面派发给 93 Codex（独立工作区） | 通过。候选里 93 为远端镜像、缺少基线；阶段依次为同步基线、建工作区、启动 Agent；审批摘要实时显示；审阅 1 个新增文件；应用到新分支后内容一致；丢弃后执行方工作区删除、分支保留。 |
+| 本机界面派发给本机 Claude，应用到当前工作区 | 通过。改动写入并加入暂存区；清理成功。 |
+| 本机 Claude 主控经 CLI 派发给 93 Codex，开启主控代批 | 通过。`wait` 以退出码 4 返回待审批项；主控 `read` 后执行 `approve --decision accept`；命令执行成功，`coordinatorApproved=1`。 |
+| 界面：设置、派发对话框、托盘、侧栏子行、审阅、应用、丢弃、追问 | 通过。截图覆盖设置页卡片、多选两个 Agent、等待审批行、执行方对话里批准、分组审阅、应用到新分支、丢弃确认、托盘运行与完成、托盘追问（`turns` 变为 2）。 |
+
+实测发现并修复：
+
+- Windows 上 Claude CLI 以工作区为当前目录常驻，清理时 `git worktree remove` 删不掉目录。清理前改用 daemon 内部方法 `qingcode/thread/release` 结束空闲会话的 CLI 进程（会话记录保留，下一轮按需重启；pi 同样处理）。CLI 启动的 MCP 子进程可能在 CLI 退出后继续占用目录，此时 git 已删完内容，只剩空目录，清理按完成处理。
+- 丢弃时执行方工作区里有未提交的改动会报 `not_empty`，界面上没有任何提示。现在先提交到任务分支再强制删除，对话框也会显示失败原因。
+- 同一任务的差异被并发读取（开发模式的双重 effect、托盘和侧栏同时打开）时报「忙」。现在并发读取共用一次结果。
+- 本机未安装的 Agent（如 Codex）仍出现在派发候选里，派发后才以 `agent_exited` 失败，界面显示原始错误码。现在已确认不可用的 Agent 在对话框中置灰、不参与自动选择；`agent_exited`、`agent_unavailable`、`start_failed`、`profile_changed`、`permissions_unavailable`、`timeout`、`turn_failed` 都有中文说明。
+- 等待用户处理的请求在托盘和侧栏只显示文件路径。现在显示「待批准改文件：…」；没有可代批摘要的请求显示「等你处理：…」。

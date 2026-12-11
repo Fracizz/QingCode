@@ -1,6 +1,7 @@
 import { isAgentKind, type AgentKind } from './messages'
 import { isAbsoluteTargetPath } from './projectDirs'
 import type { ScheduleAccessMode, ScheduleRuntime } from './schedule'
+import type { GitRemoteAddress } from './workspace'
 
 export const DELEGATION = {
   run: 'delegation.run',
@@ -10,6 +11,11 @@ export const DELEGATION = {
   list: 'delegation.list',
   diff: 'delegation.diff',
   cleanup: 'delegation.cleanup',
+  repo: 'delegation.repo',
+  bundle: 'delegation.bundle',
+  importBundle: 'delegation.importBundle',
+  applyPatch: 'delegation.applyPatch',
+  approve: 'delegation.approve',
   update: 'delegation.update',
 } as const
 
@@ -28,7 +34,30 @@ export type DelegationTask = {
   updatedAt: number
   worktree?: { path: string; branch: string; base: string }
   changes?: number
+  /** starting 期间的准备步骤：base 由桌面同步基线，worktree/agent 由执行方上报。 */
+  stage?: DelegationStage
+  /** 最近动态，≤200 字符；waiting 时为待审批内容摘要。只给界面，不写日志。 */
+  activity?: string
+  /** waiting 时最早一个待处理的工具审批（Agent 的提问不在此列）。只给界面和已获授权的主控。 */
+  pendingApproval?: DelegationPendingApproval
 }
+
+export type DelegationApprovalKind = 'command' | 'patch' | 'permission'
+
+export type DelegationPendingApproval = {
+  /** Agent 发来的 JSON-RPC 请求 id，原样保留类型。 */
+  requestId: string | number
+  kind: DelegationApprovalKind
+  /** ≤500 字符的待审批内容摘要，不写日志。 */
+  summary: string
+}
+
+export type DelegationApproveDecision = 'accept' | 'decline'
+
+export type DelegationStage = 'base' | 'worktree' | 'agent'
+
+export const DELEGATION_ACTIVITY_MAX = 200
+export const DELEGATION_APPROVAL_SUMMARY_MAX = 500
 
 export type DelegationRunParams = {
   id: string
@@ -55,6 +84,30 @@ export type DelegationDiff = {
 export type DelegationSendParams = Pick<DelegationRunParams, 'id' | 'prompt'> &
   Partial<Pick<DelegationRunParams, 'runtime' | 'access' | 'model' | 'effort'>>
 
+/** 40 位（SHA-1）或 64 位（SHA-256）小写十六进制提交号。 */
+export function isGitObjectId(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)
+}
+
+/** 一次 bundle 的原始字节上限：base64 后仍须装进 16 MiB 的一帧。 */
+export const DELEGATION_BUNDLE_MAX_BYTES = 11 * 1024 * 1024
+/** repo 的 has 与 remoteHeads 最多处理的提交数。 */
+export const DELEGATION_REPO_MAX_SHAS = 32
+
+export type DelegationRepoInfo = {
+  /** 仓库根（绝对路径） */
+  root: string
+  /** 查询路径相对仓库根的子目录，用 / 分隔、无首尾斜杠；在根上为空串。 */
+  prefix: string
+  head: string | null
+  branch: string | null
+  remotes: GitRemoteAddress[]
+  /** 远端跟踪分支指向的提交号，去重，最多 32 个。 */
+  remoteHeads: string[]
+  /** 传入的提交号中本仓库已有的那些。 */
+  has: string[]
+}
+
 export interface DelegationMethods {
   'delegation.run': { params: DelegationRunParams; result: DelegationTask }
   'delegation.send': { params: DelegationSendParams; result: DelegationTask }
@@ -63,6 +116,14 @@ export interface DelegationMethods {
   'delegation.list': { params: Record<string, never>; result: DelegationTask[] }
   'delegation.diff': { params: { id: string }; result: DelegationDiff }
   'delegation.cleanup': { params: { id: string }; result: DelegationTask }
+  'delegation.approve': { params: { id: string; requestId: string | number; decision: DelegationApproveDecision }; result: DelegationTask }
+  'delegation.repo': { params: { path: string; has?: string[] }; result: DelegationRepoInfo }
+  'delegation.bundle': { params: { path: string; sha: string; exclude: string[] }; result: { data: string; bytes: number } }
+  'delegation.importBundle': { params: { path: string; sha: string; data: string }; result: { ref: string } }
+  'delegation.applyPatch': {
+    params: { path: string; patch: string; encoding?: 'base64'; check?: boolean }
+    result: { files: number; conflicts: string[] }
+  }
 }
 
 export type DelegationBridgeAction =
@@ -72,6 +133,7 @@ export type DelegationBridgeAction =
   | { operation: 'send'; id: string; prompt: string }
   | { operation: 'stop'; id: string }
   | { operation: 'diff'; id: string }
+  | { operation: 'approve'; id: string; requestId: string; decision: DelegationApproveDecision }
   | { operation: 'list' }
 
 const bounded = (value: unknown, max: number): value is string =>
@@ -79,7 +141,7 @@ const bounded = (value: unknown, max: number): value is string =>
 
 export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { operation, target, agent, cwd, prompt, id, worktree } = value as Record<string, unknown>
+  const { operation, target, agent, cwd, prompt, id, worktree, requestId, decision } = value as Record<string, unknown>
   if (operation === 'targets' || operation === 'list') return { operation }
   if (operation === 'start' && bounded(target, 128) && isAgentKind(agent) &&
       bounded(cwd, 4096) && cwd.trim() === cwd && isAbsoluteTargetPath(cwd) && bounded(prompt, 32000)) {
@@ -92,15 +154,27 @@ export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAct
   if (!bounded(id, 128)) return
   if (operation === 'read' || operation === 'stop' || operation === 'diff') return { operation, id }
   if (operation === 'send' && bounded(prompt, 32000)) return { operation, id, prompt }
+  if (operation === 'approve' && bounded(requestId, 256) && (decision === 'accept' || decision === 'decline')) {
+    return { operation, id, requestId, decision }
+  }
 }
 
 export function isTerminalDelegationStatus(status: DelegationStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'interrupted'
 }
 
+function parsePendingApproval(value: unknown): DelegationPendingApproval | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const { requestId, kind, summary } = value as Record<string, unknown>
+  if ((typeof requestId !== 'string' || !bounded(requestId, 256)) && (typeof requestId !== 'number' || !Number.isFinite(requestId))) return
+  if (kind !== 'command' && kind !== 'patch' && kind !== 'permission') return
+  if (typeof summary !== 'string' || summary.length > DELEGATION_APPROVAL_SUMMARY_MAX) return
+  return { requestId, kind, summary }
+}
+
 export function parseDelegationTask(value: unknown): DelegationTask | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { id, agent, cwd, threadId, status, result, error, turns, createdAt, updatedAt, worktree, changes } = value as Record<string, unknown>
+  const { id, agent, cwd, threadId, status, result, error, turns, createdAt, updatedAt, worktree, changes, stage, activity, pendingApproval } = value as Record<string, unknown>
   if (!bounded(id, 128) || !isAgentKind(agent) || !bounded(cwd, 4096) ||
       (status !== 'starting' && status !== 'running' && status !== 'waiting' && status !== 'completed' &&
        status !== 'failed' && status !== 'interrupted') ||
@@ -110,7 +184,9 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
       typeof turns !== 'number' || !Number.isSafeInteger(turns) || turns < 0 ||
       typeof createdAt !== 'number' || !Number.isFinite(createdAt) ||
       typeof updatedAt !== 'number' || !Number.isFinite(updatedAt) ||
-      (changes !== undefined && (typeof changes !== 'number' || !Number.isSafeInteger(changes) || changes < 0))) return
+      (changes !== undefined && (typeof changes !== 'number' || !Number.isSafeInteger(changes) || changes < 0)) ||
+      (stage !== undefined && stage !== 'base' && stage !== 'worktree' && stage !== 'agent') ||
+      (activity !== undefined && (typeof activity !== 'string' || activity.length > DELEGATION_ACTIVITY_MAX))) return
   const task: DelegationTask = { id, agent, cwd, threadId, status, result, error, turns, createdAt, updatedAt }
   if (worktree !== undefined) {
     if (!worktree || typeof worktree !== 'object' || Array.isArray(worktree)) return
@@ -120,12 +196,22 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
     task.worktree = { path, branch, base }
   }
   if (changes !== undefined) task.changes = changes
+  if (stage !== undefined) task.stage = stage
+  if (activity) task.activity = activity
+  if (pendingApproval !== undefined) {
+    const approval = parsePendingApproval(pendingApproval)
+    if (!approval) return
+    task.pendingApproval = approval
+  }
   return task
 }
 
 /** 两端只在业务字段变化时推送，保留时间戳用于乱序保护。 */
 export function sameDelegationTaskState(a: DelegationTask, b: DelegationTask): boolean {
   return a.status === b.status && a.result === b.result && a.error === b.error && a.turns === b.turns && a.changes === b.changes &&
+    a.stage === b.stage && a.activity === b.activity &&
+    a.pendingApproval?.requestId === b.pendingApproval?.requestId && a.pendingApproval?.kind === b.pendingApproval?.kind &&
+    a.pendingApproval?.summary === b.pendingApproval?.summary &&
     a.worktree?.path === b.worktree?.path && a.worktree?.branch === b.worktree?.branch && a.worktree?.base === b.worktree?.base
 }
 

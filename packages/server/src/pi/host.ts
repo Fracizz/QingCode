@@ -32,7 +32,7 @@ import { HistoryPageCache } from '../historyPages'
 import type { ProjectExtraDirs } from '../projectDirs'
 import { piExtraDirsLaunchArgs } from './extraDirs'
 import { logId, redact } from '../log'
-import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
+import { assertTemporarySessionCanClose, DELEGATION_RELEASE_METHOD, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
 import { nativeAgentCwd } from '../workspace/paths'
@@ -269,6 +269,14 @@ export class PiHost extends JsonRpcAgentHost {
     switch (method) {
       case 'initialize':
         return { userAgent: `pi-rpc/${this.pi?.version ?? 'unknown'}` }
+      case DELEGATION_RELEASE_METHOD: {
+        // 同 Claude：派发清理前结束空闲会话的 pi 进程，会话记录保留。
+        const session = this.sessions.get(scalarText(params.threadId))
+        if (!session) return { status: 'notLoaded' }
+        if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
+        this.closeRpc(session)
+        return { status: 'released' }
+      }
       case 'thread/unsubscribe': {
         const threadId = scalarText(params.threadId)
         const session = this.sessions.get(threadId)

@@ -45,6 +45,9 @@ export class DelegationStore {
         if (!isTerminalDelegationStatus(task.status)) {
           task.status = 'failed'
           task.error = 'daemon_restart'
+          delete task.stage
+          delete task.activity
+          delete task.pendingApproval
           task.updatedAt = Math.max(Date.now(), task.updatedAt + 1)
           recovered = true
         }
@@ -60,8 +63,9 @@ export class DelegationStore {
 
   list(): DelegationTask[] { return this.sorted().map(({ task }) => task) }
 
-  set(task: DelegationTask, options: ExecutionOptions, requireSaved = false): boolean {
+  set(task: DelegationTask, options: ExecutionOptions, requireSaved = false, persist = true): boolean {
     this.entries.set(task.id, { task, options })
+    if (!persist) return true
     const saved = this.persist()
     if (!saved && requireSaved) this.entries.delete(task.id)
     return saved
