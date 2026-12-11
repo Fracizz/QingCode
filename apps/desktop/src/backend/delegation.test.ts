@@ -183,9 +183,14 @@ it('允许同目标同种 Agent 派发，标注本机与 Git 项目，追问重�
   expect(await call(send)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
   await writeProjects(dir, [project])
   expect(await call(send)).toMatchObject({ ok: true, data: { turns: 2 } })
+  // 看板「关闭」只对已结束的任务生效，只改桌面记录。
+  await expect(router.invoke('delegation.dismiss', { id: task.id, dismissed: true })).rejects.toMatchObject({ code: 'busy' })
   await router.invoke('delegation.stop', { id: task.id })
   expect(await router.invoke('delegation.cleanup', { id: task.id })).toBeUndefined()
   expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ worktree: { path: '', branch: `qn/${task.id}` }, changes: 2 }])
+  expect(await router.invoke('delegation.dismiss', { id: task.id, dismissed: true })).toMatchObject({ dismissed: expect.any(Number) })
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ dismissed: expect.any(Number), changes: 2 }])
+  expect(await router.invoke('delegation.dismiss', { id: task.id, dismissed: false })).not.toHaveProperty('dismissed')
 })
 
 it('重复状态只同步时间戳，顺序保护仍生效', async () => {

@@ -56,6 +56,7 @@ import { startConversation } from './features/terminal/agentConversation'
 import { startDelegationSync } from './features/delegation/delegationStore'
 import { DelegationDialogs } from './features/delegation/DelegationDialogs'
 
+const DelegationBoard = lazy(() => import('./features/delegation/DelegationBoard').then(({ DelegationBoard }) => ({ default: DelegationBoard })))
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const SideChat = lazy(() => import('./components/SideChat').then(({ SideChat }) => ({ default: SideChat })))
@@ -549,6 +550,13 @@ export default function App() {
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
               <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
                 <ScheduleCenter />
+              </Suspense>
+            </div>
+          )}
+          {view === 'delegations' && (
+            <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
+              <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
+                <DelegationBoard />
               </Suspense>
             </div>
           )}

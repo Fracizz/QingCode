@@ -182,13 +182,13 @@ export function taskActivity(task: DelegatedTask): string {
 }
 
 export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string, threadId: string): DelegatedTask[] {
-  return sortTasks([...tasks].filter((task) => task.originTargetId === targetId && task.originThreadId === threadId))
+  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && task.originThreadId === threadId))
 }
 
 /** 从项目菜单派发、没有发起对话的任务挂在项目下。 */
 export function tasksForProject(tasks: Iterable<DelegatedTask>, targetId: string, cwd: string): DelegatedTask[] {
   const key = projectPathKey(cwd)
-  return sortTasks([...tasks].filter((task) => task.originTargetId === targetId && !task.originThreadId &&
+  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && !task.originThreadId &&
     !!task.originCwd && projectPathKey(task.originCwd) === key))
 }
 
@@ -224,6 +224,79 @@ export function canApply(task: DelegatedTask): boolean {
 export function groupOf(tasks: Iterable<DelegatedTask>, task: DelegatedTask): DelegatedTask[] {
   if (!task.groupId) return [task]
   return [...tasks].filter((item) => item.groupId === task.groupId).sort((a, b) => a.createdAt - b.createdAt)
+}
+
+/** 同组里另外还留着工作区的任务：采纳其中一个后可以一起丢弃。 */
+export function groupLeftovers(tasks: Iterable<DelegatedTask>, task: DelegatedTask): DelegatedTask[] {
+  if (!task.groupId) return []
+  return groupOf(tasks, task).filter((item) => item.id !== task.id && canCleanup(item))
+}
+
+// —— 派发看板（T55 §12.7）——
+
+export type BoardColumn = 'attention' | 'running' | 'done'
+
+/**
+ * 需要你：等审批或回答、失败、有改动还没应用；运行中：启动或执行中；
+ * 其余（没有改动、已应用、已中断）算已完成。
+ */
+export function boardColumn(task: DelegatedTask): BoardColumn {
+  if (task.status === 'starting' || task.status === 'running') return 'running'
+  if (task.status === 'waiting' || task.status === 'failed') return 'attention'
+  if (task.status === 'completed' && canReview(task) && !task.applied) return 'attention'
+  return 'done'
+}
+
+export type BoardFilter = { project: string; target: string; closed: boolean }
+
+export const ALL = 'all'
+
+export function boardProjectKey(task: DelegatedTask): string {
+  return `${task.originTargetId}\u0000${task.originCwd ? projectPathKey(task.originCwd) : ''}`
+}
+
+export function boardTasks(tasks: Iterable<DelegatedTask>, filter: BoardFilter): Record<BoardColumn, DelegatedTask[]> {
+  const columns: Record<BoardColumn, DelegatedTask[]> = { attention: [], running: [], done: [] }
+  for (const task of sortTasks(tasks)) {
+    if (!!task.dismissed !== filter.closed) continue
+    if (filter.project !== ALL && boardProjectKey(task) !== filter.project) continue
+    if (filter.target !== ALL && task.workerTargetId !== filter.target) continue
+    columns[boardColumn(task)].push(task)
+  }
+  // 运行中的按开始时间排，其余按最近变化排。
+  columns.running.sort((a, b) => a.createdAt - b.createdAt)
+  return columns
+}
+
+export function boardAttention(tasks: Iterable<DelegatedTask>): number {
+  let count = 0
+  for (const task of tasks) if (!task.dismissed && boardColumn(task) === 'attention') count++
+  return count
+}
+
+/** 运行中的从创建算到现在，已结束的算到最后一次变化。 */
+export function taskElapsed(task: DelegatedTask, now: number): number {
+  const end = isTerminalDelegationStatus(task.status) ? task.updatedAt : now
+  return Math.max(0, end - task.createdAt)
+}
+
+// —— 审阅批注发回执行方 ——
+
+export type ReviewNote = { id: string; path: string; quote: string; comment: string }
+
+export const MAX_REVIEW_NOTES = 50
+
+/** 批注合成一条消息发回执行方原对话；消息给 Agent 看，用英文说明，引用与批注保持原文。 */
+export function reviewNotesMessage(notes: readonly ReviewNote[]): string {
+  const items = notes.map((note, index) => {
+    const quote = note.quote.replace(/```/g, "'''")
+    // 引用首行已带路径和行号。
+    return `${index + 1}.\n\`\`\`\n${quote}\n\`\`\`\nComment: ${note.comment}`
+  })
+  return [
+    'Review comments on your changes. Address each comment in the same workspace, keep everything else as is, then briefly summarize what you changed.',
+    ...items,
+  ].join('\n\n')
 }
 
 export function fileStatusMark(status: DelegationReviewFile['status']): string {

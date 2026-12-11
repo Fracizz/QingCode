@@ -49,6 +49,8 @@ export type DelegatedTask = DelegationTask & {
   applied?: { mode: DelegationApplyMode; at: number; branch?: string; path?: string }
   /** 主控代批过的审批次数，界面据此标注；明细不落盘正文。 */
   coordinatorApproved?: number
+  /** 用户在看板上关闭的时间：只从看板、托盘和侧栏隐藏，不动执行方的工作区。 */
+  dismissed?: number
 }
 
 /** T55 §12：派发对话框里一个可选执行方。 */
@@ -431,6 +433,8 @@ export interface BackendMethods {
   'delegation.list': { params: void; result: DelegatedTask[] }
   'delegation.cleanup': { params: { id: string }; result: void }
   'delegation.stop': { params: { id: string }; result: void }
+  /** 关闭或恢复已结束的任务；只改桌面记录。 */
+  'delegation.dismiss': { params: { id: string; dismissed: boolean }; result: DelegatedTask }
   'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
   'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
   'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }

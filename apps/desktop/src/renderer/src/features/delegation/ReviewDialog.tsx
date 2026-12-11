@@ -1,7 +1,7 @@
 // 审阅改动（T55 §12.3）：左侧文件列表、右侧 diff；应用到新分支（默认）或当前工作区、继续修改、交给主控审查、丢弃。
 import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Bot, CircleCheck, GitBranch, GitMerge, MessageSquarePlus, SquareArrowOutUpRight, Trash2, TriangleAlert } from 'lucide-react'
+import { Bot, CircleCheck, GitBranch, GitMerge, MessageSquarePlus, MessageSquareText, Send, SquareArrowOutUpRight, Trash2, TriangleAlert, X } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { t } from '@qn/codex-client'
 import type { DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationReview } from '../../../../shared/backendApi'
@@ -16,12 +16,17 @@ import { useCodex } from '../../store/codex'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { DiffView } from '../files/DiffView'
-import { canApply, canCleanup, dispatchErrorText, fileStatusMark, groupOf, shortSha, statusLabel, taskActivity } from './delegationModel'
+import {
+  canApply, canCleanup, dispatchErrorText, fileStatusMark, groupLeftovers, groupOf, MAX_REVIEW_NOTES, reviewNotesMessage, shortSha, statusLabel,
+  taskActivity, type ReviewNote,
+} from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; review: DelegationReview }
-type Confirm = 'current' | 'discard' | null
+type Confirm = 'current' | 'discard' | 'others' | null
+
+const NO_NOTES: ReviewNote[] = []
 
 const markTone: Record<string, string> = { A: 'text-qn-ok', M: 'text-qn-accent', D: 'text-qn-danger', R: 'text-qn-warn' }
 
@@ -67,6 +72,12 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
   const send = useDelegation((state) => state.send)
   const cleanup = useDelegation((state) => state.cleanup)
   const wakeNow = useDelegation((state) => state.wakeNow)
+  const notes = useDelegation((state) => state.notes[task.id] ?? NO_NOTES)
+  const addNote = useDelegation((state) => state.addNote)
+  const removeNote = useDelegation((state) => state.removeNote)
+  const clearNotes = useDelegation((state) => state.clearNotes)
+  // 采纳一个结果后，同组其余还留着工作区的任务可以一起丢弃。
+  const leftovers = useDelegation(useShallow((state) => groupLeftovers(Object.values(state.tasks), task)))
   const [load, setLoad] = useState<Load>({ status: 'loading' })
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState(0)
@@ -118,6 +129,18 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
   const totals = useMemo(() => files.reduce((sum, item) => ({ add: sum.add + item.additions, del: sum.del + item.deletions }), { add: 0, del: 0 }), [files])
   const applicable = canApply(task)
   const coordinatorReview = task.initiator !== 'user' && !!task.originThreadId && !!task.originAgent
+  // 批注要发回执行方原对话，工作区也得还在，执行方才能接着改。
+  const canNote = done && !!task.threadId && !!task.worktree?.path
+  const sendNotes = () => run(t('发回失败'), async () => {
+    await send(task.id, reviewNotesMessage(notes))
+    clearNotes(task.id)
+  })
+  const discardOthers = () => run(t('丢弃失败'), async () => {
+    setConfirm(null)
+    const failed: string[] = []
+    for (const item of leftovers) if (!await cleanup(item.id)) failed.push(item.id)
+    if (failed.length) setError(useDelegation.getState().error ?? t('丢弃失败'))
+  })
 
   return (
     <>
@@ -138,6 +161,9 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
           <span className="text-qn-muted">
             {t('{count} 个文件', { count: files.length })} <span className="text-qn-ok">+{totals.add}</span> <span className="text-qn-danger">−{totals.del}</span>
           </span>
+        )}
+        {canNote && load.status === 'ready' && files.length > 0 && (
+          <span className="text-ui-xs text-qn-dim">{t('选中差异文字后右键可添加批注')}</span>
         )}
         <span className="flex-1" />
         {task.threadId && (
@@ -186,7 +212,12 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
               {file && (file.binary
                 ? <EmptyState className="m-auto">{t('二进制文件，不显示内容')}</EmptyState>
                 : <DiffView key={file.path} diff={file.diff} status="ready" path={file.path} targetId={task.originTargetId} mode="text"
-                    truncated={load.status === 'ready' && load.review.truncated} />)}
+                    truncated={load.status === 'ready' && load.review.truncated}
+                    referencePath={canNote ? file.path : undefined} annotationLineNumbers
+                    annotationSubmitLabel={t('加入批注清单')}
+                    annotationErrorText={t('批注最多 {count} 条，请先发回执行方', { count: MAX_REVIEW_NOTES })}
+                    beginAnnotation={canNote ? (quote) => notes.length >= MAX_REVIEW_NOTES ? null
+                      : (comment) => addNote(task.id, { path: file.path, quote, comment }) : undefined} />)}
             </div>
           </>
         )}
@@ -195,6 +226,34 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
       <div className="shrink-0 space-y-2 border-t border-qn-border px-5 py-3">
         {error && <ErrorNote message={error} onClose={() => setError(null)} />}
         {result && <ApplyResult result={result} task={task} onDone={onClose} />}
+        {notes.length > 0 && (
+          <div className="rounded-lg border border-qn-card-divider px-3 py-2 text-ui-sm">
+            <div className="flex items-center gap-2">
+              <MessageSquareText size={14} className="text-qn-muted" aria-hidden />
+              <span className="font-medium text-qn-text">{t('批注 {count} 条', { count: notes.length })}</span>
+              <span className="min-w-0 flex-1 truncate text-qn-muted">{t('发回后执行方会在同一个工作区按批注修改')}</span>
+              <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs" disabled={!!busy} onClick={() => clearNotes(task.id)}>{t('清空')}</button>
+              <button type="button" className="qn-button inline-flex items-center gap-1 px-2 py-0.5 text-ui-xs" disabled={!!busy || !canNote}
+                onClick={() => void sendNotes()}>
+                <Send size={12} aria-hidden />{t('发回执行方')}
+              </button>
+            </div>
+            <ul className="qn-scroll mt-1.5 max-h-28 space-y-1 overflow-y-auto">
+              {notes.map((note) => (
+                <li key={note.id} className="flex items-start gap-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-mono text-ui-xs text-qn-dim" data-qn-tip={note.quote}>{note.quote.split('\n')[0]}</span>
+                    <span className="block whitespace-pre-wrap wrap-anywhere text-qn-text">{note.comment}</span>
+                  </span>
+                  <button type="button" aria-label={t('删除这条批注')} data-qn-tip={t('删除这条批注')}
+                    className="shrink-0 rounded p-0.5 text-qn-muted hover:bg-qn-hover hover:text-qn-text" onClick={() => removeNote(task.id, note.id)}>
+                    <X size={12} aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {task.applied && !result && (
           <p className="flex items-center gap-1.5 text-ui-sm text-qn-muted">
             <CircleCheck size={13} className="text-qn-ok" aria-hidden />
@@ -202,6 +261,18 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
               ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' })
               : t('已应用到当前工作区')}
           </p>
+        )}
+        {(result || task.applied) && leftovers.length > 0 && confirm !== 'others' && (
+          <p className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
+            {t('同组还有 {count} 个执行方的工作区。采纳这一个后，可以把其余的一起丢弃。', { count: leftovers.length })}
+            <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs text-qn-danger" disabled={!!busy} onClick={() => setConfirm('others')}>
+              {t('丢弃其余 {count} 个', { count: leftovers.length })}
+            </button>
+          </p>
+        )}
+        {confirm === 'others' && (
+          <ConfirmRow danger busy={!!busy} onCancel={() => setConfirm(null)} onConfirm={() => void discardOthers()} action={t('确认丢弃')}
+            text={t('将删除同组其余 {count} 个执行方的独立工作区。没提交的改动会先提交到各自的任务分支。', { count: leftovers.length })} />
         )}
         {asking && (
           <form className="flex items-center gap-2" onSubmit={(event) => {
