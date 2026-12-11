@@ -33,22 +33,36 @@ function quote(value: string, powershell: boolean): string {
   return "'" + value.replace(/'/g, "'\"'\"'") + "'"
 }
 
-export function withProjectToolContext(msg: Record<string, unknown>, tool: unknown): Record<string, unknown> {
+export function bridgeCommand(tool: unknown, command: 'projects' | 'agents', tail: string[] = []): string[] {
   if (!isRecord(tool) || !Array.isArray(tool.argv) || tool.argv.length !== 7 ||
       !tool.argv.every((value): value is string => typeof value === 'string') ||
-      !isRecord(msg.params) || !Array.isArray(msg.params.input)) return msg
+      tool.argv[2] !== command) return []
+  const argv = [...tool.argv, ...tail]
   const powershell = tool.shell === 'powershell'
-  const command = (powershell ? '& ' : '') + tool.argv.map((arg) => quote(arg, powershell)).join(' ')
-  const bashCommand = tool.argv.map((arg, index) => quote(index < 2 ? arg.replace(/\\/g, '/') : arg, false)).join(' ')
-  const text = [
+  const electron = tool.electronAsNode === true
+  const bashPrefix = electron ? 'ELECTRON_RUN_AS_NODE=1 ' : ''
+  const prefix = powershell ? (electron ? "$env:ELECTRON_RUN_AS_NODE='1'; & " : '& ') : bashPrefix
+  const primary = prefix + argv.map((arg) => quote(arg, powershell)).join(' ')
+  // Git Bash 会把以 / 开头的参数改写成 Windows 路径，派发到 Linux 目标的 --cwd /home/... 会变成 C:/Program Files/Git/home/...。
+  const bash = 'MSYS_NO_PATHCONV=1 ' + bashPrefix + argv.map((arg, index) => quote(index < 2 ? arg.replace(/\\/g, '/') : arg, false)).join(' ')
+  return [primary, ...(powershell ? ['For Git Bash on Windows, use: ' + bash] : [])]
+}
+
+export function appendBridgeGuide(msg: Record<string, unknown>, lines: string[]): Record<string, unknown> {
+  if (!isRecord(msg.params) || !Array.isArray(msg.params.input)) return msg
+  return { ...msg, params: { ...msg.params, input: [...msg.params.input, { type: 'text', text: lines.join('\n'), text_elements: [] }] } }
+}
+
+export function withProjectToolContext(msg: Record<string, unknown>, tool: unknown): Record<string, unknown> {
+  const command = bridgeCommand(tool, 'projects')
+  if (!command.length) return msg
+  return appendBridgeGuide(msg, [
     PROJECT_TOOL_GUIDE_START,
     // 当前连接的 CLI 提供对应版本的操作说明。
     'For QingCode Next project-list requests, append `skill` to the qingcode-cli command prefix below to read the instructions for this conversation.',
-    command,
-    ...(powershell ? ['For Git Bash on Windows, use: ' + bashCommand] : []),
+    ...command,
     PROJECT_TOOL_GUIDE_END,
-  ].join('\n')
-  return { ...msg, params: { ...msg.params, input: [...msg.params.input, { type: 'text', text, text_elements: [] }] } }
+  ])
 }
 
 export async function receiveAgentProjectRequest(

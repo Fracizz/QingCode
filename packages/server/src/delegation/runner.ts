@@ -1,0 +1,360 @@
+import {
+  classifyJsonRpc, isAgentKind, isTerminalDelegationStatus, parseDelegationBridgeAction,
+  type AgentKind, type DelegationStatus, type DelegationTask, type JsonRpcId, type ScheduleRuntime,
+} from '@qn/protocol'
+import { AgentHostError, type AgentHost } from '../agentHost'
+import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
+import { asRecord } from '../agentV2'
+import { resolveBridgeDirectory } from '../projectBridge'
+import { codexSandboxType, codexScheduleAccess, codexThreadSandbox, scheduleTurnAccess } from '../schedule/access'
+import { runtimeConfig, runtimePath } from '../schedule/runtime'
+import { WorkspaceError } from '../workspace/index'
+import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
+import { DelegationStore, executionOptions, type ExecutionOptions } from './store'
+
+const MAX_ACTIVE = 4
+const START_TIMEOUT = 60_000
+const RUN_TIMEOUT = 60 * 60_000
+const INTERRUPT_TIMEOUT = 15_000
+const RESULT_LIMIT = 8000
+
+type Json = Record<string, unknown>
+type Active = {
+  task: DelegationTask
+  options: ExecutionOptions
+  client: number
+  pending: Map<number, (error?: Error, result?: unknown) => void>
+  waiting: Set<JsonRpcId>
+  earlyEvents: Json[]
+  sending: boolean
+  turnId?: string
+  lastMessage?: string
+  stop?: 'interrupted' | 'timeout'
+  interruptSent?: boolean
+  interruptUnconfirmed?: boolean
+  deadline?: ReturnType<typeof setTimeout>
+}
+
+class RequestError extends Error {
+  constructor(readonly code: unknown) { super('Agent 请求失败') }
+}
+
+// -1 留给 ScheduleRunner，普通连接的 id 为正数。
+export function isDelegationClient(id: number): boolean { return id < -1 }
+
+export class DelegationRunner {
+  private readonly store: DelegationStore
+  private readonly active = new Map<number, Active>()
+  private nextClient = -1
+  private nextRequest = 0
+
+  constructor(
+    stateDir: string,
+    private readonly hosts: Record<AgentKind, AgentHost>,
+    private readonly update: (task: DelegationTask) => void,
+    warn: () => void,
+    private readonly onWorkEnded?: () => void,
+  ) {
+    this.store = new DelegationStore(stateDir, warn)
+  }
+
+  get busy(): boolean { return this.active.size > 0 }
+
+  matchesOpen(agent: AgentKind, runtime: ScheduleRuntime): boolean {
+    return [...this.active.values()].every(({ task, options }) => task.agent !== agent ||
+      (runtimeConfig(agent, options.runtime) === runtimeConfig(agent, runtime) &&
+       runtimePath(agent, options.runtime) === runtimePath(agent, runtime)))
+  }
+
+  list(): DelegationTask[] { return this.store.list() }
+
+  read(id: unknown): DelegationTask { return this.entry(id).task }
+
+  async run(params: Json): Promise<DelegationTask> {
+    const action = parseDelegationBridgeAction({ ...params, operation: 'start', target: 'worker' })
+    const read = parseDelegationBridgeAction({ operation: 'read', id: params.id })
+    if (action?.operation !== 'start' || !asRecord(params.runtime) || read?.operation !== 'read') {
+      throw new WorkspaceError('params', '派发需要 id、Agent、绝对工作目录、提示词与运行配置。')
+    }
+    const { id } = read
+    const existing = this.store.get(id)
+    if (existing) return existing.task
+    const options = executionOptions(action.agent, params)
+    const { path: cwd } = await resolveBridgeDirectory({ path: action.cwd })
+    const raced = this.store.get(id)
+    if (raced) return raced.task
+    const now = Date.now()
+    const task: DelegationTask = { id, agent: action.agent, cwd, status: 'starting', turns: 0, createdAt: now, updatedAt: now }
+    const active = this.reserve(task, options)
+    if (!this.store.set(task, options, true)) {
+      this.release(active)
+      throw new AgentHostError('storage', '无法保存执行目标的派发记录。')
+    }
+    this.update(task)
+    void this.launch(active, action.prompt, false)
+    return task
+  }
+
+  async send(params: Json): Promise<DelegationTask> {
+    const action = parseDelegationBridgeAction({ operation: 'send', id: params.id, prompt: params.prompt })
+    if (action?.operation !== 'send') throw new WorkspaceError('params', '追问需要任务 id 与提示词。')
+    const { task, options } = this.entry(action.id)
+    if (!isTerminalDelegationStatus(task.status) || this.findActive(task.id)) throw this.busyError()
+    if (!task.threadId) throw new WorkspaceError('not_found', '任务还没有可继续的会话。')
+    const active = this.reserve(task, asRecord(params.runtime) ? executionOptions(task.agent, params) : options)
+    await this.launch(active, action.prompt, true)
+    return this.read(action.id)
+  }
+
+  stop(id: unknown): DelegationTask {
+    const { task } = this.entry(id)
+    const active = this.findActive(task.id)
+    if (active) this.interrupt(active, 'interrupted')
+    return this.read(id)
+  }
+
+  exited(agent: unknown): void {
+    for (const active of this.active.values()) {
+      if (active.task.agent !== agent) continue
+      if (active.interruptUnconfirmed) this.release(active)
+      else this.finish(active, 'failed', 'agent_exited')
+    }
+  }
+
+  shutdown(): void {
+    // 重启后的恢复统一结算仍在执行的记录。
+    for (const active of this.active.values()) this.release(active)
+  }
+
+  receiveResponse(client: number, agent: AgentKind, msg: unknown): void {
+    const active = this.active.get(client)
+    const reply = asRecord(msg)
+    if (!active || active.task.agent !== agent || typeof reply?.id !== 'number') return
+    const error = asRecord(reply.error)
+    active.pending.get(reply.id)?.(error ? new RequestError(error.code) : undefined, reply.result)
+  }
+
+  receive(agent: AgentKind, msg: Json): void {
+    for (const active of this.active.values()) {
+      if (active.task.agent !== agent || !active.sending) continue
+      const params = asRecord(msg.params)
+      if (msg.method !== 'serverRequest/resolved' && params?.threadId !== active.task.threadId) continue
+      // Claude、pi 和 Codex 都可能先发事件再回 turn/start。回执确认轮次后才归档这些事件。
+      if (!active.turnId) {
+        if (msg.method === 'turn/completed' || msg.method === 'turn/aborted' ||
+            msg.method === 'item/completed' || msg.method === 'serverRequest/resolved' || classifyJsonRpc(msg) === 'request') {
+          if (active.earlyEvents.length >= 256) active.earlyEvents.shift()
+          active.earlyEvents.push(msg)
+        }
+      } else {
+        this.observe(active, msg)
+      }
+    }
+  }
+
+  private observe(active: Active, msg: Json): void {
+    const params = asRecord(msg.params)
+    if (!params) return
+    if (active.interruptUnconfirmed) {
+      if (params.threadId === active.task.threadId &&
+          (msg.method === 'turn/completed' || msg.method === 'turn/aborted') &&
+          (params.turnId === active.turnId || asRecord(params.turn)?.id === active.turnId)) this.release(active)
+      return
+    }
+    if (msg.method === 'serverRequest/resolved') {
+      const id = (params.requestId ?? params.id) as JsonRpcId
+      if (active.waiting.delete(id) && !active.waiting.size) this.patch(active, { status: 'running' })
+      return
+    }
+    if (params.threadId !== active.task.threadId ||
+        (typeof params.turnId === 'string' && params.turnId !== active.turnId)) return
+    if (classifyJsonRpc(msg) === 'request') {
+      active.waiting.add(msg.id as JsonRpcId)
+      if (active.task.status !== 'waiting') this.patch(active, { status: 'waiting' })
+      return
+    }
+    if (msg.method === 'item/completed') {
+      const item = asRecord(params.item)
+      if (item?.type === 'agentMessage' && typeof item.text === 'string') active.lastMessage = item.text.slice(0, RESULT_LIMIT)
+    }
+    const turn = asRecord(params.turn)
+    if (msg.method === 'turn/completed' && turn && turn.id === active.turnId) this.complete(active, turn)
+    if (msg.method === 'turn/aborted' && (params.turnId === active.turnId || turn?.id === active.turnId)) {
+      this.complete(active, { status: 'interrupted' })
+    }
+  }
+
+  private async launch(active: Active, prompt: string, continuing: boolean): Promise<void> {
+    const { agent, cwd } = active.task
+    const { runtime, model, effort, access = 'default' } = active.options
+    const host = this.hosts[agent]
+    let opened = false
+    try {
+      await host.open({ ...runtime, requireSameConfiguration: true })
+      if (!this.active.has(active.client)) return
+      opened = true
+      if (continuing) {
+        const threadId = active.task.threadId!
+        const thread = asRecord(asRecord(await this.request(active, 'thread/read', { threadId, includeTurns: false }))?.thread)
+        if (asRecord(thread?.status)?.type === 'active') throw this.busyError()
+        if (thread?.id !== threadId || typeof thread.cwd !== 'string') throw new RequestError('thread_unavailable')
+        const reported = await resolveBridgeDirectory({ path: nativeAgentCwd(thread.cwd) })
+        const sameDirectory = reported.windows
+          ? normalizePathForCompare(reported.path) === normalizePathForCompare(cwd)
+          : reported.path === cwd
+        if (!sameDirectory) throw new RequestError('thread_unavailable')
+        if (agent === 'codex') {
+          await this.request(active, 'thread/resume', { threadId, excludeTurns: true })
+        }
+      } else {
+        const policy = codexScheduleAccess(access)
+        const created = asRecord(await this.request(active, 'thread/start', {
+          cwd, ephemeral: false,
+          ...(agent === 'codex' ? {
+            sandbox: codexThreadSandbox(access), approvalPolicy: policy.approvalPolicy, approvalsReviewer: policy.approvalsReviewer,
+          } : {}),
+          ...(model ? { model } : {}),
+        }))
+        if (!this.active.has(active.client)) return
+        const threadId = asRecord(created?.thread)?.id
+        if (typeof threadId !== 'string' || !threadId) throw new RequestError('start_failed')
+        this.patch(active, { threadId })
+        if (agent === 'codex' && (asRecord(created?.sandbox)?.type !== codexSandboxType(access) ||
+            created?.approvalPolicy !== policy.approvalPolicy || created.approvalsReviewer !== policy.approvalsReviewer)) {
+          this.finish(active, 'failed', 'permissions_unavailable')
+          return
+        }
+        const firstLine = prompt.split(/\r?\n/, 1)[0]!
+        const name = '派发：' + Array.from(firstLine).slice(0, 40).join('')
+        await this.request(active, 'thread/name/set', { threadId, name })
+      }
+      if (!this.active.has(active.client)) return
+      active.sending = true
+      const turn = asRecord(asRecord(await this.request(active, 'turn/start', {
+        threadId: active.task.threadId, cwd,
+        input: [{ type: 'text', text: prompt, text_elements: [] }],
+        ...scheduleTurnAccess(agent, access),
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        // 三种 host 都能拒绝活动轮次，避免把派发追加到用户或定时任务的消息里。
+        qingcodeScheduledContinuation: true,
+      }))?.turn)
+      if (!this.active.has(active.client)) return
+      if (typeof turn?.id !== 'string') throw new RequestError('start_failed')
+      active.turnId = turn.id
+      this.patch(active, { status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined })
+      for (const msg of active.earlyEvents.splice(0)) {
+        if (!this.active.has(active.client)) break
+        this.observe(active, msg)
+      }
+      if (!this.active.has(active.client)) return
+      if (turn.status !== 'inProgress') this.complete(active, turn)
+      else if (active.stop) this.interrupt(active, active.stop)
+      else active.deadline = setTimeout(() => this.interrupt(active, 'timeout'), RUN_TIMEOUT).unref()
+    } catch (error) {
+      if (!this.active.has(active.client)) return
+      if (continuing && ((error instanceof RequestError && error.code === SCHEDULE_THREAD_BUSY) ||
+          (error instanceof AgentHostError && error.code === 'busy'))) {
+        this.release(active)
+        throw this.busyError()
+      }
+      if (active.stop === 'interrupted') this.finish(active, 'interrupted')
+      else this.finish(active, 'failed',
+        error instanceof AgentHostError && error.code === 'config_dir_busy' ? 'profile_changed' :
+          error instanceof RequestError && error.code === 'timeout' ? 'timeout' : opened ? 'start_failed' : 'agent_unavailable')
+    }
+  }
+
+  private request(active: Active, method: string, params: Json): Promise<unknown> {
+    if (!this.active.has(active.client)) return Promise.reject(new RequestError('stopped'))
+    return new Promise((resolve, reject) => {
+      const id = ++this.nextRequest
+      const receive = (error?: Error, result?: unknown) => {
+        clearTimeout(timer)
+        active.pending.delete(id)
+        if (error) reject(error)
+        else resolve(result)
+      }
+      const timer = setTimeout(() => receive(new RequestError('timeout')), START_TIMEOUT).unref()
+      active.pending.set(id, receive)
+      try {
+        this.hosts[active.task.agent].handleClientMessage(active.client, { id, method, params })
+      } catch {
+        receive(new RequestError('start_failed'))
+      }
+    })
+  }
+
+  private interrupt(active: Active, reason: NonNullable<Active['stop']>): void {
+    active.stop ??= reason
+    if (!active.sending) {
+      this.finish(active, 'interrupted')
+      return
+    }
+    if (active.interruptSent) return
+    clearTimeout(active.deadline)
+    if (!active.turnId) return // 等回执给出轮次 id，避免误中断同一会话中其他轮次。
+    active.interruptSent = true
+    active.deadline = setTimeout(() => {
+      // 还没收到结束事件时继续占用并发槽，不能假定执行进程已停。
+      active.interruptUnconfirmed = true
+      this.patch(active, { status: 'failed', result: active.lastMessage, error: active.stop === 'timeout'
+        ? 'timeout' : 'interrupt_unconfirmed' })
+    }, INTERRUPT_TIMEOUT).unref()
+    void this.request(active, 'turn/interrupt', { threadId: active.task.threadId, turnId: active.turnId }).catch(() => undefined)
+  }
+
+  private complete(active: Active, turn: Json): void {
+    let result = active.lastMessage
+    if (Array.isArray(turn.items)) {
+      const last = turn.items.findLast((item: unknown) => asRecord(item)?.type === 'agentMessage')
+      const text = asRecord(last)?.text
+      if (typeof text === 'string') result = text.slice(0, RESULT_LIMIT)
+    }
+    if (active.stop === 'timeout') this.finish(active, 'failed', 'timeout', result)
+    else if (turn.status === 'interrupted') this.finish(active, 'interrupted', undefined, result)
+    else if (turn.status === 'completed') this.finish(active, 'completed', undefined, result)
+    else this.finish(active, 'failed', 'turn_failed', result)
+  }
+
+  private patch(active: Active, patch: Partial<DelegationTask>): void {
+    const task = { ...active.task, ...patch, updatedAt: Math.max(Date.now(), active.task.updatedAt + 1) }
+    active.task = task
+    this.store.set(task, active.options)
+    this.update(task)
+  }
+
+  private finish(active: Active, status: DelegationStatus, error?: string, result?: string): void {
+    this.patch(active, { status, error, result })
+    this.release(active)
+  }
+
+  private release(active: Active): void {
+    clearTimeout(active.deadline)
+    this.active.delete(active.client)
+    this.hosts[active.task.agent].detach(active.client)
+    for (const receive of active.pending.values()) receive(new RequestError('stopped'))
+    this.onWorkEnded?.()
+  }
+
+  private reserve(task: DelegationTask, options: ExecutionOptions): Active {
+    if (this.active.size >= MAX_ACTIVE || this.findActive(task.id)) throw this.busyError()
+    if (!this.matchesOpen(task.agent, options.runtime)) {
+      throw new AgentHostError('config_dir_busy', '该 Agent 正在用其他配置执行派发任务。')
+    }
+    const active: Active = { task, options, client: --this.nextClient, waiting: new Set(), pending: new Map(), earlyEvents: [], sending: false }
+    this.active.set(active.client, active)
+    return active
+  }
+
+  private findActive(id: string): Active | undefined {
+    return [...this.active.values()].find(({ task }) => task.id === id)
+  }
+
+  private entry(id: unknown) {
+    if (typeof id !== 'string' || !this.store.get(id)) throw new WorkspaceError('not_found', '派发任务不存在。')
+    return this.store.get(id)!
+  }
+
+  private busyError(): AgentHostError { return new AgentHostError('busy', '任务会话正忙，或目标已达到派发并发上限。') }
+}

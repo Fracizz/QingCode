@@ -71,6 +71,16 @@
 - **会话跟随**：终端里的 CLI 换到另一会话后，daemon 改关联终端的会话 id，并在 `term.activity` 里带上 `agent` 下发，电脑与手机据此移动侧栏标记，空闲休眠后也接续新会话。Claude 见上文的 `SessionStart`。pi 没有 Hook 配置，终端启动时加官方参数 `--extension <文件>`，只为本次启动加载 daemon 生成的小扩展：pi 在启动以及 `/new`、`/resume`、`/fork` 后都会重新加载扩展并发出 `session_start`，扩展读 `ctx.sessionManager.getSessionId()`，连同 `reason` POST 到同一回环服务（`/pi/session`，令牌同样经 `QINGCODE_HOOK_TOKEN`）；扩展不注册工具或命令、不弹界面、不输出，失败静默。Codex 的 Hook 要写入 `CODEX_HOME` 的 `hooks.json` 并在 `config.toml` 里记录信任（0.129 起需用户审核），属于修改用户配置并代替用户通过审核，不采用（Orca 的做法即如此）。Codex 改由电脑端推断：同目录只有一个 Codex 终端时，取它启动后新建、比当前会话更新、`thread/list` 来源为 `cli`（交互式终端，区别于对话模式的 `appServer`）且未被其他终端认领的最新会话，经 `term.agentSession` 告知 daemon；同目录有多个 Codex 终端时不跟随。推断随对话列表刷新，`/new` 后通常要等首次提问写下会话记录才能跟上；在同目录用 QingCode 以外的 Codex 交互式终端新建会话时可能误认。实现见 [piSessionExtension.ts](../packages/server/src/terminal/piSessionExtension.ts) 与桌面 [agentTerminals.ts](../apps/desktop/src/renderer/src/features/terminal/agentTerminals.ts)。
 - **附件**：粘贴或拖入的文件写到项目内 `.qingcode/terminal-paste/`（目录自带 `.gitignore`），再把路径粘贴进 CLI 输入框，由用户决定是否发送。
 
+### 2.3 跨目标派发（T55）
+
+一个连接上的 Agent 对话（主控）可以经 QingCode 把任务派给另一个已连接目标上的 Agent（执行方）。这是 QingCode 替用户发起对话，不是新的驱动通道：执行方会话由 daemon 的普通驱动通道（Codex app-server、Claude SDK、pi RPC）建立，和用户手动新建的会话一样可见、可接管。见 [T55](tasks/T55-cross-target-delegation.md)。
+
+- **用户显式开启**：总开关默认关闭。哪些连接可以派发、哪些连接接受派发、执行方用哪些 Agent，都由用户在电脑版设置中逐项选择。界面注明派发会消耗执行方账号的额度（§4）。
+- **权限只来自用户配置**：执行方的访问档位由用户为每个执行目标的每种 Agent 预先选择，与定时任务使用同一组档位。主控传来的参数不能指定或提升访问模式，选完全访问时须确认（R7、R8）。
+- **审批和提问只由用户应答**：执行方会话产生的审批、提问照常进入桌面和手机的待处理入口。派发链路上的 daemon、backend 和主控 CLI 都不提供应答接口（§6）。
+- **深度为 1**：由派发发起的轮次不注入派发工具，执行方不能继续派发。并发受每个 daemon 和桌面的上限约束。
+- **范围**：执行方只能在用户已登记且受信任的项目目录内运行。主控只能读写自己派出的任务。日志只记任务 id、目标、Agent 和状态，不记提示词和结果正文。
+
 ## 3. 身份与认证
 
 ### 3.1 客户端身份

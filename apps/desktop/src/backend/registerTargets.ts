@@ -11,6 +11,7 @@ import {
 } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { receiveAgentProjectRequest } from './agentProjects'
+import { DesktopDelegation } from './delegation'
 import type { BackendDiagnostics } from './diagnostics'
 import { normalizeProjectPath, readProjects } from './projectStore'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
@@ -86,10 +87,13 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
-  const manager = new TargetManager({
+  const manager: TargetManager = new TargetManager({
     ...backendConfig,
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
+    delegationAllowed: (target) => delegation.enabled(target),
+    onAgentDelegationRequest: (target, link, payload, connected) => delegation.receive(target, link, payload, connected),
+    onDelegationUpdate: (targetId, payload) => { void delegation.update(targetId, payload).catch(() => undefined) },
     beforeReady: async (targetId, link) => {
       const projects = await readProjects(backendConfig.userData)
       await syncProjectExtraDirs((method, params) => link.request(method, params, 3_000), extraDirsEntries(projects, targetId))
@@ -97,6 +101,11 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })
+  const delegation = new DesktopDelegation(backendConfig.userData, {
+    ready: (id) => manager.getStateSnapshot(id).state === 'ready',
+    request: (id, method, params, timeoutMs) => manager.requestDelegation(id, method, params, timeoutMs),
+  }, router)
+  delegation.register()
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
   const nodeInstalls = new Map<string, { controller: AbortController; targetId?: string; hostKey?: string; finishing: boolean }>()
@@ -392,6 +401,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     }
     const { targetId, method, params: args } = params
     if (method.startsWith('projects.bridge.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
+    if (method.startsWith('delegation.')) throw new RouterError('forbidden', '此接口只供派发工具内部使用。')
     if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }

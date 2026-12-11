@@ -53,6 +53,7 @@ import { useUi } from './store/ui'
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
 import { startConversation } from './features/terminal/agentConversation'
+import { startDelegationSync } from './features/delegation/delegationStore'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -202,6 +203,8 @@ export default function App() {
   )
 
   useEffect(() => useRateLimits.getState().init(), [])
+  // 跨目标派发（T55）：任务状态推送与完成后唤醒主控，全局只装一次。
+  useEffect(() => { startDelegationSync() }, [])
   useEffect(() => on('projects.changed', ({ targetId }) => {
     void useProjects.getState().load(targetId)
   }), [])

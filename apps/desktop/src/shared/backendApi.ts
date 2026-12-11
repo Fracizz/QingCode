@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, DelegationTask, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, ScheduleAccessMode, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 import type { TerminalShortcutBar } from './terminalShortcuts'
@@ -16,6 +16,28 @@ export type SshAuth =
 
 /** 对话可以通过该 SSH 连接管理电脑项目；空目录范围时只登记，信任仍由电脑确认。 */
 export type AgentProjectAccess = { enabled: boolean; trustRoot?: string }
+
+export type DelegationWorker = {
+  targetId: string
+  agents: AgentKind[]
+  /** 每种 Agent 的访问档位，缺省按 defaultScheduleAccess。 */
+  access?: Partial<Record<AgentKind, ScheduleAccessMode>>
+}
+
+export type DelegationSettings = {
+  enabled: boolean
+  coordinators: string[]
+  workers: DelegationWorker[]
+  maxRunning: number
+}
+
+export type DelegatedTask = DelegationTask & {
+  originTargetId: string
+  originThreadId?: string
+  originAgent?: AgentKind
+  workerTargetId: string
+  prompt: string
+}
 
 export type SshTargetInput = {
   id?: string
@@ -340,6 +362,10 @@ export type AppMetrics = {
 }
 
 export interface BackendMethods {
+  'delegation.getSettings': { params: void; result: DelegationSettings }
+  'delegation.saveSettings': { params: DelegationSettings; result: DelegationSettings }
+  'delegation.list': { params: void; result: DelegatedTask[] }
+  'delegation.stop': { params: { id: string }; result: void }
   'plugins.list': { params: void; result: RgPluginInfo[] }
   'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
   'plugins.import': { params: { path: string }; result: RgPluginInfo & { tool: OfflinePluginTool } }
@@ -430,6 +456,7 @@ export type BackendParams<M extends BackendMethod> = BackendMethods[M]['params']
 export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
+  'delegation.changed': { task: DelegatedTask }
   'projects.changed': { targetId: string }
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>

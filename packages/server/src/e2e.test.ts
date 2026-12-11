@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { DELEGATION, PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -291,6 +291,29 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     } finally {
       desktop.close()
       another.close()
+    }
+  })
+
+  it('agents CLI 保留主控会话与 Agent，且只有登记连接可以应答', async () => {
+    const desktop = new Bridge(bundle, stateDir)
+    const other = new Bridge(bundle, stateDir)
+    const exec = promisify(execFile)
+    try {
+      await desktop.hello(token)
+      await other.hello(token)
+      const { argv } = await desktop.req(PROJECT_BRIDGE.open, { delegation: true, agent: 'claude' }) as { argv: string[] }
+      expect(argv[2]).toBe('agents')
+      const call = exec(argv[0]!, [...argv.slice(1), '--thread', 'main-thread', 'list', '--json'], { timeout: 5000 })
+      const { payload } = await desktop.take((frame) => frame.name === PROJECT_BRIDGE.event)
+      expect(payload).toMatchObject({ kind: 'delegation', agent: 'claude', thread: 'main-thread', action: { operation: 'list' } })
+      expect(other.all.some((frame) => frame.name === PROJECT_BRIDGE.event)).toBe(false)
+      const { id } = payload as { id: string }
+      await other.req(PROJECT_BRIDGE.reply, { id, ok: true, data: 'other' })
+      await desktop.req(PROJECT_BRIDGE.reply, { id, ok: true, data: [] })
+      expect(JSON.parse((await call).stdout)).toEqual({ ok: true, data: [] })
+    } finally {
+      desktop.close()
+      other.close()
     }
   })
 
@@ -749,6 +772,45 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
         await viewer.req('server.shutdown').catch(() => undefined)
         viewer.close()
       }
+      await until(() => !alive(info.pid), 1000).catch(() => undefined)
+      if (alive(info.pid)) process.kill(info.pid)
+    }
+  }, 30_000)
+
+  it('daemon 派发一轮，把审批交给普通会话并广播结果', async () => {
+    const workerState = path.join(root, 'delegation-state')
+    const windows = process.platform === 'win32'
+    const executable = path.join(root, 'delegated-codex' + (windows ? '.cmd' : ''))
+    const quote = (value: string) => windows ? '"' + value.replace(/%/g, '%%') + '"' : "'" + value.replace(/'/g, "'\\''") + "'"
+    const command = [process.execPath, fakeCodex].map(quote).join(' ')
+    fs.writeFileSync(executable, windows ? '@echo off\r\n' + command + ' %*\r\n' : '#!/bin/sh\nexec ' + command + ' "$@"\n', { mode: 0o700 })
+    const started = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', workerState], {
+      encoding: 'utf8', timeout: 15_000, windowsHide: true,
+    })
+    expect(started.status).toBe(0)
+    const info = JSON.parse(started.stdout) as { pid: number; token: string }
+    const viewer = new Bridge(bundle, workerState)
+    try {
+      await viewer.hello(info.token)
+      const privatePrompt = 'synthetic private delegation prompt'
+      expect(await viewer.req(DELEGATION.run, {
+        id: 'delegated', agent: 'codex', cwd: root, prompt: privatePrompt, runtime: { codexPath: executable },
+      })).toMatchObject({ status: 'starting', turns: 0 })
+      const waiting = await viewer.take((frame) => frame.name === DELEGATION.update && isRecord(frame.payload) && frame.payload.status === 'waiting')
+      expect(waiting.payload).toMatchObject({ id: 'delegated', threadId: 'scheduled-thread', turns: 1 })
+      await viewer.req('codex.attach', { sinceSeq: 0 })
+      await viewer.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
+      viewer.send({ t: 'codex.send', msg: { id: 'scheduled-approval', result: { decision: 'decline' } } })
+      const completed = await viewer.take((frame) => frame.name === DELEGATION.update && isRecord(frame.payload) && frame.payload.status === 'completed')
+      expect(completed.payload).toMatchObject({ result: '检查完成' })
+      expect(await viewer.req(DELEGATION.read, { id: 'delegated' })).toEqual(completed.payload)
+      expect(await viewer.req(DELEGATION.list)).toEqual([completed.payload])
+      const log = fs.readFileSync(path.join(workerState, 'run', 'daemon.log'), 'utf8')
+      expect(log).not.toContain(privatePrompt)
+      expect(log).not.toContain('检查完成')
+    } finally {
+      await viewer.req('server.shutdown').catch(() => undefined)
+      viewer.close()
       await until(() => !alive(info.pid), 1000).catch(() => undefined)
       if (alive(info.pid)) process.kill(info.pid)
     }
