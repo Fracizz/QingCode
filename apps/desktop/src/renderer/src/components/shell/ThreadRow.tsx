@@ -18,6 +18,7 @@ import {
   Pin,
   PinOff,
   ShieldAlert,
+  Split,
   SquareTerminal,
   Trash2,
   X,
@@ -40,6 +41,7 @@ import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink,
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
+import { useDelegation } from '../../features/delegation/delegationStore'
 import { LoadingIcon } from '../LoadingIcon'
 import type { SidebarSortProps } from './useSidebarSort'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, floatSurface, menuItemClass, MenuItemContent, Tip } from '../primitives'
@@ -320,6 +322,9 @@ export const ThreadRow = memo(function ThreadRow({
   const deleteThread = useCodex((s) => s.deleteThread)
   const forkThread = useCodex((s) => s.forkThread)
   const key = threadKey(thread.agent, thread.id)
+  const delegationEnabled = useDelegation((s) => s.settings.enabled)
+  // 从对话派发时以所在项目为发起目录，镜像与基线都按项目识别。
+  const dispatchCwd = projectCwd ?? thread.cwd
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const setPinned = useThreadPrefs((s) => s.setPinned)
   const forget = useThreadPrefs((s) => s.forget)
@@ -633,6 +638,12 @@ export const ThreadRow = memo(function ThreadRow({
             {unread ? t('标记为已读') : t('标记为未读')}
           </ShortcutItem>
           <ContextMenuSeparator />
+          {delegationEnabled && dispatchCwd && (
+            <ShortcutItem icon={<Split size={14} />}
+              onSelect={() => useDelegation.getState().openDispatch({ targetId, cwd: dispatchCwd, threadId: thread.id })}>
+              {t('派发到…')}
+            </ShortcutItem>
+          )}
           <ShortcutItem
             icon={<GitBranch size={14} />}
             hint="X"

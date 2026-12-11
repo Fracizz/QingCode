@@ -17,6 +17,7 @@ const HELP = [
   '  read <id> | wait <id> [--timeout <seconds>] | stop <id>',
   '  send <id> (--prompt <text> | --prompt-file <file>)',
   '  diff <id> [--out <file>]',
+  '  approve <id> --request <request-id> --decision accept|decline',
   'All commands accept --json. Run targets to see ready workers, available agents, trusted projects and which projects are Git repositories. You can delegate to the same target and the same agent in a new session.',
   'For file edits, prefer --worktree new and retrieve the full Git patch with diff <id> --out <file>. Review it in your own repository with git apply --3way and follow your repository rules for committing. This includes uncommitted and untracked edits and works across machines without a shared remote.',
   'Set --base to a commit available on both machines. A shared remote ref such as origin/test also works when it resolves to the same commit on both sides. Avoid refs that exist only on your machine.',
@@ -24,7 +25,8 @@ const HELP = [
   'Without a worktree, both sessions use the same project directory. Use that mode for review, analysis or queries and configure the worker for read-only or plan access where supported.',
   'Give the worker self-contained instructions. Keep credentials, coordinator-local paths and files available only on your machine out of the task.',
   'Use start --wait to combine dispatch and waiting. Use wait to resume checking an existing task. Both check every 3 seconds by default, wait for 300 seconds unless specified and accept at most 1800 seconds.',
-  'Users handle approvals and questions in QingCode. Agents must never answer on their behalf.',
+  'Users handle approvals and questions in QingCode. Agents must never answer questions on their behalf.',
+  'Only when the user has enabled coordinator approvals, read and wait show a pendingApproval ({ requestId, kind, summary }) on a waiting task, and wait/start --wait exit with code 4 so you can decide. Run approve once per request with accept or decline, then wait again. Approve only what the task itself clearly needs, decline anything else, and never approve on behalf of the user for questions or access changes. Approvals are one-time; there is no session-wide allow. If the user answers first, approve fails with already_resolved.',
 ].join('\n')
 
 type Command = {
@@ -45,13 +47,13 @@ const PROMPT_FLAGS = ['--prompt', '--prompt-file']
 const FLAGS: Readonly<Record<string, readonly string[]>> = {
   skill: [], targets: [], list: [],
   start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--worktree', '--base', '--timeout'],
-  read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'],
+  read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'], approve: ['--request', '--decision'],
 }
 
 export function parseDelegationCli(args: readonly string[]): Command {
   const fields = new Map<string, string>()
   const positional: string[] = []
-  const readId = new Set(['read', 'send', 'stop', 'wait', 'diff'])
+  const readId = new Set(['read', 'send', 'stop', 'wait', 'diff', 'approve'])
   let json = false
   let wait = false
   let operation: string | undefined
@@ -112,9 +114,14 @@ export function parseDelegationCli(args: readonly string[]): Command {
     agent: fields.get('--agent'),
     cwd: fields.get('--cwd'),
     prompt: promptFile ? 'file' : prompt,
+    requestId: fields.get('--request'),
+    decision: fields.get('--decision'),
     ...(worktree ? { worktree: { base } } : {}),
   }
-  if (action && !parseDelegationBridgeAction(action)) throw new Error('Invalid task id, worker, project path or prompt.')
+  if (operation === 'approve' && (!fields.has('--request') || !fields.has('--decision'))) {
+    throw new Error('approve requires --request and --decision accept|decline.')
+  }
+  if (action && !parseDelegationBridgeAction(action)) throw new Error('Invalid task id, worker, project path, prompt or approval decision.')
   return { operation, stateDir, route, thread, json, wait, timeout, action, promptFile, out: fields.get('--out') }
 }
 
@@ -156,6 +163,12 @@ export async function runDelegationCli(
     if (json) io.stdout(JSON.stringify(reply) + '\n')
     else if (reply.ok === true) io.stdout((typeof reply.data === 'string' ? reply.data : JSON.stringify(reply.data, null, 2)) + '\n')
     else io.stderr(String(asRecord(reply.error)?.message ?? 'The agents command failed.'))
+  }
+  // 主控代批开启时，等待中的任务停在待审批项上：退出码 4，让主控有机会决定后再次 wait。
+  const needsApproval = (reply: Reply): number => {
+    print(reply)
+    io.stderr('The task is waiting for an approval. Run approve with the pendingApproval requestId, then wait again.')
+    return 4
   }
   try {
     const command = parseDelegationCli(args)
@@ -212,6 +225,7 @@ export async function runDelegationCli(
         print(reply)
         return 0
       }
+      if (task.pendingApproval) return needsApproval(reply)
       id = task.id
       last = reply.data
     }
@@ -234,6 +248,7 @@ export async function runDelegationCli(
         print(reply)
         return 0
       }
+      if (task.pendingApproval) return needsApproval(reply)
       const delay = Math.min(3000, deadline - Date.now())
       if (delay > 0) await pause(delay)
     }

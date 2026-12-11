@@ -201,14 +201,15 @@ it('复用 T47 工作区，生成可应用的完整补丁并保护索引、文�
   emit('codex', 'turn/completed', completion)
   await vi.waitFor(() => expect(runner.read(id)).toMatchObject({ status: 'completed', changes: 3 }), { timeout: 5000 })
   expect(update.mock.calls.filter(([task]) => task.status === 'completed')).toHaveLength(1)
-  const diff = await runner.diff(id)
+  // 并发读取同一任务的差异共用一次结果。
+  const [diff, again] = await Promise.all([runner.diff(id), runner.diff(id)])
+  expect(again).toBe(diff)
   expect(diff).toMatchObject({ base, head, files: 3 })
   expect(diff.patch).toContain('GIT binary patch')
   expect(diff.patch).toContain('working copy version')
   expect(diff.patch).not.toContain('staged version')
   expect(await readFile(index)).toEqual(before)
   await expect(runGit(repo, ['apply', '--3way', '--check'], { input: diff.patch })).resolves.toMatchObject({ code: 0 })
-  await expect(runner.cleanup(id)).rejects.toMatchObject({ code: 'not_empty' })
 
   // 下一轮撤销上一轮已提交的内容，按实际基准差异计数。
   expect(await runner.send({ id, prompt: 'restore' })).toMatchObject({ status: 'running', turns: 2 })
@@ -218,14 +219,18 @@ it('复用 T47 工作区，生成可应用的完整补丁并保护索引、文�
   await vi.waitFor(() => expect(runner.read(id)).toMatchObject({ status: 'completed', changes: 1 }), { timeout: 5000 })
   await runGit(path, ['add', '-A'])
   const finalHead = await commit(path, 'follow-up')
-  const ignored = join(path, 'local.tmp')
-  await writeFile(ignored, 'keep')
-  await expect(runner.cleanup(id)).rejects.toMatchObject({ code: 'not_empty' })
-  expect(await readFile(ignored, 'utf8')).toBe('keep')
-  await rm(ignored)
+  // 丢弃时未提交的改动先存成分支上的提交，被忽略的文件随工作区删除。
+  await writeFile(join(path, 'pending.txt'), 'unsaved\n')
+  await writeFile(join(path, 'local.tmp'), 'build output')
   expect(await runner.cleanup(id)).toMatchObject({ changes: 1, worktree: { ...worktree, path: '' } })
+  const snapshot = (await runGit(repo, ['rev-parse', `qn/${id}`])).stdout.trim()
+  expect((await runGit(repo, ['rev-parse', `${snapshot}^`])).stdout.trim()).toBe(finalHead)
+  expect((await runGit(repo, ['show', `${snapshot}:pending.txt`])).stdout).toBe('unsaved\n')
+  await expect(runGit(repo, ['cat-file', '-e', `${snapshot}:local.tmp`])).rejects.toBeTruthy()
+  // 清理前先关闭执行会话，Windows 上常驻的 Agent 进程才不会占住工作区目录。
+  const closes = fake.codex.handleClientMessage.mock.calls.filter(([, msg]) => msg.method === 'qingcode/thread/release').map(([, msg]) => msg)
+  expect(closes.at(-1)).toMatchObject({ params: { threadId } })
   await expect(readFile(join(path, 'file.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
-  expect((await runGit(repo, ['rev-parse', `qn/${id}`])).stdout.trim()).toBe(finalHead)
   const restarted = new DelegationRunner(dir, hosts, update, warn, worktrees)
   expect(await restarted.cleanup(id)).toEqual(restarted.read(id))
   await expect(restarted.diff(id)).rejects.toMatchObject({ code: 'not_found' })
@@ -254,4 +259,142 @@ it('只在请求 worktree 时要求源目录属于 Git 仓库', async () => {
   await vi.waitFor(() => expect(runner.read('shared').status).toBe('running'))
   runner.stop('shared')
   await expect(runner.diff('shared')).rejects.toMatchObject({ code: 'not_found' })
+})
+
+it('starting 期间上报阶段：共享目录只有 agent，独立工作区先 worktree 再 agent，运行后清空', async () => {
+  const { dir, runner, launch, update } = setup()
+  const first = await launch('shared')
+  expect(first).toMatchObject({ status: 'starting', stage: 'agent' })
+  await vi.waitFor(() => expect(runner.read('shared').status).toBe('running'))
+  expect(runner.read('shared').stage).toBeUndefined()
+  expect(update.mock.calls.map(([task]) => [task.id, task.status, task.stage])).toEqual([['shared', 'starting', 'agent'], ['shared', 'running', undefined]])
+  update.mockClear()
+  const { cwd } = await gitProject(dir)
+  const id = randomUUID()
+  expect(await launch(id, { cwd, worktree: {} })).toMatchObject({ stage: 'worktree' })
+  await vi.waitFor(() => expect(runner.read(id).status).toBe('running'), { timeout: 5000 })
+  expect(update.mock.calls.map(([task]) => [task.status, task.stage])).toEqual([
+    ['starting', 'worktree'], ['starting', 'agent'], ['running', undefined],
+  ])
+}, 15_000)
+
+it('动态至少间隔 2 秒推送，窗口内只保留最新一条，并截断到 200 字符', async () => {
+  const { runner, launch, emit, update } = setup()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  await launch('task')
+  await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
+  const { threadId } = runner.read('task')
+  const activities = () => update.mock.calls.map(([task]) => task.activity).filter((value) => value !== undefined)
+  emit('codex', 'item/started', { threadId, turnId: 'turn1', item: { type: 'commandExecution', command: 'pnpm   test' } })
+  expect(activities()).toEqual(['$ pnpm test'])
+  emit('codex', 'item/completed', { threadId, turnId: 'turn1', item: { type: 'agentMessage', text: '第一段\n\n正在处理' } })
+  emit('codex', 'item/started', { threadId, turnId: 'turn1', item: { type: 'mcpToolCall', server: 'docs', tool: 'search' } })
+  expect(activities()).toEqual(['$ pnpm test'])
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(activities()).toEqual(['$ pnpm test'])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(activities()).toEqual(['$ pnpm test', 'docs/search'])
+  // 其他轮次的事件和不认识的条目不更新动态。
+  emit('codex', 'item/started', { threadId, turnId: 'other', item: { type: 'commandExecution', command: 'ignored' } })
+  emit('codex', 'item/started', { threadId, turnId: 'turn1', item: { type: 'reasoning' } })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(activities()).toHaveLength(2)
+  emit('codex', 'item/completed', { threadId, turnId: 'turn1', item: { type: 'agentMessage', text: '长'.repeat(500) } })
+  expect(runner.read('task').activity).toHaveLength(200)
+  expect(runner.read('task').activity!.endsWith('…')).toBe(true)
+  // 终态清空动态，窗口内未推送的内容不会在结束后冒出来。
+  emit('codex', 'item/started', { threadId, turnId: 'turn1', item: { type: 'webSearch', query: 'late' } })
+  emit('codex', 'turn/completed', { threadId, turn: { id: 'turn1', status: 'completed' } })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(runner.read('task')).toMatchObject({ status: 'completed' })
+  expect(runner.read('task').activity).toBeUndefined()
+})
+
+it('waiting 立即推送待审批摘要和待审批项，解决后清除，提问不产生待审批项', async () => {
+  const { runner, launch, emit, update, fake } = setup()
+  await launch('task')
+  await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
+  const { threadId } = runner.read('task')
+  emit('codex', 'item/started', { threadId, turnId: 'turn1', item: { type: 'commandExecution', command: 'ls' } })
+  emit('codex', 'item/commandExecution/requestApproval', {
+    threadId, turnId: 'turn1', command: 'rm -rf build', cwd: '/work', reason: '清理产物',
+  }, 'cmd')
+  expect(runner.read('task')).toMatchObject({
+    status: 'waiting',
+    pendingApproval: { requestId: 'cmd', kind: 'command', summary: '$ rm -rf build | cwd: /work | reason: 清理产物' },
+    activity: '$ rm -rf build | cwd: /work | reason: 清理产物',
+  })
+  expect(update.mock.calls.at(-1)?.[0]).toMatchObject({ status: 'waiting', pendingApproval: { requestId: 'cmd' } })
+  emit('codex', 'item/fileChange/requestApproval', { threadId, turnId: 'turn1', fileChanges: { 'a.ts': {}, 'b.ts': {} } }, 'patch')
+  emit('codex', 'item/tool/requestUserInput', { threadId, turnId: 'turn1', questions: [{ question: '用哪个目录？' }] }, 'ask')
+  // 摘要始终取最早的待审批项，提问排在审批之后。
+  expect(runner.read('task').pendingApproval).toMatchObject({ requestId: 'cmd' })
+  emit('codex', 'serverRequest/resolved', { requestId: 'cmd' })
+  expect(runner.read('task')).toMatchObject({ status: 'waiting', pendingApproval: { requestId: 'patch', kind: 'patch', summary: 'a.ts, b.ts' } })
+  emit('codex', 'serverRequest/resolved', { requestId: 'patch' })
+  expect(runner.read('task')).toMatchObject({ status: 'waiting', activity: '用哪个目录？' })
+  expect(runner.read('task').pendingApproval).toBeUndefined()
+  // 提问只能由用户回答。
+  await expect(Promise.resolve().then(() => runner.approve({ id: 'task', requestId: 'ask', decision: 'accept' }))).rejects.toMatchObject({ code: 'already_resolved' })
+  expect(fake.codex.handleClientMessage.mock.calls.some(([, msg]) => String(msg.id) === 'ask')).toBe(false)
+  emit('codex', 'serverRequest/resolved', { requestId: 'ask' })
+  expect(runner.read('task').status).toBe('running')
+  expect(runner.read('task').pendingApproval).toBeUndefined()
+  expect(runner.read('task').activity).toBeUndefined()
+})
+
+it('主控代批：经官方应答通道单次批准或拒绝，各类审批的应答体不同，用户先答复时返回 already_resolved', async () => {
+  const { runner, launch, emit, fake } = setup()
+  await launch('task')
+  await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
+  const { threadId } = runner.read('task')
+  const responses = () => fake.codex.handleClientMessage.mock.calls.map(([, msg]) => msg).filter((msg) => !msg.method)
+  emit('codex', 'item/commandExecution/requestApproval', { threadId, turnId: 'turn1', command: 'make' }, 'cmd')
+  emit('codex', 'item/permissions/requestApproval', {
+    threadId, turnId: 'turn1', reason: '需要网络', permissions: { network: { enabled: true }, fileSystem: { write: ['/x'] }, extra: 1 },
+  }, 'perm')
+  emit('codex', 'applyPatchApproval', { threadId, turnId: 'turn1', fileChanges: { 'c.ts': {} } }, 'legacy')
+  emit('codex', 'execCommandApproval', { threadId, turnId: 'turn1', command: ['git', 'status'] }, 'legacy-exec')
+
+  expect(runner.approve({ id: 'task', requestId: 'cmd', decision: 'accept' })).toMatchObject({ status: 'waiting', pendingApproval: { requestId: 'perm', kind: 'permission' } })
+  expect(responses()).toEqual([{ id: 'cmd', result: { decision: 'accept' } }])
+  // 同一请求不能重复答复；回执到达前任务仍是 waiting。
+  expect(() => runner.approve({ id: 'task', requestId: 'cmd', decision: 'decline' })).toThrow(expect.objectContaining({ code: 'already_resolved' }))
+  runner.approve({ id: 'task', requestId: 'perm', decision: 'accept' })
+  runner.approve({ id: 'task', requestId: 'legacy', decision: 'decline' })
+  runner.approve({ id: 'task', requestId: 'legacy-exec', decision: 'accept' })
+  expect(responses().slice(1)).toEqual([
+    { id: 'perm', result: { permissions: { network: { enabled: true }, fileSystem: { write: ['/x'] } }, scope: 'turn' } },
+    { id: 'legacy', result: { decision: 'denied' } },
+    { id: 'legacy-exec', result: { decision: 'approved' } },
+  ])
+  expect(JSON.stringify(responses())).not.toContain('acceptForSession')
+  expect(JSON.stringify(responses())).not.toContain('session')
+
+  emit('codex', 'item/permissions/requestApproval', { threadId, turnId: 'turn1', permissions: { network: {} } }, 'perm2')
+  runner.approve({ id: 'task', requestId: 'perm2', decision: 'decline' })
+  expect(responses().at(-1)).toEqual({ id: 'perm2', result: { permissions: {}, scope: 'turn' } })
+
+  // 用户先在界面答复：回执清掉待审批项，主控的答复被拒绝，也不会发给 Agent。
+  emit('codex', 'item/commandExecution/requestApproval', { threadId, turnId: 'turn1', command: 'deploy' }, 'late')
+  emit('codex', 'serverRequest/resolved', { requestId: 'late' })
+  const sent = responses().length
+  expect(() => runner.approve({ id: 'task', requestId: 'late', decision: 'accept' })).toThrow(expect.objectContaining({ code: 'already_resolved' }))
+  expect(responses()).toHaveLength(sent)
+
+  expect(() => runner.approve({ id: 'task', requestId: 'x', decision: 'always' })).toThrow(expect.objectContaining({ code: 'params' }))
+  expect(() => runner.approve({ id: 'missing', requestId: 'x', decision: 'accept' })).toThrow(expect.objectContaining({ code: 'not_found' }))
+  runner.stop('task')
+})
+
+it('任务结束后不能再代批，终态记录里没有待审批项', async () => {
+  const { runner, launch, emit } = setup()
+  await launch('task')
+  await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
+  const { threadId } = runner.read('task')
+  emit('codex', 'item/commandExecution/requestApproval', { threadId, turnId: 'turn1', command: 'make' }, 'cmd')
+  emit('codex', 'turn/completed', { threadId, turn: { id: 'turn1', status: 'interrupted' } })
+  expect(runner.read('task')).toMatchObject({ status: 'interrupted' })
+  expect(runner.read('task').pendingApproval).toBeUndefined()
+  expect(() => runner.approve({ id: 'task', requestId: 'cmd', decision: 'accept' })).toThrow(expect.objectContaining({ code: 'already_resolved' }))
 })

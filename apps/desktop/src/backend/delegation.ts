@@ -1,15 +1,21 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join, posix, win32 } from 'node:path'
 import {
   AGENT_TOOL_GUIDE_END, AGENT_TOOL_GUIDE_START, DELEGATION, PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS,
-  isAbsoluteTargetPath, isAgentKind, isTerminalDelegationStatus, parseDelegationBridgeAction, parseDelegationTask,
-  sameDelegationTaskState, scheduleAccessModes,
-  type AgentKind, type DelegationBridgeAction, type DelegationRunParams, type DelegationTask,
+  defaultScheduleAccess, isAbsoluteTargetPath, isAgentKind, isGitObjectId, isTerminalDelegationStatus,
+  parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, scheduleAccessModes,
+  type AgentKind, type DelegationBridgeAction, type DelegationRepoInfo, type DelegationRunParams, type DelegationTask,
+  type ManagedGitWorktree,
 } from '@qn/protocol'
 import { agentRuntime } from '../shared/agentOpenConfig'
-import type { DelegatedTask, DelegationSettings, DelegationWorker, Project, Target } from '../shared/backendApi'
+import type {
+  DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationCandidate, DelegationReview, DelegationSettings,
+  DelegationStartParams, DelegationWorker, Project, Target,
+} from '../shared/backendApi'
 import { appendBridgeGuide, bridgeCommand } from './agentProjects'
+import { pickMirror } from './delegationMirror'
+import { splitPatch } from './delegationReview'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
 import { readProjects } from './projectStore'
 import { RouterError, toWireError, type BackendRouter } from './router'
@@ -20,6 +26,7 @@ import type { TargetLink } from './types'
 
 const TASK_LIMIT = 200
 const MAX_RPC_TIME = 8000
+const REPO_CACHE_MS = 30_000
 const DEFAULT_SETTINGS: DelegationSettings = { enabled: false, coordinators: [], workers: [], maxRunning: 4 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -49,7 +56,11 @@ function parseSettings(value: unknown): DelegationSettings | undefined {
     }
     workers.set(worker.targetId, { targetId: worker.targetId, agents, ...(Object.keys(access).length ? { access } : {}) })
   }
-  return { enabled: value.enabled, coordinators: [...new Set(value.coordinators)], workers: [...workers.values()], maxRunning: value.maxRunning }
+  if (value.coordinatorApprovals !== undefined && typeof value.coordinatorApprovals !== 'boolean') return
+  return {
+    enabled: value.enabled, coordinators: [...new Set(value.coordinators)], workers: [...workers.values()], maxRunning: value.maxRunning,
+    ...(value.coordinatorApprovals === true ? { coordinatorApprovals: true } : {}),
+  }
 }
 
 type StoredTask = { task: DelegatedTask; confirmed: boolean; sourceCwd?: string }
@@ -62,7 +73,7 @@ type Worker = {
 
 function parseEntry(value: unknown): StoredTask | undefined {
   if (!isRecord(value) || !isRecord(value.task)) return
-  const { originTargetId, originThreadId, originAgent, workerTargetId, prompt } = value.task
+  const { originTargetId, originThreadId, originAgent, workerTargetId, prompt, initiator, originCwd, groupId, applied, coordinatorApproved } = value.task
   const task = parseDelegationTask(value.task)
   if (!task || !isTargetId(originTargetId) || !isTargetId(workerTargetId) || typeof prompt !== 'string') return
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
@@ -70,14 +81,93 @@ function parseEntry(value: unknown): StoredTask | undefined {
     ...task, originTargetId, workerTargetId, prompt: prompt.slice(0, 2000),
     ...(typeof originThreadId === 'string' ? { originThreadId } : {}),
     ...(isAgentKind(originAgent) ? { originAgent } : {}),
+    ...(initiator === 'user' ? { initiator } : {}),
+    ...(typeof originCwd === 'string' && isAbsoluteTargetPath(originCwd) ? { originCwd } : {}),
+    ...(isTargetId(groupId) ? { groupId } : {}),
+    ...(parseApplied(applied) ? { applied: parseApplied(applied) } : {}),
+    ...(typeof coordinatorApproved === 'number' && Number.isSafeInteger(coordinatorApproved) && coordinatorApproved > 0 ? { coordinatorApproved } : {}),
   } }
+}
+
+function parseApplied(value: unknown): DelegatedTask['applied'] {
+  if (!isRecord(value) || (value.mode !== 'branch' && value.mode !== 'current') ||
+      typeof value.at !== 'number' || !Number.isFinite(value.at)) return
+  return {
+    mode: value.mode, at: value.at,
+    ...(typeof value.branch === 'string' ? { branch: value.branch } : {}),
+    ...(typeof value.path === 'string' ? { path: value.path } : {}),
+  }
+}
+
+function errorCode(error: unknown): string {
+  return error instanceof RouterError ? error.code : 'dispatch_failed'
+}
+
+function windowsPath(path: string): boolean {
+  return /^[a-z]:[\\/]|^[\\/]{2}[^\\/]/i.test(path)
+}
+
+function parseRepoInfo(value: unknown): DelegationRepoInfo {
+  if (!isRecord(value) || typeof value.root !== 'string' || typeof value.prefix !== 'string' || !Array.isArray(value.remotes) ||
+      !Array.isArray(value.remoteHeads) || !Array.isArray(value.has)) {
+    throw new RouterError('invalid_response', '目标未返回有效的仓库信息。')
+  }
+  return {
+    root: value.root, prefix: value.prefix,
+    head: isGitObjectId(value.head) ? value.head : null,
+    branch: typeof value.branch === 'string' ? value.branch : null,
+    remotes: value.remotes.flatMap((item) => isRecord(item) && typeof item.name === 'string' && typeof item.url === 'string'
+      ? [{ name: item.name, url: item.url }] : []),
+    remoteHeads: value.remoteHeads.filter(isGitObjectId),
+    has: value.has.filter(isGitObjectId),
+  }
+}
+
+function parseManagedWorktree(value: unknown): ManagedGitWorktree {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.cwd !== 'string' || typeof value.root !== 'string' ||
+      typeof value.branch !== 'string') throw new RouterError('invalid_response', '发起目标未返回有效的独立工作区。')
+  return { id: value.id, cwd: value.cwd, root: value.root, branch: value.branch,
+    ...(typeof value.projectCwd === 'string' ? { projectCwd: value.projectCwd } : {}) }
+}
+
+/**
+ * 应用补丁用的独立工作区 id。执行方与发起方是同一目标时，任务自己的工作区已占用以任务 id 命名的目录和分支，
+ * 这里改用由任务 id 派生的另一个 id，避免“新分支”其实指向已有补丁的执行工作区。
+ */
+export function applyWorktreeId(task: Pick<DelegatedTask, 'id'>, originTargetId: string, workerTargetId = originTargetId): string {
+  if (originTargetId !== workerTargetId) return task.id
+  const hash = createHash('sha1').update('qn-apply:' + task.id).digest('hex')
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`
+}
+
+function parseStartParams(value: unknown): DelegationStartParams | undefined {
+  if (!isRecord(value) || !isTargetId(value.originTargetId) || typeof value.originCwd !== 'string' ||
+      value.originCwd.length > 4096 || !isAbsoluteTargetPath(value.originCwd) ||
+      (value.originThreadId !== undefined && (typeof value.originThreadId !== 'string' || !value.originThreadId.trim() ||
+        value.originThreadId.length > 4096 || value.originThreadId.includes('\0'))) ||
+      typeof value.prompt !== 'string' || !value.prompt.trim() || value.prompt.length > 32000 || value.prompt.includes('\0') ||
+      (value.mode !== 'worktree' && value.mode !== 'shared') ||
+      !Array.isArray(value.workers) || value.workers.length < 1 || value.workers.length > 4) return
+  if (value.base !== undefined && (typeof value.base !== 'string' || !value.base || value.base.length > 250 ||
+      value.base.startsWith('-') || value.base.includes('\0'))) return
+  const workers: DelegationStartParams['workers'] = []
+  for (const item of value.workers) {
+    if (!isRecord(item) || !isTargetId(item.targetId) || !isAgentKind(item.agent)) return
+    if (item.cwd !== undefined && (typeof item.cwd !== 'string' || item.cwd.length > 4096 || !isAbsoluteTargetPath(item.cwd))) return
+    workers.push({ targetId: item.targetId, agent: item.agent, ...(item.cwd ? { cwd: item.cwd } : {}) })
+  }
+  return {
+    originTargetId: value.originTargetId, originCwd: value.originCwd, prompt: value.prompt, mode: value.mode, workers,
+    ...(value.originThreadId ? { originThreadId: value.originThreadId } : {}),
+    ...(value.base && value.mode === 'worktree' ? { base: value.base } : {}),
+  }
 }
 
 function transportError(error: unknown): boolean {
   return !(error instanceof RouterError) || ['closed', 'not_connected', 'timeout', 'server_restart'].includes(error.code)
 }
 
-export function withAgentToolContext(msg: Record<string, unknown>, tool: unknown): Record<string, unknown> {
+export function withAgentToolContext(msg: Record<string, unknown>, tool: unknown, approvals = false): Record<string, unknown> {
   const thread = isRecord(msg.params) ? msg.params.threadId : undefined
   if (typeof thread !== 'string' || !thread.trim() || thread.length > 4096 || thread.includes('\0')) return msg
   const command = bridgeCommand(tool, 'agents', ['--thread', thread])
@@ -91,7 +181,10 @@ export function withAgentToolContext(msg: Record<string, unknown>, tool: unknown
     'read TASK_ID',
     'send TASK_ID --prompt FOLLOW_UP',
     'diff TASK_ID --out PATCH_FILE',
-    'Use a worktree and a shared base for file edits. Omit --worktree and --base for read-only work in the shared project directory. Users handle approvals and questions in QingCode. Append skill for full help.',
+    ...(approvals ? ['approve TASK_ID --request REQUEST_ID --decision accept|decline'] : []),
+    'Use a worktree and a shared base for file edits. Omit --worktree and --base for read-only work in the shared project directory. Users handle approvals and questions in QingCode.' +
+      (approvals ? ' The user allowed you to approve tool requests of delegated tasks; when wait exits with code 4, decide with approve. Questions stay with the user.' : '') +
+      ' Append skill for full help.',
     AGENT_TOOL_GUIDE_END,
   ])
 }
@@ -113,6 +206,8 @@ export class DesktopDelegation {
   private readonly file: string
   private readonly inFlight = new Set<string>()
   private readonly dispatching = new Map<string, Promise<unknown>>()
+  private readonly jobs = new Set<Promise<void>>()
+  private readonly repoCache = new Map<string, { at: number; info: Promise<DelegationRepoInfo> }>()
 
   constructor(private readonly userData: string, private readonly worker: Worker, private readonly router: BackendRouter) {
     this.file = join(userData, 'delegation.json')
@@ -133,6 +228,11 @@ export class DesktopDelegation {
     this.router.register('delegation.stop', async (params) => {
       await this.stop(await this.find(params?.id))
     })
+    this.router.register('delegation.candidates', (params) => this.candidates(params))
+    this.router.register('delegation.start', (params) => this.startFromUser(params))
+    this.router.register('delegation.send', (params) => this.sendFromUser(params))
+    this.router.register('delegation.review', (params) => this.review(params))
+    this.router.register('delegation.apply', (params) => this.applyPatch(params))
     this.router.register('delegation.cleanup', async (params) => {
       const task = await this.find(params?.id)
       await this.accept(task, await this.worker.request(task.workerTargetId, DELEGATION.cleanup, { id: task.id }, 60_000))
@@ -149,6 +249,17 @@ export class DesktopDelegation {
     const state = await this.load()
     return this.allowed(state.settings, target.id) && !state.tasks.some(({ task }) =>
       task.workerTargetId === target.id && task.agent === agent && task.threadId === thread)
+  }
+
+  /** 说明块是否带 approve 用法：总开关和主控代批都开启。 */
+  async coordinatorApprovals(): Promise<boolean> {
+    const { settings } = await this.load()
+    return settings.enabled && settings.coordinatorApprovals === true
+  }
+
+  /** 等待后台的界面派发流程（传基线、发起运行）结束，主要给测试用。 */
+  async idle(): Promise<void> {
+    while (this.jobs.size) await Promise.all([...this.jobs])
   }
 
   update(targetId: string, payload: unknown): Promise<void> {
@@ -183,7 +294,10 @@ export class DesktopDelegation {
     const state = await this.load()
     this.authorize(origin, state.settings)
     const from = origin.target.id
-    if (action.operation === 'list') return state.tasks.flatMap(({ task }) => task.originTargetId === from ? [task] : [])
+    const { settings } = state
+    if (action.operation === 'list') {
+      return state.tasks.flatMap(({ task }) => task.originTargetId === from ? [this.forCoordinator(task, settings)] : [])
+    }
     if (action.operation === 'targets') {
       const [projects, prefs] = await Promise.all([readProjects(this.userData), readAppSettings(this.userData)])
       const ready = state.settings.workers.flatMap((worker) => {
@@ -211,13 +325,48 @@ export class DesktopDelegation {
       const workerTarget = names[0]!
       if (workerTarget.kind === 'direct') throw new RouterError('forbidden', '派发执行需要本机或 SSH 的 IPC 通道。')
       if (workerTarget.kind === 'ssh' && workerTarget.enabled === false) throw new RouterError('not_connected', '执行目标未启用。')
-      return this.start(origin, workerTarget.id, action)
+      return this.forCoordinator(await this.start(origin, workerTarget.id, action), settings)
     }
     const task = await this.find(action.id, from)
-    if (action.operation === 'read') return this.read(task)
-    if (action.operation === 'stop') return this.stop(task)
+    if (action.operation === 'read') return this.forCoordinator(await this.read(task), settings)
+    if (action.operation === 'stop') return this.forCoordinator(await this.stop(task), settings)
     if (action.operation === 'diff') return this.worker.request(task.workerTargetId, DELEGATION.diff, { id: task.id }, PROJECT_BRIDGE_TIMEOUT_MS - 1500)
-    return this.send(origin, task, action.prompt)
+    if (action.operation === 'approve') return this.forCoordinator(await this.approve(task, action, settings), settings)
+    return this.forCoordinator(await this.send(origin, task, action.prompt), settings)
+  }
+
+  /** 待审批内容只给已获授权的主控：设置开启、Agent 发起且有主控对话。其他情况一律不暴露。 */
+  private forCoordinator<T extends DelegatedTask>(task: T, settings: DelegationSettings): T {
+    if (!task.pendingApproval || this.mayApprove(task, settings)) return task
+    const { pendingApproval: _hidden, ...rest } = task
+    return rest as T
+  }
+
+  private mayApprove(task: DelegatedTask, settings: DelegationSettings): boolean {
+    return settings.enabled && settings.coordinatorApprovals === true && task.initiator !== 'user' && task.originThreadId !== undefined
+  }
+
+  /**
+   * 主控代批：只放行单次批准或拒绝。以执行方的最新状态为准，用户已先答复时执行方返回 already_resolved。
+   * 日志之外的记录只有计数；摘要正文不落盘到任何日志。
+   */
+  private async approve(task: DelegatedTask, action: Extract<DelegationBridgeAction, { operation: 'approve' }>, settings: DelegationSettings) {
+    if (!this.mayApprove(task, settings)) throw new RouterError('forbidden', '未开启主控代批，或该任务不能由主控代批。')
+    const latest = await this.read(task)
+    if ('stale' in latest) throw new RouterError('not_connected', '执行目标离线，无法代批。')
+    const pending = latest.pendingApproval
+    if (latest.status !== 'waiting' || !pending || String(pending.requestId) !== action.requestId) {
+      throw new RouterError('already_resolved', '该审批已被处理或已失效。')
+    }
+    const reply = await this.worker.request(task.workerTargetId, DELEGATION.approve,
+      { id: task.id, requestId: pending.requestId, decision: action.decision }, MAX_RPC_TIME)
+    await this.mutate(async (state) => {
+      const entry = state.tasks.find((item) => item.task.id === task.id)
+      if (!entry) return
+      entry.task = { ...entry.task, coordinatorApproved: (entry.task.coordinatorApproved ?? 0) + 1 }
+      await this.writeThenEmit(state, [entry.task])
+    })
+    return this.accept(task, reply)
   }
 
   private async start(origin: Origin, workerTargetId: string, action: Extract<DelegationBridgeAction, { operation: 'start' }>) {
@@ -265,7 +414,7 @@ export class DesktopDelegation {
     }
   }
 
-  private async send(origin: Origin, task: DelegatedTask, prompt: string): Promise<DelegatedTask> {
+  private async send(origin: Origin | undefined, task: DelegatedTask, prompt: string): Promise<DelegatedTask> {
     if (this.inFlight.has(task.id)) throw new RouterError('busy', '派发任务正忙。')
     this.inFlight.add(task.id)
     try {
@@ -322,9 +471,10 @@ export class DesktopDelegation {
     return agentRuntime(agent, prefs?.path, prefs?.configDir)
   }
 
-  private dispatch(task: DelegatedTask, method: string, params: unknown, timeout: number, origin: Origin, settings: DelegationSettings) {
+  /** origin 缺省表示用户在界面发起，不受 coordinators 约束。 */
+  private dispatch(task: DelegatedTask, method: string, params: unknown, timeout: number, origin: Origin | undefined, settings: DelegationSettings) {
     const request = Promise.resolve().then(() => {
-      this.authorize(origin, settings)
+      if (origin) this.authorize(origin, settings)
       return this.worker.request(task.workerTargetId, method, params, timeout)
     }).then((value) => ({ value }), (error: unknown) => ({ error }))
     this.dispatching.set(task.id, request)
@@ -332,20 +482,26 @@ export class DesktopDelegation {
   }
 
   private async trustedDirectory(targetId: string, path: string, worktree = false): Promise<string> {
-    const projects = (await readProjects(this.userData)).filter((p) => p.targetId === targetId && p.trusted)
-    if (!projects.length) throw new RouterError('forbidden', '执行目录必须属于该目标上的受信任项目。')
-    const directory = await this.worker.request(targetId, PROJECT_BRIDGE.directory, { path, native: true, ...(worktree ? { git: true } : {}) }, MAX_RPC_TIME)
+    return (await this.projectDirectory(targetId, path, true, worktree)).path
+  }
+
+  /** 目录必须在该目标的项目内（trusted 时只算受信任项目）；同时检查传入路径和目标机解析后的路径。 */
+  private async projectDirectory(targetId: string, path: string, trusted: boolean, git = false) {
+    const message = trusted ? '执行目录必须属于该目标上的受信任项目。' : '目录必须属于该目标上已登记的项目。'
+    const projects = (await readProjects(this.userData)).filter((p) => p.targetId === targetId && (!trusted || p.trusted))
+    if (!projects.length) throw new RouterError('forbidden', message)
+    const directory = await this.worker.request(targetId, PROJECT_BRIDGE.directory, { path, native: true, ...(git ? { git: true } : {}) }, MAX_RPC_TIME)
     if (!isRecord(directory) || typeof directory.path !== 'string' || typeof directory.windows !== 'boolean') {
       throw new RouterError('invalid_response', '执行目标未返回有效的工作目录。')
     }
     const actual = directory.path
     const pathApi = directory.windows ? win32 : posix
     // 同时检查传入路径和目标机解析后的路径，避免目录链接把信任扩到项目外。
-    const contains = (project: Project) => pathWithin(project.path, path, pathApi) && pathWithin(project.path, actual, pathApi)
-    if (!projects.some(contains)) throw new RouterError('forbidden', '执行目录必须属于该目标上的受信任项目。')
-    if (worktree && typeof directory.git !== 'boolean') throw new RouterError('method', '请升级执行目标的服务后再派发独立工作区任务。')
-    if (worktree && !directory.git) throw new RouterError('not_git_repo', '派发工作目录不在 Git 仓库内。')
-    return actual
+    const project = projects.find((item) => pathWithin(item.path, path, pathApi) && pathWithin(item.path, actual, pathApi))
+    if (!project) throw new RouterError('forbidden', message)
+    if (git && typeof directory.git !== 'boolean') throw new RouterError('method', '请升级执行目标的服务后再派发独立工作区任务。')
+    if (git && !directory.git) throw new RouterError('not_git_repo', '派发工作目录不在 Git 仓库内。')
+    return { path: actual, windows: directory.windows, project }
   }
 
   private workerAllowed(settings: DelegationSettings, targetId: string, agent: AgentKind): DelegationWorker {
@@ -370,6 +526,301 @@ export class DesktopDelegation {
     if (!origin.active() || !this.allowed(settings, origin.target.id)) {
       throw new RouterError('forbidden', '电脑未授权该主控目标派发，或当前路由已失效。')
     }
+  }
+
+  // ---- T55 §12：用户在界面发起的派发、审阅和应用 ----
+
+  private requireEnabled(settings: DelegationSettings): void {
+    if (!settings.enabled) throw new RouterError('forbidden', '派发功能未开启。')
+  }
+
+  /** 同一 (目标, 目录, 查询提交) 在 30 秒内复用，失败不缓存。fresh 用于必须看到最新状态的流程。 */
+  private repoInfo(targetId: string, path: string, has: string[] = [], fresh = false): Promise<DelegationRepoInfo> {
+    const key = [targetId, path, ...has].join('\0')
+    const cached = this.repoCache.get(key)
+    if (!fresh && cached && Date.now() - cached.at < REPO_CACHE_MS) return cached.info
+    const info = this.worker.request(targetId, DELEGATION.repo, { path, ...(has.length ? { has } : {}) }, 15_000).then(parseRepoInfo)
+    this.repoCache.set(key, { at: Date.now(), info })
+    info.catch(() => { if (this.repoCache.get(key)?.info === info) this.repoCache.delete(key) })
+    return info
+  }
+
+  private async candidates(params: { targetId: string; cwd: string } | undefined): Promise<DelegationCandidate[]> {
+    if (!params || !isTargetId(params.targetId) || typeof params.cwd !== 'string' || !isAbsoluteTargetPath(params.cwd)) {
+      throw new RouterError('invalid_params', '需要发起目标和项目目录。')
+    }
+    const { settings } = await this.load()
+    this.requireEnabled(settings)
+    const [targets, projects, prefs] = await Promise.all([readTargets(this.userData), readProjects(this.userData), readAppSettings(this.userData)])
+    const origin = targets.find(({ id }) => id === params.targetId)
+    if (!origin || origin.kind === 'direct') throw new RouterError('forbidden', '该目标不能发起派发。')
+    const originDir = await this.projectDirectory(origin.id, params.cwd, false)
+    // 源目录不在 Git 仓库里时不报错：这样仍能列出执行方，界面按 not_git 提示只能用镜像目录。
+    const source = await this.repoInfo(origin.id, originDir.path).catch((error: unknown) => {
+      if (error instanceof RouterError && error.code === 'not_repo') return undefined
+      throw error
+    })
+    const context = { origin, originDir, source, targets, projects, prefs }
+    const list = await Promise.all(settings.workers.map((worker) => this.candidate(worker, context)))
+    return list.filter((item) => item !== undefined)
+  }
+
+  private async candidate(worker: DelegationWorker, ctx: {
+    origin: Target; originDir: Awaited<ReturnType<DesktopDelegation['projectDirectory']>>; source?: DelegationRepoInfo
+    targets: Target[]; projects: Project[]; prefs: Awaited<ReturnType<typeof readAppSettings>>
+  }): Promise<DelegationCandidate | undefined> {
+    const target = ctx.targets.find(({ id }) => id === worker.targetId)
+    if (!target || target.kind === 'direct') return
+    const agents = worker.agents.filter((agent) => ctx.prefs.agents[target.id]?.[agent]?.enabled !== false)
+      .map((agent) => ({ agent, access: worker.access?.[agent] ?? defaultScheduleAccess(agent) }))
+    const self = target.id === ctx.origin.id
+    const ready = this.worker.ready(target.id) && !(target.kind === 'ssh' && target.enabled === false)
+    const entry = { targetId: target.id, name: target.name, ready, self, agents }
+    if (!ready) return { ...entry, problem: 'offline' }
+    if (!agents.length) return { ...entry, problem: 'no_agents' }
+    const { source, originDir } = ctx
+    try {
+      if (self) {
+        return {
+          ...entry,
+          mirror: { path: originDir.path, projectName: originDir.project.name, match: 'same', git: source !== undefined },
+          ...(source?.head ? { base: { sha: source.head, branch: source.branch, present: true } } : { problem: 'not_git' as const }),
+        }
+      }
+      // 跨目标靠 Git 远端找镜像，源目录不在仓库里就没有可比对的依据。
+      if (!source) return { ...entry, problem: 'not_git' }
+      const trusted = ctx.projects.filter((project) => project.targetId === target.id && project.trusted)
+      const found = await Promise.all(trusted.map(async (project) => {
+        try {
+          const info = await this.repoInfo(target.id, project.path, source.head ? [source.head] : [])
+          return { info, project: { name: project.name, path: project.path, root: info.root, windows: windowsPath(project.path), remotes: info.remotes } }
+        } catch {
+          return // 单个项目不是仓库或查询失败，不影响其他项目。
+        }
+      }))
+      const candidates = found.filter((item) => item !== undefined)
+      const mirror = pickMirror(source, candidates.map(({ project }) => project),
+        (project, path) => pathWithin(project.path, path, project.windows ? win32 : posix))
+      if (!mirror) return { ...entry, problem: 'no_mirror' }
+      const info = candidates.find(({ project }) => project === mirror.project)!.info
+      return {
+        ...entry,
+        mirror: { path: mirror.path, projectName: mirror.projectName, match: 'remote', git: true },
+        ...(source.head ? { base: { sha: source.head, branch: source.branch, present: info.has.includes(source.head) } } : {}),
+      }
+    } catch {
+      // 远端查询失败时只降级这个执行方，不让整个调用失败。
+      return { ...entry, problem: 'offline' }
+    }
+  }
+
+  private async startFromUser(params: unknown): Promise<DelegatedTask[]> {
+    const input = parseStartParams(params)
+    if (!input) throw new RouterError('invalid_params', '派发参数无效。')
+    this.requireEnabled((await this.load()).settings)
+    const origin = (await readTargets(this.userData)).find(({ id }) => id === input.originTargetId)
+    if (!origin || origin.kind === 'direct') throw new RouterError('forbidden', '该目标不能发起派发。')
+    const worktree = input.mode === 'worktree'
+    const originDir = await this.projectDirectory(origin.id, input.originCwd, false, worktree)
+    let baseRef: string | undefined
+    if (worktree) {
+      baseRef = input.base ?? (await this.repoInfo(origin.id, originDir.path, [], true)).head ?? undefined
+      if (!baseRef) throw new RouterError('not_git_repo', '源仓库还没有提交，无法建立独立工作区。')
+    }
+    const mirrors = new Map<string, string>()
+    if (input.workers.some(({ cwd }) => !cwd)) {
+      for (const item of await this.candidates({ targetId: origin.id, cwd: originDir.path })) {
+        if (item.mirror) mirrors.set(item.targetId, item.mirror.path)
+      }
+    }
+    const groupId = input.workers.length > 1 ? randomUUID() : undefined
+    // 校验和落记录沿用项目变更队列：多个执行方依次占用并发额度，失败的那个单独记 failed。
+    const prepared = await withProjectMutation(async () => {
+      const list: Awaited<ReturnType<DesktopDelegation['prepareUserTask']>>[] = []
+      for (const item of input.workers) {
+        list.push(await this.prepareUserTask(input, origin.id, originDir.path, item, mirrors.get(item.targetId), groupId, worktree))
+      }
+      return list
+    })
+    for (const entry of prepared) {
+      if (!entry.run) continue
+      const job = this.runUserTask(entry.task, entry.run, input.prompt, originDir.path, baseRef).finally(() => this.jobs.delete(job))
+      this.jobs.add(job)
+    }
+    return prepared.map(({ task }) => task)
+  }
+
+  private async prepareUserTask(
+    input: DelegationStartParams, originTargetId: string, originCwd: string, item: DelegationStartParams['workers'][number],
+    mirror: string | undefined, groupId: string | undefined, worktree: boolean,
+  ) {
+    const id = randomUUID()
+    const now = Date.now()
+    const base: DelegatedTask = {
+      id, agent: item.agent, cwd: item.cwd ?? mirror ?? originCwd, prompt: input.prompt.slice(0, 2000), status: 'starting', turns: 0,
+      originTargetId, workerTargetId: item.targetId, initiator: 'user', originCwd,
+      ...(input.originThreadId ? { originThreadId: input.originThreadId } : {}),
+      ...(groupId ? { groupId } : {}), createdAt: now, updatedAt: now,
+    }
+    try {
+      const worker = this.workerAllowed((await this.load()).settings, item.targetId, item.agent)
+      const wanted = item.cwd ?? mirror
+      if (!wanted) throw new RouterError('no_mirror', '执行目标上没有与源项目对应的受信任镜像项目。')
+      const cwd = await this.trustedDirectory(item.targetId, wanted, worktree)
+      const runtime = await this.runtime(item.targetId, item.agent)
+      return await this.mutate(async (state) => {
+        this.requireEnabled(state.settings)
+        this.checkCapacity(state, id)
+        const task = { ...base, cwd }
+        state.tasks.unshift({ task, confirmed: false, ...(worktree ? { sourceCwd: cwd } : {}) })
+        this.inFlight.add(id)
+        await this.save(state)
+        this.router.emit('delegation.changed', { task })
+        return { task, run: { cwd, runtime, access: worker.access?.[item.agent], worktree } }
+      })
+    } catch (error) {
+      return this.mutate(async (state) => {
+        const task: DelegatedTask = { ...base, status: 'failed', error: errorCode(error) }
+        state.tasks.unshift({ task, confirmed: false })
+        await this.writeThenEmit(state, [task])
+        return { task, run: undefined }
+      })
+    }
+  }
+
+  private async runUserTask(
+    task: DelegatedTask, run: { cwd: string; runtime: DelegationRunParams['runtime']; access: DelegationRunParams['access']; worktree: boolean },
+    prompt: string, originCwd: string, baseRef: string | undefined,
+  ): Promise<void> {
+    try {
+      const base = run.worktree ? await this.ensureBase(task, run.cwd, originCwd, baseRef!) : undefined
+      const params: DelegationRunParams = {
+        id: task.id, agent: task.agent, cwd: run.cwd, prompt, runtime: run.runtime, access: run.access, model: null, effort: null,
+        ...(run.worktree ? { worktree: { base } } : {}),
+      }
+      const reply = await this.dispatch(task, DELEGATION.run, params, MAX_RPC_TIME, undefined, (await this.load()).settings)
+      if ('error' in reply) {
+        // 无法确认是否送达时保留记录，由重连后的同步收尾。
+        if (!transportError(reply.error) || (reply.error instanceof RouterError && reply.error.code === 'not_connected')) {
+          await this.failPending(task, errorCode(reply.error))
+        }
+        return
+      }
+      await this.accept(task, reply.value)
+    } catch (error) {
+      await this.failPending(task, errorCode(error)).catch(() => undefined)
+    } finally {
+      this.inFlight.delete(task.id)
+      this.dispatching.delete(task.id)
+    }
+  }
+
+  /**
+   * 保证执行方仓库有基线提交。同一目标共用仓库；跨目标缺提交时由桌面中转 bundle：
+   * 排除执行方已有的源方远端跟踪提交以缩小体积，前置提交缺失时退回完整 bundle 重试一次。
+   */
+  private async ensureBase(task: DelegatedTask, cwd: string, originCwd: string, ref: string): Promise<string> {
+    // 不是提交号时视为双方共有的远端引用，由执行方自行解析。
+    if (!isGitObjectId(ref) || task.workerTargetId === task.originTargetId) return ref
+    const worker = task.workerTargetId
+    const origin = task.originTargetId
+    if ((await this.repoInfo(worker, cwd, [ref], true)).has.includes(ref)) return ref
+    await this.setStage(task, 'base')
+    const source = await this.repoInfo(origin, originCwd, [], true)
+    const known = source.remoteHeads.length ? (await this.repoInfo(worker, cwd, source.remoteHeads, true)).has : []
+    const transfer = async (exclude: string[]) => {
+      const bundle = await this.worker.request(origin, DELEGATION.bundle, { path: originCwd, sha: ref, exclude }, 120_000)
+      if (!isRecord(bundle) || typeof bundle.data !== 'string') throw new RouterError('invalid_response', '发起方未返回有效的 bundle。')
+      await this.worker.request(worker, DELEGATION.importBundle, { path: cwd, sha: ref, data: bundle.data }, 120_000)
+    }
+    try {
+      await transfer(known)
+    } catch (error) {
+      if (!known.length || !(error instanceof RouterError) || error.code !== 'prereq_missing') throw error
+      await transfer([])
+    }
+    this.repoCache.clear()
+    return ref
+  }
+
+  private setStage(task: DelegatedTask, stage: NonNullable<DelegatedTask['stage']>): Promise<void> {
+    return this.mutate(async (state) => {
+      const entry = state.tasks.find((item) => item.task.id === task.id)
+      if (!entry || entry.confirmed) return
+      entry.task = { ...entry.task, stage }
+      await this.writeThenEmit(state, [entry.task])
+    })
+  }
+
+  private async sendFromUser(params: { id: string; prompt: string } | undefined): Promise<DelegatedTask> {
+    const prompt = params?.prompt
+    if (typeof params?.id !== 'string' || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 32000 || prompt.includes('\0')) {
+      throw new RouterError('invalid_params', '追问需要任务 id 和 1 到 32000 字符的提示词。')
+    }
+    this.requireEnabled((await this.load()).settings)
+    return this.send(undefined, await this.find(params.id), prompt)
+  }
+
+  /** 取执行方工作区相对基线的完整补丁；只用于已结束且还保留独立工作区的任务。 */
+  private async patchOf(task: DelegatedTask) {
+    if (!isTerminalDelegationStatus(task.status)) throw new RouterError('busy', '任务还在运行，结束后才能审阅。')
+    if (!task.worktree?.path) throw new RouterError('no_worktree', '任务没有可审阅的独立工作区。')
+    if (!this.worker.ready(task.workerTargetId)) throw new RouterError('not_connected', '执行目标未连接。')
+    const diff = await this.worker.request(task.workerTargetId, DELEGATION.diff, { id: task.id }, 60_000)
+    if (!isRecord(diff) || typeof diff.patch !== 'string' || typeof diff.base !== 'string' || typeof diff.head !== 'string') {
+      throw new RouterError('invalid_response', '执行目标未返回有效的补丁。')
+    }
+    return {
+      patch: diff.patch, base: diff.base, head: diff.head,
+      ...(diff.encoding === 'base64' ? { encoding: 'base64' as const } : {}), truncated: diff.truncated === true,
+    }
+  }
+
+  private async review(params: { id: string } | undefined): Promise<DelegationReview> {
+    this.requireEnabled((await this.load()).settings)
+    const diff = await this.patchOf(await this.find(params?.id))
+    if (diff.truncated) return { base: diff.base, head: diff.head, files: [], truncated: true }
+    return { base: diff.base, head: diff.head, files: splitPatch(diff.patch, diff.encoding) }
+  }
+
+  private async applyPatch(params: { id: string; mode: DelegationApplyMode } | undefined): Promise<DelegationApplyResult> {
+    if (!params || (params.mode !== 'branch' && params.mode !== 'current')) throw new RouterError('invalid_params', '应用方式必须是 branch 或 current。')
+    this.requireEnabled((await this.load()).settings)
+    const task = await this.find(params.id)
+    if (!task.originCwd) throw new RouterError('forbidden', '该任务没有发起方项目目录，不能应用补丁。')
+    const origin = task.originTargetId
+    if (!this.worker.ready(origin)) throw new RouterError('not_connected', '发起目标未连接。')
+    const diff = await this.patchOf(task)
+    if (diff.truncated) throw new RouterError('too_large', '补丁超过传输上限，请在执行方仓库里处理。')
+    if (!diff.patch) throw new RouterError('no_changes', '执行方没有相对基线的改动。')
+    const originDir = await this.projectDirectory(origin, task.originCwd, false)
+    let worktree: ManagedGitWorktree | undefined
+    let path = originDir.path
+    if (params.mode === 'branch') {
+      const base = task.worktree!.base
+      if (isGitObjectId(base) && !(await this.repoInfo(origin, originDir.path, [base], true)).has.includes(base)) {
+        throw new RouterError('base_missing', '发起方仓库没有该任务的基线提交。')
+      }
+      worktree = parseManagedWorktree(await this.worker.request(origin, 'git.worktree.create',
+        { cwd: originDir.path, id: applyWorktreeId(task, origin, task.workerTargetId), base }, 30_000))
+      path = worktree.cwd
+    }
+    const result = await this.worker.request(origin, DELEGATION.applyPatch,
+      { path, patch: diff.patch, ...(diff.encoding ? { encoding: diff.encoding } : {}) }, 60_000)
+    if (!isRecord(result) || typeof result.files !== 'number' || !Array.isArray(result.conflicts) ||
+        !result.conflicts.every((item) => typeof item === 'string')) {
+      throw new RouterError('invalid_response', '发起目标未返回有效的应用结果。')
+    }
+    const conflicts = result.conflicts as string[]
+    await this.mutate(async (state) => {
+      const entry = state.tasks.find((item) => item.task.id === task.id)
+      if (!entry) return
+      entry.task = { ...entry.task, applied: {
+        mode: params.mode, at: Date.now(), path, ...(worktree ? { branch: worktree.branch } : {}),
+      } }
+      await this.writeThenEmit(state, [entry.task])
+    })
+    return { mode: params.mode, files: result.files, conflicts, ...(worktree ? { worktree } : {}) }
   }
 
   private async find(id: unknown, originId?: string): Promise<DelegatedTask> {
@@ -411,7 +862,10 @@ export class DesktopDelegation {
         if (task.workerTargetId !== targetId) continue
         const next = remote.get(task.id)
         if (next && next.agent === task.agent && (!entry.confirmed || next.updatedAt > task.updatedAt)) {
-          entry.task = { ...task, ...next, worktree: next.worktree, changes: next.changes }
+          entry.task = {
+            ...task, ...next, worktree: next.worktree, changes: next.changes,
+            stage: next.stage, activity: next.activity, pendingApproval: next.pendingApproval,
+          }
           entry.confirmed = true
           dirty = true
           if (!sameDelegationTaskState(task, next)) changed.push(entry.task)
@@ -430,7 +884,7 @@ export class DesktopDelegation {
     return this.mutate(async (state) => {
       const entry = state.tasks.find((item) => item.task.id === task.id)
       if (!entry || entry.confirmed) return
-      entry.task = { ...entry.task, status: 'failed', error }
+      entry.task = { ...entry.task, status: 'failed', error, stage: undefined }
       await this.writeThenEmit(state, [entry.task])
     })
   }

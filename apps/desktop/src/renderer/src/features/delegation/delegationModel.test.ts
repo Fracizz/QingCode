@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { DelegatedTask } from '../../../../shared/backendApi'
+import type { DelegatedTask, DelegationCandidate } from '../../../../shared/backendApi'
 import {
+  approvalWakeText, canApply, canReview, shouldWakeForApproval, candidateUsable, dispatchBlock, groupOf, MAX_DISPATCH_WORKERS, taskActivity, tasksForProject, tasksForThread,
+  togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
 } from './delegationModel'
@@ -100,5 +102,105 @@ describe('独立工作区任务', () => {
     expect(canCleanup(task({ status: 'running', worktree }))).toBe(false)
     expect(canCleanup(task({ status: 'completed', worktree: { ...worktree, path: '' } }))).toBe(false)
     expect(canCleanup(task({ status: 'completed' }))).toBe(false)
+  })
+})
+
+const candidate = (patch: Partial<DelegationCandidate> = {}): DelegationCandidate => ({
+  targetId: 'ssh-93', name: '93', ready: true, self: false, agents: [{ agent: 'codex', access: 'default' }],
+  mirror: { path: '/home/code/QingCode', projectName: 'QingCode', match: 'remote', git: true },
+  ...patch,
+})
+
+describe('第三期：可视化派发', () => {
+  it('界面派发的任务结束时不唤醒主控', () => {
+    const user = task({ initiator: 'user', status: 'completed' })
+    expect(shouldWake(task({ initiator: 'user' }), user, new Set())).toBe(false)
+  })
+
+  it('执行方多选可切换，且有上限', () => {
+    let picks = togglePick([], { targetId: 'a', agent: 'codex' })
+    picks = togglePick(picks, { targetId: 'a', agent: 'claude' })
+    expect(picks).toHaveLength(2)
+    expect(togglePick(picks, { targetId: 'a', agent: 'codex' })).toEqual([{ targetId: 'a', agent: 'claude' }])
+    for (let index = 0; index < 10; index++) picks = togglePick(picks, { targetId: `t${index}`, agent: 'codex' })
+    expect(picks).toHaveLength(MAX_DISPATCH_WORKERS)
+  })
+
+  it('离线、无镜像、无 Agent 的候选不可选；独立工作区要求镜像是 Git 仓库', () => {
+    expect(candidateUsable(candidate())).toBe(true)
+    expect(candidateUsable(candidate({ ready: false }))).toBe(false)
+    expect(candidateUsable(candidate({ mirror: undefined, problem: 'no_mirror' }))).toBe(false)
+    expect(candidateUsable(candidate({ agents: [] }))).toBe(false)
+    const plain = candidate({ targetId: 'local', mirror: { path: '/p', projectName: 'p', match: 'same', git: false } })
+    expect(worktreeAvailable([candidate(), plain], [{ targetId: 'ssh-93', agent: 'codex' }])).toBe(true)
+    expect(worktreeAvailable([candidate(), plain], [{ targetId: 'local', agent: 'codex' }])).toBe(false)
+  })
+
+  it('派发按钮按开关、任务、执行方依次提示', () => {
+    expect(dispatchBlock('x', [{ targetId: 'a', agent: 'codex' }], false)).not.toBeNull()
+    expect(dispatchBlock('  ', [{ targetId: 'a', agent: 'codex' }], true)).not.toBeNull()
+    expect(dispatchBlock('x', [], true)).not.toBeNull()
+    expect(dispatchBlock('x', [{ targetId: 'a', agent: 'codex' }], true)).toBeNull()
+  })
+
+  it('按发起对话和项目归类任务', () => {
+    const list = [
+      task({ id: 'a' }),
+      task({ id: 'b', originThreadId: 'th-2' }),
+      task({ id: 'c', originThreadId: undefined, originCwd: 'D:\\code\\app' }),
+    ]
+    expect(tasksForThread(list, 'local', 'th-1').map(({ id }) => id)).toEqual(['a'])
+    expect(tasksForProject(list, 'local', 'D:/code/app').map(({ id }) => id)).toEqual(['c'])
+  })
+
+  it('托盘汇总与动态文案', () => {
+    const list = [task({ status: 'waiting' }), task({ status: 'starting', stage: 'base' }), task({ status: 'completed' }), task({ status: 'failed' })]
+    expect(traySummary(list)).toEqual({ total: 4, active: 1, waiting: 1, done: 1, failed: 1 })
+    expect(taskActivity(task({ status: 'starting', stage: 'base' }))).toBe('正在同步基线')
+    expect(taskActivity(task({ status: 'running', activity: '编辑 a.ts' }))).toBe('编辑 a.ts')
+    expect(taskActivity(task({ status: 'failed', error: 'boom', activity: 'x' }))).toBe('boom')
+    expect(taskActivity(task({ status: 'failed', error: 'agent_exited' }))).toBe('执行方的 Agent 进程退出了，可能没有安装或登录')
+    // 用户发起的任务没有可代批摘要，等待时点明要用户处理。
+    expect(taskActivity(task({ status: 'waiting', activity: 'C:\\w\\a.txt' }))).toBe('等你处理：C:\\w\\a.txt')
+    expect(taskActivity(task({ status: 'waiting', activity: 'x', pendingApproval: { requestId: 1, kind: 'command', summary: 'ls' } }))).toBe('待批准命令：ls')
+  })
+
+  it('审阅与应用的入口条件', () => {
+    const done = task({ status: 'completed', worktree: { path: '/w', branch: 'qn/t1', base: 'abc' }, changes: 2 })
+    expect(canReview(done)).toBe(true)
+    expect(canApply(done)).toBe(false)
+    expect(canApply({ ...done, originCwd: '/src' })).toBe(true)
+    expect(canReview({ ...done, changes: 0 })).toBe(false)
+    expect(canReview({ ...done, status: 'running' })).toBe(false)
+    expect(canReview({ ...done, worktree: { ...done.worktree!, path: '' } })).toBe(false)
+  })
+
+  it('同组任务按创建顺序', () => {
+    const list = [task({ id: 'b', groupId: 'g', createdAt: 2 }), task({ id: 'a', groupId: 'g', createdAt: 1 }), task({ id: 'c' })]
+    expect(groupOf(list, list[0]!).map(({ id }) => id)).toEqual(['a', 'b'])
+    expect(groupOf(list, list[2]!).map(({ id }) => id)).toEqual(['c'])
+  })
+})
+
+describe('主控代批唤醒', () => {
+  const settings = { ...DEFAULT_DELEGATION_SETTINGS, enabled: true, coordinatorApprovals: true }
+  const waiting = task({ status: 'waiting', pendingApproval: { requestId: 7, kind: 'command', summary: 'pnpm test' } })
+
+  it('开启代批、Agent 派发且有待审批项时唤醒，同一请求只一次', () => {
+    expect(shouldWakeForApproval(waiting, settings, new Set())).toBe(true)
+    expect(shouldWakeForApproval(waiting, settings, new Set(['approve:t1:7']))).toBe(false)
+  })
+
+  it('未开启代批、界面派发或没有待审批项时不唤醒', () => {
+    expect(shouldWakeForApproval(waiting, { ...settings, coordinatorApprovals: false }, new Set())).toBe(false)
+    expect(shouldWakeForApproval({ ...waiting, initiator: 'user' }, settings, new Set())).toBe(false)
+    expect(shouldWakeForApproval({ ...waiting, pendingApproval: undefined }, settings, new Set())).toBe(false)
+    expect(shouldWakeForApproval({ ...waiting, originThreadId: undefined }, settings, new Set())).toBe(false)
+  })
+
+  it('代批消息带上 approve 参数', () => {
+    const text = approvalWakeText(waiting, '93')
+    expect(text).toContain('approve t1 --request 7 --decision accept|decline')
+    expect(text).toContain('pnpm test')
   })
 })

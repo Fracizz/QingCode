@@ -1,14 +1,14 @@
 // 跨目标派发（T55）的界面状态：设置、任务列表，以及任务结束后把结果投递回主控会话。
 import { t } from '@qn/codex-client'
 import { create } from 'zustand'
-import type { DelegatedTask, DelegationSettings } from '../../../../shared/backendApi'
+import type { DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationSettings, DelegationStartParams } from '../../../../shared/backendApi'
 import { targetDisplayName } from '../../components/targetName'
 import { sessionKey } from '../../lib/agents'
 import { call, on, onBackendRestart } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
-import { DEFAULT_DELEGATION_SETTINGS, shouldWake, statusLabel, wakeKey, wakeText } from './delegationModel'
+import { approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, shouldWake, shouldWakeForApproval, statusLabel, wakeKey, wakeText } from './delegationModel'
 
 /** 已唤醒过的任务轮次，存本机：界面重载后不重复投递。 */
 const WOKEN_STORAGE_KEY = 'qn.delegation.woken'
@@ -16,6 +16,9 @@ const WOKEN_LIMIT = 200
 /** 全局发送锁被占用时的重试：发送一般在数秒内结束。 */
 const WAKE_RETRY_MS = 2000
 const WAKE_RETRIES = 15
+
+/** 派发对话框的打开参数：发起项目、可选的发起对话和预填任务。 */
+export type DispatchRequest = { targetId: string; cwd: string; threadId?: string; prompt?: string }
 
 type DelegationState = {
   settings: DelegationSettings
@@ -32,6 +35,18 @@ type DelegationState = {
   receive: (task: DelegatedTask) => void
   /** 打开主控会话并投递结果，供未能自动投递时由用户触发。 */
   wakeNow: (id: string) => Promise<void>
+  /** 当前打开的派发对话框与审阅对话框。 */
+  dispatch: DispatchRequest | null
+  reviewId: string | null
+  openDispatch: (request: DispatchRequest) => void
+  closeDispatch: () => void
+  openReview: (id: string) => void
+  closeReview: () => void
+  /** 界面派发：失败时抛出，由对话框显示原因。 */
+  start: (params: DelegationStartParams) => Promise<DelegatedTask[]>
+  /** 给已结束的执行方会话追加一句要求。 */
+  send: (id: string, prompt: string) => Promise<void>
+  apply: (id: string, mode: DelegationApplyMode) => Promise<DelegationApplyResult>
 }
 
 function readWoken(): Set<string> {
@@ -67,9 +82,8 @@ function coordinatorLoaded(task: DelegatedTask): boolean {
   return !!session?.state.threads[task.originThreadId]
 }
 
-async function deliver(task: DelegatedTask): Promise<boolean> {
+async function deliver(task: DelegatedTask, text = wakeText(task, workerName(task))): Promise<boolean> {
   if (!task.originThreadId || !task.originAgent) return false
-  const text = wakeText(task, workerName(task))
   for (let attempt = 0; attempt < WAKE_RETRIES; attempt++) {
     const sent = await useCodex.getState().send(text, {
       targetId: task.originTargetId, agent: task.originAgent, threadId: task.originThreadId, mode: 'queue',
@@ -97,6 +111,40 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   loaded: false,
   error: null,
   pendingWakes: {},
+  dispatch: null,
+  reviewId: null,
+  openDispatch(request) {
+    set({ dispatch: request })
+  },
+  closeDispatch() {
+    set({ dispatch: null })
+  },
+  openReview(id) {
+    set({ reviewId: id })
+  },
+  closeReview() {
+    set({ reviewId: null })
+  },
+  async start(params) {
+    const tasks = await call('delegation.start', params)
+    // 推送可能先于返回值到达，按更新时间合并，避免旧记录覆盖新状态。
+    set((state) => {
+      const next = { ...state.tasks }
+      for (const task of tasks) {
+        const known = next[task.id]
+        if (!known || known.updatedAt <= task.updatedAt) next[task.id] = task
+      }
+      return { tasks: next }
+    })
+    return tasks
+  },
+  async send(id, prompt) {
+    const task = await call('delegation.send', { id, prompt })
+    get().receive(task)
+  },
+  async apply(id, mode) {
+    return call('delegation.apply', { id, mode })
+  },
   async load() {
     try {
       const [settings, tasks] = await Promise.all([call('delegation.getSettings'), call('delegation.list')])
@@ -136,7 +184,15 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   },
   receive(task) {
     const previous = get().tasks[task.id]
+    // 界面派发的返回值和推送会交错到达，旧记录不覆盖新状态。
+    if (previous && previous.updatedAt > task.updatedAt) return
     set((state) => ({ tasks: { ...state.tasks, [task.id]: task } }))
+    if (shouldWakeForApproval(task, get().settings, woken)) {
+      // 主控代批：主控会话在本次运行里加载过才投递，否则仍由用户在执行方对话里处理。
+      markWoken(approvalWakeKey(task)!)
+      if (coordinatorLoaded(task)) void deliver(task, approvalWakeText(task, workerName(task)))
+      return
+    }
     if (!shouldWake(previous, task, woken)) return
     markWoken(wakeKey(task))
     if (!coordinatorLoaded(task)) {

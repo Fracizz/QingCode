@@ -2,6 +2,9 @@ import { AgentRpcError } from './agentRpcError'
 import { scalarText, type V2Notification } from './agentV2'
 import type { ArchiveStore } from './archiveStore'
 
+/** daemon 内部：结束空闲会话的 Agent 进程而保留会话记录，供派发清理独立工作区前释放目录占用。 */
+export const DELEGATION_RELEASE_METHOD = 'qingcode/thread/release'
+
 export function assertTemporarySessionCanClose(session: {
   meta: { ephemeral?: boolean }
   turnId: string | null
