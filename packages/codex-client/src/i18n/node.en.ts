@@ -908,4 +908,6 @@ export default {
   '补丁没有改动。': 'The patch has no changes.',
   '补丁无法应用。': 'The patch could not be applied.',
   '代批需要任务 id、请求 id 和 accept 或 decline。': 'Approving needs a task ID, a request ID and accept or decline.',
+  '需要任务 id 和 dismissed。': 'Needs a task ID and dismissed.',
+  '任务还在运行，结束后才能关闭。': 'The task is still running. You can close it after it finishes.',
 } satisfies Record<string, string>
