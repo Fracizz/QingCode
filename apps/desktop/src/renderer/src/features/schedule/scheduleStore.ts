@@ -6,6 +6,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { useDock } from '../../store/dock'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
+import { collapseTerminal, isTerminalDockExpanded } from '../terminal/dockState'
 import { onServerEvt } from '../workspace/serverCall'
 import { scheduleCall, scheduleError } from './scheduleApi'
 
@@ -101,8 +102,14 @@ export function useScheduleSync(): void {
   }, [])
 }
 
-/** 切到主区的定时任务集中管理页；打开对话或新建对话时由会话 store 切回对话视图。 */
+/**
+ * 切到主区的定时任务集中管理页；打开对话或新建对话时由会话 store 切回对话视图。
+ * 终端最大化盖住主区时先收起，否则点了看不到管理页。
+ */
 export function openScheduleCenter(): void {
-  if (useDock.getState().view === 'schedules') return
-  transitionLayout('view', () => useDock.getState().setView('schedules'))
+  if (useDock.getState().view === 'schedules' && !isTerminalDockExpanded()) return
+  transitionLayout('view', () => {
+    collapseTerminal()
+    useDock.getState().setView('schedules')
+  })
 }

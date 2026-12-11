@@ -19,6 +19,13 @@ describe('会话模型配置', () => {
     expect(matchModelOption(claude, 'gpt-5')).toBeNull()
   })
 
+  it('完整 ID 不会对应到版本号更短的旧模型', () => {
+    const listed = [option('default'), option('opus'), option('sonnet'), option('claude-opus-5', { hidden: true })]
+    expect(matchModelOption(listed, 'claude-opus-5-5')).toBe('opus')
+    expect(matchModelOption(listed, 'claude-opus-5')).toBe('claude-opus-5')
+    expect(matchModelOption(listed, 'claude-opus-5[1m]')).toBe('claude-opus-5')
+  })
+
   it('强度为空按模型默认比较，跟随默认模型等同于默认模型', () => {
     expect(sameModelConfig(codex, { model: 'gpt-big', effort: null }, { model: 'gpt-big', effort: 'low' })).toBe(true)
     expect(sameModelConfig(codex, { model: null, effort: null }, { model: 'gpt-big', effort: null })).toBe(true)

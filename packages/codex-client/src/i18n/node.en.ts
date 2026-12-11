@@ -847,6 +847,7 @@ export default {
   '没有找到执行目标。': 'Worker target not found.',
   '派发任务不存在。': 'Delegated task not found.',
   '派发前请确认完全访问。': 'Confirm full access before dispatching.',
+  '访问档位参数无效。': 'Invalid access mode parameters.',
   '派发任务正在运行，请稍后切换 Agent 配置': 'A delegated task is running. Change the agent configuration later.',
   '派发任务正忙。': 'The delegated task is busy.',
   '派发任务记录读写失败': 'Failed to read or write delegation records',

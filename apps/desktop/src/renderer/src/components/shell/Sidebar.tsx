@@ -35,6 +35,7 @@ import { TargetConnectError, TargetSectionHeader, type TargetActions } from './T
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
+import { useTerminalDockExpanded } from '../../features/terminal/dockState'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -184,12 +185,16 @@ export function Sidebar({
     return orderChanged ? latestRecency : undefined
   })
   const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : recent ? t('切回手动排序') : t('按最近更新排序')
-  const schedulesView = useDock((s) => s.view === 'schedules')
-  const boardView = useDock((s) => s.view === 'delegations')
+  // 终端最大化时盖住主区，侧栏改由正在显示的终端会话行标为当前，顶部入口不再高亮。
+  const terminalExpanded = useTerminalDockExpanded()
+  const dockView = useDock((s) => s.view)
+  const schedulesView = dockView === 'schedules' && !terminalExpanded
+  const boardView = dockView === 'delegations' && !terminalExpanded
   // 派发看板：开启派发或已有任务时才显示入口，徽标是需要你处理的任务数。
   const showBoard = useDelegation((s) => s.settings.enabled || Object.keys(s.tasks).length > 0)
   const boardAttentionCount = useDelegation((s) => boardAttention(Object.values(s.tasks)))
-  const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView && !boardView
+  const isDraft = useCodex((s) => s.currentThreadId === null)
+    && dockView !== 'schedules' && dockView !== 'delegations' && !terminalExpanded
   const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
   const [version, setVersion] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)

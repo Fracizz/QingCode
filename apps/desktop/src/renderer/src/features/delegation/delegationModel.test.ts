@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { DelegatedTask, DelegationCandidate } from '../../../../shared/backendApi'
 import {
+  workerRowStatus,
   approvalWakeText, canApply, canReview, shouldWakeForApproval, candidateUsable, dispatchBlock, groupOf, MAX_DISPATCH_WORKERS, taskActivity, tasksForProject, tasksForTerminal, tasksForThread,
   dispatchPromptTemplate, togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
-  arrangeMessage, taskTitle, workerThreadKeys,
+  arrangeMessage, taskTitle, toggleCandidate, workerTaskTitle, workerThreadKeys,
   ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskElapsed,
 } from './delegationModel'
 
@@ -22,12 +23,14 @@ describe('设置编辑', () => {
     expect(setCoordinator(on, 'local', false).coordinators).toEqual([])
   })
 
-  it('新执行方默认只开放 Codex，档位按默认档位', () => {
+  it('新执行方默认只开放 Codex，未配置档位时「替我批准」，不用 plan', () => {
     const settings = setWorker(DEFAULT_DELEGATION_SETTINGS, 'ssh-93', true)
     const worker = workerOf(settings, 'ssh-93')!
     expect(worker.agents).toEqual(['codex'])
-    expect(workerAccess(worker, 'codex')).toBe('default')
-    expect(workerAccess(worker, 'claude')).toBe('plan')
+    expect(workerAccess(worker, 'codex')).toBe('auto')
+    expect(workerAccess(worker, 'claude', true)).toBe('fullAccess')
+    expect(workerAccess({ ...worker, access: { claude: 'plan' } }, 'claude')).toBe('auto')
+    expect(workerAccess(worker, 'claude')).toBe('auto')
   })
 
   it('Agent 列表保持固定顺序，档位按 Agent 保存', () => {
@@ -37,12 +40,12 @@ describe('设置编辑', () => {
     expect(workerOf(settings, 'ssh-93')!.agents).toEqual(['codex', 'claude', 'pi'])
     settings = setWorkerAccess(settings, 'ssh-93', 'claude', 'auto')
     expect(workerAccess(workerOf(settings, 'ssh-93')!, 'claude')).toBe('auto')
-    expect(workerAccess(workerOf(settings, 'ssh-93')!, 'codex')).toBe('default')
+    expect(workerAccess(workerOf(settings, 'ssh-93')!, 'codex')).toBe('auto')
     expect(workerOf(setWorker(settings, 'ssh-93', false), 'ssh-93')).toBeUndefined()
   })
 
   it('不支持的档位回到默认', () => {
-    expect(workerAccess({ targetId: 'x', agents: ['codex'], access: { codex: 'plan' } }, 'codex')).toBe('default')
+    expect(workerAccess({ targetId: 'x', agents: ['codex'], access: { codex: 'plan' } }, 'codex')).toBe('auto')
   })
 
   it('并发上限限制在 1–8', () => {
@@ -131,6 +134,14 @@ describe('第三期：可视化派发', () => {
     expect(togglePick(picks, { targetId: 'a', agent: 'codex' })).toEqual([{ targetId: 'a', agent: 'claude' }])
     for (let index = 0; index < 10; index++) picks = togglePick(picks, { targetId: `t${index}`, agent: 'codex' })
     expect(picks).toHaveLength(MAX_DISPATCH_WORKERS)
+  })
+
+  it('点卡片选上第一个可用 Agent，再点取消该连接的全部 Agent', () => {
+    const picks = toggleCandidate([], 'a', ['claude', 'pi'])
+    expect(picks).toEqual([{ targetId: 'a', agent: 'claude' }])
+    expect(toggleCandidate([...picks, { targetId: 'a', agent: 'pi' }, { targetId: 'b', agent: 'codex' }], 'a', ['claude']))
+      .toEqual([{ targetId: 'b', agent: 'codex' }])
+    expect(toggleCandidate([], 'a', [])).toEqual([])
   })
 
   it('派发模板包含所选执行方和默认验收人，未选时保留通用分工行', () => {
@@ -305,6 +316,14 @@ describe('交给当前对话安排', () => {
     expect(text).toContain('\n做 k8s 管理\n')
     expect(text).toContain('- hy-Ubuntu26（目标 ssh-93，Agent codex，目录 /root/django，独立工作区，基线 abc123）')
     expect(text).toContain('- WinDev（目标 local，Agent claude')
+    expect(text).not.toContain('原样传入')
+  })
+
+  it('指定模型和推理强度时写进执行方行并提示原样传入', () => {
+    const text = arrangeMessage({ prompt: 'x', worktree: false,
+      workers: [{ label: 'a', targetId: 't', agent: 'codex', cwd: '/p', model: 'gpt-5.2', effort: 'high' }] })
+    expect(text).toContain('- a（目标 t，Agent codex，目录 /p，模型 gpt-5.2，推理强度 high，直接在项目目录）')
+    expect(text).toContain('原样传入')
   })
 
   it('共用目录时写明直接在项目目录', () => {
@@ -325,8 +344,28 @@ describe('执行方会话从列表隐藏', () => {
   })
 })
 
+it('执行方会话按目标、Agent 与会话找到任务名', () => {
+  const tasks = [
+    task({ id: 'a', threadId: 'w1', title: '列出目录' }),
+    task({ id: 'b', threadId: 'w1', workerTargetId: 'other', title: '别的目标' }),
+  ]
+  expect(workerTaskTitle(tasks, 'ssh-93', 'codex', 'w1')).toBe('列出目录')
+  expect(workerTaskTitle(tasks, 'ssh-93', 'claude', 'w1')).toBeNull()
+  expect(workerTaskTitle(tasks, 'ssh-93', 'codex', 'w2')).toBeNull()
+})
+
 it('任务名跳过空的模板前缀行', () => {
   expect(taskTitle('任务：\n\n  实现导出\n分工')).toBe('实现导出')
   expect(taskTitle('任务：修复登录')).toBe('修复登录')
   expect(taskTitle('You are a delegated worker.', ' 导出接口 ')).toBe('导出接口')
+})
+
+describe('workerRowStatus', () => {
+  it('任务结束后按执行方会话实时状态显示', () => {
+    expect(workerRowStatus('interrupted', 'running')).toBe('running')
+    expect(workerRowStatus('completed', 'pending')).toBe('waiting')
+    expect(workerRowStatus('failed', 'idle')).toBe('failed')
+    expect(workerRowStatus('interrupted', null)).toBe('interrupted')
+    expect(workerRowStatus('waiting', 'running')).toBe('waiting')
+  })
 })

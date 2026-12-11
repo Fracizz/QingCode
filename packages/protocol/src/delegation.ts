@@ -1,7 +1,23 @@
 import { isAgentKind, type AgentKind } from './messages'
 import { isAbsoluteTargetPath } from './projectDirs'
-import type { ScheduleAccessMode, ScheduleRuntime } from './schedule'
+import { scheduleAccessModes, type ScheduleAccessMode, type ScheduleRuntime } from './schedule'
 import type { GitRemoteAddress } from './workspace'
+
+/**
+ * 派发可选的访问档位：执行方要自主做完任务，不提供只出计划的 plan 档。pi 按自身配置，没有档位。
+ */
+export function delegationAccessModes(agent: AgentKind): ScheduleAccessMode[] {
+  return scheduleAccessModes(agent).filter((mode) => mode !== 'plan')
+}
+
+/**
+ * 用户没有为执行方选过档位时的缺省：「替我批准」（Codex auto_review、Claude auto），
+ * 执行方自主做完，只有官方审查判为需要确认的操作才停下来等你。完全访问仍须用户确认（R7、R8）。
+ */
+export function defaultDelegationAccess(agent: AgentKind): ScheduleAccessMode | undefined {
+  const modes = delegationAccessModes(agent)
+  return modes.includes('auto') ? 'auto' : modes[0]
+}
 
 export const DELEGATION = {
   run: 'delegation.run',
@@ -135,7 +151,7 @@ export interface DelegationMethods {
 
 export type DelegationBridgeAction =
   | { operation: 'targets' }
-  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; worktree?: { base?: string } }
+  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; worktree?: { base?: string } }
   | { operation: 'read'; id: string }
   | { operation: 'send'; id: string; prompt: string }
   | { operation: 'stop'; id: string }
@@ -146,18 +162,29 @@ export type DelegationBridgeAction =
 /** 派发时可选的短任务名上限（字符）。 */
 export const DELEGATION_TITLE_LIMIT = 80
 
+/** 派发时指定的模型名与推理强度上限（字符）。 */
+export const DELEGATION_MODEL_LIMIT = 200
+
 const bounded = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length <= max && value.trim() !== '' && !value.includes('\0')
 
 export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { operation, target, agent, cwd, prompt, title, id, worktree, requestId, decision } = value as Record<string, unknown>
+  const { operation, target, agent, cwd, prompt, title, model, effort, id, worktree, requestId, decision } = value as Record<string, unknown>
   if (operation === 'targets' || operation === 'list') return { operation }
   if (operation === 'start' && bounded(target, 128) && isAgentKind(agent) &&
       bounded(cwd, 4096) && cwd.trim() === cwd && isAbsoluteTargetPath(cwd) && bounded(prompt, 32000)) {
     // 短任务名用于执行方会话名和界面卡片；控制字符会破坏单行显示，直接拒绝。
     if (title !== undefined && (!bounded(title, DELEGATION_TITLE_LIMIT) || /[\u0000-\u001f\u007f]/.test(title))) return
-    const named = typeof title === 'string' ? { title: title.trim() } : {}
+    // 模型与推理强度按执行方 Agent 的名称原样传递，由目标上的 Agent 校验；缺省跟随执行方配置。
+    for (const option of [model, effort]) {
+      if (option !== undefined && (!bounded(option, DELEGATION_MODEL_LIMIT) || /[\u0000-\u001f\u007f]/.test(option))) return
+    }
+    const named = {
+      ...(typeof title === 'string' ? { title: title.trim() } : {}),
+      ...(typeof model === 'string' ? { model: model.trim() } : {}),
+      ...(typeof effort === 'string' ? { effort: effort.trim() } : {}),
+    }
     if (worktree === undefined) return { operation, target, agent, cwd, prompt, ...named }
     if (!worktree || typeof worktree !== 'object' || Array.isArray(worktree)) return
     const { base } = worktree as Record<string, unknown>

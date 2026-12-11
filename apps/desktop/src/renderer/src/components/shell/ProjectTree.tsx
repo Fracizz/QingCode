@@ -192,6 +192,8 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
   const terminalThread = useTerminalThreadKey(targetId, cwd, active)
+  // 打开派发执行方等不属于已登记项目的会话时，上下文目录不是本项目，选中记录虽保留也不再标为当前。
+  const showingProject = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd)
   const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
     && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalThread !== null
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
@@ -277,7 +279,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
         targetKind={target.kind}
         targetState={targetState}
         active={active}
-        highlighted={active && !hasConversation}
+        highlighted={showingProject && !hasConversation}
         expanded={expanded}
         listId={listId}
         hasRunningSessions={hasRunningSessions}

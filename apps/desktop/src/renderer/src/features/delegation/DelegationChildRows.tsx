@@ -1,17 +1,19 @@
 // 侧栏子行（T55 §12.3）：派出的任务缩进挂在发起它的对话（或项目）下面，点击打开执行方对话。
 import { useShallow } from 'zustand/react/shallow'
 import { FileDiff } from 'lucide-react'
-import { t } from '@qn/codex-client'
+import { t, threadDisplayStatus } from '@qn/codex-client'
 import type { AgentKind } from '@qn/protocol'
 import type { DelegatedTask } from '../../../../shared/backendApi'
 import { AgentIcon } from '../../components/AgentIcon'
 import { targetDisplayName } from '../../components/targetName'
 import { IconButton } from '../../components/ui'
-import { agentLabel } from '../../lib/agents'
+import { agentLabel, sessionKey } from '../../lib/agents'
 import { cn } from '../../lib/cn'
+import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
-import { useAgentTerminalLink } from '../terminal/agentTerminals'
-import { reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread } from './delegationModel'
+import { useAgentTerminalBusy, useAgentTerminalLink, useTerminalSeen, useTerminalStatus } from '../terminal/agentTerminals'
+import { terminalThreadStatus } from '../terminal/terminalStatus'
+import { reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread, workerRowStatus } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
@@ -54,20 +56,25 @@ function DelegationRow({ task }: { task: DelegatedTask }) {
   const openReview = useDelegation((state) => state.openReview)
   const name = target ? targetDisplayName(target) : task.workerTargetId
   const label = `${name} · ${agentLabel(task.agent)}`
+  const status = useWorkerRowStatus(task)
+  // 执行方会话正在主区打开时标为当前行，和普通会话行一致。
+  const current = useCodex((s) => !!task.threadId && s.currentTargetId === task.workerTargetId
+    && s.currentAgent === task.agent && s.currentThreadId === task.threadId)
   return (
     <div className="group/delegation relative flex items-center">
       <button
         type="button"
         disabled={!task.threadId}
         onClick={() => openWorkerThread(task)}
+        aria-current={current ? 'true' : undefined}
         aria-label={t('{worker}：{activity}', { worker: label, activity: taskActivity(task) })}
         className={cn(
           'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-lg py-0.5 pr-2 pl-(--qn-tree-title-start) text-left',
-          'font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
-          task.status === 'waiting' && 'bg-qn-warn/8',
+          'font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+          current ? 'bg-qn-nav-selected' : task.status === 'waiting' ? 'bg-qn-warn/8 hover:bg-qn-hover' : 'hover:bg-qn-hover',
         )}
       >
-        <DelegationStatusIcon status={task.status} size={12} />
+        <DelegationStatusIcon status={status} size={12} />
         <AgentIcon agent={task.agent} size={11} />
         <span className="shrink-0 text-qn-text">{name}</span>
         {/* 平时显示任务名，执行方最近的动作放在提示里；等你处理时直接显示要处理什么。 */}
@@ -84,4 +91,15 @@ function DelegationRow({ task }: { task: DelegatedTask }) {
       )}
     </div>
   )
+}
+
+/** 执行方会话在终端或对话里的实时状态，任务结束后用户接着让它干活时由此显示为运行中或待处理。 */
+function useWorkerRowStatus(task: DelegatedTask): DelegatedTask['status'] {
+  const targetId = task.workerTargetId
+  const threadId = task.threadId ?? ''
+  const link = useAgentTerminalLink(targetId, task.agent, threadId)
+  const busy = useAgentTerminalBusy(targetId, link?.termId)
+  const terminal = terminalThreadStatus(useTerminalStatus(targetId, link?.termId), useTerminalSeen(targetId, link?.termId)) ?? (busy ? 'running' : null)
+  const chat = useCodex((s) => threadId ? threadDisplayStatus(s.sessions[sessionKey(targetId, task.agent)]?.state.threads, threadId) : null)
+  return workerRowStatus(task.status, terminal ?? chat)
 }

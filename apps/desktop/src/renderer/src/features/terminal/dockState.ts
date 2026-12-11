@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
 import type { CodexState } from '../../store/codexState'
 import { normalizeSplits, type SplitGroup } from './terminalSplit'
 
@@ -43,6 +44,15 @@ export function currentTerminalScope(state: CodexState): string {
   return targetId && cwd && threadId
     ? JSON.stringify([targetId, cwd, opening?.agent ?? currentAgent, threadId])
     : terminalScope(targetId, cwd)
+}
+
+/**
+ * 终端对话会盖住主区：从定时任务、派发看板等主区页打开时先切回对话视图，
+ * 免得侧栏仍把那一页标为当前，收起终端后也回到对话而不是旧页面。
+ */
+function showConversationView(): void {
+  const dock = useDock.getState()
+  if (dock.view !== 'chat' && dock.view !== 'preview') dock.setView('chat')
 }
 
 function readOwners(): TerminalOwners {
@@ -116,7 +126,10 @@ export const useTerminalDock = create<{
     const launchId = project.agent
       ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind }) : undefined
     const update = () => {
-      if (project.agent) get().remember(scope, { expanded: true })
+      if (project.agent) {
+        showConversationView()
+        get().remember(scope, { expanded: true })
+      }
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope, ...(launchId ? { launchId } : {}) } }))
     }
     if (get().openScopes.has(scope)) update()
@@ -132,6 +145,7 @@ export const useTerminalDock = create<{
       // 显式打开别处的终端时，在项目草稿页显示这一个标签，避免带进正在看的聊天。
       const latest = useCodex.getState()
       if (sameProject && scope !== currentScope && currentTerminalScope(latest) === currentScope) latest.startDraft()
+      showConversationView()
       get().remember(scope, { activeId: request.termId })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), focusRequest: { ...request, scope } }))
     }

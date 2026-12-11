@@ -75,6 +75,13 @@ export type DelegationCandidate = {
   projects?: { name: string; path: string }[]
 }
 
+/** 「交给当前对话安排」前登记用户为每个执行方确认的访问档位，主控随后派发时按次取用。 */
+export type DelegationGrantParams = {
+  originTargetId: string
+  workers: { targetId: string; agent: AgentKind; access: ScheduleAccessMode }[]
+  fullAccessAcknowledged?: boolean
+}
+
 export type DelegationStartParams = {
   originTargetId: string
   originCwd: string
@@ -83,7 +90,8 @@ export type DelegationStartParams = {
   prompt: string
   /** 1–4 个；cwd 缺省用候选的 mirror.path */
   /** label 为执行方在任务分工里的称呼，缺省用连接名。 */
-  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string }[]
+  /** model / effort 缺省跟随执行方 Agent 配置；effort 只在指定 model 时生效。 */
+  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string; model?: string; effort?: string }[]
   fullAccessAcknowledged?: boolean
   mode: 'worktree' | 'shared'
   /** 仅 worktree 模式；缺省为发起方 HEAD */
@@ -446,6 +454,7 @@ export interface BackendMethods {
   'delegation.dismiss': { params: { id: string; dismissed: boolean }; result: DelegatedTask }
   'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
   'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
+  'delegation.grantAccess': { params: DelegationGrantParams; result: void }
   'delegation.terminalGuide': { params: { targetId: string; termId: string }; result: string }
   'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }
   'delegation.review': { params: { id: string }; result: DelegationReview }

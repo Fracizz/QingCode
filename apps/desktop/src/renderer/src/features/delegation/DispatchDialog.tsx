@@ -1,11 +1,13 @@
 // 派发对话框（T55 §12.3）：写任务、点选执行方卡片、选方式与基线，派发后立即关闭，进度在托盘和侧栏显示。
 // 有发起对话时默认「交给当前对话安排」：主控看得到上下文，由它为每个执行方各写一份说明再派出（参照 Orca 的主控编排）；
 // 「直接派发」把原文发给每个执行方，backend 会附上各自的身份与分工提示。
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Check, ChevronDown, ChevronRight, FileText, FolderGit2, GitBranch, MessagesSquare, RefreshCw, Send } from 'lucide-react'
 import { projectPathKey, t } from '@qn/codex-client'
-import { scheduleAccessModes, type ScheduleAccessMode } from '@qn/protocol'
+import { delegationAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate } from '../../../../shared/backendApi'
+import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
+import { modelOptionsFor, useScheduleModels } from '../schedule/useScheduleModels'
 import { AgentIcon } from '../../components/AgentIcon'
 import { StatusDot } from '../../components/StatusDot'
 import { targetDisplayName } from '../../components/targetName'
@@ -23,12 +25,16 @@ import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { accessLabels } from '../schedule/scheduleApi'
 import {
-  arrangeMessage, candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, pickKey, problemLabel, shortSha, togglePick, worktreeAvailable,
+  arrangeMessage, candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, pickKey, problemLabel, shortSha, toggleCandidate, togglePick,
+  pickAccess, worktreeAvailable,
   MAX_DISPATCH_WORKERS, type DispatchPick,
 } from './delegationModel'
 import { useDelegation, type DispatchRequest } from './delegationStore'
 
 type Mode = 'worktree' | 'shared'
+/** 每个执行方的模型与推理强度；空串表示跟随执行方 Agent 配置。 */
+type PickModel = { model: string; effort: string }
+const NO_MODEL: PickModel = { model: '', effort: '' }
 type Route = 'arrange' | 'direct'
 
 /** 终端刚切到前台时还没登记输入框，等两帧再填。 */
@@ -50,6 +56,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const [picks, setPicks] = useState<DispatchPick[]>([])
   const [directories, setDirectories] = useState<Record<string, string>>({})
   const [accessModes, setAccessModes] = useState<Record<string, ScheduleAccessMode>>({})
+  const [pickModels, setPickModels] = useState<Record<string, PickModel>>({})
   const [mode, setMode] = useState<Mode>('worktree')
   const [advanced, setAdvanced] = useState(false)
   const [base, setBase] = useState('')
@@ -93,8 +100,9 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     const candidate = choices.find(({ targetId }) => targetId === pick.targetId)
     const agent = candidate?.agents.find((entry) => entry.agent === pick.agent)
     if (!candidate?.mirror || !candidateUsable(candidate) || !agent) return []
-    const access = scheduleAccessModes(pick.agent).length ? accessModes[pickKey(pick)] ?? agent.access : undefined
-    return [{ ...pick, cwd: candidate.mirror.path, ...(access ? { access } : {}) }]
+    const access = delegationAccessModes(pick.agent).length ? pickAccess(pick.agent, accessModes[pickKey(pick)] ?? agent.access) : undefined
+    const { model, effort } = pickModels[pickKey(pick)] ?? NO_MODEL
+    return [{ ...pick, cwd: candidate.mirror.path, ...(access ? { access } : {}), ...(model ? { model } : {}), ...(model && effort ? { effort } : {}) }]
   })
   const fullAccess = workers.some(({ access }) => access === 'fullAccess')
   const canWorktree = worktreeAvailable(choices, picks)
@@ -122,9 +130,18 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   }
 
   const sendToConversation = async () => {
+    // 先登记你为每个执行方确认的档位，主控随后派到这些执行方时按次取用；主控自己不能指定档位。
+    const granted = workers.flatMap(({ targetId, agent, access }) => access ? [{ targetId, agent, access }] : [])
+    if (granted.length) {
+      await call('delegation.grantAccess', {
+        originTargetId: request.targetId, workers: granted, ...(fullAccess ? { fullAccessAcknowledged: true } : {}),
+      })
+    }
     const text = arrangeMessage({
       prompt: prompt.trim(),
-      workers: workers.map(({ targetId, agent, cwd }, index) => ({ label: labels[index]!, targetId, agent, cwd })),
+      workers: workers.map(({ targetId, agent, cwd, model, effort }, index) => ({
+        label: labels[index]!, targetId, agent, cwd, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+      })),
       worktree: effectiveMode === 'worktree',
       ...(effectiveMode === 'worktree' && base.trim() ? { base: base.trim() } : {}),
     })
@@ -206,7 +223,8 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
           <button type="button" className="qn-button-subtle" disabled={busy} onClick={onClose}>{t('取消')}</button>
           <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy || workers.length !== picks.length} onClick={() => void submit()}>
             {busy ? <Spinner /> : arrange ? <MessagesSquare size={14} aria-hidden /> : <Send size={14} aria-hidden />}
-            {arrange ? request.terminalId ? t('填入终端') : t('交给当前对话')
+            {arrange ? request.terminalId ? fullAccess ? t('以完全访问填入终端') : t('填入终端')
+              : fullAccess ? t('以完全访问交给当前对话') : t('交给当前对话')
               : fullAccess ? t('以完全访问派发') : picks.length > 1 ? t('派发给 {count} 个执行方', { count: picks.length }) : t('派发')}
           </button>
         </div>
@@ -290,7 +308,10 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
             {candidates && candidates.length > 0 && (
               <div className="grid gap-2 sm:grid-cols-2">
                 {choices.map((candidate) => (
-                  <CandidateCard key={candidate.targetId} candidate={candidate} picks={picks} accessModes={accessModes} showAccess={!arrange}
+                  <CandidateCard key={candidate.targetId} candidate={candidate} picks={picks} accessModes={accessModes}
+                    models={pickModels}
+                    onModel={(pick, value) => setPickModels((current) => ({ ...current, [pickKey(pick)]: value }))}
+                    onToggleCard={(available) => setPicks((current) => toggleCandidate(current, candidate.targetId, available))}
                     directory={directories[candidate.targetId] ?? ''}
                     onDirectory={(path) => {
                       setDirectories((current) => ({ ...current, [candidate.targetId]: path }))
@@ -351,16 +372,19 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   )
 }
 
-function CandidateCard({ candidate, picks, directory, accessModes, showAccess, onDirectory, onAccess, onToggle }: {
+function CandidateCard({ candidate, picks, directory, accessModes, models, onDirectory, onAccess, onModel, onToggle, onToggleCard }: {
   candidate: DelegationCandidate
   picks: readonly DispatchPick[]
   directory: string
   accessModes: Partial<Record<string, ScheduleAccessMode>>
   /** 交给主控安排时档位按派发设置，不在这里选。 */
-  showAccess: boolean
   onDirectory: (path: string) => void
+  models: Partial<Record<string, PickModel>>
   onAccess: (pick: DispatchPick, access: ScheduleAccessMode) => void
+  onModel: (pick: DispatchPick, value: PickModel) => void
   onToggle: (pick: DispatchPick) => void
+  /** 点卡片空白处：整张卡选中或取消，参数为可选的 Agent。 */
+  onToggleCard: (available: AgentKind[]) => void
 }) {
   const target = useTargets((state) => state.targets.find((item) => item.id === candidate.targetId))
   const name = target ? targetDisplayName(target) : candidate.name
@@ -369,10 +393,18 @@ function CandidateCard({ candidate, picks, directory, accessModes, showAccess, o
   const selected = picks.some((pick) => pick.targetId === candidate.targetId)
   // 目标机上确认没装或没登录的 Agent 不让选，免得派发后才失败。
   const statuses = useCodex((state) => state.agents[candidate.targetId])
+  const available = candidate.agents.map(({ agent }) => agent).filter((agent) => statuses?.[agent]?.state !== 'unavailable')
+  const clickable = usable && (selected || available.length > 0)
+  // 卡片空白处可整张点选；内部的选择框、按钮自行处理点击。Select 弹层经 portal 渲染，React 事件仍会冒泡到这里，按 DOM 包含关系排除。
+  const onCardClick = (event: MouseEvent<HTMLDivElement>) => {
+    const node = event.target as HTMLElement
+    if (!clickable || !event.currentTarget.contains(node) || node.closest('button, input, select, textarea, a, [role="combobox"], [role="listbox"]')) return
+    onToggleCard(available)
+  }
   // 选中用中性填充加对勾表达，不用强调色描边（桌面 UI 规范：无边框优先、品牌色只标当前上下文）。
   return (
-    <div className={cn('rounded-xl px-3 py-2.5 transition-colors',
-      selected ? 'bg-qn-segment-track' : 'bg-qn-segment-track/45', !usable && 'opacity-60')}>
+    <div onClick={onCardClick} className={cn('rounded-xl px-3 py-2.5 transition-colors',
+      selected ? 'bg-qn-segment-track' : 'bg-qn-segment-track/45', clickable && !selected && 'hover:bg-qn-segment-track/75', !usable && 'opacity-60')}>
       <div className="flex min-w-0 items-center gap-2">
         <StatusDot className={candidate.ready ? 'bg-qn-ok' : 'bg-qn-dim'} title={candidate.ready ? t('已连接') : t('未连接')} />
         <span className={cn('min-w-0 truncate text-qn-text', selected ? 'font-semibold' : 'font-medium')}>{name}</span>
@@ -421,18 +453,59 @@ function CandidateCard({ candidate, picks, directory, accessModes, showAccess, o
           })}
         </div>
       )}
-      {showAccess && picks.filter((pick) => pick.targetId === candidate.targetId && scheduleAccessModes(pick.agent).length).map((pick) => {
-        const access = accessModes[pickKey(pick)] ?? candidate.agents.find(({ agent }) => agent === pick.agent)?.access ?? 'default'
+      {picks.filter((pick) => pick.targetId === candidate.targetId).map((pick) => {
+        const access = pickAccess(pick.agent, accessModes[pickKey(pick)] ?? candidate.agents.find(({ agent }) => agent === pick.agent)?.access) ?? 'default'
         return (
-          <div key={pickKey(pick)} className="mt-2 flex min-w-0 items-center gap-2">
-            <span className="flex shrink-0 items-center gap-1 text-ui-sm text-qn-muted"><AgentIcon agent={pick.agent} size={11} />{t('访问')}</span>
-            <Select className="min-w-0 flex-1" aria-label={t('{agent} 的访问档位', { agent: agentLabel(pick.agent) })}
-              value={access}
-              options={scheduleAccessModes(pick.agent).map((mode) => ({ value: mode, label: accessLabels[mode] }))}
-              onValueChange={(mode) => onAccess(pick, mode as ScheduleAccessMode)} />
+          <div key={pickKey(pick)} className="mt-2 space-y-1.5">
+            <PickModelRow pick={pick} value={models[pickKey(pick)] ?? NO_MODEL} onChange={(value) => onModel(pick, value)} />
+            {delegationAccessModes(pick.agent).length > 0 && (
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="flex shrink-0 items-center gap-1 text-ui-sm text-qn-muted"><AgentIcon agent={pick.agent} size={11} />{t('访问')}</span>
+                <Select className="min-w-0 flex-1" aria-label={t('{agent} 的访问档位', { agent: agentLabel(pick.agent) })}
+                  value={access}
+                  options={delegationAccessModes(pick.agent).map((mode) => ({ value: mode, label: accessLabels[mode] }))}
+                  onValueChange={(mode) => onAccess(pick, mode as ScheduleAccessMode)} />
+              </div>
+            )}
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** 执行方的模型与推理强度；模型表沿用定时任务的缓存与按需加载。 */
+function PickModelRow({ pick, value, onChange }: { pick: DispatchPick; value: PickModel; onChange: (value: PickModel) => void }) {
+  const { models, loading } = useScheduleModels(pick.targetId, pick.agent)
+  const options = modelOptionsFor(models, value.model || null)
+  const selected = models.find((item) => item.model === value.model)
+  // 未选模型时按默认模型列出档位，选了档位再把默认模型一并带上，免得只想调强度还得先选模型。
+  const fallback = models.find((item) => item.isDefault)
+  const efforts = (selected ?? (value.model ? undefined : fallback))?.efforts ?? []
+  const name = agentLabel(pick.agent)
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <AgentIcon agent={pick.agent} size={11} className="shrink-0" />
+      <Select className="min-w-0 flex-[3]" aria-label={t('{agent} 的模型', { agent: name })} value={value.model}
+        placeholder={loading ? t('正在加载模型…') : t('跟随 Agent 配置')}
+        disabled={!options.length && !value.model}
+        options={[
+          { value: '', label: t('跟随 Agent 配置') },
+          ...options.map((item) => ({
+            value: item.model,
+            label: <span className="block truncate">{t(item.displayName)}</span>,
+            description: localizeModelDescription(item.description),
+          })),
+          ...(value.model && !selected ? [{ value: value.model, label: <span className="block truncate">{value.model}</span> }] : []),
+        ]}
+        onValueChange={(model) => onChange({ model, effort: '' })} />
+      <Select className="min-w-0 flex-[2]" aria-label={t('{agent} 的推理强度', { agent: name })} value={value.effort}
+        placeholder={t('跟随模型默认')} disabled={!efforts.length}
+        options={[
+          { value: '', label: t('跟随模型默认') },
+          ...efforts.map((item) => ({ value: item.value, label: effortLabel(item.value), description: effortHint(item.value, item.description) })),
+        ]}
+        onValueChange={(effort) => onChange({ model: value.model || (effort ? fallback?.model ?? '' : ''), effort })} />
     </div>
   )
 }

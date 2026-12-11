@@ -19,6 +19,8 @@ import { SessionStatusBadge } from './SessionStatusBadge'
 import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
 import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
 import { useTerminalDock } from '../../features/terminal/dockState'
+import { workerTaskTitle } from '../../features/delegation/delegationModel'
+import { useDelegation } from '../../features/delegation/delegationStore'
 
 const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
@@ -80,7 +82,9 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const status = useCodex((s) => targetId && threadId
     ? threadDisplayStatus(s.sessions[sessionKey(targetId, agent)]?.state.threads, threadId, thread?.activity)
     : 'idle')
-  const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
+  // 派发执行方的会话常在别的目录（独立工作区或未展开的项目），当前列表里没有它时用任务名。
+  const workerTitle = useDelegation((s) => targetId && threadId ? workerTaskTitle(Object.values(s.tasks), targetId, agent, threadId) : null)
+  const title = localName ?? thread?.title ?? workerTitle ?? (threadId ? t('未命名对话') : t('新对话'))
   const terminalLink = useAgentTerminalLink(targetId ?? '', agent, threadId ?? '')
   // 来自终端、CLI 已退出的会话没有进程占用，续接原会话即可，不必分支。
   const terminalExited = useThreadPrefs((s) => !terminalLink && targetId && key ? s.byTarget[targetId]?.terminal?.[key] === true : false)

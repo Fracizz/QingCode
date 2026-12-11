@@ -186,7 +186,7 @@ function BoardCard({ task, tasks, now, project, worker }: {
       <p className="mt-1 flex min-w-0 items-center gap-1 text-ui-xs text-qn-muted">
         <FolderGit2 size={12} className="shrink-0" aria-hidden /><span className="truncate">{project}</span>
       </p>
-      <p className="mt-1.5 line-clamp-2 text-qn-text" data-qn-tip={task.prompt}>{task.prompt}</p>
+      <p className="mt-1.5 line-clamp-2 text-qn-text" data-qn-tip={task.prompt} data-qn-tip-align="start" data-qn-tip-size="compact">{task.prompt}</p>
       <p className={cn('mt-1 line-clamp-2', waiting ? 'text-qn-warn' : task.status === 'failed' ? 'text-qn-danger' : 'text-qn-muted')}>
         {taskActivity(task)}
       </p>
