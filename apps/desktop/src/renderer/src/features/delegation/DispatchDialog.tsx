@@ -3,7 +3,7 @@
 // 没有可安排的对话时才回退为把原文发给每个执行方，backend 会附上各自的身份与分工提示。
 // 任务框预置「任务 / 分工」骨架，分工行随所选执行方自动增减。
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent } from 'react'
-import { Check, ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, ImagePlus, MessagesSquare, RefreshCw, Send, SquareTerminal, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, FolderGit2, GitBranch, ImagePlus, MessagesSquare, RefreshCw, Send, SquareTerminal, X, Zap } from 'lucide-react'
 import { modelSpeedOptions, projectPathKey, t } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, delegationAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate, DelegationStartParams } from '../../../../shared/backendApi'
@@ -21,7 +21,6 @@ import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 import { useTerminalDock } from '../terminal/dockState'
 import { fillProjectTerminal } from '../composer/projectMention'
-import { WebLink } from '../files/LinkMenu'
 import { openSettings } from '../settings/dialogState'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -460,19 +459,13 @@ function DispatchConnections({ candidates }: { candidates: readonly DelegationCa
   const targets = useTargets((state) => state.targets)
   const labels = {
     local: t('本机连接'),
-    'agent-cli-x': t('使用 Agent CLI X'),
-    ssh: t('普通 SSH'),
-    'on-dispatch': t('派发时确认连接方式'),
+    direct: t('TLS 直连'),
+    ssh: t('SSH'),
+    'on-dispatch': t('派发时临时建立 SSH 通道'),
   }
   return (
     <section aria-label={t('派发连接')} className="rounded-lg bg-qn-panel px-3 py-2 text-ui-sm">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="text-ui-md font-medium text-qn-text">{t('派发连接')}</span>
-        <WebLink href="https://github.com/Fracizz/agent-cli-x" withMenu={false} external
-          className="inline-flex items-center gap-1 text-qn-accent underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
-          {t('Agent CLI X 开源项目')}<ExternalLink size={12} aria-hidden />
-        </WebLink>
-      </div>
+      <span className="text-ui-md font-medium text-qn-text">{t('派发连接')}</span>
       {candidates.length > 0 ? (
         <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-qn-muted" aria-live="polite">
           {candidates.map(({ targetId, name }) => {

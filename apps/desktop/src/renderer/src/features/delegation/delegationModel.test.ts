@@ -465,15 +465,12 @@ describe('任务详情', () => {
     expect(taskDetailRows(task({ status: 'running', result: '上一轮的结果' }), 1).progress).toEqual([])
   })
 
-  it('总览显示派发时的实际连接与回退原因', () => {
+  it('总览显示派发时的实际连接', () => {
     const route = (dispatchRoute: DelegatedTask['dispatchRoute']) =>
       taskDetailRows(task({ status: 'completed', dispatchRoute }), 1).fields.find((row) => row.key === 'dispatchRoute')?.value
     expect(route('local')).toBe('本机连接')
-    expect(route('ssh')).toBe('普通 SSH')
-    expect(route('agent-cli-x')).toBe('Agent CLI X')
-    expect(route('agent-cli-x-bundled')).toBe('内置 Agent CLI X')
-    expect(route('ssh-fallback')).toBe('Agent CLI X 转发不可用，已使用普通 SSH')
-    expect(route('no-peer')).toContain('未匹配到此主机的 peer')
+    expect(route('ssh')).toBe('SSH')
+    expect(route('direct')).toBe('TLS 直连')
     expect(route(undefined)).toBeUndefined()
   })
 })

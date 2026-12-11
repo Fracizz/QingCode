@@ -23,7 +23,6 @@ beforeEach(() => {
   execFileSync('git', ['init', '--quiet', root])
   vi.stubEnv('QINGCODE_PACKAGE_CHANNEL', undefined)
   vi.stubEnv('QINGCODE_PACKAGE_BASE_VERSION', undefined)
-  vi.stubEnv('QINGCODE_PACKAGE_AGENT_CLI_X', undefined)
 })
 
 afterEach(() => {
@@ -94,16 +93,6 @@ test('内置 Server 使用安装包的最终发行版本并保留构建哈希', 
   expect(result.version).toBe(manifest.runtimeVersion)
   // 构建时间回填在哈希之后，Server 自报的值须与清单一致，目标机才能据此判断构建先后。
   expect(result.builtAt).toBe(manifest.builtAt)
-})
-
-test('Windows 安装包拒绝未通过校验的 Agent CLI X 二进制', async () => {
-  const binary = join(root, 'agent-cli-x.exe')
-  writeFileSync(binary, 'unexpected content')
-  vi.stubEnv('QINGCODE_PACKAGE_AGENT_CLI_X', binary)
-  await expect(packageConfig({ projectDir }, undefined, 1000).afterPack({
-    appOutDir: join(root, 'win-unpacked'), electronPlatformName: 'win32',
-    packager: { appInfo: { version: '0.0.7' }, getResourcesDir: (dir: string) => join(dir, 'resources') },
-  })).rejects.toThrow('SHA-256 verification failed')
 })
 
 test('延续源清单中已有的 Beta 版本，并允许无 GitHub origin 的本地构建', () => {

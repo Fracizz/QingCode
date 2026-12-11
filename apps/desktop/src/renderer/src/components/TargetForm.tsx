@@ -37,8 +37,6 @@ type Draft = {
   remember: boolean
   agentProjects: boolean
   projectTrustRoot: string
-  useAgentCliX: boolean
-  agentCliXPeer: string
 }
 
 const emptyDraft: Draft = {
@@ -54,8 +52,6 @@ const emptyDraft: Draft = {
   remember: true,
   agentProjects: false,
   projectTrustRoot: '',
-  useAgentCliX: true,
-  agentCliXPeer: '',
 }
 
 function draftFrom(target: SshTarget): Draft {
@@ -69,8 +65,6 @@ function draftFrom(target: SshTarget): Draft {
     keyPath: target.auth.kind === 'key' ? target.auth.keyPath : '',
     agentProjects: target.agentProjects?.enabled === true,
     projectTrustRoot: target.agentProjects?.trustRoot ?? '',
-    useAgentCliX: target.agentCliXPeer !== false,
-    agentCliXPeer: target.agentCliXPeer || '',
   }
 }
 
@@ -219,7 +213,6 @@ export function TargetForm({
       port,
       username: draft.username.trim() || 'root',
       auth,
-      ...(draft.useAgentCliX ? (draft.agentCliXPeer.trim() ? { agentCliXPeer: draft.agentCliXPeer.trim() } : {}) : { agentCliXPeer: false as const }),
       agentProjects: {
         enabled: draft.agentProjects,
         ...(draft.projectTrustRoot.trim() ? { trustRoot: draft.projectTrustRoot.trim() } : {}),
@@ -353,18 +346,9 @@ export function TargetForm({
     }
   }
 
-  const describeProbe = ({ os, nodeVersion, sshRoute }: TargetProbe) => {
-    const detail = {
-      'agent-cli-x': 'Agent CLI X',
-      'agent-cli-x-bundled': t('内置 Agent CLI X'),
-      'ssh-fallback': t('Agent CLI X 不可用，改用 SSH'),
-      missing: t('本机未找到 Agent CLI X，已使用 SSH'),
-      'no-peer': t('Agent CLI X 已就绪，未匹配到此主机的 peer，已使用 SSH'),
-      'peers-unavailable': t('无法读取 Agent CLI X 的 peer 列表，已使用 SSH'),
-    }
-    const summary = t('连接成功：{os} · Node {version}', { os, version: translateMessage(nodeVersion) })
-    return sshRoute ? `${summary} · ${detail[sshRoute]}` : summary
-  }
+  const describeProbe = ({ os, nodeVersion }: TargetProbe) => t('连接成功：{os} · Node {version}', {
+    os, version: translateMessage(nodeVersion),
+  })
 
   const runTest = async () => {
     setError(null)
@@ -590,17 +574,6 @@ export function TargetForm({
               onChange={(e) => patch({ host: e.target.value })} />
             <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={draft.port}
               onChange={(e) => patch({ port: e.target.value })} />
-          </div>
-          <div className="space-y-1.5 rounded-lg bg-qn-inset px-3 py-2.5">
-            <Checkbox checked={draft.useAgentCliX} onChange={(value) => patch({ useAgentCliX: value })} disabled={busy !== null}>
-              {t('优先使用 Agent CLI X')}
-            </Checkbox>
-            {draft.useAgentCliX && (
-              <FormField label={t('Peer 名称（可选）')} hint={t('留空按主机地址匹配本机已登记的 peer。中转不可用时改用 SSH。')}>
-                {(control) => <input {...control} className="qn-input" value={draft.agentCliXPeer} maxLength={128}
-                  onChange={(event) => patch({ agentCliXPeer: event.target.value })} />}
-              </FormField>
-            )}
           </div>
           <input className="qn-input" placeholder={t('用户名')} value={draft.username}
             onChange={(e) => patch({ username: e.target.value })} />

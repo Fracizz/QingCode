@@ -1,15 +1,13 @@
 // 跨目标派发（T55）界面文案的英文对照。
 export default {
   '派发连接': 'Dispatch connections',
-  'Agent CLI X 开源项目': 'Agent CLI X on GitHub',
   '选择执行方后显示连接方式': 'Select workers to see how they connect.',
   '本机连接': 'Local connection',
-  '使用 Agent CLI X': 'Using Agent CLI X',
-  '普通 SSH': 'Standard SSH',
-  '派发时确认连接方式': 'Connection determined at dispatch',
+  'TLS 直连': 'Direct TLS',
+  'SSH': 'SSH',
+  '派发时临时建立 SSH 通道': 'Temporary SSH channel at dispatch',
   '连接方式未知': 'Connection type unknown',
   '派发时连接': 'Connection at dispatch',
-  'Agent CLI X 转发不可用，已使用普通 SSH': 'Agent CLI X forwarding was unavailable. Used standard SSH.',
   '工作方式': 'Where changes go',
   '把改动留在执行机（推荐）': 'Keep changes on worker (recommended)',
   '在执行机另建工作区。审阅通过后，可把改动应用到执行机的分支。': 'Work in a separate workspace on the worker. Review the changes here, then apply them to a branch on the worker.',
