@@ -153,6 +153,27 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   return { ok: true, method }
 }
 
+const DELEGATION_TITLE_LIMIT = 80
+const FINISHED_DELEGATION = new Set(['completed', 'failed', 'interrupted'])
+// 手机卡片只用到这些字段；任务原文、结果、错误、工作区与发起会话都留在电脑上。
+const MOBILE_DELEGATION_FIELDS = ['id', 'agent', 'cwd', 'status', 'updatedAt', 'workerTargetId', 'threadId', 'termId', 'activity', 'pendingApproval', 'dismissed'] as const
+
+/** 派发任务给手机的投影：标题缺省时取任务原文第一行（≤80 字符），不带原文本身。 */
+export function mobileDelegationTask(value: unknown): JsonRecord | null {
+  if (!isRecord(value) || typeof value.id !== 'string') return null
+  const task = pickFields(value, [...MOBILE_DELEGATION_FIELDS])
+  const title = typeof value.title === 'string' && value.title.trim() ? value.title.trim()
+    : typeof value.prompt === 'string' ? value.prompt.trim().split('\n')[0] ?? '' : ''
+  task.title = Array.from(title).slice(0, DELEGATION_TITLE_LIMIT).join('')
+  return task
+}
+
+/** delegation.list 给手机：只列未结束的任务，已结束的由 delegation.changed 推送一次终态后从卡片移除。 */
+export function mobileDelegationList(value: unknown): JsonRecord[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => isRecord(item) && !FINISHED_DELEGATION.has(String(item.status)) ? mobileDelegationTask(item) ?? [] : [])
+}
+
 /** 主机指纹确认只能发生在电脑端；手机只收到不含 promptId 的提示。 */
 export function mobileEventFromRouter(name: string, payload: unknown): GatewayEvent | null {
   // 点对点回复由 router 匹配请求归属后直接投递，旁路只转发通知和审批。
@@ -162,6 +183,10 @@ export function mobileEventFromRouter(name: string, payload: unknown): GatewayEv
   // 桌面终端由网关另行按设备分发，定时任务管理事件只供电脑版使用。
   if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' &&
     (payload.name.startsWith('term.') || payload.name === 'schedule.changed')) return null
+  if (name === 'delegation.changed') {
+    const task = isRecord(payload) ? mobileDelegationTask(payload.task) : null
+    return task ? { name, payload: { task } } : null
+  }
   if (FORWARDED_EVENTS.has(name)) return { name, payload }
   if (name === 'hostKey.prompt') {
     const source = isRecord(payload) ? payload : {}
