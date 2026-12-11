@@ -8,7 +8,7 @@ import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
-import { openOriginConversation, useDelegation } from '../delegation/delegationStore'
+import { openOriginConversation, openWorkerThread, useDelegation } from '../delegation/delegationStore'
 import { openAgentTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
@@ -146,6 +146,85 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 派发在原终端失效后只续接一次，之后重复查看同一标签', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const terminals = useAgentTerminals.getState()
+  const delegation = useDelegation.getState()
+  const task = {
+    id: 'task', agent: 'claude', cwd: 'C:\\repo', status: 'completed', turns: 1, createdAt: 1, updatedAt: 1,
+    originTargetId: 'local', workerTargetId: 'host', prompt: 'check', threadId: 'sid', termId: 'old',
+  } as const
+  const resumed: TermInfo = {
+    termId: 'resumed', cwd: 'c:/repo', shell: 'powershell', args: [], pid: 1,
+    backend: 'conpty', supportsResize: true, alive: true, lastSeq: 1,
+    cols: 80, rows: 24, startedAt: 1, agent: { kind: 'claude', sessionId: 'sid', from: 'sid' },
+  }
+  const remote: TermInfo[] = [{ ...resumed, termId: 'old', agent: { kind: 'claude', sessionId: 'other' } }]
+  let finishOpen!: () => void
+  const opening = new Promise<void>((resolve) => { finishOpen = resolve })
+  request.mockImplementation(async (_targetId, method) => {
+    if (method === 'term.list') return { terminals: [...remote] }
+    if (method === 'term.open') {
+      await opening
+      remote.push(resumed)
+      return resumed
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: 'host', currentCwd: task.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ selectedId: 'host', states: { host: { id: 'host', state: 'ready' } } })
+  useTerminalDock.setState({ openScopes: new Set(), preferences: {}, owners: {} })
+  useAgentTerminals.setState({ links: {}, entries: {} })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const opens = () => request.mock.calls.filter(([, method]) => method === 'term.open')
+  const scope = terminalScope('host', task.cwd)
+
+  try {
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    await act(() => openWorkerThread(task))
+    expect(opens()).toEqual([['host', 'term.open', { cwd: task.cwd, agent: { kind: 'claude', from: 'sid' } }]])
+    await act(() => openWorkerThread(task))
+    expect(opens()).toHaveLength(1)
+    await act(async () => {
+      finishOpen()
+      await vi.dynamicImportSettled()
+    })
+    const screen = '[data-terminal-input][aria-hidden="false"]'
+    const terminal = host.querySelector(screen)
+    expect(terminal).not.toBeNull()
+    expect(useTerminalDock.getState().preferences[scope]?.activeId).toBe(resumed.termId)
+
+    await act(() => dock.close())
+    // 模拟切回目标时关联还没刷新，只能从目标终端列表匹配会话。
+    await act(() => useAgentTerminals.setState({ links: {}, entries: {} }))
+    await act(() => openWorkerThread(task))
+    await act(() => openWorkerThread({ ...task, termId: undefined }))
+    expect(useTerminalDock.getState().preferences[scope]?.activeId).toBe(resumed.termId)
+    expect(host.querySelector(screen)).toBe(terminal)
+    expect(opens()).toHaveLength(1)
+
+    await act(() => dock.close())
+    remote[1] = { ...resumed, alive: false, exit: { code: 0, signal: null, reason: 'hibernated' } }
+    await act(() => openWorkerThread({ ...task, termId: undefined }))
+    expect(useTerminalDock.getState().preferences[scope]?.activeId).toBe(resumed.termId)
+    expect(opens()).toHaveLength(1)
+  } finally {
+    finishOpen()
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(terminals, true)
+    useDelegation.setState(delegation, true)
     request.mockReset()
     vi.unstubAllGlobals()
   }

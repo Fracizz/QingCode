@@ -189,7 +189,7 @@ export function Sidebar({
   const terminalExpanded = useTerminalDockExpanded()
   const dockView = useDock((s) => s.view)
   const schedulesView = dockView === 'schedules' && !terminalExpanded
-  const boardView = dockView === 'delegations' && !terminalExpanded
+  const boardView = dockView === 'delegations'
   // 派发看板：开启派发或已有任务时才显示入口，徽标是需要你处理的任务数。
   const showBoard = useDelegation((s) => s.settings.enabled || Object.keys(s.tasks).length > 0)
   const boardAttentionCount = useDelegation((s) => boardAttention(Object.values(s.tasks)))

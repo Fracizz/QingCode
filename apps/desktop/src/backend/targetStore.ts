@@ -13,7 +13,7 @@ import {
 } from '../shared/backendApi'
 import { isTargetNote } from '../shared/targetNote'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
-import { parseAgentProjectAccess } from './targetInput'
+import { parseAgentCliXPeer, parseAgentProjectAccess } from './targetInput'
 
 const TARGETS_FILE = 'targets.json'
 
@@ -39,6 +39,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
   if (!auth) return null
   const direct = parseSshDirect(x.direct)
   const agentProjects = parseAgentProjectAccess(x.agentProjects)
+  const agentCliXPeer = parseAgentCliXPeer(x.agentCliXPeer)
   const note = isTargetNote(x.note) ? x.note.trim() : ''
   // 只保留已知字段，避免把旧版本残留的密码写回磁盘。
   return {
@@ -50,6 +51,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
     port: x.port,
     username: x.username,
     auth,
+    ...(agentCliXPeer !== undefined ? { agentCliXPeer } : {}),
     ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
     ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
@@ -144,6 +146,7 @@ export function upsertTarget(
     port: input.port,
     username: input.username,
     auth: input.auth,
+    ...(input.agentCliXPeer !== undefined ? { agentCliXPeer: input.agentCliXPeer } : {}),
     ...(enabled !== undefined ? { enabled } : {}),
     ...(autoConnectOnStartup !== undefined ? { autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),

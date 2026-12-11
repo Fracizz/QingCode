@@ -2,7 +2,10 @@
 import { AGENT_CAPABILITIES, defaultDelegationAccess, delegationAccessModes, isTerminalDelegationStatus, type AgentKind, type DelegationApprovalKind, type DelegationPendingApproval, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
 import { formatDuration, projectPathKey, t } from '@qn/codex-client'
 import type { DelegatedTask, DelegationCandidate, DelegationReviewFile, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
+import { canReview, delegationNeedsAttention } from '../../../../shared/delegationAttention'
 import { markdownToPlainText } from '../../lib/markdown'
+
+export { canReview }
 
 export const DELEGATION_AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 export const MAX_RUNNING_RANGE = [1, 8] as const
@@ -191,13 +194,14 @@ export type ArrangeWorker = { label: string; targetId: string; agent: AgentKind;
  * 「交给当前对话安排」发给主控的消息：主控看得到对话上下文，由它为每个执行方各写一份说明再用派发工具派出，
  * 避免同一份分工正文原样发给所有执行方、执行方看不到背景。用户以自己的身份发出，按界面语言书写。
  */
-export function arrangeMessage({ prompt, workers, worktree, base }: {
+export function arrangeMessage({ prompt, workers, worktree, base, worker }: {
   prompt: string
   workers: readonly ArrangeWorker[]
   worktree: boolean
   base?: string
+  worker?: boolean
 }): string {
-  const place = worktree
+  const place = worker ? t('独立工作区，在执行机完成') : worktree
     ? base ? t('独立工作区，基线 {base}', { base }) : t('独立工作区，基线为当前提交')
     : t('直接在项目目录')
   return [
@@ -219,7 +223,8 @@ export function arrangeMessage({ prompt, workers, worktree, base }: {
     ...(workers.some(({ model }) => model) ? [t('指定了模型或推理强度的执行方，派发时请原样传入对应参数。')] : []),
     ...(workers.some(({ serviceTier }) => serviceTier) ? [t('指定了速度档位的执行方，派发时请把档位 ID 原样传给 serviceTier（CLI 为 --service-tier）。')] : []),
     // 基线已由桌面传到各执行方；主控不带基线会按执行方自己的 HEAD 建工作区，补丁就对不上。
-    ...(worktree && base ? [t('独立工作区派发时请带上基线 {base}，执行方仓库已有这个提交。', { base })] : []),
+    ...(worker ? [t('派发时使用 --worktree worker，终端工具传入 worktree.delivery = worker。省略基线，使用执行机当前分支。')]
+      : worktree && base ? [t('独立工作区派发时请带上基线 {base}，执行方仓库已有这个提交。', { base })] : []),
   ].join('\n')
 }
 
@@ -348,11 +353,6 @@ export function traySummary(tasks: readonly DelegatedTask[]): TraySummary {
   return summary
 }
 
-/** 有独立工作区记录、已结束、且不是已知没有改动的任务才能审阅。 */
-export function canReview(task: DelegatedTask): boolean {
-  return !!task.worktree && isTerminalDelegationStatus(task.status) && task.changes !== 0 && !!task.worktree.path
-}
-
 /** 托盘和侧栏的审阅入口：有改动时叫「审阅改动」，没有改动但工作区还在时用于清理。 */
 export function reviewEntry(task: DelegatedTask): 'review' | 'cleanup' | null {
   if (canReview(task)) return 'review'
@@ -361,7 +361,7 @@ export function reviewEntry(task: DelegatedTask): 'review' | 'cleanup' | null {
 
 /** 应用改动还需要知道发起方项目目录；Agent 经 CLI 派发的旧任务没有，只能审阅。 */
 export function canApply(task: DelegatedTask): boolean {
-  return canReview(task) && !!task.originCwd
+  return canReview(task) && !!(task.originCwd || task.workerBranch)
 }
 
 export function groupOf(tasks: Iterable<DelegatedTask>, task: DelegatedTask): DelegatedTask[] {
@@ -377,17 +377,14 @@ export function groupLeftovers(tasks: Iterable<DelegatedTask>, task: DelegatedTa
 
 // —— 派发看板（T55 §12.7）——
 
-export type BoardColumn = 'attention' | 'running' | 'done'
+export type BoardColumn = 'attention' | 'running' | 'done' | 'ignored'
 
 /**
- * 需要你：等审批或回答、失败、你派发的有改动还没应用；运行中：启动或执行中；
- * 其余（没有改动、已应用、已中断）算已完成。Agent 派发的任务由主控用 diff 取回自行应用，桌面不知道它是否已应用，
- * 不算「需要你」，否则会一直挂在这一栏、徽标虚高；仍可在卡片上审阅。
+ * 需要你：等审批或回答、失败、在界面发起或要在执行机应用的任务还待审阅。主控自行取回补丁的任务结束后归入已完成。
  */
 export function boardColumn(task: DelegatedTask): BoardColumn {
   if (task.status === 'starting' || task.status === 'running') return 'running'
-  if (task.status === 'waiting' || task.status === 'failed') return 'attention'
-  if (task.status === 'completed' && task.initiator === 'user' && canReview(task) && !task.applied) return 'attention'
+  if (delegationNeedsAttention(task)) return task.attentionIgnored ? 'ignored' : 'attention'
   return 'done'
 }
 
@@ -406,7 +403,7 @@ export function boardTasks(
   filter: BoardFilter,
   namesFor?: (task: DelegatedTask) => BoardTaskNames,
 ): Record<BoardColumn, DelegatedTask[]> {
-  const columns: Record<BoardColumn, DelegatedTask[]> = { attention: [], running: [], done: [] }
+  const columns: Record<BoardColumn, DelegatedTask[]> = { attention: [], running: [], done: [], ignored: [] }
   const terms = filter.query?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? []
   for (const task of sortTasks(tasks)) {
     if (!!task.dismissed !== filter.closed) continue
@@ -489,6 +486,10 @@ export function dispatchErrorText(code: string | undefined): string | null {
     case 'too_large': return t('改动超过传输上限，请在执行方对话里让它提交到分支后再处理。')
     case 'already_resolved': return t('这个审批已经处理过了')
     case 'worker_task_missing': return t('执行方找不到这个任务，可能已重启')
+    case 'worker_branch': return t('请确认执行机项目已检出任务的目标分支。')
+    case 'worker_dirty': return t('请先处理执行机项目中的未提交改动。')
+    case 'review_changed': return t('改动已变化，请重新审阅后再应用。')
+    case 'already_applied': return t('改动已应用到执行机项目。')
     case 'dispatch_failed': return t('派发没有送达执行方')
     case 'agent_exited': return t('执行方的 Agent 进程退出了，可能没有安装或登录')
     case 'agent_unavailable': return t('执行方找不到这个 Agent，请先在执行方安装并登录')
@@ -601,7 +602,8 @@ export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0) 
     stats.push({ key: 'changes', label: t('改动'), value: t('{count} 个文件', { count: task.changes }) })
   }
   if (task.applied) {
-    fields.push({ key: 'applied', label: t('已应用'), tone: 'ok', value: task.applied.mode === 'branch'
+    fields.push({ key: 'applied', label: t('已应用'), tone: 'ok', value: task.applied.mode === 'worker'
+      ? t('已应用到执行机分支 {branch}', { branch: task.applied.branch ?? '' }) : task.applied.mode === 'branch'
       ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区') })
   }
   if (task.coordinatorApproved) {

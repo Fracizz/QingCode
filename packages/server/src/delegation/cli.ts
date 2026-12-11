@@ -14,13 +14,14 @@ import { TERMINAL_DELEGATION_ENV } from '../terminal/delegationTools'
 const HELP = [
   'Use the QingCode command prefix provided by the chat or terminal and append one of the following commands.',
   '  skill | targets | list',
-  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--title <short task name>] [--model <model>] [--effort <effort>] [--service-tier <tier>] [--worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
+  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--title <short task name>] [--model <model>] [--effort <effort>] [--service-tier <tier>] [--worktree worker | --worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
   '  read <id> | wait <id> [--timeout <seconds>] | stop <id>',
   '  send <id> (--prompt <text> | --prompt-file <file>)',
   '  diff <id> [--out <file>]',
   '  approve <id> --request <request-id> --decision accept|decline',
   'All commands accept --json. Run targets to see ready workers, available agents, trusted projects and which projects are Git repositories. You can delegate to the same target and the same agent in a new session.',
-  'For file edits, prefer --worktree new and retrieve the full Git patch with diff <id> --out <file>. Review it in your own repository with git apply --3way and follow your repository rules for committing. This includes uncommitted and untracked edits and works across machines without a shared remote.',
+  'For file edits, use --worktree worker to review in QingCode and apply on the worker. It uses the worker project branch and its current commit as the baseline.',
+  'To bring changes back, use --worktree new and retrieve the full Git patch with diff <id> --out <file>. Review it in your own repository with git apply --3way and follow its committing rules. The patch includes uncommitted and untracked edits.',
   'Set --base to a commit available on both machines. A shared remote ref such as origin/test also works when it resolves to the same commit on both sides. Avoid refs that exist only on your machine.',
   'If repository rules permit, you can also ask the worker to commit and push its qn/<id> branch to a shared remote for review.',
   'Without a worktree, both sessions use the same project directory. Use that mode for review, analysis or queries and configure the worker for read-only or plan access where supported.',
@@ -113,8 +114,8 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
   }
   const worktree = fields.get('--worktree')
   const base = fields.get('--base')
-  if ((worktree !== undefined && worktree !== 'new') || (base !== undefined && worktree !== 'new')) {
-    throw new Error('Use --worktree new to create a worktree and optionally pass --base.')
+  if ((worktree !== undefined && worktree !== 'new' && worktree !== 'worker') || (base !== undefined && worktree !== 'new')) {
+    throw new Error('Use --worktree new [--base <ref>] or --worktree worker.')
   }
   const action = operation === 'skill' ? undefined : {
     operation: operation === 'wait' ? 'read' : operation,
@@ -129,7 +130,7 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
     ...(fields.has('--service-tier') ? { serviceTier: fields.get('--service-tier') } : {}),
     requestId: fields.get('--request'),
     decision: fields.get('--decision'),
-    ...(worktree ? { worktree: { base } } : {}),
+    ...(worktree ? { worktree: worktree === 'worker' ? { delivery: 'worker' } : { base } } : {}),
   }
   if (operation === 'approve' && (!fields.has('--request') || !fields.has('--decision'))) {
     throw new Error('approve requires --request and --decision accept|decline.')

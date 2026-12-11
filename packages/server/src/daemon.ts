@@ -122,7 +122,7 @@ const ADMIN_METHODS = new Set([
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
   DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list, DELEGATION.diff, DELEGATION.cleanup,
-  DELEGATION.repo, DELEGATION.bundle, DELEGATION.importBundle, DELEGATION.applyPatch,
+  DELEGATION.repo, DELEGATION.bundle, DELEGATION.importBundle, DELEGATION.applyPatch, DELEGATION.applyAtWorker,
   DELEGATION.approve,
 ])
 
@@ -713,6 +713,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await delegationGit.importBundle(p ?? {}))
         case DELEGATION.applyPatch:
           return sendOk(session, id, await delegationGit.applyPatch(p ?? {}))
+        case DELEGATION.applyAtWorker:
+          return sendOk(session, id, await delegation.applyAtWorker(p ?? {}, delegationGit.applyPatch))
         case 'thread.unread.list':
           return sendOk(session, id, { threads: unread.list() })
         case 'thread.attention.list':

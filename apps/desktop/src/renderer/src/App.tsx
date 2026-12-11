@@ -578,7 +578,7 @@ export default function App() {
             </div>
           )}
           {view === 'delegations' && (
-            <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
+            <div className="qn-vt-content flex min-h-0 min-w-0 flex-1">
               <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
                 <DelegationBoard />
               </Suspense>

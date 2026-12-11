@@ -64,6 +64,27 @@ it('鼠标经过不遮住终端；打开详情后先看动态，关闭时焦点�
   expect(document.activeElement).toBe(button)
 })
 
+it('主聊的执行方悬浮在右下角，展开后可按 Esc 收起并返回焦点', async () => {
+  useDelegation.setState({ tasks: { [task.id]: { ...task, status: 'completed', originTerminalId: undefined, originThreadId: 'thread-a' } } })
+  await act(() => root.render(<TooltipProvider><WorkerTray targetId="local" threadId="thread-a" /></TooltipProvider>))
+  const tray = host.querySelector<HTMLElement>('[aria-label="执行方"]')!
+  const toggle = tray.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  expect(tray.classList).toContain('absolute')
+  expect(tray.classList).toContain('bottom-2')
+  expect(tray.textContent).toContain('1 个已完成')
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  await act(() => toggle.click())
+  const title = tray.querySelector<HTMLButtonElement>('li button')!
+  expect(title.textContent).toBe('第一行任务名')
+  expect(tray.querySelector('[aria-label="打开派发看板"]')).not.toBeNull()
+  await act(() => {
+    title.focus()
+    title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(toggle)
+})
+
 it('详情反映当前待审批内容，并能复制完整任务说明和基线', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

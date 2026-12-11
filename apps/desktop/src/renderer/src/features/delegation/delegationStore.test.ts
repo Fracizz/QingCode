@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DelegatedTask } from '../../../../shared/backendApi'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
+import { useAgentTerminals } from '../terminal/agentTerminals'
 import { useTerminalDock } from '../terminal/dockState'
 import { openWorkerThread } from './delegationStore'
 
@@ -11,7 +12,18 @@ const task = (patch: Partial<DelegatedTask> = {}): DelegatedTask => ({
 })
 
 describe('打开终端执行方', () => {
-  afterEach(() => vi.restoreAllMocks())
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const terminals = useAgentTerminals.getState()
+
+  afterEach(() => {
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(terminals, true)
+    vi.restoreAllMocks()
+  })
 
   function mockStores() {
     const focus = vi.fn()
@@ -25,8 +37,20 @@ describe('打开终端执行方', () => {
   it('带 termId 时接回执行目标上的这个终端，不打开对话页', () => {
     const { focus, openThread } = mockStores()
     openWorkerThread(task({ termId: 'term-9', threadId: 'sid' }))
-    expect(focus).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'ssh-93', cwd: '/repo', termId: 'term-9' }))
+    expect(focus).toHaveBeenCalledWith(expect.objectContaining({
+      targetId: 'ssh-93', cwd: '/repo', termId: 'term-9', session: { agent: 'claude', id: 'sid' },
+    }))
     expect(openThread).not.toHaveBeenCalled()
+  })
+
+  it('优先切到已续接的标签，不依赖派发记录里原来的终端 id', () => {
+    const { focus, openNew } = mockStores()
+    useAgentTerminals.setState({ links: { 'ssh-93': { 'claude:sid': { cwd: '/repo', termId: 'resumed' } } } })
+    openWorkerThread(task({ termId: 'term-9', threadId: 'sid', status: 'completed' }))
+    openWorkerThread(task({ threadId: 'sid', status: 'completed' }))
+    expect(focus).toHaveBeenCalledTimes(2)
+    for (const [request] of focus.mock.calls) expect(request.termId).toBe('resumed')
+    expect(openNew).not.toHaveBeenCalled()
   })
 
   it('终端已退出：任务结束后按原会话在终端续接，进行中只提示', () => {
@@ -36,6 +60,7 @@ describe('打开终端执行方', () => {
     expect(openNew).toHaveBeenCalledWith({ targetId: 'ssh-93', cwd: '/repo', agent: { kind: 'claude', from: 'sid' } })
     openNew.mockClear()
     openWorkerThread(task({ threadId: 'sid', status: 'waiting' }))
+    focus.mock.calls[1]![0].onMissing()
     expect(openNew).not.toHaveBeenCalled()
     expect(openThread).not.toHaveBeenCalled()
   })

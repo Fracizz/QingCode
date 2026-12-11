@@ -408,6 +408,12 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
           : renderDeliveryCard())}
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
+        {currentTargetId && currentThreadId && (
+          <div className={`pointer-events-none absolute inset-x-6 top-0 mx-auto ${contentWidthClassName} ${pinned ? 'bottom-0' : 'bottom-10'}`}
+            inert={confirmingCurrentThread}>
+            <WorkerTray key={chatKey} targetId={currentTargetId} threadId={currentThreadId} />
+          </div>
+        )}
       </div>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
@@ -415,9 +421,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
         {!showDeliveryCard && backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
-        )}
-        {currentTargetId && currentThreadId && (
-          <WorkerTray targetId={currentTargetId} threadId={currentThreadId} contentWidthClassName={contentWidthClassName} />
         )}
         <SendQueue
           key={chatKey}

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DELEGATION, PROJECT_BRIDGE, type DelegationTask } from '@qn/protocol'
 import { LOCAL_TARGET, type DelegatedTask, type DelegationSettings, type SshTarget, type Target } from '../shared/backendApi'
+import { delegationAttentionKey } from '../shared/delegationAttention'
 import { DesktopDelegation, terminalAgentToolGuide, withAgentToolContext } from './delegation'
 import { writeProjects } from './projectStore'
 import { BackendRouter, RouterError } from './router'
@@ -38,6 +39,8 @@ async function setup() {
         path: input.path.endsWith('/escape') ? '/outside' : input.path, windows: false, git: input.path.startsWith('/projects/'),
       }
       if (method === DELEGATION.list) return [...tasks.values()]
+      if (method === DELEGATION.repo) return { root: input.path, prefix: '', head: 'a'.repeat(40), branch: 'main', remotes: [], remoteHeads: [], has: [] }
+      if (method === DELEGATION.applyAtWorker) return { files: 1, conflicts: [] }
       if (method === DELEGATION.run) {
         const worktree = input.worktree && { path: `/state/worktrees/${input.id}`, branch: `qn/${input.id}`, base: 'a'.repeat(40) }
         const task: DelegationTask = { id: input.id, agent: input.agent, cwd: worktree ? `${worktree.path}/src` : input.cwd,
@@ -117,6 +120,25 @@ it('逐项校验授权、执行目标、Agent、目录与并发', async () => {
   const sent = remote.request.mock.calls.find(([, method]) => method === DELEGATION.run)![2] as { prompt: string }
   expect(sent.prompt.endsWith(`Task:\n${start.prompt}`)).toBe(true)
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'busy' } })
+})
+
+it('在执行机完成：用执行方基线，保存应用状态，补丁不回写发起方', async () => {
+  const { call, save, remote, router, tasks } = await setup()
+  await save()
+  const result = await call({ ...start, worktree: { delivery: 'worker' } })
+  expect(result).toMatchObject({ ok: true, data: { workerBranch: 'main' } })
+  const { id } = result.data as DelegatedTask
+  expect(remote.request).toHaveBeenCalledWith('worker', DELEGATION.run, expect.objectContaining({ worktree: { base: 'a'.repeat(40) } }), expect.any(Number))
+  const task = tasks.get(id)!
+  tasks.set(id, { ...task, status: 'completed', updatedAt: task.updatedAt + 1, changes: 1 })
+  expect(await call({ operation: 'read', id })).toMatchObject({ ok: true })
+  const { revision } = await router.invoke('delegation.review', { id }) as { revision: string }
+  expect(revision).toMatch(/^[a-f0-9]{64}$/)
+  await expect(router.invoke('delegation.apply', { id, mode: 'current' })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(await router.invoke('delegation.apply', { id, mode: 'worker', revision })).toEqual({ mode: 'worker', files: 1, conflicts: [] })
+  expect(remote.request).toHaveBeenCalledWith('worker', DELEGATION.applyAtWorker, { id, path: start.cwd, branch: 'main', revision }, expect.any(Number))
+  await expect(router.invoke('delegation.apply', { id, mode: 'worker', revision })).rejects.toMatchObject({ code: 'already_applied' })
+  expect(remote.request.mock.calls.some(([, method]) => [DELEGATION.bundle, DELEGATION.importBundle, DELEGATION.applyPatch].some((entry) => entry === method))).toBe(false)
 })
 
 it('主控派发：用户在对话框确认的档位按次取用，否则按设置，未设置时「替我批准」', async () => {
@@ -285,6 +307,42 @@ it('允许同目标同种 Agent 派发，标注本机与 Git 项目，追问重�
   expect(await router.invoke('delegation.dismiss', { id: task.id, dismissed: true })).toMatchObject({ dismissed: expect.any(Number) })
   expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ dismissed: expect.any(Number), changes: 2 }])
   expect(await router.invoke('delegation.dismiss', { id: task.id, dismissed: false })).not.toHaveProperty('dismissed')
+})
+
+it('只忽略当前提醒，保存后可恢复，新审批重新提醒', async () => {
+  const { backend, call, save, router, emit, remote, tasks } = await setup()
+  await save()
+  const { id } = (await call(start)).data as DelegatedTask
+  const waiting: DelegationTask = {
+    ...tasks.get(id)!, status: 'waiting', updatedAt: 10,
+    pendingApproval: { requestId: 1, kind: 'command', summary: 'pnpm test' },
+  }
+  await backend.update('worker', waiting)
+  const [task] = await router.invoke('delegation.list', undefined) as DelegatedTask[]
+  const ignore = { id, attention: delegationAttentionKey(task!)!, ignored: true }
+  remote.request.mockClear()
+  emit.mockClear()
+  expect(await router.invoke('delegation.ignoreAttention', ignore))
+    .toMatchObject({ status: 'waiting', pendingApproval: waiting.pendingApproval, attentionIgnored: true })
+  expect(emit).toHaveBeenCalledWith('delegation.changed', { task: expect.objectContaining({ id, attentionIgnored: true }) })
+  expect(remote.request).not.toHaveBeenCalled()
+
+  await backend.update('worker', { ...waiting, updatedAt: 11 })
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ updatedAt: 11, attentionIgnored: true }])
+  expect(await router.invoke('delegation.ignoreAttention', { ...ignore, ignored: false })).not.toHaveProperty('attentionIgnored')
+  await router.invoke('delegation.ignoreAttention', ignore)
+
+  const nextApproval = { ...waiting.pendingApproval!, requestId: 2 }
+  await backend.update('worker', { ...waiting, updatedAt: 12, pendingApproval: nextApproval })
+  const updated = await router.invoke('delegation.ignoreAttention', ignore) as DelegatedTask
+  expect(updated).toMatchObject({ status: 'waiting', pendingApproval: nextApproval })
+  expect(updated).not.toHaveProperty('attentionIgnored')
+
+  await router.invoke('delegation.ignoreAttention', { ...ignore, attention: delegationAttentionKey(updated)! })
+  await backend.update('worker', { ...waiting, updatedAt: 13, turns: 2, pendingApproval: nextApproval })
+  const [current] = await router.invoke('delegation.list', undefined) as DelegatedTask[]
+  expect(current).toMatchObject({ turns: 2, pendingApproval: nextApproval })
+  expect(current).not.toHaveProperty('attentionIgnored')
 })
 
 it('重复状态只同步时间戳，顺序保护仍生效', async () => {

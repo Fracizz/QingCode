@@ -36,7 +36,10 @@ const TOOLS = [
     model: { type: 'string', maxLength: 200, description: 'Worker model ID. Omit to use the worker agent default. Pass only when the user asked for a model.' },
     effort: { type: 'string', maxLength: 200, description: 'Worker reasoning effort such as low, medium or high. Omit to use the model default.' },
     serviceTier: { type: 'string', maxLength: 200, description: 'Codex service tier ID such as fast. Pass only when the user asked for it; other agents ignore it.' },
-    worktree: { type: 'object', properties: { base: { type: 'string', description: 'Git ref available on both targets.' } }, additionalProperties: false },
+    worktree: { type: 'object', properties: {
+      base: { type: 'string', description: 'Git ref available on both targets.' },
+      delivery: { enum: ['worker'], description: 'Review and apply on the worker using its current branch. Omit base in this mode.' },
+    }, additionalProperties: false },
   }, ['target', 'agent', 'cwd', 'prompt']),
   tool('list', 'List recent QingCode tasks started from this terminal.'),
   tool('read', 'Read a task, its latest result and any pending approval visible to this coordinator.', { id }),

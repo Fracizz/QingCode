@@ -33,6 +33,12 @@ export function validateTargetNote(note: unknown): string | undefined {
   return note.trim()
 }
 
+export function parseAgentCliXPeer(value: unknown): string | false | undefined {
+  if (value === false) return false
+  // CLI 支持 @all 和逗号分隔的多目标，连接必须对应唯一 peer。
+  if (typeof value === 'string' && /^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,127}$/u.test(value)) return value
+}
+
 export function validateTargetInput(params: SshTargetInput): SshTargetInput {
   if (!params || typeof params !== 'object') {
     throw new RouterError('invalid_params', '连接参数无效')
@@ -55,6 +61,10 @@ export function validateTargetInput(params: SshTargetInput): SshTargetInput {
     throw new RouterError('invalid_params', '自动信任目录必须是目标机上的绝对路径。')
   }
   const note = validateTargetNote(params.note)
+  const agentCliXPeer = parseAgentCliXPeer(params.agentCliXPeer)
+  if (params.agentCliXPeer !== undefined && agentCliXPeer === undefined) {
+    throw new RouterError('invalid_params', '请输入单个有效的 Agent CLI X peer 名称。')
+  }
   return {
     ...(typeof params.id === 'string' && params.id !== 'local' ? { id: params.id } : {}),
     name: name.trim(),
@@ -63,6 +73,7 @@ export function validateTargetInput(params: SshTargetInput): SshTargetInput {
     port,
     username: username.trim(),
     auth: parseAuth(params.auth),
+    ...(agentCliXPeer !== undefined ? { agentCliXPeer } : {}),
     ...(agentProjects ? { agentProjects } : {}),
   }
 }

@@ -2,7 +2,7 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  ChevronDown, ChevronRight, FileDiff, LayoutDashboard, MessageSquarePlus, Minimize2, Square, SquareArrowOutUpRight, Users,
+  ChevronRight, FileDiff, LayoutDashboard, MessageSquarePlus, Minimize2, Square, SquareArrowOutUpRight, Users,
 } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { formatDuration, t } from '@qn/codex-client'
@@ -20,11 +20,11 @@ import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
 import { useTaskClock } from './useTaskClock'
 
-type WorkerTrayProps = { targetId: string; contentWidthClassName?: string } & (
+type WorkerTrayProps = { targetId: string } & (
   { threadId: string; terminalId?: never } | { terminalId: string; threadId?: never }
 )
 
-export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassName }: WorkerTrayProps) {
+export function WorkerTray({ targetId, threadId, terminalId }: WorkerTrayProps) {
   const tasks = useDelegation(useShallow((state) => terminalId === undefined
     ? tasksForThread(Object.values(state.tasks), targetId, threadId)
     : tasksForTerminal(Object.values(state.tasks), targetId, terminalId)))
@@ -32,7 +32,6 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
   const [open, setOpen] = useState<boolean | null>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const listId = useId()
-  const floating = terminalId !== undefined
   const expanded = open ?? (summary.waiting > 0 || summary.active > 0)
   const now = useTaskClock(expanded && (summary.active > 0 || summary.waiting > 0))
   if (!tasks.length) return null
@@ -44,12 +43,12 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
     { count: summary.failed, label: t('{count} 个未完成', { count: summary.failed }), tone: 'text-qn-muted' },
   ]
 
-  const tray = (
-    <aside aria-label={t('执行方')} className={cn('flex min-h-0 flex-col overflow-hidden rounded-xl border bg-qn-panel',
-      floating && 'absolute right-4 top-2 z-20 max-h-[75%] max-w-[calc(100%-2rem)] shadow-dialog',
-      floating && expanded && 'w-80', summary.waiting ? 'border-qn-warn/50' : 'border-qn-card-divider')}
+  return (
+    <aside aria-label={t('执行方')} className={cn('pointer-events-auto absolute z-20 flex min-h-0 max-h-[75%] flex-col overflow-hidden rounded-xl border bg-qn-panel shadow-dialog',
+      terminalId === undefined ? 'right-0 bottom-2 max-w-full' : 'right-4 top-2 max-w-[calc(100%-2rem)]',
+      expanded && 'w-80', summary.waiting ? 'border-qn-warn/50' : 'border-qn-card-divider')}
       onKeyDown={(event) => {
-        if (floating && expanded && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        if (expanded && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.stopPropagation()
           setOpen(false)
           toggleRef.current?.focus()
@@ -59,8 +58,7 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
         <button ref={toggleRef} type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setOpen(!expanded)}
           className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-left text-ui-sm outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover">
           <span className="flex items-center gap-1.5 font-medium text-qn-text">
-            {floating && expanded ? <Minimize2 size={13} aria-hidden />
-              : expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+            {expanded ? <Minimize2 size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
             <Users size={14} className="text-qn-muted" aria-hidden />
             {t('{count} 个执行方', { count: summary.total })}
           </span>
@@ -75,13 +73,12 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
         </IconButton>
       </div>
 
-      <ul id={listId} className={cn('qn-scroll min-h-0 gap-1.5 overflow-y-auto px-1.5 pb-1.5',
-        expanded ? floating ? 'flex flex-col' : 'grid max-h-64 grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] items-start' : 'hidden')}>
+      <ul id={listId} className={cn('qn-scroll min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5',
+        expanded ? 'flex' : 'hidden')}>
         {expanded && tasks.map((task) => <TrayCard key={task.id} task={task} now={now} />)}
       </ul>
     </aside>
   )
-  return floating ? tray : <div className={cn('mx-auto w-full px-4 pb-1.5', contentWidthClassName)}>{tray}</div>
 }
 
 function TrayCard({ task, now }: { task: DelegatedTask; now: number }) {

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import type { AgentHost } from '../agentHost'
 import { isScheduleClient, ScheduleRunner } from '../schedule/runner'
 import { runGit } from '../workspace/git/run'
 import { createWorktreeService } from '../workspace/git/worktree'
+import { createDelegationGit } from './gitOps'
 import { DelegationRunner, isDelegationClient } from './runner'
 
 type Rpc = { id: number; method: string; params: Record<string, unknown> }
@@ -99,6 +100,18 @@ it.each(['codex', 'pi'] as const)('创建 %s 持久会话，命名并保留最�
   expect(runner.list()).toMatchObject([{ threadId, status: 'completed', result: '结'.repeat(8000) }])
   expect(runner.busy).toBe(false)
   expect(warn).not.toHaveBeenCalled()
+})
+
+it.each(['codex', 'pi'] as const)('派发 %s 时允许沿用执行方默认的模型、推理强度和服务档位', async (agent) => {
+  const { runner, fake, launch } = setup()
+  await launch('task', { agent, model: null, effort: null, serviceTier: null })
+  await vi.waitFor(() => expect(runner.read('task')).toMatchObject({ status: 'running', turns: 1 }))
+  const turn = fake[agent].handleClientMessage.mock.calls.find(([, msg]) => msg.method === 'turn/start')?.[1]
+  expect(turn?.params).toBeDefined()
+  expect(turn?.params).not.toHaveProperty('model')
+  expect(turn?.params).not.toHaveProperty('effort')
+  expect(turn?.params).not.toHaveProperty('serviceTier')
+  runner.stop('task')
 })
 
 it('审批先于回执抵达，等待所有请求解决后恢复，随后可中断并追问', async () => {
@@ -224,6 +237,35 @@ async function gitProject(dir: string) {
   await runGit(repo, ['add', '-A'])
   return { repo, cwd, base: await commit(repo, 'fixture') }
 }
+
+it('只把已审阅的改动应用到执行机的干净目标分支', async () => {
+  const { dir, runner, launch, emit } = setup()
+  const { repo, cwd } = await gitProject(dir)
+  const { applyPatch } = createDelegationGit(dir)
+  const branch = (await runGit(repo, ['branch', '--show-current'])).stdout.trim()
+  const id = randomUUID()
+  await launch(id, { cwd, worktree: {} })
+  await vi.waitFor(() => expect(runner.read(id).status).toBe('running'))
+  const { threadId, worktree } = runner.read(id)
+  await writeFile(join(worktree!.path, 'file.txt'), 'reviewed\n')
+  emit('codex', 'turn/completed', { threadId, turn: { id: 'turn1', status: 'completed' } })
+  await vi.waitFor(() => expect(runner.read(id)).toMatchObject({ status: 'completed', changes: 1 }))
+  const { patch } = await runner.diff(id)
+  const params = { id, path: cwd, branch, revision: createHash('sha256').update(patch).digest('hex') }
+  await expect(runner.applyAtWorker({ ...params, branch: 'other' }, applyPatch)).rejects.toMatchObject({ code: 'worker_branch' })
+  await expect(runner.applyAtWorker({ ...params, revision: '0'.repeat(64) }, applyPatch)).rejects.toMatchObject({ code: 'review_changed' })
+  await writeFile(join(repo, 'pending.txt'), 'unsaved\n')
+  await expect(runner.applyAtWorker(params, applyPatch)).rejects.toMatchObject({ code: 'worker_dirty' })
+  expect(await readFile(join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+  await rm(join(repo, 'pending.txt'))
+  expect((await runner.diff(id)).patch).toBe(patch)
+  expect(await runner.applyAtWorker(params, applyPatch)).toEqual({ files: 1, conflicts: [] })
+  expect(await runner.applyAtWorker(params, applyPatch)).toEqual({ files: 1, conflicts: [] })
+  await expect(runner.send({ id, prompt: '继续' })).rejects.toMatchObject({ code: 'already_applied' })
+  expect((await runGit(repo, ['diff', '--cached', '--name-only'])).stdout.trim()).toBe('file.txt')
+  expect(await readFile(join(repo, 'file.txt'), 'utf8')).toBe('reviewed\n')
+  expect(await readFile(join(worktree!.path, 'file.txt'), 'utf8')).toBe('reviewed\n')
+})
 
 it('复用 T47 工作区，生成可应用的完整补丁并保护索引、文件和分支', async () => {
   const { dir, runner, worktrees, launch, emit, fake, hosts, update, warn } = setup()

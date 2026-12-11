@@ -27,9 +27,9 @@ import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
-import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, type TerminalFocusRequest } from './dockState'
+import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
-import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
+import { moveTerminalTab, restoreTerminalTabs, terminalPathKey, terminalTabNumbers } from './terminalModel'
 import { useTerminalShortcutBar } from './terminalShortcutBarState'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
@@ -94,6 +94,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const [confirmClose, setConfirmClose] = useState<{ termIds: string[]; label: string } | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
+  const listSucceeded = useRef(false)
   const changes = useRef(0)
   // 聚焦的终端不在列表里时已重读过一次列表的那个请求，避免反复重读。
   const focusRetried = useRef<TerminalFocusRequest | null>(null)
@@ -126,12 +127,14 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     let current = true
     const version = changes.current
     listing.current = true
+    listSucceeded.current = false
     setLoading(true)
     setWarning(null)
     setUnsupported(false)
     void serverCall(targetId, 'term.list', {}).then(({ terminals }) => {
       // 同一份列表也用于侧栏标出在终端中运行的对话。
       if (!current || version !== changes.current) return
+      listSucceeded.current = true
       useAgentTerminals.getState().setEntries(targetId, agentTerminalEntries(terminals))
       useAgentTerminals.getState().syncTerminals(targetId, terminals)
       const dock = useTerminalDock.getState()
@@ -211,24 +214,52 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   useEffect(() => {
     if (!open || focusRequest?.scope !== scope || listing.current || loading) return
     if (useTerminalDock.getState().focusRequest !== focusRequest) return
-    const missing = !tabs.some((tab) => tab.termId === focusRequest.termId)
+    const { session, termId } = focusRequest
+    if (session && (busy || newRequest?.scope === scope)) return
+    let found: TermInfo | undefined
+    if (session) {
+      const matches = terminals.filter((info) => {
+        if (info.agent?.kind !== session.agent) return false
+        const windows = info.backend === 'conpty'
+        if (terminalPathKey(info.cwd, windows) !== terminalPathKey(cwd, windows)) return false
+        const id = info.agent.sessionId ?? (info.agent.fork ? undefined : info.agent.from)
+        return id === session.id || (!id && !info.agent.fork && info.termId === termId)
+      })
+      // 原终端退出后，同一会话可能已在别的标签续接。没有可用进程时也能重放目标仍保留的屏幕。
+      found = matches.find((info) => info.alive && info.termId === termId) ?? matches.find((info) => info.alive)
+        ?? matches.find((info) => info.termId === termId) ?? matches.at(-1)
+      // 列表读取失败时无法判断终端已退出，保留请求让用户重试。
+      if (!found && (!ready || !listSucceeded.current)) return
+    } else {
+      found = tabs.find((tab) => tab.termId === termId)
+    }
     // 面板已开着时列表可能是旧的（如其他客户端刚新建），先重读一次再判断终端是否还在。
-    if (missing && ready && focusRetried.current !== focusRequest) {
+    if (!found && ready && focusRetried.current !== focusRequest) {
       focusRetried.current = focusRequest
       setReload((value) => value + 1)
       return
     }
-    focusRetried.current = null
-    useTerminalDock.setState({ focusRequest: null })
-    if (!missing) return
-    // 终端已关闭时（如被其他客户端结束）侧栏标记在下次同步后消失。
-    useAgentTerminals.getState().bump()
-    // 调用方给了退路（如侧栏打开只读对话）时收起这个空面板并改走退路，否则保持当前标签。
-    if (focusRequest.onMissing) {
-      useTerminalDock.getState().close(scope)
-      focusRequest.onMissing()
+    if (found) {
+      focusRetried.current = null
+      useTerminalDock.getState().remember(scope, { activeId: found.termId })
+      useTerminalDock.setState({ focusRequest: null })
+      return
     }
-  }, [open, focusRequest, scope, loading, tabs, ready])
+    const { onMissing } = focusRequest
+    const finishMissing = () => {
+      const dock = useTerminalDock.getState()
+      if (dock.focusRequest !== focusRequest) return
+      focusRetried.current = null
+      useTerminalDock.setState({ focusRequest: null })
+      useAgentTerminals.getState().bump()
+      if (!onMissing) return
+      // 收起与续接在同一次布局更新内完成，避免延后的收起清掉新的启动请求。
+      dock.close(scope)
+      onMissing()
+    }
+    if (onMissing) transitionLayout('terminal', finishMissing)
+    else finishMissing()
+  }, [open, focusRequest, scope, loading, tabs, ready, busy, newRequest, terminals, cwd])
 
   /** 终端已结束后移除标签；关闭分屏里的一块时，焦点交给同组相邻的块。 */
   const forgetTab = (termId: string) => {
@@ -731,7 +762,7 @@ export function TerminalDock() {
   const cwd = useCodex((state) => state.currentCwd)
   const projectScope = terminalScope(targetId, cwd)
   const scope = useCodex(currentTerminalScope)
-  const open = useTerminalDock((state) => state.openScopes.has(scope))
+  const open = useTerminalDockOpen()
   const prefs = useTerminalDock((state) => state.preferences[scope])
   const expanded = open && prefs?.expanded === true
   const height = prefs?.height ?? DEFAULT_TERMINAL_HEIGHT

@@ -47,6 +47,9 @@ export interface SshTestContext {
   target: SshTarget
   credentials: TargetCredentials
   gate: HostKeyVerifier
+  /** 正式连接可预先解析，以便决定是否优先走 SSH 管理通道。 */
+  resolvedAgentCliXPeer?: string | null
+  onSshTransport?(transport: 'agent-cli-x' | 'ssh', fallback: boolean): void
 }
 
 /** 经 SSH 执行远端 server 子命令（开启/关闭直连等）所需的信息。 */
