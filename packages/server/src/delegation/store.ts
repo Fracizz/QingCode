@@ -61,6 +61,12 @@ export class DelegationStore {
 
   get(id: string): Entry | undefined { return this.entries.get(id) }
 
+  findThread(agent: AgentKind, threadId: string): Entry | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.task.agent === agent && entry.task.threadId === threadId) return entry
+    }
+  }
+
   list(): DelegationTask[] { return this.sorted().map(({ task }) => task) }
 
   set(task: DelegationTask, options: ExecutionOptions, requireSaved = false, persist = true): boolean {

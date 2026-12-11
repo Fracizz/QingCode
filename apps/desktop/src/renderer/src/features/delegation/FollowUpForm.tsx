@@ -33,7 +33,11 @@ export function FollowUpForm({ taskId, onDone, className }: { taskId: string; on
         <input className="qn-input min-w-0 flex-1 text-ui-sm" autoFocus value={text} maxLength={32000} disabled={busy}
           aria-label={t('告诉执行方还要改什么')} placeholder={t('告诉执行方还要改什么')}
           onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Escape') onDone() }} />
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            onDone()
+          }} />
         <button type="submit" className="qn-button px-2.5 py-1 text-ui-sm" disabled={!text.trim() || busy}>
           {busy ? <Spinner /> : t('发送')}
         </button>

@@ -158,7 +158,7 @@ it('主控派发：用户在对话框确认的档位按次取用，否则按设�
 })
 
 it('终端派发记录归属本次 CLI，任务回传不串到同目录的终端或普通对话', async () => {
-  const { backend, router, call, save, dir, remote, tasks } = await setup()
+  const { backend, router, call, save, dir, remote, tasks, emit } = await setup()
   const terminal = { id: 'term-1', scope: 'first-run', cwd: '/origin/app' }
   const sender = { terminal }
   await save()
@@ -179,7 +179,17 @@ it('终端派发记录归属本次 CLI，任务回传不串到同目录的终端
         .toMatchObject({ ok: false, error: { code: 'not_found' } })
     }
   }
-  const completed = { ...tasks.get(task.id)!, status: 'completed' as const, updatedAt: 10, result: 'done' }
+  const interrupted = { ...tasks.get(task.id)!, status: 'interrupted' as const, updatedAt: 10 }
+  await backend.update('worker', interrupted)
+  const resumed = { ...interrupted, status: 'running' as const, turns: 2, updatedAt: 11 }
+  tasks.set(task.id, resumed)
+  await backend.update('worker', resumed)
+  expect(emit).toHaveBeenCalledWith('delegation.changed', {
+    task: expect.objectContaining({ id: task.id, originTerminalId: terminal.id, turns: 2, status: 'running' }),
+  })
+  expect(await call({ operation: 'read', id: task.id }, LOCAL_TARGET, true, sender))
+    .toMatchObject({ ok: true, data: { status: 'running', turns: 2 } })
+  const completed = { ...resumed, status: 'completed' as const, updatedAt: 12, result: 'done' }
   tasks.set(task.id, completed)
   await backend.update('worker', completed)
   expect(await call({ operation: 'read', id: task.id }, LOCAL_TARGET, true, sender))
@@ -208,7 +218,7 @@ it('仅同一发起目标能管理自己的任务，离线返回 stale，重连�
   ])
   const task = (await call({ ...start, prompt: 'a'.repeat(2001) })).data as DelegatedTask
   expect(task).toMatchObject({ originTargetId: 'local', originThreadId: 'main-thread', originAgent: 'claude',
-    workerTargetId: 'worker', status: 'running', prompt: 'a'.repeat(2000) })
+    workerTargetId: 'worker', status: 'running', prompt: 'a'.repeat(2001) })
   for (const operation of ['read', 'send', 'stop', 'diff']) {
     expect(await call({ operation, id: task.id, prompt: 'again' }, other)).toMatchObject({ ok: false, error: { code: 'not_found' } })
   }
@@ -280,14 +290,20 @@ it('允许同目标同种 Agent 派发，标注本机与 Git 项目，追问重�
 it('重复状态只同步时间戳，顺序保护仍生效', async () => {
   const { backend, call, save, router, emit, tasks } = await setup()
   await save()
-  const { id } = (await call(start)).data as DelegatedTask
+  const { id, dispatchedAt } = (await call(start)).data as DelegatedTask
   const running = tasks.get(id)!
+  expect(dispatchedAt).toBeGreaterThan(running.createdAt)
+  expect(emit).toHaveBeenCalledWith('delegation.changed', {
+    task: expect.objectContaining({ id, status: 'starting', createdAt: dispatchedAt, dispatchedAt }),
+  })
   emit.mockClear()
   await backend.update('worker', running)
   await backend.update('worker', { ...running, updatedAt: 10 })
   await backend.update('worker', { ...running, status: 'waiting', updatedAt: 9 })
   expect(emit).not.toHaveBeenCalled()
-  expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ status: 'running', updatedAt: 10 }])
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([
+    { status: 'running', dispatchedAt, createdAt: running.createdAt, updatedAt: 10 },
+  ])
   const completed = { ...running, status: 'completed', result: 'done', changes: 1, updatedAt: 11 }
   await backend.update('worker', completed)
   await backend.update('worker', { ...completed, updatedAt: 12 })

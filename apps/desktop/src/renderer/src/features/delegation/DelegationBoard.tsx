@@ -1,13 +1,14 @@
 // 派发看板（T55 §12.7）：主区按「需要你 / 运行中 / 已完成」三栏集中查看所有派发任务，可筛选、审阅、追问、关闭。
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  Archive, ArchiveRestore, FileDiff, FolderGit2, MessageSquarePlus, MessagesSquare, Square, SquareArrowOutUpRight, SquareTerminal, X,
+  Archive, ArchiveRestore, FileDiff, FolderGit2, GitBranch, MessageSquarePlus, MessagesSquare, Square, SquareArrowOutUpRight, SquareTerminal, X,
 } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { formatDuration, projectPathKey, t } from '@qn/codex-client'
 import type { DelegatedTask } from '../../../../shared/backendApi'
 import { AgentIcon } from '../../components/AgentIcon'
+import { SearchField } from '../../components/SearchField'
 import { Select } from '../../components/primitives'
 import { targetDisplayName } from '../../components/targetName'
 import { EmptyState, IconButton } from '../../components/ui'
@@ -20,12 +21,13 @@ import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { openSettings } from '../settings/dialogState'
 import {
-  ALL, boardProjectKey, boardTasks, groupOf, reviewEntry, taskActivity, taskElapsed, type BoardColumn, type BoardFilter,
+  ALL, boardProjectKey, boardTasks, groupOf, reviewEntry, statusLabel, taskActivity, taskElapsed, taskTitle,
+  type BoardColumn, type BoardFilter,
 } from './delegationModel'
 import { openOriginConversation, openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
-import { cardBodyProps, TaskHoverCard } from './TaskHoverCard'
+import { useTaskClock } from './useTaskClock'
 
 const COLUMNS: { id: BoardColumn; title: () => string; empty: () => string }[] = [
   { id: 'attention', title: () => t('需要你'), empty: () => t('没有等你处理的任务') },
@@ -40,18 +42,18 @@ export function DelegationBoard() {
   const targets = useTargets((state) => state.targets)
   const byTarget = useProjects((state) => state.byTarget)
   const [filter, setFilter] = useState<BoardFilter>({ project: ALL, target: ALL, closed: false })
-  const now = useNow(tasks.some((task) => !isTerminalDelegationStatus(task.status)))
+  const searchInput = useRef<HTMLInputElement>(null)
 
-  const projectName = (task: DelegatedTask): string => {
+  const projectName = useCallback((task: DelegatedTask): string => {
     if (!task.originCwd) return t('未记录项目')
     const key = projectPathKey(task.originCwd)
     const project = projectListOf({ byTarget }, task.originTargetId).projects.find((item) => projectPathKey(item.path) === key)
     return project?.name ?? task.originCwd.split(/[\\/]/).filter(Boolean).at(-1) ?? task.originCwd
-  }
-  const targetName = (id: string): string => {
+  }, [byTarget])
+  const targetName = useCallback((id: string): string => {
     const target = targets.find((item) => item.id === id)
     return target ? targetDisplayName(target) : id
-  }
+  }, [targets])
 
   // 筛选项只列出现过的项目和连接，避免选了没有任务的空项。
   const projectOptions = useMemo(() => {
@@ -61,24 +63,24 @@ export function DelegationBoard() {
       if (!seen.has(key)) seen.set(key, `${projectName(task)} · ${targetName(task.originTargetId)}`)
     }
     return [{ value: ALL, label: t('全部项目') }, ...[...seen].map(([value, label]) => ({ value, label }))]
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tasks, byTarget, targets])
+  }, [tasks, projectName, targetName])
   const targetOptions = useMemo(() => {
     const ids = [...new Set(tasks.map((task) => task.workerTargetId))]
     return [{ value: ALL, label: t('全部执行方') }, ...ids.map((id) => ({ value: id, label: targetName(id) }))]
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tasks, targets])
+  }, [tasks, targetName])
 
-  const columns = boardTasks(tasks, filter)
-  const closedCount = tasks.filter((task) => task.dismissed).length
+  const columns = useMemo(() => boardTasks(tasks, filter, (task) => ({
+    project: projectName(task), worker: targetName(task.workerTargetId),
+  })), [tasks, filter, projectName, targetName])
+  const closedCount = useMemo(() => tasks.filter((task) => task.dismissed).length, [tasks])
+  const now = useTaskClock(columns.running.length > 0 || columns.attention.some((task) => task.status === 'waiting'))
+  const filtered = !!filter.query?.trim() || filter.project !== ALL || filter.target !== ALL
+  const noMatches = filtered && COLUMNS.every(({ id }) => columns[id].length === 0)
 
-  return <section className="qn-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-auto" aria-label={t('派发看板')}>
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-6 py-5 text-ui">
+  return <section className="qn-scroll @container flex min-h-0 min-w-0 flex-1 flex-col overflow-auto" aria-label={t('派发看板')}>
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-5 text-ui @min-[48rem]:px-6">
       <header className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold text-qn-text">{t('派发看板')}</h1>
-          <p className="text-ui-sm text-qn-muted">{t('集中查看派给其他 Agent 的任务：处理审批、审阅改动、继续修改或关闭。')}</p>
-        </div>
+        <h1 className="min-w-0 flex-1 text-lg font-semibold text-qn-text">{t('派发看板')}</h1>
         <IconButton label={t('返回对话')} onClick={() => transitionLayout('view', () => useDock.getState().setView('chat'))}>
           <X size={15} />
         </IconButton>
@@ -93,7 +95,17 @@ export function DelegationBoard() {
       {error && <p role="alert" className="text-ui-sm text-qn-danger">{error}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Select aria-label={t('项目')} value={filter.project} options={projectOptions} className="w-64 max-w-full"
+        <SearchField ref={searchInput} boxed label={t('搜索派发任务')} placeholder={t('搜索派发任务')}
+          className="w-full @min-[48rem]:min-w-48 @min-[48rem]:flex-1" value={filter.query ?? ''}
+          onChange={(event) => {
+            const query = event.currentTarget.value
+            setFilter((value) => ({ ...value, query }))
+          }}
+          onClear={filter.query ? () => {
+            setFilter((value) => ({ ...value, query: '' }))
+            searchInput.current?.focus()
+          } : undefined} />
+        <Select aria-label={t('项目')} value={filter.project} options={projectOptions} className="w-56 max-w-full"
           onValueChange={(project) => setFilter((value) => ({ ...value, project }))} />
         <Select aria-label={t('执行方')} value={filter.target} options={targetOptions} className="w-48 max-w-full"
           onValueChange={(target) => setFilter((value) => ({ ...value, target }))} />
@@ -107,16 +119,24 @@ export function DelegationBoard() {
 
       {!tasks.length ? (
         <EmptyState>{t('还没有派发任务。在对话输入框旁点「派发给其他 Agent」开始。')}</EmptyState>
+      ) : noMatches ? (
+        <EmptyState className="rounded-xl bg-qn-panel">
+          <p role="status">{t('没有符合筛选条件的任务')}</p>
+          <button type="button" className="qn-button-subtle mt-2" onClick={() => {
+            setFilter((value) => ({ project: ALL, target: ALL, closed: value.closed && closedCount > 0 }))
+            searchInput.current?.focus()
+          }}>{t('重置筛选')}</button>
+        </EmptyState>
       ) : (
-        <div className="grid items-start gap-3 lg:grid-cols-3">
+        <div className="grid items-start gap-3 @min-[48rem]:grid-cols-3">
           {COLUMNS.map((column) => (
             <section key={column.id} aria-label={column.title()} className="flex min-w-0 flex-col gap-2 rounded-xl bg-qn-panel p-2">
               <h2 className={cn('flex items-center gap-2 px-1 text-ui-sm font-medium',
-                column.id === 'attention' && columns.attention.length ? 'text-qn-warn' : 'text-qn-muted')}>
-                {column.title()}<span className="tabular-nums text-qn-dim">{columns[column.id].length}</span>
+                column.id === 'attention' && columns.attention.length ? 'text-qn-warn' : 'text-qn-text')}>
+                {column.title()}<span className="rounded bg-qn-fg/6 px-1.5 tabular-nums text-qn-muted">{columns[column.id].length}</span>
               </h2>
               {columns[column.id].length === 0
-                ? <p className="px-1 pb-2 text-ui-sm text-qn-dim">{column.empty()}</p>
+                ? <p className="px-1 pb-2 text-ui-sm text-qn-muted">{column.empty()}</p>
                 : columns[column.id].map((task) => (
                   <BoardCard key={task.id} task={task} now={now} tasks={tasks}
                     project={projectName(task)} worker={targetName(task.workerTargetId)} />
@@ -129,17 +149,6 @@ export function DelegationBoard() {
   </section>
 }
 
-/** 有任务在运行时每秒刷新一次用时。 */
-function useNow(ticking: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!ticking) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [ticking])
-  return ticking ? now : Date.now()
-}
-
 function BoardCard({ task, tasks, now, project, worker }: {
   task: DelegatedTask
   tasks: readonly DelegatedTask[]
@@ -148,6 +157,7 @@ function BoardCard({ task, tasks, now, project, worker }: {
   worker: string
 }) {
   const stop = useDelegation((state) => state.stop)
+  const openTaskDetail = useDelegation((state) => state.openTaskDetail)
   const openReview = useDelegation((state) => state.openReview)
   const dismiss = useDelegation((state) => state.dismiss)
   const [asking, setAsking] = useState(false)
@@ -156,6 +166,8 @@ function BoardCard({ task, tasks, now, project, worker }: {
   const entry = reviewEntry(task)
   const group = task.groupId ? groupOf(tasks, task) : []
   const waiting = task.status === 'waiting'
+  const status = statusLabel(task.status)
+  const activity = taskActivity(task)
 
   const toggleClosed = async () => {
     setError(null)
@@ -167,43 +179,57 @@ function BoardCard({ task, tasks, now, project, worker }: {
   }
 
   return (
-    <article className={cn('rounded-lg border bg-qn-card px-3 py-2.5 text-ui-sm',
-      waiting ? 'border-qn-warn/60' : 'border-qn-card-divider', task.dismissed && 'opacity-70')}>
-      {/* 卡片上半部（执行方、项目、任务、动态与统计）是悬浮详情的触发区；点击打开执行方对话，底部操作按钮不在其中。 */}
-      <TaskHoverCard task={task} workerName={worker} groupSize={group.length} disabled={asking} side="right" trigger={
-        <div {...cardBodyProps(task.threadId ? () => openWorkerThread(task) : undefined, t('打开执行方对话'))}
-          className="-mx-1.5 -mt-1 min-w-0 rounded-md px-1.5 pb-0.5 pt-1 outline-none hover:bg-qn-hover/60 focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <DelegationStatusIcon status={task.status} />
-            <span className="flex min-w-0 items-center gap-1 text-qn-text">
-              <span className="truncate">{worker}</span><span className="text-qn-dim">·</span>
-              <AgentIcon agent={task.agent} size={11} /><span className="shrink-0">{agentLabel(task.agent)}</span>
-            </span>
-            <span className="flex-1" />
-            {group.length > 1 && (
-              <span className="shrink-0 rounded bg-qn-hover px-1.5 text-ui-xs text-qn-muted">
-                {t('同组 {index}/{total}', { index: group.findIndex((item) => item.id === task.id) + 1, total: group.length })}
-              </span>
-            )}
-            <span className="shrink-0 tabular-nums text-ui-xs text-qn-dim">{formatDuration(taskElapsed(task, now))}</span>
-          </div>
-          <p className="mt-1 flex min-w-0 items-center gap-1 text-ui-xs text-qn-muted">
-            <FolderGit2 size={12} className="shrink-0" aria-hidden /><span className="truncate">{project}</span>
+    <article className={cn('min-w-0 rounded-lg border bg-qn-card px-3 py-2.5 text-ui-sm',
+      waiting ? 'border-qn-warn/60' : 'border-qn-card-divider')}>
+      <h3>
+        <button type="button" aria-haspopup="dialog" onClick={() => openTaskDetail(task.id)}
+          className="line-clamp-2 w-full rounded-sm text-left font-semibold text-qn-text wrap-anywhere hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+          {taskTitle(task.prompt, task.title)}
+        </button>
+      </h3>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-xs">
+        <span className={cn('inline-flex items-center gap-1', waiting ? 'text-qn-warn' : task.status === 'failed' ? 'text-qn-danger' : 'text-qn-muted')}>
+          <DelegationStatusIcon status={task.status} decorative />{status}
+        </span>
+        <span className="flex-1" />
+        {group.length > 1 && (
+          <span className="shrink-0 rounded bg-qn-hover px-1.5 text-qn-muted"
+            data-qn-tip={t('同一任务派给了 {count} 个执行方，可在审阅里对比', { count: group.length })}>
+            {t('同组 {index}/{total}', { index: group.findIndex((item) => item.id === task.id) + 1, total: group.length })}
+          </span>
+        )}
+        <span className="shrink-0 tabular-nums text-qn-muted" data-qn-tip={t('用时')}>{formatDuration(taskElapsed(task, now))}</span>
+      </div>
+      <div className="mt-1.5 space-y-1 text-ui-xs text-qn-muted">
+        <p className="flex min-w-0 items-center gap-1.5">
+          <AgentIcon agent={task.agent} size={12} />
+          <span className="truncate" data-qn-tip={worker}>{worker}</span>
+          <span aria-hidden>·</span><span className="shrink-0">{agentLabel(task.agent)}</span>
+        </p>
+        <p className="flex min-w-0 items-center gap-1.5">
+          <FolderGit2 size={12} className="shrink-0" aria-hidden />
+          <span className="truncate" data-qn-tip={task.originCwd}>{project}</span>
+        </p>
+        {task.worktree && (
+          <p className="flex min-w-0 items-center gap-1.5">
+            <GitBranch size={12} className="shrink-0" aria-hidden />
+            <span className="truncate font-mono" data-qn-tip={task.worktree.branch}>{task.worktree.branch}</span>
           </p>
-          <p className="mt-1.5 line-clamp-2 text-qn-text">{task.prompt}</p>
-          <p className={cn('mt-1 line-clamp-2', waiting ? 'text-qn-warn' : task.status === 'failed' ? 'text-qn-danger' : 'text-qn-muted')}>
-            {taskActivity(task)}
-          </p>
-          {(task.changes !== undefined && task.worktree || task.applied || !!task.coordinatorApproved) && (
-            <p className="mt-1 flex flex-wrap gap-x-3 text-ui-xs text-qn-muted">
-              {task.worktree && task.changes !== undefined && done && <span>{t('{count} 个文件', { count: task.changes })}</span>}
-              {task.applied && <span className="text-qn-ok">{task.applied.mode === 'branch'
-                ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区')}</span>}
-              {!!task.coordinatorApproved && <span className="text-qn-warn">{t('主控代批 {count} 次', { count: task.coordinatorApproved })}</span>}
-            </p>
-          )}
-        </div>
-      } />
+        )}
+      </div>
+      {activity !== status && (
+        <p className={cn('mt-2 line-clamp-2 wrap-anywhere', waiting ? 'text-qn-warn' : task.status === 'failed' ? 'text-qn-danger' : 'text-qn-muted')}>
+          {activity}
+        </p>
+      )}
+      {(task.changes !== undefined && task.worktree || task.applied || !!task.coordinatorApproved) && (
+        <p className="mt-1 flex flex-wrap gap-x-3 text-ui-xs text-qn-muted">
+          {task.worktree && task.changes !== undefined && done && <span>{t('{count} 个文件', { count: task.changes })}</span>}
+          {task.applied && <span className="text-qn-ok wrap-anywhere">{task.applied.mode === 'branch'
+            ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区')}</span>}
+          {!!task.coordinatorApproved && <span className="text-qn-warn">{t('主控代批 {count} 次', { count: task.coordinatorApproved })}</span>}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {entry && (
           <button type="button" className={cn('inline-flex items-center gap-1 px-2 py-0.5 text-ui-xs', entry === 'review' && !task.applied ? 'qn-button' : 'qn-button-subtle')}

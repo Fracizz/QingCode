@@ -411,7 +411,7 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
   }
 })
 
-it('终端派发打开对应终端的任务托盘，切换终端后不显示另一终端的任务', async () => {
+it('终端任务卡片保持派发顺序，切换终端后隐藏另一终端的任务', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const codex = useCodex.getState()
   const targets = useTargets.getState()
@@ -434,11 +434,15 @@ it('终端派发打开对应终端的任务托盘，切换终端后不显示另�
   useProjects.setState({ projects: [{ id: 'project', targetId: 'host', path: '/work', name: 'work', trusted: true, lastOpenedAt: 1 }] })
   useDock.setState({ view: 'delegations' })
   const task = {
-    id: 'task', agent: 'claude', cwd: '/elsewhere', status: 'completed', turns: 1, createdAt: 1, updatedAt: 2,
+    id: 'task', agent: 'claude', cwd: '/elsewhere', status: 'running', turns: 1, createdAt: 1, updatedAt: 3,
     originTargetId: 'host', originTerminalId: terminal.termId, originThreadId: 'claude-session', originCwd: '/work',
     workerTargetId: 'worker', prompt: 'task prompt', result: 'worker result',
   } as const
-  useDelegation.setState({ settings: { ...delegation.settings, enabled: true, coordinators: ['host'] }, tasks: { task } })
+  const otherTask = { ...task, id: 'second', agent: 'codex', prompt: 'second prompt', createdAt: 2 } as const
+  useDelegation.setState({
+    settings: { ...delegation.settings, enabled: true, coordinators: ['host'] },
+    tasks: { task, second: otherTask },
+  })
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -448,12 +452,23 @@ it('终端派发打开对应终端的任务托盘，切换终端后不显示另�
     await act(() => openOriginConversation(task))
     expect(useDock.getState().view).toBe('chat')
     expect(useCodex.getState().currentThreadId).toBeNull()
-    expect(host.textContent).toContain('1 个执行方')
+    expect(host.textContent).toContain('2 个执行方')
+    const cards = () => Array.from(host.querySelectorAll('ul > li'), (card) => card.textContent)
+    const expectCardOrder = () => expect(cards()).toEqual([expect.stringContaining('task prompt'), expect.stringContaining('second prompt')])
+    expectCardOrder()
+    await act(() => useDelegation.getState().receive({ ...otherTask, updatedAt: 4, activity: 'checking files' }))
+    expectCardOrder()
+    expect(cards()[1]).toContain('checking files')
+    await act(() => useDelegation.getState().receive({ ...otherTask, status: 'waiting', updatedAt: 5 }))
+    expectCardOrder()
+    await act(() => useDelegation.getState().receive({ ...task, status: 'completed', updatedAt: 5 }))
+    expectCardOrder()
+    expect(cards()[0]).toContain('已完成')
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="派发给其他 Agent"]')!.click())
     expect(useDelegation.getState().dispatch).toEqual({ ...project, terminalId: terminal.termId })
     await act(() => dock.focus({ ...project, termId: 'other' }))
-    expect(host.textContent).not.toContain('1 个执行方')
+    expect(host.textContent).not.toContain('2 个执行方')
     const tab = host.querySelector('button[aria-pressed="true"]')!.parentElement!
     await act(() => tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
     expect(document.querySelector('[role="menu"][aria-label="终端标签操作"]')?.textContent).toContain('复制派发说明')

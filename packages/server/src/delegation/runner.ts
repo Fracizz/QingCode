@@ -36,6 +36,8 @@ type Active = {
   requests: Map<string, PendingRequest>
   earlyEvents: Json[]
   sending: boolean
+  resuming?: boolean
+  manual?: boolean
   preparing?: boolean
   finishing?: boolean
   turnId?: string
@@ -78,7 +80,7 @@ export function isDelegationClient(id: number): boolean { return id < -1 }
 export class DelegationRunner {
   private readonly store: DelegationStore
   private readonly active = new Map<number, Active>()
-  private readonly inspecting = new Set<string>()
+  private readonly cleaning = new Set<string>()
   private readonly diffs = new Map<string, Promise<DelegationDiff>>()
   private nextClient = -1
   private nextRequest = 0
@@ -97,7 +99,7 @@ export class DelegationRunner {
   get busy(): boolean { return this.active.size > 0 }
 
   matchesOpen(agent: AgentKind, runtime: ScheduleRuntime): boolean {
-    return [...this.active.values()].every(({ task, options }) => task.agent !== agent ||
+    return [...this.active.values()].every(({ task, options, manual }) => manual || task.agent !== agent ||
       (runtimeConfig(agent, options.runtime) === runtimeConfig(agent, runtime) &&
        runtimePath(agent, options.runtime) === runtimePath(agent, runtime)))
   }
@@ -154,6 +156,7 @@ export class DelegationRunner {
     if (!task.threadId) throw new WorkspaceError('not_found', '任务还没有可继续的会话。')
     const worktree = task.worktree && this.requireWorktree(task)
     const active = this.reserve(task, asRecord(params.runtime) ? executionOptions(task.agent, params) : options)
+    active.resuming = true
     if (worktree) {
       try {
         await this.worktrees.verify(task.id, worktree.path)
@@ -174,13 +177,11 @@ export class DelegationRunner {
     if (pending) return pending
     this.requireIdle(task)
     const worktree = this.requireWorktree(task)
-    this.inspecting.add(task.id)
     const run = (async () => {
       try {
         await this.worktrees.verify(task.id, worktree.path)
         return await diffWorktree(worktree.path, worktree.base)
       } finally {
-        this.inspecting.delete(task.id)
         this.diffs.delete(task.id)
       }
     })()
@@ -193,7 +194,7 @@ export class DelegationRunner {
     this.requireIdle(task)
     if (task.worktree?.path === '') return task
     const worktree = this.requireWorktree(task)
-    this.inspecting.add(task.id)
+    this.cleaning.add(task.id)
     try {
       // 执行会话的 Agent 进程（如 Claude CLI）以工作区为当前目录常驻；Windows 上目录被占用就删不掉，先关掉会话。
       await this.closeSession(task, options)
@@ -203,7 +204,7 @@ export class DelegationRunner {
       await this.worktrees.remove(task.id, undefined, worktree.path, true)
       return this.patch(task, options, { worktree: { ...worktree, path: '' } })
     } finally {
-      this.inspecting.delete(task.id)
+      this.cleaning.delete(task.id)
     }
   }
 
@@ -236,13 +237,17 @@ export class DelegationRunner {
   }
 
   receive(agent: AgentKind, msg: Json): void {
+    const params = asRecord(msg.params)
+    if (msg.method === 'turn/started' && typeof params?.threadId === 'string') {
+      const turnId = asRecord(params.turn)?.id
+      if (typeof turnId === 'string' && turnId) this.followManualTurn(agent, params.threadId, turnId)
+    }
     for (const active of this.active.values()) {
-      if (active.task.agent !== agent || !active.sending || active.finishing) continue
-      const params = asRecord(msg.params)
+      if (active.task.agent !== agent || !(active.sending || active.resuming) || active.finishing) continue
       if (msg.method !== 'serverRequest/resolved' && params?.threadId !== active.task.threadId) continue
       // Claude、pi 和 Codex 都可能先发事件再回 turn/start。回执确认轮次后才归档这些事件。
       if (!active.turnId) {
-        if (msg.method === 'turn/completed' || msg.method === 'turn/aborted' ||
+        if (msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'turn/aborted' ||
             msg.method === 'item/completed' || msg.method === 'serverRequest/resolved' || classifyJsonRpc(msg) === 'request') {
           if (active.earlyEvents.length >= 256) active.earlyEvents.shift()
           active.earlyEvents.push(msg)
@@ -251,6 +256,22 @@ export class DelegationRunner {
         this.observe(active, msg)
       }
     }
+  }
+
+  /** 用户从执行方原对话继续时，沿同一任务记录新轮次。 */
+  private followManualTurn(agent: AgentKind, threadId: string, turnId: string): void {
+    const current = [...this.active.values()].find(({ task }) => task.agent === agent && task.threadId === threadId)
+    if (current && (!current.finishing || current.turnId === turnId)) return
+    const entry = current ?? this.store.findThread(agent, threadId)
+    if (!entry || this.cleaning.has(entry.task.id) || entry.task.worktree?.path === '') return
+    if (!current && !isTerminalDelegationStatus(entry.task.status)) return
+    const active = this.track(entry.task, entry.options)
+    active.manual = true
+    active.sending = true
+    active.turnId = turnId
+    // 上一轮仍在统计改动时，以新轮次为准，旧统计完成后不得再覆盖记录。
+    if (current) this.release(current)
+    this.markRunning(active)
   }
 
   private observe(active: Active, msg: Json): void {
@@ -279,7 +300,8 @@ export class DelegationRunner {
       const id = msg.id as JsonRpcId
       active.waiting.add(id)
       active.requests.set(String(id), {
-        id, method: String(msg.method), params, activity: requestActivity(msg), approval: approvalRequest(msg),
+        // 用户直接开启的轮次由用户处理审批，不沿用原派发轮次的代批授权。
+        id, method: String(msg.method), params, activity: requestActivity(msg), approval: active.manual ? undefined : approvalRequest(msg),
       })
       // 待审批内容立即推送，不受动态节流限制；审批期间不再接收节流窗口内的旧动态。
       this.clearActivityTimer(active)
@@ -447,9 +469,7 @@ export class DelegationRunner {
       active.turnId = turn.id
       // Codex 在第一轮开始前不落盘会话，名称要等会话建立后再写；改名失败不影响任务本身。
       if (title && agent === 'codex' && !continuing) void this.request(active, 'thread/name/set', { threadId: active.task.threadId, name: title }).catch(() => undefined)
-      this.updateActive(active, {
-        status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined, stage: undefined, activity: undefined,
-      })
+      this.markRunning(active)
       for (const msg of active.earlyEvents.splice(0)) {
         if (!this.active.has(active.client) || active.finishing) break
         this.observe(active, msg)
@@ -463,6 +483,8 @@ export class DelegationRunner {
       if (continuing && ((error instanceof RequestError && error.code === SCHEDULE_THREAD_BUSY) ||
           (error instanceof AgentHostError && error.code === 'busy'))) {
         this.release(active)
+        // 用户的续跑可能刚好发生在「继续修改」的会话检查期间。
+        for (const event of active.earlyEvents) this.receive(agent, event)
         throw this.busyError()
       }
       if (active.stop === 'interrupted') this.finish(active, 'interrupted')
@@ -529,6 +551,13 @@ export class DelegationRunner {
 
   private updateActive(active: Active, patch: Partial<DelegationTask>): void {
     active.task = this.patch(active.task, active.options, patch)
+  }
+
+  private markRunning(active: Active): void {
+    this.updateActive(active, {
+      status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined, stage: undefined,
+      activity: undefined, pendingApproval: undefined,
+    })
   }
 
   private patch(task: DelegationTask, options: ExecutionOptions, patch: Partial<DelegationTask>): DelegationTask {
@@ -602,6 +631,10 @@ export class DelegationRunner {
     if (!this.matchesOpen(task.agent, options.runtime)) {
       throw new AgentHostError('config_dir_busy', '该 Agent 正在用其他配置执行派发任务。')
     }
+    return this.track(task, options)
+  }
+
+  private track(task: DelegationTask, options: ExecutionOptions): Active {
     const active: Active = { task, options, client: --this.nextClient, waiting: new Set(), requests: new Map(), pending: new Map(), earlyEvents: [], sending: false }
     this.active.set(active.client, active)
     return active
@@ -617,7 +650,8 @@ export class DelegationRunner {
   }
 
   private requireIdle(task: DelegationTask): void {
-    if (!isTerminalDelegationStatus(task.status) || this.findActive(task.id) || this.inspecting.has(task.id)) throw this.busyError()
+    if (!isTerminalDelegationStatus(task.status) || this.findActive(task.id) ||
+        this.cleaning.has(task.id) || this.diffs.has(task.id)) throw this.busyError()
   }
 
   private requireWorktree(task: DelegationTask): NonNullable<DelegationTask['worktree']> {

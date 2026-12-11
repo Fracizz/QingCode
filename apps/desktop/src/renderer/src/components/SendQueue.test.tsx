@@ -41,7 +41,7 @@ it('排队消息可预览图片和附件，技能只显示命令文本', async (
     ] }, { id: 2, text: '', overrides: {}, input: [{ type: 'image', url: image }] },
     { id: 3, text: '/compact', overrides: {}, input: [], compact: true },
     { id: 4, text: '/compact', overrides: {}, input: [{ type: 'text', text: '/compact', text_elements: [] }] },
-    { id: 5, text: '', overrides: {}, input: [{ type: 'skill', name: 'review', path: '.codex/skills/review/SKILL.md' }] }],
+    { id: 5, text: '', overrides: {}, input: [{ type: 'skill', name: 'review', path: '.codex/skills/review/SKILL.md' }], sending: true }],
   } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -95,7 +95,8 @@ it('排队消息可预览图片和附件，技能只显示命令文本', async (
     row!.querySelector<HTMLButtonElement>('[aria-label="打开附件 note#1.txt"]')!.click()
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ kind: 'file', targetId: chat.targetId, path: notePath })
     expect(remove).not.toHaveBeenCalled()
-    expect(row!.querySelector('[aria-label="移除排队消息"]')).toBeNull()
+    expect(row!.querySelector<HTMLButtonElement>('[aria-label="移除排队消息"]')?.disabled).toBe(false)
+    expect(skillOnly!.querySelector<HTMLButtonElement>('[aria-label="移除排队消息"]')?.disabled).toBe(true)
     command!.querySelector<HTMLButtonElement>('[aria-label="移除排队消息"]')!.click()
     expect(remove).toHaveBeenCalledExactlyOnceWith(chat, 3)
   } finally {

@@ -134,6 +134,16 @@ const startParams = {
   workers: [{ targetId: 'worker', agent: 'codex' as const }],
 }
 
+it('保存并重新读取人工和主控派发任务的长说明', async () => {
+  const { router, backend, call } = await setup({ coordinators: ['local'] })
+  const prompt = '需求\n' + '细节内容\n'.repeat(700) + '最后一条验收项'
+  await router.invoke('delegation.start', { ...startParams, prompt })
+  await backend.idle()
+  const origin = await call({ operation: 'start', target: 'worker', agent: 'codex', cwd: '/mirror/app', prompt })
+  expect(origin).toMatchObject({ ok: true })
+  expect((await router.invoke('delegation.list')).map((task) => task.prompt)).toEqual([prompt, prompt])
+})
+
 it('candidates：同目标、远端镜像（含子目录映射）、基线是否已在执行方，问题降级而不让调用失败', async () => {
   const { router, methods, has, behavior } = await setup()
   const list = await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app/packages/web' })
@@ -297,6 +307,9 @@ it('start worktree：执行方缺基线时先写 stage=base，bundle 排除执�
   expect(methods(DELEGATION.bundle)[0]).toMatchObject({ target: 'local', params: { path: '/src/app', sha: HEAD, exclude: [SHARED] } })
   expect(methods(DELEGATION.importBundle)[0]).toMatchObject({ target: 'worker', params: { path: '/mirror/app', sha: HEAD, data: Buffer.from('bundle').toString('base64') } })
   expect(methods(DELEGATION.run)[0]!.params).toMatchObject({ worktree: { base: HEAD } })
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([
+    { id: task!.id, dispatchedAt: task!.createdAt, status: 'running' },
+  ])
   expect(emit.mock.calls.filter(([name, payload]) => name === 'delegation.changed' && payload.task.stage === 'base')).toHaveLength(1)
   expect(has.worker.has(HEAD)).toBe(true)
   // bundle 内容不进推送。

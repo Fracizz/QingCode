@@ -2,6 +2,7 @@
 import { defaultDelegationAccess, delegationAccessModes, isTerminalDelegationStatus, type AgentKind, type DelegationApprovalKind, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
 import { formatDuration, projectPathKey, t } from '@qn/codex-client'
 import type { DelegatedTask, DelegationCandidate, DelegationReviewFile, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
+import { markdownToPlainText } from '../../lib/markdown'
 
 export const DELEGATION_AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 export const MAX_RUNNING_RANGE = [1, 8] as const
@@ -249,14 +250,22 @@ export function taskActivity(task: DelegatedTask): string {
   if (task.status === 'waiting') return task.activity ? t('等你处理：{summary}', { summary: clip(task.activity, 180) }) : t('等你处理')
   if (task.activity && !isTerminalDelegationStatus(task.status)) return clip(task.activity, 200)
   if (task.status === 'failed' && task.error) return dispatchErrorText(task.error) ?? clip(task.error, 200)
-  if (task.result) return clip(task.result.replace(/\s+/g, ' '), 200)
+  if (task.result && isTerminalDelegationStatus(task.status)) {
+    const summary = markdownToPlainText(task.result)
+    if (summary) return clip(summary.replace(/\s+/g, ' '), 200)
+  }
   if (task.activity) return clip(task.activity, 200)
   return statusLabel(task.status)
 }
 
+/** 按桌面发起时间固定位置。执行方接手后会回传自己的 createdAt，两台机器的时钟可能不同。 */
+function compareDispatchOrder(a: DelegatedTask, b: DelegatedTask): number {
+  return (a.dispatchedAt ?? a.createdAt) - (b.dispatchedAt ?? b.createdAt) || a.id.localeCompare(b.id)
+}
+
 export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string, threadId: string, terminalId?: string): DelegatedTask[] {
-  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId &&
-    (task.originThreadId === threadId || (!task.originThreadId && terminalId && task.originTerminalId === terminalId))))
+  return [...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId &&
+    (task.originThreadId === threadId || (!task.originThreadId && terminalId && task.originTerminalId === terminalId))).sort(compareDispatchOrder)
 }
 
 /**
@@ -280,14 +289,14 @@ export function workerTaskTitle(tasks: Iterable<DelegatedTask>, targetId: string
 
 /** 会话 id 可能要等 Agent 第一轮保存后才知道，终端托盘直接按终端 id 跟踪。 */
 export function tasksForTerminal(tasks: Iterable<DelegatedTask>, targetId: string, terminalId: string): DelegatedTask[] {
-  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && task.originTerminalId === terminalId))
+  return [...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && task.originTerminalId === terminalId).sort(compareDispatchOrder)
 }
 
 /** 从项目菜单派发、没有发起对话的任务挂在项目下。 */
 export function tasksForProject(tasks: Iterable<DelegatedTask>, targetId: string, cwd: string): DelegatedTask[] {
   const key = projectPathKey(cwd)
-  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && !task.originThreadId && !task.originTerminalId &&
-    !!task.originCwd && projectPathKey(task.originCwd) === key))
+  return [...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && !task.originThreadId && !task.originTerminalId &&
+    !!task.originCwd && projectPathKey(task.originCwd) === key).sort(compareDispatchOrder)
 }
 
 export type TraySummary = { total: number; active: number; waiting: number; done: number; failed: number }
@@ -346,7 +355,9 @@ export function boardColumn(task: DelegatedTask): BoardColumn {
   return 'done'
 }
 
-export type BoardFilter = { project: string; target: string; closed: boolean }
+export type BoardFilter = { project: string; target: string; closed: boolean; query?: string }
+
+type BoardTaskNames = { project: string; worker: string }
 
 export const ALL = 'all'
 
@@ -354,12 +365,26 @@ export function boardProjectKey(task: DelegatedTask): string {
   return `${task.originTargetId}\u0000${task.originCwd ? projectPathKey(task.originCwd) : ''}`
 }
 
-export function boardTasks(tasks: Iterable<DelegatedTask>, filter: BoardFilter): Record<BoardColumn, DelegatedTask[]> {
+export function boardTasks(
+  tasks: Iterable<DelegatedTask>,
+  filter: BoardFilter,
+  namesFor?: (task: DelegatedTask) => BoardTaskNames,
+): Record<BoardColumn, DelegatedTask[]> {
   const columns: Record<BoardColumn, DelegatedTask[]> = { attention: [], running: [], done: [] }
+  const terms = filter.query?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? []
   for (const task of sortTasks(tasks)) {
     if (!!task.dismissed !== filter.closed) continue
     if (filter.project !== ALL && boardProjectKey(task) !== filter.project) continue
     if (filter.target !== ALL && task.workerTargetId !== filter.target) continue
+    if (terms.length) {
+      const names = namesFor?.(task)
+      // 关键词可来自不同字段，例如「WinDev Claude」。同时支持复制来的任务编号和分支名。
+      const fields = [
+        taskTitle(task.prompt, task.title), taskActivity(task), task.result, names?.worker, task.workerTargetId,
+        task.agent, names?.project, task.originCwd, task.worktree?.branch, task.applied?.branch, task.id,
+      ].join('\n').toLowerCase()
+      if (!terms.every((term) => fields.includes(term))) continue
+    }
     columns[boardColumn(task)].push(task)
   }
   // 运行中的按开始时间排，其余按最近变化排。
@@ -474,8 +499,7 @@ export function approvalWakeText(task: DelegatedTask, workerName: string): strin
 }
 
 /**
- * 侧栏子行显示的状态：任务已结束（含被中断）后，用户可能在执行方终端或对话里接着让它干活，
- * 这时派发记录不会再变，按执行方会话的实时状态显示，避免一边在跑一边显示「已中断」。
+ * 侧栏子行借用执行方会话的实时状态，覆盖在终端里续聊或派发状态还未同步时的运行与待办提示。
  */
 export function workerRowStatus(status: DelegatedTask['status'], session: string | null | undefined): DelegatedTask['status'] {
   if (!isTerminalDelegationStatus(status)) return status
@@ -490,40 +514,47 @@ export type TaskDetailRow = {
   key: string
   label: string
   value: string
-  /** 长文本换行显示，其余单行截断。 */
-  wrap?: boolean
+  copyLabel?: string
   tone?: 'warn' | 'danger' | 'ok'
 }
 
-/** 悬浮卡片里任务说明以外的明细，按「先看进展、再看位置、最后看统计」排序；缺失的字段不出行。 */
-export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0): TaskDetailRow[] {
-  const rows: TaskDetailRow[] = []
+/** 总览先展示待处理事项与本轮结果，再展示可复制的工作区信息。 */
+export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0) {
+  const progress: TaskDetailRow[] = []
+  const fields: TaskDetailRow[] = []
+  const stats: TaskDetailRow[] = []
   const done = isTerminalDelegationStatus(task.status)
-  if (!done) {
-    rows.push({ key: 'activity', label: t('动态'), value: taskActivity(task), wrap: true, tone: task.status === 'waiting' ? 'warn' : undefined })
+  const result = done ? task.result?.trim() : undefined
+  const activity = taskActivity(task)
+  if (task.status === 'waiting') {
+    const approval = task.pendingApproval
+    progress.push({ key: 'activity', label: approval ? approvalKindLabel(approval.kind) : t('需要你'),
+      value: approval?.summary || task.activity || activity, tone: 'warn' })
+  } else if (!result && !(task.status === 'failed' && task.error) && activity !== statusLabel(task.status)) {
+    progress.push({ key: 'activity', label: t('最近动态'), value: activity })
   }
   if (task.status === 'failed' && task.error) {
-    rows.push({ key: 'error', label: t('错误'), value: dispatchErrorText(task.error) ?? clip(task.error, 600), wrap: true, tone: 'danger' })
+    progress.push({ key: 'error', label: t('错误'), value: dispatchErrorText(task.error) ?? clip(task.error, 600), tone: 'danger' })
   }
-  if (task.result) rows.push({ key: 'result', label: t('结果'), value: clip(task.result.trim(), 600), wrap: true })
-  rows.push({ key: 'cwd', label: t('目录'), value: task.cwd })
-  rows.push(task.worktree
-    ? { key: 'worktree', label: t('工作区'), value: t('独立工作区 {branch}，基线 {base}', { branch: task.worktree.branch, base: shortSha(task.worktree.base) }) }
-    : { key: 'worktree', label: t('工作区'), value: t('直接在项目目录') })
-  if (task.worktree && task.changes !== undefined && done) {
-    rows.push({ key: 'changes', label: t('改动'), value: t('{count} 个文件', { count: task.changes }) })
+  if (result) progress.push({ key: 'result', label: t('结果'), value: result, copyLabel: t('复制结果') })
+  if (task.cwd) fields.push({ key: 'cwd', label: t('工作目录'), value: task.cwd, copyLabel: t('复制路径') })
+  if (task.worktree?.branch) fields.push({ key: 'branch', label: t('分支名称'), value: task.worktree.branch, copyLabel: t('复制分支') })
+  if (task.worktree?.base) fields.push({ key: 'base', label: t('基线'), value: task.worktree.base, copyLabel: t('复制基线') })
+  fields.push({ key: 'id', label: t('任务 ID'), value: task.id, copyLabel: t('复制任务 ID') })
+  if (task.changes !== undefined && done) {
+    stats.push({ key: 'changes', label: t('改动'), value: t('{count} 个文件', { count: task.changes }) })
   }
   if (task.applied) {
-    rows.push({ key: 'applied', label: t('已应用'), tone: 'ok', value: task.applied.mode === 'branch'
+    fields.push({ key: 'applied', label: t('已应用'), tone: 'ok', value: task.applied.mode === 'branch'
       ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区') })
   }
   if (task.coordinatorApproved) {
-    rows.push({ key: 'approved', label: t('代批'), tone: 'warn', value: t('主控代批 {count} 次', { count: task.coordinatorApproved }) })
+    stats.push({ key: 'approved', label: t('代批'), tone: 'warn', value: t('主控代批 {count} 次', { count: task.coordinatorApproved }) })
   }
   if (groupSize > 1) {
-    rows.push({ key: 'group', label: t('同组'), value: t('同一任务派给了 {count} 个执行方，可在审阅里对比', { count: groupSize }) })
+    fields.push({ key: 'group', label: t('同组'), value: t('同一任务派给了 {count} 个执行方，可在审阅里对比', { count: groupSize }) })
   }
-  rows.push({ key: 'turns', label: t('轮数'), value: String(task.turns) })
-  rows.push({ key: 'elapsed', label: t('用时'), value: formatDuration(taskElapsed(task, now)) })
-  return rows
+  stats.push({ key: 'turns', label: t('轮数'), value: t('{count} 轮', { count: task.turns }) })
+  stats.push({ key: 'elapsed', label: t('用时'), value: formatDuration(taskElapsed(task, now)) })
+  return { progress, fields, stats }
 }
