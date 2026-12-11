@@ -271,6 +271,10 @@ qn-server.cjs agents --state-dir D --route R [--thread T] skill
 - **单机只读**：同一轮里，本机 Claude 不带 worktree 派给本机另一个 Claude 会话（计划档位）做代码评审，与跨机任务并行完成。
 - **单机加 worktree**：93 Codex 主控派给 93 上另一个 Codex 会话。worktree 改动和 `diff` 都通过，主控整轮只需两次批准。
 - **清理**：工作区还有未跟踪文件时拒绝清理；删除文件后清理成功，记录里的 `worktree.path` 清空，分支保留。
-- **93 上的 Claude**：用户配置把 `ANTHROPIC_BASE_URL` 指向 `127.0.0.1:9`，执行方 Claude 报 `ECONNREFUSED`。任务按 `failed` 正确收尾，空工作区可以直接清理。这是目标机配置问题，不是派发功能的缺陷。
+- **93 上的 Claude**：93 有意只用 Codex，Claude 配置为不可用（`ANTHROPIC_BASE_URL` 指向 `127.0.0.1:9`），派给它的任务报 `ECONNREFUSED`。任务按 `failed` 正确收尾，空工作区可以直接清理。目标组合是本机 Claude 加 93 Codex 跨机协同；本机装好 Codex 后再支持本机 Claude 加本机 Codex 的单机协同。
 - **实测后修复**：无改动时 `diff --out` 原先会写出空文件，`git apply` 随之报错。现在不写文件，提示没有改动。
+- **评审意见修复**：
+  - 生成补丁改用临时索引加 `add --intent-to-add`，未跟踪文件不再写进仓库对象库；
+  - 改动文件数改用 `--shortstat` 统计，文件再多也不会报错；
+  - 含非 UTF-8 文本的补丁按字节 base64 传输，`diff --out` 写文件时还原原始字节。
 - **待验收**：桌面界面（设置页、任务列表、清理确认、唤醒主控）在真实 Electron 中的交互，以及手机端隐藏派发说明块。
