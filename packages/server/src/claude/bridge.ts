@@ -39,6 +39,7 @@ import {
 } from './models'
 import { ClaudeModelCatalog } from './modelCatalog'
 import { commandMetadata, SkillsCatalog } from './skills'
+import type { ProjectExtraDirs } from '../projectDirs'
 import { isolatedClaudeSessionReader, type ClaudeSessionReader } from './sessionReader'
 import { listClaudeThreads, readClaudeThread, type ClaudeHistorySession } from './sessionHistory'
 import { ClaudeStatusLine, statusLineProfile } from './statusLine'
@@ -109,6 +110,8 @@ export interface ClaudeBridgeOptions {
   /** 读取额度时运行官方 CLI `/usage`；真机默认开启，注入假 SDK 的测试默认关闭。 */
   usageProbe?: boolean
   usageProbes?: Map<string, ClaudeUsageProbe>
+  /** 目标机保存的项目附加目录，按会话 cwd 交给 additionalDirectories。 */
+  extraDirs?: ProjectExtraDirs
 }
 
 interface BridgeSession extends ClaudeHistorySession {
@@ -717,7 +720,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   private async listSkills(scope: ClaudeScope, cwds: string[], force: boolean): Promise<Json> {
-    if (!scope.directory) return this.skills.list(cwds, force)
+    if (!scope.directory) return this.skills.list(cwds, force, (cwd) => this.options.extraDirs?.dirsFor(cwd) ?? [])
     // 自定义配置的技能通过用户已打开的 query 枚举，避免直接读配置目录或后台启动会话。
     const data = await Promise.all(cwds.map(async (cwd) => {
       const query = [...scope.sessions.values()].find((session) =>
@@ -1110,9 +1113,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
       return {}
     }
+    // 附加目录只在启动 Claude 进程时生效，设置变化后由下次启动的会话使用。
+    const extraDirs = this.options.extraDirs?.dirsFor(session.meta.cwd) ?? []
     const options: Options = {
       ...queryOverrides(settings),
       cwd: session.meta.cwd,
+      ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}),
       includePartialMessages: true,
       // 官方回显可在引导被取用时返回原 UUID，常规轮次的回复可能要等到 result 才带这个 UUID。
       extraArgs: { 'replay-user-messages': null },
@@ -1147,6 +1153,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         ...claudeProcessEnv(session.scope.directory),
         // 官方环境变量推送 session_state_changed，用于收尾自发轮次和空闲时仍未开始的引导轮次。
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        // 官方环境变量：同时读取附加目录里的 CLAUDE.md，与主项目一样遵循各目录的约定。
+        ...(extraDirs.length > 0 ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } : {}),
       },
       // stderr 可能包含环境变量或原始请求，只记一次固定摘要。
       stderr: () => {

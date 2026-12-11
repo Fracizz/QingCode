@@ -93,6 +93,24 @@ describe('目录扫描', () => {
     expect(byName['frontend:review']).toMatchObject({ scope: 'user', description: '审查前端' })
   })
 
+  it('附加目录的技能排在主项目之后、用户级之前，附加目录变化后重新扫描', async () => {
+    const extra = join(root, 'extra')
+    await mkdir(join(extra, '.claude', 'skills', 'deploy'), { recursive: true })
+    await writeFile(join(extra, '.claude', 'skills', 'deploy', 'SKILL.md'), '---\nname: deploy\ndescription: 发布\n---\nx')
+    await mkdir(join(extra, '.claude', 'skills', 'other-shared'), { recursive: true })
+    await writeFile(join(extra, '.claude', 'skills', 'other-shared', 'SKILL.md'), '---\nname: shared\ndescription: 附加\n---\nx')
+    const result = await scanSkills(join(root, 'proj'), join(root, 'home'), [extra])
+    const byName = Object.fromEntries(result.skills.map((s) => [s.name, s]))
+    expect(byName.deploy).toMatchObject({ scope: 'repo', description: '发布' })
+    expect(byName.shared?.description).toBe('项目级')
+    const catalog = new SkillsCatalog(join(root, 'home'))
+    const names = async (extras: string[]) =>
+      ((await catalog.list([join(root, 'proj')], false, () => extras)) as { data: { skills: { name: string }[] }[] })
+        .data[0]?.skills.map((skill) => skill.name)
+    expect(await names([])).not.toContain('deploy')
+    expect(await names([extra])).toContain('deploy')
+  })
+
   it('SkillsCatalog 缓存结果，forceReload 才重扫', async () => {
     const catalog = new SkillsCatalog(join(root, 'home'))
     const cwd = join(root, 'proj')

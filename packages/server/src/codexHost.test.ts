@@ -1,8 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { encodeFrame, MAX_FRAME_BYTES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { CodexHost, describeCodexExit } from './codexHost'
 import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
+import { ProjectExtraDirs } from './projectDirs'
 
 const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const readline = require('node:readline');
@@ -76,7 +79,7 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       });
     }
     if (method === 'thread/start') return send({ id, result: {
-      thread: { id: 'thread' }, approvalPolicy: 'on-request', approvalsReviewer: 'user',
+      thread: { id: 'thread', ...(params?.cwd ? { cwd: params.cwd } : {}) }, approvalPolicy: 'on-request', approvalsReviewer: 'user',
       sandbox: { type: 'workspaceWrite', writableRoots: ['/work'], networkAccess: false },
     } });
     if (method === 'turn/start' && params.measure) {
@@ -214,7 +217,7 @@ it.each([undefined, '0.171.0'])('没有启用后台终端或版本 %s 过旧时�
   }
 })
 
-function harness() {
+function harness(extraDirs?: ProjectExtraDirs) {
   const messages: ServerMessage[] = []
   const broadcasts: Record<string, unknown>[] = []
   const logs: string[] = []
@@ -226,7 +229,7 @@ function harness() {
     broadcastRecv: (_seq, message) => { broadcasts.push(message) },
     broadcastEvt: () => {},
     log: (message) => { logs.push(message) },
-  })
+  }, { extraDirs })
   async function request(id: string, method: string, params: Record<string, unknown> = {}) {
     host.handleClientMessage(1, { id, method, params })
     return vi.waitFor(() => {
@@ -444,6 +447,40 @@ describe('Codex 权限覆盖', () => {
       })
     } finally {
       host.shutdown()
+    }
+  })
+})
+
+describe('Codex 项目附加目录', () => {
+  it('并入可写范围、列出附加目录技能、补充选中技能的阅读提示，清除后恢复原权限', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'qn-codex-extra-'))
+    const project = path.join(root, 'project')
+    const extra = path.join(root, 'extra')
+    const skill = path.join(extra, '.agents', 'skills', 'deploy', 'SKILL.md')
+    mkdirSync(project)
+    mkdirSync(path.dirname(skill), { recursive: true })
+    const extraDirs = new ProjectExtraDirs()
+    extraDirs.set([{ cwd: project, dirs: [extra, path.join(root, 'missing')] }])
+    const { host, request } = harness(extraDirs)
+    try {
+      await host.open({ codexPath: fakeCodex })
+      await request('thread', 'thread/start', { cwd: project })
+      const input = [{ type: 'skill', name: 'deploy', path: skill }]
+      const turn = await request('turn', 'turn/start', { threadId: 'thread', input })
+      expect(turn).toMatchObject({ result: {
+        sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/work', extra] },
+        input: [input[0], { type: 'text', text: expect.stringContaining(skill), text_elements: [] }],
+      } })
+      expect(await request('skills', 'skills/list', { cwds: [project] })).toMatchObject({ result: { cwds: [project, extra] } })
+      const resumed = await request('resume', 'thread/resume', { threadId: 'thread' })
+      expect(resumed).toHaveProperty('result.developerInstructions', expect.stringContaining(extra))
+      extraDirs.set([{ cwd: project, dirs: [] }])
+      expect(await request('plain', 'turn/start', { threadId: 'thread', input: [] })).toMatchObject({ result: {
+        sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/work'] },
+      } })
+    } finally {
+      host.shutdown()
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

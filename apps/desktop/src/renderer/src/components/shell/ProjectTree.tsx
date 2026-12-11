@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, E
 import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
+import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
@@ -371,6 +372,7 @@ function ProjectRow({
   const leaveGroup = useProjects((s) => s.leaveGroup)
   const [menuOpen, setMenuOpen] = useState(false)
   const [manageThreadsOpen, setManageThreadsOpen] = useState(false)
+  const [extraDirsOpen, setExtraDirsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(project.name)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -490,7 +492,7 @@ function ProjectRow({
             className="qn-scroll min-w-52 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto"
             onKeyDown={shortcut}
             onCloseAutoFocus={(event) => {
-              if (manageThreadsOpen) event.preventDefault()
+              if (manageThreadsOpen || extraDirsOpen) event.preventDefault()
             }}
           >
             <MenuItem icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onSelect={onToggle}>
@@ -510,6 +512,15 @@ function ProjectRow({
             </MenuItem>
             <MenuItem icon={<Copy size={14} />} hint="C" onSelect={copyPath}>
               {t('复制路径')}
+            </MenuItem>
+            <MenuItem
+              icon={<FolderTree size={14} />}
+              data-qn-tip={t('让 Agent 同时读写同一主机上的其他目录，并加载其中的技能')}
+              onSelect={() => setExtraDirsOpen(true)}
+            >
+              {project.extraDirs?.length
+                ? t('附加目录（{count}）', { count: project.extraDirs.length })
+                : t('附加目录…')}
             </MenuItem>
             {!project.trusted && (
               <MenuItem
@@ -556,6 +567,14 @@ function ProjectRow({
         </Menu>
       </span>
       {showRunningDot && <StatusDot className="bg-qn-accent group-hover/project:hidden" title={runningLabel} />}
+      {extraDirsOpen && (
+        <ProjectExtraDirsDialog
+          project={project}
+          targetName={targetName}
+          onClose={() => setExtraDirsOpen(false)}
+          restoreFocus={() => projectButtonRef.current?.focus()}
+        />
+      )}
       {manageThreadsOpen && (
         <ManageThreadsDialog
           project={project}

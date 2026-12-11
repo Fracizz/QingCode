@@ -824,4 +824,5 @@ export default {
   '缺少信任选择': 'Trust choice is required',
   '项目组至少需要一个项目': 'A project group needs at least one project',
   '项目组成员必须位于项目组目录之内': 'Group members must be inside the group folder',
+  '附加目录必须是路径列表': 'Additional folders must be a list of paths',
 } satisfies Record<string, string>
