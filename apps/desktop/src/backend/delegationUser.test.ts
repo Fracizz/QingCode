@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DELEGATION, PROJECT_BRIDGE, type DelegationTask } from '@qn/protocol'
 import { LOCAL_TARGET, type DelegatedTask, type DelegationCandidate, type DelegationDispatchRoute, type DelegationSettings, type SshTarget, type Target } from '../shared/backendApi'
-import { DesktopDelegation, applyWorktreeId, withAgentToolContext } from './delegation'
+import { DesktopDelegation, applyWorktreeId, parseEntry, withAgentToolContext } from './delegation'
 import { writeProjects } from './projectStore'
 import { BackendRouter, RouterError } from './router'
 import { writeTargets } from './targetStore'
@@ -152,7 +152,7 @@ it('保存并重新读取人工和主控派发任务的长说明', async () => {
 it('同时派发时各自保存实际通道，执行方状态同步和主控派发沿用各自的记录', async () => {
   const { router, backend, call, behavior, tasks } = await setup({ coordinators: ['local'] })
   behavior.dispatchRoutes.set('local', 'local')
-  behavior.dispatchRoutes.set('worker', 'ssh-fallback')
+  behavior.dispatchRoutes.set('worker', 'ssh')
   const started = await router.invoke('delegation.start', { ...startParams, workers: [
     ...startParams.workers, { targetId: 'local', agent: 'codex' },
   ] })
@@ -162,12 +162,12 @@ it('同时派发时各自保存实际通道，执行方状态同步和主控派�
   const completed = { ...result, status: 'completed' as const, updatedAt: result.updatedAt + 1 }
   tasks.set(remote.id, completed)
   await backend.update('worker', completed)
-  behavior.dispatchRoutes.set('worker', 'agent-cli-x-bundled')
+  behavior.dispatchRoutes.set('worker', 'direct')
   const fromAgent = await call({ operation: 'start', target: 'worker', agent: 'codex', cwd: '/mirror/app', prompt: '检查改动' })
-  expect(fromAgent).toMatchObject({ ok: true, data: { dispatchRoute: 'agent-cli-x-bundled' } })
+  expect(fromAgent).toMatchObject({ ok: true, data: { dispatchRoute: 'direct' } })
   const stored = await router.invoke('delegation.list')
   expect(stored).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: remote.id, status: 'completed', dispatchRoute: 'ssh-fallback' }),
+    expect.objectContaining({ id: remote.id, status: 'completed', dispatchRoute: 'ssh' }),
     expect.objectContaining({ workerTargetId: 'local', dispatchRoute: 'local' }),
   ]))
 })
@@ -177,13 +177,24 @@ it('派发请求失败时只保留已选定的连接', async () => {
   behavior.dispatchError = new RouterError('not_connected', '断开连接')
   const [first] = await router.invoke('delegation.start', startParams)
   await backend.idle()
-  behavior.dispatchRoutes.set('worker', 'no-peer')
+  behavior.dispatchRoutes.set('worker', 'direct')
   const [second] = await router.invoke('delegation.start', startParams)
   await backend.idle()
   const stored = await router.invoke('delegation.list')
   expect(stored.find((task) => task.id === first!.id)).toMatchObject({ status: 'failed' })
   expect(stored.find((task) => task.id === first!.id)?.dispatchRoute).toBeUndefined()
-  expect(stored.find((task) => task.id === second!.id)).toMatchObject({ status: 'failed', dispatchRoute: 'no-peer' })
+  expect(stored.find((task) => task.id === second!.id)).toMatchObject({ status: 'failed', dispatchRoute: 'direct' })
+})
+
+it('旧记录里经 Agent CLI X 中转的路由按 SSH 读取', async () => {
+  const { router, backend } = await setup()
+  await router.invoke('delegation.start', startParams)
+  await backend.idle()
+  const [task] = await router.invoke('delegation.list')
+  for (const legacy of ['agent-cli-x', 'agent-cli-x-bundled', 'ssh-fallback', 'no-peer']) {
+    expect(parseEntry({ task: { ...task, dispatchRoute: legacy } })?.task.dispatchRoute).toBe('ssh')
+  }
+  expect(parseEntry({ task: { ...task, dispatchRoute: 'unknown' } })?.task).not.toHaveProperty('dispatchRoute')
 })
 
 it('candidates：同目标、远端镜像（含子目录映射）、基线是否已在执行方，问题降级而不让调用失败', async () => {

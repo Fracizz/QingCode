@@ -578,13 +578,8 @@ export type TaskDetailRow = {
 function dispatchRouteLabel(route: NonNullable<DelegatedTask['dispatchRoute']>): string {
   const labels = {
     local: t('本机连接'),
-    ssh: t('普通 SSH'),
-    'agent-cli-x': 'Agent CLI X',
-    'agent-cli-x-bundled': t('内置 Agent CLI X'),
-    'ssh-fallback': t('Agent CLI X 转发不可用，已使用普通 SSH'),
-    missing: t('本机未找到 Agent CLI X，已使用 SSH'),
-    'no-peer': t('Agent CLI X 已就绪，未匹配到此主机的 peer，已使用 SSH'),
-    'peers-unavailable': t('无法读取 Agent CLI X 的 peer 列表，已使用 SSH'),
+    direct: t('TLS 直连'),
+    ssh: t('SSH'),
   }
   return labels[route]
 }

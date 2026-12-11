@@ -155,8 +155,6 @@ export type SshTargetInput = {
   port: number
   username: string
   auth: SshAuth
-  /** 缺省按 SSH 主机匹配已登记的 peer；false 仅用普通连接。 */
-  agentCliXPeer?: string | false
   agentProjects?: AgentProjectAccess
 }
 
@@ -169,7 +167,6 @@ export type SshTarget = {
   port: number
   username: string
   auth: SshAuth
-  agentCliXPeer?: string | false
   agentProjects?: AgentProjectAccess
   /** 缺省为启用，兼容旧连接。 */
   enabled?: boolean
@@ -189,6 +186,8 @@ export type SshDirect = {
   fingerprint: string
   /** 远端授权 id，关闭时用于撤销 */
   grantId: string
+  /** 授权可经直连调用派发方法；旧版开启的授权没有此项，派发改开临时 SSH 通道。 */
+  delegation?: true
 }
 
 export type EnableDirectParams = {
@@ -205,12 +204,11 @@ export type EnableDirectParams = {
   passphrase?: string
 }
 
-export const SSH_ROUTES = ['agent-cli-x', 'agent-cli-x-bundled', 'ssh-fallback', 'missing', 'no-peer', 'peers-unavailable'] as const
-export type SshRoute = typeof SSH_ROUTES[number]
-export type DelegationDispatchRoute = 'local' | 'ssh' | SshRoute
+/** 派发请求实际走的通道：本机 IPC、TLS 直连（授权带派发权限）或 SSH。 */
+export type DelegationDispatchRoute = 'local' | 'direct' | 'ssh'
 
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
-export type TargetProbe = { os: string; nodeVersion: string; sshRoute?: SshRoute }
+export type TargetProbe = { os: string; nodeVersion: string }
 
 export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'
 
