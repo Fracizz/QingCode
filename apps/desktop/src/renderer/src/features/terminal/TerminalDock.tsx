@@ -2,7 +2,7 @@ import type { TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Copy, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
-import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
@@ -509,7 +509,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
             {t('在侧栏定位')}
           </ContextMenuItem>
         )}
-        {info.agent && (
+        {info.agent && AGENT_CAPABILITIES[info.agent.kind].chat && (
           <ContextMenuItem icon={<MessageSquareShare size={14} />} disabled={disabled} onSelect={() => void continueInChat(info)}>
             {t('在对话中继续')}
           </ContextMenuItem>
@@ -561,7 +561,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         {activeTab?.agent && listed.has(activeTab.termId) && registered && (
           <DispatchButton targetId={targetId} cwd={cwd} terminalId={activeTab.termId} disabled={disabled} />
         )}
-        {activeTab?.agent && (
+        {activeTab?.agent && AGENT_CAPABILITIES[activeTab.agent.kind].chat && (
           <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>
             <MessageSquareShare size={14} />
           </IconButton>

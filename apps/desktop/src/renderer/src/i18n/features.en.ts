@@ -978,4 +978,8 @@ export default {
   '全部更新 Agent CLI': 'Update all agent CLIs',
   '将执行以下 {count} 条升级命令。不同目标同时进行，同一目标逐个执行；正在运行的对话不会结束。': 'The following {count} update commands will run. Different targets update in parallel and each target runs one at a time; running chats are not ended.',
   '全部更新（{count}）': 'Update all ({count})',
+  '请先选择项目，{agent} 会在项目终端中运行': 'Select a project first. {agent} runs in the project terminal',
+  'CLI 已退出，点击在终端中续接': 'CLI exited. Click to resume in a terminal',
+  '（仅终端）': '(terminal only)',
+  '在终端中运行': 'Runs in terminal',
 } satisfies Record<string, string>

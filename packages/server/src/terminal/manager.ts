@@ -25,9 +25,10 @@ import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
 import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
-import { ClaudeHookTracker, claudeHookCwd, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
+import { ClaudeHookTracker, claudeHookCwd, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
-import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
+import type { ClaudeHookChannel, ClaudeHookHandler, ClaudeHookLease } from './claudeHookServer'
+import { ClaudeWorkerScreen } from './claudeWorkerInput'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -141,6 +142,37 @@ interface PrewarmEntry {
   tail?: string
 }
 
+type ClaudeWorkerLaunch = NonNullable<AgentLaunchExtras['claudeWorker']> & {
+  sessionId: string
+  onHook: (termId: string, ...args: Parameters<ClaudeHookHandler>) => void
+  onExit: (termId: string) => void
+  inUse: () => boolean
+}
+
+type ClaudeWorkerState = {
+  launch: ClaudeWorkerLaunch
+  screen: ClaudeWorkerScreen
+  inputRevision: number
+  userDraft: boolean
+  exited: Promise<void>
+  resolveExit: () => void
+}
+
+export interface ClaudeWorkerTerminal {
+  id: string
+  sessionId(): string | undefined
+  currentCwd(): string
+  readiness(): ReturnType<ClaudeWorkerScreen['readiness']>
+  mayConfirmTrust(): boolean
+  state(): TermAgentStatus['state'] | undefined
+  inputRevision(): number
+  outputRevision(): number
+  hasUserDraft(): boolean
+  write(data: Buffer): void
+  kill(): void
+  exited: Promise<void>
+}
+
 export interface TerminalManagerOptions {
   resolveBackend?: PtyBackendResolver
   env?: NodeJS.ProcessEnv
@@ -229,6 +261,7 @@ interface Terminal {
   hooks: ClaudeHookTracker
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
+  claudeWorker?: ClaudeWorkerState
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
   /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
@@ -425,8 +458,53 @@ export class TerminalManager {
     return { ...this.info(term), created: true }
   }
 
+  /** 派发终端不领取预热进程，也没有主控工具。内部入口不接受来自 term.open 的 Hook 配置。 */
+  async openClaudeWorker(
+    cwd: string, agent: ManagedAgentLaunch, worker: ClaudeWorkerLaunch,
+  ): Promise<ClaudeWorkerTerminal> {
+    if (this.stopped) throw termError('term_spawn_failed', 'daemon 正在退出')
+    if (this.activeCount >= this.maxTerminals) throw termError('term_limit', `同时运行的终端已达上限 ${this.maxTerminals}`)
+    let id = generateTermId(this.randomId)
+    while (this.terminals.has(id) || this.opening.has(id)) id = generateTermId(this.randomId)
+    const pending = this.spawn(id, { cwd, agent, args: [], cols: DEFAULT_COLS, rows: DEFAULT_ROWS, env: {}, backend: 'auto' }, null, worker)
+    this.opening.set(id, pending)
+    try {
+      return this.claudeWorkerHandle(await pending)
+    } finally {
+      this.opening.delete(id)
+      this.onWorkEnded?.()
+    }
+  }
+
+  claudeWorker(termId: string): ClaudeWorkerTerminal | undefined {
+    const term = this.terminals.get(termId)
+    return term?.claudeWorker && term.proc ? this.claudeWorkerHandle(term) : undefined
+  }
+
+  private claudeWorkerHandle(term: Terminal): ClaudeWorkerTerminal {
+    const worker = term.claudeWorker!
+    return {
+      id: term.id,
+      sessionId: () => term.agent?.sessionId,
+      currentCwd: () => term.agentCwd ?? term.cwd,
+      readiness: () => this.status(term)?.kind === 'auth' ? 'needs_user' : worker.screen.readiness(this.now()),
+      mayConfirmTrust: () => worker.screen.mayConfirmTrust(),
+      state: () => term.closing ? 'working' : this.status(term)?.state,
+      inputRevision: () => worker.inputRevision,
+      outputRevision: () => worker.screen.revision,
+      hasUserDraft: () => worker.userDraft,
+      write: (data) => { this.writeInput(term, data, false) },
+      // 失败或强制结束仍保留终端输出，供用户排查。
+      kill: () => { term.proc?.kill() },
+      exited: worker.exited,
+    }
+  }
+
   write(termId: string, data: Buffer): { acceptedBytes: number } {
-    const term = this.require(termId)
+    return this.writeInput(this.require(termId), data, true)
+  }
+
+  private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
     if (!term.proc || term.closing) throw termError('term_exited', '终端已退出')
     if (data.byteLength === 0) return { acceptedBytes: 0 }
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
@@ -435,6 +513,14 @@ export class TerminalManager {
     term.activity.input(this.now())
     term.lastActiveAt = this.now()
     const text = data.toString('utf8')
+    const worker = term.claudeWorker
+    if (user && worker && !isTerminalReply(text)) {
+      worker.inputRevision++
+      if (worker.screen.acceptsInput && /[^\x00-\x1f\x7f]/u.test(text)) {
+        const state = this.status(term)?.state
+        if (state !== 'working' && state !== 'blocked') worker.userDraft = true
+      }
+    }
     term.inference.input(text)
     term.hooks.input(text)
     term.proc.write(data)
@@ -532,14 +618,14 @@ export class TerminalManager {
     this.claudeHooks?.close()
   }
 
-  private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null): Promise<Terminal> {
+  private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null, claudeWorker?: ClaudeWorkerLaunch): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
     const agent = req.agent
     const launchDeps = this.agentLaunchDeps()
     const executable = agent ? launchDeps.resolveExecutable(agent.kind, agent.runtime ?? {}) : null
     const namedFork = agent?.forkName && AGENT_CAPABILITIES[agent.kind].terminalForkNameSince
-    const prepareDelegation = agent?.delegationOwner ? this.prepareDelegationTools : undefined
+    const prepareDelegation = agent?.delegationOwner && !claudeWorker ? this.prepareDelegationTools : undefined
     const versionProbe = agent?.kind === 'claude' ? this.claudeVersion : agent?.kind === 'codex' ? this.codexVersion : this.piVersion
     const version = namedFork || prepareDelegation || (agent?.kind === 'claude' && this.claudeHooks)
       ? await versionProbe(executable).catch(() => undefined) : undefined
@@ -551,22 +637,29 @@ export class TerminalManager {
     // Claude 的 Hook 事件先于终端对象到达也无妨：只有启动时的 SessionStart，会话 id 与启动时一致，丢弃即可。
     let hookTarget: Terminal | null = null
     const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
-      ? await this.leaseClaudeHooks(version, (event) => {
-        if (hookTarget?.proc) this.onClaudeHook(hookTarget, event)
-      })
+      ? await this.leaseClaudeHooks(version, (event, permission) => {
+        if (hookTarget?.proc) {
+          this.onClaudeHook(hookTarget, event)
+          claudeWorker?.onHook(id, event, permission)
+        } else permission?.reply()
+      }, Boolean(claudeWorker))
       : req.agent?.kind === 'pi' && this.claudeHooks?.leasePi
         ? await this.claudeHooks.leasePi((event) => {
           if (hookTarget?.proc) this.followAgentSession(hookTarget, 'pi', event.sessionId, event.reason === 'startup')
         }).catch(() => null)
         : null
+    if (claudeWorker && !hookLease) throw termError('term_spawn_failed', 'Claude 派发需要可用的终端 Hook')
     let plan
     try {
       const extras: AgentLaunchExtras | undefined = delegation && tools ? {
         args: [...(hookLease?.args ?? []), ...tools.args],
         env: { ...hookLease?.env, ...tools.env },
         onExit: tools.onExit,
-      } : hookLease ?? undefined
-      plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable }, extras, version) : null
+      } : hookLease ? { ...hookLease, claudeWorker } : undefined
+      plan = agent ? planAgentLaunch(agent, {
+        ...launchDeps, resolveExecutable: () => executable,
+        ...(claudeWorker ? { newSessionId: () => claudeWorker.sessionId } : {}),
+      }, extras, version) : null
     } catch (error) {
       hookLease?.release()
       throw error
@@ -630,6 +723,11 @@ export class TerminalManager {
       lastActiveAt: this.now(),
       urls: new LocalUrlTracker(),
     }
+    if (claudeWorker) {
+      let resolveExit!: () => void
+      const exited = new Promise<void>((resolve) => { resolveExit = resolve })
+      term.claudeWorker = { launch: claudeWorker, screen: new ClaudeWorkerScreen(), inputRevision: 0, userDraft: false, exited, resolveExit }
+    }
     hookTarget = term
     term.statusKey = statusKey(this.status(term))
     // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
@@ -664,6 +762,7 @@ export class TerminalManager {
   /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
   private observeOutput(term: Terminal, chunk: Buffer): void {
     const text = chunk.toString('utf8')
+    term.claudeWorker?.screen.feed(text, this.now())
     const seen = term.program.feed(text)
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
@@ -713,10 +812,10 @@ export class TerminalManager {
   }
 
   /** 按本次启动的 CLI 版本领取 Hook 登记；版本探测或登记失败都不影响启动。 */
-  private async leaseClaudeHooks(version: string | undefined, onEvent: (event: ClaudeHookEvent) => void): Promise<ClaudeHookLease | null> {
+  private async leaseClaudeHooks(version: string | undefined, onEvent: ClaudeHookHandler, worker: boolean): Promise<ClaudeHookLease | null> {
     if (!this.claudeHooks) return null
     try {
-      return await this.claudeHooks.lease(onEvent, version ? { version } : {})
+      return await this.claudeHooks.lease(onEvent, worker ? { version, worker } : version ? { version } : {})
     } catch {
       return null
     }
@@ -728,6 +827,9 @@ export class TerminalManager {
    * 不跟随的话侧栏仍把终端关联在旧会话上，休眠后也会续接旧会话。SessionEnd 属于被结束的旧会话，不据此切换。
    */
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
+    if (term.claudeWorker && !event.agentId && (event.name === 'UserPromptSubmit' || event.name === 'SessionStart')) {
+      term.claudeWorker.userDraft = false
+    }
     this.followAgentCwd(term, event)
     const changed = term.hooks.event(event)
     const id = event.sessionId
@@ -812,6 +914,8 @@ export class TerminalManager {
   private onExit(term: Terminal, exit: PtyExit): void {
     this.flush(term)
     term.proc = null
+    term.claudeWorker?.resolveExit()
+    term.claudeWorker?.launch.onExit(term.id)
     if (term.delegation) this.releaseTerminalDelegation(term.delegation.handle)
     // 进程已退出：自报状态与忙闲都作废
     term.program.reset()
@@ -941,7 +1045,7 @@ export class TerminalManager {
     let live = false
     for (const term of this.terminals.values()) {
       if (!term.agent || !term.proc) continue
-      if (term.sessionStale) {
+      if (term.sessionStale || term.claudeWorker?.launch.inUse()) {
         live = true
         continue
       }

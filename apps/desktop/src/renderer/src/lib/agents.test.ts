@@ -88,3 +88,15 @@ describe('agent 退出事件', () => {
     expect(exitedAgentOf('git.changed', {})).toBeNull()
   })
 })
+
+describe('草稿只用可对话的 Agent', () => {
+  it('默认 Agent 只在终端运行（Claude）时，草稿退回可对话的 Agent', async () => {
+    const { chatAgents, preferredChatAgent } = await import('./agents')
+    expect(chatAgents()).toEqual(['codex', 'pi'])
+    expect(preferredChatAgent(undefined, 'claude')).toBe('codex')
+    expect(preferredChatAgent(undefined, 'pi')).toBe('pi')
+    expect(preferredChatAgent({ codex: { state: 'unavailable' } }, 'claude', ['codex', 'claude', 'pi'])).toBe('pi')
+    // 目标上只启用了 Claude：仍退回可对话 Agent 的首选，由新建入口直接开终端。
+    expect(preferredChatAgent(undefined, 'claude', ['claude'])).toBe('codex')
+  })
+})

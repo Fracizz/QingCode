@@ -1,6 +1,12 @@
 import { expect, it, vi } from 'vitest'
 import { MOCK_FP } from './mock'
 import { draftKey, serializeConnections } from './state'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+vi.mock('@qn/codex-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@qn/codex-client')>()
+  ;(actual.AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
+  return actual
+})
 
 const conn = {
   id: 'offline-draft-recovery', name: '电脑', host: '192.0.2.10', port: 38500,

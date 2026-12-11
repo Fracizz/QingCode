@@ -1,5 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
-import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -30,33 +29,9 @@ async function entryInfo(file: string) {
   }
 }
 
-/** 路径来自官方 Hook，供后来打开历史列表时复用。只在 QingCode 状态目录保存。 */
+/** 优先读取旧版存下的路径，其次按官方布局查找唯一的会话文件。 */
 export class ClaudeTranscriptPaths {
   constructor(private readonly stateDir?: string) {}
-
-  remember(id: string, directory: string | undefined, transcript: string): boolean {
-    if (!isClaudeSessionId(id) || !projectDirectory(projectsDirectory(directory), transcript)) return false
-    const file = this.file(id, directory)
-    if (file) {
-      const temporary = `${file}.${randomUUID()}.tmp`
-      try {
-        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-        fs.writeFileSync(temporary, JSON.stringify(transcript), { mode: 0o600, flag: 'wx' })
-        fs.renameSync(temporary, file)
-      } catch {
-        // 状态目录不可写时仍可使用本次会话收到的路径。
-        try { fs.rmSync(temporary, { force: true }) } catch { /* 复制操作可以继续 */ }
-      }
-    }
-    return true
-  }
-
-  forget(id: string, directory?: string): void {
-    const file = this.file(id, directory)
-    if (file) {
-      try { fs.rmSync(file, { force: true }) } catch { /* 下次读取会重新校验文件 */ }
-    }
-  }
 
   async resolve(id: string, directory?: string, observed?: string): Promise<string | null> {
     if (!isClaudeSessionId(id)) return null

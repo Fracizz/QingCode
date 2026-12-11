@@ -1,7 +1,7 @@
 // 接收 Claude HTTP Hook 与 pi 会话上报扩展的本机回环服务：daemon 内一份，按需启动，每个终端领取一个随机令牌。
 // Claude 经官方 `--settings <文件>` 读取 Hook 设置（只作用于本次启动，不改用户配置），
 // 令牌经 PTY 环境变量交给 Claude 填进请求头，设置文件里只有端口和事件名。
-// 响应永远是空的 200：不做审批决定、不影响 CLI 行为；令牌不符的请求直接丢弃。
+// 普通终端立即回空 200。派发终端可等待一次工具审批；令牌不符的请求直接丢弃。
 // 日志约束：请求体含提示词与工具参数，本文件不输出任何日志。
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -9,13 +9,15 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  CLAUDE_APPROVAL_TIMEOUT_S,
   CLAUDE_HOOK_HEADER,
   CLAUDE_HOOK_TOKEN_ENV,
   claudeHookPlan,
   claudeHookSettings,
+  claudeVersionReaches,
   isClaudeHookEvent,
   parseClaudeHookBody,
-  type ClaudeHookEvent,
+  type ClaudeWorkerHookEvent,
 } from './claudeHookStatus'
 import { planSessionStartHook, type SessionStartFiles, type SessionStartRuntime } from './claudeSessionStartHook'
 import { PI_SESSION_PATH, parsePiSessionBody, piSessionExtensionSource, type PiSessionEvent } from './piSessionExtension'
@@ -29,12 +31,28 @@ export interface ClaudeHookLease {
   release(): void
 }
 
+type PermissionDecision = 'accept' | 'decline'
+
+export type ClaudePermissionRequest = {
+  /** 仅在等待期间返回 true。无决定时让 CLI 继续原生审批。 */
+  reply(decision?: PermissionDecision): boolean
+  onSettled(callback: (decision?: PermissionDecision) => void): void
+}
+
+export type ClaudeHookHandler = (event: ClaudeWorkerHookEvent, permission?: ClaudePermissionRequest) => void
+export type ClaudeHookOptions = { version?: string; worker?: boolean }
+type Registration = {
+  onEvent: ClaudeHookHandler
+  worker: boolean
+  pending: Set<ClaudePermissionRequest>
+}
+
 export interface ClaudeHookChannel {
   /**
    * 服务不可用时返回 null，终端照常启动，状态退回标题与输出推断。
    * version 是本次启动的 CLI 版本，用来只登记它认得的事件；未知时维持原有事件。
    */
-  lease(onEvent: (event: ClaudeHookEvent) => void, options?: { version?: string }): Promise<ClaudeHookLease | null>
+  lease(onEvent: ClaudeHookHandler, options?: ClaudeHookOptions): Promise<ClaudeHookLease | null>
   /** pi 终端：经 `--extension` 加载会话上报扩展；服务不可用时返回 null，终端照常启动。 */
   leasePi?(onSession: (event: PiSessionEvent) => void): Promise<ClaudeHookLease | null>
   close(): void
@@ -64,7 +82,7 @@ export function withLoopbackNoProxy(env: NodeJS.ProcessEnv, platform: NodeJS.Pla
 }
 
 export class ClaudeHookServer implements ClaudeHookChannel {
-  private readonly handlers = new Map<string, (event: ClaudeHookEvent) => void>()
+  private readonly handlers = new Map<string, Registration>()
   private readonly piHandlers = new Map<string, (event: PiSessionEvent) => void>()
   /** pi 会话上报扩展；写入失败时为 null，pi 终端不跟随会话切换 */
   private piExtension: string | null = null
@@ -80,12 +98,13 @@ export class ClaudeHookServer implements ClaudeHookChannel {
 
   constructor(private readonly options: { dir?: string; env?: NodeJS.ProcessEnv; runtime?: SessionStartRuntime } = {}) {}
 
-  async lease(onEvent: (event: ClaudeHookEvent) => void, options: { version?: string } = {}): Promise<ClaudeHookLease | null> {
+  async lease(onEvent: ClaudeHookHandler, options: ClaudeHookOptions = {}): Promise<ClaudeHookLease | null> {
     if (!(await this.ensure()) || this.closed) return null
-    const file = this.settingsFor(options.version)
+    const file = this.settingsFor(options)
     if (!file) return null
     const token = randomBytes(24).toString('hex')
-    this.handlers.set(token, onEvent)
+    const registration = { onEvent, worker: options.worker === true, pending: new Set<ClaudePermissionRequest>() }
+    this.handlers.set(token, registration)
     const sessionStart = claudeHookPlan(options.version, this.sessionStart !== null).sessionStart
     return {
       args: ['--settings', file],
@@ -93,6 +112,7 @@ export class ClaudeHookServer implements ClaudeHookChannel {
       env: { [CLAUDE_HOOK_TOKEN_ENV]: token, ...withLoopbackNoProxy(this.options.env ?? process.env) },
       release: () => {
         this.handlers.delete(token)
+        for (const request of registration.pending) request.reply()
       },
     }
   }
@@ -112,6 +132,9 @@ export class ClaudeHookServer implements ClaudeHookChannel {
 
   close(): void {
     this.closed = true
+    for (const registration of this.handlers.values()) {
+      for (const request of registration.pending) request.reply()
+    }
     this.handlers.clear()
     this.piHandlers.clear()
     this.server?.close()
@@ -206,14 +229,16 @@ export class ClaudeHookServer implements ClaudeHookChannel {
   }
 
   /** 取（必要时写）这个版本对应的设置文件。 */
-  private settingsFor(version: string | undefined): string | null {
+  private settingsFor({ version, worker }: ClaudeHookOptions): string | null {
     const plan = claudeHookPlan(version, this.sessionStart !== null)
-    const key = `${plan.events.join(',')}|${plan.sessionStart ? 's' : ''}`
+    if (worker && claudeVersionReaches(version, '2.1.335')) plan.events.push('Interrupt')
+    const key = `${plan.events.join(',')}|${plan.sessionStart ? 's' : ''}|${worker ? 'worker' : ''}`
     const cached = this.settingsFiles.get(key)
     if (cached) return cached
     const file = path.join(this.dir, `hooks-${process.pid}-${this.port}-${this.settingsFiles.size}.json`)
     const settings = claudeHookSettings(this.port, {
       events: plan.events,
+      worker,
       ...(plan.sessionStart && this.sessionStart ? { sessionStart: this.sessionStart.hook } : {}),
     })
     try {
@@ -239,18 +264,59 @@ export class ClaudeHookServer implements ClaudeHookChannel {
       size += chunk.byteLength
     })
     req.on('end', () => {
-      res.writeHead(200).end()
-      if (req.method !== 'POST') return
-      if (piHandler) {
+      if (req.method === 'POST' && piHandler) {
+        res.writeHead(200).end()
         if (size <= MAX_PARSE_BYTES) piHandler(parsePiSessionBody(Buffer.concat(chunks).toString('utf8')))
         return
       }
-      if (!handler || !name || !isClaudeHookEvent(name)) return
+      if (req.method !== 'POST' || !handler || this.handlers.get(header as string) !== handler || !name || !isClaudeHookEvent(name)) {
+        res.writeHead(200).end()
+        return
+      }
       const complete = size <= MAX_PARSE_BYTES
       const raw = Buffer.concat(chunks)
       const body = (complete ? raw : raw.subarray(0, HEAD_BYTES)).toString('utf8')
-      handler(parseClaudeHookBody(name, body, complete))
+      const event = parseClaudeHookBody(name, body, complete, handler.worker)
+      if (event.approval) {
+        const request = this.holdPermission(res, handler)
+        handler.onEvent(event, request)
+      } else {
+        res.writeHead(200).end()
+        handler.onEvent(event)
+      }
     })
     req.on('error', () => res.destroy())
   }
+  private holdPermission(res: http.ServerResponse, handler: Registration): ClaudePermissionRequest {
+    let onSettled: ((decision?: PermissionDecision) => void) | undefined
+    const settle = (decision?: PermissionDecision) => {
+      if (!handler.pending.delete(request)) return false
+      clearTimeout(timer)
+      onSettled?.(decision)
+      return true
+    }
+    const request: ClaudePermissionRequest = {
+      reply(decision) {
+        if (res.destroyed) {
+          settle()
+          return false
+        }
+        if (!settle(decision)) return false
+        if (!decision) res.writeHead(200).end()
+        else {
+          const output = decision === 'accept' ? { behavior: 'allow' } : { behavior: 'deny', message: '用户拒绝' }
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: output },
+          }))
+        }
+        return true
+      },
+      onSettled(callback) { onSettled = callback },
+    }
+    handler.pending.add(request)
+    const timer = setTimeout(() => request.reply(), CLAUDE_APPROVAL_TIMEOUT_S * 1000).unref()
+    res.once('close', () => settle())
+    return request
+  }
+
 }

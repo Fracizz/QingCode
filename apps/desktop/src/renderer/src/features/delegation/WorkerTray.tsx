@@ -2,7 +2,7 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  ChevronDown, ChevronRight, FileDiff, LayoutDashboard, MessageSquarePlus, Square, SquareArrowOutUpRight, Users,
+  ChevronDown, ChevronRight, FileDiff, LayoutDashboard, MessageSquarePlus, Minimize2, Square, SquareArrowOutUpRight, Users,
 } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { formatDuration, t } from '@qn/codex-client'
@@ -13,7 +13,8 @@ import { IconButton } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
-import { reviewEntry, statusLabel, taskActivity, taskElapsed, taskTitle, tasksForTerminal, tasksForThread, traySummary } from './delegationModel'
+import { canOpenWorker, reviewEntry, runsInTerminal, statusLabel, taskActivity, taskElapsed, taskTitle, tasksForTerminal, tasksForThread, traySummary, workerOpenLabel } from './delegationModel'
+import { CardApproval } from './CardApproval'
 import { openDelegationBoard, openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
@@ -58,7 +59,8 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
         <button ref={toggleRef} type="button" aria-expanded={expanded} aria-controls={listId} onClick={() => setOpen(!expanded)}
           className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2.5 py-1 text-left text-ui-sm outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover">
           <span className="flex items-center gap-1.5 font-medium text-qn-text">
-            {expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+            {floating && expanded ? <Minimize2 size={13} aria-hidden />
+              : expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
             <Users size={14} className="text-qn-muted" aria-hidden />
             {t('{count} 个执行方', { count: summary.total })}
           </span>
@@ -117,6 +119,7 @@ function TrayCard({ task, now }: { task: DelegatedTask; now: number }) {
         <p className={cn('line-clamp-2 min-w-0 wrap-anywhere text-ui-xs',
           waiting ? 'text-qn-warn' : failed ? 'text-qn-danger' : 'text-qn-muted')}>{activity}</p>
       )}
+      <CardApproval task={task} className="mt-0.5" />
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 gap-y-0.5">
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-ui-xs text-qn-muted">
           <AgentIcon agent={task.agent} size={12} />
@@ -132,12 +135,12 @@ function TrayCard({ task, now }: { task: DelegatedTask; now: number }) {
               <FileDiff size={12} aria-hidden />{entry === 'review' ? t('审阅改动') : t('清理工作区')}
             </button>
           )}
-          {task.threadId && (waiting ? (
+          {canOpenWorker(task) && (waiting && !runsInTerminal(task) ? (
             <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs font-medium text-qn-warn" onClick={() => openWorkerThread(task)}>
               {t('处理待办')}
             </button>
           ) : (
-            <IconButton size="sm" label={t('打开执行方对话')} onClick={() => openWorkerThread(task)}>
+            <IconButton size="sm" label={workerOpenLabel(task)} onClick={() => openWorkerThread(task)}>
               <SquareArrowOutUpRight size={13} />
             </IconButton>
           ))}

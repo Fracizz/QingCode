@@ -10,7 +10,7 @@ describe('派发协议', () => {
       { cwd: 'relative' }, { cwd: '/repo\0other' }, { prompt: '  ' },
     ]) expect(parseDelegationBridgeAction({ ...start, ...patch })).toBeUndefined()
     expect(parseDelegationBridgeAction({ ...start, agent: 'pi', cwd: 'C:\\repos\\app' })).toMatchObject({ agent: 'pi' })
-    expect(parseDelegationBridgeAction({ ...start, model: ' gpt-5.2 ', effort: 'high' })).toMatchObject({ model: 'gpt-5.2', effort: 'high' })
+    expect(parseDelegationBridgeAction({ ...start, model: ' gpt-5.2 ', effort: 'high', serviceTier: 'fast' })).toMatchObject({ model: 'gpt-5.2', effort: 'high', serviceTier: 'fast' })
     for (const patch of [{ model: '' }, { model: 'm'.repeat(201) }, { effort: 'a\nb' }, { model: 1 }]) {
       expect(parseDelegationBridgeAction({ ...start, ...patch })).toBeUndefined()
     }
@@ -53,6 +53,20 @@ describe('派发协议', () => {
     expect(sameDelegationTaskState(next, cleaned)).toBe(false)
     expect(parseDelegationTask({ ...task, changes: -1 })).toBeUndefined()
     expect(parseDelegationTask({ ...next, worktree: { ...worktree, path: 'relative' } })).toBeUndefined()
+  })
+
+  it('校验 Claude 终端 id，添加、替换和清除均视为状态变化', () => {
+    const task = { id: 'task', agent: 'claude', cwd: '/repo', turns: 1, status: 'completed', createdAt: 1, updatedAt: 2 }
+    const live = parseDelegationTask({ ...task, termId: 't-123' })!
+    const exited = parseDelegationTask({ ...task, updatedAt: 3 })!
+    expect(live.termId).toBe('t-123')
+    expect(sameDelegationTaskState(live, exited)).toBe(false)
+    expect(exited).not.toHaveProperty('termId')
+    expect(sameDelegationTaskState(live, { ...live, termId: 't-456' })).toBe(false)
+    expect(parseDelegationTask({ ...task, termId: 'x'.repeat(64) })?.termId).toBe('x'.repeat(64))
+    for (const termId of [null, '', 't 123', 't/123', 'x'.repeat(65)]) {
+      expect(parseDelegationTask({ ...task, termId })).toBeUndefined()
+    }
   })
 
   it('终态与说明块过滤独立于项目工具', () => {
@@ -107,5 +121,16 @@ describe('第三期协议字段', () => {
     expect(isGitObjectId('a'.repeat(40))).toBe(true)
     expect(isGitObjectId('0'.repeat(64))).toBe(true)
     for (const bad of ['a'.repeat(39), 'a'.repeat(41), 'A'.repeat(40), 'g'.repeat(40), '', 5, undefined]) expect(isGitObjectId(bad)).toBe(false)
+  })
+})
+
+describe('Claude 终端执行方', () => {
+  const base = { id: 't1', agent: 'claude', cwd: '/repo', status: 'running', turns: 0, createdAt: 1, updatedAt: 2 }
+  it('termId 按终端 id 规则保留，非法值整条丢弃，并参与状态比较', () => {
+    const task = parseDelegationTask({ ...base, termId: 'qn-term_1' })!
+    expect(task.termId).toBe('qn-term_1')
+    expect(parseDelegationTask({ ...base, termId: 'bad id' })).toBeUndefined()
+    expect(parseDelegationTask(base)).not.toHaveProperty('termId')
+    expect(sameDelegationTaskState(task, { ...task, termId: undefined })).toBe(false)
   })
 })

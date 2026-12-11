@@ -35,7 +35,7 @@ import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
-import { endAgentTerminal, openAgentTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
+import { endAgentTerminal, openAgentTerminal, openThreadInTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
 import { useSettings } from '../../features/settings/settingsStore'
 import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useAgentTerminalTitles, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
@@ -404,7 +404,8 @@ export const ThreadRow = memo(function ThreadRow({
 
   // 终端对话（终端仍在运行，或会话由终端里的 CLI 写出）的分支也开在新终端里，
   // 由 CLI 自己分出会话，与原终端各写各的；普通对话仍在对话中分支。
-  const terminalConversation = Boolean(terminalLink) || ranInTerminal
+  // 不提供对话的 Agent（如 Claude）的会话只在终端里打开和分支。
+  const terminalConversation = Boolean(terminalLink) || ranInTerminal || !capabilities.chat
   const branchInTerminal = terminalConversation && capabilities.terminalMode
   const branch = (): void => {
     onActivate()
@@ -418,6 +419,8 @@ export const ThreadRow = memo(function ThreadRow({
     // 来自终端、CLI 已退出的会话只读打开，是否续接由用户在对话页选择，避免误点重新拉起 CLI。
     // 其余对话（含启用终端模式之前的历史对话）一律在对话中打开；默认对话方式只决定新建入口，
     // 要在终端里接续由用户从右键「在终端中继续」或对话顶栏主动选择。
+    // 不提供对话的 Agent（如 Claude）没有对话页，直接在终端里续接原会话。
+    else if (!capabilities.chat) openThreadInTerminal(targetId, projectCwd ?? thread.cwd, thread.agent, thread.id, thread.title)
     else void openThread(thread.id, thread.agent)
   }
 
@@ -612,7 +615,7 @@ export const ThreadRow = memo(function ThreadRow({
               // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
               <span role="img" className={cn('flex shrink-0 text-qn-muted', HIDE_ON_ROW_ACTIONS)}
                 aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
-                data-qn-tip={terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
+                data-qn-tip={!capabilities.chat ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
                 <SquareTerminal size={12} aria-hidden />
               </span>
             )}

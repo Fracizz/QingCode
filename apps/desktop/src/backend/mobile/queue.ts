@@ -222,6 +222,10 @@ export class MobileQueueRelay {
       if ((completedStatus === 'failed' || completedStatus === 'interrupted') && lane.items.length > 0 && !lane.inflight) {
         lane.error = RELAY_TURN_FAILED
         this.emit(lane)
+      } else if (completedStatus === 'completed' && lane.error === RELAY_TURN_FAILED && !lane.inflight) {
+        // 之后有一轮正常完成（用户继续或会话恢复），恢复因上一轮未完成而暂停的队列。
+        lane.error = undefined
+        this.emit(lane)
       }
       this.pump(lane)
     }

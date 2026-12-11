@@ -42,7 +42,7 @@ export const useCodex = create<CodexState>((set, get) => {
     pausePending: (chat, message) => sending.pausePending(chat, message),
     archiveInactiveLocalThreads: (days, isCurrent) => archiveInactiveLocalThreads(days, isCurrent),
   })
-  const { patchSession, ensureOpen, defaultFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
+  const { patchSession, ensureOpen, defaultFor, draftFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
   const changingParentThreads = new Set<string>()
   const submitting = new Set<string>()
   const threads = createCodexThreads({ get, set }, {
@@ -312,7 +312,7 @@ export const useCodex = create<CodexState>((set, get) => {
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: targetId ? defaultFor(targetId) : DEFAULT_AGENT,
+        currentAgent: targetId ? draftFor(targetId) : DEFAULT_AGENT,
         error: null,
       })
       if (refresh && targetId) void get().refreshThreads()
@@ -329,19 +329,21 @@ export const useCodex = create<CodexState>((set, get) => {
       invalidateThreadNavigation()
       clearAllDrafts()
       const targetId = get().currentTargetId
+      // 只在终端运行的 Agent（如 Claude）没有草稿，退回可对话的默认 Agent。
+      const picked = agent && AGENT_CAPABILITIES[agent].chat ? agent : undefined
       set((state) => ({
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: agent ?? (targetId ? defaultFor(targetId) : state.currentAgent),
-        draftAgentExplicit: agent !== undefined,
+        currentAgent: picked ?? (targetId ? draftFor(targetId) : AGENT_CAPABILITIES[state.currentAgent].chat ? state.currentAgent : DEFAULT_AGENT),
+        draftAgentExplicit: picked !== undefined,
         error: null,
       }))
     },
 
     setDraftAgent: (agent) => {
       set((state) => {
-        if (state.currentThreadId || state.sending) return state
+        if (state.currentThreadId || state.sending || !AGENT_CAPABILITIES[agent].chat) return state
         if (state.currentAgent === agent) return state.draftAgentExplicit ? state : { draftAgentExplicit: true }
         return { currentAgent: agent, draftAgentExplicit: true, error: null, access: resetDraftAccess(state.access) }
       })

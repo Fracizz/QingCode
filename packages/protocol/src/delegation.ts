@@ -47,6 +47,8 @@ export type DelegationTask = {
   agent: AgentKind
   cwd: string
   threadId?: string
+  /** Claude 执行方所在的终端 id（执行目标 daemon 上的终端），终端存活时有值。 */
+  termId?: string
   status: DelegationStatus
   result?: string
   error?: string
@@ -90,6 +92,8 @@ export type DelegationRunParams = {
   access?: ScheduleAccessMode
   model?: string | null
   effort?: string | null
+  /** Codex 的服务档位（如快速模式），取模型列表里的 id；其他 Agent 忽略。 */
+  serviceTier?: string | null
   runtime: ScheduleRuntime
   worktree?: { base?: string }
 }
@@ -105,7 +109,7 @@ export type DelegationDiff = {
 }
 
 export type DelegationSendParams = Pick<DelegationRunParams, 'id' | 'prompt'> &
-  Partial<Pick<DelegationRunParams, 'runtime' | 'access' | 'model' | 'effort'>>
+  Partial<Pick<DelegationRunParams, 'runtime' | 'access' | 'model' | 'effort' | 'serviceTier'>>
 
 /** 40 位（SHA-1）或 64 位（SHA-256）小写十六进制提交号。 */
 export function isGitObjectId(value: unknown): value is string {
@@ -151,7 +155,7 @@ export interface DelegationMethods {
 
 export type DelegationBridgeAction =
   | { operation: 'targets' }
-  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; worktree?: { base?: string } }
+  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; serviceTier?: string; worktree?: { base?: string } }
   | { operation: 'read'; id: string }
   | { operation: 'send'; id: string; prompt: string }
   | { operation: 'stop'; id: string }
@@ -170,20 +174,21 @@ const bounded = (value: unknown, max: number): value is string =>
 
 export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { operation, target, agent, cwd, prompt, title, model, effort, id, worktree, requestId, decision } = value as Record<string, unknown>
+  const { operation, target, agent, cwd, prompt, title, model, effort, serviceTier, id, worktree, requestId, decision } = value as Record<string, unknown>
   if (operation === 'targets' || operation === 'list') return { operation }
   if (operation === 'start' && bounded(target, 128) && isAgentKind(agent) &&
       bounded(cwd, 4096) && cwd.trim() === cwd && isAbsoluteTargetPath(cwd) && bounded(prompt, 32000)) {
     // 短任务名用于执行方会话名和界面卡片；控制字符会破坏单行显示，直接拒绝。
     if (title !== undefined && (!bounded(title, DELEGATION_TITLE_LIMIT) || /[\u0000-\u001f\u007f]/.test(title))) return
     // 模型与推理强度按执行方 Agent 的名称原样传递，由目标上的 Agent 校验；缺省跟随执行方配置。
-    for (const option of [model, effort]) {
+    for (const option of [model, effort, serviceTier]) {
       if (option !== undefined && (!bounded(option, DELEGATION_MODEL_LIMIT) || /[\u0000-\u001f\u007f]/.test(option))) return
     }
     const named = {
       ...(typeof title === 'string' ? { title: title.trim() } : {}),
       ...(typeof model === 'string' ? { model: model.trim() } : {}),
       ...(typeof effort === 'string' ? { effort: effort.trim() } : {}),
+      ...(typeof serviceTier === 'string' ? { serviceTier: serviceTier.trim() } : {}),
     }
     if (worktree === undefined) return { operation, target, agent, cwd, prompt, ...named }
     if (!worktree || typeof worktree !== 'object' || Array.isArray(worktree)) return
@@ -214,11 +219,12 @@ function parsePendingApproval(value: unknown): DelegationPendingApproval | undef
 
 export function parseDelegationTask(value: unknown): DelegationTask | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { id, agent, cwd, threadId, status, result, error, turns, createdAt, updatedAt, worktree, changes, stage, activity, pendingApproval } = value as Record<string, unknown>
+  const { id, agent, cwd, threadId, termId, status, result, error, turns, createdAt, updatedAt, worktree, changes, stage, activity, pendingApproval } = value as Record<string, unknown>
   if (!bounded(id, 128) || !isAgentKind(agent) || !bounded(cwd, 4096) ||
       (status !== 'starting' && status !== 'running' && status !== 'waiting' && status !== 'completed' &&
        status !== 'failed' && status !== 'interrupted') ||
       (threadId !== undefined && !bounded(threadId, 4096)) ||
+      (termId !== undefined && !isDelegationTerminalId(termId)) ||
       (result !== undefined && (typeof result !== 'string' || result.length > 8000)) ||
       (error !== undefined && !bounded(error, 4096)) ||
       typeof turns !== 'number' || !Number.isSafeInteger(turns) || turns < 0 ||
@@ -235,6 +241,7 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
         !bounded(branch, 255) || !bounded(base, 250)) return
     task.worktree = { path, branch, base }
   }
+  if (termId !== undefined) task.termId = termId
   if (changes !== undefined) task.changes = changes
   if (stage !== undefined) task.stage = stage
   if (activity) task.activity = activity
@@ -249,7 +256,7 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
 /** 两端只在业务字段变化时推送，保留时间戳用于乱序保护。 */
 export function sameDelegationTaskState(a: DelegationTask, b: DelegationTask): boolean {
   return a.status === b.status && a.result === b.result && a.error === b.error && a.turns === b.turns && a.changes === b.changes &&
-    a.stage === b.stage && a.activity === b.activity &&
+    a.stage === b.stage && a.activity === b.activity && a.termId === b.termId &&
     a.pendingApproval?.requestId === b.pendingApproval?.requestId && a.pendingApproval?.kind === b.pendingApproval?.kind &&
     a.pendingApproval?.summary === b.pendingApproval?.summary &&
     a.worktree?.path === b.worktree?.path && a.worktree?.branch === b.worktree?.branch && a.worktree?.base === b.worktree?.base

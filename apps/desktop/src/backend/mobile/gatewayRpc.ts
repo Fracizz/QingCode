@@ -8,7 +8,7 @@ import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
 import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatewayEvents'
 import { HttpGatewayError, readJsonBody, sendError, sendJson } from './gatewayHttp'
-import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isRecord, mobileAgentsFromSettings, mobileDelegationList, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
 import { openMobileHistory } from './history'
 import { mobileOperationKey, operationId, type MobileOperationReceipts } from './operationReceipts'
 import type { DeviceStore } from './pairing'
@@ -317,6 +317,7 @@ export class MobileRpc {
           return target
         }))
       }
+      if (method === 'delegation.list') return sendJson(res, 200, mobileDelegationList(result))
       // 电脑端隐藏的项目手机端同样不显示；按 id 访问文件、终端仍走未过滤的内部列表。
       if (method === 'projects.list' && Array.isArray(result)) {
         return sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))
