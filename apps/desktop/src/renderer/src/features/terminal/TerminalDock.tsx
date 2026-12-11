@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
-import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
@@ -476,9 +476,9 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       <ContextMenuContent aria-label={t('终端标签操作')} aria-describedby={prewarmStatusId}>
         {prewarmStatusId && (
           <>
-            <ContextMenu.Label id={prewarmStatusId} className="flex select-none items-center gap-2.5 px-2.5 py-1.5 text-ui-sm text-qn-muted">
-              <CircleCheck size={14} className="shrink-0 text-qn-ok" aria-hidden />
-              {t('预热成功')}
+            {/* 复用菜单项的布局与图标列，图标和文字与下方菜单项纵向对齐 */}
+            <ContextMenu.Label id={prewarmStatusId} className="flex min-h-8 select-none items-center gap-2.5 px-2.5 py-1 text-qn-muted">
+              <MenuItemContent icon={<CircleCheck size={14} className="text-qn-ok" aria-hidden />}>{t('预热成功')}</MenuItemContent>
             </ContextMenu.Label>
             <ContextMenuSeparator />
           </>
