@@ -2,7 +2,7 @@ import type { TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Copy, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
-import { AGENT_CAPABILITIES, AGENT_LABELS, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, AGENT_LABELS, getLocale, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
@@ -521,9 +521,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
       <ContextMenuContent aria-label={t('终端标签操作')} aria-describedby={prewarmStatusId}>
         {prewarmStatusId && (
           <>
-            {/* 复用菜单项的布局与图标列，图标和文字与下方菜单项纵向对齐 */}
+            {/* Windows 中文字形略低于行框中心，微调勾号的位置。 */}
             <ContextMenu.Label id={prewarmStatusId} className="flex min-h-8 select-none items-center gap-2.5 px-2.5 py-1 text-qn-muted">
-              <MenuItemContent icon={<CircleCheck size={14} className="text-qn-ok" aria-hidden />}>{t('预热成功')}</MenuItemContent>
+              <MenuItemContent icon={<CircleCheck size={14} aria-hidden
+                className={cn('text-qn-ok', window.qn?.platform === 'win32' && getLocale() === 'zh' && 'translate-y-[0.5px]')} />}>
+                {t('预热成功')}
+              </MenuItemContent>
             </ContextMenu.Label>
             <ContextMenuSeparator />
           </>
