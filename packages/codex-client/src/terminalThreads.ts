@@ -1,8 +1,16 @@
 // 终端里 Agent 的状态与「对话列表 ↔ Agent 终端」的关联：电脑侧栏与手机对话列表共用的纯逻辑。
 // 在终端里运行的会话照常出现在对话列表中，但打开时应转到终端，不在对话里续用同一会话，避免与 CLI 同写。
 import { t } from '../../protocol/src/i18n'
+import { normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT } from '../../protocol/src/agentTerminal'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TermAgentStatus, TermInfo } from '../../protocol/src/workspace'
+
+export function terminalForkTitle(source: string | undefined): string | undefined {
+  const title = normalizeTerminalForkName(source)
+  if (!title) return undefined
+  const suffixLength = t('{title}（分支）', { title: '' }).length
+  return t('{title}（分支）', { title: Array.from(title).slice(0, TERMINAL_FORK_NAME_LIMIT - suffixLength).join('').trimEnd() })
+}
 
 /** 状态的说明文字；CLI 自报的一行说明放在后面。 */
 export function terminalStatusLabel(status: TermAgentStatus | undefined): string | null {

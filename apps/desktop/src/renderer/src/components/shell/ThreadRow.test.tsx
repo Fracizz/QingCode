@@ -189,7 +189,9 @@ it('终端对话的右键分支在新终端里分出会话，不走对话分支'
     expect(menu.textContent).toContain('在终端中创建分支')
     await act(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true })))
     expect(forkThread).not.toHaveBeenCalled()
-    expect(openNew).toHaveBeenCalledExactlyOnceWith({ targetId: 'local', cwd: '/project', agent: { kind: 'claude', from: 'cli-thread', fork: true } })
+    expect(openNew).toHaveBeenCalledExactlyOnceWith({
+      targetId: 'local', cwd: '/project', agent: { kind: 'claude', from: 'cli-thread', fork: true, forkName: '终端对话（分支）' },
+    })
   } finally {
     await act(() => root.unmount())
     host.remove()

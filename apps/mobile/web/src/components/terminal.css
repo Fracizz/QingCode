@@ -110,6 +110,9 @@
 
 .qn-terminal-host .xterm { height: 100%; }
 
+/* 纵向手势由终端按字符行处理，避免 WebView 接管并取消后续触摸事件。 */
+.qn-terminal-host .xterm-screen { touch-action: pan-x; }
+
 /* 覆盖 xterm 为链接和滚动条箭头设置的手形光标。 */
 .qn-terminal-host .xterm.xterm-cursor-pointer,
 .qn-terminal-host .xterm .xterm-cursor-pointer,
@@ -166,6 +169,61 @@
   padding: 0;
   border-radius: 50%;
   box-shadow: 0 4px 16px var(--qn-composer-shadow);
+}
+
+.qn-terminal-program-scroll {
+  position: absolute;
+  z-index: 6;
+  inset-inline-end: 2px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  justify-items: center;
+  height: min(164px, 100%);
+}
+
+.qn-terminal-program-scroll[data-mode="page"] {
+  height: auto;
+  grid-template-rows: auto auto;
+}
+
+.qn-terminal-program-scroll .qn-button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px var(--qn-composer-shadow);
+}
+
+.qn-terminal-program-track {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.qn-terminal-program-track::before {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-qn-outline);
+  content: '';
+}
+
+.qn-terminal-program-thumb {
+  position: relative;
+  width: 10px;
+  height: min(44px, 100%);
+  border-radius: 5px;
+  background: var(--color-qn-muted);
+}
+
+.qn-terminal-program-track[data-dragging] .qn-terminal-program-thumb {
+  background: var(--color-qn-accent);
 }
 
 .qn-terminal-readable {
@@ -229,13 +287,28 @@
 }
 
 /*
- * 草稿框直接复用对话页的 .qn-composer（底色、投影、书写区与工具行），这里只对齐对话页的圆角与位置：
+ * 草稿框复用对话页的 .qn-composer 底色与投影：
  * 圆角取对话区的小圆角档；左右与对话页底栏同为距屏幕边 12px（页面已留 8px），底部留白与对话页一致。
  */
 .qn-terminal-composer {
   --qn-float-radius: var(--radius-md);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   margin-inline: 4px;
   margin-block-end: max(0px, calc(18px - max(6px, env(safe-area-inset-bottom), var(--qn-corner-clearance))));
+}
+
+.qn-composer.qn-terminal-composer .qn-textarea {
+  field-sizing: content;
+  min-height: calc(1lh + 20px);
+  max-height: calc(3lh + 20px);
+  padding: 10px 8px 10px 12px;
+  overscroll-behavior: contain;
+}
+
+.qn-terminal-composer .qn-composer-actions {
+  margin-inline-end: 4px;
 }
 
 .qn-terminal-composer .qn-icon-button {

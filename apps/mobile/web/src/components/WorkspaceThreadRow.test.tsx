@@ -2,12 +2,74 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { publishProjectTerminals, useAgentTerminals } from '../agentTerminals'
 import { useApp } from '../store'
+import { useTerminalLaunch } from '../terminalLaunch'
 import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
 import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
 import { threadPreferenceKey, useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceThreadRow } from './WorkspaceHome'
+
+it.each(['codex', 'claude', 'pi'] as const)('从会话菜单为 %s 在新终端里创建分支', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const dialog = HTMLDialogElement.prototype
+  const dialogMethods = ['showModal', 'close'] as const
+  const descriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of dialogMethods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const { activeId, agentSettings, eventsConnected } = useApp.getState()
+  const previousLaunch = useTerminalLaunch.getState()
+  const previousTerminals = useAgentTerminals.getState()
+  const project = { id: 'project', targetId: 'remote', path: '/project', name: '项目', lastOpenedAt: 0 }
+  const thread: WorkspaceThread = {
+    id: 'source', targetId: project.targetId, projectId: project.id, agent, title: '历史对话', preview: '', cwd: project.path, updatedAt: 0,
+  }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const onOpen = vi.fn()
+  const branchButton = () => [...host.querySelectorAll<HTMLButtonElement>('dialog button')]
+    .find((button) => button.textContent === '在终端中创建分支')
+  const settings = { defaultAgent: 'codex', agents: {}, agentTerminals: true, terminalEnabled: true } as const
+  try {
+    await act(() => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true, agentSettings: { ...settings, terminalEnabled: false } })
+      if (agent === 'claude') publishProjectTerminals('desktop', project, [{
+        termId: 'original-terminal', cwd: project.path, shell: '/bin/sh', args: [], pid: 1,
+        backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+        agent: { kind: agent, sessionId: thread.id },
+      }])
+      root.render(<WorkspaceThreadRow thread={thread} project={project} onOpen={onOpen} />)
+    })
+    if (agent === 'claude') expect(host.querySelector('[aria-label="在终端中运行，点按转到终端"]')).toBeTruthy()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click())
+    expect(branchButton()).toBeUndefined()
+    await act(() => useApp.setState({ agentSettings: { ...settings, agents: { remote: { [agent]: { enabled: false } } } } }))
+    expect(branchButton()).toBeUndefined()
+    await act(() => useApp.setState({ agentSettings: settings, eventsConnected: false }))
+    expect(branchButton()?.disabled).toBe(true)
+    await act(() => useApp.setState({ eventsConnected: true }))
+    await act(() => branchButton()!.click())
+    expect(useTerminalLaunch.getState().request).toMatchObject({
+      desktopId: 'desktop', project, launch: { kind: agent, from: thread.id, fork: true },
+    })
+    expect(useTerminalLaunch.getState().request?.launch?.forkName)
+      .toBe(agent === 'codex' ? undefined : '历史对话（分支）')
+    expect(useTerminalLaunch.getState().request?.focus).toBeUndefined()
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(onOpen).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState({ activeId, agentSettings, eventsConnected })
+    useTerminalLaunch.setState(previousLaunch)
+    useAgentTerminals.setState(previousTerminals)
+    dialogMethods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each([
   { agent: 'codex', path: '/home/demo/.codex/sessions/session.jsonl', retry: false },

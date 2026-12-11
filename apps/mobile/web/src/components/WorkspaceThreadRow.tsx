@@ -8,7 +8,7 @@ import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
-import { focusTerminal } from '../terminalLaunch'
+import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import {
@@ -106,6 +106,9 @@ export function WorkspaceThreadRow({ thread, onOpen, selected, project }: Worksp
 
 function RemoteThreadRow({ thread, onOpen, selected = false, project }: WorkspaceThreadRowProps) {
   const desktopId = useApp((s) => s.activeId)
+  const canBranchInTerminal = useApp(({ agentSettings }) => canContinueInTerminal(agentSettings, thread.agent)
+    && agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false)
+  const eventsConnected = useApp((s) => s.eventsConnected)
   const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
@@ -387,6 +390,14 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
+            {project && canBranchInTerminal && (
+              <SheetAction icon={GitBranch} disabled={!eventsConnected} onClick={() => {
+                setMenu(null)
+                launchTerminal(desktopId, project, { kind: thread.agent, from: thread.id, fork: true }, thread.title)
+              }}>
+                {t('在终端中创建分支')}
+              </SheetAction>
+            )}
             {AGENT_CAPABILITIES[thread.agent].sessionStoragePath && (
               <SheetAction icon={FileText} disabled={copying} onClick={() => void copyStoragePath()}>
                 {copying ? t('正在准备复制…') : t('复制对话存储路径')}
