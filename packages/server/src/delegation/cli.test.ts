@@ -117,6 +117,12 @@ it('原样输出或保存补丁，超限时保留已有文件', async () => {
     expect(await runDelegationCli([...args, '--out', empty], io, connect)).toBe(0)
     await expect(readFile(empty, 'utf8')).rejects.toThrow()
     expect(io.stdout).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No changes relative to base base'))
+    // 含非 UTF-8 文本的补丁按 base64 传输，写文件时还原原始字节。
+    const raw = Buffer.concat([Buffer.from('diff --git a/x b/x\n+'), Buffer.from([0xd6, 0xd0]), Buffer.from('\n')])
+    const encoded = join(dir, 'gbk.patch')
+    client.request.mockResolvedValue({ ok: true, data: { ...data, patch: raw.toString('base64'), encoding: 'base64' } })
+    expect(await runDelegationCli([...args, '--out', encoded], io, connect)).toBe(0)
+    expect(await readFile(encoded)).toEqual(raw)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

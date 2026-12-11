@@ -144,7 +144,7 @@ const defaultConnect = (stateDir: string): Promise<CliClient> => IpcClient.conne
 
 export async function runDelegationCli(
   args: readonly string[],
-  io: { stdout(text: string): void; stderr(line: string): void } = {
+  io: { stdout(text: string | Uint8Array): void; stderr(line: string): void } = {
     stdout: (text) => process.stdout.write(text), stderr: (line) => process.stderr.write(line + '\n'),
   },
   connect = defaultConnect,
@@ -195,9 +195,11 @@ export async function runDelegationCli(
           else io.stdout(`No changes relative to base ${typeof data.base === 'string' ? data.base : ''}; no patch was written.\n`)
           return 0
         }
-        if (command.out) await writeFile(command.out, data.patch, { mode: 0o600 })
+        // base64 是含非 UTF-8 文本的补丁，按原始字节写出，git apply 才能对上原文件。
+        const bytes = data.encoding === 'base64' ? Buffer.from(data.patch, 'base64') : data.patch
+        if (command.out) await writeFile(command.out, bytes, { mode: 0o600 })
         if (json) print(reply)
-        else if (!command.out) io.stdout(data.patch)
+        else if (!command.out) io.stdout(bytes)
         return 0
       }
       if (!command.wait) {

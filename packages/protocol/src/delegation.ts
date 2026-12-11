@@ -43,10 +43,12 @@ export type DelegationRunParams = {
 }
 
 export type DelegationDiff = {
+  /** encoding 为 base64 时是补丁原始字节的 base64（补丁含非 UTF-8 文本时）。 */
   patch: string
   base: string
   head: string
   files: number
+  encoding?: 'base64'
   truncated?: true
 }
 
