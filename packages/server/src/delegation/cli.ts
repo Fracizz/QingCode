@@ -14,7 +14,7 @@ import { TERMINAL_DELEGATION_ENV } from '../terminal/delegationTools'
 const HELP = [
   'Use the QingCode command prefix provided by the chat or terminal and append one of the following commands.',
   '  skill | targets | list',
-  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--title <short task name>] [--model <model>] [--effort <effort>] [--worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
+  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--title <short task name>] [--model <model>] [--effort <effort>] [--service-tier <tier>] [--worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
   '  read <id> | wait <id> [--timeout <seconds>] | stop <id>',
   '  send <id> (--prompt <text> | --prompt-file <file>)',
   '  diff <id> [--out <file>]',
@@ -48,7 +48,7 @@ const GLOBAL_FLAGS = ['--state-dir', '--route', '--thread']
 const PROMPT_FLAGS = ['--prompt', '--prompt-file']
 const FLAGS: Readonly<Record<string, readonly string[]>> = {
   skill: [], targets: [], list: [],
-  start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--title', '--model', '--effort', '--worktree', '--base', '--timeout'],
+  start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--title', '--model', '--effort', '--service-tier', '--worktree', '--base', '--timeout'],
   read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'], approve: ['--request', '--decision'],
 }
 
@@ -126,6 +126,7 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
     ...(fields.has('--title') ? { title: fields.get('--title') } : {}),
     ...(fields.has('--model') ? { model: fields.get('--model') } : {}),
     ...(fields.has('--effort') ? { effort: fields.get('--effort') } : {}),
+    ...(fields.has('--service-tier') ? { serviceTier: fields.get('--service-tier') } : {}),
     requestId: fields.get('--request'),
     decision: fields.get('--decision'),
     ...(worktree ? { worktree: { base } } : {}),

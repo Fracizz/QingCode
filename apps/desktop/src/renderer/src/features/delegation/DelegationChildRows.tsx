@@ -14,7 +14,7 @@ import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useAgentTerminalBusy, useAgentTerminalLink, useTerminalSeen, useTerminalStatus } from '../terminal/agentTerminals'
 import { terminalThreadStatus } from '../terminal/terminalStatus'
-import { reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread, wakeKey, workerRowStatus } from './delegationModel'
+import { canOpenWorker, reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread, wakeKey, workerRowStatus } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
@@ -72,7 +72,7 @@ function DelegationRow({ task }: { task: DelegatedTask }) {
     <div className="group/delegation relative flex items-center">
       <button
         type="button"
-        disabled={!task.threadId}
+        disabled={!canOpenWorker(task)}
         onClick={() => openWorkerThread(task)}
         aria-current={current ? 'true' : undefined}
         aria-label={t('{worker}：{activity}', { worker: label, activity: taskActivity(task) })}
@@ -106,8 +106,10 @@ function useWorkerRowStatus(task: DelegatedTask): DelegatedTask['status'] {
   const targetId = task.workerTargetId
   const threadId = task.threadId ?? ''
   const link = useAgentTerminalLink(targetId, task.agent, threadId)
-  const busy = useAgentTerminalBusy(targetId, link?.termId)
-  const terminal = terminalThreadStatus(useTerminalStatus(targetId, link?.termId), useTerminalSeen(targetId, link?.termId)) ?? (busy ? 'running' : null)
+  // 终端执行方（Claude）自带终端 id，优先按它读终端状态。
+  const termId = task.termId ?? link?.termId
+  const busy = useAgentTerminalBusy(targetId, termId)
+  const terminal = terminalThreadStatus(useTerminalStatus(targetId, termId), useTerminalSeen(targetId, termId)) ?? (busy ? 'running' : null)
   const chat = useCodex((s) => threadId ? threadDisplayStatus(s.sessions[sessionKey(targetId, task.agent)]?.state.threads, threadId) : null)
   return workerRowStatus(task.status, terminal ?? chat)
 }

@@ -3,6 +3,9 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { modelPrefsOf, selectedQueuedSends, useApp } from './store'
 import { EventStreamController } from './transport'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it('在空白会话或历史分支发送指定排队消息，原会话继续运行', async () => {
   const gateway = createGateway()

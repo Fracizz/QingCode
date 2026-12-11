@@ -99,7 +99,25 @@ export function isThreadListTimeout(error: unknown): boolean {
   return message === 'Codex request timed out: thread/list'
 }
 
+/** daemon 拒绝只在终端运行的 Agent（Claude）的对话请求时返回的错误码。 */
+export const CHAT_UNAVAILABLE_CODE = 'chat_unavailable'
+
+/** 错误码可能在顶层、JSON-RPC 的 data 里，或只出现在报错文本中。 */
+export function isChatUnavailableError(err: unknown): boolean {
+  if (typeof err === 'string') return /\bchat_unavailable\b/.test(err)
+  if (!err || typeof err !== 'object') return false
+  const record = err as { code?: unknown; message?: unknown; data?: unknown }
+  if (record.code === CHAT_UNAVAILABLE_CODE) return true
+  if (record.data && typeof record.data === 'object' && (record.data as { code?: unknown }).code === CHAT_UNAVAILABLE_CODE) return true
+  return typeof record.message === 'string' && /\bchat_unavailable\b/.test(record.message)
+}
+
+export function chatUnavailableMessage(): string {
+  return t('这个 Agent 只在终端中运行官方 CLI，QingCode 不提供它的对话。请在终端中新建或续接会话。')
+}
+
 export function describeThreadError(message: string): string {
+  if (isChatUnavailableError(message)) return chatUnavailableMessage()
   if (isThreadListTimeout(message)) return t('加载对话列表超时')
   if (isArchivedThreadError(message)) return translateMessage(ARCHIVED_THREAD_ERROR)
   if (isCodexHistoryMissing(message)) {

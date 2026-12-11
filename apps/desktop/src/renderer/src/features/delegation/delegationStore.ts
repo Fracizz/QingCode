@@ -11,7 +11,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
-import { isTerminalDelegationStatus } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalDelegationStatus } from '@qn/protocol'
 import { openAgentTerminal, prefersTerminal } from '../terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals } from '../terminal/agentTerminals'
 import { collapseTerminal, isTerminalDockExpanded, useTerminalDock } from '../terminal/dockState'
@@ -49,6 +49,8 @@ type DelegationState = {
   load: () => Promise<void>
   save: (next: DelegationSettings) => Promise<boolean>
   stop: (id: string) => Promise<void>
+  /** 在卡片上答复终端执行方的待审批项；失败时抛出，由卡片显示原因。 */
+  decide: (task: DelegatedTask, decision: 'accept' | 'decline') => Promise<void>
   /** 清理 worktree 任务的独立工作区（保留分支）；执行方发现未提交或被忽略的文件时拒绝。 */
   cleanup: (id: string) => Promise<boolean>
   receive: (task: DelegatedTask) => void
@@ -273,6 +275,11 @@ export const useDelegation = create<DelegationState>((set, get) => ({
       set({ error: friendlyError(error) })
     }
   },
+  async decide(task, decision) {
+    const pending = task.pendingApproval
+    if (!pending) return
+    await call('delegation.decide', { targetId: task.workerTargetId, id: task.id, requestId: String(pending.requestId), decision })
+  },
   async cleanup(id) {
     try {
       await call('delegation.cleanup', { id })
@@ -353,12 +360,20 @@ export function openOriginConversation(task: DelegatedTask): void {
  */
 export function openWorkerThread(task: DelegatedTask): void {
   const { threadId, workerTargetId: targetId, agent, cwd } = task
-  if (!threadId) return
+  if (!threadId && !task.termId) return
   useDelegation.getState().markSeen(task)
   const targets = useTargets.getState()
   if (targets.selectedId !== targetId) targets.select(targetId)
   const codex = useCodex.getState()
   if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) codex.setContext(targetId, cwd)
+  // 终端执行方（Claude）：打开或接回执行目标上的这个终端；终端刚好退出时按会话续接，不再打开对话页。
+  if (task.termId) {
+    useDock.getState().setView('chat')
+    useTerminalDock.getState().focus({ targetId, cwd, termId: task.termId, onMissing: () => resumeWorkerTerminal(task) })
+    return
+  }
+  if (!threadId) return
+  if (!AGENT_CAPABILITIES[agent].chat) return resumeWorkerTerminal(task)
   const link = useAgentTerminals.getState().links[targetId]?.[agentThreadKey(agent, threadId)]
   if (link) {
     useDock.getState().setView('chat')
@@ -385,6 +400,14 @@ export function openWorkerThread(task: DelegatedTask): void {
     return
   }
   void codex.openThread(threadId, agent)
+}
+
+/** 终端执行方的终端已不在：任务结束后按原会话在终端续接；仍在进行时不另起进程，提示稍后再看。 */
+function resumeWorkerTerminal(task: DelegatedTask): void {
+  const { threadId, workerTargetId: targetId, agent, cwd } = task
+  if (threadId && isTerminalDelegationStatus(task.status)) return openAgentTerminal(targetId, cwd, { kind: agent, from: threadId })
+  const connected = useTargets.getState().states[targetId]?.state === 'ready'
+  useTargets.setState({ notice: connected ? t('执行方终端已关闭。') : t('请先连接目标') })
 }
 
 let started = false

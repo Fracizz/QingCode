@@ -519,6 +519,24 @@ it('stage、activity 与待审批项随执行方更新同步，清除时不残�
   expect(latest.stage).toBeUndefined()
 })
 
+it('Claude 执行终端退出时，桌面合并并推送清除后的任务', async () => {
+  const ctx = await setup()
+  const [task] = await ctx.router.invoke('delegation.start', {
+    ...startParams, mode: 'shared', workers: [{ targetId: 'worker', agent: 'claude' }],
+  })
+  await ctx.backend.idle()
+  const base = ctx.tasks.get(task!.id)!
+  await ctx.backend.update('worker', { ...base, status: 'completed', updatedAt: 10, termId: 't-123' })
+  expect((await ctx.router.invoke('delegation.list'))[0]?.termId).toBe('t-123')
+
+  ctx.emit.mockClear()
+  await ctx.backend.update('worker', { ...base, status: 'completed', updatedAt: 11 })
+  expect(ctx.emit).toHaveBeenCalledWith('delegation.changed', {
+    task: expect.objectContaining({ id: task!.id, status: 'completed', updatedAt: 11, termId: undefined }),
+  })
+  expect((await ctx.router.invoke('delegation.list'))[0]).not.toHaveProperty('termId')
+})
+
 async function waiting(ctx: Awaited<ReturnType<typeof setup>>) {
   const started = await ctx.call({ operation: 'start', target: 'worker', agent: 'codex', cwd: '/mirror/app', prompt: '检查' })
   const task = started.data as DelegatedTask
@@ -604,4 +622,33 @@ it('说明块只在主控代批开启时附带 approve 用法', async () => {
   expect(guide).toContain('Questions stay with the user')
   await router.invoke('delegation.saveSettings', { ...settings, enabled: false, coordinatorApprovals: true })
   expect(await backend.coordinatorApprovals()).toBe(false)
+})
+
+it('delegation.decide：用户在卡片上答复终端执行方的审批，按执行方最新状态核对后转调 delegation.approve', async () => {
+  const ctx = await setup()
+  const [mine] = await ctx.router.invoke('delegation.start', { ...startParams, mode: 'shared', workers: [{ targetId: 'worker', agent: 'claude' }] })
+  await ctx.backend.idle()
+  const state = { ...ctx.tasks.get(mine!.id)!, status: 'waiting' as const, termId: 'qn-term-1', updatedAt: 90,
+    pendingApproval: { requestId: 7, kind: 'command' as const, summary: '$ rm -rf build' } }
+  ctx.tasks.set(mine!.id, state)
+  await ctx.backend.update('worker', state)
+  // 终端 id 随任务落到桌面记录，界面据此打开执行方终端。
+  expect((await ctx.router.invoke('delegation.list', undefined))[0]).toMatchObject({ termId: 'qn-term-1', pendingApproval: { requestId: 7 } })
+
+  const decide = { targetId: 'worker', id: mine!.id, requestId: '7', decision: 'decline' }
+  await expect(ctx.router.invoke('delegation.decide', { ...decide, decision: 'maybe' })).rejects.toMatchObject({ code: 'invalid_params' })
+  await expect(ctx.router.invoke('delegation.decide', { ...decide, targetId: 'other' })).rejects.toMatchObject({ code: 'not_found' })
+  await expect(ctx.router.invoke('delegation.decide', { ...decide, requestId: '8' })).rejects.toMatchObject({ code: 'already_resolved' })
+  expect(ctx.methods(DELEGATION.approve)).toHaveLength(0)
+  ctx.connected.delete('worker')
+  await expect(ctx.router.invoke('delegation.decide', decide)).rejects.toMatchObject({ code: 'not_connected' })
+  ctx.connected.add('worker')
+
+  await ctx.router.invoke('delegation.decide', decide)
+  // 数字请求 id 原样转发；界面派发的任务不需要开启主控代批。
+  expect(ctx.methods(DELEGATION.approve)).toEqual([{ target: 'worker', method: DELEGATION.approve, params: { id: mine!.id, requestId: 7, decision: 'decline' } }])
+  const [after] = await ctx.router.invoke('delegation.list', undefined)
+  expect(after).toMatchObject({ status: 'running' })
+  expect(after!.pendingApproval).toBeUndefined()
+  expect(after!.coordinatorApproved).toBeUndefined()
 })

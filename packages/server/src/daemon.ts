@@ -32,7 +32,7 @@ import { CodexHost, isCodexAvailable } from './codexHost'
 import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
 import { AGENT_REQ_METHODS } from './agentctl/policy'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
-import { ClaudeBridge, createClaudeHost, type ClaudeUsageProbe } from './claude/bridge'
+import { ClaudeBridge, CLAUDE_CHAT_UNAVAILABLE } from './claude/bridge'
 import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
@@ -86,8 +86,6 @@ export interface DaemonOptions {
   builtAt?: number
   idleTimeoutMs?: number
   idleCheckMs?: number
-  /** 测试钩子：注入带假 query 工厂的 Claude host，避免在 e2e 里拉起真实 claude。 */
-  createClaudeHost?: (hub: AgentHostHub) => AgentHost
   /** Windows 上启动后在后台编译终端宿主 exe，让首次打开终端也不必等 PowerShell 编译；测试不开启。 */
   prepareTerminalHost?: boolean
 }
@@ -283,15 +281,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       else logger.info(message)
     },
   })
-  // 强制重启 Claude 桥时保留目标机的额度查询间隔和在途状态。
-  const claudeUsageProbes = new Map<string, ClaudeUsageProbe>()
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir, extraDirs: projectExtraDirs }
     if (agent === 'codex') return new CodexHost(hub, hostOptions)
     if (agent === 'pi') return createPiHost(hub, hostOptions)
-    return options.createClaudeHost?.(hub)
-      ?? createClaudeHost(hub, { ...hostOptions, usageProbes: claudeUsageProbes })
+    return new ClaudeBridge(hub, paths.stateDir)
   }
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
@@ -300,7 +295,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const delegation = new DelegationRunner(paths.stateDir, hosts,
     (task) => broadcastUi(DELEGATION.update, task),
     () => logger.warn('派发任务记录读写失败'),
-    worktrees, () => notifyIdleWaiters())
+    worktrees, () => notifyIdleWaiters(), terminalManager())
   const delegationGit = createDelegationGit(paths.stateDir)
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
@@ -555,6 +550,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'agent.restart':
         case 'codex.open': {
           const restart = method === 'agent.restart'
+          if (restart && agent === 'claude') return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
           if (restart && p?.agent === undefined) return sendErr(session, id, 'params', '请选择要重启的 Agent')
           if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           const codexPath = typeof p?.codexPath === 'string' ? p.codexPath : undefined
@@ -610,9 +606,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
             capabilities: host instanceof CodexHost
               ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable, backgroundTasks: host.backgroundTasksAvailable }
-              : host instanceof ClaudeBridge
-                ? { ...AGENT_CAPABILITIES.claude, ephemeralFork: host.ephemeralForkAvailable }
-                : AGENT_CAPABILITIES[agent],
+              : AGENT_CAPABILITIES[agent],
           })
         }
         case 'codex.attach': {
@@ -661,7 +655,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'codex.status': {
           const host = hosts[agent]
           return sendOk(session, id, {
-            ...host.status(),
+            ...(agent === 'claude' ? { running: false, activeTurns: 0 } : host.status()),
             ...(host instanceof CodexHost && host.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
           })
         }

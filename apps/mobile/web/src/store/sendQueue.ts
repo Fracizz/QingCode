@@ -13,7 +13,7 @@ import { sessionKey } from '../agents'
 import { getGateway } from '../client'
 import { EMPTY_PREFS, overridesFor, resolveSelection, threadPrefsKey, triggerLabel, type ModelOption, type ModelPrefs } from '../models'
 import {
-  mobileTurnFits, queuedInput, QUEUE_STORAGE_KEY,
+  mobileTurnFits, queuedInput, QUEUE_STORAGE_KEY, resumesAfterTurn,
   serializeQueues, UNCONFIRMED_QUEUED_SEND, type QueuedSend,
 } from '../queuedSends'
 import { draftKey, errorCode, formatQuotedMessage, friendlyError, isRecord, makeId, type ThreadSummary } from '../state'
@@ -492,7 +492,8 @@ export function createSendQueue({
     const next = state.queuedSends[key]?.[0]
     const session = state.sessions[sessionKey(targetId, agent)]
     const view = session?.state.threads[threadId]
-    const retry = manual?.retry === true
+    // 因上一轮中断或失败暂停的队列，在之后有一轮正常完成（用户继续或会话恢复）时自动恢复。
+    const retry = manual?.retry === true || (!manual && !!next && resumesAfterTurn(next, view))
     const delayed = queueRetries.get(key)
     if (state.activeId !== desktopId || !next || (manual && (next.id !== manual.id || !manual.isCurrent())) || (!retry && next.error)) return
     if (isCachedAddress(state, address)) return

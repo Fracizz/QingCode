@@ -62,10 +62,14 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
               >
                 {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode).map((info) => {
                   const prefs = agentPrefs(settings, target.id, info.id)
+                  // 不提供对话的 Agent（如 Claude）只能在终端运行：固定勾选且不可改，存量的「对话」设置按终端处理。
+                  const terminalOnly = !AGENT_CAPABILITIES[info.id].chat
                   return (
-                    <Checkbox key={info.id} checked={agentConversationMode(info.id, prefs.conversationMode) === 'terminal'} disabled={!settingsLoaded || !prefs.enabled}
+                    <Checkbox key={info.id} checked={terminalOnly || agentConversationMode(info.id, prefs.conversationMode) === 'terminal'}
+                      disabled={!settingsLoaded || !prefs.enabled || terminalOnly}
                       onChange={(value) => patchAgent(target.id, info.id, { conversationMode: value ? 'terminal' : 'chat' })}>
                       {info.label}
+                      {terminalOnly && <span className="ml-1 text-qn-muted">{t('（仅终端）')}</span>}
                     </Checkbox>
                   )
                 })}

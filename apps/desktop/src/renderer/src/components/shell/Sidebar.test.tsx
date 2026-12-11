@@ -841,13 +841,13 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   const originalLayout = localStorage.getItem(layoutKey)
   const remote: SshTarget = { id: 'search-remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
   const project: Project = { id: 'alpha', targetId: remote.id, name: 'Alpha', path: '/D:/Work/Alpha', lastOpenedAt: 0, trusted: true }
-  // Claude 默认在终端中打开；这里验证对话内打开，显式设为对话模式。
+  // Claude 只在终端运行；这里用 pi 验证对话内打开，显式设为对话模式。
   useSettings.setState({ settings: { ...originalSettings, agents: { ...originalSettings.agents,
-    [remote.id]: { claude: { enabled: true, conversationMode: 'chat' } } } } })
+    [remote.id]: { pi: { enabled: true, conversationMode: 'chat' } } } } })
   const projectTreeKey = `qn.projects.tree.${remote.id}`
   const originalProjectTree = localStorage.getItem(projectTreeKey)
   const hidden = { ...project, id: 'hidden', name: '隐藏项目', path: '/hidden', hidden: true }
-  const older: ThreadSummary = { id: 'old', agent: 'claude', title: '历史对话', preview: 'Old Alpha summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
+  const older: ThreadSummary = { id: 'old', agent: 'pi', title: '历史对话', preview: 'Old Alpha summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
   const hiddenThread = { ...older, id: 'hidden-thread', title: '隐藏对话', cwd: hidden.path }
   const recent = Array.from({ length: 25 }, (_, index) => ({ ...older, id: `new-${index}`, title: `近期对话 ${index}`, preview: '', updatedAt: 2 + index }))
   const open = vi.fn<typeof originalCodex.openThread>(async (threadId, agent = older.agent) => {
@@ -930,7 +930,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: null })
     await act(async () => { finishLoading() })
     expect(results()).toEqual(['历史对话Alpha · 远端'])
-    expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Claude')
+    expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Pi')
     await query('Alpha')
     expect(results()).toEqual(['历史对话Alpha · 远端'])
     await act(() => projectsScope!.click())
@@ -953,7 +953,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(button.getAttribute('aria-expanded')).toBe('false')
     if (layout === 'grouped') expect(groupState()).toBe('true')
     expect(scrolled).toEqual([])
-    expect(useUi.getState().threadListReveal?.threadKey).toBe('claude:old')
+    expect(useUi.getState().threadListReveal?.threadKey).toBe('pi:old')
 
     await act(() => useCodex.setState({ currentAgent: older.agent, currentThreadId: older.id, openingThread: null }))
     expect(scrolled).toEqual([])
@@ -1004,7 +1004,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(scrolled).toEqual([threadRow, projectRow, projectRow, projectRow])
     expect(scrollOptions.at(-1)?.block).toBe('center')
 
-    const nextThread = host.querySelector<HTMLButtonElement>('[data-sort-row="claude:new-0"] button')!
+    const nextThread = host.querySelector<HTMLButtonElement>('[data-sort-row="pi:new-0"] button')!
     await act(() => {
       nextThread.focus()
       nextThread.click()
@@ -1147,6 +1147,63 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('上下文停在执行方工作区时，点击选中项目里的会话先切回本项目再打开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalSettings = useSettings.getState().settings
+  const target: SshTarget = {
+    id: 'worker-context-test', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'user', auth: { kind: 'agent' },
+  }
+  const project: Project = { id: 'qingcode', targetId: target.id, name: 'QingCode', path: '/qingcode', lastOpenedAt: 0, trusted: true }
+  const origin: ThreadSummary = { id: 'origin', agent: 'codex', title: '发起派发的对话', preview: '', cwd: project.path, updatedAt: 1 }
+  useSettings.setState({ settings: { ...originalSettings, agents: { ...originalSettings.agents,
+    [target.id]: { codex: { enabled: true, conversationMode: 'chat' } } } } })
+  const calls: string[] = []
+  const select = vi.fn(async (picked: Project) => {
+    calls.push('select')
+    useCodex.setState({ currentTargetId: picked.targetId, currentCwd: picked.path, currentThreadId: null })
+  })
+  const open = vi.fn<typeof originalCodex.openThread>(async () => { calls.push('open') })
+  useProjects.setState({
+    byTarget: { [target.id]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map([[target.id, { projectId: project.id, collapsedIds: [] }]]),
+    targetId: target.id, selectedId: project.id, load: vi.fn(async () => undefined), select,
+  })
+  useTargets.setState({ selectedId: target.id })
+  // 打开过派发执行方：项目仍是选中状态，但会话上下文停在执行方的独立工作区。
+  useCodex.setState({
+    currentTargetId: target.id, currentCwd: '/qingcode/.worktrees/task-1', currentThreadId: 'worker', openingThread: null,
+    openThread: open, refreshThreads: vi.fn(async () => undefined),
+    threadLists: { [JSON.stringify([target.id, project.path])]: {
+      targetId: target.id, cwd: project.path, threads: [origin], loading: false, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider><ProjectTree target={target} onSelectTarget={vi.fn()} /></TooltipProvider>))
+    const row = [...host.querySelectorAll<HTMLButtonElement>('[data-sort-row] button')].find((button) => button.textContent?.includes(origin.title))!
+    expect(row).toBeTruthy()
+    await act(() => row.click())
+    expect(select).toHaveBeenCalledExactlyOnceWith(project)
+    expect(open).toHaveBeenCalledExactlyOnceWith(origin.id, origin.agent)
+    expect(calls).toEqual(['select', 'open'])
+    expect(useCodex.getState().currentCwd).toBe(project.path)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    localStorage.removeItem(`qn.projects.tree.${target.id}`)
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    useSettings.setState({ settings: originalSettings })
     vi.unstubAllGlobals()
   }
 })

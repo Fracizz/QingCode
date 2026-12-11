@@ -1,10 +1,11 @@
 // 派发对话框（T55 §12.3）：写任务、点选执行方卡片、选方式与基线，派发后立即关闭，进度在托盘和侧栏显示。
-// 有发起对话时默认「交给当前对话安排」：主控看得到上下文，由它为每个执行方各写一份说明再派出（参照 Orca 的主控编排）；
-// 「直接派发」把原文发给每个执行方，backend 会附上各自的身份与分工提示。
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { Check, ChevronDown, ChevronRight, FileText, FolderGit2, GitBranch, MessagesSquare, RefreshCw, Send } from 'lucide-react'
-import { projectPathKey, t } from '@qn/codex-client'
-import { delegationAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
+// 有发起对话且允许 Agent 派发时「交给当前对话安排」：主控看得到上下文，由它为每个执行方各写一份说明再派出（参照 Orca 的主控编排）；
+// 没有可安排的对话时才回退为把原文发给每个执行方，backend 会附上各自的身份与分工提示。
+// 任务框预置「任务 / 分工」骨架，分工行随所选执行方自动增减。
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent } from 'react'
+import { Check, ChevronDown, ChevronRight, FolderGit2, GitBranch, ImagePlus, MessagesSquare, RefreshCw, Send, SquareTerminal, X, Zap } from 'lucide-react'
+import { modelSpeedOptions, projectPathKey, t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, delegationAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate } from '../../../../shared/backendApi'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { modelOptionsFor, useScheduleModels } from '../schedule/useScheduleModels'
@@ -25,17 +26,18 @@ import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { accessLabels } from '../schedule/scheduleApi'
 import {
-  arrangeMessage, candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, pickKey, problemLabel, shortSha, toggleCandidate, togglePick,
+  arrangeMessage, candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, isPromptSkeleton, pickKey, problemLabel, shortSha, syncDivision, toggleCandidate, togglePick,
   pickAccess, worktreeAvailable,
   MAX_DISPATCH_WORKERS, type DispatchPick,
 } from './delegationModel'
 import { useDelegation, type DispatchRequest } from './delegationStore'
+import { loadDispatchMemory, saveDispatchMemory } from './dispatchMemory'
+import { arrangeImagesNote, MAX_DISPATCH_IMAGES, readDispatchImages, uploadDispatchImages, type DispatchImage } from './dispatchImages'
 
 type Mode = 'worktree' | 'shared'
-/** 每个执行方的模型与推理强度；空串表示跟随执行方 Agent 配置。 */
-type PickModel = { model: string; effort: string }
+/** 每个执行方的模型、推理强度与速度（Codex 服务档位）；空串表示跟随执行方 Agent 配置。 */
+type PickModel = { model: string; effort: string; serviceTier?: string }
 const NO_MODEL: PickModel = { model: '', effort: '' }
-type Route = 'arrange' | 'direct'
 
 /** 终端刚切到前台时还没登记输入框，等两帧再填。 */
 const nextFrames = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -46,28 +48,31 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const originTarget = targets.find((item) => item.id === request.targetId)
   const project = useProjects((state) => projectListOf(state, request.targetId).projects
     .find((item) => projectPathKey(item.path) === projectPathKey(request.cwd)))
+  // 上次在这个项目派发时的配置，打开时恢复。
+  const [memory] = useState(() => loadDispatchMemory(request.targetId, projectPathKey(request.cwd)))
   const promptId = useId()
   const promptInput = useRef<HTMLTextAreaElement>(null)
-  const [prompt, setPrompt] = useState(request.prompt ?? '')
-  const [insertedTemplate, setInsertedTemplate] = useState('')
+  const [prompt, setPrompt] = useState(() => request.prompt?.trim() ? request.prompt : dispatchPromptTemplate())
   const [candidates, setCandidates] = useState<DelegationCandidate[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [picks, setPicks] = useState<DispatchPick[]>([])
   const [directories, setDirectories] = useState<Record<string, string>>({})
-  const [accessModes, setAccessModes] = useState<Record<string, ScheduleAccessMode>>({})
-  const [pickModels, setPickModels] = useState<Record<string, PickModel>>({})
-  const [mode, setMode] = useState<Mode>('worktree')
+  const [accessModes, setAccessModes] = useState<Record<string, ScheduleAccessMode>>(() => memory?.access ?? {})
+  const [pickModels, setPickModels] = useState<Record<string, PickModel>>(() => memory?.models ?? {})
+  const [mode, setMode] = useState<Mode>(memory?.mode ?? 'worktree')
   const [advanced, setAdvanced] = useState(false)
   const [base, setBase] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [images, setImages] = useState<DispatchImage[]>([])
+  const [imageError, setImageError] = useState<string | null>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
   // 发起对话还在（普通对话或 Agent 终端），且该连接允许 Agent 派发时，才能交给它安排。
-  const hasConversation = !!request.terminalId || (!!request.threadId && !!request.agent)
+  // 不提供对话的 Agent（如 Claude）只能经它的终端安排，没有终端时不能交给它。
+  const hasConversation = !!request.terminalId || (!!request.threadId && !!request.agent && AGENT_CAPABILITIES[request.agent].chat)
   const coordinatorAllowed = useDelegation((state) => state.savedCoordinatorTargets === 'all' || state.savedCoordinatorTargets.includes(request.targetId))
-  const canArrange = hasConversation && coordinatorAllowed
-  const [route, setRoute] = useState<Route>(canArrange ? 'arrange' : 'direct')
-  const arrange = route === 'arrange' && canArrange
+  const arrange = hasConversation && coordinatorAllowed
 
   useEffect(() => {
     let alive = true
@@ -76,12 +81,14 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     void call('delegation.candidates', { targetId: request.targetId, cwd: request.cwd }).then((list) => {
       if (!alive) return
       setCandidates(list)
-      // 只有一个可用执行方、且只有一种可用 Agent 时直接替用户选上。
+      // 恢复上次仍可用的执行方；没有时，只有一个可用执行方且只有一种可用 Agent 就直接替用户选上。
       const { agents } = useCodex.getState()
       const options = list.filter(candidateUsable).flatMap((item) => item.agents
         .filter(({ agent }) => agents[item.targetId]?.[agent]?.state !== 'unavailable')
         .map(({ agent }) => ({ targetId: item.targetId, agent })))
-      setPicks((current) => current.length || options.length !== 1 ? current : options)
+      const remembered = (memory?.picks ?? []).filter((pick) => options.some((option) => option.targetId === pick.targetId && option.agent === pick.agent))
+        .slice(0, MAX_DISPATCH_WORKERS)
+      setPicks((current) => current.length ? current : remembered.length ? remembered : options.length === 1 ? options : current)
     }, (reason: unknown) => {
       if (alive) setLoadError(friendlyError(reason, t('读取执行方失败')))
     })
@@ -101,32 +108,63 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     const agent = candidate?.agents.find((entry) => entry.agent === pick.agent)
     if (!candidate?.mirror || !candidateUsable(candidate) || !agent) return []
     const access = delegationAccessModes(pick.agent).length ? pickAccess(pick.agent, accessModes[pickKey(pick)] ?? agent.access) : undefined
-    const { model, effort } = pickModels[pickKey(pick)] ?? NO_MODEL
-    return [{ ...pick, cwd: candidate.mirror.path, ...(access ? { access } : {}), ...(model ? { model } : {}), ...(model && effort ? { effort } : {}) }]
+    const { model, effort, serviceTier } = pickModels[pickKey(pick)] ?? NO_MODEL
+    return [{ ...pick, cwd: candidate.mirror.path, ...(access ? { access } : {}), ...(model ? { model } : {}), ...(model && effort ? { effort } : {}),
+      ...(serviceTier && pick.agent === 'codex' ? { serviceTier } : {}) }]
   })
   const fullAccess = workers.some(({ access }) => access === 'fullAccess')
   const canWorktree = worktreeAvailable(choices, picks)
   const effectiveMode: Mode = canWorktree ? mode : 'shared'
   const head = pickedCandidates.find((item) => item.base)?.base ?? candidates?.find((item) => item.base)?.base
   const missingBase = pickedCandidates.filter((item) => item.base && !item.base.present)
-  const block = dispatchBlock(prompt.trim() === insertedTemplate ? '' : prompt, picks, workers.length)
-  // 执行方在分工里的称呼：同一连接选了两种 Agent 时带上 Agent 名，模板、说明和安排消息用同一套称呼。
+  // 执行方在分工里的称呼：连接名加 Agent 名，分工行、说明和安排消息用同一套称呼。
   const labels = workers.map(({ targetId, agent }) => {
     const target = targets.find((item) => item.id === targetId)
     const name = target ? targetDisplayName(target) : choices.find((item) => item.targetId === targetId)?.name ?? targetId
-    return workers.some((worker) => worker.targetId === targetId && worker.agent !== agent)
-      ? `${name} · ${agentLabel(agent)}` : name
+    return `${name} · ${agentLabel(agent)}`
   })
+  const block = dispatchBlock(isPromptSkeleton(prompt, labels) ? '' : prompt, picks, workers.length)
 
-  const insertTemplate = () => {
-    const template = dispatchPromptTemplate(labels)
-    setInsertedTemplate(template)
-    setPrompt(template)
-    requestAnimationFrame(() => {
-      const cursor = template.indexOf('\n')
-      promptInput.current?.focus()
-      promptInput.current?.setSelectionRange(cursor, cursor)
-    })
+  // 选中或取消执行方时同步分工行，方便直接在对应行后填写。
+  const labelKey = labels.join('\n')
+  const syncedLabels = useRef<string[]>([])
+  useEffect(() => {
+    const previous = syncedLabels.current
+    syncedLabels.current = labels
+    setPrompt((current) => syncDivision(current, previous, labels))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- labels 每次渲染重建，按内容比较
+  }, [labelKey])
+
+  // 打开时光标放在「任务：」后。
+  useEffect(() => {
+    const input = promptInput.current
+    if (!input || request.prompt?.trim()) return
+    const cursor = input.value.indexOf('\n')
+    if (cursor >= 0) input.setSelectionRange(cursor, cursor)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在打开时定位一次
+  }, [])
+
+  const addImages = async (files: readonly File[]) => {
+    if (!files.length) return
+    setImageError(null)
+    const read = await readDispatchImages(files, images.length)
+    setImages((current) => [...current, ...read.images].slice(0, MAX_DISPATCH_IMAGES))
+    if (read.error) setImageError(read.error)
+  }
+
+  const pasteImages = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+    if (!files.length) return
+    // 只有图片时拦下默认粘贴；同时带文字时文字照常粘贴。
+    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+    void addImages(files)
+  }
+
+  const dropImages = (event: DragEvent) => {
+    const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'))
+    if (!files.length) return
+    event.preventDefault()
+    void addImages(files)
   }
 
   const sendToConversation = async () => {
@@ -149,14 +187,17 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     } : null
     if (grant) await call('delegation.grantAccess', grant)
     const revoke = () => { if (grant) void call('delegation.revokeAccess', grant).catch(() => undefined) }
+    // 附图写到发起方项目下，主控在本机打开查看。
+    const imagePaths = await uploadDispatchImages(request.targetId, request.cwd, images)
     const text = arrangeMessage({
       prompt: prompt.trim(),
-      workers: workers.map(({ targetId, agent, cwd, model, effort }, index) => ({
+      workers: workers.map(({ targetId, agent, cwd, model, effort, serviceTier }, index) => ({
         label: labels[index]!, targetId, agent, cwd, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        ...(serviceTier ? { serviceTier } : {}),
       })),
       worktree: effectiveMode === 'worktree',
       ...(effectiveMode === 'worktree' && resolvedBase ? { base: resolvedBase } : {}),
-    })
+    }) + arrangeImagesNote(imagePaths)
     let failure: string | null = null
     try {
       if (request.terminalId) {
@@ -186,8 +227,14 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     onClose()
   }
 
+  const remember = () => saveDispatchMemory(request.targetId, projectPathKey(request.cwd), {
+    picks: picks.map(({ targetId, agent }) => ({ targetId, agent })),
+    models: pickModels, access: accessModes, mode, route: arrange ? 'arrange' : 'direct',
+  })
+
   const submit = async () => {
     if (block || busy) return
+    remember()
     setBusy(true)
     setError(null)
     try {
@@ -195,13 +242,20 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
         await sendToConversation()
         return
       }
+      // 附图按执行方的目标与目录各写一份，同一目录只写一次。
+      const uploads = new Map<string, Promise<string[]>>()
+      const imagePaths = await Promise.all(workers.map(({ targetId, cwd }) => {
+        const key = `${targetId}\0${cwd}`
+        if (!uploads.has(key)) uploads.set(key, uploadDispatchImages(targetId, cwd, images))
+        return uploads.get(key)!
+      }))
       const tasks = await start({
         originTargetId: request.targetId,
         originCwd: request.cwd,
         ...(request.threadId ? { originThreadId: request.threadId } : {}),
         ...(request.terminalId ? { originTerminalId: request.terminalId } : {}),
         prompt: prompt.trim(),
-        workers: workers.map((worker, index) => ({ ...worker, label: labels[index]! })),
+        workers: workers.map((worker, index) => ({ ...worker, label: labels[index]!, ...(imagePaths[index]!.length ? { images: imagePaths[index] } : {}) })),
         ...(fullAccess ? { fullAccessAcknowledged: true } : {}),
         mode: effectiveMode,
         ...(effectiveMode === 'worktree' && base.trim() ? { base: base.trim() } : {}),
@@ -246,51 +300,42 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
       }
     >
         <div className="space-y-4">
-          {hasConversation && (
-            <div role="radiogroup" aria-label={t('派发方式')} className="grid gap-2 sm:grid-cols-2">
-              <ChoiceCard checked={arrange} disabled={!canArrange} onSelect={() => setRoute('arrange')}
-                title={t('交给当前对话安排')} badge={t('推荐')}
-                detail={canArrange ? t('当前对话结合上下文，为每个执行方写好各自的任务说明再派发。')
-                  : t('这个连接还没允许 Agent 自主派发。在派发设置中打开后，才能交给当前对话安排。')} />
-              <ChoiceCard checked={!arrange} onSelect={() => setRoute('direct')}
-                title={t('直接派发')} detail={t('任务原文原样发给每个执行方，并附上各自的身份和分工提示。')} />
-            </div>
-          )}
           {hasConversation && !coordinatorAllowed && (
-            <button type="button" className="text-ui-sm text-qn-muted underline-offset-2 hover:text-qn-text hover:underline"
-              onClick={() => { onClose(); openSettings('delegation') }}>{t('打开派发设置')}</button>
+            <p className="text-ui-sm text-qn-muted">
+              {t('这个连接还没允许 Agent 自主派发。在派发设置中打开后，才能交给当前对话安排。')}{' '}
+              <button type="button" className="text-qn-text underline-offset-2 hover:underline"
+                onClick={() => { onClose(); openSettings('delegation') }}>{t('打开派发设置')}</button>
+            </p>
           )}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={promptId} className="text-ui-md font-medium text-qn-text">{t('任务')}</label>
-              {!arrange && (
+              <span className="flex items-center gap-1.5">
                 <button type="button" className="qn-button-subtle inline-flex min-h-7 items-center gap-1.5 px-2.5 py-1 text-ui-sm disabled:opacity-40"
-                  disabled={busy || !!prompt.trim()} onClick={insertTemplate}>
-                  <FileText size={14} aria-hidden />
-                  {t('插入模板')}
+                  disabled={busy || images.length >= MAX_DISPATCH_IMAGES} onClick={() => imageInput.current?.click()}>
+                  <ImagePlus size={14} aria-hidden />
+                  {t('添加图片')}
                 </button>
-              )}
+                <input ref={imageInput} type="file" accept="image/*" multiple hidden onChange={(event) => {
+                  void addImages(Array.from(event.target.files ?? []))
+                  event.target.value = ''
+                }} />
+              </span>
             </div>
             <textarea
               id={promptId}
               ref={promptInput}
               aria-describedby={`${promptId}-hint`}
               className="qn-input qn-scroll block w-full resize-y leading-6 placeholder:text-qn-muted"
-              rows={arrange ? 5 : 8}
+              rows={7}
               value={prompt}
               maxLength={32000}
               autoFocus
-              placeholder={arrange ? t('说说要做什么、谁负责哪部分。当前对话会补全背景，为每个执行方写任务说明。') : [
-                t('任务示例：新增订单导出功能'),
-                '',
-                t('分工'),
-                t('- 10.90：实现导出接口'),
-                t('- 本机：添加导出按钮并联调'),
-                '',
-                t('验收人：发起人'),
-                t('验收标准：按筛选条件导出，文件可打开'),
-              ].join('\n')}
+              placeholder={t('说说要做什么、谁负责哪部分。当前对话会补全背景，为每个执行方写任务说明。')}
               onChange={(event) => setPrompt(event.target.value)}
+              onPaste={pasteImages}
+              onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}
+              onDrop={dropImages}
               onKeyDown={(event) => {
                 // 完全访问必须点按钮确认，两种派发方式都不接受快捷键提交。
                 if (!fullAccess && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -299,6 +344,21 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
                 }
               }}
             />
+            {images.length > 0 && (
+              <ul aria-label={t('附图')} className="flex flex-wrap gap-2">
+                {images.map((image) => (
+                  <li key={image.id} className="group/image relative size-16 overflow-hidden rounded-md border border-qn-border bg-qn-bg">
+                    <img src={image.url} alt={image.name} className="size-full object-cover" />
+                    <IconButton size="sm" label={t('移除 {name}', { name: image.name })} disabled={busy}
+                      className="absolute right-0.5 top-0.5 bg-qn-panel/90"
+                      onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}>
+                      <X size={12} />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {imageError && <p role="alert" className="text-ui-sm text-qn-danger">{imageError}</p>}
             <p id={`${promptId}-hint`} className="text-ui-sm text-qn-muted">
               {arrange ? t('当前对话结合上下文，为每个执行方写好各自的任务说明再派发。')
                 : t('执行方看不到当前对话。每个执行方都会收到同一份正文，并被提示只做分给自己的部分。')}
@@ -474,6 +534,12 @@ function CandidateCard({ candidate, picks, directory, accessModes, models, onDir
         return (
           <div key={pickKey(pick)} className="mt-2 space-y-1.5">
             <PickModelRow pick={pick} value={models[pickKey(pick)] ?? NO_MODEL} onChange={(value) => onModel(pick, value)} />
+            {!AGENT_CAPABILITIES[pick.agent].chat && (
+              <p className="flex min-w-0 items-center gap-1 text-ui-sm text-qn-muted">
+                <SquareTerminal size={12} className="shrink-0" aria-hidden />
+                {t('在终端中运行：执行目标上打开官方 CLI，审批在派发卡片上处理')}
+              </p>
+            )}
             {delegationAccessModes(pick.agent).length > 0 && (
               <div className="flex min-w-0 items-center gap-2">
                 <span className="flex shrink-0 items-center gap-1 text-ui-sm text-qn-muted"><AgentIcon agent={pick.agent} size={11} />{t('访问')}</span>
@@ -498,6 +564,8 @@ function PickModelRow({ pick, value, onChange }: { pick: DispatchPick; value: Pi
   // 未选模型时按默认模型列出档位，选了档位再把默认模型一并带上，免得只想调强度还得先选模型。
   const fallback = models.find((item) => item.isDefault)
   const efforts = (selected ?? (value.model ? undefined : fallback))?.efforts ?? []
+  // 速度（快速模式）只有 Codex 支持，按所选模型（未选时默认模型）列出档位。
+  const speeds = modelSpeedOptions(pick.agent, selected ?? (value.model ? undefined : fallback))
   const name = agentLabel(pick.agent)
   return (
     <div className="flex min-w-0 items-center gap-2">
@@ -514,14 +582,27 @@ function PickModelRow({ pick, value, onChange }: { pick: DispatchPick; value: Pi
           })),
           ...(value.model && !selected ? [{ value: value.model, label: <span className="block truncate">{value.model}</span> }] : []),
         ]}
-        onValueChange={(model) => onChange({ model, effort: '' })} />
+        onValueChange={(model) => onChange({ model, effort: '', ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}) })} />
       <Select className="min-w-0 flex-[2]" aria-label={t('{agent} 的推理强度', { agent: name })} value={value.effort}
         placeholder={t('跟随模型默认')} disabled={!efforts.length}
         options={[
           { value: '', label: t('跟随模型默认') },
           ...efforts.map((item) => ({ value: item.value, label: effortLabel(item.value), description: effortHint(item.value, item.description) })),
         ]}
-        onValueChange={(effort) => onChange({ model: value.model || (effort ? fallback?.model ?? '' : ''), effort })} />
+        onValueChange={(effort) => onChange({ ...value, model: value.model || (effort ? fallback?.model ?? '' : ''), effort })} />
+      {speeds.length > 0 && (
+        <Select className="min-w-0 flex-[2]" aria-label={t('{agent} 的速度', { agent: name })}
+          value={speeds.some((item) => item.id === value.serviceTier) ? value.serviceTier! : ''}
+          options={speeds.map((item) => ({
+            value: item.id ?? '',
+            label: <span className="inline-flex items-center gap-1">{item.boltCount > 0 && <Zap size={12} aria-hidden />}{item.label}</span>,
+            ...(item.description ? { description: item.description } : {}),
+          }))}
+          onValueChange={(tier) => {
+            const { serviceTier: _old, ...rest } = value
+            onChange(tier ? { ...rest, serviceTier: tier } : rest)
+          }} />
+      )}
     </div>
   )
 }

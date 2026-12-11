@@ -78,18 +78,20 @@ function setup() {
   }
 }
 
-it.each(['codex', 'claude', 'pi'] as const)('创建 %s 持久会话，命名并保留最后一条消息', async (agent) => {
+it.each(['codex', 'pi'] as const)('创建 %s 持久会话，命名并保留最后一条消息', async (agent) => {
   const { runner, fake, launch, emit, update, warn } = setup()
-  expect(await launch('task', { agent, model: 'model', effort: 'high' })).toMatchObject({ status: 'starting', turns: 0 })
+  expect(await launch('task', { agent, model: 'model', effort: 'high', serviceTier: 'fast' })).toMatchObject({ status: 'starting', turns: 0 })
   await vi.waitFor(() => expect(runner.read('task')).toMatchObject({ status: 'running', turns: 1 }))
   expect(update.mock.calls.filter(([task]) => task.status === 'starting')).toHaveLength(1)
   const threadId = runner.read('task').threadId
   const calls = fake[agent].handleClientMessage.mock.calls.map(([, msg]) => msg)
   expect(calls[0]).toMatchObject({ method: 'thread/start', params: { ephemeral: false } })
-  // Codex 首轮开始后才落盘会话，名称在 turn/start 之后写入；Claude 与 pi 在首轮前写入。
+  // Codex 首轮开始后才落盘会话，名称在 turn/start 之后写入；pi 在首轮前写入。
   const [nameCall, turnCall] = agent === 'codex' ? [calls[2], calls[1]] : [calls[1], calls[2]]
   expect(nameCall).toMatchObject({ method: 'thread/name/set', params: { threadId, name: '派发：' + '请'.repeat(40) } })
   expect(turnCall).toMatchObject({ method: 'turn/start', params: { threadId, model: 'model', effort: 'high' } })
+  // 服务档位只转给 Codex。
+  expect((turnCall as { params: Record<string, unknown> }).params.serviceTier).toBe(agent === 'codex' ? 'fast' : undefined)
   emit(agent, 'item/completed', { threadId, turnId: 'turn1', item: { type: 'agentMessage', text: '第一条' } })
   emit(agent, 'item/completed', { threadId, turnId: 'turn1', item: { type: 'agentMessage', text: '结'.repeat(8001) } })
   emit(agent, 'item/completed', { threadId, turnId: 'other', item: { type: 'agentMessage', text: '其他轮' } })
@@ -130,7 +132,7 @@ it('拒绝用户已经接管并正在运行的会话，保留原任务终态', a
   expect(runner.read('task')).toMatchObject({ turns: 1, status: 'interrupted' })
 })
 
-it.each(['codex', 'claude', 'pi'] as const)('在 %s 原对话续跑后上报任务状态与新结果', async (agent) => {
+it.each(['codex', 'pi'] as const)('在 %s 原对话续跑后上报任务状态与新结果', async (agent) => {
   const { runner, launch, emit, update } = setup()
   await launch('task', { agent })
   await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
@@ -139,7 +141,7 @@ it.each(['codex', 'claude', 'pi'] as const)('在 %s 原对话续跑后上报任�
   const started = { threadId, turn: { id: turnId, status: 'inProgress' } }
   update.mockClear()
   emit(agent, 'turn/started', { ...started, threadId: 'fork' })
-  emit(agent === 'codex' ? 'claude' : 'codex', 'turn/started', started)
+  emit(agent === 'codex' ? 'pi' : 'codex', 'turn/started', started)
   expect(runner.read('task')).toMatchObject({ status: 'interrupted', turns: 1 })
 
   emit(agent, 'turn/started', started)
