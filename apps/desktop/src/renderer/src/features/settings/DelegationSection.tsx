@@ -3,12 +3,12 @@ import { useState } from 'react'
 import { t, type AgentKind } from '@qn/codex-client'
 import { scheduleAccessModes, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationSettings, Target } from '../../../../shared/backendApi'
-import { Info, ShieldAlert } from 'lucide-react'
+import { ChevronRight, Info, ShieldAlert } from 'lucide-react'
 import { Select, Tip } from '../../components/primitives'
 import { AgentIcon } from '../../components/AgentIcon'
 import { StatusDot } from '../../components/StatusDot'
 import { targetDisplayName } from '../../components/targetName'
-import { ErrorNote, Modal } from '../../components/ui'
+import { Checkbox, ErrorNote, Modal } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
@@ -68,42 +68,45 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
         </button>
       )}
       {visible('delegationWorkers') && (
-        <details className="border-b border-qn-card-divider py-3">
-          <summary className="text-ui-md font-medium text-qn-text">{settingText('delegationWorkers').title}</summary>
+        <details className="qn-details group/workers border-b border-qn-card-divider py-3">
+          <summary className="flex list-none items-center gap-2 rounded-sm text-ui-md font-medium text-qn-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={14} className="shrink-0 text-qn-muted motion-safe:transition-transform group-open/workers:rotate-90" aria-hidden />
+            {settingText('delegationWorkers').title}
+          </summary>
           <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{settingText('delegationWorkers').description}</p>
-          <div className="mt-3 grid gap-2 lg:grid-cols-2">
+          <div className="mt-3 space-y-2">
             {targets.map((target) => {
               const worker = workerOf(settings, target.id)
               const ready = states[target.id]?.state === 'ready'
+              const name = targetDisplayName(target)
               return (
-                <div key={target.id} className={cn('rounded-lg border px-3 py-2.5', worker ? 'border-qn-accent/40' : 'border-qn-card-divider', off && 'opacity-60')}>
+                <div key={target.id} className="rounded-lg bg-qn-inset px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <StatusDot className={ready ? 'bg-qn-ok' : 'bg-qn-dim'} title={ready ? t('已连接') : t('未连接')} />
-                    <span className="min-w-0 flex-1 truncate font-medium text-qn-text">{targetDisplayName(target)}</span>
+                    <span className="min-w-0 flex-1 font-medium wrap-anywhere text-qn-text">{name}</span>
                     <Switch
                       checked={!!worker}
-                      label={t('{target} 接受派发', { target: targetDisplayName(target) })}
+                      label={t('{target} 接受派发', { target: name })}
                       onChange={(on) => update(setWorker(settings, target.id, on))}
                     />
                   </div>
                   {worker && (
-                    <div className="mt-2 space-y-1.5">
+                    <div role="group" aria-label={name} className="mt-2 space-y-1 border-t border-qn-card-divider pt-2">
                       {DELEGATION_AGENTS.map((agent) => {
                         const enabled = worker.agents.includes(agent)
                         const modes = scheduleAccessModes(agent)
                         const access = workerAccess(worker, agent, settings.useConnectedTargets)
                         return (
-                          <div key={agent} className="flex min-h-8 items-center gap-2">
-                            <button type="button" aria-pressed={enabled}
-                              onClick={() => update(setWorkerAgent(settings, target.id, agent, !enabled))}
-                              className={cn('inline-flex w-24 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed',
-                                enabled ? 'border-qn-accent bg-qn-accent/12 text-qn-text' : 'border-qn-outline text-qn-muted hover:bg-qn-hover hover:text-qn-text')}>
-                              <AgentIcon agent={agent} size={12} />{agentLabel(agent)}
-                            </button>
+                          <div key={agent} className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <Checkbox checked={enabled} className="min-h-8" onChange={(on) => update(setWorkerAgent(settings, target.id, agent, on))}>
+                              <span className="inline-flex items-center gap-2 align-middle">
+                                <AgentIcon agent={agent} size={14} />{agentLabel(agent)}
+                              </span>
+                            </Checkbox>
                             {enabled && (modes.length > 0 ? (
-                              <>
+                              <div className="flex w-48 max-w-full items-center gap-2">
                                 <Select
-                                  className="w-36"
+                                  className="min-w-0 flex-1"
                                   aria-label={t('{agent} 的访问档位', { agent: agentLabel(agent) })}
                                   value={access}
                                   options={modes.map((mode) => ({ value: mode, label: accessLabels[mode] }))}
@@ -119,9 +122,9 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
                                     {access === 'fullAccess' ? <ShieldAlert size={14} /> : <Info size={14} />}
                                   </span>
                                 </Tip>
-                              </>
+                              </div>
                             ) : (
-                              <span className="min-w-0 truncate text-ui-sm text-qn-muted" data-qn-tip={t('pi 没有逐次审批，按自身配置执行工具。')}>
+                              <span className="w-48 max-w-full text-ui-sm text-qn-muted" data-qn-tip={t('pi 没有逐次审批，按自身配置执行工具。')}>
                                 {t('按 pi 自身配置')}
                               </span>
                             ))}
@@ -137,21 +140,18 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
         </details>
       )}
       {visible('delegationCoordinators') && (
-        <SettingRow {...settingText('delegationCoordinators')}>
-          <div className="flex max-w-80 flex-wrap justify-end gap-1.5">
-            {targets.filter(canCoordinate).map((target) => {
-              const on = settings.coordinators.includes(target.id)
-              return (
-                <button key={target.id} type="button" aria-pressed={on} disabled={off}
-                  onClick={() => update(setCoordinator(settings, target.id, !on))}
-                  className={cn('rounded-md border px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed disabled:opacity-60',
-                    on ? 'border-qn-accent bg-qn-accent/12 text-qn-text' : 'border-qn-outline text-qn-muted hover:bg-qn-hover hover:text-qn-text')}>
-                  {targetDisplayName(target)}
-                </button>
-              )
-            })}
+        <div className="border-b border-qn-card-divider py-3">
+          <h3 className="text-ui-md font-medium text-qn-text">{settingText('delegationCoordinators').title}</h3>
+          <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{settingText('delegationCoordinators').description}</p>
+          <div role="group" aria-label={settingText('delegationCoordinators').title} className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+            {targets.filter(canCoordinate).map((target) => (
+              <Checkbox key={target.id} checked={settings.coordinators.includes(target.id)} disabled={off}
+                className="min-h-8 min-w-0 wrap-anywhere" onChange={(on) => update(setCoordinator(settings, target.id, on))}>
+                {targetDisplayName(target)}
+              </Checkbox>
+            ))}
           </div>
-        </SettingRow>
+        </div>
       )}
       {visible('delegationCoordinatorApprovals') && (
         <SettingRow {...settingText('delegationCoordinatorApprovals')}>
