@@ -94,6 +94,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     delegationAllowed: (target, agent, thread) => delegation.enabled(target, agent, thread),
     terminalDelegationOwner: (target) => delegation.terminalOwner(target),
     delegationApprovals: () => delegation.coordinatorApprovals(),
+    delegationExec: () => delegation.coordinatorExec(),
     onAgentDelegationRequest: (target, link, payload, connected) => delegation.receive(target, link, payload, connected),
     onDelegationUpdate: (targetId, payload) => { void delegation.update(targetId, payload).catch(() => undefined) },
     beforeReady: async (targetId, link) => {
@@ -113,7 +114,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       throw new RouterError('invalid_params', '请先选择 Agent 终端。')
     }
     const tool = await manager.terminalDelegationGuide(params.targetId, params.termId)
-    return terminalAgentToolGuide(tool, await delegation.coordinatorApprovals())
+    return terminalAgentToolGuide(tool, await delegation.coordinatorApprovals(), await delegation.coordinatorExec())
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
