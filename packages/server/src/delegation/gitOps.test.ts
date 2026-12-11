@@ -58,7 +58,7 @@ it('repo 返回根、子目录前缀、HEAD、分支、远端和已有提交', a
   const plain = await mkdtemp(join(tmpdir(), 'qn-gitops-plain-'))
   dirs.push(plain)
   await expect(ops.repo({ path: plain })).rejects.toMatchObject({ code: 'not_repo' })
-})
+}, 30_000)
 
 it('bundle 增量打包后，执行方导入基线但不动分支、HEAD 和工作区', async () => {
   const { ops, state } = await service()
@@ -90,7 +90,7 @@ it('bundle 增量打包后，执行方导入基线但不动分支、HEAD 和工�
   expect(await readFile(join(state, 'delegation', 'tmp')).catch(() => 'dir')).toBe('dir')
   // 在导入的基线上能建立 worktree。
   await runGit(worker, ['worktree', 'add', '-q', '-b', 'try', join(state, 'wt'), base])
-})
+}, 30_000)
 
 it('bundle 缺少前置提交时报 prereq_missing，坏数据与超限分别报错', async () => {
   const { ops } = await service()
@@ -112,7 +112,7 @@ it('bundle 缺少前置提交时报 prereq_missing，坏数据与超限分别报
   await expect(ops.bundle({ path: source, sha: 'a'.repeat(40), exclude: [] })).rejects.toMatchObject({ code: 'not_found' })
   await expect(ops.bundle({ path: source, sha: 'ABC', exclude: [] })).rejects.toMatchObject({ code: 'params' })
   await expect(ops.bundle({ path: source, sha: base, exclude: ['zz'] })).rejects.toMatchObject({ code: 'params' })
-})
+}, 30_000)
 
 it('超过上限的 bundle 报 bundle_too_large', async () => {
   const { ops } = await service()

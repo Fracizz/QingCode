@@ -46,7 +46,16 @@ it('复用同一创建请求，清理时保护文件和任务并保留分支', a
     await create['git.worktree.remove']!(params, ctx)
     expect(await create['git.worktree.list']!({ cwd: repo }, ctx)).toEqual({ worktrees: [] })
     expect((await runGit(repo, ['rev-parse', worktree.branch])).stdout.trim()).toBe(commit)
+
+    // Windows 上目录被其他进程占用时 git 删完内容只剩空目录；空目录不含数据，清理视为完成。
+    const second = { cwd: source, id: '0b3f6f0e-2c1d-4c55-9a39-5f2b8f0f9d11' }
+    const partial = await create['git.worktree.create']!(second, ctx) as ManagedGitWorktree
+    await fs.rm(partial.cwd, { recursive: true, force: true })
+    await runGit(repo, ['worktree', 'prune'])
+    await fs.mkdir(partial.cwd)
+    await create['git.worktree.remove']!(second, ctx)
+    expect(await create['git.worktree.list']!({ cwd: repo }, ctx)).toEqual({ worktrees: [] })
   } finally {
     await fs.rm(temp, { recursive: true, force: true })
   }
-})
+}, 20_000) // 创建、清理两个工作区要跑多次 git，全仓并行时 5 秒默认上限偏紧。

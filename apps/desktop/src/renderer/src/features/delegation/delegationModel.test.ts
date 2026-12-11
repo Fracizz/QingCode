@@ -159,6 +159,10 @@ describe('第三期：可视化派发', () => {
     expect(taskActivity(task({ status: 'starting', stage: 'base' }))).toBe('正在同步基线')
     expect(taskActivity(task({ status: 'running', activity: '编辑 a.ts' }))).toBe('编辑 a.ts')
     expect(taskActivity(task({ status: 'failed', error: 'boom', activity: 'x' }))).toBe('boom')
+    expect(taskActivity(task({ status: 'failed', error: 'agent_exited' }))).toBe('执行方的 Agent 进程退出了，可能没有安装或登录')
+    // 用户发起的任务没有可代批摘要，等待时点明要用户处理。
+    expect(taskActivity(task({ status: 'waiting', activity: 'C:\\w\\a.txt' }))).toBe('等你处理：C:\\w\\a.txt')
+    expect(taskActivity(task({ status: 'waiting', activity: 'x', pendingApproval: { requestId: 1, kind: 'command', summary: 'ls' } }))).toBe('待批准命令：ls')
   })
 
   it('审阅与应用的入口条件', () => {

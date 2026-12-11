@@ -3,6 +3,7 @@ import {
   type AgentKind, type DelegationApprovalKind, type DelegationDiff, type DelegationRunParams, type DelegationStatus, type DelegationTask,
   type JsonRpcId, type ScheduleRuntime,
 } from '@qn/protocol'
+import { DELEGATION_RELEASE_METHOD } from '../adapterSessions'
 import { AgentHostError, type AgentHost } from '../agentHost'
 import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
 import { asRecord } from '../agentV2'
@@ -10,7 +11,7 @@ import { resolveBridgeDirectory } from '../projectBridge'
 import { codexSandboxType, codexScheduleAccess, codexThreadSandbox, scheduleTurnAccess } from '../schedule/access'
 import { runtimeConfig, runtimePath } from '../schedule/runtime'
 import { WorkspaceError } from '../workspace/index'
-import { gitRoot } from '../workspace/git/run'
+import { gitRoot, runGit } from '../workspace/git/run'
 import type { createWorktreeService } from '../workspace/git/worktree'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { ACTIVITY_INTERVAL_MS, approvalRequest, approvalResult, itemActivity, requestActivity } from './activity'
@@ -22,6 +23,7 @@ const START_TIMEOUT = 60_000
 const RUN_TIMEOUT = 60 * 60_000
 const INTERRUPT_TIMEOUT = 15_000
 const RESULT_LIMIT = 8000
+const CLOSE_SESSION_TIMEOUT = 3000
 
 type Json = Record<string, unknown>
 type Active = {
@@ -60,6 +62,16 @@ class RequestError extends Error {
   constructor(readonly code: unknown) { super('Agent 请求失败') }
 }
 
+/** 工作区有未提交的改动时提交到任务分支；仓库没配置身份时用 QingCode 的身份，不跑钩子以免被用户钩子拦住。 */
+async function snapshotWorktree(path: string, id: string): Promise<void> {
+  const status = await runGit(path, ['status', '--porcelain', '--untracked-files=all'], { readOnly: true })
+  if (!status.stdout.trim()) return
+  await runGit(path, ['add', '-A'])
+  const email = await runGit(path, ['config', 'user.email'], { readOnly: true, okCodes: [0, 1] })
+  const identity = email.stdout.trim() ? [] : ['-c', 'user.name=QingCode', '-c', 'user.email=qingcode@localhost']
+  await runGit(path, [...identity, 'commit', '--no-verify', '--quiet', '-m', `QingCode 派发任务 ${id} 丢弃前的改动`]) // i18n-ignore: 写进 git 提交说明
+}
+
 // -1 留给 ScheduleRunner，普通连接的 id 为正数。
 export function isDelegationClient(id: number): boolean { return id < -1 }
 
@@ -67,6 +79,7 @@ export class DelegationRunner {
   private readonly store: DelegationStore
   private readonly active = new Map<number, Active>()
   private readonly inspecting = new Set<string>()
+  private readonly diffs = new Map<string, Promise<DelegationDiff>>()
   private nextClient = -1
   private nextRequest = 0
 
@@ -155,15 +168,23 @@ export class DelegationRunner {
 
   async diff(id: unknown): Promise<DelegationDiff> {
     const { task } = this.entry(id)
+    // 只读取差异：同一任务的并发读取（托盘和侧栏同时打开审阅等）共用一次结果，不报忙。
+    const pending = this.diffs.get(task.id)
+    if (pending) return pending
     this.requireIdle(task)
     const worktree = this.requireWorktree(task)
     this.inspecting.add(task.id)
-    try {
-      await this.worktrees.verify(task.id, worktree.path)
-      return await diffWorktree(worktree.path, worktree.base)
-    } finally {
-      this.inspecting.delete(task.id)
-    }
+    const run = (async () => {
+      try {
+        await this.worktrees.verify(task.id, worktree.path)
+        return await diffWorktree(worktree.path, worktree.base)
+      } finally {
+        this.inspecting.delete(task.id)
+        this.diffs.delete(task.id)
+      }
+    })()
+    this.diffs.set(task.id, run)
+    return run
   }
 
   async cleanup(id: unknown): Promise<DelegationTask> {
@@ -173,7 +194,12 @@ export class DelegationRunner {
     const worktree = this.requireWorktree(task)
     this.inspecting.add(task.id)
     try {
-      await this.worktrees.remove(task.id, undefined, worktree.path)
+      // 执行会话的 Agent 进程（如 Claude CLI）以工作区为当前目录常驻；Windows 上目录被占用就删不掉，先关掉会话。
+      await this.closeSession(task, options)
+      await this.worktrees.verify(task.id, worktree.path)
+      // 丢弃前把未提交的改动存成分支上的一个提交，之后仍能从 qn/<id> 找回；被忽略的文件（依赖、构建产物）随工作区删除。
+      await snapshotWorktree(worktree.path, task.id)
+      await this.worktrees.remove(task.id, undefined, worktree.path, true)
       return this.patch(task, options, { worktree: { ...worktree, path: '' } })
     } finally {
       this.inspecting.delete(task.id)
@@ -537,6 +563,27 @@ export class DelegationRunner {
         this.updateActive(active, { ...patch, changes })
         this.release(active)
       })
+  }
+
+  /** 清理前关闭执行会话；会话未加载、Agent 未打开或忙时都直接跳过，不影响清理本身的安全检查。 */
+  private async closeSession(task: DelegationTask, options: ExecutionOptions): Promise<void> {
+    if (!task.threadId) return
+    let active: Active
+    try {
+      active = this.reserve(task, options)
+    } catch {
+      return
+    }
+    try {
+      await Promise.race([
+        this.request(active, DELEGATION_RELEASE_METHOD, { threadId: task.threadId }),
+        new Promise((resolve) => setTimeout(resolve, CLOSE_SESSION_TIMEOUT).unref()),
+      ])
+    } catch {
+      // 会话已不在或 Agent 不支持时无需关闭。
+    } finally {
+      if (this.active.has(active.client)) this.release(active)
+    }
   }
 
   private release(active: Active): void {
