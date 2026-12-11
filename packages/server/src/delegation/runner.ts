@@ -1,6 +1,6 @@
 import {
   classifyJsonRpc, isTerminalDelegationStatus, parseDelegationBridgeAction, sameDelegationTaskState,
-  type AgentKind, type DelegationDiff, type DelegationRunParams, type DelegationStatus, type DelegationTask,
+  type AgentKind, type DelegationApprovalKind, type DelegationDiff, type DelegationRunParams, type DelegationStatus, type DelegationTask,
   type JsonRpcId, type ScheduleRuntime,
 } from '@qn/protocol'
 import { AgentHostError, type AgentHost } from '../agentHost'
@@ -13,6 +13,7 @@ import { WorkspaceError } from '../workspace/index'
 import { gitRoot } from '../workspace/git/run'
 import type { createWorktreeService } from '../workspace/git/worktree'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
+import { ACTIVITY_INTERVAL_MS, approvalRequest, approvalResult, itemActivity, requestActivity } from './activity'
 import { DelegationStore, executionOptions, type ExecutionOptions } from './store'
 import { countWorktreeChanges, diffWorktree } from './worktreeDiff'
 
@@ -29,6 +30,8 @@ type Active = {
   client: number
   pending: Map<number, (error?: Error, result?: unknown) => void>
   waiting: Set<JsonRpcId>
+  /** 待处理请求的详情；approval 只在可代批的工具审批上有值。 */
+  requests: Map<string, PendingRequest>
   earlyEvents: Json[]
   sending: boolean
   preparing?: boolean
@@ -39,6 +42,18 @@ type Active = {
   interruptSent?: boolean
   interruptUnconfirmed?: boolean
   deadline?: ReturnType<typeof setTimeout>
+  /** 动态节流：上次推送时间、节流窗口内最新的待推送摘要及其定时器。 */
+  activityAt?: number
+  pendingActivity?: string
+  activityTimer?: ReturnType<typeof setTimeout>
+}
+
+type PendingRequest = {
+  id: JsonRpcId
+  method: string
+  params: Json
+  activity: string
+  approval?: { kind: DelegationApprovalKind; summary: string }
 }
 
 class RequestError extends Error {
@@ -102,7 +117,10 @@ export class DelegationRunner {
     const raced = this.store.get(id)
     if (raced) return raced.task
     const now = Date.now()
-    const task: DelegationTask = { id, agent: action.agent, cwd, status: 'starting', turns: 0, createdAt: now, updatedAt: now }
+    const task: DelegationTask = {
+      id, agent: action.agent, cwd, status: 'starting', turns: 0, createdAt: now, updatedAt: now,
+      stage: action.worktree ? 'worktree' : 'agent',
+    }
     const active = this.reserve(task, options)
     if (!this.store.set(task, options, true)) {
       this.release(active)
@@ -221,25 +239,104 @@ export class DelegationRunner {
     }
     if (msg.method === 'serverRequest/resolved') {
       const id = (params.requestId ?? params.id) as JsonRpcId
-      if (active.waiting.delete(id) && !active.waiting.size) this.updateActive(active, { status: 'running' })
+      if (active.waiting.delete(id)) {
+        active.requests.delete(String(id))
+        if (!active.waiting.size) this.updateActive(active, { status: 'running', activity: undefined, pendingApproval: undefined })
+        else this.updateActive(active, this.requestView(active))
+      }
       return
     }
     if (params.threadId !== active.task.threadId ||
         (typeof params.turnId === 'string' && params.turnId !== active.turnId)) return
     if (classifyJsonRpc(msg) === 'request') {
-      active.waiting.add(msg.id as JsonRpcId)
-      this.updateActive(active, { status: 'waiting' })
+      const id = msg.id as JsonRpcId
+      active.waiting.add(id)
+      active.requests.set(String(id), {
+        id, method: String(msg.method), params, activity: requestActivity(msg), approval: approvalRequest(msg),
+      })
+      // 待审批内容立即推送，不受动态节流限制；审批期间不再接收节流窗口内的旧动态。
+      this.clearActivityTimer(active)
+      this.updateActive(active, { status: 'waiting', ...this.requestView(active) })
       return
     }
     if (msg.method === 'item/completed') {
       const item = asRecord(params.item)
       if (item?.type === 'agentMessage' && typeof item.text === 'string') active.lastMessage = item.text.slice(0, RESULT_LIMIT)
     }
+    if (msg.method === 'item/started' || msg.method === 'item/completed') {
+      const summary = itemActivity(params.item)
+      if (summary) this.noteActivity(active, summary)
+    }
     const turn = asRecord(params.turn)
     if (msg.method === 'turn/completed' && turn && turn.id === active.turnId) this.complete(active, turn)
     if (msg.method === 'turn/aborted' && (params.turnId === active.turnId || turn?.id === active.turnId)) {
       this.complete(active, { status: 'interrupted' })
     }
+  }
+
+  /** waiting 期间对外展示的内容：最早的可代批审批优先，其次是最新的请求。 */
+  private requestView(active: Active): Pick<DelegationTask, 'activity' | 'pendingApproval'> {
+    const requests = [...active.requests.values()]
+    const first = requests.find(({ approval }) => approval)
+    return {
+      activity: (first ?? requests.at(-1))?.activity,
+      pendingApproval: first?.approval && { requestId: first.id, ...first.approval },
+    }
+  }
+
+  /**
+   * 主控代批：经 Agent 官方的审批应答通道回复单次批准或拒绝。
+   * 只放行工具审批，提问与 elicitation 没有 approval 信息，一律视为不可代批；
+   * 用户先答复时请求已从 requests 里清掉，返回 already_resolved。
+   */
+  approve(params: Json): DelegationTask {
+    const { id, requestId, decision } = params
+    if (typeof id !== 'string' || (decision !== 'accept' && decision !== 'decline') ||
+        (typeof requestId !== 'string' && typeof requestId !== 'number')) {
+      throw new WorkspaceError('params', '代批需要任务 id、请求 id 和 accept 或 decline。')
+    }
+    const { task } = this.entry(id)
+    const active = this.findActive(task.id)
+    const request = active?.requests.get(String(requestId))
+    if (!active || !request?.approval || active.interruptUnconfirmed || active.finishing) {
+      throw new AgentHostError('already_resolved', '该审批已被处理或已失效。')
+    }
+    // 先移除再应答：同一请求只放行一次。等 serverRequest/resolved 到达后任务才回到 running。
+    active.requests.delete(String(requestId))
+    this.updateActive(active, this.requestView(active))
+    this.hosts[active.task.agent].handleClientMessage(active.client, {
+      id: request.id, result: approvalResult(request.method, request.params, decision),
+    })
+    return active.task
+  }
+
+  /** 动态至少间隔 ACTIVITY_INTERVAL_MS 推送一次，窗口内只保留最新一条。waiting 时保留审批摘要。 */
+  private noteActivity(active: Active, summary: string): void {
+    if (active.task.status !== 'running' || active.finishing) return
+    const wait = (active.activityAt ?? 0) + ACTIVITY_INTERVAL_MS - Date.now()
+    if (wait <= 0) {
+      this.publishActivity(active, summary)
+      return
+    }
+    active.pendingActivity = summary
+    active.activityTimer ??= setTimeout(() => {
+      active.activityTimer = undefined
+      const next = active.pendingActivity
+      active.pendingActivity = undefined
+      if (next && this.active.has(active.client) && !active.finishing && active.task.status === 'running') this.publishActivity(active, next)
+    }, wait).unref()
+  }
+
+  private publishActivity(active: Active, summary: string): void {
+    active.activityAt = Date.now()
+    active.pendingActivity = undefined
+    this.updateActive(active, { activity: summary })
+  }
+
+  private clearActivityTimer(active: Active): void {
+    clearTimeout(active.activityTimer)
+    active.activityTimer = undefined
+    active.pendingActivity = undefined
   }
 
   private async prepareWorktree(active: Active, prompt: string, { base }: NonNullable<DelegationRunParams['worktree']>): Promise<void> {
@@ -250,6 +347,7 @@ export class DelegationRunner {
       this.updateActive(active, {
         cwd: worktree.projectCwd ?? worktree.cwd,
         worktree: { path: worktree.cwd, branch: worktree.branch, base: worktree.base },
+        stage: 'agent',
       })
     } catch (error) {
       if (!this.active.has(active.client)) return
@@ -321,7 +419,9 @@ export class DelegationRunner {
       if (!this.active.has(active.client)) return
       if (typeof turn?.id !== 'string') throw new RequestError('start_failed')
       active.turnId = turn.id
-      this.updateActive(active, { status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined })
+      this.updateActive(active, {
+        status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined, stage: undefined, activity: undefined,
+      })
       for (const msg of active.earlyEvents.splice(0)) {
         if (!this.active.has(active.client) || active.finishing) break
         this.observe(active, msg)
@@ -379,7 +479,8 @@ export class DelegationRunner {
     active.deadline = setTimeout(() => {
       // 还没收到结束事件时继续占用并发槽，不能假定执行进程已停。
       active.interruptUnconfirmed = true
-      this.updateActive(active, { status: 'failed', result: active.lastMessage, error: active.stop === 'timeout'
+      this.clearActivityTimer(active)
+      this.updateActive(active, { status: 'failed', result: active.lastMessage, activity: undefined, pendingApproval: undefined, error: active.stop === 'timeout'
         ? 'timeout' : 'interrupt_unconfirmed' })
     }, INTERRUPT_TIMEOUT).unref()
     void this.request(active, 'turn/interrupt', { threadId: active.task.threadId, turnId: active.turnId }).catch(() => undefined)
@@ -407,7 +508,10 @@ export class DelegationRunner {
     const unchanged = sameDelegationTaskState(task, next)
     if (unchanged && task.cwd === next.cwd && task.threadId === next.threadId) return task
     next.updatedAt = Math.max(Date.now(), task.updatedAt + 1)
-    this.store.set(next, options)
+    // 只有阶段或动态变化时不落盘：动态每 2 秒一条，重启后未结束的任务也会被统一标记为失败。
+    const transient = !unchanged && task.cwd === next.cwd && task.threadId === next.threadId &&
+      sameDelegationTaskState({ ...task, stage: next.stage, activity: next.activity, pendingApproval: next.pendingApproval }, next)
+    this.store.set(next, options, false, !transient)
     if (!unchanged) this.update(next)
     return next
   }
@@ -415,7 +519,8 @@ export class DelegationRunner {
   private finish(active: Active, status: DelegationStatus, error?: string, result?: string): void {
     if (active.finishing) return
     const worktree = active.task.worktree
-    const patch = { status, error, result }
+    const patch = { status, error, result, stage: undefined, activity: undefined, pendingApproval: undefined }
+    this.clearActivityTimer(active)
     if (!worktree?.path || !active.turnId) {
       this.updateActive(active, patch)
       this.release(active)
@@ -436,6 +541,7 @@ export class DelegationRunner {
 
   private release(active: Active): void {
     clearTimeout(active.deadline)
+    this.clearActivityTimer(active)
     this.active.delete(active.client)
     this.hosts[active.task.agent].detach(active.client)
     for (const receive of active.pending.values()) receive(new RequestError('stopped'))
@@ -447,7 +553,7 @@ export class DelegationRunner {
     if (!this.matchesOpen(task.agent, options.runtime)) {
       throw new AgentHostError('config_dir_busy', '该 Agent 正在用其他配置执行派发任务。')
     }
-    const active: Active = { task, options, client: --this.nextClient, waiting: new Set(), pending: new Map(), earlyEvents: [], sending: false }
+    const active: Active = { task, options, client: --this.nextClient, waiting: new Set(), requests: new Map(), pending: new Map(), earlyEvents: [], sending: false }
     this.active.set(active.client, active)
     return active
   }

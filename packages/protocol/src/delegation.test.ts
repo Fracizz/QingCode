@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isTerminalDelegationStatus, parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, withoutAgentToolGuide } from './delegation'
+import { isGitObjectId, isTerminalDelegationStatus, parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, withoutAgentToolGuide } from './delegation'
 
 describe('派发协议', () => {
   const start = { operation: 'start', target: 't'.repeat(128), agent: 'codex', cwd: '/repo', prompt: 'p'.repeat(32000) }
@@ -52,5 +52,50 @@ describe('派发协议', () => {
     const projectGuide = '<qingcode-project-tool>\ncommand\n</qingcode-project-tool>'
     expect(withoutAgentToolGuide('正文\n<qingcode-agent-tool>\ncommand\n</qingcode-agent-tool>\n' + projectGuide))
       .toBe('正文\n' + projectGuide)
+  })
+})
+
+describe('第三期协议字段', () => {
+  const task = { id: 'task', agent: 'codex', cwd: '/repo', turns: 1, status: 'waiting', createdAt: 1, updatedAt: 2 }
+  it('stage 与 activity 纳入解析和变化判定，非法值整条丢弃', () => {
+    const next = parseDelegationTask({ ...task, status: 'starting', stage: 'worktree', activity: 'a'.repeat(200) })!
+    expect(next).toMatchObject({ stage: 'worktree', activity: 'a'.repeat(200) })
+    expect(sameDelegationTaskState(next, { ...next, updatedAt: 9 })).toBe(true)
+    expect(sameDelegationTaskState(next, { ...next, stage: 'agent' })).toBe(false)
+    expect(sameDelegationTaskState(next, { ...next, activity: 'b' })).toBe(false)
+    expect(sameDelegationTaskState(next, { ...next, activity: undefined })).toBe(false)
+    for (const patch of [{ stage: 'other' }, { activity: 'a'.repeat(201) }, { activity: 3 }]) {
+      expect(parseDelegationTask({ ...task, ...patch })).toBeUndefined()
+    }
+    expect(parseDelegationTask({ ...task, stage: 'base' })).toMatchObject({ stage: 'base' })
+  })
+
+  it('pendingApproval 保留请求 id 类型，限制摘要长度，纳入变化判定', () => {
+    const pendingApproval = { requestId: 7, kind: 'patch' as const, summary: 's'.repeat(500) }
+    const parsed = parseDelegationTask({ ...task, pendingApproval })!
+    expect(parsed.pendingApproval).toEqual(pendingApproval)
+    expect(parseDelegationTask({ ...task, pendingApproval: { ...pendingApproval, requestId: 'r' } })!.pendingApproval?.requestId).toBe('r')
+    expect(sameDelegationTaskState(parsed, { ...parsed, pendingApproval: { ...pendingApproval } })).toBe(true)
+    expect(sameDelegationTaskState(parsed, { ...parsed, pendingApproval: { ...pendingApproval, requestId: 8 } })).toBe(false)
+    expect(sameDelegationTaskState(parsed, { ...parsed, pendingApproval: undefined })).toBe(false)
+    for (const bad of [
+      { ...pendingApproval, summary: 's'.repeat(501) }, { ...pendingApproval, kind: 'question' }, { ...pendingApproval, requestId: null },
+      { ...pendingApproval, requestId: '' }, 'text', [],
+    ]) expect(parseDelegationTask({ ...task, pendingApproval: bad })).toBeUndefined()
+  })
+
+  it('approve 桥接操作只接受 accept 或 decline', () => {
+    const approve = { operation: 'approve', id: 'task', requestId: 'r1', decision: 'accept' }
+    expect(parseDelegationBridgeAction(approve)).toEqual(approve)
+    expect(parseDelegationBridgeAction({ ...approve, decision: 'decline', extra: 1 })).toEqual({ ...approve, decision: 'decline' })
+    for (const patch of [{ decision: 'acceptForSession' }, { decision: undefined }, { requestId: undefined }, { requestId: 'r'.repeat(257) }, { requestId: 5 }, { id: '' }]) {
+      expect(parseDelegationBridgeAction({ ...approve, ...patch })).toBeUndefined()
+    }
+  })
+
+  it('提交号校验只接受 40 或 64 位小写十六进制', () => {
+    expect(isGitObjectId('a'.repeat(40))).toBe(true)
+    expect(isGitObjectId('0'.repeat(64))).toBe(true)
+    for (const bad of ['a'.repeat(39), 'a'.repeat(41), 'A'.repeat(40), 'g'.repeat(40), '', 5, undefined]) expect(isGitObjectId(bad)).toBe(false)
   })
 })

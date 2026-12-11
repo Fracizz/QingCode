@@ -435,7 +435,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'delegationEnabled',
     section: 'delegation',
     title: t('启用跨目标派发'),
-    description: t('打开后，所选连接中的 Agent 对话可以把任务派给执行方，并在完成后收到结果。默认关闭。'),
+    description: t('打开后，可以在对话和项目菜单里把任务派给其他连接或本机的另一个 Agent，所选连接中的 Agent 也能自己派发。默认关闭。'),
     keywords: ['派发', '编排', 'delegation', 'orchestration'], // i18n-ignore: 搜索关键词
   },
   {
@@ -444,6 +444,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('可以派发任务的连接'),
     description: t('这些连接中的对话会获得派发工具。仅本机和 SSH 连接可选。'),
     keywords: ['主控', 'coordinator'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'delegationCoordinatorApprovals',
+    section: 'delegation',
+    title: t('允许主控代批执行方审批'),
+    description: t('打开后，Agent 派出的任务遇到命令或改文件审批时，主控 Agent 可以替你批准或拒绝，你也仍可在执行方对话里自己处理。提问仍由你回答。默认关闭。'),
+    keywords: ['审批', '代批', 'approval', 'coordinator'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'delegationWorkers',
@@ -458,13 +465,6 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('同时运行的派发任务上限'),
     description: t('超过上限时新的派发会被拒绝，主控可稍后重试。'),
     keywords: ['并发', 'concurrency'], // i18n-ignore: 搜索关键词
-  },
-  {
-    id: 'delegationTasks',
-    section: 'delegation',
-    title: t('派发任务'),
-    description: t('最近的派发任务。审批和提问在执行方的对话中处理。'),
-    keywords: ['任务', 'tasks'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'language',

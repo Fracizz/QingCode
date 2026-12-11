@@ -60,6 +60,7 @@ import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
+import { createDelegationGit } from './delegation/gitOps'
 import { DelegationRunner, isDelegationClient } from './delegation/runner'
 import { RgPlugin } from './rgPlugin'
 import { AgentInstallError, installAgent } from './workspace/agents/install'
@@ -122,6 +123,8 @@ const ADMIN_METHODS = new Set([
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
   DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list, DELEGATION.diff, DELEGATION.cleanup,
+  DELEGATION.repo, DELEGATION.bundle, DELEGATION.importBundle, DELEGATION.applyPatch,
+  DELEGATION.approve,
 ])
 
 interface ShutdownFarewell {
@@ -288,6 +291,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     (task) => broadcastUi(DELEGATION.update, task),
     () => logger.warn('派发任务记录读写失败'),
     worktrees, () => notifyIdleWaiters())
+  const delegationGit = createDelegationGit(paths.stateDir)
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
     (message) => logger.warn(message))
@@ -676,6 +680,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await delegation.diff(p?.id))
         case DELEGATION.cleanup:
           return sendOk(session, id, await delegation.cleanup(p?.id))
+        case DELEGATION.approve:
+          return sendOk(session, id, delegation.approve(p ?? {}))
+        case DELEGATION.repo:
+          return sendOk(session, id, await delegationGit.repo(p ?? {}))
+        case DELEGATION.bundle:
+          return sendOk(session, id, await delegationGit.bundle(p ?? {}))
+        case DELEGATION.importBundle:
+          return sendOk(session, id, await delegationGit.importBundle(p ?? {}))
+        case DELEGATION.applyPatch:
+          return sendOk(session, id, await delegationGit.applyPatch(p ?? {}))
         case 'thread.unread.list':
           return sendOk(session, id, { threads: unread.list() })
         case 'thread.attention.list':

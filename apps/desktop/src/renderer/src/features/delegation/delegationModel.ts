@@ -1,7 +1,7 @@
 // 跨目标派发（T55）的纯逻辑：设置编辑、任务排序与唤醒主控的判断和文案。
-import { defaultScheduleAccess, isTerminalDelegationStatus, scheduleAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
-import { t } from '@qn/codex-client'
-import type { DelegatedTask, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
+import { defaultScheduleAccess, isTerminalDelegationStatus, scheduleAccessModes, type AgentKind, type DelegationApprovalKind, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
+import { projectPathKey, t } from '@qn/codex-client'
+import type { DelegatedTask, DelegationCandidate, DelegationReviewFile, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
 
 export const DELEGATION_AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 export const MAX_RUNNING_RANGE = [1, 8] as const
@@ -69,6 +69,8 @@ export function wakeKey(task: DelegatedTask): string {
 }
 
 export function shouldWake(previous: DelegatedTask | undefined, task: DelegatedTask, woken: ReadonlySet<string>): boolean {
+  // 用户在界面派发的任务由用户自己审阅，不往发起对话里塞消息。
+  if (task.initiator === 'user') return false
   if (!task.originThreadId || !isTerminalDelegationStatus(task.status) || woken.has(wakeKey(task))) return false
   return !previous || !isTerminalDelegationStatus(previous.status) || previous.turns !== task.turns
 }
@@ -110,4 +112,179 @@ export function wakeText(task: DelegatedTask, workerName: string): string {
   }
   lines.push(`Use the QingCode agents tool \`read ${task.id}\` for the full result, or \`send ${task.id}\` to follow up.`) // i18n-ignore: 发给 Agent 的固定英文
   return lines.join('\n')
+}
+
+// ---- 第三期：可视化派发（T55 §12） ----
+
+/** 一次派发最多选几个执行方：多选用于对比，过多会挤占并发上限。 */
+export const MAX_DISPATCH_WORKERS = 4
+
+export type DispatchPick = { targetId: string; agent: AgentKind }
+
+export const pickKey = ({ targetId, agent }: DispatchPick): string => `${targetId}\u0000${agent}`
+
+export function togglePick(picks: readonly DispatchPick[], pick: DispatchPick): DispatchPick[] {
+  const key = pickKey(pick)
+  return picks.some((item) => pickKey(item) === key)
+    ? picks.filter((item) => pickKey(item) !== key)
+    : picks.length >= MAX_DISPATCH_WORKERS ? [...picks] : [...picks, pick]
+}
+
+/** 候选是否可选：离线、无镜像、无可用 Agent 都不能派。 */
+export function candidateUsable(candidate: DelegationCandidate): boolean {
+  return candidate.ready && !candidate.problem && !!candidate.mirror && candidate.agents.length > 0
+}
+
+export function problemLabel(candidate: DelegationCandidate): string | null {
+  if (!candidate.ready || candidate.problem === 'offline') return t('未连接')
+  switch (candidate.problem) {
+    case 'no_mirror': return t('没有找到同一仓库的受信任项目')
+    case 'no_agents': return t('没有开放派发的 Agent')
+    case 'not_git': return t('镜像目录不是 Git 仓库')
+    case undefined: return candidate.mirror ? null : t('没有找到同一仓库的受信任项目')
+  }
+}
+
+/** 独立工作区要求所有选中执行方的镜像都是 Git 仓库。 */
+export function worktreeAvailable(candidates: readonly DelegationCandidate[], picks: readonly DispatchPick[]): boolean {
+  return picks.every((pick) => candidates.find((item) => item.targetId === pick.targetId)?.mirror?.git === true)
+}
+
+/** 派发按钮不可用的原因；null 表示可以派发。 */
+export function dispatchBlock(prompt: string, picks: readonly DispatchPick[], enabled: boolean): string | null {
+  if (!enabled) return t('跨目标派发未开启')
+  if (!prompt.trim()) return t('请填写任务内容')
+  if (!picks.length) return t('请至少选择一个执行方')
+  return null
+}
+
+export function stageLabel(stage: DelegationStage): string {
+  switch (stage) {
+    case 'base': return t('正在同步基线')
+    case 'worktree': return t('正在创建独立工作区')
+    case 'agent': return t('正在启动 Agent')
+  }
+}
+
+/** 托盘与侧栏子行的一行动态：准备阶段 > 最近动态 > 错误 > 结果摘要。 */
+export function taskActivity(task: DelegatedTask): string {
+  if (task.status === 'starting' && task.stage) return stageLabel(task.stage)
+  if (task.activity && !isTerminalDelegationStatus(task.status)) return clip(task.activity, 200)
+  if (task.status === 'waiting' && task.pendingApproval) {
+    return t('{kind}：{summary}', { kind: approvalKindLabel(task.pendingApproval.kind), summary: clip(task.pendingApproval.summary, 180) })
+  }
+  if (task.status === 'failed' && task.error) return dispatchErrorText(task.error) ?? clip(task.error, 200)
+  if (task.result) return clip(task.result.replace(/\s+/g, ' '), 200)
+  if (task.activity) return clip(task.activity, 200)
+  return statusLabel(task.status)
+}
+
+export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string, threadId: string): DelegatedTask[] {
+  return sortTasks([...tasks].filter((task) => task.originTargetId === targetId && task.originThreadId === threadId))
+}
+
+/** 从项目菜单派发、没有发起对话的任务挂在项目下。 */
+export function tasksForProject(tasks: Iterable<DelegatedTask>, targetId: string, cwd: string): DelegatedTask[] {
+  const key = projectPathKey(cwd)
+  return sortTasks([...tasks].filter((task) => task.originTargetId === targetId && !task.originThreadId &&
+    !!task.originCwd && projectPathKey(task.originCwd) === key))
+}
+
+export type TraySummary = { total: number; active: number; waiting: number; done: number; failed: number }
+
+export function traySummary(tasks: readonly DelegatedTask[]): TraySummary {
+  const summary: TraySummary = { total: tasks.length, active: 0, waiting: 0, done: 0, failed: 0 }
+  for (const task of tasks) {
+    if (task.status === 'waiting') summary.waiting++
+    else if (task.status === 'starting' || task.status === 'running') summary.active++
+    else if (task.status === 'completed') summary.done++
+    else summary.failed++
+  }
+  return summary
+}
+
+/** 有独立工作区记录、已结束、且不是已知没有改动的任务才能审阅。 */
+export function canReview(task: DelegatedTask): boolean {
+  return !!task.worktree && isTerminalDelegationStatus(task.status) && task.changes !== 0 && !!task.worktree.path
+}
+
+/** 托盘和侧栏的审阅入口：有改动时叫「审阅改动」，没有改动但工作区还在时用于清理。 */
+export function reviewEntry(task: DelegatedTask): 'review' | 'cleanup' | null {
+  if (canReview(task)) return 'review'
+  return canCleanup(task) ? 'cleanup' : null
+}
+
+/** 应用改动还需要知道发起方项目目录；Agent 经 CLI 派发的旧任务没有，只能审阅。 */
+export function canApply(task: DelegatedTask): boolean {
+  return canReview(task) && !!task.originCwd
+}
+
+export function groupOf(tasks: Iterable<DelegatedTask>, task: DelegatedTask): DelegatedTask[] {
+  if (!task.groupId) return [task]
+  return [...tasks].filter((item) => item.groupId === task.groupId).sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export function fileStatusMark(status: DelegationReviewFile['status']): string {
+  switch (status) {
+    case 'added': return 'A'
+    case 'modified': return 'M'
+    case 'deleted': return 'D'
+    case 'renamed': return 'R'
+  }
+}
+
+export function shortSha(sha: string): string {
+  return /^[0-9a-f]{12,}$/i.test(sha) ? sha.slice(0, 8) : sha
+}
+
+/** 派发界面里把常见错误码换成能照着处理的说明。 */
+export function dispatchErrorText(code: string | undefined): string | null {
+  switch (code) {
+    case 'bundle_too_large': return t('执行方缺少当前提交，且需要传送的历史超过 11 MiB。请先把提交推到双方共用的远端，或在高级选项里改用双方都有的基线。')
+    case 'base_missing': return t('本机仓库里没有该任务的基线提交，无法应用。请先拉取对应提交，或改用补丁手动应用。')
+    case 'no_mirror': return t('执行方没有登记同一仓库的受信任项目。请在执行方添加该仓库并信任它。')
+    case 'not_git_repo': return t('执行目录不是 Git 仓库，只能选择直接在项目目录运行。')
+    case 'busy': return t('同时运行的派发任务已达上限，请稍后再试或在设置里调高上限。')
+    case 'not_connected': return t('执行方未连接，请先连接后再派发。')
+    case 'forbidden': return t('执行方不允许这次派发：请检查设置里的执行方、Agent 和受信任项目。')
+    case 'no_worktree': return t('执行方的独立工作区已清理，无法再取回改动。')
+    case 'no_changes': return t('执行方没有留下改动')
+    case 'unmerged': return t('本机仓库有未解决的冲突，请先处理后再应用。')
+    case 'apply_failed': return t('改动无法应用到本机仓库，可能是基线差异太大。可以改为应用到新分支。')
+    case 'too_large': return t('改动超过传输上限，请在执行方对话里让它提交到分支后再处理。')
+    case 'already_resolved': return t('这个审批已经处理过了')
+    case 'worker_task_missing': return t('执行方找不到这个任务，可能已重启')
+    case 'dispatch_failed': return t('派发没有送达执行方')
+    default: return null
+  }
+}
+
+export function approvalKindLabel(kind: DelegationApprovalKind): string {
+  switch (kind) {
+    case 'command': return t('待批准命令')
+    case 'patch': return t('待批准改文件')
+    case 'permission': return t('待批准权限')
+  }
+}
+
+/** 主控代批的唤醒去重键：同一个审批请求只通知一次。 */
+export function approvalWakeKey(task: DelegatedTask): string | null {
+  return task.pendingApproval ? `approve:${task.id}:${String(task.pendingApproval.requestId)}` : null
+}
+
+/** 开启代批、Agent 派发、有发起对话且出现新的待审批项时，通知主控来决定。 */
+export function shouldWakeForApproval(task: DelegatedTask, settings: DelegationSettings, woken: ReadonlySet<string>): boolean {
+  const key = approvalWakeKey(task)
+  return !!key && settings.enabled && settings.coordinatorApprovals === true && task.initiator !== 'user' &&
+    !!task.originThreadId && !!task.originAgent && task.status === 'waiting' && !woken.has(key)
+}
+
+/** 发给主控的代批请求：给 Agent 读，固定英文；命令前缀已在说明块里，这里只给参数。 */
+export function approvalWakeText(task: DelegatedTask, workerName: string): string {
+  const approval = task.pendingApproval!
+  return [
+    `[QingCode delegation] Task ${task.id} on ${workerName} (${task.agent}) is waiting for a ${approval.kind} approval (request ${String(approval.requestId)}).`, // i18n-ignore: 发给 Agent 的固定英文
+    `Request summary: ${clip(approval.summary, 500)}`, // i18n-ignore: 发给 Agent 的固定英文
+    `Decide with the QingCode agents tool: \`approve ${task.id} --request ${String(approval.requestId)} --decision accept|decline\`. Approve only what the task clearly needs; otherwise decline. Then wait again.`, // i18n-ignore: 发给 Agent 的固定英文
+  ].join('\n')
 }

@@ -173,7 +173,8 @@ describe('daemon 直连', () => {
     for (const [id, method] of [[4, 'plugins.rgInstall'], [5, 'plugins.rgRemove'], [6, 'agent.restart'], [7, 'codex.mcpReload'],
       [8, 'plugins.ccusageInstall'], [9, 'plugins.ccusageRemove'], [10, 'projects.bridge.installSkill'],
       [11, DELEGATION.run], [12, DELEGATION.send], [13, DELEGATION.stop], [14, DELEGATION.read], [15, DELEGATION.list],
-      [16, DELEGATION.diff], [17, DELEGATION.cleanup]] as const) {
+      [16, DELEGATION.diff], [17, DELEGATION.cleanup], [18, DELEGATION.repo], [19, DELEGATION.bundle],
+      [20, DELEGATION.importBundle], [21, DELEGATION.applyPatch]] as const) {
       good.send({ t: 'req', id, method, ...(method === 'agent.restart' ? { params: { agent: 'codex' } } : {}) })
       expect(await good.wait((f) => f.t === 'res' && f.id === id)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
     }

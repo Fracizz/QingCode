@@ -51,6 +51,9 @@ import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
+import { DispatchButton } from '../features/delegation/DelegationDialogs'
+import { useDelegation } from '../features/delegation/delegationStore'
+import { WorkerTray } from '../features/delegation/WorkerTray'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
 const noItems: ItemView[] = []
@@ -137,6 +140,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const openSideChat = useCodex((s) => s.openSideChat)
   const currentCwd = useCodex((s) => s.currentCwd)
+  const delegationEnabled = useDelegation((s) => s.settings.enabled)
   const selectedProjectId = useProjects((s) => s.selectedId)
   const projects = useProjects((s) => s.projects)
   const chatWidth = useUi((s) => s.chatWidth)
@@ -414,6 +418,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         {!showDeliveryCard && backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
         )}
+        {currentTargetId && currentThreadId && (
+          <WorkerTray targetId={currentTargetId} threadId={currentThreadId} contentWidthClassName={contentWidthClassName} />
+        )}
         <SendQueue
           key={chatKey}
           targetId={currentTargetId}
@@ -486,8 +493,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
             onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
           />
         )}
-        trailing={currentTargetId && <ChatContextUsage commands={commands} currentAgent={currentAgent}
-          currentThreadId={currentThreadId} compacting={compacting} view={view} />}
+        trailing={currentTargetId && <>
+          {delegationEnabled && currentCwd && !editing && (
+            <DispatchButton targetId={currentTargetId} cwd={currentCwd} threadId={currentThreadId} draft={draft}
+              disabled={targetState !== 'ready'} />
+          )}
+          <ChatContextUsage commands={commands} currentAgent={currentAgent}
+            currentThreadId={currentThreadId} compacting={compacting} view={view} />
+        </>}
         footer={
           <>
             <TargetStatusItems targetId={currentTargetId} project={project} active={visible} cliUpdates />

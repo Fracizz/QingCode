@@ -51,6 +51,8 @@ export interface TargetManagerOptions {
   onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   delegationAllowed?: (target: Target, agent: AgentKind, thread: string) => Promise<boolean>
+  /** 主控代批开启时，说明块要附带 approve 用法。 */
+  delegationApprovals?: () => Promise<boolean>
   onAgentDelegationRequest?: (target: Target, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   onDelegationUpdate?: (targetId: string, payload: unknown) => void
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
@@ -679,7 +681,7 @@ export class TargetManager {
         })
         tools.set(agent, tool)
       }
-      msg = withAgentToolContext(msg, await tool)
+      msg = withAgentToolContext(msg, await tool, await this.options.delegationApprovals?.().catch(() => false))
     }
     if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
     this.sendAgentMessage(link, msg, agent)
