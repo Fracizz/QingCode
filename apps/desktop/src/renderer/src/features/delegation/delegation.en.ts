@@ -1,6 +1,17 @@
 // 跨目标派发（T55）界面文案的英文对照。
 export default {
   '复制任务说明': 'Copy task brief',
+  '任务说明': 'Task brief',
+  '动态': 'Activity',
+  '错误': 'Error',
+  '结果': 'Result',
+  '改动': 'Changes',
+  '已应用': 'Applied',
+  '代批': 'Approvals',
+  '同组': 'Group',
+  '轮数': 'Turns',
+  '独立工作区 {branch}，基线 {base}': 'isolated worktree {branch}, base {base}',
+  '{count} 个文件': '{count} files',
   '已复制任务说明': 'Task brief copied',
   '独立工作区，基线 {base}': 'isolated worktree, base {base}',
   '独立工作区，基线为当前提交': 'isolated worktree, based on the current commit',

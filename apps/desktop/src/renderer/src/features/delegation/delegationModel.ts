@@ -1,6 +1,6 @@
 // 跨目标派发（T55）的纯逻辑：设置编辑、任务排序与唤醒主控的判断和文案。
 import { defaultDelegationAccess, delegationAccessModes, isTerminalDelegationStatus, type AgentKind, type DelegationApprovalKind, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
-import { projectPathKey, t } from '@qn/codex-client'
+import { formatDuration, projectPathKey, t } from '@qn/codex-client'
 import type { DelegatedTask, DelegationCandidate, DelegationReviewFile, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
 
 export const DELEGATION_AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
@@ -256,12 +256,13 @@ export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string,
 
 /**
  * 执行方会话的键（agent:threadId），用于从会话列表里隐藏：它们已作为子行挂在发起对话下，
- * 再在执行方项目里单独列一遍会和用户自己的对话混在一起。关闭（dismissed）的任务恢复显示。
+ * 再在执行方项目里单独列一遍会和用户自己的对话混在一起。关闭（dismissed）的任务同样不列出，
+ * 仍可从派发看板的「已关闭」里打开。
  */
 export function workerThreadKeys(tasks: Iterable<DelegatedTask>, targetId: string): string[] {
   const keys: string[] = []
   for (const task of tasks) {
-    if (!task.dismissed && task.workerTargetId === targetId && task.threadId) keys.push(`${task.agent}:${task.threadId}`)
+    if (task.workerTargetId === targetId && task.threadId) keys.push(`${task.agent}:${task.threadId}`)
   }
   return keys.sort()
 }
@@ -475,4 +476,48 @@ export function workerRowStatus(status: DelegatedTask['status'], session: string
   if (session === 'running') return 'running'
   if (session === 'pending' || session === 'input') return 'waiting'
   return status
+}
+
+// —— 任务卡悬浮详情 ——
+
+export type TaskDetailRow = {
+  key: string
+  label: string
+  value: string
+  /** 长文本换行显示，其余单行截断。 */
+  wrap?: boolean
+  tone?: 'warn' | 'danger' | 'ok'
+}
+
+/** 悬浮卡片里任务说明以外的明细，按「先看进展、再看位置、最后看统计」排序；缺失的字段不出行。 */
+export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0): TaskDetailRow[] {
+  const rows: TaskDetailRow[] = []
+  const done = isTerminalDelegationStatus(task.status)
+  if (!done) {
+    rows.push({ key: 'activity', label: t('动态'), value: taskActivity(task), wrap: true, tone: task.status === 'waiting' ? 'warn' : undefined })
+  }
+  if (task.status === 'failed' && task.error) {
+    rows.push({ key: 'error', label: t('错误'), value: dispatchErrorText(task.error) ?? clip(task.error, 600), wrap: true, tone: 'danger' })
+  }
+  if (task.result) rows.push({ key: 'result', label: t('结果'), value: clip(task.result.trim(), 600), wrap: true })
+  rows.push({ key: 'cwd', label: t('目录'), value: task.cwd })
+  rows.push(task.worktree
+    ? { key: 'worktree', label: t('工作区'), value: t('独立工作区 {branch}，基线 {base}', { branch: task.worktree.branch, base: shortSha(task.worktree.base) }) }
+    : { key: 'worktree', label: t('工作区'), value: t('直接在项目目录') })
+  if (task.worktree && task.changes !== undefined && done) {
+    rows.push({ key: 'changes', label: t('改动'), value: t('{count} 个文件', { count: task.changes }) })
+  }
+  if (task.applied) {
+    rows.push({ key: 'applied', label: t('已应用'), tone: 'ok', value: task.applied.mode === 'branch'
+      ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区') })
+  }
+  if (task.coordinatorApproved) {
+    rows.push({ key: 'approved', label: t('代批'), tone: 'warn', value: t('主控代批 {count} 次', { count: task.coordinatorApproved }) })
+  }
+  if (groupSize > 1) {
+    rows.push({ key: 'group', label: t('同组'), value: t('同一任务派给了 {count} 个执行方，可在审阅里对比', { count: groupSize }) })
+  }
+  rows.push({ key: 'turns', label: t('轮数'), value: String(task.turns) })
+  rows.push({ key: 'elapsed', label: t('用时'), value: formatDuration(taskElapsed(task, now)) })
+  return rows
 }

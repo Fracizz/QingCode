@@ -1,4 +1,5 @@
 // 侧栏子行（T55 §12.3）：派出的任务缩进挂在发起它的对话（或项目）下面，点击打开执行方对话。
+import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { FileDiff } from 'lucide-react'
 import { t, threadDisplayStatus } from '@qn/codex-client'
@@ -13,7 +14,7 @@ import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useAgentTerminalBusy, useAgentTerminalLink, useTerminalSeen, useTerminalStatus } from '../terminal/agentTerminals'
 import { terminalThreadStatus } from '../terminal/terminalStatus'
-import { reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread, workerRowStatus } from './delegationModel'
+import { reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread, wakeKey, workerRowStatus } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
@@ -60,6 +61,13 @@ function DelegationRow({ task }: { task: DelegatedTask }) {
   // 执行方会话正在主区打开时标为当前行，和普通会话行一致。
   const current = useCodex((s) => !!task.threadId && s.currentTargetId === task.workerTargetId
     && s.currentAgent === task.agent && s.currentThreadId === task.threadId)
+  // 和普通会话行一致：看过（打开过或正在看）的完成结果不再显示绿勾，失败、中断等仍保留提示。
+  const seen = useDelegation((state) => state.seen[wakeKey(task)] === true)
+  const markSeen = useDelegation((state) => state.markSeen)
+  useEffect(() => {
+    if (current) markSeen(task)
+  }, [current, task, markSeen])
+  const showIcon = !(status === 'completed' && (seen || current))
   return (
     <div className="group/delegation relative flex items-center">
       <button
@@ -74,7 +82,7 @@ function DelegationRow({ task }: { task: DelegatedTask }) {
           current ? 'bg-qn-nav-selected' : task.status === 'waiting' ? 'bg-qn-warn/8 hover:bg-qn-hover' : 'hover:bg-qn-hover',
         )}
       >
-        <DelegationStatusIcon status={status} size={12} />
+        {showIcon ? <DelegationStatusIcon status={status} size={12} /> : <span className="size-(--qn-tree-icon-size) shrink-0" aria-hidden />}
         <AgentIcon agent={task.agent} size={11} />
         <span className="shrink-0 text-qn-text">{name}</span>
         {/* 平时显示任务名，执行方最近的动作放在提示里；等你处理时直接显示要处理什么。 */}

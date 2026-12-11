@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { projectPathKey, t } from '@qn/codex-client'
 import { create } from 'zustand'
 import type { Project, ProjectGroupImport } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
@@ -236,10 +236,19 @@ export const useProjects = create<ProjectsState>((set, get) => {
   const restoreSelection = (targetId: string) => {
     const state = get()
     if (state.targetId !== targetId || state.selectedId !== null) return
-    const projectId = state.treeByTarget.get(targetId)?.projectId
-    const project = projectListOf(state, targetId).projects.find(({ id }) => id === projectId)
-    if (!project) return
+    const projects = projectListOf(state, targetId).projects
     const chat = useCodex.getState()
+    // 切目标时已按会话目录打开了该目标上的对话（派发执行方、定时任务记录等），恢复上次项目会把刚打开的会话换成草稿；
+    // 此时只在该目录正是某个项目时选中它，其余保持原上下文。
+    if (chat.currentTargetId === targetId && chat.currentCwd) {
+      const key = projectPathKey(chat.currentCwd)
+      const current = projects.find(({ path }) => projectPathKey(path) === key)
+      if (current) patch(() => ({ selectedId: current.id }))
+      return
+    }
+    const projectId = state.treeByTarget.get(targetId)?.projectId
+    const project = projects.find(({ id }) => id === projectId)
+    if (!project) return
     patch(() => ({ selectedId: project.id }))
     if (chat.currentTargetId !== targetId || chat.currentCwd !== project.path) {
       chat.setContext(targetId, project.path, useTargets.getState().states[targetId]?.state === 'ready')
