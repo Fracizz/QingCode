@@ -1,6 +1,6 @@
 // 终端托管：终端归 daemon 所有、与连接解耦；连接只是订阅者。
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
@@ -8,7 +8,6 @@ import type {
   TermActivityEvt,
   TermAgentInfo,
   TermAgentStatus,
-  TermAgentLaunch,
   TermAttachResult,
   TermDataEvt,
   TermErrorEvt,
@@ -39,6 +38,7 @@ import {
   defaultShell,
   generateTermId,
   termError,
+  type ManagedAgentLaunch,
   type OpenRequest,
   type PrewarmRequest,
 } from './logic'
@@ -75,7 +75,7 @@ import {
   type PrewarmDeclarationState,
 } from './prewarm'
 import { createDefaultResolver } from './posix'
-import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from './agentLaunch'
+import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps, type AgentLaunchExtras } from './agentLaunch'
 import { wrapPiCommand } from '../pi/resolve'
 
 const FLUSH_DELAY_MS = 8
@@ -87,7 +87,7 @@ const ACTIVITY_TICK_MS = 1000
 /** 声明里的一个规格：普通 Shell 或某 Agent 的常驻启动计划。 */
 interface PrewarmTarget {
   spec: string
-  agent?: TermAgentLaunch
+  agent?: ManagedAgentLaunch
 }
 
 interface PrewarmDeclaration {
@@ -128,7 +128,7 @@ interface PrewarmEntry {
   key: string
   spec: string
   cwd: string
-  agent?: TermAgentLaunch
+  agent?: ManagedAgentLaunch
   term: Terminal | null
   spawning: boolean
   failures: number
@@ -168,6 +168,25 @@ export interface TerminalManagerOptions {
   claudeVersion?: (file: string | null) => Promise<string | undefined>
 }
 
+type PrepareDelegationTools = (agent: AgentKind, handle: string, version?: string) => Promise<AgentLaunchExtras | undefined>
+
+interface TerminalDelegationLease {
+  handle: string
+  owner: string
+  scope: string
+  term?: Terminal
+}
+
+export interface TerminalDelegationOrigin {
+  owner: string
+  termId: string
+  scope: string
+  agent: AgentKind
+  cwd: string
+  thread?: string
+  active(): boolean
+}
+
 interface Terminal {
   id: string
   cwd: string
@@ -190,6 +209,7 @@ interface Terminal {
   exitedAt: number | null
   snapshot: TermSnapshot | null
   agent?: TermAgentInfo
+  delegation?: TerminalDelegationLease
   /** 隐藏的预热终端：不出现在 term.list，也不能按 id attach/write */
   hidden: boolean
   prewarmEntry: PrewarmEntry | null
@@ -248,6 +268,7 @@ function statusKey(status: TermAgentStatus | undefined): string {
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>()
   private readonly opening = new Map<string, Promise<Terminal>>()
+  private readonly delegationLeases = new Map<string, TerminalDelegationLease>()
   private readonly prewarmDeclarations = new Map<string, PrewarmDeclaration>()
   private readonly prewarmEntries = new Map<string, Map<string, PrewarmEntry>>()
   private readonly watchedContexts = new WeakSet<WorkspaceContext>()
@@ -271,7 +292,9 @@ export class TerminalManager {
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private readonly claudeHooks: ClaudeHookChannel | null
   private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
+  private readonly codexVersion = createTerminalVersionProbe()
   private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
+  private prepareDelegationTools?: PrepareDelegationTools
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -313,6 +336,49 @@ export class TerminalManager {
 
   setWorkEndedListener(listener: (() => void) | undefined): void {
     this.onWorkEnded = listener
+  }
+
+  setDelegationTools(prepare?: PrepareDelegationTools): void {
+    this.prepareDelegationTools = prepare
+  }
+
+  /** 预热、关闭和休眠中的终端不具备派发调用资格。 */
+  private canDelegate(term: Terminal): boolean {
+    const lease = term.delegation
+    return !!lease && !this.stopped && !term.hidden && !!term.proc && !term.closing && !term.hibernating &&
+      this.terminals.get(term.id) === term && this.delegationLeases.get(lease.handle) === lease
+  }
+
+  terminalDelegation(handle: string): TerminalDelegationOrigin | undefined {
+    const lease = this.delegationLeases.get(handle)
+    const term = lease?.term
+    const agentState = term?.agent
+    if (!lease || !term || !agentState || !this.canDelegate(term) || term.sessionStale) return undefined
+    const agent = agentState.kind
+    // Codex 的终端会话由客户端按列表推断，不用来判定派发的归属。
+    const thread = agent === 'codex' ? undefined : agentState.sessionId
+    return { owner: lease.owner, termId: term.id, scope: lease.scope, agent, cwd: term.cwd,
+      ...(thread ? { thread } : {}),
+      // 对话切走后即作废，期间切回同一会话也不会恢复旧请求。
+      active: () => this.canDelegate(term) && !term.sessionStale && (agent === 'codex' || term.agent === agentState),
+    }
+  }
+
+  terminalDelegationHandle(termId: string, owner: string): string | undefined {
+    const term = this.terminals.get(termId)
+    if (term && term.delegation?.owner === owner && this.canDelegate(term) && !term.sessionStale) return term.delegation.handle
+    return undefined
+  }
+
+  releaseTerminalDelegation(handle: string): void {
+    const lease = this.delegationLeases.get(handle)
+    this.delegationLeases.delete(handle)
+    const term = lease?.term
+    // 预热期间 CLI 退出后只剩 Shell，不能把这个条目当作 Agent 领取。
+    if (term?.hidden && term.proc && !term.closing) {
+      term.closing = true
+      term.proc.kill()
+    }
   }
 
   /** 仍在运行（含启动中）的终端数：daemon 空闲退出判定要计入。 */
@@ -394,6 +460,7 @@ export class TerminalManager {
     if (term.proc) {
       // 等退出事件到达后再移除：订阅者还要收到 term.exit。
       term.closing = true
+      if (term.delegation) this.releaseTerminalDelegation(term.delegation.handle)
       term.proc.kill()
     } else {
       this.remove(term)
@@ -450,6 +517,7 @@ export class TerminalManager {
   /** daemon 退出时调用：结束全部终端与全部预热条目（PTY 宿主在控制通道断开时也会自行收尾）。 */
   shutdown(): void {
     this.stopped = true
+    this.delegationLeases.clear()
     if (this.activityTimer) clearInterval(this.activityTimer)
     this.activityTimer = null
     this.stopHibernateTimer()
@@ -471,9 +539,15 @@ export class TerminalManager {
     const launchDeps = this.agentLaunchDeps()
     const executable = agent ? launchDeps.resolveExecutable(agent.kind, agent.runtime ?? {}) : null
     const namedFork = agent?.forkName && AGENT_CAPABILITIES[agent.kind].terminalForkNameSince
-    const versionProbe = agent?.kind === 'claude' ? this.claudeVersion : this.piVersion
-    const version = namedFork || (agent?.kind === 'claude' && this.claudeHooks)
+    const prepareDelegation = agent?.delegationOwner ? this.prepareDelegationTools : undefined
+    const versionProbe = agent?.kind === 'claude' ? this.claudeVersion : agent?.kind === 'codex' ? this.codexVersion : this.piVersion
+    const version = namedFork || prepareDelegation || (agent?.kind === 'claude' && this.claudeHooks)
       ? await versionProbe(executable).catch(() => undefined) : undefined
+    const handle = prepareDelegation && agent ? randomUUID() : undefined
+    const tools = handle && agent && prepareDelegation
+      ? await prepareDelegation(agent.kind, handle, version).catch(() => undefined) : undefined
+    const delegation: TerminalDelegationLease | undefined = tools?.onExit && handle && agent?.delegationOwner
+      ? { owner: agent.delegationOwner, handle, scope: randomUUID() } : undefined
     // Claude 的 Hook 事件先于终端对象到达也无妨：只有启动时的 SessionStart，会话 id 与启动时一致，丢弃即可。
     let hookTarget: Terminal | null = null
     const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
@@ -487,7 +561,12 @@ export class TerminalManager {
         : null
     let plan
     try {
-      plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable }, hookLease ?? undefined, version) : null
+      const extras: AgentLaunchExtras | undefined = delegation && tools ? {
+        args: [...(hookLease?.args ?? []), ...tools.args],
+        env: { ...hookLease?.env, ...tools.env },
+        onExit: tools.onExit,
+      } : hookLease ?? undefined
+      plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable }, extras, version) : null
     } catch (error) {
       hookLease?.release()
       throw error
@@ -495,6 +574,8 @@ export class TerminalManager {
     const shell = plan?.shell ?? req.shell ?? defaultShell(this.env)
     const args = plan?.args ?? req.args
     let proc: PtyProcess
+    // 官方 CLI 退出得很早时，释放命令也必须能注销它；看到完整终端对象之前仍不可派发。
+    if (delegation) this.delegationLeases.set(delegation.handle, delegation)
     try {
       proc = await backend.spawn({
         shell,
@@ -506,10 +587,12 @@ export class TerminalManager {
       })
     } catch (error) {
       hookLease?.release()
+      if (delegation) this.releaseTerminalDelegation(delegation.handle)
       throw error
     }
     if (this.stopped) {
       hookLease?.release()
+      if (delegation) this.releaseTerminalDelegation(delegation.handle)
       proc.kill()
       throw termError('term_spawn_failed', 'daemon 正在退出')
     }
@@ -519,6 +602,7 @@ export class TerminalManager {
       shell,
       args,
       ...(plan ? { agent: plan.info } : {}),
+      ...(delegation ? { delegation } : {}),
       backend: proc.backend,
       supportsResize: proc.supportsResize,
       pid: proc.pid,
@@ -552,6 +636,13 @@ export class TerminalManager {
     if (!term.hidden) this.register(term)
     proc.onData((chunk) => this.onData(term, chunk))
     proc.onExit((exit) => this.onExit(term, exit))
+    if (delegation) {
+      delegation.term = term
+      if (term.hidden && !this.delegationLeases.has(delegation.handle) && term.proc) {
+        term.closing = true
+        term.proc.kill()
+      }
+    }
     return term
   }
 
@@ -721,6 +812,7 @@ export class TerminalManager {
   private onExit(term: Terminal, exit: PtyExit): void {
     this.flush(term)
     term.proc = null
+    if (term.delegation) this.releaseTerminalDelegation(term.delegation.handle)
     // 进程已退出：自报状态与忙闲都作废
     term.program.reset()
     term.inference.reset()
@@ -757,6 +849,7 @@ export class TerminalManager {
   }
 
   private dispose(term: Terminal): void {
+    if (term.delegation) this.releaseTerminalDelegation(term.delegation.handle)
     term.hookLease?.release()
     term.hookLease = null
     if (term.flushTimer) clearTimeout(term.flushTimer)
@@ -914,6 +1007,7 @@ export class TerminalManager {
       startedAt: term.startedAt,
       ...(term.exitedAt !== null ? { exitedAt: term.exitedAt } : {}),
       ...(term.agent ? { agent: { ...term.agent } } : {}),
+      ...(this.canDelegate(term) && !term.sessionStale ? { delegationReady: true as const } : {}),
       ...(status ? { status, busy: status.state === 'working' } : {}),
       ...(urls.length > 0 ? { urls } : {}),
       ...(term.prewarmed ? { prewarmed: true as const } : {}),
@@ -1102,7 +1196,7 @@ export class TerminalManager {
           return
         }
         // spawn 与回调之间若已退出，onExit 已安排退避重试。
-        if (term.proc) entry.term = term
+        if (term.proc && !term.closing) entry.term = term
       },
       () => {
         entry.spawning = false

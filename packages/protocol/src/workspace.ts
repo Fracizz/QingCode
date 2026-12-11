@@ -344,6 +344,8 @@ export type TermInfo = {
   exitedAt?: number
   /** 以终端对话模式启动时的 Agent 信息 */
   agent?: TermAgentInfo
+  /** 派发工具和手动命令共用的终端授权已登记。仅返回状态，不返回内部标识。 */
+  delegationReady?: true
   /** 是否正在工作：等价于 status.state === 'working'，保留给旧客户端；变化经 evt term.activity 推送 */
   busy?: boolean
   /** 终端里 Agent 的运行状态；Agent 终端恒有，普通终端只在程序自报（OSC 7501）后才有 */

@@ -891,6 +891,8 @@ export default {
   '无匹配': 'No matches',
   '终端输出': 'Terminal output',
   '阅读终端输出': 'Terminal output',
+  '把派发说明加入草稿': 'Add delegation instructions to draft',
+  '无法读取此终端的派发说明。': 'Could not read delegation instructions for this terminal.',
   '暂无终端输出': 'No terminal output',
   '终端快捷键': 'Terminal keys',
   '更多终端快捷键': 'More terminal keys',

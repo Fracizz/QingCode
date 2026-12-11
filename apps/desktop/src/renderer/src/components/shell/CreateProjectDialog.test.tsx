@@ -86,9 +86,12 @@ describe('组合已有项目创建项目组', () => {
     expect(checkbox('next').getAttribute('aria-checked')).toBe('true')
     expect(button('创建项目组').disabled).toBe(true)
     expect(document.body.textContent).toContain('至少选择两个项目。')
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('已选 1 项')
 
-    act(() => checkbox('orca').click())
-    expect(document.body.textContent).toContain('D:\\code')
+    act(() => checkbox('orca').closest('label')!.click())
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('已选 2 项')
+    const directoryLabel = [...document.querySelectorAll('p')].find((item) => item.textContent === '对话工作目录')
+    expect(directoryLabel?.nextElementSibling?.textContent).toBe('D:\\code')
     expect(button('创建项目组').disabled).toBe(false)
     act(() => button('创建项目组').click())
     expect(onCreateGroup).toHaveBeenCalledWith(LOCAL_TARGET.id, 'D:\\code', ['D:\\code\\qingcode-next', 'D:\\code\\orca'], undefined)
@@ -99,5 +102,18 @@ describe('组合已有项目创建项目组', () => {
     act(() => checkbox('tools').click())
     expect(document.body.textContent).toContain('没有公共的上级目录')
     expect(button('创建项目组').disabled).toBe(true)
+  })
+
+  it('项目列表读取中不显示项目不足的提示', () => {
+    useProjects.setState({
+      byTarget: { [LOCAL_TARGET.id]: { loading: true, error: null, projects: [] } },
+    })
+    render()
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('正在加载项目…')
+
+    act(() => useProjects.setState({
+      byTarget: { [LOCAL_TARGET.id]: { loading: false, error: null, projects: [] } },
+    }))
+    expect(document.body.textContent).toContain('这台主机上至少要有两个已添加的项目才能组合。')
   })
 })

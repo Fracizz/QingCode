@@ -11,18 +11,24 @@ import { IconButton } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
-import { reviewEntry, taskActivity, tasksForThread, traySummary } from './delegationModel'
+import { reviewEntry, taskActivity, tasksForTerminal, tasksForThread, traySummary } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
 
-export function WorkerTray({ targetId, threadId, contentWidthClassName }: { targetId: string; threadId: string; contentWidthClassName: string }) {
-  const tasks = useDelegation(useShallow((state) => tasksForThread(Object.values(state.tasks), targetId, threadId)))
+type WorkerTrayProps = { targetId: string; contentWidthClassName?: string } & (
+  { threadId: string; terminalId?: never } | { terminalId: string; threadId?: never }
+)
+
+export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassName }: WorkerTrayProps) {
+  const tasks = useDelegation(useShallow((state) => terminalId === undefined
+    ? tasksForThread(Object.values(state.tasks), targetId, threadId)
+    : tasksForTerminal(Object.values(state.tasks), targetId, terminalId)))
   const summary = useMemo(() => traySummary(tasks), [tasks])
   const [open, setOpen] = useState<boolean | null>(null)
   if (!tasks.length) return null
-  // 有需要处理或正在运行的任务时默认展开，全部结束后默认收起。
-  const expanded = open ?? (summary.waiting > 0 || summary.active > 0)
+  // 终端默认收起托盘，给 CLI 留出一整屏；普通对话尚有任务时默认展开。
+  const expanded = open ?? (!terminalId && (summary.waiting > 0 || summary.active > 0))
   const parts = [
     summary.waiting && t('{count} 个等你处理', { count: summary.waiting }),
     summary.active && t('{count} 个运行中', { count: summary.active }),
@@ -40,7 +46,7 @@ export function WorkerTray({ targetId, threadId, contentWidthClassName }: { targ
           {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronUp size={14} aria-hidden />}
         </button>
         {expanded && (
-          <ul className="qn-scroll max-h-56 overflow-y-auto border-t border-qn-card-divider py-1">
+          <ul className={cn('qn-scroll overflow-y-auto border-t border-qn-card-divider py-1', terminalId ? 'max-h-28' : 'max-h-56')}>
             {tasks.map((task) => <TrayRow key={task.id} task={task} />)}
           </ul>
         )}

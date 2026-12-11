@@ -19,8 +19,20 @@ interface Route {
   agent?: AgentKind
 }
 
+type TerminalRoute = Pick<Route, 'owner' | 'send'>
+
+export type TerminalDelegationOrigin = {
+  owner: string
+  termId: string
+  scope: string
+  agent: AgentKind
+  cwd: string
+  thread?: string
+  active(): boolean
+}
+
 interface Pending {
-  route: Route
+  route: TerminalRoute
   caller: number
   finish: (reply?: Record<string, unknown>) => void
 }
@@ -28,6 +40,8 @@ interface Pending {
 export class ProjectBridge {
   private readonly routes = new Map<string, Route>()
   private readonly owners = new Map<number, Map<AgentKind | undefined, Route>>()
+  private readonly terminalRoutes = new Map<string, TerminalRoute>()
+  private readonly terminalOwners = new Map<number, string>()
   private readonly pending = new Map<string, Pending>()
 
   open(owner: number, send: Route['send'], stateDir: string, agent?: AgentKind) {
@@ -47,13 +61,48 @@ export class ProjectBridge {
     }
   }
 
-  async call(caller: number, params: Record<string, unknown>) {
-    const route = typeof params.route === 'string' ? this.routes.get(params.route) : undefined
-    const agent = route?.agent
+  openTerminal(owner: number, send: Route['send'], key: unknown): { terminalDelegation: true } {
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) {
+      throw new WorkspaceError('params', '终端派发路由无效。')
+    }
+    if (this.terminalOwner(owner) === key) return { terminalDelegation: true }
+    this.closeTerminalRoute(owner)
+    const previous = this.terminalRoutes.get(key)
+    if (previous) this.closeTerminalRoute(previous.owner)
+    this.terminalRoutes.set(key, { owner, send })
+    this.terminalOwners.set(owner, key)
+    return { terminalDelegation: true }
+  }
+
+  terminalOwner(owner: number): string | undefined {
+    return this.terminalOwners.get(owner)
+  }
+
+  private closeTerminalRoute(owner: number): void {
+    const key = this.terminalOwners.get(owner)
+    if (!key) return
+    const route = this.terminalRoutes.get(key)
+    this.terminalOwners.delete(owner)
+    if (route?.owner !== owner) return
+    this.terminalRoutes.delete(key)
+    for (const pending of this.pending.values()) {
+      if (pending.route === route) pending.finish()
+    }
+  }
+
+  async call(caller: number, params: Record<string, unknown>, resolveTerminal?: (handle: string) => TerminalDelegationOrigin | undefined) {
+    const classic = typeof params.route === 'string' ? this.routes.get(params.route) : undefined
     const delegation = params.kind === 'delegation'
+    const viaTerminal = params.terminal !== undefined
+    const terminal = delegation && typeof params.terminal === 'string' ? resolveTerminal?.(params.terminal) : undefined
+    if (viaTerminal && (!terminal?.active() || params.route !== undefined || params.thread !== undefined)) {
+      throw new WorkspaceError('params', '终端派发工具已失效，请在已授权的 QingCode Agent 终端中使用。')
+    }
+    const route = terminal ? this.terminalRoutes.get(terminal.owner) : classic
+    const agent = terminal?.agent ?? classic?.agent
     const action = delegation && isAgentKind(agent) ? parseDelegationBridgeAction(params.action)
       : !delegation && !agent ? parseProjectBridgeAction(params.action) : undefined
-    const thread = params.thread
+    const thread = terminal?.thread ?? params.thread
     if (delegation && thread !== undefined &&
         (typeof thread !== 'string' || !thread.trim() || thread.length > 4096 || thread.includes('\0'))) {
       throw new WorkspaceError('params', '主控会话 id 无效。')
@@ -72,8 +121,10 @@ export class ProjectBridge {
       this.pending.set(id, { route, caller, finish })
       route.send({ t: 'evt', name: PROJECT_BRIDGE.event, payload: {
         id, action, ...(delegation ? { kind: 'delegation', agent, thread } : {}),
+        ...(terminal ? { terminal: { id: terminal.termId, scope: terminal.scope, cwd: terminal.cwd } } : {}),
       } })
     })
+    if (terminal && !terminal.active()) throw new AgentHostError('closed', '主控终端或会话已切换。')
     if (!reply && delegation) throw new AgentHostError('timeout', '电脑未返回派发操作结果，请先查询任务列表。')
     if (!reply) throw new WorkspaceError('params', '电脑未返回项目操作结果，请先查询项目列表。')
     return reply
@@ -86,6 +137,7 @@ export class ProjectBridge {
   }
 
   close(client: number): void {
+    this.closeTerminalRoute(client)
     const owned = this.owners.get(client)
     if (owned) {
       this.owners.delete(client)

@@ -87,6 +87,23 @@ describe('planAgentLaunch', () => {
     expect(plan.shell).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
     expect(plan.args).toEqual(['-NoLogo', '-NoExit', '-Command', "& 'C:\\Users\\O''Neil\\AppData\\Roaming\\npm\\pi.cmd' '--session' 'abc'"])
   })
+
+  it('Agent 退出后先撤销派发工具，再清理终端凭据并回到 Shell', () => {
+    const env = { QINGCODE_TERMINAL_DELEGATION: 'private-handle' }
+    const posix = planAgentLaunch({ kind: 'claude' }, deps(), {
+      args: [], env, onExit: { argv: ['/node dir/node', '/qn/server.cjs', 'release'] },
+    })
+    const windows = planAgentLaunch({ kind: 'claude' }, deps({ platform: 'win32' }), {
+      args: [], env, onExit: { argv: ['C:\\Node Path\\node.exe', 'C:\\Qn\\server.cjs', 'release'], env: { ELECTRON_RUN_AS_NODE: '1' } },
+    })
+    expect(posix.args[2]).toContain("env '/node dir/node' /qn/server.cjs release >/dev/null 2>&1; exec env -u QINGCODE_TERMINAL_DELEGATION /bin/zsh -l")
+    expect(windows.args[3]).toContain("$env:ELECTRON_RUN_AS_NODE = '1'; & 'C:\\Node Path\\node.exe' 'C:\\Qn\\server.cjs' 'release' *> $null")
+    expect(windows.args[3]).toContain("Remove-Item -LiteralPath 'Env:QINGCODE_TERMINAL_DELEGATION'")
+    for (const plan of [posix, windows]) {
+      expect(plan.args.join(' ')).not.toContain('private-handle')
+      expect(plan.env.QINGCODE_TERMINAL_DELEGATION).toBe('private-handle')
+    }
+  })
 })
 
 describe('引号与环境', () => {

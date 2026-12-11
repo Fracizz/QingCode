@@ -138,6 +138,31 @@ afterEach(() => {
 })
 
 describe('TerminalManager 预热', () => {
+  it('带派发工具的预热进程在同一连接领用前不可派发，领用后使用可见 termId', async () => {
+    const m = makeManager()
+    m.setDelegationTools(async (_kind, handle) => ({
+      args: [], env: { QINGCODE_TERMINAL_DELEGATION: handle }, onExit: { argv: ['/node', 'release'] },
+    }))
+    const agent = { kind: 'claude' as const, delegationOwner: 'desktop' }
+    m.prewarm(declare({ shell: false, agents: [agent] }))
+    await settle()
+    const handle = ptys[0]!.options.env.QINGCODE_TERMINAL_DELEGATION!
+    expect(m.terminalDelegation(handle)).toBeUndefined()
+
+    const other = await m.open(req({ agent: { ...agent, delegationOwner: 'other-desktop' } }), makeCtx(2).ctx)
+    expect(other.prewarmed).toBeUndefined()
+    expect(m.terminalDelegation(handle)).toBeUndefined()
+    const opened = await m.open(req({ agent, termId: 'claimed' }), makeCtx(1).ctx)
+    expect(opened).toMatchObject({ prewarmed: true, termId: 'claimed', delegationReady: true })
+    expect(m.terminalDelegation(handle)).toMatchObject({ termId: 'claimed', owner: 'desktop', cwd: '/work', thread: 'session-1' })
+    await settle()
+    const nextHandle = ptys[2]!.options.env.QINGCODE_TERMINAL_DELEGATION!
+    m.releaseTerminalDelegation(nextHandle)
+    expect(ptys[2]!.killed).toBe(1)
+    expect(m.terminalDelegation(nextHandle)).toBeUndefined()
+    expect(m.terminalDelegation(handle)?.active()).toBe(true)
+  })
+
   it('声明→就绪→领取：隐藏终端不可见、不可按 id attach/write，输出进回放缓冲', async () => {
     const m = makeManager()
     expect(m.prewarm(declare())).toEqual({ ready: 0, preparing: 1 })

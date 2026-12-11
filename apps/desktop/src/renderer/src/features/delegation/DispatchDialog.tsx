@@ -2,11 +2,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, FolderGit2, GitBranch, RefreshCw, Send } from 'lucide-react'
 import { projectPathKey, t } from '@qn/codex-client'
+import { scheduleAccessModes, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate } from '../../../../shared/backendApi'
 import { AgentIcon } from '../../components/AgentIcon'
 import { StatusDot } from '../../components/StatusDot'
 import { targetDisplayName } from '../../components/targetName'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
+import { Select } from '../../components/primitives'
 import { agentLabel } from '../../lib/agents'
 import { BackendCallError, call } from '../../lib/backend'
 import { cn } from '../../lib/cn'
@@ -15,7 +17,6 @@ import { useCodex } from '../../store/codex'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { accessLabels } from '../schedule/scheduleApi'
-import { openSettings } from '../settings/dialogState'
 import {
   candidateUsable, dispatchBlock, dispatchErrorText, pickKey, problemLabel, shortSha, togglePick, worktreeAvailable,
   MAX_DISPATCH_WORKERS, type DispatchPick,
@@ -25,7 +26,6 @@ import { useDelegation, type DispatchRequest } from './delegationStore'
 type Mode = 'worktree' | 'shared'
 
 export function DispatchDialog({ request, onClose }: { request: DispatchRequest; onClose: () => void }) {
-  const enabled = useDelegation((state) => state.settings.enabled)
   const start = useDelegation((state) => state.start)
   const originTarget = useTargets((state) => state.targets.find((item) => item.id === request.targetId))
   const project = useProjects((state) => projectListOf(state, request.targetId).projects
@@ -35,6 +35,8 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [picks, setPicks] = useState<DispatchPick[]>([])
+  const [directories, setDirectories] = useState<Record<string, string>>({})
+  const [accessModes, setAccessModes] = useState<Record<string, ScheduleAccessMode>>({})
   const [mode, setMode] = useState<Mode>('worktree')
   const [advanced, setAdvanced] = useState(false)
   const [base, setBase] = useState('')
@@ -42,7 +44,6 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!enabled) return
     let alive = true
     setCandidates(null)
     setLoadError(null)
@@ -59,17 +60,32 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
       if (alive) setLoadError(friendlyError(reason, t('读取执行方失败')))
     })
     return () => { alive = false }
-  }, [enabled, request.targetId, request.cwd, reload])
+  }, [request.targetId, request.cwd, reload])
 
-  const pickedCandidates = useMemo(() => (candidates ?? []).filter((item) => picks.some((pick) => pick.targetId === item.targetId)), [candidates, picks])
-  const canWorktree = worktreeAvailable(candidates ?? [], picks)
+  const choices = useMemo(() => (candidates ?? []).map((item) => {
+    const project = item.projects?.find(({ path }) => path === directories[item.targetId])
+    if (!project || project.path === item.mirror?.path) return item
+    // 与源仓库不匹配的项目只开放直接运行，避免把源仓库基线导入另一仓库。
+    return { ...item, problem: undefined, base: undefined,
+      mirror: { path: project.path, projectName: project.name, match: 'same' as const, git: false } }
+  }), [candidates, directories])
+  const pickedCandidates = choices.filter((item) => picks.some((pick) => pick.targetId === item.targetId))
+  const workers = picks.flatMap((pick) => {
+    const candidate = choices.find(({ targetId }) => targetId === pick.targetId)
+    const agent = candidate?.agents.find((entry) => entry.agent === pick.agent)
+    if (!candidate?.mirror || !candidateUsable(candidate) || !agent) return []
+    const access = scheduleAccessModes(pick.agent).length ? accessModes[pickKey(pick)] ?? agent.access : undefined
+    return [{ ...pick, cwd: candidate.mirror.path, ...(access ? { access } : {}) }]
+  })
+  const fullAccess = workers.some(({ access }) => access === 'fullAccess')
+  const canWorktree = worktreeAvailable(choices, picks)
   const effectiveMode: Mode = canWorktree ? mode : 'shared'
   const head = pickedCandidates.find((item) => item.base)?.base ?? candidates?.find((item) => item.base)?.base
   const missingBase = pickedCandidates.filter((item) => item.base && !item.base.present)
-  const block = dispatchBlock(prompt, picks, enabled)
+  const block = dispatchBlock(prompt, workers, true)
 
   const submit = async () => {
-    if (block || busy) return
+    if (block || busy || workers.length !== picks.length) return
     setBusy(true)
     setError(null)
     try {
@@ -77,8 +93,10 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
         originTargetId: request.targetId,
         originCwd: request.cwd,
         ...(request.threadId ? { originThreadId: request.threadId } : {}),
+        ...(request.terminalId ? { originTerminalId: request.terminalId } : {}),
         prompt: prompt.trim(),
-        workers: picks.map(({ targetId, agent }) => ({ targetId, agent })),
+        workers,
+        ...(fullAccess ? { fullAccessAcknowledged: true } : {}),
         mode: effectiveMode,
         ...(effectiveMode === 'worktree' && base.trim() ? { base: base.trim() } : {}),
       })
@@ -108,23 +126,17 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="min-w-0 flex-1 text-ui-sm text-qn-muted">
-            {block && enabled && (prompt.trim() || picks.length) ? block
+            {block && (prompt.trim() || picks.length) ? block
               : picks.length > 1 ? t('同一任务会分别派给 {count} 个执行方，完成后可以对比结果', { count: picks.length }) : null}
           </span>
           <button type="button" className="qn-button-subtle" disabled={busy} onClick={onClose}>{t('取消')}</button>
-          <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy} onClick={() => void submit()}>
+          <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy || workers.length !== picks.length} onClick={() => void submit()}>
             {busy ? <Spinner /> : <Send size={14} aria-hidden />}
-            {picks.length > 1 ? t('派发给 {count} 个执行方', { count: picks.length }) : t('派发')}
+            {fullAccess ? t('以完全访问派发') : picks.length > 1 ? t('派发给 {count} 个执行方', { count: picks.length }) : t('派发')}
           </button>
         </div>
       }
     >
-      {!enabled ? (
-        <div className="space-y-3 rounded-lg bg-qn-panel px-4 py-3 text-ui">
-          <p>{t('跨目标派发未开启。开启后选择哪些连接可以接任务、各 Agent 用什么档位。')}</p>
-          <button type="button" className="qn-button" onClick={() => { onClose(); openSettings('delegation') }}>{t('打开派发设置')}</button>
-        </div>
-      ) : (
         <div className="space-y-4">
           <label className="block space-y-1.5">
             <span className="text-ui-md font-medium text-qn-text">{t('任务')}</span>
@@ -136,7 +148,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
               placeholder={t('写清要做什么、改哪里、怎样算完成。执行方看不到当前对话。')}
               onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                if (!fullAccess && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault()
                   void submit()
                 }
@@ -158,15 +170,20 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
             {candidates && candidates.length === 0 && (
               <div className="rounded-lg bg-qn-panel px-4 py-3 text-ui">
                 <p className="text-qn-muted">{t('还没有可以接任务的连接。')}</p>
-                <button type="button" className="qn-button-subtle mt-2" onClick={() => { onClose(); openSettings('delegation') }}>
-                  {t('选择接任务的连接')}
-                </button>
               </div>
             )}
             {candidates && candidates.length > 0 && (
               <div className="grid gap-2 sm:grid-cols-2">
-                {candidates.map((candidate) => (
-                  <CandidateCard key={candidate.targetId} candidate={candidate} picks={picks}
+                {choices.map((candidate) => (
+                  <CandidateCard key={candidate.targetId} candidate={candidate} picks={picks} accessModes={accessModes}
+                    directory={directories[candidate.targetId] ?? ''}
+                    onDirectory={(path) => {
+                      setDirectories((current) => ({ ...current, [candidate.targetId]: path }))
+                      if (!path && !candidates.find((item) => item.targetId === candidate.targetId)?.mirror) {
+                        setPicks((current) => current.filter((pick) => pick.targetId !== candidate.targetId))
+                      }
+                    }}
+                    onAccess={(pick, access) => setAccessModes((current) => ({ ...current, [pickKey(pick)]: access }))}
                     onToggle={(pick) => setPicks((current) => togglePick(current, pick))} />
                 ))}
               </div>
@@ -212,16 +229,20 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
             </section>
           )}
 
+          {fullAccess && <p className="text-ui-sm text-qn-warn">{t('完全访问会关闭执行方的沙箱和工具审批。')}</p>}
           {error && <ErrorNote message={error} onClose={() => setError(null)} />}
         </div>
-      )}
     </Modal>
   )
 }
 
-function CandidateCard({ candidate, picks, onToggle }: {
+function CandidateCard({ candidate, picks, directory, accessModes, onDirectory, onAccess, onToggle }: {
   candidate: DelegationCandidate
   picks: readonly DispatchPick[]
+  directory: string
+  accessModes: Partial<Record<string, ScheduleAccessMode>>
+  onDirectory: (path: string) => void
+  onAccess: (pick: DispatchPick, access: ScheduleAccessMode) => void
   onToggle: (pick: DispatchPick) => void
 }) {
   const target = useTargets((state) => state.targets.find((item) => item.id === candidate.targetId))
@@ -247,6 +268,11 @@ function CandidateCard({ candidate, picks, onToggle }: {
           </span>
         ) : <span className="min-w-0 truncate">{problem ?? t('没有找到同一仓库的受信任项目')}</span>}
       </div>
+      {candidate.projects && candidate.projects.length > 0 && (
+        <Select className="mt-2 w-full" aria-label={t('执行项目')} value={directory || '__auto'}
+          options={[{ value: '__auto', label: t('自动匹配项目') }, ...candidate.projects.map(({ name, path }) => ({ value: path, label: name }))]}
+          onValueChange={(value) => onDirectory(value === '__auto' ? '' : value)} />
+      )}
       {problem && candidate.mirror && <p className="mt-1 text-ui-sm text-qn-warn">{problem}</p>}
       {candidate.agents.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -265,12 +291,18 @@ function CandidateCard({ candidate, picks, onToggle }: {
                 <span>{agentLabel(agent)}</span>
                 {missing
                   ? <span className="text-ui-xs text-qn-dim">{t('不可用')}</span>
-                  : <span className={cn('text-ui-xs', access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-dim')}>{accessLabels[access]}</span>}
+                  : scheduleAccessModes(agent).length > 0 && <span className={cn('text-ui-xs', (accessModes[pickKey(pick)] ?? access) === 'fullAccess' ? 'text-qn-warn' : 'text-qn-dim')}>{accessLabels[accessModes[pickKey(pick)] ?? access]}</span>}
               </button>
             )
           })}
         </div>
       )}
+      {picks.filter((pick) => pick.targetId === candidate.targetId && scheduleAccessModes(pick.agent).length).map((pick) => (
+        <Select key={pickKey(pick)} className="mt-2 w-full" aria-label={t('{agent} 的访问档位', { agent: agentLabel(pick.agent) })}
+          value={accessModes[pickKey(pick)] ?? candidate.agents.find(({ agent }) => agent === pick.agent)?.access ?? 'default'}
+          options={scheduleAccessModes(pick.agent).map((mode) => ({ value: mode, label: accessLabels[mode] }))}
+          onValueChange={(mode) => onAccess(pick, mode as ScheduleAccessMode)} />
+      ))}
     </div>
   )
 }

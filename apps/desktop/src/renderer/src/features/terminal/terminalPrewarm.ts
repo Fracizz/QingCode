@@ -5,6 +5,7 @@ import type { TermAgentLaunch } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
+import { useDelegation } from '../delegation/delegationStore'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { prefersTerminal, terminalAgentLaunch, terminalAgents } from './agentConversation'
@@ -38,6 +39,9 @@ export function useTerminalPrewarm(): void {
   const cwd = useCodex((state) => state.currentCwd)
   const ready = useTargets((state) => targetId ? state.states[targetId]?.state === 'ready' : false)
   const settings = useSettings((state) => state.settings)
+  // 主控权限保存后重新声明，具体权限仍由 backend 决定。
+  const coordinator = useDelegation((state) => !!targetId &&
+    (state.savedCoordinatorTargets === 'all' || state.savedCoordinatorTargets.includes(targetId)))
   const availability = useCodex((state) => targetId ? state.agents[targetId] : undefined)
   const enabled = !!targetId && settings.terminalPrewarm?.[targetId] === true
   const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability)) : null
@@ -52,5 +56,5 @@ export function useTerminalPrewarm(): void {
       // 切换项目、关闭预热或改动 Agent 时撤销旧声明；新声明随后由下一次 effect 发出。
       declare(targetId, { cwd, shell: false, agents: [] })
     }
-  }, [targetId, cwd, key, enabled])
+  }, [targetId, cwd, key, enabled, coordinator])
 }

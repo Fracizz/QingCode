@@ -177,7 +177,7 @@ export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirs
 
 export {
   AGENT_TOOL_GUIDE_START, AGENT_TOOL_GUIDE_END, DELEGATION, DELEGATION_ACTIVITY_MAX, DELEGATION_APPROVAL_SUMMARY_MAX, DELEGATION_BUNDLE_MAX_BYTES,
-  DELEGATION_REPO_MAX_SHAS, isGitObjectId, isTerminalDelegationStatus,
+  DELEGATION_REPO_MAX_SHAS, isDelegationTerminalId, isGitObjectId, isTerminalDelegationStatus,
   parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, withoutAgentToolGuide,
 } from './delegation'
 export type { DelegationBridgeAction, DelegationDiff, DelegationApprovalKind, DelegationApproveDecision, DelegationMethods, DelegationPendingApproval, DelegationRepoInfo, DelegationRunParams, DelegationSendParams, DelegationStage, DelegationStatus, DelegationTask } from './delegation'

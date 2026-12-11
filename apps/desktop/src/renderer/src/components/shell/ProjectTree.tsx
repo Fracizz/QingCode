@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
-import { ProjectDelegationRows, ThreadDelegationRows } from '../../features/delegation/DelegationChildRows'
+import { ProjectDelegationRows, TerminalDelegationRows, ThreadDelegationRows } from '../../features/delegation/DelegationChildRows'
 import { useDelegation } from '../../features/delegation/delegationStore'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
@@ -739,7 +739,10 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
       {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
       {pendingTerminals.map((entry) => (
-        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
+        <div key={`term:${entry.termId}`}>
+          <TerminalPendingThreadRow entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
+          <TerminalDelegationRows targetId={targetId} terminalId={entry.termId} />
+        </div>
       ))}
 
       {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && !launches.length && (
@@ -763,7 +766,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
         return (
           <div key={key} className="relative" data-sort-row={key}>
             <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
-            <ThreadDelegationRows targetId={targetId} threadId={thread.id} />
+            <ThreadDelegationRows targetId={targetId} threadId={thread.id} agent={thread.agent} />
           </div>
         )
       })}

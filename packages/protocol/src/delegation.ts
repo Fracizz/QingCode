@@ -16,8 +16,13 @@ export const DELEGATION = {
   importBundle: 'delegation.importBundle',
   applyPatch: 'delegation.applyPatch',
   approve: 'delegation.approve',
+  terminalGuide: 'delegation.terminalGuide',
   update: 'delegation.update',
 } as const
+
+export function isDelegationTerminalId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(value)
+}
 
 export type DelegationStatus = 'starting' | 'running' | 'waiting' | 'completed' | 'failed' | 'interrupted'
 

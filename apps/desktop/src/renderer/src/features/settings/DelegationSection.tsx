@@ -42,6 +42,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
   const [confirmFull, setConfirmFull] = useState<{ targetId: string; agent: AgentKind } | null>(null)
   // 主控代批同样先确认：它把审批交给 Agent 决定。
   const [confirmApprovals, setConfirmApprovals] = useState(false)
+  const [confirmConnected, setConfirmConnected] = useState(false)
   const update = (next: DelegationSettings) => { void save(next) }
   const off = !settings.enabled
 
@@ -54,13 +55,21 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
           <Switch
             checked={settings.enabled}
             label={settingText('delegationEnabled').title}
-            onChange={(enabled) => update({ ...settings, enabled })}
+            onChange={(enabled) => {
+              if (enabled && !settings.useConnectedTargets) setConfirmConnected(true)
+              else update({ ...settings, enabled })
+            }}
           />
         </SettingRow>
       )}
+      {visible('delegationEnabled') && settings.enabled && !settings.useConnectedTargets && (
+        <button type="button" className="qn-button-subtle" onClick={() => setConfirmConnected(true)}>
+          {t('允许使用已连接目标')}
+        </button>
+      )}
       {visible('delegationWorkers') && (
-        <div className="border-b border-qn-card-divider py-3">
-          <div className="text-ui-md font-medium text-qn-text">{settingText('delegationWorkers').title}</div>
+        <details className="border-b border-qn-card-divider py-3">
+          <summary className="text-ui-md font-medium text-qn-text">{settingText('delegationWorkers').title}</summary>
           <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{settingText('delegationWorkers').description}</p>
           <div className="mt-3 grid gap-2 lg:grid-cols-2">
             {targets.map((target) => {
@@ -73,7 +82,6 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
                     <span className="min-w-0 flex-1 truncate font-medium text-qn-text">{targetDisplayName(target)}</span>
                     <Switch
                       checked={!!worker}
-                      disabled={off}
                       label={t('{target} 接受派发', { target: targetDisplayName(target) })}
                       onChange={(on) => update(setWorker(settings, target.id, on))}
                     />
@@ -83,10 +91,10 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
                       {DELEGATION_AGENTS.map((agent) => {
                         const enabled = worker.agents.includes(agent)
                         const modes = scheduleAccessModes(agent)
-                        const access = workerAccess(worker, agent)
+                        const access = workerAccess(worker, agent, settings.useConnectedTargets)
                         return (
                           <div key={agent} className="flex min-h-8 items-center gap-2">
-                            <button type="button" aria-pressed={enabled} disabled={off}
+                            <button type="button" aria-pressed={enabled}
                               onClick={() => update(setWorkerAgent(settings, target.id, agent, !enabled))}
                               className={cn('inline-flex w-24 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed',
                                 enabled ? 'border-qn-accent bg-qn-accent/12 text-qn-text' : 'border-qn-outline text-qn-muted hover:bg-qn-hover hover:text-qn-text')}>
@@ -98,7 +106,6 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
                                   className="w-36"
                                   aria-label={t('{agent} 的访问档位', { agent: agentLabel(agent) })}
                                   value={access}
-                                  disabled={off}
                                   options={modes.map((mode) => ({ value: mode, label: accessLabels[mode] }))}
                                   onValueChange={(value) => {
                                     const mode = value as ScheduleAccessMode
@@ -127,7 +134,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
               )
             })}
           </div>
-        </div>
+        </details>
       )}
       {visible('delegationCoordinators') && (
         <SettingRow {...settingText('delegationCoordinators')}>
@@ -171,6 +178,18 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
         </SettingRow>
       )}
       <InfoBlock>{t('派发会在执行方用其 Agent 账号运行，消耗该账号的额度。任务的进度、审阅和清理在发起对话的执行方托盘与侧栏里操作。')}</InfoBlock>
+      {confirmConnected && (
+        <Modal title={t('允许 Agent 自主派发？')}
+          description={t('Agent 可以在已连接目标的受信任项目中派发任务。Codex 和 Claude 默认用完全访问，执行方可直接运行命令和改文件。')}
+          onClose={() => setConfirmConnected(false)}
+          footer={<div className="flex justify-end gap-2">
+            <button type="button" className="qn-button-subtle" onClick={() => setConfirmConnected(false)}>{t('取消')}</button>
+            <button type="button" className="qn-button" onClick={() => {
+              update({ ...settings, enabled: true, useConnectedTargets: true })
+              setConfirmConnected(false)
+            }}>{t('允许 Agent 派发')}</button>
+          </div>}>{null}</Modal>
+      )}
       {confirmFull && (
         <Modal
           title={t('为派发任务开启完全访问？')}

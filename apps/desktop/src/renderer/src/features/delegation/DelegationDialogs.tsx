@@ -13,24 +13,25 @@ export function DelegationDialogs() {
   const closeReview = useDelegation((state) => state.closeReview)
   return (
     <>
-      {dispatch && <DispatchDialog key={`${dispatch.targetId}\u0000${dispatch.cwd}\u0000${dispatch.threadId ?? ''}`} request={dispatch} onClose={closeDispatch} />}
+      {dispatch && <DispatchDialog key={`${dispatch.targetId}\u0000${dispatch.cwd}\u0000${dispatch.threadId ?? ''}\u0000${dispatch.terminalId ?? ''}`} request={dispatch} onClose={closeDispatch} />}
       {reviewId && <ReviewDialog key={reviewId} id={reviewId} onClose={closeReview} />}
     </>
   )
 }
 
 /** 输入框旁的「派发」按钮：把当前草稿带进派发对话框。 */
-export function DispatchButton({ targetId, cwd, threadId, draft, disabled }: {
+export function DispatchButton({ targetId, cwd, threadId, terminalId, draft = '', disabled }: {
   targetId: string
   cwd: string
   threadId?: string | null
-  draft: string
+  terminalId?: string
+  draft?: string
   disabled?: boolean
 }) {
   const openDispatch = useDelegation((state) => state.openDispatch)
   return (
     <IconButton size="sm" label={t('派发给其他 Agent')} disabled={disabled}
-      onClick={() => openDispatch({ targetId, cwd, ...(threadId ? { threadId } : {}), ...(draft.trim() ? { prompt: draft } : {}) })}>
+      onClick={() => openDispatch({ targetId, cwd, ...(threadId ? { threadId } : {}), ...(terminalId ? { terminalId } : {}), ...(draft.trim() ? { prompt: draft } : {}) })}>
       <Split size={14} />
     </IconButton>
   )

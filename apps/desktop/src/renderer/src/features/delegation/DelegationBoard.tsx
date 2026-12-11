@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  Archive, ArchiveRestore, FileDiff, FolderGit2, MessageSquarePlus, MessagesSquare, Square, SquareArrowOutUpRight, X,
+  Archive, ArchiveRestore, FileDiff, FolderGit2, MessageSquarePlus, MessagesSquare, Square, SquareArrowOutUpRight, SquareTerminal, X,
 } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { formatDuration, projectPathKey, t } from '@qn/codex-client'
@@ -22,7 +22,7 @@ import { openSettings } from '../settings/dialogState'
 import {
   ALL, boardProjectKey, boardTasks, groupOf, reviewEntry, taskActivity, taskElapsed, type BoardColumn, type BoardFilter,
 } from './delegationModel'
-import { openOriginThread, openWorkerThread, useDelegation } from './delegationStore'
+import { openOriginConversation, openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
 
@@ -85,7 +85,7 @@ export function DelegationBoard() {
 
       {!enabled && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-qn-panel px-4 py-3 text-ui">
-          <p className="min-w-0 flex-1 text-qn-muted">{t('跨目标派发未开启，已有的任务仍可在这里查看和清理。')}</p>
+          <p className="min-w-0 flex-1 text-qn-muted">{t('Agent 自主派发已关闭。')}</p>
           <button type="button" className="qn-button-subtle" onClick={() => openSettings('delegation')}>{t('打开派发设置')}</button>
         </div>
       )}
@@ -211,9 +211,9 @@ function BoardCard({ task, tasks, now, project, worker }: {
             <SquareArrowOutUpRight size={13} />
           </IconButton>
         )}
-        {task.originThreadId && (
-          <IconButton size="sm" label={t('打开发起对话')} onClick={() => openOriginThread(task)}>
-            <MessagesSquare size={13} />
+        {(task.originTerminalId ? task.originCwd : task.originThreadId) && (
+          <IconButton size="sm" label={task.originTerminalId ? t('打开发起终端') : t('打开发起对话')} onClick={() => openOriginConversation(task)}>
+            {task.originTerminalId ? <SquareTerminal size={13} /> : <MessagesSquare size={13} />}
           </IconButton>
         )}
         {done && task.threadId && !task.dismissed && (

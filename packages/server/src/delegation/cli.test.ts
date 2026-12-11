@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PROJECT_BRIDGE } from '@qn/protocol'
+import { TERMINAL_DELEGATION_ENV } from '../terminal/delegationTools'
 import { parseDelegationCli, runDelegationCli } from './cli'
 
 const prefix = ['--state-dir', '/tmp', '--route', 'route', '--thread', 'main-thread']
@@ -13,6 +14,23 @@ const setup = () => {
   return { io, client, connect: vi.fn(async () => client) }
 }
 afterEach(() => vi.useRealTimers())
+
+it('终端备用命令只从当前进程环境取身份', async () => {
+  const args = ['--state-dir', '/tmp', '--current-terminal', 'targets']
+  expect(() => parseDelegationCli(args, '')).toThrow(/no QingCode terminal binding/)
+  expect(() => parseDelegationCli([...args, '--route', 'another-route'], 'terminal')).toThrow()
+  expect(() => parseDelegationCli(['--state-dir', '/tmp', '--terminal', 'spoofed', 'targets'])).toThrow()
+  vi.stubEnv(TERMINAL_DELEGATION_ENV, 'current-terminal')
+  try {
+    const { io, client, connect } = setup()
+    expect(await runDelegationCli(args, io, connect)).toBe(0)
+    expect(client.request).toHaveBeenCalledExactlyOnceWith(PROJECT_BRIDGE.call, {
+      kind: 'delegation', terminal: 'current-terminal', action: { operation: 'targets' },
+    }, expect.any(Number))
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
 
 it('解析子命令、提示词互斥以及 wait 超时边界', () => {
   expect(parseDelegationCli([...prefix, 'start', '--target', 'worker', '--agent', 'claude',

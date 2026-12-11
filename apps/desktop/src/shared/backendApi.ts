@@ -29,6 +29,8 @@ export type DelegationSettings = {
   coordinators: string[]
   workers: DelegationWorker[]
   maxRunning: number
+  /** 用户允许 Agent 使用已连接目标上的受信任项目，并确认默认访问档位。 */
+  useConnectedTargets?: boolean
   /** 允许主控 Agent 代批执行方的工具审批（T55 §12.5）；缺省关闭，开启须确认。 */
   coordinatorApprovals?: boolean
 }
@@ -36,6 +38,7 @@ export type DelegationSettings = {
 export type DelegatedTask = DelegationTask & {
   originTargetId: string
   originThreadId?: string
+  originTerminalId?: string
   originAgent?: AgentKind
   workerTargetId: string
   prompt: string
@@ -67,15 +70,18 @@ export type DelegationCandidate = {
   /** 自动基线：发起方 HEAD；present=false 时派发会先经桌面传 bundle。 */
   base?: { sha: string; branch: string | null; present: boolean }
   problem?: 'offline' | 'no_mirror' | 'no_agents' | 'not_git'
+  projects?: { name: string; path: string }[]
 }
 
 export type DelegationStartParams = {
   originTargetId: string
   originCwd: string
   originThreadId?: string
+  originTerminalId?: string
   prompt: string
   /** 1–4 个；cwd 缺省用候选的 mirror.path */
-  workers: { targetId: string; agent: AgentKind; cwd?: string }[]
+  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode }[]
+  fullAccessAcknowledged?: boolean
   mode: 'worktree' | 'shared'
   /** 仅 worktree 模式；缺省为发起方 HEAD */
   base?: string
@@ -437,6 +443,7 @@ export interface BackendMethods {
   'delegation.dismiss': { params: { id: string; dismissed: boolean }; result: DelegatedTask }
   'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
   'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
+  'delegation.terminalGuide': { params: { targetId: string; termId: string }; result: string }
   'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }
   'delegation.review': { params: { id: string }; result: DelegationReview }
   'delegation.apply': { params: { id: string; mode: DelegationApplyMode }; result: DelegationApplyResult }

@@ -434,15 +434,15 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'delegationEnabled',
     section: 'delegation',
-    title: t('启用跨目标派发'),
-    description: t('打开后，可以在对话和项目菜单里把任务派给其他连接或本机的另一个 Agent，所选连接中的 Agent 也能自己派发。默认关闭。'),
+    title: t('允许 Agent 自主派发'),
+    description: t('手动派发随时可用。开启后，Agent 也能自行选目标和受信任项目派发任务。'),
     keywords: ['派发', '编排', 'delegation', 'orchestration'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'delegationCoordinators',
     section: 'delegation',
     title: t('可以派发任务的连接'),
-    description: t('这些连接中的对话会获得派发工具。仅本机和 SSH 连接可选。'),
+    description: t('启用已连接目标后，留空允许本机和所有 SSH 连接上的 Agent 派发。勾选后仅允许所选连接。'),
     keywords: ['主控', 'coordinator'], // i18n-ignore: 搜索关键词
   },
   {
@@ -455,8 +455,8 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'delegationWorkers',
     section: 'delegation',
-    title: t('接受派发的连接'),
-    description: t('派发任务只能在执行方已登记且受信任的项目中运行，权限按这里为每种 Agent 选择的档位。同一连接可以同时作为主控和执行方；改文件的任务可用独立工作区并行。'),
+    title: t('执行方权限覆盖'),
+    description: t('可为特定连接限制 Agent 或自定义默认访问档位。任务仍只在已登记且受信任的项目中运行。'),
     keywords: ['执行方', 'worker', '访问档位', 'access'], // i18n-ignore: 搜索关键词
   },
   {

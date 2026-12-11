@@ -1,7 +1,7 @@
 import { readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
-import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
+import { decodeDirectCode, isDelegationTerminalId, isPluginManagementMethod } from '@qn/protocol'
 import {
   LOCAL_TARGET,
   type SshTarget,
@@ -11,7 +11,7 @@ import {
 } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { receiveAgentProjectRequest } from './agentProjects'
-import { DesktopDelegation } from './delegation'
+import { DesktopDelegation, terminalAgentToolGuide } from './delegation'
 import type { BackendDiagnostics } from './diagnostics'
 import { normalizeProjectPath, readProjects } from './projectStore'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
@@ -92,6 +92,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
     delegationAllowed: (target, agent, thread) => delegation.enabled(target, agent, thread),
+    terminalDelegationOwner: (target) => delegation.terminalOwner(target),
     delegationApprovals: () => delegation.coordinatorApprovals(),
     onAgentDelegationRequest: (target, link, payload, connected) => delegation.receive(target, link, payload, connected),
     onDelegationUpdate: (targetId, payload) => { void delegation.update(targetId, payload).catch(() => undefined) },
@@ -107,6 +108,13 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     request: (id, method, params, timeoutMs) => manager.requestDelegation(id, method, params, timeoutMs),
   }, router)
   delegation.register()
+  router.register('delegation.terminalGuide', async (params) => {
+    if (!isRecord(params) || typeof params.targetId !== 'string' || !isDelegationTerminalId(params.termId)) {
+      throw new RouterError('invalid_params', '请先选择 Agent 终端。')
+    }
+    const tool = await manager.terminalDelegationGuide(params.targetId, params.termId)
+    return terminalAgentToolGuide(tool, await delegation.coordinatorApprovals())
+  })
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
   const nodeInstalls = new Map<string, { controller: AbortController; targetId?: string; hostKey?: string; finishing: boolean }>()

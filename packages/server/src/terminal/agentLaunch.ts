@@ -107,7 +107,12 @@ function windowsPowerShell(env: NodeJS.ProcessEnv): string {
 }
 
 /** 追加到 CLI 的参数与环境，如 Claude 状态 Hook 的 `--settings`（见 claudeHookServer.ts）。 */
-export type AgentLaunchExtras = { args: string[]; env: Record<string, string> }
+export type AgentLaunchExtras = {
+  args: string[]
+  env: Record<string, string>
+  /** 官方 CLI 退出后运行。终端详情会公开命令行，只能经环境变量传递凭据。 */
+  onExit?: { argv: [string, ...string[]]; env?: Record<string, string> }
+}
 
 const FORK_NAME_ENV = 'QINGCODE_TERMINAL_FORK_NAME'
 
@@ -147,16 +152,28 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
     ...(forkName ? { forkName } : {}),
   }
 
+  const onExit = extras?.onExit
+  const clearEnv = onExit ? [...new Set([...Object.keys(extras?.env ?? {}), ...Object.keys(onExit.env ?? {})])]
+    .filter((name) => /^(?:QN_|QINGCODE_|ELECTRON_RUN_AS_NODE$)/.test(name)) : []
+
   if (deps.platform === 'win32') {
     // ConPTY 后端会给每个参数加引号，.cmd 包装经 cmd /c 转义不可靠；交给 PowerShell 的 & 调用，退出后保留 Shell。
     const nameArg = !forkName ? '' : kind === 'claude' ? ` ('--name=' + $env:${FORK_NAME_ENV})` : ` '--name' $env:${FORK_NAME_ENV}`
-    const command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}${nameArg}`
+    let command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}${nameArg}`
+    if (onExit) {
+      const env = Object.entries(onExit.env ?? {}).map(([name, value]) => `$env:${name} = ${quotePowerShell(value)}; `).join('')
+      const cleanup = clearEnv.map((name) => `Remove-Item -LiteralPath 'Env:${name}' -ErrorAction SilentlyContinue`).join('; ')
+      command = `try { ${command} } finally { try { ${env}& ${onExit.argv.map(quotePowerShell).join(' ')} *> $null } finally { ${cleanup} } }`
+    }
     return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info }
   }
   // 登录 Shell 加载用户 PATH（nvm 等），CLI 退出后 exec 回到交互式 Shell。
   const shell = deps.defaultShell
   const nameArg = !forkName ? '' : kind === 'claude' ? ` --name="$${FORK_NAME_ENV}"` : ` --name "$${FORK_NAME_ENV}"`
-  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; exec ${quotePosix(shell)} -l`
+  const release = onExit ? `env ${[...Object.entries(onExit.env ?? {}).map(([name, value]) => `${name}=${value}`),
+    ...onExit.argv].map(quotePosix).join(' ')} >/dev/null 2>&1; ` : ''
+  const clear = clearEnv.length ? `env ${clearEnv.map((name) => `-u ${name}`).join(' ')} ` : ''
+  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${release}exec ${clear}${quotePosix(shell)} -l`
   return { shell, args: ['-l', '-c', line], env: configEnv, info }
 }
 
