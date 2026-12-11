@@ -106,7 +106,8 @@ export type DelegationStartParams = {
   /** 1–4 个；cwd 缺省用候选的 mirror.path */
   /** label 为执行方在任务分工里的称呼，缺省用连接名。 */
   /** model / effort 缺省跟随执行方 Agent 配置；effort 只在指定 model 时生效。 */
-  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string; model?: string; effort?: string }[]
+  /** images 为对话框附图在该执行方机器上的绝对路径（由桌面先写到执行方项目的 .qingcode/terminal-paste/ 下）。 */
+  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string; model?: string; effort?: string; serviceTier?: string; images?: string[] }[]
   fullAccessAcknowledged?: boolean
   mode: 'worktree' | 'shared'
   /** 仅 worktree 模式；缺省为发起方 HEAD */
@@ -465,6 +466,8 @@ export interface BackendMethods {
   'delegation.list': { params: void; result: DelegatedTask[] }
   'delegation.cleanup': { params: { id: string }; result: void }
   'delegation.stop': { params: { id: string }; result: void }
+  /** 用户在卡片上答复终端执行方（Claude）的待审批项；转调执行目标 daemon 的 delegation.approve。 */
+  'delegation.decide': { params: { targetId: string; id: string; requestId: string; decision: 'accept' | 'decline' }; result: void }
   /** 关闭或恢复已结束的任务；只改桌面记录。 */
   'delegation.dismiss': { params: { id: string; dismissed: boolean }; result: DelegatedTask }
   'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }

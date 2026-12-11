@@ -2,7 +2,7 @@
 // 终端里改为右上角悬浮卡片（参照 Orca 编排面板），收起成一枚小标签，不挤占 CLI 的行数。
 import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronDown, ChevronUp, FileDiff, MessageSquarePlus, PanelRightClose, PanelRightOpen, Square, SquareArrowOutUpRight, Users } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileDiff, MessageSquarePlus, Minimize2, Square, SquareArrowOutUpRight, Users } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { t } from '@qn/codex-client'
 import type { DelegatedTask } from '../../../../shared/backendApi'
@@ -12,7 +12,8 @@ import { IconButton } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
-import { reviewEntry, statusLabel, taskActivity, taskTitle, tasksForTerminal, tasksForThread, traySummary } from './delegationModel'
+import { canOpenWorker, reviewEntry, statusLabel, taskActivity, taskTitle, tasksForTerminal, tasksForThread, traySummary, workerOpenLabel } from './delegationModel'
+import { CardApproval } from './CardApproval'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
@@ -80,7 +81,7 @@ function FloatingTray({ tasks, total, waiting, detail, expanded, onToggle }: {
             <span className="shrink-0 font-medium text-qn-text">{t('{count} 个执行方', { count: total })}</span>
             <span className={cn('min-w-0 flex-1 truncate', waiting ? 'text-qn-warn' : 'text-qn-muted')}>{detail}</span>
             <IconButton size="sm" label={t('收起执行方')} aria-expanded onClick={onToggle}>
-              <PanelRightClose size={14} />
+              <Minimize2 size={14} />
             </IconButton>
           </div>
           <ul className="qn-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto p-1.5">
@@ -91,7 +92,7 @@ function FloatingTray({ tasks, total, waiting, detail, expanded, onToggle }: {
         <button type="button" aria-expanded={false} onClick={onToggle} title={detail}
           className={cn('pointer-events-auto absolute right-4 top-2 flex max-w-[min(20rem,calc(100%-2rem))] items-center gap-1.5 rounded-full border bg-qn-panel px-2.5 py-1 text-ui-sm shadow-dialog outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
             waiting ? 'border-qn-warn/50' : 'border-qn-card-divider')}>
-          <PanelRightOpen size={14} className="shrink-0 text-qn-muted" aria-hidden />
+          <Users size={14} className="shrink-0 text-qn-muted" aria-hidden />
           <span className="shrink-0 font-medium text-qn-text">{t('{count} 个执行方', { count: total })}</span>
           <span className={cn('min-w-0 truncate', waiting ? 'text-qn-warn' : 'text-qn-muted')}>{detail}</span>
         </button>
@@ -112,14 +113,14 @@ function TrayCard({ task }: { task: DelegatedTask }) {
   const done = isTerminalDelegationStatus(task.status)
   const name = target ? targetDisplayName(target) : task.workerTargetId
   const activity = taskActivity(task)
-  const openThread = task.threadId ? () => openWorkerThread(task) : undefined
+  const openThread = canOpenWorker(task) ? () => openWorkerThread(task) : undefined
 
   return (
     <li className={cn('group/tray flex min-w-0 flex-col rounded-lg px-2.5 py-2', task.status === 'waiting' ? 'bg-qn-warn/10' : 'bg-qn-segment-track/60',
       asking && 'col-span-full')}>
       {/* 整块（状态、任务名、动态）是悬浮详情的触发区；点击打开执行方对话。底部操作按钮在触发区外，悬停它们不弹卡片。 */}
       <TaskHoverCard task={task} workerName={name} disabled={asking} trigger={
-        <div {...cardBodyProps(openThread, t('打开执行方对话'))}
+        <div {...cardBodyProps(openThread, workerOpenLabel(task))}
           className="-mx-1 -mt-1 min-w-0 rounded-md px-1 pt-1 outline-none hover:bg-qn-hover/60 focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
           <div className="flex min-w-0 items-center gap-1.5">
             <DelegationStatusIcon status={task.status} />
@@ -134,6 +135,7 @@ function TrayCard({ task }: { task: DelegatedTask }) {
           <p className={cn('mt-0.5 line-clamp-2 min-h-[2lh] text-ui-xs', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}>{activity}</p>
         </div>
       } />
+      <CardApproval task={task} className="mt-1.5" />
       <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
         {!!task.coordinatorApproved && (
           <span className="text-ui-xs text-qn-warn">{t('主控代批 {count} 次', { count: task.coordinatorApproved })}</span>
@@ -150,8 +152,8 @@ function TrayCard({ task }: { task: DelegatedTask }) {
             <FileDiff size={12} aria-hidden />{entry === 'review' ? t('审阅改动') : t('清理工作区')}
           </button>
         )}
-        {task.threadId && (
-          <IconButton size="sm" label={task.status === 'waiting' ? t('打开执行方对话处理审批') : t('打开执行方对话')} onClick={() => openWorkerThread(task)}>
+        {canOpenWorker(task) && (
+          <IconButton size="sm" label={workerOpenLabel(task)} onClick={() => openWorkerThread(task)}>
             <SquareArrowOutUpRight size={13} />
           </IconButton>
         )}

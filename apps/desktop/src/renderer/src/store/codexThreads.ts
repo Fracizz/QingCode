@@ -16,7 +16,7 @@ import { TARGET_CONNECTION_TIMEOUT_MS, useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadListKey, type ChatAddress, type CodexState,
+  currentChatKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadCwd, threadListKey, type ChatAddress, type CodexState,
   type CodexStore, type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
@@ -426,6 +426,18 @@ export function createCodexThreads({ get, set }: CodexStore, {
         return
       }
       const picked = agent ?? currentAgent
+      // 不提供对话的 Agent（如 Claude）的会话一律在终端打开；各处入口（列表、搜索、历史、派发）都经这里。
+      if (!AGENT_CAPABILITIES[picked].chat) {
+        const cwd = state.currentCwd ?? threadCwd(state, targetId, picked, threadId)
+        if (!cwd) {
+          set({ error: t('请先选择项目') })
+          return
+        }
+        // 终端模块依赖本 store，按需加载以免循环引用。
+        const { openThreadInTerminal } = await import('../features/terminal/agentConversation')
+        openThreadInTerminal(targetId, cwd, picked, threadId)
+        return
+      }
       const chat = { targetId, agent: picked, threadId }
       if (isOpeningChat(state, chat)) return
       const chatKey = pendingSendKey(chat)

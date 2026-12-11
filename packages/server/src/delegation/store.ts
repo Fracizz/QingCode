@@ -7,7 +7,7 @@ import {
 import { asRecord } from '../agentV2'
 import { parseScheduleRuntime } from '../schedule/runtime'
 
-export type ExecutionOptions = Pick<DelegationRunParams, 'access' | 'model' | 'effort' | 'runtime'>
+export type ExecutionOptions = Pick<DelegationRunParams, 'access' | 'model' | 'effort' | 'serviceTier' | 'runtime'>
 type Entry = { task: DelegationTask; options: ExecutionOptions }
 const LIMIT = 200
 
@@ -16,6 +16,7 @@ export function executionOptions(agent: AgentKind, raw: Record<string, unknown>)
     access: parseScheduleAccess(agent, raw.access),
     model: parseScheduleModel(raw.model),
     effort: parseScheduleModel(raw.effort),
+    serviceTier: parseScheduleModel(raw.serviceTier),
     runtime: parseScheduleRuntime(agent, raw.runtime),
   }
 }
@@ -48,6 +49,11 @@ export class DelegationStore {
           delete task.stage
           delete task.activity
           delete task.pendingApproval
+          task.updatedAt = Math.max(Date.now(), task.updatedAt + 1)
+          recovered = true
+        }
+        if (task.termId) {
+          delete task.termId
           task.updatedAt = Math.max(Date.now(), task.updatedAt + 1)
           recovered = true
         }
@@ -85,8 +91,11 @@ export class DelegationStore {
     }
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+      const saved = entries.filter(({ task }) => !evicted.has(task.id)).map((entry) => entry.task.agent === 'claude'
+        ? { ...entry, task: { ...entry.task, pendingApproval: undefined, activity: undefined } }
+        : entry)
       const tmp = this.file + '.tmp'
-      writeFileSync(tmp, JSON.stringify(entries.filter(({ task }) => !evicted.has(task.id))), { mode: 0o600 })
+      writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 })
       renameSync(tmp, this.file)
       for (const id of evicted) this.entries.delete(id)
       return true

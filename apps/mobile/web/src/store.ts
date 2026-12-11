@@ -1,5 +1,6 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
+  chatUnavailableMessage,
   agentPresetModelAvailable,
   readAgentAuthStatus,
   type AgentAuthReadings,
@@ -98,6 +99,7 @@ import {
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
+import { receiveDelegation } from './delegations'
 import {
   parsePrefs,
   putThreadPrefs,
@@ -2327,6 +2329,11 @@ export const useApp = create<AppState>((set, get, api) => {
       const picked = agent ?? defaultAgentFor(source, targetId)
       set({ error: null })
       if (preset && preset.agent !== picked) return false
+      // 只在终端运行的 Agent（如 Claude）没有对话草稿，由新建入口改开终端。
+      if (!AGENT_CAPABILITIES[picked].chat) {
+        set({ error: chatUnavailableMessage() })
+        return false
+      }
       if (!targetAgents(get(), targetId).includes(picked)) {
         set({ error: t('{agent} 已在电脑设置中关闭', { agent: agentLabel(picked) }) })
         return false
@@ -2482,6 +2489,11 @@ export const useApp = create<AppState>((set, get, api) => {
       const targetId = workspace?.project.targetId ?? requestedTarget ?? source.selectedTargetId
       if (!conn || !targetId || source.needsRepair[conn.id]) return false
       const picked = agent ?? source.threads.find((item) => item.id === id)?.agent ?? DEFAULT_AGENT
+      // 不提供对话的 Agent（如 Claude）的会话只在终端打开，入口在会话行；恢复上次对话时静默跳过。
+      if (!AGENT_CAPABILITIES[picked].chat) {
+        if (!restoring) set({ error: chatUnavailableMessage() })
+        return false
+      }
       const key = sessionKey(targetId, picked)
       const archived = () => isArchived(conn.id, targetId, { id, agent: picked })
       if (archived()) return false
@@ -3128,6 +3140,11 @@ export const useApp = create<AppState>((set, get, api) => {
         case 'mobile.queue':
           sendQueue.applyRelayUpdate(event.payload)
           return
+        case 'delegation.changed': {
+          const desktopId = get().activeId
+          if (desktopId) receiveDelegation(desktopId, event.payload)
+          return
+        }
         case 'mobile.terminal': {
           const desktopId = get().activeId
           if (desktopId) deliverTerminalEvent(desktopId, event.payload)

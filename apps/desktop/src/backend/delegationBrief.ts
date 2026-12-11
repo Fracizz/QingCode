@@ -15,10 +15,12 @@ export type WorkerBriefInput = {
   /** 同组其他执行方的称呼；为空表示只有这一个执行方。 */
   peers?: readonly string[]
   worktree: boolean
+  /** 派发对话框附带的图片，已写到执行方机器上的绝对路径。 */
+  images?: readonly string[]
 }
 
 /** 发给 Agent 的固定英文说明，任务正文原样附在后面。 */
-export function workerBrief({ prompt, agent, worker, peers = [], worktree }: WorkerBriefInput): string {
+export function workerBrief({ prompt, agent, worker, peers = [], worktree, images = [] }: WorkerBriefInput): string {
   const others = peers.filter((name) => name !== worker)
   const header = [
     '[QingCode delegated task]',
@@ -31,6 +33,7 @@ export function workerBrief({ prompt, agent, worker, peers = [], worktree }: Wor
       ? 'You are in an isolated git worktree. Edit files here; the user reviews and applies the changes. Do not push.'
       : 'You are in the shared project directory. Keep changes to what the task needs.',
     'When done, reply with a short report: what you changed or found, how you verified it, and anything left open.',
+    ...(images.length ? ['', 'Images attached to this task (files on your machine; open them before you start):', ...images.map((path) => `- ${path}`)] : []),
     '',
     'Task:',
   ].join('\n')

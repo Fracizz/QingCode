@@ -1,4 +1,4 @@
-import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AGENTS, agentLabel, sessionKey } from '../agents'
@@ -114,10 +114,15 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const presets = settings?.agentPresets?.[targetId] ?? []
   const warning = pendingPreset && sessionAccessOptions(pendingPreset.agent).find((option) => option.mode === pendingPreset.accessMode)?.warning
 
+  // 离线时只能建本机对话草稿；只在终端运行的 Agent（如 Claude）此时不可新建。
+  const route = (agent: AgentKind) => connected ? newConversationRoute(settings, targetId, agent)
+    : AGENT_CAPABILITIES[agent].chat ? 'chat' as const : 'unavailable' as const
+
   async function create(agent: AgentKind, preset?: AgentPreset) {
     const app = useApp.getState()
     if (creation.current || !app.activeId) return
     // 电脑把该目标该 Agent 设为终端时改在项目终端里启动官方 CLI；预设只作用于对话。
+    if (!preset && !AGENT_CAPABILITIES[agent].chat && route(agent) !== 'terminal') return
     if (!preset && connected && newConversationRoute(settings, targetId, agent) === 'terminal') {
       launchTerminal(app.activeId, project, { kind: agent })
       onCreated()
@@ -175,7 +180,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           const reading = auth?.readings[agent]
           return (
             <button key={agent} type="button" className="qn-row qn-list-row w-full text-left"
-              disabled={creating} onClick={() => void create(agent)}>
+              disabled={creating || route(agent) === 'unavailable'} onClick={() => void create(agent)}>
               <span className="qn-row-copy">
                 <span className="qn-list-primary">{agentLabel(agent)} {agent === preferred && <span className="text-xs text-qn-muted">{t('默认')}</span>}</span>
                 {reason && <span className="qn-subtitle block">{translateMessage(reason)}</span>}
@@ -187,6 +192,9 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
                 {connected && newConversationRoute(settings, targetId, agent) === 'terminal' && <span className="qn-subtitle block">{t('在终端中打开')}</span>}
                 {connected && newConversationRoute(settings, targetId, agent) === 'fallback' && (
                   <span className="qn-subtitle block">{t('电脑未开启手机终端，将以对话打开')}</span>
+                )}
+                {route(agent) === 'unavailable' && (
+                  <span className="qn-subtitle block">{t('只在终端中运行，需连接电脑并开启手机终端')}</span>
                 )}
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
@@ -209,7 +217,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         <div className="qn-list-group">
           {presets.map((preset) => {
             const locked = preset.accessMode !== 'default' && project.trusted !== true
-            const unavailable = !agents.includes(preset.agent)
+            const unavailable = !agents.includes(preset.agent) || !AGENT_CAPABILITIES[preset.agent].chat
             return <button key={preset.id} type="button" className="qn-row qn-list-row w-full text-left"
               disabled={locked || unavailable || creating} onClick={() => {
                 if (sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.warning) setPendingPreset(preset)

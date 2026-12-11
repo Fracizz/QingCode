@@ -9,6 +9,9 @@ import { useProjects } from '../../store/projects'
 import { useUi } from '../../store/ui'
 import { TooltipProvider } from '../primitives'
 import { MainHeader } from './MainHeader'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it.each(['codex', 'claude', 'pi'] as const)('%s 点击刷新对话列表后，焦点回到菜单按钮且提示不重开', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

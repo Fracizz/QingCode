@@ -4,6 +4,9 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { serializeConnections } from './state'
 import { selectedAccessMode, selectedPlanReturn, selectedQueuedSends, useApp } from './store'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 type Msg = { id: string; method: string; params: Record<string, unknown> }
 

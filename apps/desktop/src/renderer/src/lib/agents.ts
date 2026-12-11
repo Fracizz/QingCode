@@ -1,4 +1,4 @@
-import { agentLabel, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentLabel, t, translateMessage } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 
 export { agentLabel, agentPlaceholder } from '@qn/codex-client'
@@ -83,6 +83,21 @@ export function preferredAgent(
     for (const agent of enabled) if (statuses[agent]?.state !== 'unavailable') return agent
   }
   return enabled[0] ?? DEFAULT_AGENT
+}
+
+/** 可用结构化对话的 Agent；只在终端运行官方 CLI 的 Agent（如 Claude）不进入草稿、侧聊。 */
+export function chatAgents(agents: readonly AgentKind[] = AGENTS): AgentKind[] {
+  return agents.filter((agent) => AGENT_CAPABILITIES[agent].chat)
+}
+
+/** 草稿使用的 Agent：只在可对话的 Agent 中选；目标上没有启用可对话的 Agent 时退回全部可对话 Agent 的首选。 */
+export function preferredChatAgent(
+  statuses: Partial<Record<AgentKind, AgentAvailability>> | undefined,
+  chosen?: AgentKind,
+  enabled: readonly AgentKind[] = AGENTS,
+): AgentKind {
+  const chat = chatAgents(enabled)
+  return preferredAgent(statuses, chosen, chat.length ? chat : chatAgents())
 }
 
 export function availabilityReason(agent: AgentKind, status: AgentAvailability | undefined): string {

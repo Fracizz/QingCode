@@ -193,6 +193,8 @@ export function archivedThreadKey(desktopId: string, targetId: string, thread: P
  */
 export function agentConversationMode(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' {
   if (!settings?.agentTerminals || !AGENT_CAPABILITIES[agent].terminalMode) return 'chat'
+  // 不提供对话的 Agent（如 Claude）一律在终端运行，电脑上存量的「对话」设置不再生效。
+  if (!AGENT_CAPABILITIES[agent].chat) return 'terminal'
   const mode = settings.agents[targetId]?.[agent]?.conversationMode ?? settings.conversationDefaults?.[agent]
   return mode === 'terminal' ? 'terminal' : 'chat'
 }

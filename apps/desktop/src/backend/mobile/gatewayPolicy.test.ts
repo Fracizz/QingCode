@@ -90,3 +90,19 @@ describe('手机 Agent 设置下发', () => {
     expect('terminalKeys' in mobileAgentsFromSettings({ agents: {}, terminalShortcuts: { keys: [], hidden: [], collapsed: false } })).toBe(false)
   })
 })
+
+it('手机可读派发任务并答复单次审批，参数只转发 decide 所需字段', () => {
+  expect(checkRpcWhitelist('delegation.list', undefined).ok).toBe(true)
+  expect(forwardRpcParams({ params: { anything: 1 } }, 'delegation.list')).toBeUndefined()
+  const params = { targetId: 'ssh1', id: 't1', requestId: '7', decision: 'accept', extra: 'x' }
+  expect(checkRpcWhitelist('delegation.decide', params).ok).toBe(true)
+  expect(forwardRpcParams({ params }, 'delegation.decide')).toEqual({ targetId: 'ssh1', id: 't1', requestId: '7', decision: 'accept' })
+  for (const patch of [{ decision: 'acceptForSession' }, { requestId: 7 }, { id: '' }]) {
+    expect(checkRpcWhitelist('delegation.decide', { ...params, ...patch })).toMatchObject({ ok: false, code: 'invalid_params' })
+  }
+  for (const method of ['delegation.start', 'delegation.stop', 'delegation.apply', 'delegation.saveSettings']) {
+    expect(checkRpcWhitelist(method, params)).toMatchObject({ ok: false, code: 'forbidden' })
+  }
+  const task = { id: 't1', status: 'waiting' }
+  expect(mobileEventFromRouter('delegation.changed', { task })).toEqual({ name: 'delegation.changed', payload: { task } })
+})

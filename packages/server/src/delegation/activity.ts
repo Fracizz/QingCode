@@ -79,7 +79,7 @@ const permissionText = (value: unknown): string => {
 }
 
 /**
- * 可由主控代批的工具审批：Codex 的命令与补丁、权限请求，Claude 的权限请求（经 v2 审批方法转换）。
+ * 可由主控代批的 app-server 工具审批：Codex 的命令、补丁与权限请求。
  * 提问和 MCP elicitation 不在其中，只能由用户回答。
  */
 export function approvalRequest(msg: Json): Approvable | undefined {

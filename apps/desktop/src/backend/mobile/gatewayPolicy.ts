@@ -69,7 +69,7 @@ function pickFields(value: JsonRecord, fields: readonly string[]): JsonRecord {
   return Object.fromEntries(fields.filter((key) => hasOwn(value, key)).map((key) => [key, value[key]]))
 }
 
-const FORWARDED_EVENTS = new Set(['target.state', 'target.enabled', 'target.removed', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
+const FORWARDED_EVENTS = new Set(['target.state', 'target.enabled', 'target.removed', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents', 'delegation.changed'])
 
 export type RpcWhitelistResult =
   | { ok: true; method: MobileRpcMethod }
@@ -85,6 +85,9 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   }
   if ((method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
     return { ok: false, code: 'invalid_params', message: '缺少目标' }
+  }
+  if (method === 'delegation.decide' && !validDelegationDecision(params)) {
+    return { ok: false, code: 'invalid_params', message: '审批参数无效' }
   }
   if (method === 'server.req') {
     if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
@@ -279,10 +282,18 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   } }
 }
 
+/** 手机只能答复单次批准或拒绝；任务归属与请求 id 由 backend 按执行方的最新状态核对。 */
+function validDelegationDecision(params: unknown): boolean {
+  return isRecord(params) && [params.targetId, params.id, params.requestId].every((value) => typeof value === 'string' && value !== '' && value.length <= 4096)
+    && (params.decision === 'accept' || params.decision === 'decline')
+}
+
 /** T14 的 agent 字段可能由原生桥放在 /rpc 顶层；补进目标方法的 params，不改 backend 类型。 */
 export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const params = body.params
   const agent = isAgentKind(body.agent) ? body.agent : undefined
+  if (method === 'delegation.list') return undefined
+  if (method === 'delegation.decide') return isRecord(params) ? pickFields(params, ['targetId', 'id', 'requestId', 'decision']) : {}
   if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive', 'agent', 'refresh', 'timeZone']) : {}
   // 手机只能指定目标，工具与来源固定为应用清单中的 ccusage。
   if (method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') return { id: isRecord(params) ? params.targetId : undefined }

@@ -1,5 +1,6 @@
 // 键为中文原文，值为英文。
 export default {
+  '这个 Agent 只在终端中运行官方 CLI，QingCode 不提供它的对话。请在终端中新建或续接会话。': 'This agent runs only as its official CLI in a terminal; QingCode has no chat for it. Start or resume the session in a terminal.',
   'ccusage 用量报表': 'ccusage usage reports',
   '优先读取所选目标机已安装的 ccusage，也可导入逐日 JSON 报表。': 'Read ccusage on the selected host or import a daily JSON report.',
   '未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。': 'No usable ccusage installation was found. Install ccusage to view {agent} usage history.',

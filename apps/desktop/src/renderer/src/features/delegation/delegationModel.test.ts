@@ -3,11 +3,11 @@ import type { DelegatedTask, DelegationCandidate } from '../../../../shared/back
 import {
   workerRowStatus,
   approvalWakeText, canApply, canReview, shouldWakeForApproval, candidateUsable, dispatchBlock, groupOf, MAX_DISPATCH_WORKERS, taskActivity, tasksForProject, tasksForTerminal, tasksForThread,
-  dispatchPromptTemplate, togglePick, traySummary, worktreeAvailable,
+  dispatchPromptTemplate, isPromptSkeleton, syncDivision, togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
   arrangeMessage, taskTitle, toggleCandidate, workerTaskTitle, workerThreadKeys,
-  ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskDetailRows, taskElapsed,
+  ALL, boardAttention, boardColumn, canOpenWorker, cardApproval, runsInTerminal, workerOpenLabel, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskDetailRows, taskElapsed,
 } from './delegationModel'
 
 const task = (patch: Partial<DelegatedTask> = {}): DelegatedTask => ({
@@ -144,11 +144,27 @@ describe('第三期：可视化派发', () => {
     expect(toggleCandidate([], 'a', [])).toEqual([])
   })
 
-  it('派发模板包含所选执行方和默认验收人，未选时保留通用分工行', () => {
-    expect(dispatchPromptTemplate(['10.90', '本机'])).toBe(
-      '任务：\n\n分工\n- 10.90：\n- 本机：\n\n验收人：发起人\n验收标准：',
-    )
-    expect(dispatchPromptTemplate([])).toContain('- 执行方：')
+  it('派发模板只有任务和分工两段', () => {
+    expect(dispatchPromptTemplate()).toBe('任务：\n\n分工：')
+    expect(dispatchPromptTemplate(['WinDev · Claude'])).toBe('任务：\n\n分工：\n- WinDev · Claude：')
+  })
+
+  it('选中执行方时追加分工行，取消时只删除未填写的行', () => {
+    const empty = dispatchPromptTemplate()
+    const one = syncDivision(empty, [], ['WinDev · Claude'])
+    expect(one).toBe('任务：\n\n分工：\n- WinDev · Claude：')
+    const two = syncDivision('任务：修 bug\n\n分工：\n- WinDev · Claude：前端\n\n验收：通过', ['WinDev · Claude'], ['WinDev · Claude', '本机 · Codex'])
+    expect(two).toBe('任务：修 bug\n\n分工：\n- WinDev · Claude：前端\n- 本机 · Codex：\n\n验收：通过')
+    expect(syncDivision(two, ['WinDev · Claude', '本机 · Codex'], ['WinDev · Claude'])).toBe('任务：修 bug\n\n分工：\n- WinDev · Claude：前端\n\n验收：通过')
+    // 已填写的行保留，没有分工段时补在末尾。
+    expect(syncDivision(two, ['WinDev · Claude', '本机 · Codex'], ['本机 · Codex'])).toBe(two)
+    expect(syncDivision('只写了任务', [], ['本机 · Codex'])).toBe('只写了任务\n\n分工：\n- 本机 · Codex：')
+  })
+
+  it('只有骨架的正文视为未填写', () => {
+    expect(isPromptSkeleton('任务：\n\n分工：\n- 本机 · Codex：', ['本机 · Codex'])).toBe(true)
+    expect(isPromptSkeleton('任务：修 bug\n\n分工：', [])).toBe(false)
+    expect(isPromptSkeleton('任务：\n\n分工：\n- 本机 · Codex：接口', ['本机 · Codex'])).toBe(false)
   })
 
   it('离线、无镜像、无 Agent 的候选不可选；独立工作区要求镜像是 Git 仓库', () => {
@@ -399,5 +415,29 @@ describe('任务卡悬浮明细', () => {
   it('失败显示错误，等待时动态标黄', () => {
     expect(taskDetailRows(task({ status: 'failed', error: 'boom' }), 1)[0]).toMatchObject({ key: 'error', tone: 'danger' })
     expect(taskDetailRows(task({ status: 'waiting' }), 1)[0]).toMatchObject({ key: 'activity', tone: 'warn' })
+  })
+})
+
+describe('终端执行方（Claude 只在终端运行）', () => {
+  const approval = { requestId: 7, kind: 'command' as const, summary: '$ make test' }
+
+  it('带终端 id 或 Agent 不提供对话时按终端执行方处理', () => {
+    expect(runsInTerminal(task({ agent: 'claude' }))).toBe(true)
+    expect(runsInTerminal(task({ agent: 'codex', termId: 'term-1' }))).toBe(true)
+    expect(runsInTerminal(task({ agent: 'codex' }))).toBe(false)
+    expect(workerOpenLabel(task({ agent: 'claude', termId: 'term-1' }))).toBe('打开执行方终端')
+    expect(workerOpenLabel(task({ agent: 'codex', status: 'waiting' }))).toBe('打开执行方对话处理审批')
+  })
+
+  it('有终端或会话才能打开执行方', () => {
+    expect(canOpenWorker(task({ agent: 'claude', termId: 'term-1', threadId: undefined }))).toBe(true)
+    expect(canOpenWorker(task({ agent: 'claude', threadId: 'sid' }))).toBe(true)
+    expect(canOpenWorker(task({ agent: 'claude' }))).toBe(false)
+  })
+
+  it('卡片上只为终端执行方显示批准 / 拒绝，对话执行方仍到对话页处理', () => {
+    expect(cardApproval(task({ agent: 'claude', termId: 'term-1', status: 'waiting', pendingApproval: approval }))).toEqual(approval)
+    expect(cardApproval(task({ agent: 'codex', status: 'waiting', pendingApproval: approval }))).toBeNull()
+    expect(cardApproval(task({ agent: 'claude', termId: 'term-1', status: 'running', pendingApproval: approval }))).toBeNull()
   })
 })

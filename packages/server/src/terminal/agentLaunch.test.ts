@@ -202,3 +202,34 @@ describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () 
     }
   })
 })
+
+describe('Claude 派发启动计划', () => {
+  const worker = {
+    args: ['--settings', '/hooks/settings.json'], env: {},
+    claudeWorker: { title: '派发：审核', model: 'sonnet', effort: 'high', access: 'default' as const },
+  }
+
+  it('用官方交互式参数创建会话并剔除父会话入口', () => {
+    const start = planAgentLaunch({ kind: 'claude' }, deps(), worker, '2.1.76')
+    expect(start.args[2]).toContain('exec env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT')
+    expect(start.args[2]).toContain('/home/u/.local/bin/claude --settings /hooks/settings.json --session-id 11111111-2222-3333-4444-555555555555 --model sonnet --effort high --permission-mode default')
+    expect(start.args[2]).toContain('--name=')
+    expect(start.args[2]).not.toMatch(/--mcp-config|--print| -p /)
+    expect(start.env).not.toHaveProperty('CLAUDE_CODE_ENTRYPOINT')
+    expect(Object.values(start.env)).toContain('派发：审核')
+    const old = planAgentLaunch({ kind: 'claude' }, deps(), worker, '2.1.75')
+    expect(old.args[2]).not.toContain('--name')
+  })
+
+  it('Windows 接续原会话，CLI 退出时结束 PTY，模型与强度为空时不传', () => {
+    const plan = planAgentLaunch({ kind: 'claude', from: 'old' }, deps({
+      platform: 'win32', resolveExecutable: () => 'C:\\bin\\claude.cmd',
+    }), {
+      ...worker, claudeWorker: { model: null, effort: null, access: 'auto' },
+    }, '2.1.341')
+    expect(plan.args).not.toContain('-NoExit')
+    expect(plan.args[2]).toContain("'Env:CLAUDE_CODE_ENTRYPOINT'")
+    expect(plan.args[2]).toContain("'--resume' 'old' '--permission-mode' 'auto'")
+    expect(plan.args[2]).not.toMatch(/--session-id|--model|--effort/)
+  })
+})

@@ -8,7 +8,7 @@ import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
-import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
+import { canContinueInTerminal, focusTerminal, launchTerminal, threadOpenRoute } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import {
@@ -222,6 +222,12 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     if (revealed) setRevealedDesktop(null)
     // 会话仍在终端里运行：转到该终端，不在对话里续用同一会话。
     else if (terminal && project && desktopId) focusTerminal(desktopId, project, terminal.termId)
+    // 不提供对话的 Agent（如 Claude）没有对话页，在终端里续接原会话。
+    else if (!AGENT_CAPABILITIES[thread.agent].chat) {
+      if (project && desktopId && threadOpenRoute(useApp.getState().agentSettings, thread.agent, false) === 'resume') {
+        launchTerminal(desktopId, project, { kind: thread.agent, from: thread.id }, thread.title)
+      } else toast(t('这个 Agent 只在终端中运行，请在电脑上开启手机终端后再打开。'), { tone: 'warn' })
+    }
     else if (!opening) onOpen()
   }
 
