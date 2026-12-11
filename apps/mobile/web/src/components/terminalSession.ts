@@ -14,6 +14,7 @@ import { createTerminalWebgl } from '../terminalGpu'
 import { readTerminalFont } from '../terminalPreferences'
 import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
 import { attachTerminalScrollbar } from './terminalScrollbar'
+import { attachTerminalTouchScroll, dispatchTerminalWheel, programScrollMode, type ProgramScrollMode } from './terminalScrollInput'
 import type { Project } from '../types'
 
 const encoder = new TextEncoder()
@@ -33,7 +34,7 @@ export type TerminalStatus = {
 }
 
 /** reading：正在翻看历史（不在底部）；revealed：刚手动滑动过；atTop：已到最早的输出。 */
-export type TerminalScrollState = { reading: boolean; revealed: boolean; atTop: boolean }
+export type TerminalScrollState = { reading: boolean; revealed: boolean; atTop: boolean; program: ProgramScrollMode | null }
 
 export type TerminalControls = {
   focus: () => void
@@ -46,6 +47,8 @@ export type TerminalControls = {
   setFont: (size: number) => void
   scrollToBottom: () => void
   scrollToTop: () => void
+  scrollProgram: (lines: number) => void
+  pageProgram: (direction: -1 | 1) => void
   attach: () => void
   online: (connected: boolean) => void
 }
@@ -126,9 +129,11 @@ export function mountTerminal(
 
   const update = (patch: Partial<TerminalStatus>) => {
     if (disposed) return
+    const writableChanged = patch.writable !== undefined && patch.writable !== status.writable
     status = { ...status, ...patch }
     terminal.options.disableStdin = !status.writable
     onStatus(status)
+    if (writableChanged) updateScroll()
   }
   const rpc = <T,>(method: 'attach' | 'write' | 'resize' | 'detach', params: Record<string, unknown> = {}) =>
     projectRpc<T>(project, `mobile.term.${method}`, { termId, ...params }, desktopId)
@@ -285,16 +290,51 @@ export function mountTerminal(
       update({ error: payload.message })
     }
   })
-  const keyboard = terminal.onData((text) => void write(encoder.encode(text)))
-  const binary = terminal.onBinary((text) => void write(Uint8Array.from(text, (character) => character.charCodeAt(0))))
+  const screen = host.querySelector<HTMLElement>('.xterm-screen')
+  const getProgramMode = () => programScrollMode(terminal, status.writable)
+  let wheelBytes: number[] | null = null
+  let scrollInFlight = false
+  const sendInput = (bytes: Uint8Array) => {
+    if (wheelBytes) wheelBytes.push(...bytes)
+    else void write(bytes)
+  }
+  const keyboard = terminal.onData((text) => sendInput(encoder.encode(text)))
+  const binary = terminal.onBinary((text) => sendInput(Uint8Array.from(text, (character) => character.charCodeAt(0))))
+
+  const sendProgramScroll = (mode: ProgramScrollMode, lines: number, point?: { x: number; y: number }, continuous = true) => {
+    if (!lines || disposed || mode !== getProgramMode() || (continuous && scrollInFlight)) return
+    let bytes: Uint8Array
+    if (mode === 'page') {
+      bytes = encoder.encode(lines < 0 ? '\x1b[5~' : '\x1b[6~')
+    } else {
+      if (!screen) return
+      const rect = screen.getBoundingClientRect()
+      if (!rect.width || !rect.height) return
+      // 合并同一批滚轮上报，连续手势只保留一个在途请求，松手后不会继续补发积压的滚动。
+      wheelBytes = []
+      try {
+        dispatchTerminalWheel(screen, lines, point?.x ?? rect.left + rect.width * 0.4, point?.y ?? rect.top + rect.height * 0.4)
+        bytes = Uint8Array.from(wheelBytes)
+      } finally {
+        wheelBytes = null
+      }
+    }
+    if (!bytes.length) return
+    if (!continuous) {
+      void write(bytes)
+      return
+    }
+    scrollInFlight = true
+    void write(bytes).finally(() => { scrollInFlight = false })
+  }
   /*
    * 滚动交互取自旧版 Android 终端：右侧可拖动的粗滑块 + 一键到顶 / 到底。
-   * 只在翻看历史或手指刚滑过时显示，输出持续刷新但用户没动时不打扰；全屏程序（无历史）不显示。
+   * 本地历史控件只在翻看历史或刚滑动时显示。程序接管滚动时，改用右侧翻页与变速滑块。
    */
   const scrollbar = attachTerminalScrollbar(host.parentElement ?? host, {
     metrics: () => {
       const buffer = terminal.buffer.active
-      if (buffer.type !== 'normal' || !buffer.baseY) return null
+      if (getProgramMode() || buffer.type !== 'normal' || !buffer.baseY) return null
       return { total: buffer.baseY + terminal.rows, visible: terminal.rows, offset: buffer.viewportY }
     },
     scrollTo: (line) => terminal.scrollToLine(line),
@@ -305,11 +345,17 @@ export function mountTerminal(
   let lastScroll = ''
   const updateScroll = () => {
     const buffer = terminal.buffer.active
-    const hasHistory = buffer.type === 'normal' && buffer.baseY > 0
-    const state = { reading: buffer.viewportY < buffer.baseY, revealed: hasHistory && (revealed || scrollbar.dragging()), atTop: buffer.viewportY === 0 }
+    const program = getProgramMode()
+    const hasHistory = !program && buffer.type === 'normal' && buffer.baseY > 0
+    const state = {
+      reading: hasHistory && buffer.viewportY < buffer.baseY,
+      revealed: hasHistory && (revealed || scrollbar.dragging()),
+      atTop: buffer.viewportY === 0,
+      program,
+    }
     scrollbar.update(state.reading || state.revealed)
     // 输出刷新时 onWriteParsed 很频繁，状态没变就不触发 React 更新。
-    const key = `${state.reading}${state.revealed}${state.atTop}`
+    const key = `${state.reading}${state.revealed}${state.atTop}${program}`
     if (key === lastScroll) return
     lastScroll = key
     onScroll(state)
@@ -321,11 +367,25 @@ export function mountTerminal(
     revealTimer = setTimeout(() => { revealed = false; if (!disposed) updateScroll() }, SCROLL_REVEAL_MS)
     updateScroll()
   }
-  host.addEventListener('touchmove', reveal, { passive: true })
+  const touchScroll = screen && attachTerminalTouchScroll(
+    screen,
+    () => getProgramMode() ?? (terminal.buffer.active.baseY > 0 ? 'local' : null),
+    (mode, lines, x, y) => {
+      if (mode === 'local') {
+        reveal()
+        terminal.scrollLines(lines)
+      } else sendProgramScroll(mode, lines, { x, y })
+    },
+    () => terminal.rows,
+  )
   host.addEventListener('wheel', reveal, { passive: true })
   const scroll = terminal.onScroll(updateScroll)
+  const resized = terminal.onResize(updateScroll)
   const parsed = terminal.onWriteParsed(updateScroll)
-  const observer = new ResizeObserver(scheduleFit)
+  const observer = new ResizeObserver(() => {
+    scheduleFit()
+    updateScroll()
+  })
   observer.observe(host)
 
   const api: TerminalControls = {
@@ -360,6 +420,11 @@ export function mountTerminal(
     },
     scrollToBottom: () => terminal.scrollToBottom(),
     scrollToTop: () => terminal.scrollToTop(),
+    scrollProgram: (lines) => sendProgramScroll('wheel', lines),
+    pageProgram: (direction) => {
+      const mode = getProgramMode()
+      if (mode) sendProgramScroll(mode, direction * Math.max(3, Math.round(terminal.rows / 3)), undefined, false)
+    },
     attach,
     online: (connected) => {
       if (online === connected) return
@@ -382,9 +447,10 @@ export function mountTerminal(
     keyboard.dispose()
     binary.dispose()
     scroll.dispose()
+    resized.dispose()
     parsed.dispose()
     clearTimeout(revealTimer)
-    host.removeEventListener('touchmove', reveal)
+    touchScroll?.()
     host.removeEventListener('wheel', reveal)
     scrollbar.dispose()
     unsubscribeGpu()

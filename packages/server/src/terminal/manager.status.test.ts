@@ -379,6 +379,17 @@ describe('Claude 状态 Hook', () => {
     expect(c.activity().at(-1)?.status).toEqual({ state: 'idle', source: 'output' })
   })
 
+  it('Claude 分支启动复用 Hook 探测到的版本，向 CLI 提供新名称', async () => {
+    const { manager, versions } = hookManager()
+    const forkName = '启动计划（分支）'
+    const opened = await manager.open(req({ agent: { kind: 'claude', from: 'old', fork: true, forkName } }), makeCtx(1).ctx)
+    expect(versions).toEqual(['2.1.337'])
+    expect(opened.agent).toEqual({ kind: 'claude', sessionId: 'session-1', from: 'old', fork: true, forkName })
+    expect(ptys[0]!.options.args.at(-1)).toContain('--name=')
+    expect(ptys[0]!.options.env.QINGCODE_TERMINAL_FORK_NAME).toBe(forkName)
+    manager.shutdown()
+  })
+
   it('运行中按 Esc、标题转为空闲后回到空闲', async () => {
     const { manager, handlers } = hookManager()
     const c = makeCtx(1)

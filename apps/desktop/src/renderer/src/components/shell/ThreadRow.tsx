@@ -393,7 +393,7 @@ export const ThreadRow = memo(function ThreadRow({
     // 来自终端、CLI 已退出的会话在对话页只读，没有进程在写，直接续接原会话。
     openAgentTerminal(targetId, projectCwd ?? thread.cwd, ranInTerminal && !running
       ? { kind: thread.agent, from: thread.id }
-      : terminalResumeRequest(thread.agent, thread.id, { terminalMode, inChat }))
+      : terminalResumeRequest(thread.agent, thread.id, { terminalMode, inChat }), thread.title)
   }
 
   // 终端对话（终端仍在运行，或会话由终端里的 CLI 写出）的分支也开在新终端里，
@@ -402,7 +402,7 @@ export const ThreadRow = memo(function ThreadRow({
   const branchInTerminal = terminalConversation && capabilities.terminalMode
   const branch = (): void => {
     onActivate()
-    if (branchInTerminal) openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true })
+    if (branchInTerminal) openAgentTerminal(targetId, projectCwd ?? thread.cwd, { kind: thread.agent, from: thread.id, fork: true }, thread.title)
     else void forkThread(thread.id, thread.agent)
   }
 

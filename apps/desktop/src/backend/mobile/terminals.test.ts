@@ -100,8 +100,12 @@ describe('手机终端对话模式', () => {
     const mobile = new MobileTerminals()
     mobile.setEnabled(true)
     const { invoke, calls } = fakeTarget({ agents: { local: { claude: { enabled: true, path: '/opt/claude', configDir: '/cfg' } } } })
-    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'abc', fork: true, runtime: { claudePath: '/evil' } } })
-    expect(calls[0]!.params.agent).toEqual({ kind: 'claude', from: 'abc', fork: true, runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' } })
+    await mobile.run(invoke, 'a', 'mobile.term.open', {
+      ...request, agent: { kind: 'claude', from: 'abc', fork: true, forkName: '排查（分支）', runtime: { claudePath: '/evil' } },
+    })
+    expect(calls[0]!.params.agent).toEqual({
+      kind: 'claude', from: 'abc', fork: true, forkName: '排查（分支）', runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' },
+    })
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'a;b' } })).rejects.toMatchObject({ code: 'invalid_params' })
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
   })

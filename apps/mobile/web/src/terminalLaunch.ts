@@ -1,11 +1,12 @@
 // 手机端「在终端中打开 Agent」的请求：新建对话按默认方式改走终端、对话里「在终端中继续」都经这里，
 // 由根组件 TerminalLauncher 打开全屏终端页，避免依赖某个页面恰好挂载了项目工具。
-import { AGENT_CAPABILITIES } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, terminalForkTitle } from '@qn/codex-client'
+import type { TermAgentLaunch } from '@qn/protocol'
 import { create } from 'zustand'
 import { agentConversationMode, type MobileAgentSettings } from './agents'
 import type { AgentKind, Project } from './types'
 
-export type MobileTerminalLaunch = { kind: AgentKind; from?: string; fork?: boolean }
+export type MobileTerminalLaunch = Omit<TermAgentLaunch, 'runtime'>
 
 type LaunchState = {
   request: { desktopId: string; project: Project; launch?: MobileTerminalLaunch; focus?: string; id: number } | null
@@ -16,8 +17,9 @@ export const useTerminalLaunch = create<LaunchState>(() => ({ request: null }))
 let nextId = 0
 
 /** 打开项目终端页；带 launch 时在其中新建该 Agent 的终端。 */
-export function launchTerminal(desktopId: string, project: Project, launch?: MobileTerminalLaunch): void {
-  useTerminalLaunch.setState({ request: { desktopId, project, launch, id: ++nextId } })
+export function launchTerminal(desktopId: string, project: Project, launch?: MobileTerminalLaunch, sourceTitle?: string): void {
+  const forkName = launch?.fork && AGENT_CAPABILITIES[launch.kind].terminalForkNameSince ? terminalForkTitle(sourceTitle) : undefined
+  useTerminalLaunch.setState({ request: { desktopId, project, launch: launch && forkName ? { ...launch, forkName } : launch, id: ++nextId } })
 }
 
 /** 打开项目终端页并选中已有终端：在终端里运行的会话从对话列表或对话页转到这里。 */

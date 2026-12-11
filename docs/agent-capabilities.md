@@ -42,6 +42,7 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 和 pi 沿用各自的 
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude、pi 由 daemon 记录 |
 | 永久删除（仅桌面） | ✓ | ✓ | ✗ | Claude：SDK `deleteSession`；pi RPC 文档没有删除命令 |
 | 重命名 | ✓ | ✓ | ✓ | Claude：SDK `renameSession`；pi：`set_session_name`，会启动会话进程 |
+| 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
 | 分支（fork） | ✓ | ✓ | ✓ | pi 通过公开会话头识别分支来源，并向两端同步 |
 | 电脑版侧聊 | ✓ 持久分支 | ✓ 临时分支 | ✓ 持久分支 | Claude 使用[官方 SDK](https://code.claude.com/docs/en/agent-sdk/sessions) 的 `forkSession` 按已保存的消息边界创建分支，pi 使用官方 RPC `fork` 或 `clone`。两者继承至最近已结束的轮次，首轮未结束时退回附带摘录的临时会话，重启后打开侧聊可接回持久分支。关闭时可保留在会话列表继续，或移除分支（Claude 删除，pi 无删除能力改为归档） |
 | 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话重发。可回退时 Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options)。中断后缺少回退边界或使用临时侧聊时，可编辑后在原会话开启新一轮 |
