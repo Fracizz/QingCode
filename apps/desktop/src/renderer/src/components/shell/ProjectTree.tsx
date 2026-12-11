@@ -531,6 +531,15 @@ function ProjectRow({
                 {t('信任项目')}
               </MenuItem>
             )}
+            {!project.group && (
+              <MenuItem
+                icon={<FolderTree size={14} />}
+                data-qn-tip={t('选择同一主机上的其他项目，一起组成项目组')}
+                onSelect={() => useUi.getState().requestProjectGroup(project.targetId, project.path)}
+              >
+                {t('组成项目组…')}
+              </MenuItem>
+            )}
             {project.groupId && (
               <MenuItem icon={<FolderOutput size={14} />} data-qn-tip={t('项目保留，回到顶层显示')} onSelect={() => void leaveGroup(project)}>
                 {t('移出项目组')}
