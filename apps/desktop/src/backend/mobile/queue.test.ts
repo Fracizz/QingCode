@@ -169,7 +169,6 @@ describe('锁屏排队代发', () => {
     relay.interruptAgent('local', 'claude')
     relay.put('late-phone', address, item('c'), true, 'stopping')
     relay.onNotification('local', 'codex', completed('codex-turn'))
-    relay.onNotification('local', 'claude', completed('new-turn'), 11)
     await flush()
     expect(send).toHaveBeenCalledOnce()
     await expect(relay.take('phone')).resolves.toEqual([
@@ -177,6 +176,20 @@ describe('锁屏排队代发', () => {
       { ...other, sentIds: ['b'] },
     ])
     await expect(relay.take('late-phone')).resolves.toEqual([{ ...address, sentIds: [], error: RELAY_TURN_FAILED }])
+  })
+
+  it('上一轮中断暂停后，之后有一轮正常完成时恢复代发', async () => {
+    const send = vi.fn(async () => reply('next'))
+    const { relay } = setup(send)
+    relay.onNotification('local', 'claude', started('stopping'), 1)
+    relay.put('phone', address, item('a'), true, 'stopping')
+    relay.onNotification('local', 'claude', completed('stopping', 'interrupted'), 2)
+    await flush()
+    expect(send).not.toHaveBeenCalled()
+    relay.onNotification('local', 'claude', started('direct'), 3)
+    relay.onNotification('local', 'claude', completed('direct'), 4)
+    await flush()
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it('空闲时立即发送；回包前已结束的轮次不会卡住后续消息', async () => {

@@ -24,3 +24,10 @@ it('会话名去掉模板前缀并跳过空行', () => {
   expect(workerThreadTitle('任务：新增订单导出')).toBe('派发：新增订单导出')
   expect(workerThreadTitle('很'.repeat(50))).toBe(`派发：${'很'.repeat(40)}…`)
 })
+
+it('lists attached image paths before the task text', () => {
+  const text = workerBrief({ prompt: '看图修样式', agent: 'codex', worker: 'A', worktree: true, images: ['/work/.qingcode/terminal-paste/1/a.png'] })
+  expect(text).toContain('Images attached to this task')
+  expect(text.indexOf('- /work/.qingcode/terminal-paste/1/a.png')).toBeLessThan(text.indexOf('Task:'))
+  expect(workerBrief({ prompt: 'x', agent: 'codex', worker: 'A', worktree: true })).not.toContain('Images attached')
+})

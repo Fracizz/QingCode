@@ -20,8 +20,9 @@ import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { openSettings } from '../settings/dialogState'
 import {
-  ALL, boardProjectKey, boardTasks, groupOf, reviewEntry, taskActivity, taskElapsed, type BoardColumn, type BoardFilter,
+  ALL, boardProjectKey, boardTasks, canOpenWorker, groupOf, reviewEntry, taskActivity, taskElapsed, workerOpenLabel, type BoardColumn, type BoardFilter,
 } from './delegationModel'
+import { CardApproval } from './CardApproval'
 import { openOriginConversation, openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
@@ -171,7 +172,7 @@ function BoardCard({ task, tasks, now, project, worker }: {
       waiting ? 'border-qn-warn/60' : 'border-qn-card-divider', task.dismissed && 'opacity-70')}>
       {/* 卡片上半部（执行方、项目、任务、动态与统计）是悬浮详情的触发区；点击打开执行方对话，底部操作按钮不在其中。 */}
       <TaskHoverCard task={task} workerName={worker} groupSize={group.length} disabled={asking} side="right" trigger={
-        <div {...cardBodyProps(task.threadId ? () => openWorkerThread(task) : undefined, t('打开执行方对话'))}
+        <div {...cardBodyProps(canOpenWorker(task) ? () => openWorkerThread(task) : undefined, workerOpenLabel(task))}
           className="-mx-1.5 -mt-1 min-w-0 rounded-md px-1.5 pb-0.5 pt-1 outline-none hover:bg-qn-hover/60 focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
           <div className="flex min-w-0 items-center gap-1.5">
             <DelegationStatusIcon status={task.status} />
@@ -204,6 +205,7 @@ function BoardCard({ task, tasks, now, project, worker }: {
           )}
         </div>
       } />
+      <CardApproval task={task} className="mt-2" />
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {entry && (
           <button type="button" className={cn('inline-flex items-center gap-1 px-2 py-0.5 text-ui-xs', entry === 'review' && !task.applied ? 'qn-button' : 'qn-button-subtle')}
@@ -212,8 +214,8 @@ function BoardCard({ task, tasks, now, project, worker }: {
           </button>
         )}
         <span className="flex-1" />
-        {task.threadId && (
-          <IconButton size="sm" label={waiting ? t('打开执行方对话处理审批') : t('打开执行方对话')} onClick={() => openWorkerThread(task)}>
+        {canOpenWorker(task) && (
+          <IconButton size="sm" label={workerOpenLabel(task)} onClick={() => openWorkerThread(task)}>
             <SquareArrowOutUpRight size={13} />
           </IconButton>
         )}

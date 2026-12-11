@@ -1,5 +1,5 @@
 // 跨目标派发（T55）的纯逻辑：设置编辑、任务排序与唤醒主控的判断和文案。
-import { defaultDelegationAccess, delegationAccessModes, isTerminalDelegationStatus, type AgentKind, type DelegationApprovalKind, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
+import { AGENT_CAPABILITIES, defaultDelegationAccess, delegationAccessModes, isTerminalDelegationStatus, type AgentKind, type DelegationApprovalKind, type DelegationPendingApproval, type DelegationStage, type ScheduleAccessMode } from '@qn/protocol'
 import { formatDuration, projectPathKey, t } from '@qn/codex-client'
 import type { DelegatedTask, DelegationCandidate, DelegationReviewFile, DelegationSettings, DelegationWorker } from '../../../../shared/backendApi'
 
@@ -132,17 +132,50 @@ export type DispatchPick = { targetId: string; agent: AgentKind }
 
 export const pickKey = ({ targetId, agent }: DispatchPick): string => `${targetId}\u0000${agent}`
 
-export function dispatchPromptTemplate(workerNames: readonly string[]): string {
-  const names = workerNames.length ? workerNames : [t('执行方')]
-  return [
-    t('任务：'),
-    '',
-    t('分工'),
-    ...names.map((worker) => t('- {worker}：', { worker })),
-    '',
-    t('验收人：发起人'),
-    t('验收标准：'),
-  ].join('\n')
+/** 任务框的初始骨架：任务和分工两段，分工行随所选执行方自动增减。 */
+export function dispatchPromptTemplate(workerNames: readonly string[] = []): string {
+  return [t('任务：').trimEnd(), '', t('分工：').trimEnd(), ...workerNames.map(divisionLine)].join('\n')
+}
+
+const divisionLine = (worker: string) => t('- {worker}：', { worker }).trimEnd()
+const stripColon = (line: string) => line.trim().replace(/[:：]$/, '').trim()
+const isDivisionHeading = (line: string) => {
+  const text = stripColon(line)
+  return text === '分工' || text === stripColon(t('分工：')) // i18n-ignore: 匹配用户可能手写的中文标题
+}
+
+/**
+ * 执行方选择变化时同步分工段：新选的追加一行「- 称呼：」便于填写，取消的只删还没填内容的行，
+ * 已写了内容的行保留给用户自己处理。没有分工段时在末尾补上。
+ */
+export function syncDivision(prompt: string, previous: readonly string[], next: readonly string[]): string {
+  const removed = new Set(previous.filter((label) => !next.includes(label)).map(divisionLine))
+  const lines = prompt.split('\n').filter((line) => !removed.has(line.trim()))
+  const present = (label: string) => lines.some((line) => {
+    const text = line.trim()
+    return text === divisionLine(label) || text.startsWith(`- ${label}:`) || text.startsWith(`- ${label}：`)
+  })
+  const added = next.filter((label) => !previous.includes(label) && !present(label)).map(divisionLine)
+  if (!added.length) return lines.join('\n')
+  const heading = lines.findIndex(isDivisionHeading)
+  if (heading < 0) {
+    const body = lines.join('\n').trimEnd()
+    return [...(body ? [body, ''] : []), t('分工：').trimEnd(), ...added].join('\n')
+  }
+  // 插在分工段（标题后连续的非空行）末尾。
+  let end = heading + 1
+  while (end < lines.length && lines[end]!.trim()) end++
+  lines.splice(end, 0, ...added)
+  return lines.join('\n')
+}
+
+/** 正文只有骨架（任务、分工标题和所选执行方的空分工行）时视为未填写。 */
+export function isPromptSkeleton(prompt: string, labels: readonly string[]): boolean {
+  const empty = new Set(labels.map(divisionLine))
+  return prompt.split('\n').every((line) => {
+    const text = line.trim()
+    return !text || stripColon(text) === '任务' || stripColon(text) === stripColon(t('任务：')) || isDivisionHeading(text) || empty.has(text) // i18n-ignore: 匹配中文骨架标题
+  })
 }
 
 /** 列表与卡片上的任务名：取第一行有内容的文字，去掉模板里的「任务：」前缀。 */
@@ -151,7 +184,7 @@ export function taskTitle(prompt: string, title?: string): string {
   return prompt.split(/\r?\n/).map((line) => line.trim().replace(/^(?:任务|Task)\s*[:：]\s*/i, '').trim()).find(Boolean) ?? prompt.trim()
 }
 
-export type ArrangeWorker = { label: string; targetId: string; agent: AgentKind; cwd: string; model?: string; effort?: string }
+export type ArrangeWorker = { label: string; targetId: string; agent: AgentKind; cwd: string; model?: string; effort?: string; serviceTier?: string }
 
 /**
  * 「交给当前对话安排」发给主控的消息：主控看得到对话上下文，由它为每个执行方各写一份说明再用派发工具派出，
@@ -169,18 +202,21 @@ export function arrangeMessage({ prompt, workers, worktree, base }: {
   return [
     t('请用 QingCode 派发工具把下面的任务交给指定的执行方。结合我们当前对话的上下文，为每个执行方单独写一份完整的任务说明：只写它负责的部分、必要背景、涉及的文件和验收标准，不要把别人的分工发给它。派发后等待结果，汇总给我。'),
     '',
-    t('任务：'),
+    // 任务框自带「任务：」骨架时不再重复标题。
+    ...(/^(?:任务|Task)\s*[:：]/i.test(prompt.trim()) ? [] : [t('任务：').trimEnd()]),
     prompt.trim(),
     '',
     t('执行方：'),
-    ...workers.map(({ label, targetId, agent, cwd, model, effort }) => {
+    ...workers.map(({ label, targetId, agent, cwd, model, effort, serviceTier }) => {
       // 用户在对话框里指定的模型和推理强度要原样转给派发工具，未指定时由执行方按自身配置。
       const options = model ? [effort ? t('模型 {model}，推理强度 {effort}', { model, effort }) : t('模型 {model}', { model })] : []
+      if (serviceTier) options.push(t('速度档位 {tier}', { tier: serviceTier }))
       return t('- {label}（目标 {target}，Agent {agent}，目录 {cwd}，{place}）', {
         label, target: targetId, agent, cwd, place: [...options, place].join(t('，')),
       })
     }),
     ...(workers.some(({ model }) => model) ? [t('指定了模型或推理强度的执行方，派发时请原样传入对应参数。')] : []),
+    ...(workers.some(({ serviceTier }) => serviceTier) ? [t('指定了速度档位的执行方，派发时请把档位 ID 原样传给 serviceTier（CLI 为 --service-tier）。')] : []),
     // 基线已由桌面传到各执行方；主控不带基线会按执行方自己的 HEAD 建工作区，补丁就对不上。
     ...(worktree && base ? [t('独立工作区派发时请带上基线 {base}，执行方仓库已有这个提交。', { base })] : []),
   ].join('\n')
@@ -441,6 +477,26 @@ export function dispatchErrorText(code: string | undefined): string | null {
     case 'git_missing': return t('执行方没有安装 Git，无法建立独立工作区')
     default: return null
   }
+}
+
+/** 执行方运行在终端里：终端还在，或 Agent 不提供对话（如 Claude）。这类执行方打开终端，审批在卡片上答复。 */
+export function runsInTerminal(task: Pick<DelegatedTask, 'agent' | 'termId'>): boolean {
+  return !!task.termId || !AGENT_CAPABILITIES[task.agent].chat
+}
+
+/** 卡片与子行能否打开执行方：终端在跑，或有会话可在对话页或终端里打开。 */
+export function canOpenWorker(task: Pick<DelegatedTask, 'termId' | 'threadId'>): boolean {
+  return !!task.termId || !!task.threadId
+}
+
+export function workerOpenLabel(task: Pick<DelegatedTask, 'agent' | 'termId' | 'status'>): string {
+  if (runsInTerminal(task)) return t('打开执行方终端')
+  return task.status === 'waiting' ? t('打开执行方对话处理审批') : t('打开执行方对话')
+}
+
+/** 卡片上可直接批准或拒绝的审批：只给终端执行方，对话执行方仍到对话页处理。 */
+export function cardApproval(task: Pick<DelegatedTask, 'agent' | 'termId' | 'status' | 'pendingApproval'>): DelegationPendingApproval | null {
+  return task.status === 'waiting' && task.pendingApproval && runsInTerminal(task) ? task.pendingApproval : null
 }
 
 export function approvalKindLabel(kind: DelegationApprovalKind): string {

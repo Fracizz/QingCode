@@ -13,6 +13,9 @@ import { defaultAgentFor, displayedAccessMode, selectedAccessMode, selectedCompa
 import { EventStreamController } from './transport'
 import type { AgentKind, ProbeResult, Project } from './types'
 import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useWorkspace } from './workspace'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 

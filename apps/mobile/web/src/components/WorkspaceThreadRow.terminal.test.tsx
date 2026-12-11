@@ -38,11 +38,13 @@ it('会话在 Agent 终端里运行时标出终端并转到该终端，不按对
     expect(onOpen).not.toHaveBeenCalled()
     expect(useTerminalLaunch.getState().request).toMatchObject({ desktopId: 'desktop', project, focus: 'term-1' })
 
-    // 终端结束后恢复按对话打开。
+    // 终端结束后：Claude 只在终端运行，点按在终端里续接原会话，仍不按对话打开。
     await act(() => publishProjectTerminals('desktop', project, []))
     expect(host.querySelector('[aria-label="在终端中运行，点按转到终端"]')).toBeNull()
+    useApp.setState({ agentSettings: { defaultAgent: 'codex', defaultAgents: {}, agents: {}, agentTerminals: true, terminalEnabled: true } as never })
     await act(() => host.querySelector<HTMLButtonElement>('.qn-thread-content')!.click())
-    expect(onOpen).toHaveBeenCalledOnce()
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(useTerminalLaunch.getState().request).toMatchObject({ desktopId: 'desktop', project, launch: { kind: 'claude', from: 'session' } })
   } finally {
     act(() => root.unmount())
     host.remove()

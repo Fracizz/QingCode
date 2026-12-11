@@ -9,7 +9,7 @@ import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/cod
 import { describeCodexOpenError, friendlyError } from '../lib/errors'
 import {
   agentLabel, AGENTS, classifyAgentOpenError, DEFAULT_AGENT, emptyAgentStatus, exitedAgentOf,
-  preferredAgent, sessionKey, type AgentAvailability,
+  preferredAgent, preferredChatAgent, sessionKey, type AgentAvailability,
 } from '../lib/agents'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
@@ -92,6 +92,16 @@ export function createCodexSessions({ get, set }: CodexStore, {
   const defaultFor = (targetId: string): AgentKind => {
     const { settings } = useSettings.getState()
     return preferredAgent(
+      get().agents[targetId],
+      settings.defaultAgents[targetId],
+      AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
+    )
+  }
+
+  /** 草稿（对话）里的 Agent：默认 Agent 只能在终端运行时（如 Claude），草稿退回可对话的 Agent。 */
+  const draftFor = (targetId: string): AgentKind => {
+    const { settings } = useSettings.getState()
+    return preferredChatAgent(
       get().agents[targetId],
       settings.defaultAgents[targetId],
       AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
@@ -370,7 +380,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       await Promise.all(AGENTS.map((agent) => probeAgent(targetId, agent, force)))
       set((state) => {
         if (state.currentTargetId !== targetId || state.currentThreadId) return state
-        const nextAgent = defaultFor(targetId)
+        const nextAgent = draftFor(targetId)
         if (state.currentAgent === nextAgent) return state
         const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
         if (state.sending && !unavailable) return state
@@ -587,6 +597,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
-  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgent, probeAgents,
+  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, draftFor, configDirFor, probeAgent, probeAgents,
     interruptFor, requireThreadSession, withSession, init }
 }

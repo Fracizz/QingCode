@@ -5,6 +5,9 @@ import { serializeConnections } from './state'
 import { useApp } from './store'
 import { releaseEventStream } from './store/desktopConnection'
 import type { AgentKind } from './types'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重连期间打开', async () => {
   const gateway = createGateway()

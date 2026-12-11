@@ -210,7 +210,8 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     'promoteSideChat'> = {
     openSideChat: (quote) => {
       const state = get()
-      if (!state.currentTargetId || !state.currentThreadId) return
+      // 侧聊沿用主聊的 Agent；不提供对话的 Agent（如 Claude）没有侧聊。
+      if (!state.currentTargetId || !state.currentThreadId || !AGENT_CAPABILITIES[state.currentAgent].chat) return
       const chat = { targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId }
       if (isOpeningChat(state, chat) || changingParentThreads.has(pendingSendKey(chat))) return
       const key = currentChatKey(state)

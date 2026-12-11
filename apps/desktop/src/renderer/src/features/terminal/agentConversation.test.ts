@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
-import { prefersTerminal, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId } from './agentConversation'
+import { openThreadInTerminal, prefersTerminal, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId, threadOpensInTerminal } from './agentConversation'
+import { useAgentTerminals } from './agentTerminals'
+import { useTerminalDock } from './dockState'
 
 describe('终端对话入口', () => {
   const settings = mergeAppSettings(defaultAppSettings(), {
@@ -12,8 +14,33 @@ describe('终端对话入口', () => {
     // 未设置时 Claude 默认走终端，Codex 默认对话。
     expect(prefersTerminal(settings, 'local', 'claude')).toBe(true)
     expect(prefersTerminal(settings, 'ssh1', 'codex')).toBe(false)
-    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'chat' } } } })
-    expect(prefersTerminal(chat, 'local', 'claude')).toBe(false)
+    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'chat' }, pi: { conversationMode: 'terminal' } } } })
+    // Claude 不提供对话：存量的「对话」设置按终端处理；可对话的 Agent 仍按设置。
+    expect(prefersTerminal(chat, 'local', 'claude')).toBe(true)
+    expect(prefersTerminal(chat, 'local', 'pi')).toBe(true)
+    expect(prefersTerminal(chat, 'local', 'codex')).toBe(false)
+  })
+
+  it('不提供对话的 Agent 的会话一律在终端打开', () => {
+    expect(threadOpensInTerminal('claude')).toBe(true)
+    expect(threadOpensInTerminal('codex')).toBe(false)
+    expect(threadOpensInTerminal('pi')).toBe(false)
+  })
+
+  it('已有会话：终端在跑时切过去，否则按原 id 续接', () => {
+    const focus = vi.fn()
+    const openNew = vi.fn()
+    useTerminalDock.setState({ focus, openNew })
+    useAgentTerminals.setState({ links: { ssh1: { 'claude:live': { termId: 'term-1', cwd: '/repo' } } } })
+    openThreadInTerminal('ssh1', '/repo', 'claude', 'live')
+    expect(focus).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'ssh1', cwd: '/repo', termId: 'term-1' }))
+    expect(openNew).not.toHaveBeenCalled()
+    // 终端恰好已退出时也改为续接。
+    focus.mock.calls[0]![0].onMissing()
+    expect(openNew).toHaveBeenLastCalledWith({ targetId: 'ssh1', cwd: '/repo', agent: { kind: 'claude', from: 'live' } })
+    openNew.mockClear()
+    openThreadInTerminal('ssh1', '/repo', 'claude', 'old')
+    expect(openNew).toHaveBeenCalledWith({ targetId: 'ssh1', cwd: '/repo', agent: { kind: 'claude', from: 'old' } })
   })
 
   it('只列出已启用的 Agent', () => {

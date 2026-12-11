@@ -31,10 +31,25 @@ export function closeTerminalLaunch(): void {
   useTerminalLaunch.setState({ request: null })
 }
 
-/** 新建对话的入口：terminal 表示在终端打开；fallback 表示电脑设为终端但未开启手机终端，退回对话。 */
-export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' | 'fallback' {
-  if (agentConversationMode(settings, targetId, agent) !== 'terminal') return 'chat'
-  return settings?.terminalEnabled === false ? 'fallback' : 'terminal'
+/**
+ * 新建对话的入口：terminal 表示在终端打开；fallback 表示电脑设为终端但未开启手机终端，退回对话；
+ * unavailable 表示 Agent 只在终端运行（如 Claude），但电脑版本过旧或未开启手机终端，无法新建。
+ */
+export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' | 'fallback' | 'unavailable' {
+  const chat = AGENT_CAPABILITIES[agent].chat
+  if (agentConversationMode(settings, targetId, agent) !== 'terminal') return chat ? 'chat' : 'unavailable'
+  if (settings?.terminalEnabled === false) return chat ? 'fallback' : 'unavailable'
+  return 'terminal'
+}
+
+/**
+ * 会话行的打开方式：不提供对话的 Agent 的会话在终端里打开——终端在跑时切过去，否则按原 id 续接；
+ * 不能开终端时返回 unavailable，由调用方提示。可对话的 Agent 返回 chat。
+ */
+export function threadOpenRoute(settings: MobileAgentSettings | null, agent: AgentKind, liveTerminal: boolean): 'chat' | 'focus' | 'resume' | 'unavailable' {
+  if (AGENT_CAPABILITIES[agent].chat) return 'chat'
+  if (liveTerminal) return 'focus'
+  return canContinueInTerminal(settings, agent, false) ? 'resume' : 'unavailable'
 }
 
 /**

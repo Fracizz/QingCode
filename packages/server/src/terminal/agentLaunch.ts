@@ -1,5 +1,5 @@
 // 终端对话模式：把 term.open 的 agent 参数换成“登录 Shell 里运行官方交互式 CLI”的启动计划。
-// 只用官方 CLI 的公开参数启动，之后的输入全部由用户在终端里发起（docs/agent-adapters.md §2.4）。
+// 只用官方 CLI 的公开参数启动。普通终端输入由用户发起，Claude 派发输入遵循 docs/agent-adapters.md §2.2。
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -11,6 +11,7 @@ import {
   normalizeTerminalForkName,
   type AgentKind,
   type ScheduleRuntime,
+  type ScheduleAccessMode,
   type TermAgentInfo,
   type TermAgentLaunch,
 } from '@qn/protocol'
@@ -19,6 +20,7 @@ import { agentConfigEnv, parseAgentConfigDir } from '../agentHost'
 import { claudeCandidates, defaultClaudeResolveEnv } from '../claude/resolve'
 import { codexCandidates, defaultCodexResolveEnv } from '../codexHost'
 import { piCandidates } from '../pi/resolve'
+import { claudePermissionMode } from '../schedule/access'
 import { compareVersions } from '../workspace/agents/updatesLogic'
 
 const KINDS: readonly AgentKind[] = ['codex', 'claude', 'pi']
@@ -101,6 +103,8 @@ export interface AgentLaunchPlan {
   info: TermAgentInfo
 }
 
+const CLAUDE_PARENT_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']
+
 function windowsPowerShell(env: NodeJS.ProcessEnv): string {
   const root = env.SystemRoot ?? env.SYSTEMROOT ?? 'C:\\Windows'
   return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -112,6 +116,7 @@ export type AgentLaunchExtras = {
   env: Record<string, string>
   /** 官方 CLI 退出后运行。终端详情会公开命令行，只能经环境变量传递凭据。 */
   onExit?: { argv: [string, ...string[]]; env?: Record<string, string> }
+  claudeWorker?: { model: string | null; effort: string | null; access?: ScheduleAccessMode; title?: string }
 }
 
 const FORK_NAME_ENV = 'QINGCODE_TERMINAL_FORK_NAME'
@@ -122,6 +127,20 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
   const executable = deps.resolveExecutable(kind, runtime) ?? kind
   const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, { sessionId: from && !fork ? undefined : sessionId, from, fork })]
+
+  const worker = extras?.claudeWorker
+  if (worker) {
+    for (const [flag, value] of [['--model', worker.model], ['--effort', worker.effort]] as const) {
+      if (!value) continue
+      if (value.startsWith('-') || /[\x00-\x1f]/.test(value) ||
+          (deps.platform === 'win32' && (value.includes('"') ||
+            ((executable === kind || /\.(cmd|bat)$/i.test(executable)) && /[%!^&|<>()]/.test(value))))) {
+        throw paramsError(`${flag} 参数无效`)
+      }
+      cliArgs.push(flag, value)
+    }
+    cliArgs.push('--permission-mode', claudePermissionMode(worker.access ?? 'default'))
+  }
 
   const configEnv: Record<string, string> = {}
   if (kind === 'claude' && runtime.claudeConfigDir) {
@@ -137,6 +156,7 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   const since = AGENT_CAPABILITIES[kind].terminalForkNameSince
   const supportsName = version && since && (compareVersions(version, since) ?? -1) >= 0
   let forkName = from && fork && supportsName ? normalizeTerminalForkName(launch.forkName) : undefined
+  if (worker?.title && supportsName) forkName = normalizeTerminalForkName(worker.title)
   if (forkName && deps.platform === 'win32') {
     // Windows PowerShell 把参数转为原生命令行；批处理包装还会再经过 cmd 解析。
     const unsafe = /\.(cmd|bat)$/i.test(executable) ? /["%!^&|<>()]/g : /"/g
@@ -149,7 +169,7 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
     ...(sessionId ? { sessionId } : {}),
     ...(from ? { from } : {}),
     ...(fork ? { fork: true } : {}),
-    ...(forkName ? { forkName } : {}),
+    ...(fork && forkName ? { forkName } : {}),
   }
 
   const onExit = extras?.onExit
@@ -165,7 +185,11 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
       const cleanup = clearEnv.map((name) => `Remove-Item -LiteralPath 'Env:${name}' -ErrorAction SilentlyContinue`).join('; ')
       command = `try { ${command} } finally { try { ${env}& ${onExit.argv.map(quotePowerShell).join(' ')} *> $null } finally { ${cleanup} } }`
     }
-    return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info }
+    if (worker) {
+      const clear = CLAUDE_PARENT_ENV.map((name) => `Remove-Item -LiteralPath 'Env:${name}' -ErrorAction SilentlyContinue`).join('; ')
+      command = `${clear}; ${command}`
+    }
+    return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', ...(worker ? [] : ['-NoExit']), '-Command', command], env: configEnv, info }
   }
   // 登录 Shell 加载用户 PATH（nvm 等），CLI 退出后 exec 回到交互式 Shell。
   const shell = deps.defaultShell
@@ -173,7 +197,10 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   const release = onExit ? `env ${[...Object.entries(onExit.env ?? {}).map(([name, value]) => `${name}=${value}`),
     ...onExit.argv].map(quotePosix).join(' ')} >/dev/null 2>&1; ` : ''
   const clear = clearEnv.length ? `env ${clearEnv.map((name) => `-u ${name}`).join(' ')} ` : ''
-  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${release}exec ${clear}${quotePosix(shell)} -l`
+  const call = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}`
+  const line = worker
+    ? `exec env ${CLAUDE_PARENT_ENV.map((name) => `-u ${name}`).join(' ')} ${call}`
+    : `${call}; ${release}exec ${clear}${quotePosix(shell)} -l`
   return { shell, args: ['-l', '-c', line], env: configEnv, info }
 }
 

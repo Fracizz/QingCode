@@ -61,6 +61,8 @@ export const MOBILE_RPC_METHODS = [
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
   'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+  // 派发：读任务列表，并答复终端执行方（Claude）的待审批项。
+  'delegation.list', 'delegation.decide',
 ] as const
 
 export type MobileOperationReceipt =

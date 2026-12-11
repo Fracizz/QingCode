@@ -257,7 +257,9 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
 
   const activateProject = () => {
     if (activeTarget !== targetId || !isTargetActive(targetState)) onSelectTarget(targetId)
-    if (!active) void select(project)
+    // 打开派发执行方、发起对话或定时任务记录后，上下文目录可能停在别处（独立工作区等）而项目仍是选中状态：
+    // 此时也要切回本项目，否则会话在错误目录下打开，侧栏不标当前行，看起来点了没反应。
+    if (!active || !showingProject) void select(project)
   }
 
   const newDraft = () => {

@@ -243,9 +243,8 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     await expect(advance(state().send('有暂停队列也直接发送'), 450)).resolves.toBe(true)
     await vi.advanceTimersByTimeAsync(500)
     expect(turnStarts('有暂停队列也直接发送')).toHaveLength(1)
-    expect(sent).not.toContain('原先排队的消息')
-    expect(queue()).toMatchObject([{ text: '原先排队的消息', error: expect.stringContaining('队列已暂停') }])
-    await advance(state().retryQueuedSend(), 450)
+    // 直接发送的一轮正常完成后，因中断暂停的队列自动恢复。
+    await vi.advanceTimersByTimeAsync(1500)
     expect(turnStarts('原先排队的消息')).toHaveLength(1)
     expect(queue()).toEqual([])
 

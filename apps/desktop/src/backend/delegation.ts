@@ -160,6 +160,9 @@ export function applyWorktreeId(task: Pick<DelegatedTask, 'id'>, originTargetId:
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`
 }
 
+/** 派发对话框单次可附的图片数，与渲染端一致。 */
+const MAX_DELEGATION_IMAGES = 8
+
 function parseStartParams(value: unknown): DelegationStartParams | undefined {
   if (!isRecord(value) || !isTargetId(value.originTargetId) || typeof value.originCwd !== 'string' ||
       value.originCwd.length > 4096 || !isAbsoluteTargetPath(value.originCwd) ||
@@ -179,15 +182,21 @@ function parseStartParams(value: unknown): DelegationStartParams | undefined {
     if (item.access !== undefined && !access) return
     if (item.label !== undefined && (typeof item.label !== 'string' || item.label.length > 200 || /[\u0000-\u001f]/.test(item.label))) return
     const label = typeof item.label === 'string' ? item.label.trim() : ''
-    for (const option of [item.model, item.effort]) {
+    for (const option of [item.model, item.effort, item.serviceTier]) {
       if (option !== undefined && (typeof option !== 'string' || !option.trim() || option.length > DELEGATION_MODEL_LIMIT ||
         /[\u0000-\u001f\u007f]/.test(option))) return
     }
     const model = typeof item.model === 'string' ? item.model.trim() : ''
     // 推理强度依附于所选模型，未选模型时不单独传。
     const effort = model && typeof item.effort === 'string' ? item.effort.trim() : ''
+    // 服务档位（快速模式）只有 Codex 支持，其他 Agent 丢弃。
+    const serviceTier = item.agent === 'codex' && typeof item.serviceTier === 'string' ? item.serviceTier.trim() : ''
+    if (item.images !== undefined && (!Array.isArray(item.images) || item.images.length > MAX_DELEGATION_IMAGES ||
+      item.images.some((path) => typeof path !== 'string' || path.length > 4096 || !isAbsoluteTargetPath(path) || /[\u0000-\u001f\u007f]/.test(path)))) return
+    const images = (item.images ?? []) as string[]
     workers.push({ targetId: item.targetId, agent: item.agent, ...(item.cwd ? { cwd: item.cwd } : {}), ...(access ? { access } : {}),
-      ...(label ? { label } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) })
+      ...(label ? { label } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(serviceTier ? { serviceTier } : {}),
+      ...(images.length ? { images } : {}) })
   }
   return {
     originTargetId: value.originTargetId, originCwd: value.originCwd, prompt: value.prompt, mode: value.mode, workers,
@@ -266,7 +275,7 @@ function agentGuide(command: string[], approvals: boolean): string[] {
     'To delegate work in QingCode Next, use this command prefix and append a command below.',
     ...command,
     'Use targets to discover ready workers and trusted project paths when needed. The same target and agent are allowed.',
-    'start --wait --target TARGET --agent AGENT --cwd WORKER_PATH --worktree new --base SHARED_REF --title SHORT_NAME [--model MODEL] [--effort EFFORT] --prompt TASK',
+    'start --wait --target TARGET --agent AGENT --cwd WORKER_PATH --worktree new --base SHARED_REF --title SHORT_NAME [--model MODEL] [--effort EFFORT] [--service-tier TIER] --prompt TASK',
     'read TASK_ID',
     'send TASK_ID --prompt FOLLOW_UP',
     'diff TASK_ID --out PATCH_FILE',
@@ -331,6 +340,9 @@ export class DesktopDelegation {
     this.router.register('delegation.list', async () => (await this.load()).tasks.map(({ task }) => task))
     this.router.register('delegation.stop', async (params) => {
       await this.stop(await this.find(params?.id))
+    })
+    this.router.register('delegation.decide', async (params) => {
+      await this.decide(params)
     })
     this.router.register('delegation.dismiss', (params) => this.dismiss(params))
     this.router.register('delegation.candidates', (params) => this.candidates(params))
@@ -500,6 +512,28 @@ export class DesktopDelegation {
     return this.accept(task, reply)
   }
 
+  /**
+   * 用户在派发卡片上批准或拒绝执行方的待审批项（Claude 终端执行方没有对话页可审批）。
+   * 以执行方的最新状态为准：请求 id 不匹配或已被处理时返回 already_resolved；数字请求 id 原样转发。
+   */
+  private async decide(params: unknown): Promise<DelegatedTask> {
+    const input = isRecord(params) ? params : {}
+    const { targetId, id, requestId, decision } = input
+    if (typeof targetId !== 'string' || typeof id !== 'string' || typeof requestId !== 'string' || (decision !== 'accept' && decision !== 'decline')) {
+      throw new RouterError('invalid_params', '审批参数无效。')
+    }
+    const task = await this.find(id)
+    if (task.workerTargetId !== targetId) throw new RouterError('not_found', '派发任务不存在。')
+    const latest = await this.read(task)
+    if ('stale' in latest && latest.stale) throw new RouterError('not_connected', '执行目标离线，请连接后再审批。')
+    const pending = latest.pendingApproval
+    if (latest.status !== 'waiting' || !pending || String(pending.requestId) !== requestId) {
+      throw new RouterError('already_resolved', '该审批已被处理或已失效。')
+    }
+    return this.accept(task, await this.worker.request(task.workerTargetId, DELEGATION.approve,
+      { id: task.id, requestId: pending.requestId, decision }, MAX_RPC_TIME))
+  }
+
   private async start(origin: Origin, workerTargetId: string, action: Extract<DelegationBridgeAction, { operation: 'start' }>) {
     const id = randomUUID()
     this.inFlight.add(id)
@@ -533,6 +567,7 @@ export class DesktopDelegation {
           const params: DelegationRunParams = { id, agent: task.agent, cwd,
             prompt: workerBrief({ prompt: action.prompt, agent: task.agent, worker: workerName, worktree: action.worktree !== undefined }),
             title: workerThreadTitle(action.title ?? action.prompt), runtime, access, model: action.model ?? null, effort: action.effort ?? null,
+            ...(action.serviceTier && action.agent === 'codex' ? { serviceTier: action.serviceTier } : {}),
             ...(action.worktree ? { worktree: action.worktree } : {}) }
           // 先保存路由记录，再发起请求，避免接收先于 RPC 回执到达的状态时找不到任务。
           const request = this.dispatch(task, DELEGATION.run, params, MAX_RPC_TIME, origin, state.settings)
@@ -840,7 +875,7 @@ export class DesktopDelegation {
     const labels = input.workers.map((item) => item.label ?? targets.find(({ id }) => id === item.targetId)?.name ?? item.targetId)
     for (const [index, entry] of prepared.entries()) {
       if (!entry.run) continue
-      const prompt = workerBrief({ prompt: input.prompt, agent: entry.task.agent, worker: labels[index]!, peers: labels, worktree })
+      const prompt = workerBrief({ prompt: input.prompt, agent: entry.task.agent, worker: labels[index]!, peers: labels, worktree, images: input.workers[index]!.images })
       const job = this.runUserTask(entry.task, entry.run, prompt, originDir.path, baseRef, workerThreadTitle(input.prompt))
         .finally(() => this.jobs.delete(job))
       this.jobs.add(job)
@@ -877,7 +912,7 @@ export class DesktopDelegation {
         this.inFlight.add(id)
         await this.save(state)
         this.router.emit('delegation.changed', { task })
-        return { task, run: { cwd, runtime, access, worktree, model: item.model ?? null, effort: item.effort ?? null } }
+        return { task, run: { cwd, runtime, access, worktree, model: item.model ?? null, effort: item.effort ?? null, serviceTier: item.serviceTier ?? null } }
       })
     } catch (error) {
       return this.mutate(async (state) => {
@@ -892,14 +927,14 @@ export class DesktopDelegation {
   private async runUserTask(
     task: DelegatedTask, run: {
       cwd: string; runtime: DelegationRunParams['runtime']; access: DelegationRunParams['access']; worktree: boolean
-      model: string | null; effort: string | null
+      model: string | null; effort: string | null; serviceTier: string | null
     },
     prompt: string, originCwd: string, baseRef: string | undefined, title: string,
   ): Promise<void> {
     try {
       const base = run.worktree ? await this.ensureBase(task, run.cwd, originCwd, baseRef!) : undefined
       const params: DelegationRunParams = {
-        id: task.id, agent: task.agent, cwd: run.cwd, prompt, title, runtime: run.runtime, access: run.access, model: run.model, effort: run.effort,
+        id: task.id, agent: task.agent, cwd: run.cwd, prompt, title, runtime: run.runtime, access: run.access, model: run.model, effort: run.effort, ...(run.serviceTier ? { serviceTier: run.serviceTier } : {}),
         ...(run.worktree ? { worktree: { base } } : {}),
       }
       const reply = await this.dispatch(task, DELEGATION.run, params, MAX_RPC_TIME, undefined, (await this.load()).settings)
@@ -1108,6 +1143,7 @@ export class DesktopDelegation {
         if (next && next.agent === task.agent && (!entry.confirmed || next.updatedAt > task.updatedAt)) {
           entry.task = {
             ...task, ...next, worktree: next.worktree, changes: next.changes,
+            termId: next.termId,
             stage: next.stage, activity: next.activity, pendingApproval: next.pendingApproval,
           }
           entry.confirmed = true

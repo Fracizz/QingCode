@@ -160,7 +160,9 @@ export function createCodexSending({ get, set }: CodexStore, {
     const next = state.pendingSends[key]?.[0]
     if (!session?.opened || !view || !next || submitting.has(key) || holdingPending.has(next.id)) return
     if (session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) return
-    if (view.status === 'running' || (!retry && (view.status !== 'idle' || next.error))) return
+    // 因上一轮中断或失败暂停的队列，在之后有一轮正常完成（用户继续或会话恢复）时自动恢复。
+    const resumed = next.error === t('上一轮未完成，队列已暂停') && view.status === 'idle' && view.activity === 'completed'
+    if (view.status === 'running' || (!retry && !resumed && (view.status !== 'idle' || next.error))) return
 
     submitting.add(key)
     updatePending(chat, (list) => list.map((item) => item.id === next.id ? { ...item, sending: true, error: undefined } : item))
