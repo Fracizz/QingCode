@@ -1,25 +1,61 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { accessSync, constants, statSync } from 'node:fs'
 import { createConnection, createServer, type AddressInfo, type Socket } from 'node:net'
+import { homedir } from 'node:os'
+import { posix, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import type { SshTarget } from '../shared/backendApi'
 import { parseAgentCliXPeer } from './targetInput'
 
 const execute = promisify(execFile)
 const LOOPBACK = '127.0.0.1'
-const CLI = 'agent-cli-x'
+
+export type AgentCliXRoute =
+  | { kind: 'relay'; executable: string; peer: string; bundled: boolean }
+  | { kind: 'disabled' | 'missing' | 'no-peer' | 'peers-unavailable' }
 
 export class AgentCliXFingerprintError extends Error {
   constructor() { super('Agent CLI X peer 证书指纹有变化，请在 Agent CLI X 中核对。') }
 }
 
-export async function resolveAgentCliXPeer(target: SshTarget, signal?: AbortSignal): Promise<string | undefined> {
-  if (target.agentCliXPeer === false) return
-  if (target.agentCliXPeer) return target.agentCliXPeer
+function isExecutable(file: string): boolean {
   try {
-    const { stdout } = await execute(CLI, ['peer', 'list', '--json'], { timeout: 2000, maxBuffer: 256 * 1024, windowsHide: true, signal })
+    accessSync(file, constants.X_OK)
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** 通过桌面启动时，进程 PATH 可能还未包含用户的安装目录。 */
+export function findAgentCliX(resourcesPath: string, {
+  platform = process.platform, home = homedir(), pathValue = process.env['PATH'] ?? '', localAppData = process.env['LOCALAPPDATA'],
+} = {}, exists = isExecutable): { executable: string; bundled: boolean } | undefined {
+  const path = platform === 'win32' ? win32 : posix
+  const name = platform === 'win32' ? 'agent-cli-x.exe' : 'agent-cli-x'
+  const directories = [
+    ...pathValue.split(path.delimiter).map((part) => part.trim().replace(/^"|"$/g, '')),
+    path.join(home, '.local', 'bin'), path.join(home, 'bin'),
+    ...(platform === 'win32' && localAppData ? [path.join(localAppData, 'Programs', 'agent-cli-x')] : []),
+    ...(platform !== 'win32' ? ['/usr/local/bin', '/opt/homebrew/bin'] : []),
+  ]
+  const bundled = resourcesPath ? path.join(resourcesPath, 'agent-cli-x', name) : ''
+  const installed = directories.filter(path.isAbsolute).map((dir) => path.join(dir, name)).find(exists)
+  if (installed) return { executable: installed, bundled: false }
+  if (bundled && exists(bundled)) return { executable: bundled, bundled: true }
+}
+
+export async function resolveAgentCliXRoute(target: SshTarget, resourcesPath: string, signal?: AbortSignal): Promise<AgentCliXRoute> {
+  if (target.agentCliXPeer === false) return { kind: 'disabled' }
+  signal?.throwIfAborted()
+  const client = findAgentCliX(resourcesPath)
+  if (!client) return { kind: 'missing' }
+  if (target.agentCliXPeer) return { kind: 'relay', ...client, peer: target.agentCliXPeer }
+  try {
+    const { stdout } = await execute(client.executable, ['peer', 'list', '--json'], { timeout: 2000, maxBuffer: 256 * 1024, windowsHide: true, signal })
     const peers: unknown = JSON.parse(stdout)
-    if (!Array.isArray(peers)) return
+    if (!Array.isArray(peers)) return { kind: 'peers-unavailable' }
     const host = target.host.toLowerCase().replace(/^\[|\]$/g, '')
     const matches = new Set<string>()
     for (const peer of peers) {
@@ -28,15 +64,18 @@ export async function resolveAgentCliXPeer(target: SshTarget, signal?: AbortSign
       const alias = parseAgentCliXPeer(peer.name)
       if (address === host && alias) matches.add(alias)
     }
-    return matches.size === 1 ? [...matches][0] : undefined
-  } catch {
+    const [peer] = matches
+    return peer && matches.size === 1 ? { kind: 'relay', ...client, peer } : { kind: 'no-peer' }
+  } catch (error) {
     signal?.throwIfAborted()
-    // CLI 未安装、无 peer 或旧版未提供 JSON 时，继续走现有连接方式。
+    // `peer list` 以 1 表示当前没有匹配的登记记录。
+    return { kind: (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' ? 'missing'
+      : (error as { code?: unknown } | undefined)?.code === 1 ? 'no-peer' : 'peers-unavailable' }
   }
 }
 
 /** 只绑定环回地址，拿到 SSH 服务的首段数据后才把 socket 交给 ssh2。 */
-export async function openAgentCliXSocket(peer: string, port: number, signal?: AbortSignal): Promise<Socket> {
+export async function openAgentCliXSocket({ executable, peer }: Extract<AgentCliXRoute, { kind: 'relay' }>, port: number, signal?: AbortSignal): Promise<Socket> {
   signal?.throwIfAborted()
   const reservation = createServer()
   const listening = once(reservation, 'listening')
@@ -46,7 +85,7 @@ export async function openAgentCliXSocket(peer: string, port: number, signal?: A
   await new Promise<void>((resolve) => reservation.close(() => resolve()))
   signal?.throwIfAborted()
 
-  const child = spawn(CLI, ['forward', peer, `${local}:${port}`, '--json'], {
+  const child = spawn(executable, ['forward', peer, `${local}:${port}`, '--json'], {
     stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
   })
   return new Promise((resolve, reject) => {

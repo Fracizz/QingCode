@@ -138,6 +138,14 @@ $buildPlatform = {
   if ($platform -eq 'desktop') {
     $env:QINGCODE_PACKAGE_CHANNEL = $channel
     $env:QINGCODE_PACKAGE_BASE_VERSION = $base
+    if (!$env:QINGCODE_PACKAGE_AGENT_CLI_X) {
+      $managedAgentCliX = Join-Path $toolchain 'agent-cli-x/0.0.25/agent-cli-x.exe'
+      $userAgentCliX = Join-Path $env:USERPROFILE '.local/bin/agent-cli-x.exe'
+      $installedAgentCliX = Get-Command agent-cli-x.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+      $env:QINGCODE_PACKAGE_AGENT_CLI_X = @($managedAgentCliX, $userAgentCliX, $installedAgentCliX.Source) |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+      if (!$env:QINGCODE_PACKAGE_AGENT_CLI_X) { throw 'Build toolchain is missing Agent CLI X 0.0.25 for Windows x64' }
+    }
     Invoke-BuildStep { pnpm build }
     Invoke-BuildStep {
       pnpm --filter @qn/desktop exec electron-builder --win nsis --x64 --publish never `

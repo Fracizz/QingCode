@@ -55,9 +55,7 @@ export async function runRemoteServerCommands(
 /** 只验证认证与远端环境，不部署、不启动任何远端进程。 */
 export async function testSshTarget(context: SshTestContext): Promise<TargetProbe> {
   let route: TargetProbe['sshRoute']
-  const { client, stopVerifying } = await dialTarget({ ...context, onSshTransport(transport, fallback) {
-    route = transport === 'agent-cli-x' ? transport : fallback ? 'ssh-fallback' : undefined
-  } })
+  const { client, stopVerifying } = await dialTarget({ ...context, onSshTransport(value) { route = value } })
   try {
     const { probe, bundled } = await probeRemoteRuntime(client, context.resourcesPath)
     return { os: probe.os, nodeVersion: bundled ? `内置 ${bundled.version}（连接时推送）` : probe.nodeVersion, ...(route ? { sshRoute: route } : {}) }
@@ -70,9 +68,9 @@ export async function testSshTarget(context: SshTestContext): Promise<TargetProb
 export async function connectSshTarget(context: SshLinkContext): Promise<TargetLink> {
   const { target, hooks, signal } = context
   hooks.onState('connecting', `连接 ${target.host}:${target.port}`)
-  const { client, stopVerifying } = await dialTarget({ ...context, onSshTransport(transport, fallback) {
-    if (transport === 'agent-cli-x') hooks.onState('connecting', '通过 Agent CLI X 连接 SSH')
-    else if (fallback) hooks.onState('connecting', 'Agent CLI X 不可用，改用 SSH')
+  const { client, stopVerifying } = await dialTarget({ ...context, onSshTransport(route) {
+    if (route === 'agent-cli-x' || route === 'agent-cli-x-bundled') hooks.onState('connecting', '通过 Agent CLI X 连接 SSH')
+    else if (route === 'ssh-fallback') hooks.onState('connecting', 'Agent CLI X 不可用，改用 SSH')
   } }, signal)
   let closed = false
   let userClosed = false
