@@ -227,7 +227,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     <Modal
       title={t('派发任务')}
       description={origin}
-      width="max-w-2xl"
+      width="max-w-4xl"
       onClose={() => { if (!busy) onClose() }}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">

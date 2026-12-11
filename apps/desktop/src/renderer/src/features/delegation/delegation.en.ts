@@ -238,6 +238,7 @@ export default {
   '集中查看派给其他 Agent 的任务：处理审批、审阅改动、继续修改或关闭。': 'All tasks dispatched to other agents in one place: handle approvals, review changes, ask for more, or close them.',
   '跨目标派发未开启，已有的任务仍可在这里查看和清理。': 'Cross-target dispatch is off. You can still view and clean up existing tasks here.',
   '执行方': 'Worker',
+  '收起执行方': 'Collapse workers',
   '已关闭 {count}': 'Closed {count}',
   '还没有派发任务。在对话输入框旁点「派发给其他 Agent」开始。': 'No dispatched tasks yet. Click "Dispatch to another agent" next to the message box to start.',
   '同一任务派给了 {count} 个执行方，可在审阅里对比': 'The same task went to {count} workers. Compare them in the review.',
