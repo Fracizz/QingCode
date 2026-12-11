@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DelegatedTask, DelegationCandidate } from '../../../../shared/backendApi'
 import {
   approvalWakeText, canApply, canReview, shouldWakeForApproval, candidateUsable, dispatchBlock, groupOf, MAX_DISPATCH_WORKERS, taskActivity, tasksForProject, tasksForTerminal, tasksForThread,
-  togglePick, traySummary, worktreeAvailable,
+  dispatchPromptTemplate, togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
   ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskElapsed,
@@ -130,6 +130,13 @@ describe('第三期：可视化派发', () => {
     expect(togglePick(picks, { targetId: 'a', agent: 'codex' })).toEqual([{ targetId: 'a', agent: 'claude' }])
     for (let index = 0; index < 10; index++) picks = togglePick(picks, { targetId: `t${index}`, agent: 'codex' })
     expect(picks).toHaveLength(MAX_DISPATCH_WORKERS)
+  })
+
+  it('派发模板包含所选执行方和默认验收人，未选时保留通用分工行', () => {
+    expect(dispatchPromptTemplate(['10.90', '本机'])).toBe(
+      '任务：\n\n分工\n- 10.90：\n- 本机：\n\n验收人：发起人\n验收标准：',
+    )
+    expect(dispatchPromptTemplate([])).toContain('- 执行方：')
   })
 
   it('离线、无镜像、无 Agent 的候选不可选；独立工作区要求镜像是 Git 仓库', () => {

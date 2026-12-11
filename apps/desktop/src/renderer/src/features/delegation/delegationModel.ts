@@ -125,6 +125,19 @@ export type DispatchPick = { targetId: string; agent: AgentKind }
 
 export const pickKey = ({ targetId, agent }: DispatchPick): string => `${targetId}\u0000${agent}`
 
+export function dispatchPromptTemplate(workerNames: readonly string[]): string {
+  const names = workerNames.length ? workerNames : [t('执行方')]
+  return [
+    t('任务：'),
+    '',
+    t('分工'),
+    ...names.map((worker) => t('- {worker}：', { worker })),
+    '',
+    t('验收人：发起人'),
+    t('验收标准：'),
+  ].join('\n')
+}
+
 export function togglePick(picks: readonly DispatchPick[], pick: DispatchPick): DispatchPick[] {
   const key = pickKey(pick)
   return picks.some((item) => pickKey(item) === key)

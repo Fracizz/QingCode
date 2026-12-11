@@ -51,7 +51,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
     <div className="space-y-4">
       <ErrorNote message={error} />
       {visible('delegationEnabled') && (
-        <SettingRow {...settingText('delegationEnabled')}>
+        <SettingRow {...settingText('delegationEnabled')} controlClassName="sm:w-auto">
           <Switch
             checked={settings.enabled}
             label={settingText('delegationEnabled').title}
@@ -97,8 +97,8 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
                         const modes = scheduleAccessModes(agent)
                         const access = workerAccess(worker, agent, settings.useConnectedTargets)
                         return (
-                          <div key={agent} className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                            <Checkbox checked={enabled} className="min-h-8" onChange={(on) => update(setWorkerAgent(settings, target.id, agent, on))}>
+                          <div key={agent} className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
+                            <Checkbox checked={enabled} className="min-h-8 min-w-28" onChange={(on) => update(setWorkerAgent(settings, target.id, agent, on))}>
                               <span className="inline-flex items-center gap-2 align-middle">
                                 <AgentIcon agent={agent} size={14} />{agentLabel(agent)}
                               </span>
@@ -154,7 +154,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
         </div>
       )}
       {visible('delegationCoordinatorApprovals') && (
-        <SettingRow {...settingText('delegationCoordinatorApprovals')}>
+        <SettingRow {...settingText('delegationCoordinatorApprovals')} controlClassName="sm:w-auto">
           <Switch
             checked={settings.coordinatorApprovals === true}
             disabled={off}
@@ -167,7 +167,7 @@ export function DelegationSection({ visible }: { visible: (itemId: string) => bo
         </SettingRow>
       )}
       {visible('delegationMaxRunning') && (
-        <SettingRow {...settingText('delegationMaxRunning')}>
+        <SettingRow {...settingText('delegationMaxRunning')} controlClassName="sm:w-24">
           <Select
             aria-label={settingText('delegationMaxRunning').title}
             value={String(settings.maxRunning)}
