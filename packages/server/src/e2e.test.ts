@@ -1,4 +1,5 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +11,7 @@ import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { logId } from './log'
 import { VERSION } from './version'
+import { runGit } from './workspace/git/run'
 
 type Frame = Record<string, unknown>
 
@@ -777,8 +779,14 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
-  it('daemon 派发一轮，把审批交给普通会话并广播结果', async () => {
+  it('daemon 派发 worktree 任务，在普通会话处理审批并经 agents diff 交接', async () => {
     const workerState = path.join(root, 'delegation-state')
+    const repo = fs.mkdtempSync(path.join(root, 'delegation-repo-'))
+    await runGit(repo, ['init'])
+    fs.writeFileSync(path.join(repo, 'readme.txt'), 'fixture\n')
+    await runGit(repo, ['add', 'readme.txt'])
+    await runGit(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-m', 'fixture'])
+    const base = (await runGit(repo, ['rev-parse', 'HEAD'])).stdout.trim()
     const windows = process.platform === 'win32'
     const executable = path.join(root, 'delegated-codex' + (windows ? '.cmd' : ''))
     const quote = (value: string) => windows ? '"' + value.replace(/%/g, '%%') + '"' : "'" + value.replace(/'/g, "'\\''") + "'"
@@ -792,19 +800,37 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const viewer = new Bridge(bundle, workerState)
     try {
       await viewer.hello(info.token)
+      expect(await viewer.req(PROJECT_BRIDGE.directory, { path: repo, git: true })).toMatchObject({ git: true })
+      const id = randomUUID()
       const privatePrompt = 'synthetic private delegation prompt'
       expect(await viewer.req(DELEGATION.run, {
-        id: 'delegated', agent: 'codex', cwd: root, prompt: privatePrompt, runtime: { codexPath: executable },
+        id, agent: 'codex', cwd: repo, prompt: privatePrompt, runtime: { codexPath: executable }, worktree: { base },
       })).toMatchObject({ status: 'starting', turns: 0 })
       const waiting = await viewer.take((frame) => frame.name === DELEGATION.update && isRecord(frame.payload) && frame.payload.status === 'waiting')
-      expect(waiting.payload).toMatchObject({ id: 'delegated', threadId: 'scheduled-thread', turns: 1 })
+      const worktree = path.join(workerState, 'worktrees', id)
+      const branch = `qn/${id}`
+      expect(waiting.payload).toMatchObject({ id, threadId: 'scheduled-thread', turns: 1, worktree: { path: worktree, branch, base } })
+      fs.writeFileSync(path.join(worktree, 'added.txt'), 'synthetic worktree edit\n')
       await viewer.req('codex.attach', { sinceSeq: 0 })
       await viewer.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
       viewer.send({ t: 'codex.send', msg: { id: 'scheduled-approval', result: { decision: 'decline' } } })
       const completed = await viewer.take((frame) => frame.name === DELEGATION.update && isRecord(frame.payload) && frame.payload.status === 'completed')
-      expect(completed.payload).toMatchObject({ result: '检查完成' })
-      expect(await viewer.req(DELEGATION.read, { id: 'delegated' })).toEqual(completed.payload)
+      expect(completed.payload).toMatchObject({ result: '检查完成', changes: 1 })
+      expect(await viewer.req(DELEGATION.read, { id })).toEqual(completed.payload)
       expect(await viewer.req(DELEGATION.list)).toEqual([completed.payload])
+      const { argv } = await viewer.req(PROJECT_BRIDGE.open, { delegation: true, agent: 'claude' }) as { argv: string[] }
+      const out = path.join(root, 'delegation.patch')
+      const cli = promisify(execFile)(argv[0]!, [...argv.slice(1), 'diff', id, '--out', out], { timeout: 8000 })
+      const { payload } = await viewer.take((frame) => frame.name === PROJECT_BRIDGE.event)
+      expect(payload).toMatchObject({ action: { operation: 'diff', id } })
+      const diff = await viewer.req(DELEGATION.diff, { id })
+      await viewer.req(PROJECT_BRIDGE.reply, { id: (payload as { id: string }).id, ok: true, data: diff })
+      await cli
+      expect(fs.readFileSync(out, 'utf8')).toContain('+synthetic worktree edit\n')
+      fs.unlinkSync(path.join(worktree, 'added.txt'))
+      expect(await viewer.req(DELEGATION.cleanup, { id })).toMatchObject({ worktree: { path: '', branch, base } })
+      expect(fs.existsSync(worktree)).toBe(false)
+      expect((await runGit(repo, ['rev-parse', branch])).stdout.trim()).toBe(base)
       const log = fs.readFileSync(path.join(workerState, 'run', 'daemon.log'), 'utf8')
       expect(log).not.toContain(privatePrompt)
       expect(log).not.toContain('检查完成')

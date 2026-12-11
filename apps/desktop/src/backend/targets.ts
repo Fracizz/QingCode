@@ -50,7 +50,7 @@ export interface TargetManagerOptions {
   emit: BackendEmit
   onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
-  delegationAllowed?: (target: Target) => Promise<boolean>
+  delegationAllowed?: (target: Target, agent: AgentKind, thread: string) => Promise<boolean>
   onAgentDelegationRequest?: (target: Target, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   onDelegationUpdate?: (targetId: string, payload: unknown) => void
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
@@ -662,7 +662,9 @@ export class TargetManager {
       }
       if (skill) msg = withProjectToolContext(msg, await tool)
     }
-    if (session.link === link && await this.options.delegationAllowed?.(session.target).catch(() => false)) {
+    const thread = isRecord(msg.params) ? msg.params.threadId : undefined
+    if (session.link === link && typeof thread === 'string' &&
+        await this.options.delegationAllowed?.(session.target, agent, thread).catch(() => false)) {
       let tools = this.delegationTools.get(link)
       if (!tools) {
         tools = new Map()

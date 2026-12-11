@@ -449,7 +449,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'delegationWorkers',
     section: 'delegation',
     title: t('接受派发的连接'),
-    description: t('派发任务只能在执行方已登记且受信任的项目中运行，权限按这里为每种 Agent 选择的档位。'),
+    description: t('派发任务只能在执行方已登记且受信任的项目中运行，权限按这里为每种 Agent 选择的档位。同一连接可以同时作为主控和执行方；改文件的任务可用独立工作区并行。'),
     keywords: ['执行方', 'worker', '访问档位', 'access'], // i18n-ignore: 搜索关键词
   },
   {

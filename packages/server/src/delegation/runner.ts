@@ -1,6 +1,7 @@
 import {
-  classifyJsonRpc, isAgentKind, isTerminalDelegationStatus, parseDelegationBridgeAction,
-  type AgentKind, type DelegationStatus, type DelegationTask, type JsonRpcId, type ScheduleRuntime,
+  classifyJsonRpc, isTerminalDelegationStatus, parseDelegationBridgeAction, sameDelegationTaskState,
+  type AgentKind, type DelegationDiff, type DelegationRunParams, type DelegationStatus, type DelegationTask,
+  type JsonRpcId, type ScheduleRuntime,
 } from '@qn/protocol'
 import { AgentHostError, type AgentHost } from '../agentHost'
 import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
@@ -9,8 +10,11 @@ import { resolveBridgeDirectory } from '../projectBridge'
 import { codexSandboxType, codexScheduleAccess, codexThreadSandbox, scheduleTurnAccess } from '../schedule/access'
 import { runtimeConfig, runtimePath } from '../schedule/runtime'
 import { WorkspaceError } from '../workspace/index'
+import { gitRoot } from '../workspace/git/run'
+import type { createWorktreeService } from '../workspace/git/worktree'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { DelegationStore, executionOptions, type ExecutionOptions } from './store'
+import { countWorktreeChanges, diffWorktree } from './worktreeDiff'
 
 const MAX_ACTIVE = 4
 const START_TIMEOUT = 60_000
@@ -27,6 +31,8 @@ type Active = {
   waiting: Set<JsonRpcId>
   earlyEvents: Json[]
   sending: boolean
+  preparing?: boolean
+  finishing?: boolean
   turnId?: string
   lastMessage?: string
   stop?: 'interrupted' | 'timeout'
@@ -45,6 +51,7 @@ export function isDelegationClient(id: number): boolean { return id < -1 }
 export class DelegationRunner {
   private readonly store: DelegationStore
   private readonly active = new Map<number, Active>()
+  private readonly inspecting = new Set<string>()
   private nextClient = -1
   private nextRequest = 0
 
@@ -53,6 +60,7 @@ export class DelegationRunner {
     private readonly hosts: Record<AgentKind, AgentHost>,
     private readonly update: (task: DelegationTask) => void,
     warn: () => void,
+    private readonly worktrees: ReturnType<typeof createWorktreeService>,
     private readonly onWorkEnded?: () => void,
   ) {
     this.store = new DelegationStore(stateDir, warn)
@@ -81,6 +89,16 @@ export class DelegationRunner {
     if (existing) return existing.task
     const options = executionOptions(action.agent, params)
     const { path: cwd } = await resolveBridgeDirectory({ path: action.cwd })
+    if (action.worktree) {
+      try {
+        await gitRoot(cwd)
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === 'not_repo') {
+          throw new AgentHostError('not_git_repo', '派发工作目录不在 Git 仓库内。')
+        }
+        throw error
+      }
+    }
     const raced = this.store.get(id)
     if (raced) return raced.task
     const now = Date.now()
@@ -91,7 +109,8 @@ export class DelegationRunner {
       throw new AgentHostError('storage', '无法保存执行目标的派发记录。')
     }
     this.update(task)
-    void this.launch(active, action.prompt, false)
+    if (action.worktree) void this.prepareWorktree(active, action.prompt, action.worktree)
+    else void this.launch(active, action.prompt, false)
     return task
   }
 
@@ -99,11 +118,48 @@ export class DelegationRunner {
     const action = parseDelegationBridgeAction({ operation: 'send', id: params.id, prompt: params.prompt })
     if (action?.operation !== 'send') throw new WorkspaceError('params', '追问需要任务 id 与提示词。')
     const { task, options } = this.entry(action.id)
-    if (!isTerminalDelegationStatus(task.status) || this.findActive(task.id)) throw this.busyError()
+    this.requireIdle(task)
     if (!task.threadId) throw new WorkspaceError('not_found', '任务还没有可继续的会话。')
+    const worktree = task.worktree && this.requireWorktree(task)
     const active = this.reserve(task, asRecord(params.runtime) ? executionOptions(task.agent, params) : options)
+    if (worktree) {
+      try {
+        await this.worktrees.verify(task.id, worktree.path)
+      } catch (error) {
+        if (this.active.has(active.client)) this.release(active)
+        throw error
+      }
+      if (!this.active.has(active.client)) return this.read(action.id)
+    }
     await this.launch(active, action.prompt, true)
     return this.read(action.id)
+  }
+
+  async diff(id: unknown): Promise<DelegationDiff> {
+    const { task } = this.entry(id)
+    this.requireIdle(task)
+    const worktree = this.requireWorktree(task)
+    this.inspecting.add(task.id)
+    try {
+      await this.worktrees.verify(task.id, worktree.path)
+      return await diffWorktree(worktree.path, worktree.base)
+    } finally {
+      this.inspecting.delete(task.id)
+    }
+  }
+
+  async cleanup(id: unknown): Promise<DelegationTask> {
+    const { task, options } = this.entry(id)
+    this.requireIdle(task)
+    if (task.worktree?.path === '') return task
+    const worktree = this.requireWorktree(task)
+    this.inspecting.add(task.id)
+    try {
+      await this.worktrees.remove(task.id, undefined, worktree.path)
+      return this.patch(task, options, { worktree: { ...worktree, path: '' } })
+    } finally {
+      this.inspecting.delete(task.id)
+    }
   }
 
   stop(id: unknown): DelegationTask {
@@ -115,8 +171,8 @@ export class DelegationRunner {
 
   exited(agent: unknown): void {
     for (const active of this.active.values()) {
-      if (active.task.agent !== agent) continue
-      if (active.interruptUnconfirmed) this.release(active)
+      if (active.task.agent !== agent || active.preparing) continue
+      if (active.interruptUnconfirmed) this.finish(active, 'failed', active.task.error, active.task.result)
       else this.finish(active, 'failed', 'agent_exited')
     }
   }
@@ -136,7 +192,7 @@ export class DelegationRunner {
 
   receive(agent: AgentKind, msg: Json): void {
     for (const active of this.active.values()) {
-      if (active.task.agent !== agent || !active.sending) continue
+      if (active.task.agent !== agent || !active.sending || active.finishing) continue
       const params = asRecord(msg.params)
       if (msg.method !== 'serverRequest/resolved' && params?.threadId !== active.task.threadId) continue
       // Claude、pi 和 Codex 都可能先发事件再回 turn/start。回执确认轮次后才归档这些事件。
@@ -158,19 +214,21 @@ export class DelegationRunner {
     if (active.interruptUnconfirmed) {
       if (params.threadId === active.task.threadId &&
           (msg.method === 'turn/completed' || msg.method === 'turn/aborted') &&
-          (params.turnId === active.turnId || asRecord(params.turn)?.id === active.turnId)) this.release(active)
+          (params.turnId === active.turnId || asRecord(params.turn)?.id === active.turnId)) {
+        this.finish(active, 'failed', active.task.error, active.task.result)
+      }
       return
     }
     if (msg.method === 'serverRequest/resolved') {
       const id = (params.requestId ?? params.id) as JsonRpcId
-      if (active.waiting.delete(id) && !active.waiting.size) this.patch(active, { status: 'running' })
+      if (active.waiting.delete(id) && !active.waiting.size) this.updateActive(active, { status: 'running' })
       return
     }
     if (params.threadId !== active.task.threadId ||
         (typeof params.turnId === 'string' && params.turnId !== active.turnId)) return
     if (classifyJsonRpc(msg) === 'request') {
       active.waiting.add(msg.id as JsonRpcId)
-      if (active.task.status !== 'waiting') this.patch(active, { status: 'waiting' })
+      this.updateActive(active, { status: 'waiting' })
       return
     }
     if (msg.method === 'item/completed') {
@@ -182,6 +240,27 @@ export class DelegationRunner {
     if (msg.method === 'turn/aborted' && (params.turnId === active.turnId || turn?.id === active.turnId)) {
       this.complete(active, { status: 'interrupted' })
     }
+  }
+
+  private async prepareWorktree(active: Active, prompt: string, { base }: NonNullable<DelegationRunParams['worktree']>): Promise<void> {
+    active.preparing = true
+    try {
+      const worktree = await this.worktrees.create({ id: active.task.id, cwd: active.task.cwd, base })
+      if (!this.active.has(active.client)) return
+      this.updateActive(active, {
+        cwd: worktree.projectCwd ?? worktree.cwd,
+        worktree: { path: worktree.cwd, branch: worktree.branch, base: worktree.base },
+      })
+    } catch (error) {
+      if (!this.active.has(active.client)) return
+      const code = error instanceof WorkspaceError ? error.code : 'worktree_failed'
+      this.finish(active, 'failed', code === 'not_repo' ? 'not_git_repo' : code)
+      return
+    } finally {
+      active.preparing = false
+    }
+    if (active.stop) this.finish(active, 'interrupted')
+    else await this.launch(active, prompt, false)
   }
 
   private async launch(active: Active, prompt: string, continuing: boolean): Promise<void> {
@@ -218,7 +297,7 @@ export class DelegationRunner {
         if (!this.active.has(active.client)) return
         const threadId = asRecord(created?.thread)?.id
         if (typeof threadId !== 'string' || !threadId) throw new RequestError('start_failed')
-        this.patch(active, { threadId })
+        this.updateActive(active, { threadId })
         if (agent === 'codex' && (asRecord(created?.sandbox)?.type !== codexSandboxType(access) ||
             created?.approvalPolicy !== policy.approvalPolicy || created.approvalsReviewer !== policy.approvalsReviewer)) {
           this.finish(active, 'failed', 'permissions_unavailable')
@@ -242,12 +321,12 @@ export class DelegationRunner {
       if (!this.active.has(active.client)) return
       if (typeof turn?.id !== 'string') throw new RequestError('start_failed')
       active.turnId = turn.id
-      this.patch(active, { status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined })
+      this.updateActive(active, { status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined })
       for (const msg of active.earlyEvents.splice(0)) {
-        if (!this.active.has(active.client)) break
+        if (!this.active.has(active.client) || active.finishing) break
         this.observe(active, msg)
       }
-      if (!this.active.has(active.client)) return
+      if (!this.active.has(active.client) || active.finishing) return
       if (turn.status !== 'inProgress') this.complete(active, turn)
       else if (active.stop) this.interrupt(active, active.stop)
       else active.deadline = setTimeout(() => this.interrupt(active, 'timeout'), RUN_TIMEOUT).unref()
@@ -286,7 +365,9 @@ export class DelegationRunner {
   }
 
   private interrupt(active: Active, reason: NonNullable<Active['stop']>): void {
+    if (active.finishing) return
     active.stop ??= reason
+    if (active.preparing) return // 创建结束后登记工作区，便于用户清理。
     if (!active.sending) {
       this.finish(active, 'interrupted')
       return
@@ -298,7 +379,7 @@ export class DelegationRunner {
     active.deadline = setTimeout(() => {
       // 还没收到结束事件时继续占用并发槽，不能假定执行进程已停。
       active.interruptUnconfirmed = true
-      this.patch(active, { status: 'failed', result: active.lastMessage, error: active.stop === 'timeout'
+      this.updateActive(active, { status: 'failed', result: active.lastMessage, error: active.stop === 'timeout'
         ? 'timeout' : 'interrupt_unconfirmed' })
     }, INTERRUPT_TIMEOUT).unref()
     void this.request(active, 'turn/interrupt', { threadId: active.task.threadId, turnId: active.turnId }).catch(() => undefined)
@@ -317,16 +398,40 @@ export class DelegationRunner {
     else this.finish(active, 'failed', 'turn_failed', result)
   }
 
-  private patch(active: Active, patch: Partial<DelegationTask>): void {
-    const task = { ...active.task, ...patch, updatedAt: Math.max(Date.now(), active.task.updatedAt + 1) }
-    active.task = task
-    this.store.set(task, active.options)
-    this.update(task)
+  private updateActive(active: Active, patch: Partial<DelegationTask>): void {
+    active.task = this.patch(active.task, active.options, patch)
+  }
+
+  private patch(task: DelegationTask, options: ExecutionOptions, patch: Partial<DelegationTask>): DelegationTask {
+    const next = { ...task, ...patch }
+    const unchanged = sameDelegationTaskState(task, next)
+    if (unchanged && task.cwd === next.cwd && task.threadId === next.threadId) return task
+    next.updatedAt = Math.max(Date.now(), task.updatedAt + 1)
+    this.store.set(next, options)
+    if (!unchanged) this.update(next)
+    return next
   }
 
   private finish(active: Active, status: DelegationStatus, error?: string, result?: string): void {
-    this.patch(active, { status, error, result })
-    this.release(active)
+    if (active.finishing) return
+    const worktree = active.task.worktree
+    const patch = { status, error, result }
+    if (!worktree?.path || !active.turnId) {
+      this.updateActive(active, patch)
+      this.release(active)
+      return
+    }
+    // 统计结束后一次发布终态，主控看到终态时即可取补丁。
+    active.finishing = true
+    clearTimeout(active.deadline)
+    void this.worktrees.verify(active.task.id, worktree.path)
+      .then(() => countWorktreeChanges(worktree.path, worktree.base))
+      .catch(() => undefined)
+      .then((changes) => {
+        if (!this.active.has(active.client)) return
+        this.updateActive(active, { ...patch, changes })
+        this.release(active)
+      })
   }
 
   private release(active: Active): void {
@@ -354,6 +459,15 @@ export class DelegationRunner {
   private entry(id: unknown) {
     if (typeof id !== 'string' || !this.store.get(id)) throw new WorkspaceError('not_found', '派发任务不存在。')
     return this.store.get(id)!
+  }
+
+  private requireIdle(task: DelegationTask): void {
+    if (!isTerminalDelegationStatus(task.status) || this.findActive(task.id) || this.inspecting.has(task.id)) throw this.busyError()
+  }
+
+  private requireWorktree(task: DelegationTask): NonNullable<DelegationTask['worktree']> {
+    if (!task.worktree?.path) throw new WorkspaceError('not_found', '派发任务没有可用的独立工作区。')
+    return task.worktree
   }
 
   private busyError(): AgentHostError { return new AgentHostError('busy', '任务会话正忙，或目标已达到派发并发上限。') }

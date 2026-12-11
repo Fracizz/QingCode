@@ -861,6 +861,10 @@ export default {
   '该执行目标未为所选 Agent 开放派发。': 'This worker target does not accept delegated tasks for the selected agent.',
   '该目标未配置为执行方。': 'This target is not set up as a worker.',
   '请选择主控 Agent。': 'Select the delegating agent.',
-  '请选择其他连接作为执行目标。': 'Choose another connection as the worker target.',
+  '请升级执行目标的服务后再派发独立工作区任务。': 'Upgrade the worker server before dispatching a task in a separate worktree.',
+  '派发工作目录不在 Git 仓库内。': 'The delegated working directory is outside a Git repository.',
+  '派发工作区的改动文件列表过长。': 'The list of changed files in the delegated worktree is too long.',
+  '派发补丁含有无法以 UTF-8 传输的文本。': 'The delegated patch contains text that cannot be transferred as UTF-8.',
+  '派发任务没有可用的独立工作区。': 'The delegated task has no available worktree.',
   '追问需要任务 id 与提示词。': 'A follow-up needs a task ID and a prompt.',
 } satisfies Record<string, string>

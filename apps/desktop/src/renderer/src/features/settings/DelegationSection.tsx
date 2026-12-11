@@ -9,7 +9,7 @@ import { Badge, Checkbox, EmptyState, ErrorNote, Modal } from '../../components/
 import { agentLabel } from '../../lib/agents'
 import { useTargets } from '../../store/targets'
 import {
-  clampMaxRunning, clip, DELEGATION_AGENTS, MAX_RUNNING_RANGE, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
+  canCleanup, clampMaxRunning, clip, DELEGATION_AGENTS, MAX_RUNNING_RANGE, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   sortTasks, statusLabel, workerAccess, workerOf,
 } from '../delegation/delegationModel'
 import { openWorkerThread, useDelegation } from '../delegation/delegationStore'
@@ -183,6 +183,9 @@ function DelegationTasks() {
   const pendingWakes = useDelegation((state) => state.pendingWakes)
   const stop = useDelegation((state) => state.stop)
   const wakeNow = useDelegation((state) => state.wakeNow)
+  const cleanup = useDelegation((state) => state.cleanup)
+  const [confirmCleanup, setConfirmCleanup] = useState<DelegatedTask | null>(null)
+  const [cleaning, setCleaning] = useState(false)
   const targets = useTargets((state) => state.targets)
   const nameOf = (id: string) => {
     const target = targets.find((item) => item.id === id)
@@ -210,6 +213,13 @@ function DelegationTasks() {
                   <span className="text-ui-sm text-qn-muted">{new Date(task.updatedAt).toLocaleString()}</span>
                 </div>
                 <p className="mt-1 truncate text-ui-sm text-qn-muted" title={task.prompt}>{clip(task.prompt, 160)}</p>
+                {task.worktree && (
+                  <p className="mt-1 text-ui-sm text-qn-muted">
+                    <span className="font-mono">{task.worktree.branch}</span>
+                    {' · '}
+                    {task.worktree.path ? t('{count} 个文件有改动', { count: task.changes ?? 0 }) : t('工作区已清理，分支保留')}
+                  </p>
+                )}
                 {task.error && <p className="mt-1 text-ui-sm text-qn-danger">{clip(task.error, 300)}</p>}
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -218,6 +228,9 @@ function DelegationTasks() {
                 )}
                 {task.threadId && (
                   <button type="button" className="qn-button-subtle" onClick={() => openWorkerThread(task)}>{t('打开对话')}</button>
+                )}
+                {canCleanup(task) && (
+                  <button type="button" className="qn-button-subtle" onClick={() => setConfirmCleanup(task)}>{t('清理工作区')}</button>
                 )}
                 {!isTerminalDelegationStatus(task.status) && (
                   <button type="button" className="qn-button-subtle text-qn-danger" onClick={() => void stop(task.id)}>{t('停止')}</button>
@@ -228,6 +241,36 @@ function DelegationTasks() {
         </ul>
       )}
       <InfoBlock>{t('派发会在执行方用其 Agent 账号运行，消耗该账号的额度。审批和提问仍需你在 QingCode 中处理。')}</InfoBlock>
+      {confirmCleanup && (
+        <Modal
+          title={t('清理独立工作区？')}
+          description={t('删除 {path}，保留分支 {branch}。有未提交、未跟踪或被忽略的文件时会拒绝清理。', {
+            path: confirmCleanup.worktree?.path ?? '', branch: confirmCleanup.worktree?.branch ?? '',
+          })}
+          onClose={() => { if (!cleaning) setConfirmCleanup(null) }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" disabled={cleaning} onClick={() => setConfirmCleanup(null)}>{t('取消')}</button>
+              <button
+                type="button"
+                className="qn-button-subtle text-qn-danger"
+                disabled={cleaning}
+                onClick={() => {
+                  setCleaning(true)
+                  void cleanup(confirmCleanup.id).then(() => {
+                    setCleaning(false)
+                    setConfirmCleanup(null)
+                  })
+                }}
+              >
+                {t('清理工作区')}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-qn-muted">{t('需要的改动请先让主控用 diff 取回，或在执行方提交到分支。')}</p>
+        </Modal>
+      )}
     </div>
   )
 }

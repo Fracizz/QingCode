@@ -53,7 +53,7 @@ import { checkHello } from './validation'
 import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
-import { createWorktreeHandlers } from './workspace/git/worktree'
+import { createWorktreeService } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
@@ -121,7 +121,7 @@ const ADMIN_METHODS = new Set([
   'codex.mcpReload',
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
-  DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list,
+  DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list, DELEGATION.diff, DELEGATION.cleanup,
 ])
 
 interface ShutdownFarewell {
@@ -158,7 +158,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
 
   const runs = new RunManager({ log: (message) => logger.info(message), onWorkEnded: () => notifyIdleWaiters() })
   const probeAgentAuth = createAgentAuthProbe()
-  const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
+  const worktrees = createWorktreeService(paths.stateDir, () => hasActiveWork())
+  const workspaceHandlers = createWorkspaceHandlers(runs, worktrees.handlers)
   const clients = new Map<number, ClientSession>()
   const projectBridge = new ProjectBridge()
   const projectExtraDirs = new ProjectExtraDirs(paths.stateDir, (message) => logger.warn(message))
@@ -286,7 +287,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const delegation = new DelegationRunner(paths.stateDir, hosts,
     (task) => broadcastUi(DELEGATION.update, task),
     () => logger.warn('派发任务记录读写失败'),
-    () => notifyIdleWaiters())
+    worktrees, () => notifyIdleWaiters())
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
     (message) => logger.warn(message))
@@ -671,6 +672,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, delegation.read(p?.id))
         case DELEGATION.list:
           return sendOk(session, id, delegation.list())
+        case DELEGATION.diff:
+          return sendOk(session, id, await delegation.diff(p?.id))
+        case DELEGATION.cleanup:
+          return sendOk(session, id, await delegation.cleanup(p?.id))
         case 'thread.unread.list':
           return sendOk(session, id, { threads: unread.list() })
         case 'thread.attention.list':
