@@ -1,7 +1,7 @@
 // 执行方托盘（T55 §12.3）：发起对话的输入框上方汇总本对话派出的任务，展开后每个执行方一张卡片，看状态、打开、停止、追问和审阅。
 import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Check, ChevronDown, ChevronUp, Copy, FileDiff, MessageSquarePlus, Square, SquareArrowOutUpRight, Users } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileDiff, MessageSquarePlus, Square, SquareArrowOutUpRight, Users } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { t } from '@qn/codex-client'
 import type { DelegatedTask } from '../../../../shared/backendApi'
@@ -10,12 +10,12 @@ import { targetDisplayName } from '../../components/targetName'
 import { IconButton } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
-import { copyText } from '../../lib/clipboard'
 import { useTargets } from '../../store/targets'
 import { reviewEntry, statusLabel, taskActivity, taskTitle, tasksForTerminal, tasksForThread, traySummary } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
+import { cardBodyProps, TaskHoverCard } from './TaskHoverCard'
 
 type WorkerTrayProps = { targetId: string; contentWidthClassName?: string } & (
   { threadId: string; terminalId?: never } | { terminalId: string; threadId?: never }
@@ -66,46 +66,31 @@ function TrayCard({ task }: { task: DelegatedTask }) {
   const pendingWake = useDelegation((state) => !!state.pendingWakes[task.id])
   const entry = reviewEntry(task)
   const [asking, setAsking] = useState(false)
-  // 悬浮只给紧凑预览；点任务标题展开整行查看完整说明。
-  const [expanded, setExpanded] = useState(false)
-  const [copied, setCopied] = useState(false)
   const done = isTerminalDelegationStatus(task.status)
   const name = target ? targetDisplayName(target) : task.workerTargetId
   const activity = taskActivity(task)
+  const openThread = task.threadId ? () => openWorkerThread(task) : undefined
 
   return (
     <li className={cn('group/tray flex min-w-0 flex-col rounded-lg px-2.5 py-2', task.status === 'waiting' ? 'bg-qn-warn/10' : 'bg-qn-segment-track/60',
-      (asking || expanded) && 'col-span-full')}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <DelegationStatusIcon status={task.status} />
-        <AgentIcon agent={task.agent} size={12} />
-        <span className="min-w-0 truncate text-ui-sm font-semibold text-qn-text">{name}</span>
-        <span className="shrink-0 text-ui-xs text-qn-muted">{agentLabel(task.agent)}</span>
-        <span className="flex-1" />
-        <span className={cn('shrink-0 text-ui-xs', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}>{statusLabel(task.status)}</span>
-      </div>
-      {/* 卡片标题下先显示任务本身，再显示执行方最近在做什么，一眼区分各执行方的分工。 */}
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}
-        className="mt-1 line-clamp-1 min-w-0 rounded-sm text-left text-ui-sm text-qn-text hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
-        data-qn-tip={expanded ? undefined : task.prompt} data-qn-tip-align="start" data-qn-tip-size="compact">
-        {taskTitle(task.prompt, task.title)}
-      </button>
-      {expanded && (
-        <div className="relative mt-1 rounded-md border border-qn-border bg-qn-bg/60">
-          <p className="qn-scroll max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap wrap-anywhere py-1.5 pl-2 pr-8 text-ui-sm text-qn-text select-text">{task.prompt}</p>
-          <IconButton size="sm" className="absolute right-1 top-1" label={copied ? t('已复制任务说明') : t('复制任务说明')}
-            onClick={(event) => {
-              void copyText(task.prompt, event.currentTarget).then((ok) => {
-                if (!ok) return
-                setCopied(true)
-                setTimeout(() => setCopied(false), 1500)
-              })
-            }}>
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-          </IconButton>
+      asking && 'col-span-full')}>
+      {/* 整块（状态、任务名、动态）是悬浮详情的触发区；点击打开执行方对话。底部操作按钮在触发区外，悬停它们不弹卡片。 */}
+      <TaskHoverCard task={task} workerName={name} disabled={asking} trigger={
+        <div {...cardBodyProps(openThread, t('打开执行方对话'))}
+          className="-mx-1 -mt-1 min-w-0 rounded-md px-1 pt-1 outline-none hover:bg-qn-hover/60 focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <DelegationStatusIcon status={task.status} />
+            <AgentIcon agent={task.agent} size={12} />
+            <span className="min-w-0 truncate text-ui-sm font-semibold text-qn-text">{name}</span>
+            <span className="shrink-0 text-ui-xs text-qn-muted">{agentLabel(task.agent)}</span>
+            <span className="flex-1" />
+            <span className={cn('shrink-0 text-ui-xs', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}>{statusLabel(task.status)}</span>
+          </div>
+          {/* 卡片标题下先显示任务本身，再显示执行方最近在做什么，一眼区分各执行方的分工。 */}
+          <p className="mt-1 line-clamp-1 text-ui-sm text-qn-text">{taskTitle(task.prompt, task.title)}</p>
+          <p className={cn('mt-0.5 line-clamp-2 min-h-[2lh] text-ui-xs', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}>{activity}</p>
         </div>
-      )}
-      <p className={cn('mt-0.5 line-clamp-2 min-h-[2lh] text-ui-xs', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}>{activity}</p>
+      } />
       <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
         {!!task.coordinatorApproved && (
           <span className="text-ui-xs text-qn-warn">{t('主控代批 {count} 次', { count: task.coordinatorApproved })}</span>

@@ -25,6 +25,7 @@ import {
 import { openOriginConversation, openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 import { FollowUpForm } from './FollowUpForm'
+import { cardBodyProps, TaskHoverCard } from './TaskHoverCard'
 
 const COLUMNS: { id: BoardColumn; title: () => string; empty: () => string }[] = [
   { id: 'attention', title: () => t('需要你'), empty: () => t('没有等你处理的任务') },
@@ -168,36 +169,41 @@ function BoardCard({ task, tasks, now, project, worker }: {
   return (
     <article className={cn('rounded-lg border bg-qn-card px-3 py-2.5 text-ui-sm',
       waiting ? 'border-qn-warn/60' : 'border-qn-card-divider', task.dismissed && 'opacity-70')}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <DelegationStatusIcon status={task.status} />
-        <span className="flex min-w-0 items-center gap-1 text-qn-text">
-          <span className="truncate">{worker}</span><span className="text-qn-dim">·</span>
-          <AgentIcon agent={task.agent} size={11} /><span className="shrink-0">{agentLabel(task.agent)}</span>
-        </span>
-        <span className="flex-1" />
-        {group.length > 1 && (
-          <span className="shrink-0 rounded bg-qn-hover px-1.5 text-ui-xs text-qn-muted"
-            data-qn-tip={t('同一任务派给了 {count} 个执行方，可在审阅里对比', { count: group.length })}>
-            {t('同组 {index}/{total}', { index: group.findIndex((item) => item.id === task.id) + 1, total: group.length })}
-          </span>
-        )}
-        <span className="shrink-0 tabular-nums text-ui-xs text-qn-dim" data-qn-tip={t('用时')}>{formatDuration(taskElapsed(task, now))}</span>
-      </div>
-      <p className="mt-1 flex min-w-0 items-center gap-1 text-ui-xs text-qn-muted">
-        <FolderGit2 size={12} className="shrink-0" aria-hidden /><span className="truncate">{project}</span>
-      </p>
-      <p className="mt-1.5 line-clamp-2 text-qn-text" data-qn-tip={task.prompt} data-qn-tip-align="start" data-qn-tip-size="compact">{task.prompt}</p>
-      <p className={cn('mt-1 line-clamp-2', waiting ? 'text-qn-warn' : task.status === 'failed' ? 'text-qn-danger' : 'text-qn-muted')}>
-        {taskActivity(task)}
-      </p>
-      {(task.changes !== undefined && task.worktree || task.applied || !!task.coordinatorApproved) && (
-        <p className="mt-1 flex flex-wrap gap-x-3 text-ui-xs text-qn-muted">
-          {task.worktree && task.changes !== undefined && done && <span>{t('{count} 个文件', { count: task.changes })}</span>}
-          {task.applied && <span className="text-qn-ok">{task.applied.mode === 'branch'
-            ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区')}</span>}
-          {!!task.coordinatorApproved && <span className="text-qn-warn">{t('主控代批 {count} 次', { count: task.coordinatorApproved })}</span>}
-        </p>
-      )}
+      {/* 卡片上半部（执行方、项目、任务、动态与统计）是悬浮详情的触发区；点击打开执行方对话，底部操作按钮不在其中。 */}
+      <TaskHoverCard task={task} workerName={worker} groupSize={group.length} disabled={asking} side="right" trigger={
+        <div {...cardBodyProps(task.threadId ? () => openWorkerThread(task) : undefined, t('打开执行方对话'))}
+          className="-mx-1.5 -mt-1 min-w-0 rounded-md px-1.5 pb-0.5 pt-1 outline-none hover:bg-qn-hover/60 focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <DelegationStatusIcon status={task.status} />
+            <span className="flex min-w-0 items-center gap-1 text-qn-text">
+              <span className="truncate">{worker}</span><span className="text-qn-dim">·</span>
+              <AgentIcon agent={task.agent} size={11} /><span className="shrink-0">{agentLabel(task.agent)}</span>
+            </span>
+            <span className="flex-1" />
+            {group.length > 1 && (
+              <span className="shrink-0 rounded bg-qn-hover px-1.5 text-ui-xs text-qn-muted">
+                {t('同组 {index}/{total}', { index: group.findIndex((item) => item.id === task.id) + 1, total: group.length })}
+              </span>
+            )}
+            <span className="shrink-0 tabular-nums text-ui-xs text-qn-dim">{formatDuration(taskElapsed(task, now))}</span>
+          </div>
+          <p className="mt-1 flex min-w-0 items-center gap-1 text-ui-xs text-qn-muted">
+            <FolderGit2 size={12} className="shrink-0" aria-hidden /><span className="truncate">{project}</span>
+          </p>
+          <p className="mt-1.5 line-clamp-2 text-qn-text">{task.prompt}</p>
+          <p className={cn('mt-1 line-clamp-2', waiting ? 'text-qn-warn' : task.status === 'failed' ? 'text-qn-danger' : 'text-qn-muted')}>
+            {taskActivity(task)}
+          </p>
+          {(task.changes !== undefined && task.worktree || task.applied || !!task.coordinatorApproved) && (
+            <p className="mt-1 flex flex-wrap gap-x-3 text-ui-xs text-qn-muted">
+              {task.worktree && task.changes !== undefined && done && <span>{t('{count} 个文件', { count: task.changes })}</span>}
+              {task.applied && <span className="text-qn-ok">{task.applied.mode === 'branch'
+                ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' }) : t('已应用到当前工作区')}</span>}
+              {!!task.coordinatorApproved && <span className="text-qn-warn">{t('主控代批 {count} 次', { count: task.coordinatorApproved })}</span>}
+            </p>
+          )}
+        </div>
+      } />
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {entry && (
           <button type="button" className={cn('inline-flex items-center gap-1 px-2 py-0.5 text-ui-xs', entry === 'review' && !task.applied ? 'qn-button' : 'qn-button-subtle')}

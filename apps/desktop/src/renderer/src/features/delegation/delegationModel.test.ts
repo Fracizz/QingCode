@@ -7,7 +7,7 @@ import {
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
   arrangeMessage, taskTitle, toggleCandidate, workerTaskTitle, workerThreadKeys,
-  ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskElapsed,
+  ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskDetailRows, taskElapsed,
 } from './delegationModel'
 
 const task = (patch: Partial<DelegatedTask> = {}): DelegatedTask => ({
@@ -333,14 +333,14 @@ describe('交给当前对话安排', () => {
 })
 
 describe('执行方会话从列表隐藏', () => {
-  it('只取该目标、有会话且未关闭的任务', () => {
+  it('只取该目标、有会话的任务，已关闭的任务也不列出', () => {
     expect(workerThreadKeys([
       task({ id: 'a', threadId: 'w1' }),
       task({ id: 'b', threadId: 'w2', dismissed: 5 }),
       task({ id: 'c', threadId: 'w3', workerTargetId: 'other' }),
       task({ id: 'd' }),
       task({ id: 'e', threadId: 'w0', agent: 'claude' }),
-    ], 'ssh-93')).toEqual(['claude:w0', 'codex:w1'])
+    ], 'ssh-93')).toEqual(['claude:w0', 'codex:w1', 'codex:w2'])
   })
 })
 
@@ -367,5 +367,32 @@ describe('workerRowStatus', () => {
     expect(workerRowStatus('failed', 'idle')).toBe('failed')
     expect(workerRowStatus('interrupted', null)).toBe('interrupted')
     expect(workerRowStatus('waiting', 'running')).toBe('waiting')
+  })
+})
+
+describe('任务卡悬浮明细', () => {
+  const keys = (rows: ReturnType<typeof taskDetailRows>) => rows.map((row) => row.key)
+
+  it('运行中显示动态、目录和工作区，缺失的字段不出行', () => {
+    const rows = taskDetailRows(task({ activity: '跑测试', createdAt: 1000 }), 61_000)
+    expect(keys(rows)).toEqual(['activity', 'cwd', 'worktree', 'turns', 'elapsed'])
+    expect(rows.find((row) => row.key === 'worktree')?.value).toBe('直接在项目目录')
+    expect(rows.find((row) => row.key === 'elapsed')?.value).toBe('1m 0s')
+  })
+
+  it('已结束的独立工作区任务显示结果、改动、应用、代批和同组', () => {
+    const rows = taskDetailRows(task({
+      status: 'completed', result: '  done\n  ', changes: 3, coordinatorApproved: 2,
+      worktree: { path: '/wt', branch: 'qn/t1', base: '0123456789abcdef' },
+      applied: { mode: 'branch', at: 2, branch: 'feat' },
+    }), 5, 2)
+    expect(keys(rows)).toEqual(['result', 'cwd', 'worktree', 'changes', 'applied', 'approved', 'group', 'turns', 'elapsed'])
+    expect(rows[0]).toMatchObject({ value: 'done', wrap: true })
+    expect(rows.find((row) => row.key === 'worktree')?.value).toContain('qn/t1')
+  })
+
+  it('失败显示错误，等待时动态标黄', () => {
+    expect(taskDetailRows(task({ status: 'failed', error: 'boom' }), 1)[0]).toMatchObject({ key: 'error', tone: 'danger' })
+    expect(taskDetailRows(task({ status: 'waiting' }), 1)[0]).toMatchObject({ key: 'activity', tone: 'warn' })
   })
 })

@@ -329,3 +329,28 @@ it('混排按筛选主机重置最近顺序，保留置顶、其他主机和新�
     useTargets.setState({ targets: previous })
   }
 })
+
+it('切目标前已按会话目录打开对话时，不恢复上次项目覆盖它', async () => {
+  const last = project('last', 1, 'remote')
+  const mirror = { ...project('mirror', 2, 'remote'), path: '/mirror' }
+  localStorage.setItem('qn.projects.tree.remote', JSON.stringify({ projectId: last.id, collapsedIds: [] }))
+  const previous = useCodex.getState()
+  try {
+    // 派发执行方在独立工作区：不是任何项目，保持会话上下文，不选项目。
+    useCodex.setState({ currentTargetId: 'remote', currentCwd: '/worktrees/task' })
+    save.mockResolvedValueOnce([last, mirror])
+    useProjects.getState().setActiveTarget('remote')
+    await vi.waitFor(() => expect(useProjects.getState().byTarget.remote?.loading).toBe(false))
+    expect(useProjects.getState().selectedId).toBeNull()
+    expect(useCodex.getState().currentCwd).toBe('/worktrees/task')
+
+    // 会话目录正是某个项目时选中该项目，仍不切换上下文。
+    useProjects.setState({ targetId: null, selectedId: null })
+    useCodex.setState({ currentCwd: '/mirror' })
+    useProjects.getState().setActiveTarget('remote')
+    expect(useProjects.getState().selectedId).toBe(mirror.id)
+    expect(useCodex.getState().currentCwd).toBe('/mirror')
+  } finally {
+    useCodex.setState({ currentTargetId: previous.currentTargetId, currentCwd: previous.currentCwd })
+  }
+})

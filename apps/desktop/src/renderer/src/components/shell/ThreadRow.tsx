@@ -344,7 +344,9 @@ export const ThreadRow = memo(function ThreadRow({
   const terminalBusy = useAgentTerminalBusy(targetId, terminalLink?.termId)
   // 终端里的 CLI 自报等待审批、提问或出错时，侧栏与对话里的待处理状态一致。
   // 一轮完成且终端还没被看到时显示「有新结果」，与对话里的完成提示一致。
-  const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), useTerminalSeen(targetId, terminalLink?.termId)) ?? (terminalBusy ? 'running' : null)
+  // 正在主区看这个会话（含只读对话页）也算看过：否则行首绿勾与顶栏「运行中」（后台任务仍在跑）互相矛盾。
+  const terminalSeen = useTerminalSeen(targetId, terminalLink?.termId) || current
+  const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), terminalSeen) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
   const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]

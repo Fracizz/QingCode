@@ -18,7 +18,7 @@ import { collapseTerminal, isTerminalDockExpanded, useTerminalDock } from '../te
 import { useSettings } from '../settings/settingsStore'
 import {
   approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, MAX_REVIEW_NOTES, shouldWake, shouldWakeForApproval, statusLabel,
-  wakeKey, wakeText, type ReviewNote,
+  taskTitle, wakeKey, wakeText, type ReviewNote,
 } from './delegationModel'
 
 /** 已唤醒过的任务轮次，存本机：界面重载后不重复投递。 */
@@ -73,6 +73,10 @@ type DelegationState = {
   addNote: (taskId: string, note: Omit<ReviewNote, 'id'>) => boolean
   removeNote: (taskId: string, noteId: string) => void
   clearNotes: (taskId: string) => void
+  /** 已查看过结果的任务轮次，键为 wakeKey。 */
+  seen: Record<string, true>
+  /** 任务已结束时记为已查看；进行中的任务不记，结束后仍提示有新结果。 */
+  markSeen: (task: DelegatedTask) => void
 }
 
 /** 主区切到派发看板；终端最大化盖住主区时先收起，否则点了看不到看板。 */
@@ -102,6 +106,27 @@ function markWoken(key: string): void {
     localStorage.setItem(WOKEN_STORAGE_KEY, JSON.stringify(list))
   } catch {
     // 存储不可用时只在本次运行内去重。
+  }
+}
+
+/** 用户看过结果的任务轮次（id:turns），存本机：侧栏子行和普通会话一样，看过的完成状态不再显示绿勾。 */
+const SEEN_STORAGE_KEY = 'qn.delegation.seen'
+const SEEN_LIMIT = 300
+
+function readSeen(): Record<string, true> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) ?? '[]')
+    return Object.fromEntries((Array.isArray(raw) ? raw : []).filter((value): value is string => typeof value === 'string').map((key) => [key, true]))
+  } catch {
+    return {}
+  }
+}
+
+function saveSeen(seen: Record<string, true>): void {
+  try {
+    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(Object.keys(seen).slice(-SEEN_LIMIT)))
+  } catch {
+    // 存储不可用时只在本次运行内记住。
   }
 }
 
@@ -183,6 +208,14 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   },
   async dismiss(id, dismissed) {
     get().receive(await call('delegation.dismiss', { id, dismissed }))
+  },
+  seen: readSeen(),
+  markSeen(task) {
+    const key = wakeKey(task)
+    if (!isTerminalDelegationStatus(task.status) || get().seen[key]) return
+    const seen = { ...get().seen, [key]: true as const }
+    set({ seen })
+    saveSeen(seen)
   },
   notes: {},
   addNote(taskId, note) {
@@ -304,13 +337,14 @@ export function openOriginConversation(task: DelegatedTask): void {
 }
 
 /**
- * 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文。
- * 执行方的 Agent 在该连接默认用终端对话时，任务结束后在终端里续接原会话；运行中仍在对话页查看进度，
- * 避免终端 CLI 与派发进程同写一个会话。已有终端在跑这个会话时直接切过去。
+ * 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文（切目标后项目列表不再恢复上次项目覆盖它）。
+ * 执行方的 Agent 在该连接默认用终端对话时，任务结束后在终端里续接原会话；运行中在终端里分出新会话，
+ * 避免终端 CLI 与派发进程同写一个会话；等你处理时仍到对话页审批。已有终端在跑这个会话时直接切过去。
  */
 export function openWorkerThread(task: DelegatedTask): void {
   const { threadId, workerTargetId: targetId, agent, cwd } = task
   if (!threadId) return
+  useDelegation.getState().markSeen(task)
   const targets = useTargets.getState()
   if (targets.selectedId !== targetId) targets.select(targetId)
   const codex = useCodex.getState()
@@ -321,8 +355,23 @@ export function openWorkerThread(task: DelegatedTask): void {
     useTerminalDock.getState().focus({ targetId, cwd, termId: link.termId })
     return
   }
-  if (isTerminalDelegationStatus(task.status) && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
-    openAgentTerminal(targetId, cwd, { kind: agent, from: threadId })
+  // 等审批或回答的任务要在对话页处理，终端分支里的 CLI 代替不了原会话的审批。
+  if (task.status !== 'waiting' && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
+    if (isTerminalDelegationStatus(task.status)) {
+      openAgentTerminal(targetId, cwd, { kind: agent, from: threadId })
+      return
+    }
+    // 运行中：派发进程仍在写原会话，终端里分出新会话，不与它同写；已为这个会话分出的终端还在时直接切过去。
+    // 启动中的会话可能还没落盘（Codex 首轮开始前），无法分支，先在对话页看进度。
+    if (task.status !== 'running') return void codex.openThread(threadId, agent)
+    const fork = useAgentTerminals.getState().entries[targetId]
+      ?.find((entry) => entry.kind === agent && entry.from === threadId && entry.fork)
+    if (fork) {
+      useDock.getState().setView('chat')
+      useTerminalDock.getState().focus({ targetId, cwd: fork.cwd, termId: fork.termId })
+      return
+    }
+    openAgentTerminal(targetId, cwd, { kind: agent, from: threadId, fork: true }, taskTitle(task.prompt, task.title))
     return
   }
   void codex.openThread(threadId, agent)
