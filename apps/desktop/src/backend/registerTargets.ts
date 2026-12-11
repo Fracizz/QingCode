@@ -280,7 +280,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     const listen = optionalString(params.listen, 'listen')?.trim() || DEFAULT_DIRECT_LISTEN
     const dialHost = optionalString(params.host, 'host')?.trim() || target.host
     const enable = ['direct', 'enable', '--listen', listen, ...(params.allowPublic === true ? ['--allow-public'] : [])]
-    const grant = ['direct', 'grant', '--name', grantName(), '--host', dialHost]
+    const grant = ['direct', 'grant', '--name', grantName(), '--host', dialHost, '--delegation']
     const commands: RemoteServerCommand[] = params.reuseListener === true
       ? [['direct', 'status'], (status) => {
         if (status?.enabled === false) return enable
@@ -312,7 +312,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
           throw new RouterError('connect_failed', 'SSH 连接配置已更改，请重新开启直连加速')
         }
         const next = setSshDirect(targets, id, {
-          host: dialHost, port: code.port, fingerprint: code.fingerprint, grantId,
+          host: dialHost, port: code.port, fingerprint: code.fingerprint, grantId, delegation: true,
         })
         if (!next) throw new RouterError('not_found', `目标 ${id} 不存在`)
         const previousToken = await manager.setDirectToken(id, code.token)

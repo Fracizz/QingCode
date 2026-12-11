@@ -2,10 +2,6 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
-  'Agent CLI X 连接超时。': 'The Agent CLI X connection timed out.',
-  'Agent CLI X 中转不可用。': 'The Agent CLI X relay is unavailable.',
-  'Agent CLI X 返回无效的端口信息。': 'Agent CLI X returned invalid port information.',
-  'Agent CLI X 中转未能连接到远端 SSH。': 'The Agent CLI X relay could not reach the remote SSH service.',
   '改动已应用到执行机，请在执行机项目中继续。': 'The changes are already applied. Continue in the worker project.',
   '请在执行机项目中检出一个有提交的分支。': 'Check out a branch with a commit in the worker project.',
   '请把改动应用到执行机项目。': 'Apply the changes in the worker project.',
@@ -386,6 +382,7 @@ export default {
   '{flag} 只能用于 ensure': '{flag} can only be used with ensure',
   '--stdio 只能用于 connect': '--stdio can only be used with connect',
   '--allow-public 只能用于 serve / direct enable': '--allow-public can only be used with serve / direct enable',
+  '--delegation 只能用于 direct grant': '--delegation can only be used with direct grant',
   '{flag} 不能用于 {command}': '{flag} cannot be used with {command}',
   '{flag} 需要一个值': '{flag} requires a value',
   '{flag} 需要一个目录': '{flag} requires a directory',

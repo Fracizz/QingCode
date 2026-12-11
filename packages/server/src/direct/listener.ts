@@ -98,6 +98,8 @@ export interface DirectAuthorizer {
   /** 返回授权 id；失败返回 null（已计入限速）。 */
   authorize(token: unknown, peer: string): string | null
   isLocked(peer: string): boolean
+  /** 授权当前仍存在且允许派发。每次请求实时查询，撤销或重签后立即生效。 */
+  allowsDelegation(grantId: string | undefined): boolean
 }
 
 export interface DirectListenerOptions {
@@ -152,7 +154,7 @@ export class DirectListener implements DirectAuthorizer {
       listening: this.server !== null,
       ...(config ? { listen: config.listen, allowPublic: config.allowPublic } : {}),
       ...(this.cert ? { fingerprint: this.cert.fingerprint } : {}),
-      grants: this.grants.map(({ id, name, createdAt }) => ({ id, name, createdAt })),
+      grants: this.grants.map(({ id, name, createdAt, delegation }) => ({ id, name, createdAt, ...(delegation ? { delegation } : {}) })),
       ...(this.lastError ? { error: this.lastError } : {}),
     }
   }
@@ -169,6 +171,10 @@ export class DirectListener implements DirectAuthorizer {
 
   isLocked(peer: string): boolean {
     return this.limiter.isLocked(peer)
+  }
+
+  allowsDelegation(grantId: string | undefined): boolean {
+    return grantId !== undefined && this.grants.some((grant) => grant.id === grantId && grant.delegation === true)
   }
 
   async close(): Promise<void> {
