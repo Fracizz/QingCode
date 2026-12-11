@@ -219,8 +219,13 @@ it('start：校验参数与项目，多执行方共用 groupId 且失败互不�
   })
   expect(methods(DELEGATION.run)).toHaveLength(2)
   expect(methods(DELEGATION.run).find(({ target }) => target === 'worker')).toMatchObject({ params: {
-    id: out[0]!.id, cwd: '/mirror/app', prompt: '实现功能', access: 'default', worktree: { base: HEAD }, model: null, effort: null,
+    id: out[0]!.id, cwd: '/mirror/app', title: '派发：实现功能', access: 'default', worktree: { base: HEAD }, model: null, effort: null,
   } })
+  // 多个执行方收到同一正文时，各自的说明点明自己的称呼和同组其他执行方，避免越界做别人的分工。
+  const brief = (methods(DELEGATION.run).find(({ target }) => target === 'worker')!.params as { prompt: string }).prompt
+  expect(brief).toContain('You are the worker "Worker" (Codex)')
+  expect(brief).toMatch(/Other workers .*received the same text/)
+  expect(brief.endsWith('Task:\n实现功能')).toBe(true)
   expect(tasks.size).toBe(2)
   const stored = await router.invoke('delegation.list', undefined)
   expect(stored.filter(({ status }) => status === 'failed')).toHaveLength(2)

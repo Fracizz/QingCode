@@ -138,6 +138,39 @@ export function dispatchPromptTemplate(workerNames: readonly string[]): string {
   ].join('\n')
 }
 
+/** 列表与卡片上的任务名：取第一行有内容的文字，去掉模板里的「任务：」前缀。 */
+export function taskTitle(prompt: string, title?: string): string {
+  if (title?.trim()) return title.trim()
+  return prompt.split(/\r?\n/).map((line) => line.trim().replace(/^(?:任务|Task)\s*[:：]\s*/i, '').trim()).find(Boolean) ?? prompt.trim()
+}
+
+export type ArrangeWorker = { label: string; targetId: string; agent: AgentKind; cwd: string }
+
+/**
+ * 「交给当前对话安排」发给主控的消息：主控看得到对话上下文，由它为每个执行方各写一份说明再用派发工具派出，
+ * 避免同一份分工正文原样发给所有执行方、执行方看不到背景。用户以自己的身份发出，按界面语言书写。
+ */
+export function arrangeMessage({ prompt, workers, worktree, base }: {
+  prompt: string
+  workers: readonly ArrangeWorker[]
+  worktree: boolean
+  base?: string
+}): string {
+  const place = worktree
+    ? base ? t('独立工作区，基线 {base}', { base }) : t('独立工作区，基线为当前提交')
+    : t('直接在项目目录')
+  return [
+    t('请用 QingCode 派发工具把下面的任务交给指定的执行方。结合我们当前对话的上下文，为每个执行方单独写一份完整的任务说明：只写它负责的部分、必要背景、涉及的文件和验收标准，不要把别人的分工发给它。派发后等待结果，汇总给我。'),
+    '',
+    t('任务：'),
+    prompt.trim(),
+    '',
+    t('执行方：'),
+    ...workers.map(({ label, targetId, agent, cwd }) =>
+      t('- {label}（目标 {target}，Agent {agent}，目录 {cwd}，{place}）', { label, target: targetId, agent, cwd, place })),
+  ].join('\n')
+}
+
 export function togglePick(picks: readonly DispatchPick[], pick: DispatchPick): DispatchPick[] {
   const key = pickKey(pick)
   return picks.some((item) => pickKey(item) === key)
@@ -199,6 +232,18 @@ export function taskActivity(task: DelegatedTask): string {
 export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string, threadId: string, terminalId?: string): DelegatedTask[] {
   return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId &&
     (task.originThreadId === threadId || (!task.originThreadId && terminalId && task.originTerminalId === terminalId))))
+}
+
+/**
+ * 执行方会话的键（agent:threadId），用于从会话列表里隐藏：它们已作为子行挂在发起对话下，
+ * 再在执行方项目里单独列一遍会和用户自己的对话混在一起。关闭（dismissed）的任务恢复显示。
+ */
+export function workerThreadKeys(tasks: Iterable<DelegatedTask>, targetId: string): string[] {
+  const keys: string[] = []
+  for (const task of tasks) {
+    if (!task.dismissed && task.workerTargetId === targetId && task.threadId) keys.push(`${task.agent}:${task.threadId}`)
+  }
+  return keys.sort()
 }
 
 /** 会话 id 可能要等 Agent 第一轮保存后才知道，终端托盘直接按终端 id 跟踪。 */

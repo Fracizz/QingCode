@@ -1,5 +1,6 @@
 // 跨目标派发（T55）的界面状态：设置、任务列表，以及任务结束后把结果投递回主控会话。
 import { t } from '@qn/codex-client'
+import type { AgentKind } from '@qn/protocol'
 import { create } from 'zustand'
 import type { DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationSettings, DelegationStartParams } from '../../../../shared/backendApi'
 import { targetDisplayName } from '../../components/targetName'
@@ -10,7 +11,11 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
+import { isTerminalDelegationStatus } from '@qn/protocol'
+import { openAgentTerminal, prefersTerminal } from '../terminal/agentConversation'
+import { agentThreadKey, useAgentTerminals } from '../terminal/agentTerminals'
 import { useTerminalDock } from '../terminal/dockState'
+import { useSettings } from '../settings/settingsStore'
 import {
   approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, MAX_REVIEW_NOTES, shouldWake, shouldWakeForApproval, statusLabel,
   wakeKey, wakeText, type ReviewNote,
@@ -29,7 +34,8 @@ function coordinatorTargets(settings: DelegationSettings): readonly string[] | '
 }
 
 /** 派发对话框的打开参数：发起项目、可选的发起对话和预填任务。 */
-export type DispatchRequest = { targetId: string; cwd: string; threadId?: string; terminalId?: string; prompt?: string }
+/** agent 为发起对话的 Agent，「交给当前对话安排」要按它把消息发回该对话。 */
+export type DispatchRequest = { targetId: string; cwd: string; threadId?: string; agent?: AgentKind; terminalId?: string; prompt?: string }
 
 type DelegationState = {
   settings: DelegationSettings
@@ -294,14 +300,29 @@ export function openOriginConversation(task: DelegatedTask): void {
   if (task.originThreadId) void codex.openThread(task.originThreadId, task.originAgent)
 }
 
-/** 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文。 */
+/**
+ * 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文。
+ * 执行方的 Agent 在该连接默认用终端对话时，任务结束后在终端里续接原会话；运行中仍在对话页查看进度，
+ * 避免终端 CLI 与派发进程同写一个会话。已有终端在跑这个会话时直接切过去。
+ */
 export function openWorkerThread(task: DelegatedTask): void {
-  if (!task.threadId) return
+  const { threadId, workerTargetId: targetId, agent, cwd } = task
+  if (!threadId) return
   const targets = useTargets.getState()
-  if (targets.selectedId !== task.workerTargetId) targets.select(task.workerTargetId)
+  if (targets.selectedId !== targetId) targets.select(targetId)
   const codex = useCodex.getState()
-  if (codex.currentTargetId !== task.workerTargetId || codex.currentCwd !== task.cwd) codex.setContext(task.workerTargetId, task.cwd)
-  void codex.openThread(task.threadId, task.agent)
+  if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) codex.setContext(targetId, cwd)
+  const link = useAgentTerminals.getState().links[targetId]?.[agentThreadKey(agent, threadId)]
+  if (link) {
+    useDock.getState().setView('chat')
+    useTerminalDock.getState().focus({ targetId, cwd, termId: link.termId })
+    return
+  }
+  if (isTerminalDelegationStatus(task.status) && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
+    openAgentTerminal(targetId, cwd, { kind: agent, from: threadId })
+    return
+  }
+  void codex.openThread(threadId, agent)
 }
 
 let started = false

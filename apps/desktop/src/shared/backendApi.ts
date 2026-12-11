@@ -42,6 +42,8 @@ export type DelegatedTask = DelegationTask & {
   originAgent?: AgentKind
   workerTargetId: string
   prompt: string
+  /** Agent 派发时给出的短任务名；缺省由界面从 prompt 第一行推出。 */
+  title?: string
   /** 用户在界面派发时为 'user'；缺省为 Agent 经 CLI 派发。 */
   initiator?: 'user'
   /** 发起方项目目录（界面派发必填），用于应用补丁。 */
@@ -80,7 +82,8 @@ export type DelegationStartParams = {
   originTerminalId?: string
   prompt: string
   /** 1–4 个；cwd 缺省用候选的 mirror.path */
-  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode }[]
+  /** label 为执行方在任务分工里的称呼，缺省用连接名。 */
+  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string }[]
   fullAccessAcknowledged?: boolean
   mode: 'worktree' | 'shared'
   /** 仅 worktree 模式；缺省为发起方 HEAD */

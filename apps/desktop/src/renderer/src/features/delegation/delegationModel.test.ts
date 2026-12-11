@@ -5,6 +5,7 @@ import {
   dispatchPromptTemplate, togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
+  arrangeMessage, taskTitle, workerThreadKeys,
   ALL, boardAttention, boardColumn, boardProjectKey, boardTasks, groupLeftovers, reviewNotesMessage, taskElapsed,
 } from './delegationModel'
 
@@ -287,4 +288,45 @@ describe('派发看板', () => {
     expect(text).toContain('1.\n```\na.ts#L3 (new)\nconst a = 1\n```\nComment: 改成 2')
     expect(text).toContain("b.md (new)\n'''js")
   })
+})
+
+describe('交给当前对话安排', () => {
+  it('消息带任务原文与每个执行方的目标、Agent、目录和方式', () => {
+    const text = arrangeMessage({
+      prompt: '  做 k8s 管理  ',
+      workers: [
+        { label: 'hy-Ubuntu26', targetId: 'ssh-93', agent: 'codex', cwd: '/root/django' },
+        { label: 'WinDev', targetId: 'local', agent: 'claude', cwd: 'D:\\code\\django' },
+      ],
+      worktree: true,
+      base: 'abc123',
+    })
+    expect(text).toContain('QingCode 派发工具')
+    expect(text).toContain('\n做 k8s 管理\n')
+    expect(text).toContain('- hy-Ubuntu26（目标 ssh-93，Agent codex，目录 /root/django，独立工作区，基线 abc123）')
+    expect(text).toContain('- WinDev（目标 local，Agent claude')
+  })
+
+  it('共用目录时写明直接在项目目录', () => {
+    expect(arrangeMessage({ prompt: 'x', workers: [{ label: 'a', targetId: 't', agent: 'pi', cwd: '/p' }], worktree: false }))
+      .toContain('直接在项目目录')
+  })
+})
+
+describe('执行方会话从列表隐藏', () => {
+  it('只取该目标、有会话且未关闭的任务', () => {
+    expect(workerThreadKeys([
+      task({ id: 'a', threadId: 'w1' }),
+      task({ id: 'b', threadId: 'w2', dismissed: 5 }),
+      task({ id: 'c', threadId: 'w3', workerTargetId: 'other' }),
+      task({ id: 'd' }),
+      task({ id: 'e', threadId: 'w0', agent: 'claude' }),
+    ], 'ssh-93')).toEqual(['claude:w0', 'codex:w1'])
+  })
+})
+
+it('任务名跳过空的模板前缀行', () => {
+  expect(taskTitle('任务：\n\n  实现导出\n分工')).toBe('实现导出')
+  expect(taskTitle('任务：修复登录')).toBe('修复登录')
+  expect(taskTitle('You are a delegated worker.', ' 导出接口 ')).toBe('导出接口')
 })

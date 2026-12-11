@@ -58,6 +58,12 @@ export function terminalQuoteText(quote: string, comment?: string): string {
   return comment?.trim() ? `${quoted}\n\n${comment.trim()}` : quoted
 }
 
+/** 派发「交给当前对话安排」：把消息填进当前显示的该项目 Agent 终端（不回车），由用户确认后发送。 */
+export function fillProjectTerminal(targetId: string, root: string, text: string): boolean {
+  if (!terminal || !sameProject(terminal, targetId, root)) return false
+  return terminal.fill(text)
+}
+
 export function addProjectMention(targetId: string, root: string, relative: string): boolean {
   if (!relative) return false
   const cli = terminalReceiver(targetId, root)

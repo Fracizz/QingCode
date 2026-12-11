@@ -85,8 +85,10 @@ it.each(['codex', 'claude', 'pi'] as const)('创建 %s 持久会话，命名并�
   const threadId = runner.read('task').threadId
   const calls = fake[agent].handleClientMessage.mock.calls.map(([, msg]) => msg)
   expect(calls[0]).toMatchObject({ method: 'thread/start', params: { ephemeral: false } })
-  expect(calls[1]).toMatchObject({ method: 'thread/name/set', params: { threadId, name: '派发：' + '请'.repeat(40) } })
-  expect(calls[2]).toMatchObject({ method: 'turn/start', params: { threadId, model: 'model', effort: 'high' } })
+  // Codex 首轮开始后才落盘会话，名称在 turn/start 之后写入；Claude 与 pi 在首轮前写入。
+  const [nameCall, turnCall] = agent === 'codex' ? [calls[2], calls[1]] : [calls[1], calls[2]]
+  expect(nameCall).toMatchObject({ method: 'thread/name/set', params: { threadId, name: '派发：' + '请'.repeat(40) } })
+  expect(turnCall).toMatchObject({ method: 'turn/start', params: { threadId, model: 'model', effort: 'high' } })
   emit(agent, 'item/completed', { threadId, turnId: 'turn1', item: { type: 'agentMessage', text: '第一条' } })
   emit(agent, 'item/completed', { threadId, turnId: 'turn1', item: { type: 'agentMessage', text: '结'.repeat(8001) } })
   emit(agent, 'item/completed', { threadId, turnId: 'other', item: { type: 'agentMessage', text: '其他轮' } })
@@ -110,7 +112,7 @@ it('审批先于回执抵达，等待所有请求解决后恢复，随后可中�
   emit('codex', 'serverRequest/resolved', { requestId: 'question' })
   expect(runner.read('task').status).toBe('running')
   expect(update.mock.calls.filter(([task]) => task.status === 'running')).toHaveLength(2)
-  expect(fake.codex.handleClientMessage.mock.calls.map(([, msg]) => msg.method)).toEqual(['thread/start', 'thread/name/set', 'turn/start'])
+  expect(fake.codex.handleClientMessage.mock.calls.map(([, msg]) => msg.method)).toEqual(['thread/start', 'turn/start', 'thread/name/set'])
   await expect(runner.send({ id: 'task', prompt: '再检查' })).rejects.toMatchObject({ code: 'busy' })
   expect(runner.stop('task').status).toBe('interrupted')
   expect(await runner.send({ id: 'task', prompt: '再检查' })).toMatchObject({ turns: 2, threadId, status: 'waiting' })

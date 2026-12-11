@@ -140,8 +140,9 @@ export class DelegationRunner {
       throw new AgentHostError('storage', '无法保存执行目标的派发记录。')
     }
     this.update(task)
-    if (action.worktree) void this.prepareWorktree(active, action.prompt, action.worktree)
-    else void this.launch(active, action.prompt, false)
+    const title = threadTitle(params.title, action.prompt)
+    if (action.worktree) void this.prepareWorktree(active, action.prompt, action.worktree, title)
+    else void this.launch(active, action.prompt, false, title)
     return task
   }
 
@@ -365,7 +366,7 @@ export class DelegationRunner {
     active.pendingActivity = undefined
   }
 
-  private async prepareWorktree(active: Active, prompt: string, { base }: NonNullable<DelegationRunParams['worktree']>): Promise<void> {
+  private async prepareWorktree(active: Active, prompt: string, { base }: NonNullable<DelegationRunParams['worktree']>, title: string): Promise<void> {
     active.preparing = true
     try {
       const worktree = await this.worktrees.create({ id: active.task.id, cwd: active.task.cwd, base })
@@ -384,10 +385,10 @@ export class DelegationRunner {
       active.preparing = false
     }
     if (active.stop) this.finish(active, 'interrupted')
-    else await this.launch(active, prompt, false)
+    else await this.launch(active, prompt, false, title)
   }
 
-  private async launch(active: Active, prompt: string, continuing: boolean): Promise<void> {
+  private async launch(active: Active, prompt: string, continuing: boolean, title?: string): Promise<void> {
     const { agent, cwd } = active.task
     const { runtime, model, effort, access = 'default' } = active.options
     const host = this.hosts[agent]
@@ -427,9 +428,8 @@ export class DelegationRunner {
           this.finish(active, 'failed', 'permissions_unavailable')
           return
         }
-        const firstLine = prompt.split(/\r?\n/, 1)[0]!
-        const name = '派发：' + Array.from(firstLine).slice(0, 40).join('')
-        await this.request(active, 'thread/name/set', { threadId, name })
+        // Claude 首轮由 SDK 的 title 选项落盘，pi 在运行中改名不可靠，都在首轮前写入。
+        if (title && agent !== 'codex') await this.request(active, 'thread/name/set', { threadId, name: title })
       }
       if (!this.active.has(active.client)) return
       active.sending = true
@@ -445,6 +445,8 @@ export class DelegationRunner {
       if (!this.active.has(active.client)) return
       if (typeof turn?.id !== 'string') throw new RequestError('start_failed')
       active.turnId = turn.id
+      // Codex 在第一轮开始前不落盘会话，名称要等会话建立后再写；改名失败不影响任务本身。
+      if (title && agent === 'codex' && !continuing) void this.request(active, 'thread/name/set', { threadId: active.task.threadId, name: title }).catch(() => undefined)
       this.updateActive(active, {
         status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined, stage: undefined, activity: undefined,
       })
@@ -624,4 +626,12 @@ export class DelegationRunner {
   }
 
   private busyError(): AgentHostError { return new AgentHostError('busy', '任务会话正忙，或目标已达到派发并发上限。') }
+}
+
+/** 会话名优先用桌面传来的标题，否则取提示词第一行。 */
+function threadTitle(title: unknown, prompt: string): string {
+  const text = typeof title === 'string' && title.trim()
+    ? Array.from(title.trim()).slice(0, 60).join('')
+    : '派发：' + Array.from(prompt.split(/\r?\n/, 1)[0] ?? '').slice(0, 40).join('')
+  return text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
 }

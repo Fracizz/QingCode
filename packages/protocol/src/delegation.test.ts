@@ -16,6 +16,12 @@ describe('派发协议', () => {
     expect(parseDelegationBridgeAction({ operation: 'wait', id: 'task' })).toBeUndefined()
   })
 
+  it('可选短任务名：去掉首尾空白，超长或含控制字符时拒绝', () => {
+    expect(parseDelegationBridgeAction({ ...start, title: '  新增导出接口 ' })).toEqual({ ...start, title: '新增导出接口' })
+    expect(parseDelegationBridgeAction({ ...start, title: 't'.repeat(80), worktree: {} })).toMatchObject({ title: 't'.repeat(80), worktree: {} })
+    for (const title of ['t'.repeat(81), '   ', 'a\nb', 3]) expect(parseDelegationBridgeAction({ ...start, title })).toBeUndefined()
+  })
+
   it('校验 worktree 的基准和 diff 的任务 id，清理只由桌面触发', () => {
     expect(parseDelegationBridgeAction({ ...start, worktree: {} })).toEqual({ ...start, worktree: {} })
     const base = 'b'.repeat(250)

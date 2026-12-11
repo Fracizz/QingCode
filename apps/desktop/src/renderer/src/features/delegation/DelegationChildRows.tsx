@@ -11,7 +11,7 @@ import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
 import { useAgentTerminalLink } from '../terminal/agentTerminals'
-import { reviewEntry, taskActivity, tasksForProject, tasksForTerminal, tasksForThread } from './delegationModel'
+import { reviewEntry, taskActivity, taskTitle, tasksForProject, tasksForTerminal, tasksForThread } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
@@ -70,7 +70,11 @@ function DelegationRow({ task }: { task: DelegatedTask }) {
         <DelegationStatusIcon status={task.status} size={12} />
         <AgentIcon agent={task.agent} size={11} />
         <span className="shrink-0 text-qn-text">{name}</span>
-        <span className={cn('min-w-0 flex-1 truncate', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}>{taskActivity(task)}</span>
+        {/* 平时显示任务名，执行方最近的动作放在提示里；等你处理时直接显示要处理什么。 */}
+        <span className={cn('min-w-0 flex-1 truncate', task.status === 'waiting' ? 'text-qn-warn' : 'text-qn-muted')}
+          data-qn-tip={task.status === 'waiting' ? task.prompt : taskActivity(task)}>
+          {task.status === 'waiting' ? taskActivity(task) : taskTitle(task.prompt, task.title)}
+        </span>
       </button>
       {reviewEntry(task) && (
         <IconButton size="sm" label={reviewEntry(task) === 'review' ? t('审阅改动') : t('清理工作区')} onClick={() => openReview(task.id)}

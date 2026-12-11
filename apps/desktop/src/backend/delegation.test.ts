@@ -108,11 +108,14 @@ it('逐项校验授权、执行目标、Agent、目录与并发', async () => {
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
   expect(remote.request.mock.calls.filter(([, method]) => method === DELEGATION.run)).toHaveLength(0)
   await writeAppSettings(dir, { ...prefs, agents: { worker: { codex: { enabled: true, path: '/bin/codex', configDir: '/profiles/codex' } } } })
-  expect(await call({ ...start, target: 'worker', access: 'fullAccess' })).toMatchObject({ ok: true })
+  // Agent 给出的短任务名用作执行方会话名并随任务记录返回，不必从说明正文里推。
+  expect(await call({ ...start, target: 'worker', access: 'fullAccess', title: '检查改动摘要' })).toMatchObject({ ok: true, data: { title: '检查改动摘要' } })
   expect(remote.request).toHaveBeenCalledWith('worker', DELEGATION.run, {
-    id: expect.any(String), cwd: start.cwd, agent: 'codex', prompt: start.prompt,
-    access: 'default', runtime: { codexPath: '/bin/codex', codexHome: '/profiles/codex' }, model: null, effort: null,
+    id: expect.any(String), cwd: start.cwd, agent: 'codex', prompt: expect.stringMatching(/^\[QingCode delegated task\][\s\S]*\nTask:\n/),
+    title: '派发：检查改动摘要', access: 'default', runtime: { codexPath: '/bin/codex', codexHome: '/profiles/codex' }, model: null, effort: null,
   }, expect.any(Number))
+  const sent = remote.request.mock.calls.find(([, method]) => method === DELEGATION.run)![2] as { prompt: string }
+  expect(sent.prompt.endsWith(`Task:\n${start.prompt}`)).toBe(true)
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'busy' } })
 })
 
