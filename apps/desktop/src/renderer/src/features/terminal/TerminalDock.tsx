@@ -659,10 +659,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           <p className="text-qn-muted">{t('「{name}」中的 Agent 正在工作，关闭会结束它。对话记录会保留，之后可从侧栏继续。', { name: confirmClose.label })}</p>
         </Modal>
       )}
-      {open && activeTab?.agent && (
-        <WorkerTray key={activeTab.termId} targetId={targetId} terminalId={activeTab.termId} contentWidthClassName="shrink-0 pt-1.5" />
-      )}
       <div ref={setPaneBox} className="relative min-h-0 flex-1">
+        {open && activeTab?.agent && (
+          // 悬浮在终端区右上角，不占终端行数。
+          <WorkerTray key={activeTab.termId} targetId={targetId} terminalId={activeTab.termId} />
+        )}
         {pendingLaunch ? (
           // term.open 返回前盖住旧标签与空状态，点击后立即看到正在启动的 Agent。
           <TerminalLaunchOverlay agent={pendingLaunch.agent} startedAt={pendingLaunch.startedAt} phase="connecting" className="z-30" />

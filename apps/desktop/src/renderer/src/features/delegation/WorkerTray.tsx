@@ -1,7 +1,8 @@
 // 执行方托盘（T55 §12.3）：发起对话的输入框上方汇总本对话派出的任务，展开后每个执行方一张卡片，看状态、打开、停止、追问和审阅。
+// 终端里改为右上角悬浮卡片（参照 Orca 编排面板），收起成一枚小标签，不挤占 CLI 的行数。
 import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronDown, ChevronUp, FileDiff, MessageSquarePlus, Square, SquareArrowOutUpRight, Users } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileDiff, MessageSquarePlus, PanelRightClose, PanelRightOpen, Square, SquareArrowOutUpRight, Users } from 'lucide-react'
 import { isTerminalDelegationStatus } from '@qn/protocol'
 import { t } from '@qn/codex-client'
 import type { DelegatedTask } from '../../../../shared/backendApi'
@@ -36,6 +37,10 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
     summary.done && t('{count} 个已完成', { count: summary.done }),
     summary.failed && t('{count} 个未完成', { count: summary.failed }),
   ].filter(Boolean)
+  if (terminalId !== undefined) {
+    return <FloatingTray tasks={tasks} total={summary.total} waiting={summary.waiting > 0} detail={parts.join(' · ')}
+      expanded={expanded} onToggle={() => setOpen(!expanded)} />
+  }
   return (
     <div className={cn('mx-auto w-full px-4 pb-1.5', contentWidthClassName)}>
       <div className={cn('rounded-xl border bg-qn-panel', summary.waiting ? 'border-qn-warn/50' : 'border-qn-card-divider')}>
@@ -53,6 +58,44 @@ export function WorkerTray({ targetId, threadId, terminalId, contentWidthClassNa
           </ul>
         )}
       </div>
+    </div>
+  )
+}
+
+function FloatingTray({ tasks, total, waiting, detail, expanded, onToggle }: {
+  tasks: DelegatedTask[]; total: number; waiting: boolean; detail: string; expanded: boolean; onToggle: () => void
+}) {
+  // 外层铺满终端区但不拦截点击，只有卡片和标签接收鼠标，其余区域仍可选中终端文字。
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20" onKeyDown={(event) => {
+      if (expanded && event.key === 'Escape') { event.stopPropagation(); onToggle() }
+    }}>
+      {expanded ? (
+        <aside aria-label={t('执行方')}
+          // 最高占终端区的四分之三，底部留给 CLI 的输入行。
+          className={cn('pointer-events-auto absolute right-4 top-2 flex max-h-[75%] w-80 max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-xl border bg-qn-panel shadow-dialog',
+            waiting ? 'border-qn-warn/50' : 'border-qn-card-divider')}>
+          <div className="flex shrink-0 items-center gap-2 border-b border-qn-card-divider py-1 pl-3 pr-1 text-ui-sm">
+            <Users size={14} className="shrink-0 text-qn-muted" aria-hidden />
+            <span className="shrink-0 font-medium text-qn-text">{t('{count} 个执行方', { count: total })}</span>
+            <span className={cn('min-w-0 flex-1 truncate', waiting ? 'text-qn-warn' : 'text-qn-muted')}>{detail}</span>
+            <IconButton size="sm" label={t('收起执行方')} aria-expanded onClick={onToggle}>
+              <PanelRightClose size={14} />
+            </IconButton>
+          </div>
+          <ul className="qn-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto p-1.5">
+            {tasks.map((task) => <TrayCard key={task.id} task={task} />)}
+          </ul>
+        </aside>
+      ) : (
+        <button type="button" aria-expanded={false} onClick={onToggle} title={detail}
+          className={cn('pointer-events-auto absolute right-4 top-2 flex max-w-[min(20rem,calc(100%-2rem))] items-center gap-1.5 rounded-full border bg-qn-panel px-2.5 py-1 text-ui-sm shadow-dialog outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+            waiting ? 'border-qn-warn/50' : 'border-qn-card-divider')}>
+          <PanelRightOpen size={14} className="shrink-0 text-qn-muted" aria-hidden />
+          <span className="shrink-0 font-medium text-qn-text">{t('{count} 个执行方', { count: total })}</span>
+          <span className={cn('min-w-0 truncate', waiting ? 'text-qn-warn' : 'text-qn-muted')}>{detail}</span>
+        </button>
+      )}
     </div>
   )
 }
