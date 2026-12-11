@@ -18,9 +18,11 @@ import { asRecord, isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { projectCodexPluginInventory } from './codexPlugins'
 import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codexBackgroundTerminals'
+import { expandSkillCwds, threadCwdsOf, withExtraInstructions, withExtraSkillPrompts, withExtraWritableRoots } from './codexExtraDirs'
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
 import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
+import type { ProjectExtraDirs } from './projectDirs'
 
 interface InitDeferred {
   id: string
@@ -111,6 +113,9 @@ export class CodexHost extends JsonRpcAgentHost {
   private experimentalSuggestions = false
   private experimentalBackgroundTerminals = false
   private readonly ephemeralThreads = new Set<string>()
+  /** 对话 ID → 工作目录，用于给只带 threadId 的请求找到项目附加目录。 */
+  private readonly threadCwds = new Map<string, string>()
+  private readonly extraDirs: ProjectExtraDirs | undefined
   private readonly suggestions = new CodexPromptSuggestions(
     (params, signal) => this.requestManaged('thread/sample', params, 12_000, signal),
     (message) => this.emit(message),
@@ -143,8 +148,9 @@ export class CodexHost extends JsonRpcAgentHost {
     return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 172)
   }
 
-  constructor(hub: AgentHostHub, options: { stateDir?: string } = {}) {
+  constructor(hub: AgentHostHub, options: { stateDir?: string; extraDirs?: ProjectExtraDirs } = {}) {
     super(hub, 'codex app-server', 'codex', options.stateDir)
+    this.extraDirs = options.extraDirs
   }
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
@@ -495,6 +501,7 @@ export class CodexHost extends JsonRpcAgentHost {
           this.suggestions.acknowledge(pending.threadId, pending.suggestion, turn)
         }
       }
+      this.rememberThreadCwds(msg.result)
       if (this.loadingThreads.delete(msg.id)) this.readThreadAccess(msg.result)
     }
     if ((msg.method === 'turn/started' || msg.method === 'turn/completed') &&
@@ -564,8 +571,18 @@ export class CodexHost extends JsonRpcAgentHost {
       this.emit({ id: msg.id, error: { code: -32601, message: 'Method not found' } })
       return null
     }
+    const requestId = msg.id
     if (msg.method === 'thread/start' || msg.method === 'thread/resume' || msg.method === 'thread/fork') {
-      this.loadingThreads.add(msg.id)
+      this.loadingThreads.add(requestId)
+      msg = this.withExtraDirsInstructions(msg)
+    }
+    if (msg.method === 'skills/list' && isRecord(msg.params)) {
+      const cwds = expandSkillCwds(msg.params.cwds, (cwd) => this.extraDirs?.dirsFor(cwd) ?? [])
+      if (cwds) msg = { ...msg, params: { ...msg.params, cwds } }
+    }
+    if (msg.method === 'turn/steer' && isRecord(msg.params) && typeof msg.params.threadId === 'string') {
+      const input = withExtraSkillPrompts(msg.params.input, this.extraDirs?.dirsFor(this.threadCwds.get(msg.params.threadId)) ?? [])
+      if (input) msg = { ...msg, params: { ...msg.params, input } }
     }
     if (msg.method !== 'turn/start' || !isRecord(msg.params)) {
       if ((msg.method === 'thread/revert' || msg.method === 'thread/compact/start' || msg.method === 'review/start') &&
@@ -598,11 +615,12 @@ export class CodexHost extends JsonRpcAgentHost {
         if (baseline.approvalsReviewer) params.approvalsReviewer ??= baseline.approvalsReviewer
       }
     }
+    if (typeof threadId === 'string') this.applyExtraDirs(threadId, params)
     const suggestion = typeof threadId === 'string' ? this.suggestions.begin(threadId,
       this.promptSuggestionsAvailable && !this.ephemeralThreads.has(threadId) &&
       typeof params.clientUserMessageId === 'string' && params.clientUserMessageId.length > 0,
     ) : undefined
-    this.startingTurns.set(msg.id, { threadId, completed: new Set(), suggestion })
+    this.startingTurns.set(requestId, { threadId, completed: new Set(), suggestion })
     return { ...msg, params }
   }
 
@@ -659,6 +677,46 @@ export class CodexHost extends JsonRpcAgentHost {
         message: unsupported ? 'Method not found' : 'Codex 未能完成操作，请刷新后重试',
       } })
     })
+  }
+
+  private rememberThreadCwds(result: unknown): void {
+    for (const [id, cwd] of threadCwdsOf(result)) {
+      this.threadCwds.delete(id)
+      this.threadCwds.set(id, cwd)
+    }
+    // 只保留最近的对话，避免长时间运行时随列表请求无限增长。
+    for (const id of this.threadCwds.keys()) {
+      if (this.threadCwds.size <= 5_000) break
+      this.threadCwds.delete(id)
+    }
+  }
+
+  /** 新开或恢复对话时告诉 Codex 附加目录在哪里；恢复请求不带 cwd 时用之前列表里记下的目录。 */
+  private withExtraDirsInstructions(msg: Record<string, unknown>): Record<string, unknown> {
+    if (!this.extraDirs || !isRecord(msg.params)) return msg
+    const params = msg.params
+    const cwd = typeof params.cwd === 'string' ? params.cwd
+      : typeof params.threadId === 'string' ? this.threadCwds.get(params.threadId) : undefined
+    const dirs = this.extraDirs.dirsFor(cwd)
+    if (dirs.length === 0) return msg
+    return { ...msg, params: { ...params, developerInstructions: withExtraInstructions(params.developerInstructions, dirs) } }
+  }
+
+  /**
+   * 附加目录并入本轮的可写范围。app-server 会把覆盖项沿用到后续轮次，
+   * 因此记为受管权限，之后的普通发送先恢复基线再重新并入，设置变化时也能及时收回。
+   */
+  private applyExtraDirs(threadId: string, params: Record<string, unknown>): void {
+    const cwd = typeof params.cwd === 'string' ? params.cwd : this.threadCwds.get(threadId)
+    const dirs = this.extraDirs?.dirsFor(cwd) ?? []
+    if (dirs.length === 0) return
+    const widened = withExtraWritableRoots(params.sandboxPolicy ?? this.threadAccess.get(threadId)?.sandboxPolicy, dirs)
+    if (widened) {
+      params.sandboxPolicy = widened
+      this.managedAccess.add(threadId)
+    }
+    const input = withExtraSkillPrompts(params.input, dirs)
+    if (input) params.input = input
   }
 
   private readThreadAccess(result: unknown): void {

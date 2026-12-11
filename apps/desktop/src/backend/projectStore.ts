@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { sanitizeProjectExtraDirs } from '@qn/protocol'
 import type { Project } from '../shared/backendApi'
 import { writeFileAtomically } from './fileMutation'
 
@@ -21,6 +22,8 @@ export type ProjectInput = {
   group?: boolean
   /** 所属项目组；null 表示移出项目组，省略时沿用已保存的状态。 */
   groupId?: string | null
+  /** 省略时沿用已保存的附加目录，空数组清除。 */
+  extraDirs?: readonly string[]
 }
 
 // 远端是 POSIX 路径、本机是 Windows 路径，不能用 node:path 单侧解析。
@@ -82,6 +85,7 @@ function parseProject(x: unknown): Project | null {
     : 0
   // 信任功能上线前保存的项目都由用户主动添加，迁移时视为已信任。
   const trusted = x.trusted !== false
+  const extraDirs = sanitizeProjectExtraDirs(rawPath, x.extraDirs)
   // 只在隐藏时落盘该字段，旧文件与未隐藏项目保持原样。
   return {
     id, targetId, name, path: rawPath, lastOpenedAt: time, trusted,
@@ -89,6 +93,7 @@ function parseProject(x: unknown): Project | null {
     ...(x.hasSchedules === true ? { hasSchedules: true } : {}),
     ...(x.group === true ? { group: true } : {}),
     ...(typeof x.groupId === 'string' && x.groupId !== '' ? { groupId: x.groupId } : {}),
+    ...(extraDirs.length > 0 ? { extraDirs } : {}),
   }
 }
 
@@ -144,12 +149,14 @@ export function upsertProject(
   const hidden = typeof input.hidden === 'boolean' ? input.hidden : existing?.hidden === true
   const group = typeof input.group === 'boolean' ? input.group : existing?.group === true
   const groupId = input.groupId === null ? undefined : input.groupId ?? existing?.groupId
+  const extraDirs = sanitizeProjectExtraDirs(path, input.extraDirs ?? existing?.extraDirs)
   const next: Project = {
     id, targetId, name, path, lastOpenedAt, trusted,
     ...(hidden ? { hidden: true } : {}),
     ...(existing?.hasSchedules ? { hasSchedules: true } : {}),
     ...(group ? { group: true } : {}),
     ...(groupId ? { groupId } : {}),
+    ...(extraDirs.length > 0 ? { extraDirs } : {}),
   }
   const list = [...projects]
   if (at >= 0) list[at] = next

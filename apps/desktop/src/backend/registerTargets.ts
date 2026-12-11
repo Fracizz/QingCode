@@ -13,6 +13,7 @@ import { backendConfig } from './config'
 import { receiveAgentProjectRequest } from './agentProjects'
 import type { BackendDiagnostics } from './diagnostics'
 import { normalizeProjectPath, readProjects } from './projectStore'
+import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { registerPluginMethods } from './registerPlugins'
 import { registerUsageReportMethods } from './registerUsageReports'
 import { redactToken } from './remoteCommands'
@@ -89,6 +90,10 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     ...backendConfig,
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
+    beforeReady: async (targetId, link) => {
+      const projects = await readProjects(backendConfig.userData)
+      await syncProjectExtraDirs((method, params) => link.request(method, params, 3_000), extraDirsEntries(projects, targetId))
+    },
     onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })

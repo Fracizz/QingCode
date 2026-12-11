@@ -54,6 +54,8 @@ type ProjectsState = {
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
   rename: (project: Project, name: string) => Promise<void>
+  /** 保存附加目录，成功返回 true；失败时在项目列表显示错误。 */
+  setExtraDirs: (project: Project, extraDirs: string[]) => Promise<boolean>
   pinned: string[]
   togglePin: (id: string) => void
   /** 隐藏项目：写入后端 projects.json，电脑侧栏与手机端都不显示，记录与会话保留。 */
@@ -478,6 +480,23 @@ export const useProjects = create<ProjectsState>((set, get) => {
         replaceProject(saved, (value) => value)
       } catch (err) {
         setError(project.targetId, friendlyError(err, t('重命名项目失败')))
+      }
+    },
+
+    setExtraDirs: async (project, extraDirs) => {
+      try {
+        const saved = await call('projects.save', {
+          id: project.id,
+          targetId: project.targetId,
+          name: project.name,
+          path: project.path,
+          extraDirs,
+        })
+        replaceProject(saved, (value) => value)
+        return true
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('更新附加目录失败')))
+        return false
       }
     },
 

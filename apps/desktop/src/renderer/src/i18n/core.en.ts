@@ -264,4 +264,5 @@ export default {
   '更新项目显示状态失败': 'Failed to update project visibility',
   '添加项目组失败': 'Failed to add the project group',
   '移出项目组失败': 'Failed to remove the project from its group',
+  '更新附加目录失败': 'Failed to update additional folders',
 } satisfies Record<string, string>

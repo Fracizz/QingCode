@@ -4,6 +4,7 @@ import net from 'node:net'
 import {
   PROTOCOL_VERSION,
   PROJECT_BRIDGE,
+  PROJECT_EXTRA_DIRS_METHOD,
   attachFramedStream,
   classifyJsonRpc,
   isJsonRpcRequest,
@@ -71,6 +72,7 @@ import { raiseInteractivePriority } from './processPriority'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
 import { ProjectBridge, resolveBridgeDirectory } from './projectBridge'
+import { ProjectExtraDirs } from './projectDirs'
 import { installProjectSkill } from './projectSkill'
 
 export interface DaemonOptions {
@@ -156,6 +158,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
   const clients = new Map<number, ClientSession>()
   const projectBridge = new ProjectBridge()
+  const projectExtraDirs = new ProjectExtraDirs(paths.stateDir, (message) => logger.warn(message))
   const idleWaiters = new Map<number, number>()
   const broadcastAll = (frame: ServerMessage): void => {
     for (const session of clients.values()) {
@@ -261,7 +264,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const claudeUsageProbes = new Map<string, ClaudeUsageProbe>()
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
-    const hostOptions = { stateDir: paths.stateDir }
+    const hostOptions = { stateDir: paths.stateDir, extraDirs: projectExtraDirs }
     if (agent === 'codex') return new CodexHost(hub, hostOptions)
     if (agent === 'pi') return createPiHost(hub, hostOptions)
     return options.createClaudeHost?.(hub)
@@ -400,6 +403,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, {})
         case PROJECT_BRIDGE.directory:
           return sendOk(session, id, await resolveBridgeDirectory(p ?? {}))
+        case PROJECT_EXTRA_DIRS_METHOD:
+          // 只改变之后启动的 Agent 进程；直连客户端本就能选完全访问，不额外收紧。
+          return sendOk(session, id, { entries: projectExtraDirs.set(p?.entries) })
         case 'server.awaitIdle':
           if (!hasActiveWork()) {
             idleWaiters.delete(session.id)

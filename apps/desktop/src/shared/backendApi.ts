@@ -140,6 +140,8 @@ export type Project = {
   group?: true
   /** 所属项目组的 ID；成员与项目组在同一目标上，路径位于组目录之内。 */
   groupId?: string
+  /** 同一目标上的附加目录（绝对路径）：对话仍以 path 为工作目录，Agent 可读写这些目录并加载其中的技能。 */
+  extraDirs?: string[]
 }
 
 export type ProjectGroupImport = {
@@ -382,6 +384,8 @@ export interface BackendMethods {
       id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean
       /** null 表示移出项目组 */
       groupId?: null
+      /** 省略时沿用已保存的附加目录，空数组清除 */
+      extraDirs?: string[]
     }
     result: Project
   }
