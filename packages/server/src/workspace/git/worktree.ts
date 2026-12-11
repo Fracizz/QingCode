@@ -9,6 +9,12 @@ const WORKTREE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 const exists = (name: string) => fs.access(name).then(() => true, () => false)
 
+/** 只剩空目录说明 git 已删完内容；Windows 上目录仍是其他进程的当前目录时删不掉这层空壳。 */
+async function emptyDirectory(name: string): Promise<boolean> {
+  const stat = await fs.lstat(name).catch(() => undefined)
+  return !!stat?.isDirectory() && !stat.isSymbolicLink() && (await fs.readdir(name)).length === 0
+}
+
 async function commonGitDir(cwd: string): Promise<string> {
   const result = await runGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { readOnly: true })
   return fs.realpath(result.stdout.trim())
@@ -107,7 +113,8 @@ export function createWorktreeService(stateDir: string, busy: () => boolean) {
     })
   }
 
-  async function remove(rawId: unknown, cwd?: string, expectedPath?: string) {
+  /** discard：调用方已把需要保留的改动提交到分支，剩下的未跟踪与被忽略文件随工作区一起删除。 */
+  async function remove(rawId: unknown, cwd?: string, expectedPath?: string, discard = false) {
     const id = validateId(rawId)
     return mutate(id, async () => {
       const record = await read(id)
@@ -122,11 +129,24 @@ export function createWorktreeService(stateDir: string, busy: () => boolean) {
         await fs.unlink(metadata(id))
         return {}
       }
+      if (await emptyDirectory(record.cwd)) {
+        // 上次清理只差空目录（被占用）时，空目录不含任何数据，直接收尾。
+        await fs.rmdir(record.cwd).catch(() => undefined)
+        await fs.unlink(metadata(id))
+        return {}
+      }
       if (!await matches(record)) throw new WorkspaceError('permission', '独立工作区路径已变化')
-      const status = await runGit(record.cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching'], { readOnly: true })
-      if (status.stdout !== '' || status.truncated) throw new WorkspaceError('not_empty', '独立工作区有未保存或被忽略的文件，请先处理')
+      if (!discard) {
+        const status = await runGit(record.cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching'], { readOnly: true })
+        if (status.stdout !== '' || status.truncated) throw new WorkspaceError('not_empty', '独立工作区有未保存或被忽略的文件，请先处理')
+      }
       if (busy()) throw new WorkspaceError('conflict', '此目标仍有任务或终端在运行，请结束后再清理独立工作区')
-      await runGit(cwd ?? record.root, ['worktree', 'remove', '--', record.cwd], { timeoutMs: 25_000 })
+      try {
+        await runGit(cwd ?? record.root, ['worktree', 'remove', ...(discard ? ['--force'] : []), '--', record.cwd], { timeoutMs: 25_000 })
+      } catch (error) {
+        // 内容与 git 登记已删除、只剩被占用的空目录时视为清理完成，目录由占用进程退出后再删。
+        if (!await emptyDirectory(record.cwd)) throw error
+      }
       await fs.unlink(metadata(id))
       return {}
     })

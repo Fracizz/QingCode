@@ -11,6 +11,7 @@ import { agentLabel } from '../../lib/agents'
 import { BackendCallError, call } from '../../lib/backend'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
+import { useCodex } from '../../store/codex'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { accessLabels } from '../schedule/scheduleApi'
@@ -48,10 +49,12 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     void call('delegation.candidates', { targetId: request.targetId, cwd: request.cwd }).then((list) => {
       if (!alive) return
       setCandidates(list)
-      // 只有一个可用执行方、且只有一种 Agent 时直接替用户选上。
-      const usable = list.filter(candidateUsable)
-      const only = usable.length === 1 && usable[0]!.agents.length === 1 ? usable[0]! : null
-      setPicks((current) => current.length || !only ? current : [{ targetId: only.targetId, agent: only.agents[0]!.agent }])
+      // 只有一个可用执行方、且只有一种可用 Agent 时直接替用户选上。
+      const { agents } = useCodex.getState()
+      const options = list.filter(candidateUsable).flatMap((item) => item.agents
+        .filter(({ agent }) => agents[item.targetId]?.[agent]?.state !== 'unavailable')
+        .map(({ agent }) => ({ targetId: item.targetId, agent })))
+      setPicks((current) => current.length || options.length !== 1 ? current : options)
     }, (reason: unknown) => {
       if (alive) setLoadError(friendlyError(reason, t('读取执行方失败')))
     })
@@ -226,6 +229,8 @@ function CandidateCard({ candidate, picks, onToggle }: {
   const usable = candidateUsable(candidate)
   const problem = problemLabel(candidate)
   const selected = picks.some((pick) => pick.targetId === candidate.targetId)
+  // 目标机上确认没装或没登录的 Agent 不让选，免得派发后才失败。
+  const statuses = useCodex((state) => state.agents[candidate.targetId])
   return (
     <div className={cn('rounded-lg border px-3 py-2.5 transition-colors',
       selected ? 'border-qn-accent/60 bg-qn-accent/6' : 'border-qn-card-divider', !usable && 'opacity-70')}>
@@ -248,14 +253,19 @@ function CandidateCard({ candidate, picks, onToggle }: {
           {candidate.agents.map(({ agent, access }) => {
             const pick = { targetId: candidate.targetId, agent }
             const on = picks.some((item) => pickKey(item) === pickKey(pick))
+            const status = statuses?.[agent]
+            const missing = status?.state === 'unavailable'
             return (
-              <button key={agent} type="button" aria-pressed={on} disabled={!usable}
+              <button key={agent} type="button" aria-pressed={on} disabled={!usable || (missing && !on)}
+                data-qn-tip={missing ? status.detail ?? t('未找到 {agent}', { agent: agentLabel(agent) }) : undefined}
                 onClick={() => onToggle(pick)}
                 className={cn('inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed',
                   on ? 'border-qn-accent bg-qn-accent/12 text-qn-text' : 'border-qn-outline text-qn-muted hover:bg-qn-hover hover:text-qn-text')}>
                 <AgentIcon agent={agent} size={12} />
                 <span>{agentLabel(agent)}</span>
-                <span className={cn('text-ui-xs', access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-dim')}>{accessLabels[access]}</span>
+                {missing
+                  ? <span className="text-ui-xs text-qn-dim">{t('不可用')}</span>
+                  : <span className={cn('text-ui-xs', access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-dim')}>{accessLabels[access]}</span>}
               </button>
             )
           })}

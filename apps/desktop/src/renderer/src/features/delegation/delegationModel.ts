@@ -169,10 +169,12 @@ export function stageLabel(stage: DelegationStage): string {
 /** 托盘与侧栏子行的一行动态：准备阶段 > 最近动态 > 错误 > 结果摘要。 */
 export function taskActivity(task: DelegatedTask): string {
   if (task.status === 'starting' && task.stage) return stageLabel(task.stage)
-  if (task.activity && !isTerminalDelegationStatus(task.status)) return clip(task.activity, 200)
   if (task.status === 'waiting' && task.pendingApproval) {
     return t('{kind}：{summary}', { kind: approvalKindLabel(task.pendingApproval.kind), summary: clip(task.pendingApproval.summary, 180) })
   }
+  // 不能代批的请求（用户发起的任务、提问）要用户到执行方对话里处理，摘要前点明在等谁。
+  if (task.status === 'waiting') return task.activity ? t('等你处理：{summary}', { summary: clip(task.activity, 180) }) : t('等你处理')
+  if (task.activity && !isTerminalDelegationStatus(task.status)) return clip(task.activity, 200)
   if (task.status === 'failed' && task.error) return dispatchErrorText(task.error) ?? clip(task.error, 200)
   if (task.result) return clip(task.result.replace(/\s+/g, ' '), 200)
   if (task.activity) return clip(task.activity, 200)
@@ -255,6 +257,13 @@ export function dispatchErrorText(code: string | undefined): string | null {
     case 'already_resolved': return t('这个审批已经处理过了')
     case 'worker_task_missing': return t('执行方找不到这个任务，可能已重启')
     case 'dispatch_failed': return t('派发没有送达执行方')
+    case 'agent_exited': return t('执行方的 Agent 进程退出了，可能没有安装或登录')
+    case 'agent_unavailable': return t('执行方找不到这个 Agent，请先在执行方安装并登录')
+    case 'start_failed': return t('执行方的 Agent 没能开始这次任务')
+    case 'profile_changed': return t('执行方的 Agent 正用其他配置运行别的派发任务，请稍后再试')
+    case 'permissions_unavailable': return t('执行方的 Agent 不支持设置里选的权限档位')
+    case 'timeout': return t('任务超时，已停止')
+    case 'turn_failed': return t('Agent 报告这一轮执行失败')
     default: return null
   }
 }

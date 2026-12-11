@@ -16,7 +16,7 @@ import {
   type AgentOpenOptions,
 } from '../agentHost'
 import { logId, redact } from '../log'
-import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
+import { assertTemporarySessionCanClose, DELEGATION_RELEASE_METHOD, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
 import { nativeAgentCwd } from '../workspace/paths'
@@ -503,6 +503,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           (params.mode === 'detail' && !snapshot.rateLimitReachedType &&
             (!snapshot.primary || !snapshot.secondary))) this.probeUsage(scope)
         return { ...emptyRateLimitsResponse(), rateLimits: snapshot, rateLimitsByLimitId: { claude: snapshot } }
+      }
+      case DELEGATION_RELEASE_METHOD: {
+        // 派发清理工作区前结束空闲会话的 CLI 进程（它以工作区为当前目录，Windows 上会占住目录）；会话记录保留，下一轮按需重启。
+        const session = scope.sessions.get(scalarText(params.threadId))
+        if (!session) return { status: 'notLoaded' }
+        if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
+        this.closeQuery(session)
+        return { status: 'released' }
       }
       case 'thread/unsubscribe': {
         const threadId = scalarText(params.threadId)

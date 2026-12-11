@@ -16,7 +16,7 @@ import { useCodex } from '../../store/codex'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { DiffView } from '../files/DiffView'
-import { canApply, canCleanup, dispatchErrorText, fileStatusMark, groupOf, shortSha, statusLabel } from './delegationModel'
+import { canApply, canCleanup, dispatchErrorText, fileStatusMark, groupOf, shortSha, statusLabel, taskActivity } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
@@ -77,9 +77,11 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<DelegationApplyResult | null>(null)
   const done = isTerminalDelegationStatus(task.status)
+  // 失败或中断且没有留下改动时不必去执行方取差异，直接说明原因。
+  const emptyEnd = done && task.status !== 'completed' && !task.changes
 
   useEffect(() => {
-    if (!done || !task.worktree) return
+    if (!done || !task.worktree || emptyEnd) return
     let alive = true
     setLoad({ status: 'loading' })
     void call('delegation.review', { id: task.id }).then((review) => {
@@ -91,7 +93,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
     })
     return () => { alive = false }
     // 每一轮结束后重新读取：继续修改后 turns 会增加。
-  }, [task.id, task.turns, done, task.worktree, reload])
+  }, [task.id, task.turns, done, emptyEnd, task.worktree, reload])
 
   const run = async (label: string, action: () => Promise<void>) => {
     setBusy(label)
@@ -149,6 +151,8 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
       <div className="flex min-h-0 flex-1">
         {!done ? (
           <EmptyState className="m-auto">{t('任务结束后才能审阅改动')}</EmptyState>
+        ) : emptyEnd ? (
+          <EmptyState className="m-auto max-w-lg text-center">{taskActivity(task)}</EmptyState>
         ) : load.status === 'loading' ? (
           <div className="m-auto"><Spinner label={t('正在取回改动…')} /></div>
         ) : load.status === 'error' ? (
@@ -216,14 +220,16 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
         )}
         {confirm === 'current' && (
           <ConfirmRow danger={false} busy={!!busy} onCancel={() => setConfirm(null)} onConfirm={() => void applyAs('current')}
-            text={t('改动会以三方合并写进 {path}。有冲突的文件会留下冲突标记，需要你手动解决。', { path: task.originCwd ?? '' })}
+            text={t('改动会以三方合并写进 {path} 并加入暂存区。有冲突的文件会留下冲突标记，需要你手动解决。', { path: task.originCwd ?? '' })}
             action={t('确认应用')} />
         )}
         {confirm === 'discard' && (
-          <ConfirmRow danger busy={!!busy} onCancel={() => setConfirm(null)} text={t('将删除执行方上的独立工作区，分支保留。未审阅的改动可以之后从分支找回。')}
+          <ConfirmRow danger busy={!!busy} onCancel={() => setConfirm(null)} text={t('将删除执行方上的独立工作区。没提交的改动会先提交到分支 {branch}，之后可以从分支找回；被忽略的文件（如依赖、构建产物）一并删除。', { branch: task.worktree?.branch ?? '' })}
             action={t('确认丢弃')} onConfirm={() => void run(t('丢弃失败'), async () => {
               setConfirm(null)
+              // 失败原因记在全局状态里，这里取出来在对话框内显示。
               if (await cleanup(task.id)) onClose()
+              else setError(useDelegation.getState().error ?? t('丢弃失败'))
             })} />
         )}
         <div className="flex flex-wrap items-center gap-2">
