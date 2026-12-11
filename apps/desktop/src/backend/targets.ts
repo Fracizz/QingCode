@@ -232,8 +232,7 @@ export class TargetManager {
     if (state === 'ready' && session?.link) {
       if (session.target.kind === 'local') dispatchTransport = 'local'
       if (session.target.kind === 'ssh') {
-        if (session.link.viaDirect) dispatchTransport = 'on-dispatch'
-        else dispatchTransport = session.link.sshRoute === 'agent-cli-x' || session.link.sshRoute === 'agent-cli-x-bundled' ? 'agent-cli-x' : 'ssh'
+        dispatchTransport = !session.link.viaDirect ? 'ssh' : session.target.direct?.delegation ? 'direct' : 'on-dispatch'
       }
     }
     return {
@@ -650,9 +649,21 @@ export class TargetManager {
     return this.requestManagement(id, 'codex.mcpReload', params, '请通过本机或 SSH 连接重新加载 MCP 配置')
   }
 
-  requestDelegation(id: string, method: string, params: unknown, timeoutMs?: number, onDispatchRoute?: (route: DelegationDispatchRoute) => void): Promise<unknown> {
+  async requestDelegation(id: string, method: string, params: unknown, timeoutMs?: number, onDispatchRoute?: (route: DelegationDispatchRoute) => void): Promise<unknown> {
     if (this.getStateSnapshot(id).state !== 'ready') throw new RouterError('not_connected', '执行目标未连接。')
     const deadline = Date.now() + (timeoutMs ?? 8000)
+    const session = this.sessions.get(id)
+    // 授权带派发权限时直接用现有 TLS 直连；远端仍是旧版 server（拒绝 forbidden）时改开临时 SSH 通道。
+    if (session?.link?.viaDirect && session.target.kind === 'ssh' && session.target.direct?.delegation) {
+      try {
+        const result = await this.request(id, method, params, timeoutMs)
+        onDispatchRoute?.('direct')
+        return result
+      } catch (error) {
+        // i18n-ignore: 匹配 daemon 返回的原文，不展示给用户
+        if (!(error instanceof RouterError && error.code === 'forbidden' && error.message.startsWith('直连客户端不能调用'))) throw error
+      }
+    }
     return this.requestManagement(id, method, params, '派发执行需要本机或 SSH 的 IPC 通道。', timeoutMs, deadline, onDispatchRoute)
   }
 
@@ -664,7 +675,7 @@ export class TargetManager {
     if (!session?.link) throw new RouterError('not_connected', '请先连接目标')
     if (session.target.kind === 'direct') throw new RouterError('forbidden', forbidden)
     if (session.target.kind !== 'ssh' || !session.link.viaDirect) {
-      onDispatchRoute?.(session.target.kind === 'local' ? 'local' : session.link.sshRoute ?? 'ssh')
+      onDispatchRoute?.(session.target.kind === 'local' ? 'local' : 'ssh')
       return this.request(id, method, params, timeoutMs)
     }
     const generation = session.generation
@@ -684,7 +695,7 @@ export class TargetManager {
     try {
       if (session.generation !== generation) throw new RouterError('not_connected', '请先连接目标')
       if (remaining() === 0) throw new RouterError('timeout', '等待 SSH 管理连接超时。')
-      onDispatchRoute?.(link.sshRoute ?? 'ssh')
+      onDispatchRoute?.('ssh')
       return await link.request(method, params, remaining())
     } catch (error) {
       if (error instanceof ServerClientError) throw new RouterError(error.code, error.message)

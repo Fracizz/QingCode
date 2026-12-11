@@ -16,6 +16,8 @@ export interface DirectGrant {
   name: string
   tokenSha256: string
   createdAt: number
+  /** 授权可调用派发方法。只有桌面经 SSH 开启直连时为自己创建的授权带此项。 */
+  delegation?: true
 }
 
 export interface DirectFiles {
@@ -69,13 +71,14 @@ export function parseGrants(raw: unknown): DirectGrant[] {
   const list = isRecord(raw) && Array.isArray(raw.grants) ? raw.grants : []
   return list.flatMap((item): DirectGrant[] => {
     if (!isRecord(item)) return []
-    const { id, name, tokenSha256, createdAt } = item
+    const { id, name, tokenSha256, createdAt, delegation } = item
     if (typeof id !== 'string' || typeof tokenSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(tokenSha256)) return []
     return [{
       id,
       name: typeof name === 'string' ? name : '',
       tokenSha256,
       createdAt: typeof createdAt === 'number' ? createdAt : 0,
+      ...(delegation === true ? { delegation: true as const } : {}),
     }]
   })
 }
@@ -93,13 +96,14 @@ export function hashToken(token: string): string {
 }
 
 /** 新建授权；明文 token 只在返回值里出现一次。 */
-export function addGrant(files: DirectFiles, name: string, now = Date.now()): { grant: DirectGrant; token: string } {
+export function addGrant(files: DirectFiles, name: string, now = Date.now(), delegation = false): { grant: DirectGrant; token: string } {
   const token = randomBytes(32).toString('hex')
   const grant: DirectGrant = {
     id: randomBytes(6).toString('hex'),
     name: name.trim().slice(0, 80),
     tokenSha256: hashToken(token),
     createdAt: now,
+    ...(delegation ? { delegation: true as const } : {}),
   }
   writeGrants(files, [...readGrants(files), grant])
   return { grant, token }

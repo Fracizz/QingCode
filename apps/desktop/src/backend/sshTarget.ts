@@ -54,11 +54,10 @@ export async function runRemoteServerCommands(
 
 /** 只验证认证与远端环境，不部署、不启动任何远端进程。 */
 export async function testSshTarget(context: SshTestContext): Promise<TargetProbe> {
-  let route: TargetProbe['sshRoute']
-  const { client, stopVerifying } = await dialTarget({ ...context, onSshTransport(value) { route = value } })
+  const { client, stopVerifying } = await dialTarget(context)
   try {
     const { probe, bundled } = await probeRemoteRuntime(client, context.resourcesPath)
-    return { os: probe.os, nodeVersion: bundled ? `内置 ${bundled.version}（连接时推送）` : probe.nodeVersion, ...(route ? { sshRoute: route } : {}) }
+    return { os: probe.os, nodeVersion: bundled ? `内置 ${bundled.version}（连接时推送）` : probe.nodeVersion }
   } finally {
     stopVerifying()
     client.end()
@@ -67,13 +66,8 @@ export async function testSshTarget(context: SshTestContext): Promise<TargetProb
 
 export async function connectSshTarget(context: SshLinkContext): Promise<TargetLink> {
   const { target, hooks, signal } = context
-  let sshRoute: TargetProbe['sshRoute']
   hooks.onState('connecting', `连接 ${target.host}:${target.port}`)
-  const { client, stopVerifying } = await dialTarget({ ...context, onSshTransport(route) {
-    sshRoute = route
-    if (route === 'agent-cli-x' || route === 'agent-cli-x-bundled') hooks.onState('connecting', '通过 Agent CLI X 连接 SSH')
-    else if (route === 'ssh-fallback') hooks.onState('connecting', 'Agent CLI X 不可用，改用 SSH')
-  } }, signal)
+  const { client, stopVerifying } = await dialTarget(context, signal)
   let closed = false
   let userClosed = false
   let channelStderr = ''
@@ -119,7 +113,6 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
     })
 
     return {
-      ...(sshRoute ? { sshRoute } : {}),
       server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
       ...(deployed.ensure.stale && deployed.ensure.version === server.serverVersion ? {
         notice: STALE_SERVER_NOTICE,
