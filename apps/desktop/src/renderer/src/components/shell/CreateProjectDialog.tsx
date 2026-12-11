@@ -3,9 +3,10 @@ import { Folder, FolderPlus, FolderTree } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { Project, Target } from '../../../../shared/backendApi'
 import { Segmented } from '../../features/settings/fields'
+import { cn } from '../../lib/cn'
 import { projectGroupDraft, type ProjectGroupDraft } from '../../lib/projectGroups'
-import { projectListOf, useProjects } from '../../store/projects'
-import { Checkbox, ErrorNote, Modal } from '../ui'
+import { useProjects } from '../../store/projects'
+import { Checkbox, ErrorNote, Modal, Spinner } from '../ui'
 import { ProjectHostPicker, type TargetActions } from './TargetSwitcher'
 
 export type CreateProjectMode = 'folder' | 'group'
@@ -48,11 +49,14 @@ export function CreateProjectDialog({
   const nameInput = useRef<HTMLInputElement>(null)
   const formId = useId()
   const targetId = target?.id
-  const projects = useProjects((s) => targetId ? projectListOf(s, targetId).projects : null)
+  const projectList = useProjects((s) => targetId ? s.byTarget[targetId] : undefined)
+  const projects = projectList?.projects
   // 组合模式只列出普通项目；隐藏的项目不参与，项目组本身不能再嵌套。
   const candidates = useMemo(() => (projects ?? [])
     .filter((project) => !project.group && !project.hidden)
     .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)), [projects])
+  const hasCandidates = candidates.length >= 2
+  const loading = Boolean(targetId && (!projectList || projectList.loading))
   const memberPaths = candidates.map(({ path }) => path).filter((item) => members.has(item))
   const draft = projectGroupDraft(memberPaths)
   const groupNames = useMemo(() => new Map((projects ?? []).filter((project) => project.group).map((group) => [group.id, group.name])), [projects])
@@ -84,7 +88,6 @@ export function CreateProjectDialog({
   return (
     <Modal
       title={t('创建项目')}
-      className="rounded-2xl"
       onClose={saving ? undefined : onClose}
       onOpenAutoFocus={(event) => {
         event.preventDefault()
@@ -92,7 +95,7 @@ export function CreateProjectDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <button className="qn-button-subtle" type="button" disabled={saving} onClick={onClose}>{t('取消')}</button>
           <button
             className="qn-button bg-qn-text text-qn-bg hover:bg-qn-text/90"
@@ -107,7 +110,7 @@ export function CreateProjectDialog({
     >
       <form
         id={formId}
-        className="space-y-5"
+        className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault()
           submit()
@@ -164,20 +167,35 @@ export function CreateProjectDialog({
           </section>
         ) : (
           <section aria-labelledby={`${formId}-members`} className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 id={`${formId}-members`} className="text-ui-sm font-medium text-qn-muted">{t('选择项目')}</h3>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <h3 id={`${formId}-members`} className="text-ui-sm font-medium text-qn-text">{t('选择项目')}</h3>
+                {hasCandidates && (
+                  <span role="status" className="text-ui-sm text-qn-muted tabular-nums">{t('已选 {count} 项', { count: memberPaths.length })}</span>
+                )}
+              </div>
               <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} localLabel={t('此电脑')} />
             </div>
-            <GroupCandidates
-              candidates={candidates}
-              loading={!projects}
-              selected={members}
-              groupNames={groupNames}
-              disabled={saving}
-              labelledBy={`${formId}-members`}
-              onToggle={toggle}
-            />
-            <GroupDirectory draft={draft} />
+            {hasCandidates ? (
+              <>
+                <GroupCandidates
+                  key={targetId}
+                  candidates={candidates}
+                  selected={members}
+                  groupNames={groupNames}
+                  disabled={saving}
+                  labelledBy={`${formId}-members`}
+                  onToggle={toggle}
+                />
+                <GroupDirectory draft={draft} />
+              </>
+            ) : (
+              <div className="rounded-xl bg-qn-field px-4 py-5 text-center text-ui-sm text-qn-muted">
+                {loading && <Spinner label={t('正在加载项目…')} />}
+                {projectList?.error && <ErrorNote message={projectList.error} />}
+                {!loading && !projectList?.error && t('这台主机上至少要有两个已添加的项目才能组合。')}
+              </div>
+            )}
           </section>
         )}
         <ErrorNote message={error} />
@@ -186,40 +204,44 @@ export function CreateProjectDialog({
   )
 }
 
-function GroupCandidates({ candidates, loading, selected, groupNames, disabled, labelledBy, onToggle }: {
+function GroupCandidates({ candidates, selected, groupNames, disabled, labelledBy, onToggle }: {
   candidates: readonly Project[]
-  loading: boolean
   selected: ReadonlySet<string>
   groupNames: ReadonlyMap<string, string>
   disabled: boolean
   labelledBy: string
   onToggle: (path: string, checked: boolean) => void
 }) {
-  if (!loading && candidates.length < 2) {
-    return (
-      <p className="rounded-xl border border-dashed border-qn-outline bg-qn-field px-4 py-5 text-center text-ui-sm text-qn-muted">
-        {t('这台主机上至少要有两个已添加的项目才能组合。')}
-      </p>
-    )
-  }
   return (
-    <div role="group" aria-labelledby={labelledBy} className="qn-scroll max-h-64 space-y-0.5 overflow-y-auto rounded-xl border border-qn-outline bg-qn-field p-1.5">
-      {candidates.map((project) => {
-        const group = project.groupId ? groupNames.get(project.groupId) : undefined
-        return (
-          <div key={project.id} className="rounded-lg px-2 py-1.5 hover:bg-qn-hover">
-            <Checkbox checked={selected.has(project.path)} disabled={disabled} onChange={(checked) => onToggle(project.path, checked)}>
-              <span className="flex min-w-0 flex-col">
-                <span className="flex flex-wrap items-center gap-x-2">
-                  <span className="break-all">{project.name}</span>
-                  {group && <span className="shrink-0 text-ui-sm text-qn-dim">{t('现属「{name}」', { name: group })}</span>}
+    <div className="overflow-hidden rounded-xl bg-qn-field p-1">
+      {/* 滚动层内收，避开卡片圆角；窗口较矮时由弹窗正文统一滚动。 */}
+      <div
+        role="group"
+        aria-labelledby={labelledBy}
+        className="qn-scroll max-h-64 space-y-0.5 overflow-y-auto rounded-lg p-0.5 [@media(max-height:40rem)]:max-h-none"
+      >
+        {candidates.map((project) => {
+          const checked = selected.has(project.path)
+          const group = project.groupId ? groupNames.get(project.groupId) : undefined
+          return (
+            <Checkbox
+              key={project.id}
+              checked={checked}
+              disabled={disabled}
+              className={cn('rounded-lg px-2 py-1.5 [&>span]:min-w-0', checked ? 'bg-qn-active' : !disabled && 'hover:bg-qn-hover')}
+              onChange={(value) => onToggle(project.path, value)}
+            >
+              <span className="flex flex-col gap-0.5 wrap-anywhere">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className={cn(checked && 'font-semibold')}>{project.name}</span>
+                  {group && <span className="text-ui-sm text-qn-muted">{t('现属「{name}」', { name: group })}</span>}
                 </span>
-                <span className="break-all font-mono text-ui-sm text-qn-muted">{project.path}</span>
+                <span className="font-mono text-ui-sm text-qn-muted">{project.path}</span>
               </span>
             </Checkbox>
-          </div>
-        )
-      })}
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -235,12 +257,15 @@ function GroupDirectory({ draft }: { draft: ProjectGroupDraft }) {
     )
   }
   return (
-    <div className="space-y-1.5">
-      <div className="flex max-w-full items-start gap-1.5 rounded-lg bg-qn-active px-2.5 py-1.5 font-mono text-ui-sm text-qn-text">
-        <FolderTree size={14} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
-        <span className="min-w-0 break-all">{draft.path}</span>
+    <div className="space-y-2">
+      <div className="flex items-start gap-2 rounded-lg bg-qn-active px-2.5 py-2">
+        <FolderTree size={15} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
+        <div className="min-w-0 space-y-0.5 text-ui-sm">
+          <p className="text-qn-muted">{t('对话工作目录')}</p>
+          <p className="wrap-anywhere font-mono text-qn-text">{draft.path}</p>
+        </div>
       </div>
-      <p className="text-ui-sm leading-5 text-qn-muted">{t('项目组以所选项目的公共上级目录为工作目录，在里面开的对话可以同时处理这些项目。项目仍可单独打开，信任状态保持不变。')}</p>
+      <p className="text-ui-sm leading-5 text-qn-muted">{t('成员项目仍可单独打开，并保留各自的信任设置。')}</p>
       {draft.broad && <p className="text-ui-sm leading-5 text-qn-warn">{t('这个目录范围较大，项目组对话可以访问其中的所有文件。')}</p>}
     </div>
   )

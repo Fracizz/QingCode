@@ -34,9 +34,11 @@ export function setWorkerAgent(settings: DelegationSettings, targetId: string, a
   })
 }
 
-export function workerAccess(worker: DelegationWorker, agent: AgentKind): ScheduleAccessMode {
+export function workerAccess(worker: DelegationWorker, agent: AgentKind, useConnectedTargets = false): ScheduleAccessMode {
   const value = worker.access?.[agent]
-  return value && scheduleAccessModes(agent).includes(value) ? value : defaultScheduleAccess(agent)
+  const modes = scheduleAccessModes(agent)
+  if (value && modes.includes(value)) return value
+  return useConnectedTargets && modes.includes('fullAccess') ? 'fullAccess' : defaultScheduleAccess(agent)
 }
 
 export function setWorkerAccess(settings: DelegationSettings, targetId: string, agent: AgentKind, access: ScheduleAccessMode): DelegationSettings {
@@ -69,8 +71,8 @@ export function wakeKey(task: DelegatedTask): string {
 }
 
 export function shouldWake(previous: DelegatedTask | undefined, task: DelegatedTask, woken: ReadonlySet<string>): boolean {
-  // 用户在界面派发的任务由用户自己审阅，不往发起对话里塞消息。
-  if (task.initiator === 'user') return false
+  // 终端主控通过派发工具读取结果；用户在界面派发的任务由用户自己审阅。
+  if (task.initiator === 'user' || task.originTerminalId) return false
   if (!task.originThreadId || !isTerminalDelegationStatus(task.status) || woken.has(wakeKey(task))) return false
   return !previous || !isTerminalDelegationStatus(previous.status) || previous.turns !== task.turns
 }
@@ -181,14 +183,20 @@ export function taskActivity(task: DelegatedTask): string {
   return statusLabel(task.status)
 }
 
-export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string, threadId: string): DelegatedTask[] {
-  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && task.originThreadId === threadId))
+export function tasksForThread(tasks: Iterable<DelegatedTask>, targetId: string, threadId: string, terminalId?: string): DelegatedTask[] {
+  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId &&
+    (task.originThreadId === threadId || (!task.originThreadId && terminalId && task.originTerminalId === terminalId))))
+}
+
+/** 会话 id 可能要等 Agent 第一轮保存后才知道，终端托盘直接按终端 id 跟踪。 */
+export function tasksForTerminal(tasks: Iterable<DelegatedTask>, targetId: string, terminalId: string): DelegatedTask[] {
+  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && task.originTerminalId === terminalId))
 }
 
 /** 从项目菜单派发、没有发起对话的任务挂在项目下。 */
 export function tasksForProject(tasks: Iterable<DelegatedTask>, targetId: string, cwd: string): DelegatedTask[] {
   const key = projectPathKey(cwd)
-  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && !task.originThreadId &&
+  return sortTasks([...tasks].filter((task) => !task.dismissed && task.originTargetId === targetId && !task.originThreadId && !task.originTerminalId &&
     !!task.originCwd && projectPathKey(task.originCwd) === key))
 }
 
@@ -357,7 +365,7 @@ export function approvalWakeKey(task: DelegatedTask): string | null {
 /** 开启代批、Agent 派发、有发起对话且出现新的待审批项时，通知主控来决定。 */
 export function shouldWakeForApproval(task: DelegatedTask, settings: DelegationSettings, woken: ReadonlySet<string>): boolean {
   const key = approvalWakeKey(task)
-  return !!key && settings.enabled && settings.coordinatorApprovals === true && task.initiator !== 'user' &&
+  return !!key && settings.enabled && settings.coordinatorApprovals === true && task.initiator !== 'user' && !task.originTerminalId &&
     !!task.originThreadId && !!task.originAgent && task.status === 'waiting' && !woken.has(key)
 }
 

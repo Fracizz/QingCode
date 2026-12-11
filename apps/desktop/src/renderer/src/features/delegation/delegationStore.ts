@@ -10,6 +10,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
+import { useTerminalDock } from '../terminal/dockState'
 import {
   approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, MAX_REVIEW_NOTES, shouldWake, shouldWakeForApproval, statusLabel,
   wakeKey, wakeText, type ReviewNote,
@@ -22,11 +23,18 @@ const WOKEN_LIMIT = 200
 const WAKE_RETRY_MS = 2000
 const WAKE_RETRIES = 15
 
+function coordinatorTargets(settings: DelegationSettings): readonly string[] | 'all' {
+  if (!settings.enabled) return []
+  return settings.useConnectedTargets && settings.coordinators.length === 0 ? 'all' : settings.coordinators
+}
+
 /** 派发对话框的打开参数：发起项目、可选的发起对话和预填任务。 */
-export type DispatchRequest = { targetId: string; cwd: string; threadId?: string; prompt?: string }
+export type DispatchRequest = { targetId: string; cwd: string; threadId?: string; terminalId?: string; prompt?: string }
 
 type DelegationState = {
   settings: DelegationSettings
+  /** 持久化后才更新，终端预热读取的是 backend 已生效的主控授权。 */
+  savedCoordinatorTargets: readonly string[] | 'all'
   tasks: Record<string, DelegatedTask>
   loaded: boolean
   error: string | null
@@ -101,7 +109,7 @@ function coordinatorLoaded(task: DelegatedTask): boolean {
 }
 
 async function deliver(task: DelegatedTask, text = wakeText(task, workerName(task))): Promise<boolean> {
-  if (!task.originThreadId || !task.originAgent) return false
+  if (task.originTerminalId || !task.originThreadId || !task.originAgent) return false
   for (let attempt = 0; attempt < WAKE_RETRIES; attempt++) {
     const sent = await useCodex.getState().send(text, {
       targetId: task.originTargetId, agent: task.originAgent, threadId: task.originThreadId, mode: 'queue',
@@ -125,6 +133,7 @@ function notify(task: DelegatedTask): void {
 
 export const useDelegation = create<DelegationState>((set, get) => ({
   settings: DEFAULT_DELEGATION_SETTINGS,
+  savedCoordinatorTargets: [],
   tasks: {},
   loaded: false,
   error: null,
@@ -186,8 +195,9 @@ export const useDelegation = create<DelegationState>((set, get) => ({
     try {
       const [settings, tasks] = await Promise.all([call('delegation.getSettings'), call('delegation.list')])
       // 首次加载的历史任务只记为已见，不补发唤醒：结束时界面可能没开，主控会话也早已继续。
-      for (const task of tasks) if (task.originThreadId) markWoken(wakeKey(task))
-      set({ settings, tasks: Object.fromEntries(tasks.map((task) => [task.id, task])), loaded: true, error: null })
+      for (const task of tasks) if (task.originThreadId && !task.originTerminalId) markWoken(wakeKey(task))
+      set({ settings, savedCoordinatorTargets: coordinatorTargets(settings),
+        tasks: Object.fromEntries(tasks.map((task) => [task.id, task])), loaded: true, error: null })
     } catch (error) {
       set({ error: friendlyError(error), loaded: true })
     }
@@ -196,7 +206,8 @@ export const useDelegation = create<DelegationState>((set, get) => ({
     const previous = get().settings
     set({ settings: next, error: null })
     try {
-      set({ settings: await call('delegation.saveSettings', next) })
+      const settings = await call('delegation.saveSettings', next)
+      set({ settings, savedCoordinatorTargets: coordinatorTargets(settings) })
       return true
     } catch (error) {
       set({ settings: previous, error: friendlyError(error) })
@@ -243,7 +254,7 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   },
   async wakeNow(id) {
     const task = get().tasks[id]
-    if (!task?.originThreadId || !task.originAgent) return
+    if (!task?.originThreadId || !task.originAgent || task.originTerminalId) return
     openCoordinator(task)
     await useCodex.getState().openThread(task.originThreadId, task.originAgent)
     if (await deliver(task)) {
@@ -261,16 +272,26 @@ function openCoordinator(task: DelegatedTask): void {
   if (targets.selectedId !== task.originTargetId) targets.select(task.originTargetId)
 }
 
-/** 打开发起任务的对话（看板用）：先切到发起目标和项目，再打开对话。 */
-export function openOriginThread(task: DelegatedTask): void {
-  if (!task.originThreadId) return
+/** 打开发起任务的对话（看板用）：终端主控始终按终端定位。 */
+export function openOriginConversation(task: DelegatedTask): void {
+  if (!(task.originTerminalId ? task.originCwd : task.originThreadId)) return
   const targets = useTargets.getState()
   if (targets.selectedId !== task.originTargetId) targets.select(task.originTargetId)
   const codex = useCodex.getState()
   if (task.originCwd && (codex.currentTargetId !== task.originTargetId || codex.currentCwd !== task.originCwd)) {
     codex.setContext(task.originTargetId, task.originCwd)
   }
-  void codex.openThread(task.originThreadId, task.originAgent)
+  if (task.originTerminalId && task.originCwd) {
+    const { originTargetId: targetId, originTerminalId: termId, originCwd: cwd } = task
+    useDock.getState().setView('chat')
+    useTerminalDock.getState().focus({ targetId, cwd, termId, onMissing: () => {
+      openDelegationBoard()
+      const connected = useTargets.getState().states[targetId]?.state === 'ready'
+      useTargets.setState({ notice: connected ? t('发起派发的终端已关闭。') : t('请先连接目标') })
+    } })
+    return
+  }
+  if (task.originThreadId) void codex.openThread(task.originThreadId, task.originAgent)
 }
 
 /** 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文。 */

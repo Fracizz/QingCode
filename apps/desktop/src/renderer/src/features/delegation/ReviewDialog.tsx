@@ -128,7 +128,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
   const file = files[selected]
   const totals = useMemo(() => files.reduce((sum, item) => ({ add: sum.add + item.additions, del: sum.del + item.deletions }), { add: 0, del: 0 }), [files])
   const applicable = canApply(task)
-  const coordinatorReview = task.initiator !== 'user' && !!task.originThreadId && !!task.originAgent
+  const coordinatorReview = task.initiator !== 'user' && !task.originTerminalId && !!task.originThreadId && !!task.originAgent
   // 批注要发回执行方原对话，工作区也得还在，执行方才能接着改。
   const canNote = done && !!task.threadId && !!task.worktree?.path
   const sendNotes = () => run(t('发回失败'), async () => {

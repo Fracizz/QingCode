@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DelegatedTask, DelegationCandidate } from '../../../../shared/backendApi'
 import {
-  approvalWakeText, canApply, canReview, shouldWakeForApproval, candidateUsable, dispatchBlock, groupOf, MAX_DISPATCH_WORKERS, taskActivity, tasksForProject, tasksForThread,
+  approvalWakeText, canApply, canReview, shouldWakeForApproval, candidateUsable, dispatchBlock, groupOf, MAX_DISPATCH_WORKERS, taskActivity, tasksForProject, tasksForTerminal, tasksForThread,
   togglePick, traySummary, worktreeAvailable,
   canCleanup, clampMaxRunning, DEFAULT_DELEGATION_SETTINGS, setCoordinator, setWorker, setWorkerAccess, setWorkerAgent,
   shouldWake, sortTasks, wakeKey, wakeText, workerAccess, workerOf, WAKE_RESULT_LIMIT,
@@ -69,6 +69,11 @@ describe('唤醒主控', () => {
   it('没有主控会话或未结束时不唤醒', () => {
     expect(shouldWake(task(), task({ status: 'completed', originThreadId: undefined }), new Set())).toBe(false)
     expect(shouldWake(undefined, task({ status: 'waiting' }), new Set())).toBe(false)
+  })
+
+  it('有会话 id 的终端主控仍不唤醒普通对话', () => {
+    const terminalTask = task({ status: 'completed', originTerminalId: 'terminal-1' })
+    expect(shouldWake(task(), terminalTask, new Set())).toBe(false)
   })
 
   it('唤醒消息截断结果并提示 read', () => {
@@ -154,6 +159,18 @@ describe('第三期：可视化派发', () => {
     expect(tasksForProject(list, 'local', 'D:/code/app').map(({ id }) => id)).toEqual(['c'])
   })
 
+  it('同项目的多个终端各自显示自己的派发任务', () => {
+    const list = [
+      task({ id: 'terminal-a', originTerminalId: 'a', originThreadId: undefined, originCwd: '/work' }),
+      task({ id: 'terminal-b', originTerminalId: 'b', originThreadId: undefined, originCwd: '/work' }),
+      task({ id: 'different-host', originTargetId: 'ssh-93', originTerminalId: 'a' }),
+      task({ id: 'closed', originTerminalId: 'a', originThreadId: undefined, dismissed: 2 }),
+    ]
+    expect(tasksForTerminal(list, 'local', 'a').map(({ id }) => id)).toEqual(['terminal-a'])
+    expect(tasksForThread(list, 'local', 'thread-a', 'a').map(({ id }) => id)).toEqual(['terminal-a'])
+    expect(tasksForProject(list, 'local', '/work')).toEqual([])
+  })
+
   it('托盘汇总与动态文案', () => {
     const list = [task({ status: 'waiting' }), task({ status: 'starting', stage: 'base' }), task({ status: 'completed' }), task({ status: 'failed' })]
     expect(traySummary(list)).toEqual({ total: 4, active: 1, waiting: 1, done: 1, failed: 1 })
@@ -197,6 +214,7 @@ describe('主控代批唤醒', () => {
     expect(shouldWakeForApproval({ ...waiting, initiator: 'user' }, settings, new Set())).toBe(false)
     expect(shouldWakeForApproval({ ...waiting, pendingApproval: undefined }, settings, new Set())).toBe(false)
     expect(shouldWakeForApproval({ ...waiting, originThreadId: undefined }, settings, new Set())).toBe(false)
+    expect(shouldWakeForApproval({ ...waiting, originTerminalId: 'terminal-1' }, settings, new Set())).toBe(false)
   })
 
   it('代批消息带上 approve 参数', () => {

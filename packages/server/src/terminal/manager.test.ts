@@ -151,6 +151,43 @@ afterEach(() => {
 })
 
 describe('TerminalManager', () => {
+  it('按实际进程隔离终端派发，CLI 退出到 Shell 或关闭终端后即撤销', async () => {
+    const m = makeManager({ agentLaunch: { resolveExecutable: () => null } })
+    m.setDelegationTools(async (_kind, handle) => ({
+      args: [], env: { QINGCODE_TERMINAL_DELEGATION: handle }, onExit: { argv: ['/node', 'release'] },
+    }))
+    const ctx = makeCtx(1).ctx
+    const agent = { kind: 'codex' as const, delegationOwner: 'desktop' }
+    const first = await m.open(req({ agent }), ctx)
+    const second = await m.open(req({ agent }), ctx)
+    const firstHandle = ptys[0]!.options.env.QINGCODE_TERMINAL_DELEGATION!
+    const secondHandle = ptys[1]!.options.env.QINGCODE_TERMINAL_DELEGATION!
+    const firstRoute = m.terminalDelegation(firstHandle)!
+    const secondRoute = m.terminalDelegation(secondHandle)!
+
+    expect(first.delegationReady).toBe(true)
+    expect(first.args.join(' ')).not.toContain(firstHandle)
+    expect(firstHandle).not.toBe(first.termId)
+    expect(m.terminalDelegationHandle(first.termId, 'desktop')).toBe(firstHandle)
+    expect(m.terminalDelegationHandle(first.termId, 'other-desktop')).toBeUndefined()
+    expect(firstRoute).toMatchObject({ termId: first.termId, agent: 'codex', cwd: '/work' })
+    expect(secondRoute.scope).not.toBe(firstRoute.scope)
+    expect(secondRoute.termId).toBe(second.termId)
+    m.setCodexSession(first.termId, 'guessed-thread')
+    expect(m.terminalDelegation(firstHandle)?.thread).toBeUndefined()
+    expect(firstRoute.active()).toBe(true)
+
+    m.releaseTerminalDelegation(firstHandle)
+    expect(firstRoute.active()).toBe(false)
+    expect(m.terminalDelegation(firstHandle)).toBeUndefined()
+    expect(m.list().terminals[0]).toMatchObject({ termId: first.termId, alive: true })
+    expect(m.list().terminals[0]?.delegationReady).toBeUndefined()
+    expect(ptys[0]!.killed).toBe(0)
+    expect(secondRoute.active()).toBe(true)
+    m.close(second.termId)
+    expect(secondRoute.active()).toBe(false)
+  })
+
   it('open 生成 termId、用默认 shell 与过滤后的环境，并订阅发起连接', async () => {
     const m = makeManager()
     const a = makeCtx(1)
@@ -390,6 +427,28 @@ describe('TerminalManager', () => {
 })
 
 describe('terminalHandlers', () => {
+  it('只按调用连接的内部授权启用原生与手动派发工具', async () => {
+    const manager = makeManager({ agentLaunch: { resolveExecutable: () => null } })
+    const prepare = vi.fn(async (_kind, handle: string) => ({
+      args: [], env: { QINGCODE_TERMINAL_DELEGATION: handle }, onExit: { argv: ['/node', 'release'] as [string, ...string[]] },
+    }))
+    manager.setDelegationTools(prepare)
+    setTerminalManagerForTest(manager)
+    const a = makeCtx(1).ctx
+    const b = { ...makeCtx(2).ctx, terminalDelegationOwner: () => 'desktop' }
+    const cwd = process.platform === 'win32' ? 'C:\\work' : '/work'
+    const agent = { kind: 'pi', delegationOwner: 'forged' }
+    const open = terminalHandlers['term.open']!
+    await open({ cwd, agent, delegation: true }, a)
+    await open({ cwd, agent }, b)
+    await open({ cwd, delegation: true }, b)
+    expect(prepare).not.toHaveBeenCalled()
+    const opened = await open({ cwd, agent, delegation: true }, b) as { termId: string }
+    expect(prepare).toHaveBeenCalledTimes(1)
+    expect(manager.terminalDelegationHandle(opened.termId, 'forged')).toBeUndefined()
+    expect(manager.terminalDelegationHandle(opened.termId, 'desktop')).toBe(ptys[3]!.options.env.QINGCODE_TERMINAL_DELEGATION)
+  })
+
   it('经处理函数走完整流程（参数解析 + 单例管理器）', async () => {
     setTerminalManagerForTest(makeManager())
     const a = makeCtx(1)

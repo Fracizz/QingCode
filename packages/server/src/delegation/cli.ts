@@ -9,9 +9,10 @@ import {
 import { asRecord } from '../agentV2'
 import { IpcClient, IpcRequestError } from '../client'
 import { resolvePaths } from '../paths'
+import { TERMINAL_DELEGATION_ENV } from '../terminal/delegationTools'
 
 const HELP = [
-  'Use the QingCode command prefix from this conversation and append one of the following commands.',
+  'Use the QingCode command prefix provided by the chat or terminal and append one of the following commands.',
   '  skill | targets | list',
   '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
   '  read <id> | wait <id> [--timeout <seconds>] | stop <id>',
@@ -34,6 +35,7 @@ type Command = {
   stateDir?: string
   route?: string
   thread?: string
+  terminal?: string
   json: boolean
   wait: boolean
   timeout: number
@@ -50,17 +52,20 @@ const FLAGS: Readonly<Record<string, readonly string[]>> = {
   read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'], approve: ['--request', '--decision'],
 }
 
-export function parseDelegationCli(args: readonly string[]): Command {
+export function parseDelegationCli(args: readonly string[], terminalHandle = process.env[TERMINAL_DELEGATION_ENV]): Command {
   const fields = new Map<string, string>()
   const positional: string[] = []
   const readId = new Set(['read', 'send', 'stop', 'wait', 'diff', 'approve'])
   let json = false
   let wait = false
+  let currentTerminal = false
   let operation: string | undefined
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === '--json') {
       json = true
+    } else if (arg === '--current-terminal' && !currentTerminal) {
+      currentTerminal = true
     } else if (arg === '--wait' && operation === 'start' && !wait) {
       wait = true
     } else if (arg === '--help' && !operation) {
@@ -84,8 +89,12 @@ export function parseDelegationCli(args: readonly string[]): Command {
   const stateDir = fields.get('--state-dir')
   const route = fields.get('--route')
   const thread = fields.get('--thread')
-  if (operation !== 'skill' && (!stateDir || !route)) {
-    throw new Error('Missing QingCode connection. Use the command provided in the chat.')
+  const terminal = currentTerminal ? terminalHandle : undefined
+  if (currentTerminal && (!terminal?.trim() || terminal.length > 128 || terminal.includes('\0') || route || thread)) {
+    throw new Error('The current process has no QingCode terminal binding. Use the terminal where this guide was shown.')
+  }
+  if (operation !== 'skill' && (!stateDir || (!route && !terminal))) {
+    throw new Error('Missing QingCode connection. Use the command provided by the chat or terminal.')
   }
   if (thread !== undefined && (!thread.trim() || thread.length > 4096 || thread.includes('\0'))) {
     throw new Error('Invalid coordinator thread id.')
@@ -122,7 +131,7 @@ export function parseDelegationCli(args: readonly string[]): Command {
     throw new Error('approve requires --request and --decision accept|decline.')
   }
   if (action && !parseDelegationBridgeAction(action)) throw new Error('Invalid task id, worker, project path, prompt or approval decision.')
-  return { operation, stateDir, route, thread, json, wait, timeout, action, promptFile, out: fields.get('--out') }
+  return { operation, stateDir, route, thread, ...(terminal ? { terminal } : {}), json, wait, timeout, action, promptFile, out: fields.get('--out') }
 }
 
 async function filePrompt(path: string): Promise<string> {
@@ -183,7 +192,9 @@ export async function runDelegationCli(
     client = await connect(command.stateDir!)
     const request = async (value: DelegationBridgeAction, timeout = PROJECT_BRIDGE_TIMEOUT_MS + 1500) => {
       const reply = asRecord(await client!.request(PROJECT_BRIDGE.call, {
-        kind: 'delegation', route: command.route, thread: command.thread, action: value,
+        kind: 'delegation',
+        ...(command.terminal ? { terminal: command.terminal } : { route: command.route, thread: command.thread }),
+        action: value,
       }, timeout))
       return reply?.ok === true ? { ok: true, data: reply.data } : { ok: false, error: reply?.error }
     }

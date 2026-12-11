@@ -10,6 +10,7 @@ import { runClaudeHistoryWorker } from './claude/sessionReader'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
 import { runProjectCli } from './projectBridge'
 import { runDelegationCli } from './delegation/cli'
+import { runTerminalDelegationMcp, runTerminalDelegationRelease } from './terminal/delegationTools'
 
 const USAGE = [
   // i18n-ignore: 命令行用法说明，只在终端打印
@@ -52,6 +53,8 @@ async function main(): Promise<void> {
   if (await runClaudeHistoryWorker()) return
   if (process.argv[2] === 'qn') return mainQn(process.argv.slice(3))
   if (process.argv[2] === 'projects') return runProjectCli(process.argv.slice(3))
+  if (process.argv[2] === 'agents-mcp') return runTerminalDelegationMcp(process.argv.slice(3))
+  if (process.argv[2] === 'agents-release') return runTerminalDelegationRelease(process.argv.slice(3))
   if (process.argv[2] === 'agents') {
     process.exitCode = await runDelegationCli(process.argv.slice(3))
     return

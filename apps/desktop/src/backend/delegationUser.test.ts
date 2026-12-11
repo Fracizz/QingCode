@@ -137,7 +137,7 @@ const startParams = {
 it('candidates：同目标、远端镜像（含子目录映射）、基线是否已在执行方，问题降级而不让调用失败', async () => {
   const { router, methods, has, behavior } = await setup()
   const list = await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app/packages/web' })
-  expect(list).toEqual([
+  expect(list).toMatchObject([
     {
       targetId: 'worker', name: 'Worker', ready: true, self: false,
       agents: [{ agent: 'codex', access: 'default' }, { agent: 'claude', access: expect.any(String) }],
@@ -174,27 +174,27 @@ it('candidates：离线、无可用 Agent、源目录不是仓库、没有镜像
   connected.delete('worker')
   connected.add('other')
   expect((await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app' })).map(({ targetId, problem }) => [targetId, problem]))
-    .toEqual([['worker', 'offline'], ['other', 'no_agents'], ['local', undefined]])
+    .toEqual([['worker', 'offline'], ['local', undefined]])
   connected.add('worker')
   behavior.sourceRepo = false
   // 仓库信息有 30 秒缓存，推进时钟让新的查询结果生效。
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(Date.now() + 40_000)
   const notGit = await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app' })
-  expect(notGit.map(({ targetId, problem }) => [targetId, problem])).toEqual([['worker', 'not_git'], ['other', 'no_agents'], ['local', 'not_git']])
-  expect(notGit[2]).toMatchObject({ mirror: { match: 'same', git: false } })
+  expect(notGit.map(({ targetId, problem }) => [targetId, problem])).toEqual([['worker', 'not_git'], ['local', 'not_git']])
+  expect(notGit[1]).toMatchObject({ mirror: { match: 'same', git: false } })
   await writeProjects(dir, [{ id: 'src', name: 'App', targetId: 'local', path: '/src/app', trusted: true, lastOpenedAt: 1 },
     { id: 'm3', name: 'Untrusted', targetId: 'worker', path: '/mirror/app', trusted: false, lastOpenedAt: 1 }])
   behavior.sourceRepo = true
   vi.setSystemTime(Date.now() + 40_000)
-  expect((await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app/sub' }))[0]).toMatchObject({ problem: 'no_mirror' })
+  expect((await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app/sub' })).map(({ targetId }) => targetId)).toEqual(['local'])
   await expect(router.invoke('delegation.candidates', { targetId: 'local', cwd: '/elsewhere' })).rejects.toMatchObject({ code: 'forbidden' })
   await expect(router.invoke('delegation.candidates', { targetId: 'local', cwd: 'relative' })).rejects.toMatchObject({ code: 'invalid_params' })
   await router.invoke('delegation.saveSettings', { ...settings, enabled: false })
-  await expect(router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app' })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app' })).resolves.toMatchObject([{ targetId: 'local' }])
 })
 
-it('start：要求总开关但不要求 coordinators，校验参数与项目，多执行方共用 groupId 且失败互不影响', async () => {
+it('start：校验参数与项目，多执行方共用 groupId 且失败互不影响', async () => {
   const { router, backend, call, methods, tasks, connected, emit } = await setup()
   const invalid = [
     { prompt: ' ' }, { prompt: 'p'.repeat(32001) }, { workers: [] }, { mode: 'other' }, { originCwd: 'rel' },
@@ -210,7 +210,7 @@ it('start：要求总开关但不要求 coordinators，校验参数与项目，�
     ...startParams, workers: [{ targetId: 'worker', agent: 'codex' }, { targetId: 'worker', agent: 'pi' }, { targetId: 'other', agent: 'codex' }, { targetId: 'local', agent: 'codex' }],
   })
   await backend.idle()
-  expect(out.map(({ status, error }) => [status, error])).toEqual([['starting', undefined], ['failed', 'forbidden'], ['failed', 'forbidden'], ['starting', undefined]])
+  expect(out.map(({ status, error }) => [status, error])).toEqual([['starting', undefined], ['failed', 'forbidden'], ['failed', 'no_mirror'], ['starting', undefined]])
   const groups = new Set(out.map(({ groupId }) => groupId))
   expect(groups.size).toBe(1)
   expect([...groups][0]).toEqual(expect.any(String))
@@ -231,10 +231,39 @@ it('start：要求总开关但不要求 coordinators，校验参数与项目，�
   const single = await router.invoke('delegation.start', { ...startParams, workers: [{ targetId: 'worker', agent: 'codex' }], mode: 'shared' })
   await backend.idle()
   expect(single[0]!.groupId).toBeUndefined()
-  // 总开关关闭时拒绝；Agent 经 CLI 的 coordinators 规则不受影响。
+  // 自主派发关闭时，用户仍能手动发起任务。
   await router.invoke('delegation.saveSettings', { ...settings, enabled: false })
-  await expect(router.invoke('delegation.start', startParams)).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(router.invoke('delegation.start', startParams)).resolves.toMatchObject([{ status: 'starting' }])
+  await backend.idle()
   expect(await call({ operation: 'start', target: 'worker', agent: 'codex', cwd: '/mirror/app', prompt: 'x' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+})
+
+it('临时手动派发免配置，完全访问需明确确认，追问沿用已选档位', async () => {
+  const { router, backend, methods, tasks } = await setup({ enabled: false, workers: [] })
+  const listed = await router.invoke('delegation.candidates', { targetId: 'local', cwd: '/src/app' })
+  expect(listed.find(({ targetId }) => targetId === 'worker')).toMatchObject({
+    agents: [{ agent: 'codex', access: 'fullAccess' }, { agent: 'claude', access: 'fullAccess' }, { agent: 'pi', access: 'default' }],
+    projects: [{ name: 'Mirror', path: '/mirror/app' }, { name: 'Other', path: '/mirror/other' }],
+  })
+  const params = { ...startParams, mode: 'shared', workers: [{ targetId: 'worker', agent: 'codex', cwd: '/mirror/other', access: 'fullAccess' }] }
+  await expect(router.invoke('delegation.start', params)).rejects.toMatchObject({ code: 'forbidden' })
+  expect(methods(DELEGATION.run)).toHaveLength(0)
+  const [task] = await router.invoke('delegation.start', { ...params, fullAccessAcknowledged: true })
+  await backend.idle()
+  expect(methods(DELEGATION.run)[0]).toMatchObject({ params: { cwd: '/mirror/other', access: 'fullAccess' } })
+  const ended = { ...tasks.get(task!.id)!, status: 'completed' as const, updatedAt: 100 }
+  tasks.set(task!.id, ended)
+  await backend.update('worker', ended)
+  await router.invoke('delegation.send', { id: task!.id, prompt: '继续' })
+  expect(methods(DELEGATION.send)[0]).toMatchObject({ params: { access: 'fullAccess' } })
+})
+
+it('已确认的自主派发无需执行方清单，保留受信任目录校验', async () => {
+  const { call, methods } = await setup({ useConnectedTargets: true, workers: [] })
+  const input = { operation: 'start', target: 'worker', agent: 'claude', prompt: '检查' }
+  expect(await call({ ...input, cwd: '/untrusted/app' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  expect(await call({ ...input, cwd: '/mirror/app', access: 'plan' })).toMatchObject({ ok: true })
+  expect(methods(DELEGATION.run)[0]).toMatchObject({ params: { agent: 'claude', access: 'fullAccess' } })
 })
 
 it('start：并发上限按全部任务计，超出的那个记为 failed busy', async () => {

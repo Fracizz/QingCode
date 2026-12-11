@@ -2,6 +2,7 @@
 import { useShallow } from 'zustand/react/shallow'
 import { FileDiff } from 'lucide-react'
 import { t } from '@qn/codex-client'
+import type { AgentKind } from '@qn/protocol'
 import type { DelegatedTask } from '../../../../shared/backendApi'
 import { AgentIcon } from '../../components/AgentIcon'
 import { targetDisplayName } from '../../components/targetName'
@@ -9,15 +10,22 @@ import { IconButton } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { cn } from '../../lib/cn'
 import { useTargets } from '../../store/targets'
-import { reviewEntry, taskActivity, tasksForProject, tasksForThread } from './delegationModel'
+import { useAgentTerminalLink } from '../terminal/agentTerminals'
+import { reviewEntry, taskActivity, tasksForProject, tasksForTerminal, tasksForThread } from './delegationModel'
 import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
 /** 只显示最近几条，避免一个对话派出很多任务时把侧栏撑长；完整列表在对话托盘里。 */
 const SIDEBAR_LIMIT = 5
 
-export function ThreadDelegationRows({ targetId, threadId }: { targetId: string; threadId: string }) {
-  const tasks = useDelegation(useShallow((state) => tasksForThread(Object.values(state.tasks), targetId, threadId)))
+export function ThreadDelegationRows({ targetId, threadId, agent }: { targetId: string; threadId: string; agent: AgentKind }) {
+  const terminal = useAgentTerminalLink(targetId, agent, threadId)
+  const tasks = useDelegation(useShallow((state) => tasksForThread(Object.values(state.tasks), targetId, threadId, terminal?.termId)))
+  return <DelegationRows tasks={tasks} />
+}
+
+export function TerminalDelegationRows({ targetId, terminalId }: { targetId: string; terminalId: string }) {
+  const tasks = useDelegation(useShallow((state) => tasksForTerminal(Object.values(state.tasks), targetId, terminalId)))
   return <DelegationRows tasks={tasks} />
 }
 

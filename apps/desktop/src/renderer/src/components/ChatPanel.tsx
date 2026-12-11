@@ -52,7 +52,6 @@ import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatH
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
 import { DispatchButton } from '../features/delegation/DelegationDialogs'
-import { useDelegation } from '../features/delegation/delegationStore'
 import { WorkerTray } from '../features/delegation/WorkerTray'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
@@ -140,7 +139,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const openSideChat = useCodex((s) => s.openSideChat)
   const currentCwd = useCodex((s) => s.currentCwd)
-  const delegationEnabled = useDelegation((s) => s.settings.enabled)
   const selectedProjectId = useProjects((s) => s.selectedId)
   const projects = useProjects((s) => s.projects)
   const chatWidth = useUi((s) => s.chatWidth)
@@ -494,7 +492,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           />
         )}
         trailing={currentTargetId && <>
-          {delegationEnabled && currentCwd && !editing && (
+          {currentCwd && !editing && (
             <DispatchButton targetId={currentTargetId} cwd={currentCwd} threadId={currentThreadId} draft={draft}
               disabled={targetState !== 'ready'} />
           )}

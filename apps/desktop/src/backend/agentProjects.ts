@@ -34,7 +34,8 @@ function quote(value: string, powershell: boolean): string {
 }
 
 export function bridgeCommand(tool: unknown, command: 'projects' | 'agents', tail: string[] = []): string[] {
-  if (!isRecord(tool) || !Array.isArray(tool.argv) || tool.argv.length !== 7 ||
+  if (!isRecord(tool) || !Array.isArray(tool.argv) ||
+      (tool.argv.length !== 7 && !(command === 'agents' && tool.argv.length === 6 && tool.argv[5] === '--current-terminal')) ||
       !tool.argv.every((value): value is string => typeof value === 'string') ||
       tool.argv[2] !== command) return []
   const argv = [...tool.argv, ...tail]

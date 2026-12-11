@@ -5,7 +5,10 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
+import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
+import { openOriginConversation, useDelegation } from '../delegation/delegationStore'
 import { openAgentTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
@@ -402,6 +405,67 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agentTerminals, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端派发打开对应终端的任务托盘，切换终端后不显示另一终端的任务', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const layout = useDock.getState()
+  const projects = useProjects.getState()
+  const delegation = useDelegation.getState()
+  const agentTerminals = useAgentTerminals.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const terminal: TermInfo = {
+    termId: 'delegating', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude' }, delegationReady: true,
+  }
+  request.mockImplementation(async (_targetId, method) => method === 'term.list' ? {
+    terminals: [terminal, { ...terminal, termId: 'other', startedAt: 2 }],
+  } : {})
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ selectedId: 'host', states: { host: { id: 'host', state: 'ready' } } })
+  useProjects.setState({ projects: [{ id: 'project', targetId: 'host', path: '/work', name: 'work', trusted: true, lastOpenedAt: 1 }] })
+  useDock.setState({ view: 'delegations' })
+  const task = {
+    id: 'task', agent: 'claude', cwd: '/elsewhere', status: 'completed', turns: 1, createdAt: 1, updatedAt: 2,
+    originTargetId: 'host', originTerminalId: terminal.termId, originThreadId: 'claude-session', originCwd: '/work',
+    workerTargetId: 'worker', prompt: 'task prompt', result: 'worker result',
+  } as const
+  useDelegation.setState({ settings: { ...delegation.settings, enabled: true, coordinators: ['host'] }, tasks: { task } })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => openOriginConversation(task))
+    expect(useDock.getState().view).toBe('chat')
+    expect(useCodex.getState().currentThreadId).toBeNull()
+    expect(host.textContent).toContain('1 个执行方')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="派发给其他 Agent"]')!.click())
+    expect(useDelegation.getState().dispatch).toEqual({ ...project, terminalId: terminal.termId })
+    await act(() => dock.focus({ ...project, termId: 'other' }))
+    expect(host.textContent).not.toContain('1 个执行方')
+    const tab = host.querySelector('button[aria-pressed="true"]')!.parentElement!
+    await act(() => tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
+    expect(document.querySelector('[role="menu"][aria-label="终端标签操作"]')?.textContent).toContain('复制派发说明')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useDock.setState(layout, true)
+    useProjects.setState(projects, true)
+    useDelegation.setState(delegation, true)
     useAgentTerminals.setState(agentTerminals, true)
     request.mockReset()
     vi.unstubAllGlobals()

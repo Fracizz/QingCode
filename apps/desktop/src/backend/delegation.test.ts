@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DELEGATION, PROJECT_BRIDGE, type DelegationTask } from '@qn/protocol'
 import { LOCAL_TARGET, type DelegatedTask, type DelegationSettings, type SshTarget, type Target } from '../shared/backendApi'
-import { DesktopDelegation, withAgentToolContext } from './delegation'
+import { DesktopDelegation, terminalAgentToolGuide, withAgentToolContext } from './delegation'
 import { writeProjects } from './projectStore'
 import { BackendRouter, RouterError } from './router'
 import { defaultAppSettings } from './settings/appSettings'
@@ -69,9 +69,9 @@ async function setup() {
   backend.register()
   const reply = vi.fn<(name: string, value: unknown) => Promise<unknown>>().mockResolvedValue({})
   const link = { request: reply } as unknown as TargetLink
-  const call = async (action: Record<string, unknown>, origin: Target = LOCAL_TARGET, online = true) => {
+  const call = async (action: Record<string, unknown>, origin: Target = LOCAL_TARGET, online = true, sender: Record<string, unknown> = {}) => {
     reply.mockClear()
-    await backend.receive(origin, link, { id: 'bridge-id', kind: 'delegation', action, agent: 'claude', thread: 'main-thread' },
+    await backend.receive(origin, link, { id: 'bridge-id', kind: 'delegation', action, agent: 'claude', thread: 'main-thread', ...sender },
       vi.fn().mockReturnValueOnce(online).mockReturnValue(true))
     const result = reply.mock.lastCall?.[1] as { ok: boolean; data?: unknown; error?: { code: string } }
     return result
@@ -114,6 +114,49 @@ it('逐项校验授权、执行目标、Agent、目录与并发', async () => {
     access: 'default', runtime: { codexPath: '/bin/codex', codexHome: '/profiles/codex' }, model: null, effort: null,
   }, expect.any(Number))
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'busy' } })
+})
+
+it('终端派发记录归属本次 CLI，任务回传不串到同目录的终端或普通对话', async () => {
+  const { backend, router, call, save, dir, remote, tasks } = await setup()
+  const terminal = { id: 'term-1', scope: 'first-run', cwd: '/origin/app' }
+  const sender = { terminal }
+  await save()
+  const task = (await call(start, LOCAL_TARGET, true, sender)).data as DelegatedTask
+  expect(task).toMatchObject({
+    originTerminalId: terminal.id, originThreadId: 'main-thread', originCwd: '/origin/app', status: 'running',
+  })
+  expect(task).not.toHaveProperty('terminalScope')
+  const restarted = new DesktopDelegation(dir, remote, new BackendRouter())
+  expect(await backend.terminalOwner(LOCAL_TARGET)).toMatch(/^[a-f0-9]{64}$/)
+  expect(await restarted.terminalOwner(LOCAL_TARGET)).toBe(await backend.terminalOwner(LOCAL_TARGET))
+  expect(await restarted.terminalOwner(other)).not.toBe(await backend.terminalOwner(LOCAL_TARGET))
+  for (const otherSender of [{}, { terminal: { ...terminal, id: 'term-2' } },
+    { terminal: { ...terminal, scope: 'reopened' } }, { terminal, thread: 'different-thread' }]) {
+    expect(await call({ operation: 'list' }, LOCAL_TARGET, true, otherSender)).toMatchObject({ ok: true, data: [] })
+    for (const operation of ['read', 'send', 'stop', 'diff']) {
+      expect(await call({ operation, id: task.id, prompt: 'again' }, LOCAL_TARGET, true, otherSender))
+        .toMatchObject({ ok: false, error: { code: 'not_found' } })
+    }
+  }
+  const completed = { ...tasks.get(task.id)!, status: 'completed' as const, updatedAt: 10, result: 'done' }
+  tasks.set(task.id, completed)
+  await backend.update('worker', completed)
+  expect(await call({ operation: 'read', id: task.id }, LOCAL_TARGET, true, sender))
+    .toMatchObject({ ok: true, data: { status: 'completed', result: 'done' } })
+  await save({ enabled: false })
+  expect(await restarted.terminalOwner(LOCAL_TARGET)).toBeUndefined()
+  expect(await call({ operation: 'read', id: task.id }, LOCAL_TARGET, true, sender))
+    .toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  expect(await router.invoke('delegation.list', undefined)).toMatchObject([{ id: task.id, result: 'done' }])
+})
+
+it('终端派发说明通过当前进程取身份，命令中无需会话 id 或授权值', () => {
+  const text = terminalAgentToolGuide({
+    argv: ['/path with spaces/node', '/opt/qn-server.cjs', 'agents', '--state-dir', '/state/qn', '--current-terminal'],
+    shell: 'posix',
+  }, false)
+  expect(text).toContain("'/path with spaces/node' '/opt/qn-server.cjs' 'agents' '--state-dir' '/state/qn' '--current-terminal'")
+  expect(text).not.toMatch(/--route|--thread|approve TASK_ID/)
 })
 
 it('仅同一发起目标能管理自己的任务，离线返回 stale，重连合并结果', async () => {

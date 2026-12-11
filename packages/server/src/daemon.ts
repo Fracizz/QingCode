@@ -55,6 +55,7 @@ import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from '
 import { RunManager } from './workspace/run/manager'
 import { createWorktreeService } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
+import { createTerminalDelegationTools, terminalDelegationReleaseCommand } from './terminal/delegationTools'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
@@ -165,6 +166,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const workspaceHandlers = createWorkspaceHandlers(runs, worktrees.handlers)
   const clients = new Map<number, ClientSession>()
   const projectBridge = new ProjectBridge()
+  terminalManager().setDelegationTools(async (agent, handle, version) => {
+    const extras = await createTerminalDelegationTools(paths.stateDir, agent, handle, version).catch(() => undefined)
+    return {
+      ...extras,
+      args: extras?.args ?? [],
+      env: { ...extras?.env, QINGCODE_TERMINAL_DELEGATION: handle },
+      onExit: terminalDelegationReleaseCommand(paths.stateDir),
+    }
+  })
   const projectExtraDirs = new ProjectExtraDirs(paths.stateDir, (message) => logger.warn(message))
   const idleWaiters = new Map<number, number>()
   const broadcastAll = (frame: ServerMessage): void => {
@@ -372,6 +382,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     session.workspace ??= {
       clientId: session.id,
       resolveRg: () => rgPlugin.executables(),
+      terminalDelegationOwner: () => projectBridge.terminalOwner(session.id),
       emit(name, payload) {
         if (clients.has(session.id)) session.conn.send({ t: 'evt', name, payload: payload ?? null })
       },
@@ -409,6 +420,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
           })
         case PROJECT_BRIDGE.open:
+          if (p?.terminalOwner !== undefined) {
+            return sendOk(session, id, projectBridge.openTerminal(session.id, (frame) => session.conn.send(frame), p.terminalOwner))
+          }
           if (p?.delegation === true && p.agent === undefined) return sendErr(session, id, 'params', '请选择主控 Agent。')
           return sendOk(session, id, projectBridge.open(session.id, (frame) => session.conn.send(frame), paths.stateDir,
             p?.delegation === true ? agent : undefined))
@@ -417,7 +431,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await installProjectSkill(agent))
         case PROJECT_BRIDGE.call:
           if (session.origin !== 'ipc') return sendErr(session, id, 'forbidden', '项目 CLI 只接受目标机上的本机连接。')
-          return sendOk(session, id, await projectBridge.call(session.id, p ?? {}))
+          if (p?.kind === 'terminalDelegationRelease' && typeof p.terminal === 'string') {
+            terminalManager().releaseTerminalDelegation(p.terminal)
+            return sendOk(session, id, {})
+          }
+          return sendOk(session, id, await projectBridge.call(session.id, p ?? {}, (handle) => terminalManager().terminalDelegation(handle)))
         case PROJECT_BRIDGE.reply:
           projectBridge.reply(session.id, p ?? {})
           return sendOk(session, id, {})
@@ -667,6 +685,17 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case DELEGATION.run:
           if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           return sendOk(session, id, await delegation.run(p ?? {}))
+        case DELEGATION.terminalGuide: {
+          const owner = projectBridge.terminalOwner(session.id)
+          if (!owner || typeof p?.termId !== 'string' || !terminalManager().terminalDelegationHandle(p.termId, owner)) {
+            return sendErr(session, id, 'forbidden', '请重新打开已授权连接上的 Agent 终端。')
+          }
+          return sendOk(session, id, {
+            argv: [process.execPath, process.argv[1]!, 'agents', '--state-dir', paths.stateDir, '--current-terminal'],
+            shell: process.platform === 'win32' ? 'powershell' : 'posix',
+            ...(process.env.ELECTRON_RUN_AS_NODE === '1' ? { electronAsNode: true } : {}),
+          })
+        }
         case DELEGATION.send:
           if (restarting.has(delegation.read(p?.id).agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           return sendOk(session, id, await delegation.send(p ?? {}))

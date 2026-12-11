@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
-import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, DELEGATION, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, DELEGATION, PROJECT_BRIDGE, isAgentKind, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -51,6 +51,7 @@ export interface TargetManagerOptions {
   onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   delegationAllowed?: (target: Target, agent: AgentKind, thread: string) => Promise<boolean>
+  terminalDelegationOwner?: (target: Target) => Promise<string | undefined>
   /** 主控代批开启时，说明块要附带 approve 用法。 */
   delegationApprovals?: () => Promise<boolean>
   onAgentDelegationRequest?: (target: Target, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
@@ -524,12 +525,54 @@ export class TargetManager {
       // 先安装入口，再让 Agent 启动并扫描官方 Skill 目录。
       await this.ensureProjectSkill(id, link, agentOf(params))
     }
+    if ((method === 'term.open' || method === 'term.prewarm') && isRecord(params)) {
+      const { delegation: _delegation, ...args } = params
+      const agent = isRecord(args.agent) ? args.agent : undefined
+      const terminalAgents = method === 'term.open' ? isAgentKind(agent?.kind)
+        : Array.isArray(args.agents) && args.agents.length > 0
+      const threadAllowed = !terminalAgents || typeof agent?.from !== 'string' || !isAgentKind(agent.kind) || !this.options.delegationAllowed
+        || await this.options.delegationAllowed(target, agent.kind, agent.from).catch(() => false)
+      const delegation = terminalAgents && threadAllowed && await this.ensureTerminalDelegation(target, link)
+      params = { ...args, ...(delegation ? { delegation: true } : {}) }
+    }
     if (session.link !== link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
     try {
       return await link.request(method, params, timeoutMs)
     } catch (err) {
       if (err instanceof ServerClientError) throw new RouterError(err.code, err.message)
       throw err
+    }
+  }
+
+  private readonly terminalDelegationLinks = new WeakMap<TargetLink, Promise<boolean>>()
+
+  private async ensureTerminalDelegation(target: Target, link: TargetLink): Promise<boolean> {
+    const terminalOwner = await this.options.terminalDelegationOwner?.(target).catch(() => undefined)
+    if (!terminalOwner) return false
+    let opened = this.terminalDelegationLinks.get(link)
+    if (!opened) {
+      opened = link.request(PROJECT_BRIDGE.open, { terminalOwner }, 2000)
+        .then((reply) => isRecord(reply) && reply.terminalDelegation === true)
+        .catch(() => {
+          this.terminalDelegationLinks.delete(link)
+          return false
+        })
+      this.terminalDelegationLinks.set(link, opened)
+    }
+    return opened
+  }
+
+  async terminalDelegationGuide(id: string, termId: string): Promise<unknown> {
+    const session = this.sessions.get(id)
+    const link = session?.link
+    if (!link || !await this.ensureTerminalDelegation(session.target, link) || session.link !== link) {
+      throw new RouterError('forbidden', '请连接已授权的目标，并将目标服务升级到支持终端派发的版本。')
+    }
+    try {
+      return await link.request(DELEGATION.terminalGuide, { termId }, 2000)
+    } catch (error) {
+      if (error instanceof ServerClientError) throw new RouterError(error.code, error.message)
+      throw error
     }
   }
 
@@ -858,11 +901,14 @@ export class TargetManager {
         }
         session.server = link.server
       }
-      if (this.options.beforeReady) {
+      if (this.options.beforeReady || this.options.terminalDelegationOwner) {
         // 就绪前同步项目设置，之后打开的对话立即可用；失败或超时不阻断连接。
         let timer: ReturnType<typeof setTimeout> | undefined
         await Promise.race([
-          this.options.beforeReady(session.id, link).catch(() => undefined),
+          Promise.all([
+            this.options.beforeReady?.(session.id, link).catch(() => undefined),
+            this.ensureTerminalDelegation(connectedTarget, link),
+          ]),
           new Promise<void>((resolve) => { timer = setTimeout(resolve, BEFORE_READY_TIMEOUT_MS) }),
         ])
         clearTimeout(timer)

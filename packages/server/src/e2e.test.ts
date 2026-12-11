@@ -842,6 +842,51 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it.skipIf(!hasPythonPty)('交互式终端内的派发工具经过真实 IPC 回传，CLI 退出后授权失效', async () => {
+    const desktop = new Bridge(bundle, stateDir)
+    const termId = 'delegation-terminal'
+    const fixture = path.join(root, 'interactive-codex')
+    // 只模拟终端 CLI 的工具调用。PTY、启动参数、stdio MCP 与 daemon IPC 均走正式入口。
+    fs.writeFileSync(fixture, [
+      '#!/usr/bin/env node',
+      "if (process.argv.includes('--version')) { console.log('codex-cli 0.175.0'); process.exit() }",
+      "if (!process.argv.includes('--no-daemon')) process.exit(1)",
+      "const { spawnSync } = require('node:child_process')",
+      'const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "qingcode_targets" } }',
+      'const reply = spawnSync(process.execPath, ' + JSON.stringify([bundle, 'agents-mcp', '--state-dir', stateDir]) + ', {',
+      '  input: JSON.stringify(request) + "\\n", encoding: "utf8", timeout: 8000',
+      '})',
+      'process.stdout.write(reply.stdout)',
+      'process.stdin.once("data", () => process.exit())',
+      '',
+    ].join('\n'), { mode: 0o700 })
+    try {
+      await desktop.hello(token)
+      expect(await desktop.req(PROJECT_BRIDGE.open, { terminalOwner: 'd'.repeat(64) })).toEqual({ terminalDelegation: true })
+      const opened = await desktop.req('term.open', {
+        termId, cwd: root, backend: 'python', delegation: true, agent: { kind: 'codex', runtime: { codexPath: fixture } },
+      })
+      expect(opened).toMatchObject({ termId, alive: true, delegationReady: true })
+      const { payload } = await desktop.take((frame) => frame.name === PROJECT_BRIDGE.event)
+      expect(payload).toMatchObject({ kind: 'delegation', agent: 'codex', action: { operation: 'targets' },
+        terminal: { id: termId, scope: expect.any(String), cwd: root } })
+      await desktop.req(PROJECT_BRIDGE.reply, { id: (payload as { id: string }).id, ok: true, data: [{ id: 'fixture-worker' }] })
+      await until(() => desktop.all.flatMap((frame) => frame.name === 'term.data' && isRecord(frame.payload) &&
+        frame.payload.termId === termId && typeof frame.payload.data === 'string'
+        ? [Buffer.from(frame.payload.data, 'base64').toString('utf8')] : []).join('').includes('fixture-worker'))
+      expect(await desktop.req(DELEGATION.terminalGuide, { termId })).toMatchObject({ argv: expect.arrayContaining(['--current-terminal']) })
+      await desktop.req('term.write', { termId, data: Buffer.from('exit\n').toString('base64') })
+      await until(async () => {
+        const { terminals } = await desktop.req('term.list')
+        return Array.isArray(terminals) && terminals.some((item) => item.termId === termId && item.alive && item.delegationReady === undefined)
+      })
+      await expect(desktop.req(DELEGATION.terminalGuide, { termId })).rejects.toThrow('请重新打开')
+    } finally {
+      await desktop.req('term.close', { termId }).catch(() => undefined)
+      desktop.close()
+    }
+  }, 30_000)
+
   it('token 错 / protocol 不符 / 第二个 daemon 自动退出 / server.shutdown', async () => {
     const badToken = new Bridge(bundle, stateDir)
     expect(await badToken.hello('b'.repeat(64))).toMatchObject({ t: 'error', code: 'auth' })

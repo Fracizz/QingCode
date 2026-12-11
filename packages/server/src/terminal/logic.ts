@@ -109,9 +109,12 @@ export function parseEnv(value: unknown): Record<string, string> {
 
 const PREFERENCES: readonly TermBackendPreference[] = ['auto', 'python', 'script', 'conpty']
 
+/** 派发所属连接由 daemon 决定，客户端只能声明是否需要工具。 */
+export type ManagedAgentLaunch = TermAgentLaunch & { delegationOwner?: string }
+
 export interface OpenRequest {
   termId?: string
-  agent?: TermAgentLaunch
+  agent?: ManagedAgentLaunch
   cwd: string
   shell?: string
   args: string[]
@@ -139,9 +142,11 @@ function parseCwd(
 export function parseOpenParams(
   p: Record<string, unknown>,
   platform: NodeJS.Platform = process.platform,
+  delegationOwner?: string,
 ): OpenRequest {
   const termId = p.termId === undefined ? undefined : parseTermId(p.termId, 'term.open')
   const cwd = parseCwd(p, platform, 'term.open 需要绝对路径 cwd')
+  const agent = p.agent === undefined ? undefined : parseAgentLaunch(p.agent, platform)
   let shell: string | undefined
   if (p.shell !== undefined) {
     if (typeof p.shell !== 'string' || p.shell.length === 0 || p.shell.length > MAX_ARG_LENGTH || hasNul(p.shell)) {
@@ -155,7 +160,7 @@ export function parseOpenParams(
   }
   return {
     ...(termId !== undefined ? { termId } : {}),
-    ...(p.agent !== undefined ? { agent: parseAgentLaunch(p.agent, platform) } : {}),
+    ...(agent ? { agent: { ...agent, ...(delegationOwner ? { delegationOwner } : {}) } } : {}),
     cwd,
     ...(shell !== undefined ? { shell } : {}),
     args: parseStringArray(p.args, 'args'),
@@ -169,7 +174,7 @@ export function parseOpenParams(
 export interface PrewarmRequest {
   cwd: string
   shell: boolean
-  agents: TermAgentLaunch[]
+  agents: ManagedAgentLaunch[]
 }
 
 const MAX_PREWARM_AGENTS = 8
@@ -178,6 +183,7 @@ const MAX_PREWARM_AGENTS = 8
 export function parsePrewarmParams(
   p: Record<string, unknown>,
   platform: NodeJS.Platform = process.platform,
+  delegationOwner?: string,
 ): PrewarmRequest {
   const cwd = parseCwd(p, platform, 'term.prewarm 需要绝对路径 cwd')
   if (typeof p.shell !== 'boolean') throw paramsError('term.prewarm 的 shell 必须是布尔值')
@@ -190,7 +196,7 @@ export function parsePrewarmParams(
     if (launch.from !== undefined || launch.fork !== undefined) {
       throw paramsError('term.prewarm 的 agent 不支持 from/fork')
     }
-    return launch
+    return { ...launch, ...(delegationOwner ? { delegationOwner } : {}) }
   })
   return { cwd, shell: p.shell, agents }
 }
