@@ -16,7 +16,7 @@ let active: ({ targetId: string; root: string } & ProjectReceivers) | null = nul
  * 文件、引用和批注填进该 CLI 的输入框，不再写进被盖住的主对话草稿去抢窗口；
  * 主对话没有可用输入框（如终端对话只读）时也交给终端。fill 返回 false 表示终端无法输入，由终端自己提示。
  */
-type TerminalReceiver = { targetId: string; root: string; preferred: () => boolean; fill: (text: string) => boolean }
+type TerminalReceiver = { targetId: string; root: string; termId?: string; preferred: () => boolean; fill: (text: string) => boolean }
 let terminal: TerminalReceiver | null = null
 
 export function receiveProjectMentions(targetId: string, root: string, receivers: ProjectReceivers) {
@@ -58,9 +58,12 @@ export function terminalQuoteText(quote: string, comment?: string): string {
   return comment?.trim() ? `${quoted}\n\n${comment.trim()}` : quoted
 }
 
-/** 派发「交给当前对话安排」：把消息填进当前显示的该项目 Agent 终端（不回车），由用户确认后发送。 */
-export function fillProjectTerminal(targetId: string, root: string, text: string): boolean {
-  if (!terminal || !sameProject(terminal, targetId, root)) return false
+/**
+ * 派发「交给当前对话安排」：把消息填进当前显示的该项目 Agent 终端（不回车），由用户确认后发送。
+ * 给了 termId 时只填发起派发的那个终端：同目录开着多个终端时，不能填进恰好显示着的另一个。
+ */
+export function fillProjectTerminal(targetId: string, root: string, text: string, termId?: string): boolean {
+  if (!terminal || !sameProject(terminal, targetId, root) || (termId !== undefined && terminal.termId !== termId)) return false
   return terminal.fill(text)
 }
 

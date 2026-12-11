@@ -11,7 +11,7 @@ import {
 import { agentRuntime } from '../shared/agentOpenConfig'
 import type {
   DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationCandidate, DelegationReview, DelegationSettings,
-  DelegationGrantParams, DelegationStartParams, DelegationWorker, Project, Target,
+  DelegationBaseParams, DelegationGrantParams, DelegationStartParams, DelegationWorker, Project, Target,
 } from '../shared/backendApi'
 import { appendBridgeGuide, bridgeCommand } from './agentProjects'
 import { workerBrief, workerThreadTitle } from './delegationBrief'
@@ -201,6 +201,12 @@ function parseStartParams(value: unknown): DelegationStartParams | undefined {
 function parseGrantParams(value: unknown): DelegationGrantParams | undefined {
   if (!isRecord(value) || !isTargetId(value.originTargetId) || !Array.isArray(value.workers) ||
       value.workers.length < 1 || value.workers.length > 4) return
+  // 档位只给发起这次安排的会话：普通对话或 Agent 终端，二选一。
+  const thread = value.originThreadId
+  const terminal = value.originTerminalId
+  const threadId = typeof thread === 'string' && thread.trim() && thread.length <= 4096 && !thread.includes('\0') ? thread : undefined
+  const terminalId = isDelegationTerminalId(terminal) ? terminal : undefined
+  if ((thread !== undefined && !threadId) || (terminal !== undefined && !terminalId) || !threadId === !terminalId) return
   const workers: DelegationGrantParams['workers'] = []
   for (const item of value.workers) {
     if (!isRecord(item) || !isTargetId(item.targetId) || !isAgentKind(item.agent)) return
@@ -208,10 +214,33 @@ function parseGrantParams(value: unknown): DelegationGrantParams | undefined {
     if (!access) return
     workers.push({ targetId: item.targetId, agent: item.agent, access })
   }
-  return { originTargetId: value.originTargetId, workers, ...(value.fullAccessAcknowledged === true ? { fullAccessAcknowledged: true } : {}) }
+  return {
+    originTargetId: value.originTargetId, ...(terminalId ? { originTerminalId: terminalId } : { originThreadId: threadId! }), workers,
+    ...(value.fullAccessAcknowledged === true ? { fullAccessAcknowledged: true } : {}),
+  }
 }
 
-const grantKey = (origin: string, target: string, agent: AgentKind) => `${origin}\0${target}\0${agent}`
+function validRef(value: unknown): value is string {
+  return typeof value === 'string' && !!value && value.length <= 250 && !value.startsWith('-') && !value.includes('\0')
+}
+
+function parseBaseParams(value: unknown): DelegationBaseParams | undefined {
+  if (!isRecord(value) || !isTargetId(value.originTargetId) || typeof value.originCwd !== 'string' || value.originCwd.length > 4096 ||
+      !isAbsoluteTargetPath(value.originCwd) || !Array.isArray(value.workers) || value.workers.length < 1 || value.workers.length > 4 ||
+      (value.base !== undefined && !validRef(value.base))) return
+  const workers: DelegationBaseParams['workers'] = []
+  for (const item of value.workers) {
+    if (!isRecord(item) || !isTargetId(item.targetId) || !isAgentKind(item.agent) || typeof item.cwd !== 'string' ||
+        item.cwd.length > 4096 || !isAbsoluteTargetPath(item.cwd)) return
+    workers.push({ targetId: item.targetId, agent: item.agent, cwd: item.cwd })
+  }
+  return { originTargetId: value.originTargetId, originCwd: value.originCwd, workers, ...(validRef(value.base) ? { base: value.base } : {}) }
+}
+
+/** 档位登记的会话范围：Agent 终端按终端 id，普通对话按会话 id。 */
+const grantScope = ({ originThreadId, originTerminalId }: { originThreadId?: string; originTerminalId?: string }) =>
+  originTerminalId !== undefined ? `terminal:${originTerminalId}` : originThreadId !== undefined ? `thread:${originThreadId}` : undefined
+const grantKey = (origin: string, scope: string, target: string, agent: AgentKind) => `${origin}\0${scope}\0${target}\0${agent}`
 
 function transportError(error: unknown): boolean {
   return !(error instanceof RouterError) || ['closed', 'not_connected', 'timeout', 'server_restart'].includes(error.code)
@@ -307,6 +336,8 @@ export class DesktopDelegation {
     this.router.register('delegation.candidates', (params) => this.candidates(params))
     this.router.register('delegation.start', (params) => this.startFromUser(params))
     this.router.register('delegation.grantAccess', async (params) => this.grantAccess(params))
+    this.router.register('delegation.revokeAccess', async (params) => this.revokeAccess(params))
+    this.router.register('delegation.prepareBase', (params) => this.prepareBase(params))
     this.router.register('delegation.send', (params) => this.sendFromUser(params))
     this.router.register('delegation.review', (params) => this.review(params))
     this.router.register('delegation.apply', (params) => this.applyPatch(params))
@@ -482,11 +513,13 @@ export class DesktopDelegation {
         return this.mutate(async (state) => {
           this.authorize(origin, state.settings)
           const worker = this.workerAllowed(state.settings, workerTargetId, action.agent)
-          const granted = this.takeGrant(origin.target.id, workerTargetId, action.agent)
+          // 先过并发检查再取用档位，免得 busy 时白白用掉一次确认。
+          this.checkCapacity(state, id)
+          const scope = grantScope({ originThreadId: origin.thread, originTerminalId: origin.terminal?.id })
+          const granted = scope ? this.takeGrant(origin.target.id, scope, workerTargetId, action.agent) : undefined
           // 优先用用户在派发对话框里确认的档位；否则按设置，没有设置时执行方以「替我批准」自主做完。
           const access = granted ?? worker.access?.[action.agent] ??
             (state.settings.useConnectedTargets ? dispatchAccess(action.agent) : defaultDelegationAccess(action.agent))
-          this.checkCapacity(state, id)
           const now = Date.now()
           const task: DelegatedTask = {
             id, agent: action.agent, cwd, prompt: action.prompt.slice(0, 2000), ...(action.title ? { title: action.title } : {}), status: 'starting', turns: 0,
@@ -747,15 +780,24 @@ export class DesktopDelegation {
     const now = Date.now()
     for (const [key, grant] of this.grants) if (grant.expires <= now) this.grants.delete(key)
     const next = new Map<string, AccessGrant>()
+    const scope = grantScope(input)!
     for (const { targetId, agent, access } of input.workers) {
-      const key = grantKey(input.originTargetId, targetId, agent)
+      const key = grantKey(input.originTargetId, scope, targetId, agent)
       next.set(key, { access, expires: now + GRANT_MS, remaining: (next.get(key)?.remaining ?? 0) + 1 })
     }
     for (const [key, grant] of next) this.grants.set(key, grant)
   }
 
-  private takeGrant(origin: string, target: string, agent: AgentKind): ScheduleAccessMode | undefined {
-    const key = grantKey(origin, target, agent)
+  /** 安排没有送达主控时撤回，避免这份确认在 30 分钟内被同一会话的其他派发取用。 */
+  private revokeAccess(params: unknown): void {
+    const input = parseGrantParams(params)
+    if (!input) throw new RouterError('invalid_params', '访问档位参数无效。')
+    const scope = grantScope(input)!
+    for (const { targetId, agent } of input.workers) this.grants.delete(grantKey(input.originTargetId, scope, targetId, agent))
+  }
+
+  private takeGrant(origin: string, scope: string, target: string, agent: AgentKind): ScheduleAccessMode | undefined {
+    const key = grantKey(origin, scope, target, agent)
     const grant = this.grants.get(key)
     if (!grant) return
     if (grant.expires <= Date.now() || --grant.remaining <= 0) this.grants.delete(key)
@@ -882,12 +924,42 @@ export class DesktopDelegation {
    * 排除执行方已有的源方远端跟踪提交以缩小体积，前置提交缺失时退回完整 bundle 重试一次。
    */
   private async ensureBase(task: DelegatedTask, cwd: string, originCwd: string, ref: string): Promise<string> {
+    if (task.workerTargetId === task.originTargetId) return ref
+    await this.syncBase(task.originTargetId, originCwd, task.workerTargetId, cwd, ref, () => this.setStage(task, 'base'))
+    return ref
+  }
+
+  /**
+   * 「交给当前对话安排」用独立工作区时，主控经 CLI 派发不会中转 bundle。由用户在对话框发送前先把基线传到各执行方，
+   * 再把确定的提交号写进安排消息，主控按它建工作区。
+   */
+  private async prepareBase(params: unknown): Promise<{ base: string }> {
+    const input = parseBaseParams(params)
+    if (!input) throw new RouterError('invalid_params', '基线同步参数无效。')
+    const targets = await readTargets(this.userData)
+    const origin = targets.find(({ id }) => id === input.originTargetId)
+    if (!origin || origin.kind === 'direct') throw new RouterError('forbidden', '该目标不能发起派发。')
+    const originDir = await this.projectDirectory(origin.id, input.originCwd, false, true)
+    const base = input.base ?? (await this.repoInfo(origin.id, originDir.path, [], true)).head ?? undefined
+    if (!base) throw new RouterError('not_git_repo', '源仓库还没有提交，无法建立独立工作区。')
+    const { settings } = await this.load()
+    for (const item of input.workers) {
+      if (item.targetId === origin.id) continue
+      const target = targets.find(({ id }) => id === item.targetId)
+      if (!target || target.kind === 'direct') throw new RouterError('forbidden', '派发执行需要本机或 SSH 的 IPC 通道。')
+      if (target.kind === 'ssh' && target.enabled === false) throw new RouterError('not_connected', '执行目标未启用。')
+      this.workerAllowed(settings, item.targetId, item.agent, true)
+      const cwd = await this.trustedDirectory(item.targetId, item.cwd, true)
+      await this.syncBase(origin.id, originDir.path, item.targetId, cwd, base)
+    }
+    return { base }
+  }
+
+  private async syncBase(origin: string, originCwd: string, worker: string, cwd: string, ref: string, onTransfer?: () => Promise<void>): Promise<void> {
     // 不是提交号时视为双方共有的远端引用，由执行方自行解析。
-    if (!isGitObjectId(ref) || task.workerTargetId === task.originTargetId) return ref
-    const worker = task.workerTargetId
-    const origin = task.originTargetId
-    if ((await this.repoInfo(worker, cwd, [ref], true)).has.includes(ref)) return ref
-    await this.setStage(task, 'base')
+    if (!isGitObjectId(ref)) return
+    if ((await this.repoInfo(worker, cwd, [ref], true)).has.includes(ref)) return
+    await onTransfer?.()
     const source = await this.repoInfo(origin, originCwd, [], true)
     const known = source.remoteHeads.length ? (await this.repoInfo(worker, cwd, source.remoteHeads, true)).has : []
     const transfer = async (exclude: string[]) => {
@@ -902,7 +974,6 @@ export class DesktopDelegation {
       await transfer([])
     }
     this.repoCache.clear()
-    return ref
   }
 
   private setStage(task: DelegatedTask, stage: NonNullable<DelegatedTask['stage']>): Promise<void> {

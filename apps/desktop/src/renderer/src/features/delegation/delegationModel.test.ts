@@ -162,10 +162,11 @@ describe('第三期：可视化派发', () => {
   })
 
   it('派发按钮按开关、任务、执行方依次提示', () => {
-    expect(dispatchBlock('x', [{ targetId: 'a', agent: 'codex' }], false)).not.toBeNull()
-    expect(dispatchBlock('  ', [{ targetId: 'a', agent: 'codex' }], true)).not.toBeNull()
-    expect(dispatchBlock('x', [], true)).not.toBeNull()
-    expect(dispatchBlock('x', [{ targetId: 'a', agent: 'codex' }], true)).toBeNull()
+    expect(dispatchBlock('  ', [{ targetId: 'a', agent: 'codex' }])).not.toBeNull()
+    expect(dispatchBlock('x', [])).not.toBeNull()
+    expect(dispatchBlock('x', [{ targetId: 'a', agent: 'codex' }])).toBeNull()
+    // 选中的执行方后来不可用时说明原因，而不是只把按钮置灰。
+    expect(dispatchBlock('x', [{ targetId: 'a', agent: 'codex' }], 0)).toBe('有选中的执行方暂时不可用，请取消或重新选择')
   })
 
   it('按发起对话和项目归类任务', () => {
@@ -251,7 +252,9 @@ describe('派发看板', () => {
     expect(boardColumn(task({ status: 'starting' }))).toBe('running')
     expect(boardColumn(task({ status: 'waiting' }))).toBe('attention')
     expect(boardColumn(task({ status: 'failed' }))).toBe('attention')
-    expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 2 }))).toBe('attention')
+    expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 2, initiator: 'user' }))).toBe('attention')
+    // Agent 派发的改动由主控取回应用，桌面不知道是否已应用，不挂在「需要你」。
+    expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 2 }))).toBe('done')
     expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 2, applied: { mode: 'branch', at: 2 } }))).toBe('done')
     expect(boardColumn(task({ status: 'completed', worktree: wt, changes: 0 }))).toBe('done')
     expect(boardColumn(task({ status: 'completed', result: 'ok' }))).toBe('done')
@@ -317,6 +320,8 @@ describe('交给当前对话安排', () => {
     expect(text).toContain('- hy-Ubuntu26（目标 ssh-93，Agent codex，目录 /root/django，独立工作区，基线 abc123）')
     expect(text).toContain('- WinDev（目标 local，Agent claude')
     expect(text).not.toContain('原样传入')
+    // 基线已传到各执行方，提示主控原样带上。
+    expect(text).toContain('独立工作区派发时请带上基线 abc123')
   })
 
   it('指定模型和推理强度时写进执行方行并提示原样传入', () => {

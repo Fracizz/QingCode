@@ -181,6 +181,8 @@ export function arrangeMessage({ prompt, workers, worktree, base }: {
       })
     }),
     ...(workers.some(({ model }) => model) ? [t('指定了模型或推理强度的执行方，派发时请原样传入对应参数。')] : []),
+    // 基线已由桌面传到各执行方；主控不带基线会按执行方自己的 HEAD 建工作区，补丁就对不上。
+    ...(worktree && base ? [t('独立工作区派发时请带上基线 {base}，执行方仓库已有这个提交。', { base })] : []),
   ].join('\n')
 }
 
@@ -218,11 +220,14 @@ export function worktreeAvailable(candidates: readonly DelegationCandidate[], pi
   return picks.every((pick) => candidates.find((item) => item.targetId === pick.targetId)?.mirror?.git === true)
 }
 
-/** 派发按钮不可用的原因；null 表示可以派发。 */
-export function dispatchBlock(prompt: string, picks: readonly DispatchPick[], enabled: boolean): string | null {
-  if (!enabled) return t('跨目标派发未开启')
+/**
+ * 派发按钮不可用的原因；null 表示可以派发。手动派发不受「Agent 自主派发」开关约束（T55 §12.9），这里不看开关。
+ * usable 为选中项里仍可派发的个数：已选的执行方后来离线或失去镜像时，要说明按钮为什么不可用。
+ */
+export function dispatchBlock(prompt: string, picks: readonly DispatchPick[], usable = picks.length): string | null {
   if (!prompt.trim()) return t('请填写任务内容')
   if (!picks.length) return t('请至少选择一个执行方')
+  if (usable < picks.length) return t('有选中的执行方暂时不可用，请取消或重新选择')
   return null
 }
 
@@ -330,13 +335,14 @@ export function groupLeftovers(tasks: Iterable<DelegatedTask>, task: DelegatedTa
 export type BoardColumn = 'attention' | 'running' | 'done'
 
 /**
- * 需要你：等审批或回答、失败、有改动还没应用；运行中：启动或执行中；
- * 其余（没有改动、已应用、已中断）算已完成。
+ * 需要你：等审批或回答、失败、你派发的有改动还没应用；运行中：启动或执行中；
+ * 其余（没有改动、已应用、已中断）算已完成。Agent 派发的任务由主控用 diff 取回自行应用，桌面不知道它是否已应用，
+ * 不算「需要你」，否则会一直挂在这一栏、徽标虚高；仍可在卡片上审阅。
  */
 export function boardColumn(task: DelegatedTask): BoardColumn {
   if (task.status === 'starting' || task.status === 'running') return 'running'
   if (task.status === 'waiting' || task.status === 'failed') return 'attention'
-  if (task.status === 'completed' && canReview(task) && !task.applied) return 'attention'
+  if (task.status === 'completed' && task.initiator === 'user' && canReview(task) && !task.applied) return 'attention'
   return 'done'
 }
 

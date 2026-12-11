@@ -125,19 +125,34 @@ it('主控派发：用户在对话框确认的档位按次取用，否则按设�
   await writeAppSettings(dir, { ...prefs, agents: { worker: { codex: { enabled: true } } } })
   await save({ workers: [{ targetId: 'worker', agents: ['codex'] }], maxRunning: 4 })
   const runAccess = () => (remote.request.mock.calls.filter(([, method]) => method === DELEGATION.run).at(-1)![2] as { access?: string }).access
-  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'fullAccess' }] }))
+  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', originThreadId: 'main-thread', workers: [{ targetId: 'worker', agent: 'codex', access: 'fullAccess' }] }))
     .rejects.toMatchObject({ code: 'forbidden' })
-  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'plan' }] }))
+  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', originThreadId: 'main-thread', workers: [{ targetId: 'worker', agent: 'codex', access: 'plan' }] }))
     .rejects.toMatchObject({ code: 'invalid_params' })
-  await router.invoke('delegation.grantAccess', {
-    originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'fullAccess' }], fullAccessAcknowledged: true,
-  })
-  // 别的发起方拿不到这份确认。
+  // 档位要绑定发起会话：对话和终端二选一。
+  await expect(router.invoke('delegation.grantAccess', { originTargetId: 'local', workers: [{ targetId: 'worker', agent: 'codex', access: 'auto' }] }))
+    .rejects.toMatchObject({ code: 'invalid_params' })
+  const grant = {
+    originTargetId: 'local', originThreadId: 'main-thread', workers: [{ targetId: 'worker', agent: 'codex', access: 'fullAccess' }], fullAccessAcknowledged: true,
+  }
+  await router.invoke('delegation.grantAccess', grant)
+  // 别的发起方、同一连接上的其他对话或终端都拿不到这份确认。
   expect(await call({ ...start, target: 'worker' }, other)).toMatchObject({ ok: true })
   expect(runAccess()).toBe('auto')
+  expect(await call({ ...start, target: 'worker' }, LOCAL_TARGET, true, { thread: 'another-thread' })).toMatchObject({ ok: true })
+  expect(runAccess()).toBe('auto')
+  // 并发已满时不消耗确认。
+  await save({ workers: [{ targetId: 'worker', agents: ['codex'] }], maxRunning: 2 })
+  expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'busy' } })
+  await save({ workers: [{ targetId: 'worker', agents: ['codex'] }], maxRunning: 8 })
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: true })
   expect(runAccess()).toBe('fullAccess')
   // 确认只用一次，之后回到缺省档位。
+  expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: true })
+  expect(runAccess()).toBe('auto')
+  // 安排没送达时撤回，主控随后派发拿不到。
+  await router.invoke('delegation.grantAccess', grant)
+  await router.invoke('delegation.revokeAccess', grant)
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: true })
   expect(runAccess()).toBe('auto')
 })

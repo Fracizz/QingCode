@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, prepareProjectDiffAnnotation, receiveProjectMentions, receiveTerminalProjectInput } from './projectMention'
+import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, fillProjectTerminal, prepareProjectDiffAnnotation, receiveProjectMentions, receiveTerminalProjectInput } from './projectMention'
 
 it('只向同一目标、同一项目的活动输入框添加路径', () => {
   const receive = vi.fn()
@@ -82,6 +82,20 @@ it('差异批注只写入打开时绑定的草稿，输入框重渲染后仍可�
     expect(initial).not.toHaveBeenCalled()
     closeCurrent()
     expect(submit('调整命名')).toBe(false)
+  } finally {
+    close()
+  }
+})
+
+it('派发安排只填进发起派发的终端，同目录显示着的另一个终端不接收', () => {
+  const fill = vi.fn(() => true)
+  const close = receiveTerminalProjectInput('ssh', '/work', { termId: 'term-b', preferred: () => true, fill })
+  try {
+    expect(fillProjectTerminal('ssh', '/work', '安排', 'term-a')).toBe(false)
+    expect(fill).not.toHaveBeenCalled()
+    expect(fillProjectTerminal('ssh', '/work', '安排', 'term-b')).toBe(true)
+    expect(fillProjectTerminal('ssh', '/other', '安排', 'term-b')).toBe(false)
+    expect(fill.mock.calls).toEqual([['安排']])
   } finally {
     close()
   }

@@ -343,6 +343,24 @@ it('start worktree：显式 base 为非提交号时原样交给执行方，不�
   expect(methods(DELEGATION.run).at(-1)!.params).toMatchObject({ worktree: { base: custom } })
 })
 
+it('prepareBase：交给主控安排前把发起方 HEAD 传到跨目标执行方，同目标与非提交号不传', async () => {
+  const { router, methods, has } = await setup()
+  const params = { originTargetId: 'local', originCwd: '/src/app',
+    workers: [{ targetId: 'worker', agent: 'codex', cwd: '/mirror/app' }, { targetId: 'local', agent: 'codex', cwd: '/src/app' }] }
+  await expect(router.invoke('delegation.prepareBase', params)).resolves.toEqual({ base: HEAD })
+  expect(methods(DELEGATION.bundle)).toHaveLength(1)
+  expect(methods(DELEGATION.importBundle)[0]).toMatchObject({ target: 'worker', params: { path: '/mirror/app', sha: HEAD } })
+  expect(has.worker.has(HEAD)).toBe(true)
+  // 已有基线不再传；非提交号原样返回，由执行方解析。
+  await router.invoke('delegation.prepareBase', params)
+  await expect(router.invoke('delegation.prepareBase', { ...params, base: 'origin/test' })).resolves.toEqual({ base: 'origin/test' })
+  expect(methods(DELEGATION.bundle)).toHaveLength(1)
+  // 执行目录仍须是受信任项目，参数不合法时拒绝。
+  await expect(router.invoke('delegation.prepareBase', { ...params, workers: [{ targetId: 'worker', agent: 'codex', cwd: '/untrusted/app' }] }))
+    .rejects.toMatchObject({ code: 'forbidden' })
+  await expect(router.invoke('delegation.prepareBase', { ...params, base: '-x' })).rejects.toMatchObject({ code: 'invalid_params' })
+})
+
 it('start shared：不建 worktree，直接在镜像目录运行；显式 cwd 仍须是受信任项目', async () => {
   const { router, backend, methods } = await setup()
   await router.invoke('delegation.start', { ...startParams, mode: 'shared', base: HEAD })

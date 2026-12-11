@@ -109,7 +109,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const effectiveMode: Mode = canWorktree ? mode : 'shared'
   const head = pickedCandidates.find((item) => item.base)?.base ?? candidates?.find((item) => item.base)?.base
   const missingBase = pickedCandidates.filter((item) => item.base && !item.base.present)
-  const block = dispatchBlock(prompt.trim() === insertedTemplate ? '' : prompt, workers, true)
+  const block = dispatchBlock(prompt.trim() === insertedTemplate ? '' : prompt, picks, workers.length)
   // 执行方在分工里的称呼：同一连接选了两种 Agent 时带上 Agent 名，模板、说明和安排消息用同一套称呼。
   const labels = workers.map(({ targetId, agent }) => {
     const target = targets.find((item) => item.id === targetId)
@@ -130,49 +130,64 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   }
 
   const sendToConversation = async () => {
-    // 先登记你为每个执行方确认的档位，主控随后派到这些执行方时按次取用；主控自己不能指定档位。
-    const granted = workers.flatMap(({ targetId, agent, access }) => access ? [{ targetId, agent, access }] : [])
-    if (granted.length) {
-      await call('delegation.grantAccess', {
-        originTargetId: request.targetId, workers: granted, ...(fullAccess ? { fullAccessAcknowledged: true } : {}),
-      })
+    // 独立工作区先由桌面把基线传到各执行方，安排消息里写确定的提交号：主控经 CLI 派发时不会中转 bundle，
+    // 不带基线又会按执行方自己的 HEAD 建工作区。
+    let resolvedBase = base.trim() || undefined
+    if (effectiveMode === 'worktree') {
+      resolvedBase = (await call('delegation.prepareBase', {
+        originTargetId: request.targetId, originCwd: request.cwd, ...(resolvedBase ? { base: resolvedBase } : {}),
+        workers: workers.map(({ targetId, agent, cwd }) => ({ targetId, agent, cwd })),
+      })).base
     }
+    // 再登记你为每个执行方确认的档位，只给这次的发起会话（终端或对话），主控随后派到这些执行方时按次取用；
+    // 主控自己不能指定档位。安排没送达时撤回。
+    const granted = workers.flatMap(({ targetId, agent, access }) => access ? [{ targetId, agent, access }] : [])
+    const grant = granted.length ? {
+      originTargetId: request.targetId,
+      ...(request.terminalId ? { originTerminalId: request.terminalId } : { originThreadId: request.threadId! }),
+      workers: granted, ...(fullAccess ? { fullAccessAcknowledged: true } : {}),
+    } : null
+    if (grant) await call('delegation.grantAccess', grant)
+    const revoke = () => { if (grant) void call('delegation.revokeAccess', grant).catch(() => undefined) }
     const text = arrangeMessage({
       prompt: prompt.trim(),
       workers: workers.map(({ targetId, agent, cwd, model, effort }, index) => ({
         label: labels[index]!, targetId, agent, cwd, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
       })),
       worktree: effectiveMode === 'worktree',
-      ...(effectiveMode === 'worktree' && base.trim() ? { base: base.trim() } : {}),
+      ...(effectiveMode === 'worktree' && resolvedBase ? { base: resolvedBase } : {}),
     })
-    if (request.terminalId) {
-      // 终端里的 CLI 正在写这个会话，只填进它的输入框，由用户确认后回车。
-      let filled = fillProjectTerminal(request.targetId, request.cwd, text)
-      if (!filled) {
-        useTerminalDock.getState().focus({ targetId: request.targetId, cwd: request.cwd, termId: request.terminalId })
-        await nextFrames()
-        filled = fillProjectTerminal(request.targetId, request.cwd, text)
+    let failure: string | null = null
+    try {
+      if (request.terminalId) {
+        // 终端里的 CLI 正在写这个会话，只填进发起派发的那个终端的输入框，由用户确认后回车。
+        let filled = fillProjectTerminal(request.targetId, request.cwd, text, request.terminalId)
+        if (!filled) {
+          useTerminalDock.getState().focus({ targetId: request.targetId, cwd: request.cwd, termId: request.terminalId })
+          await nextFrames()
+          filled = fillProjectTerminal(request.targetId, request.cwd, text, request.terminalId)
+        }
+        if (!filled) failure = t('终端当前无法输入，请切到发起派发的终端后重试。')
+      } else if (!await useCodex.getState().send(text, {
+        targetId: request.targetId, agent: request.agent!, threadId: request.threadId!, mode: 'queue',
+      })) {
+        failure = useCodex.getState().error ?? t('发送失败，请稍后重试。')
       }
-      if (!filled) {
-        setError(t('终端当前无法输入，请切到发起派发的终端后重试。'))
-        return
-      }
-      useTargets.setState({ notice: t('已填入终端，确认后按回车发送。') })
-      onClose()
+    } catch (reason) {
+      revoke()
+      throw reason
+    }
+    if (failure) {
+      revoke()
+      setError(failure)
       return
     }
-    const sent = await useCodex.getState().send(text, {
-      targetId: request.targetId, agent: request.agent!, threadId: request.threadId!, mode: 'queue',
-    })
-    if (!sent) {
-      setError(useCodex.getState().error ?? t('发送失败，请稍后重试。'))
-      return
-    }
+    if (request.terminalId) useTargets.setState({ notice: t('已填入终端，确认后按回车发送。') })
     onClose()
   }
 
   const submit = async () => {
-    if (block || busy || workers.length !== picks.length) return
+    if (block || busy) return
     setBusy(true)
     setError(null)
     try {
@@ -221,7 +236,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
               : !arrange && picks.length > 1 ? t('每个选中的执行方都会收到同一份任务正文') : null}
           </span>
           <button type="button" className="qn-button-subtle" disabled={busy} onClick={onClose}>{t('取消')}</button>
-          <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy || workers.length !== picks.length} onClick={() => void submit()}>
+          <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy} onClick={() => void submit()}>
             {busy ? <Spinner /> : arrange ? <MessagesSquare size={14} aria-hidden /> : <Send size={14} aria-hidden />}
             {arrange ? request.terminalId ? fullAccess ? t('以完全访问填入终端') : t('填入终端')
               : fullAccess ? t('以完全访问交给当前对话') : t('交给当前对话')
@@ -277,7 +292,8 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
               ].join('\n')}
               onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event) => {
-                if ((arrange || !fullAccess) && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                // 完全访问必须点按钮确认，两种派发方式都不接受快捷键提交。
+                if (!fullAccess && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault()
                   void submit()
                 }
@@ -365,7 +381,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
             </section>
           )}
 
-          {fullAccess && !arrange && <p className="text-ui-sm text-qn-warn">{t('完全访问会关闭执行方的沙箱和工具审批。')}</p>}
+          {fullAccess && <p className="text-ui-sm text-qn-warn">{t('完全访问会关闭执行方的沙箱和工具审批。')}</p>}
           {error && <ErrorNote message={error} onClose={() => setError(null)} />}
         </div>
     </Modal>
