@@ -1,6 +1,6 @@
 // 派发对话框（T55 §12.3）：写任务、点选执行方卡片、选方式与基线，派发后立即关闭，进度在托盘和侧栏显示。
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, FolderGit2, GitBranch, RefreshCw, Send } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, FileText, FolderGit2, GitBranch, RefreshCw, Send } from 'lucide-react'
 import { projectPathKey, t } from '@qn/codex-client'
 import { scheduleAccessModes, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate } from '../../../../shared/backendApi'
@@ -18,7 +18,7 @@ import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { accessLabels } from '../schedule/scheduleApi'
 import {
-  candidateUsable, dispatchBlock, dispatchErrorText, pickKey, problemLabel, shortSha, togglePick, worktreeAvailable,
+  candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, pickKey, problemLabel, shortSha, togglePick, worktreeAvailable,
   MAX_DISPATCH_WORKERS, type DispatchPick,
 } from './delegationModel'
 import { useDelegation, type DispatchRequest } from './delegationStore'
@@ -27,10 +27,14 @@ type Mode = 'worktree' | 'shared'
 
 export function DispatchDialog({ request, onClose }: { request: DispatchRequest; onClose: () => void }) {
   const start = useDelegation((state) => state.start)
-  const originTarget = useTargets((state) => state.targets.find((item) => item.id === request.targetId))
+  const targets = useTargets((state) => state.targets)
+  const originTarget = targets.find((item) => item.id === request.targetId)
   const project = useProjects((state) => projectListOf(state, request.targetId).projects
     .find((item) => projectPathKey(item.path) === projectPathKey(request.cwd)))
+  const promptId = useId()
+  const promptInput = useRef<HTMLTextAreaElement>(null)
   const [prompt, setPrompt] = useState(request.prompt ?? '')
+  const [insertedTemplate, setInsertedTemplate] = useState('')
   const [candidates, setCandidates] = useState<DelegationCandidate[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
@@ -82,7 +86,24 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const effectiveMode: Mode = canWorktree ? mode : 'shared'
   const head = pickedCandidates.find((item) => item.base)?.base ?? candidates?.find((item) => item.base)?.base
   const missingBase = pickedCandidates.filter((item) => item.base && !item.base.present)
-  const block = dispatchBlock(prompt, workers, true)
+  const block = dispatchBlock(prompt.trim() === insertedTemplate ? '' : prompt, workers, true)
+
+  const insertTemplate = () => {
+    const names = workers.map(({ targetId, agent }) => {
+      const target = targets.find((item) => item.id === targetId)
+      const name = target ? targetDisplayName(target) : choices.find((item) => item.targetId === targetId)?.name ?? targetId
+      return workers.some((worker) => worker.targetId === targetId && worker.agent !== agent)
+        ? `${name} · ${agentLabel(agent)}` : name
+    })
+    const template = dispatchPromptTemplate(names)
+    setInsertedTemplate(template)
+    setPrompt(template)
+    requestAnimationFrame(() => {
+      const cursor = template.indexOf('\n')
+      promptInput.current?.focus()
+      promptInput.current?.setSelectionRange(cursor, cursor)
+    })
+  }
 
   const submit = async () => {
     if (block || busy || workers.length !== picks.length) return
@@ -127,7 +148,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
         <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="min-w-0 flex-1 text-ui-sm text-qn-muted">
             {block && (prompt.trim() || picks.length) ? block
-              : picks.length > 1 ? t('同一任务会分别派给 {count} 个执行方，完成后可以对比结果', { count: picks.length }) : null}
+              : picks.length > 1 ? t('每个选中的执行方都会收到同一份任务正文') : null}
           </span>
           <button type="button" className="qn-button-subtle" disabled={busy} onClick={onClose}>{t('取消')}</button>
           <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy || workers.length !== picks.length} onClick={() => void submit()}>
@@ -138,14 +159,34 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
       }
     >
         <div className="space-y-4">
-          <label className="block space-y-1.5">
-            <span className="text-ui-md font-medium text-qn-text">{t('任务')}</span>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={promptId} className="text-ui-md font-medium text-qn-text">{t('任务')}</label>
+              <button type="button" className="qn-button-subtle inline-flex min-h-7 items-center gap-1.5 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                disabled={busy || !!prompt.trim()} onClick={insertTemplate}>
+                <FileText size={14} aria-hidden />
+                {t('插入模板')}
+              </button>
+            </div>
             <textarea
-              className="qn-input qn-scroll min-h-28 w-full resize-y leading-6"
+              id={promptId}
+              ref={promptInput}
+              aria-describedby={`${promptId}-hint`}
+              className="qn-input qn-scroll block w-full resize-y leading-6 placeholder:text-qn-muted"
+              rows={8}
               value={prompt}
               maxLength={32000}
               autoFocus
-              placeholder={t('写清要做什么、改哪里、怎样算完成。执行方看不到当前对话。')}
+              placeholder={[
+                t('任务示例：新增订单导出功能'),
+                '',
+                t('分工'),
+                t('- 10.90：实现导出接口'),
+                t('- 本机：添加导出按钮并联调'),
+                '',
+                t('验收人：发起人'),
+                t('验收标准：按筛选条件导出，文件可打开'),
+              ].join('\n')}
               onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event) => {
                 if (!fullAccess && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -154,7 +195,8 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
                 }
               }}
             />
-          </label>
+            <p id={`${promptId}-hint`} className="text-ui-sm text-qn-muted">{t('执行方看不到当前对话，请补充必要背景。')}</p>
+          </div>
 
           <section className="space-y-1.5">
             <div className="flex items-center gap-2">
