@@ -191,6 +191,16 @@ describe('第三期：可视化派发', () => {
     expect(tasksForProject(list, 'local', '/work')).toEqual([])
   })
 
+  it('对话和终端按桌面发起时间排序，同一时刻的任务也保持固定顺序', () => {
+    const list = [
+      task({ id: 'c', createdAt: 1, dispatchedAt: 20, originTerminalId: 'term' }),
+      task({ id: 'b', createdAt: 5, dispatchedAt: 10, originTerminalId: 'term', status: 'waiting' }),
+      task({ id: 'a', createdAt: 10, originTerminalId: 'term', status: 'completed' }),
+    ]
+    expect(tasksForThread(list, 'local', 'th-1').map(({ id }) => id)).toEqual(['a', 'b', 'c'])
+    expect(tasksForTerminal(list.slice().reverse(), 'local', 'term').map(({ id }) => id)).toEqual(['a', 'b', 'c'])
+  })
+
   it('托盘汇总与动态文案', () => {
     const list = [task({ status: 'waiting' }), task({ status: 'starting', stage: 'base' }), task({ status: 'completed' }), task({ status: 'failed' })]
     expect(traySummary(list)).toEqual({ total: 4, active: 1, waiting: 1, done: 1, failed: 1 })
@@ -275,6 +285,28 @@ describe('派发看板', () => {
     expect(boardTasks(list, { project: boardProjectKey(list[2]!), target: ALL, closed: false }).running).toEqual([])
     expect(boardAttention([task({ status: 'failed' }), task({ status: 'failed', dismissed: 1 })])).toBe(1)
     expect(tasksForThread([task({ status: 'completed', dismissed: 1 })], 'local', 'th-1')).toEqual([])
+  })
+
+  it('搜索不区分大小写，可以跨任务名称、执行方、项目、分支、编号和结果匹配', () => {
+    const match = task({
+      id: 'task-8273', title: '更新部署文档', agent: 'claude', originCwd: '/repo/app', status: 'completed',
+      worktree: { ...wt, branch: 'qn/docs-update' }, result: 'Offline instructions verified', changes: 0,
+    })
+    const other = task({ id: 'task-9572', prompt: '历史任务没有独立标题\n更多说明', status: 'completed' })
+    const namesFor = (item: DelegatedTask) => ({
+      project: item === match ? 'Deployment Portal' : 'Repository', worker: item === match ? 'WinDev' : 'LinuxHost',
+    })
+    const filter = { project: ALL, target: ALL, closed: false }
+    const search = (query: string) => boardTasks([match, other], { ...filter, query }, namesFor).done.map(({ id }) => id)
+
+    expect(search('  WINdev   CLAUDE  ')).toEqual([match.id])
+    expect(search('更新部署文档 portal qn/docs-update 8273 OFFLINE')).toEqual([match.id])
+    expect(search('更新部署文档 linuxhost')).toEqual([])
+    expect(search('历史任务')).toEqual([other.id])
+    expect(search('  ')).toEqual([match.id, other.id])
+    expect(boardTasks([match, other], { ...filter, closed: true, query: 'portal' }, namesFor).done).toEqual([])
+    expect(boardTasks([match, other], { ...filter, project: boardProjectKey(other), query: 'portal' }, namesFor).done).toEqual([])
+    expect(boardTasks([match, other], { ...filter, target: 'missing', query: 'portal' }, namesFor).done).toEqual([])
   })
 
   it('用时：运行中算到现在，结束的算到最后变化', () => {
@@ -375,29 +407,31 @@ describe('workerRowStatus', () => {
   })
 })
 
-describe('任务卡悬浮明细', () => {
-  const keys = (rows: ReturnType<typeof taskDetailRows>) => rows.map((row) => row.key)
+describe('任务详情', () => {
+  const keys = (rows: ReturnType<typeof taskDetailRows>['progress']) => rows.map((row) => row.key)
 
-  it('运行中显示动态、目录和工作区，缺失的字段不出行', () => {
+  it('运行中显示动态和目录，缺失的工作区字段不出行', () => {
     const rows = taskDetailRows(task({ activity: '跑测试', createdAt: 1000 }), 61_000)
-    expect(keys(rows)).toEqual(['activity', 'cwd', 'worktree', 'turns', 'elapsed'])
-    expect(rows.find((row) => row.key === 'worktree')?.value).toBe('直接在项目目录')
-    expect(rows.find((row) => row.key === 'elapsed')?.value).toBe('1m 0s')
+    expect(keys(rows.progress)).toEqual(['activity'])
+    expect(keys(rows.fields)).toEqual(['cwd', 'id'])
+    expect(rows.stats.find((row) => row.key === 'elapsed')?.value).toBe('1m 0s')
   })
 
   it('已结束的独立工作区任务显示结果、改动、应用、代批和同组', () => {
     const rows = taskDetailRows(task({
-      status: 'completed', result: '  done\n  ', changes: 3, coordinatorApproved: 2,
+      status: 'completed', result: `  ${'done '.repeat(150)}\n  `, changes: 3, coordinatorApproved: 2,
       worktree: { path: '/wt', branch: 'qn/t1', base: '0123456789abcdef' },
       applied: { mode: 'branch', at: 2, branch: 'feat' },
     }), 5, 2)
-    expect(keys(rows)).toEqual(['result', 'cwd', 'worktree', 'changes', 'applied', 'approved', 'group', 'turns', 'elapsed'])
-    expect(rows[0]).toMatchObject({ value: 'done', wrap: true })
-    expect(rows.find((row) => row.key === 'worktree')?.value).toContain('qn/t1')
+    expect(keys(rows.progress)).toEqual(['result'])
+    expect(rows.progress[0]?.value).toBe('done '.repeat(150).trim())
+    expect(keys(rows.fields)).toEqual(['cwd', 'branch', 'base', 'id', 'applied', 'group'])
+    expect(keys(rows.stats)).toEqual(['changes', 'approved', 'turns', 'elapsed'])
   })
 
   it('失败显示错误，等待时动态标黄', () => {
-    expect(taskDetailRows(task({ status: 'failed', error: 'boom' }), 1)[0]).toMatchObject({ key: 'error', tone: 'danger' })
-    expect(taskDetailRows(task({ status: 'waiting' }), 1)[0]).toMatchObject({ key: 'activity', tone: 'warn' })
+    expect(taskDetailRows(task({ status: 'failed', error: 'boom' }), 1).progress[0]).toMatchObject({ key: 'error', tone: 'danger' })
+    expect(taskDetailRows(task({ status: 'waiting' }), 1).progress[0]).toMatchObject({ key: 'activity', tone: 'warn' })
+    expect(taskDetailRows(task({ status: 'running', result: '上一轮的结果' }), 1).progress).toEqual([])
   })
 })

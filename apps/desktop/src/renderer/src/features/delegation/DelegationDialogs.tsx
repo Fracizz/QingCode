@@ -1,4 +1,4 @@
-// 派发对话框与审阅对话框的全局挂载点：入口分散在输入框、侧栏菜单和托盘，统一经 store 打开。
+// 派发、任务详情和审阅对话框的全局挂载点。
 import { Split } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { AgentKind } from '@qn/protocol'
@@ -6,15 +6,19 @@ import { IconButton } from '../../components/ui'
 import { useDelegation } from './delegationStore'
 import { DispatchDialog } from './DispatchDialog'
 import { ReviewDialog } from './ReviewDialog'
+import { TaskDetailDialog } from './TaskDetailDialog'
 
 export function DelegationDialogs() {
   const dispatch = useDelegation((state) => state.dispatch)
+  const detail = useDelegation((state) => state.detailId ? state.tasks[state.detailId] : undefined)
   const reviewId = useDelegation((state) => state.reviewId)
   const closeDispatch = useDelegation((state) => state.closeDispatch)
+  const closeTaskDetail = useDelegation((state) => state.closeTaskDetail)
   const closeReview = useDelegation((state) => state.closeReview)
   return (
     <>
       {dispatch && <DispatchDialog key={`${dispatch.targetId}\u0000${dispatch.cwd}\u0000${dispatch.threadId ?? ''}\u0000${dispatch.terminalId ?? ''}`} request={dispatch} onClose={closeDispatch} />}
+      {detail && <TaskDetailDialog key={detail.id} task={detail} onClose={closeTaskDetail} />}
       {reviewId && <ReviewDialog key={reviewId} id={reviewId} onClose={closeReview} />}
     </>
   )

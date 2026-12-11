@@ -54,11 +54,14 @@ type DelegationState = {
   receive: (task: DelegatedTask) => void
   /** 打开主控会话并投递结果，供未能自动投递时由用户触发。 */
   wakeNow: (id: string) => Promise<void>
-  /** 当前打开的派发对话框与审阅对话框。 */
+  /** 当前打开的派发、任务详情和审阅对话框。 */
   dispatch: DispatchRequest | null
+  detailId: string | null
   reviewId: string | null
   openDispatch: (request: DispatchRequest) => void
   closeDispatch: () => void
+  openTaskDetail: (id: string) => void
+  closeTaskDetail: () => void
   openReview: (id: string) => void
   closeReview: () => void
   /** 界面派发：失败时抛出，由对话框显示原因。 */
@@ -173,6 +176,7 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   error: null,
   pendingWakes: {},
   dispatch: null,
+  detailId: null,
   reviewId: null,
   openDispatch(request) {
     set({ dispatch: request })
@@ -180,8 +184,14 @@ export const useDelegation = create<DelegationState>((set, get) => ({
   closeDispatch() {
     set({ dispatch: null })
   },
+  openTaskDetail(id) {
+    set({ detailId: id })
+  },
+  closeTaskDetail() {
+    set({ detailId: null })
+  },
   openReview(id) {
-    set({ reviewId: id })
+    set({ detailId: null, reviewId: id })
   },
   closeReview() {
     set({ reviewId: null })

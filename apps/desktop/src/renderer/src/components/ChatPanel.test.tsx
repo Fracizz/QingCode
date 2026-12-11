@@ -648,7 +648,7 @@ it('Claude 用 /plan 切换计划模式，盾牌菜单只显示权限档位', as
   }
 })
 
-it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑的排队消息后恢复草稿', async (panel) => {
+it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束队列编辑后恢复草稿', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -662,11 +662,12 @@ it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑�
   const skill = { type: 'skill', name: 'review-docs', path: '/skills/review-docs/SKILL.md' } as const
   const body = '原文 [image.png]'
   const text = appendImageNote(body, ['image.png'])
+  const nextItem = { id: 2, text: '下一条消息', overrides: {}, input: [] }
   const send = vi.fn<typeof initial.send>()
   const sendSide = vi.fn<typeof initial.sendSide>()
   useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentCwd: null, currentThreadId: owner.threadId,
     send, sendSide, sessions: {}, pendingSends: {
-      [queueKey]: [{ id: 1, text, overrides: {}, input: [skill, { type: 'text', text, text_elements: [] }, image] }],
+      [queueKey]: [{ id: 1, text, overrides: {}, input: [skill, { type: 'text', text, text_elements: [] }, image] }, nextItem],
     }, sideChats: {} })
   if (panel === '侧边对话') {
     useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
@@ -682,7 +683,8 @@ it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑�
     await act(() => root.render(<TooltipProvider>{panel === '主对话'
       ? <ChatPanel onConnect={() => {}} onAddTarget={() => {}} /> : <SideChat />}</TooltipProvider>))
     const area = host.querySelector('textarea')!
-    const remove = () => host.querySelector<HTMLButtonElement>('button[aria-label="移除排队消息"]')
+    const remove = () => host.querySelector<HTMLButtonElement>('.qn-vt-composer button[aria-label="移除排队消息"]')
+    const queueRemoveButtons = () => host.querySelectorAll<HTMLButtonElement>('[aria-label="发送队列"] button[aria-label="移除排队消息"]')
     const editText = (value: string) => act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
       area.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -709,8 +711,13 @@ it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑�
 
     await editText('原来的草稿')
     expect(remove()).toBeNull()
+    expect(queueRemoveButtons()).toHaveLength(2)
+    await act(() => queueRemoveButtons()[1]!.click())
+    expect(useCodex.getState().pendingSends[queueKey]?.map(({ id }) => id)).toEqual([1])
+    expect(area.value).toBe('原来的草稿')
     await act(() => { area.focus(); area.setSelectionRange(1, 3) })
     await openEdit()
+    expect(queueRemoveButtons()).toHaveLength(0)
     expect(area.value).toBe(`/review-docs ${body}`)
     const thumbnail = host.querySelector<HTMLButtonElement>('button[aria-label="查看图片 image.png"]')!
     expect(thumbnail.querySelector('img')?.getAttribute('src')).toBe(image.url)
@@ -744,7 +751,6 @@ it.each(['主对话', '侧边对话'])('%s保存、取消或移除正在编辑�
     const withoutImage = '新正文\n第二行'
     expect(queued()).toMatchObject({ text: withoutImage, input: [{ type: 'text', text: withoutImage }] })
 
-    const nextItem = { id: 2, text: '下一条消息', overrides: {}, input: [] }
     await act(() => useCodex.setState({ pendingSends: { [queueKey]: [queued(), nextItem] } }))
     await openEdit()
     await editText('删除前未保存的改动')

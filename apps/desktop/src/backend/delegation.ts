@@ -26,6 +26,7 @@ import { readTargets } from './targetStore'
 import type { TargetLink } from './types'
 
 const TASK_LIMIT = 200
+const MAX_TASK_PROMPT = 32000
 const MAX_RPC_TIME = 8000
 const REPO_CACHE_MS = 30_000
 /** 「交给当前对话安排」时用户为执行方确认的档位，留给主控随后的派发使用。 */
@@ -87,7 +88,8 @@ type Worker = {
 
 function parseEntry(value: unknown): StoredTask | undefined {
   if (!isRecord(value) || !isRecord(value.task)) return
-  const { originTargetId, originThreadId, originTerminalId, originAgent, workerTargetId, prompt, title, initiator, originCwd, groupId, applied, coordinatorApproved, dismissed } = value.task
+  const { originTargetId, originThreadId, originTerminalId, originAgent, workerTargetId, dispatchedAt,
+    prompt, title, initiator, originCwd, groupId, applied, coordinatorApproved, dismissed } = value.task
   const task = parseDelegationTask(value.task)
   if (!task || !isTargetId(originTargetId) || !isTargetId(workerTargetId) || typeof prompt !== 'string') return
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
@@ -95,7 +97,8 @@ function parseEntry(value: unknown): StoredTask | undefined {
     ...(scheduleAccessModes(task.agent).find((mode) => mode === value.access) ? { access: value.access as ScheduleAccessMode } : {}),
     ...(value.granted === true ? { granted: true as const } : {}),
     ...(isTargetId(value.terminalScope) ? { terminalScope: value.terminalScope } : {}), task: {
-    ...task, originTargetId, workerTargetId, prompt: prompt.slice(0, 2000),
+    ...task, originTargetId, workerTargetId, prompt: prompt.slice(0, MAX_TASK_PROMPT),
+    dispatchedAt: typeof dispatchedAt === 'number' && Number.isFinite(dispatchedAt) ? dispatchedAt : task.createdAt,
     ...(typeof title === 'string' && title.trim() ? { title: title.trim().slice(0, 80) } : {}),
     ...(typeof originThreadId === 'string' ? { originThreadId } : {}),
     ...(isDelegationTerminalId(originTerminalId) ? { originTerminalId } : {}),
@@ -166,7 +169,7 @@ function parseStartParams(value: unknown): DelegationStartParams | undefined {
       (value.originThreadId !== undefined && (typeof value.originThreadId !== 'string' || !value.originThreadId.trim() ||
         value.originThreadId.length > 4096 || value.originThreadId.includes('\0'))) ||
       (value.originTerminalId !== undefined && !isDelegationTerminalId(value.originTerminalId)) ||
-      typeof value.prompt !== 'string' || !value.prompt.trim() || value.prompt.length > 32000 || value.prompt.includes('\0') ||
+      typeof value.prompt !== 'string' || !value.prompt.trim() || value.prompt.length > MAX_TASK_PROMPT || value.prompt.includes('\0') ||
       (value.mode !== 'worktree' && value.mode !== 'shared') ||
       !Array.isArray(value.workers) || value.workers.length < 1 || value.workers.length > 4) return
   if (value.base !== undefined && (typeof value.base !== 'string' || !value.base || value.base.length > 250 ||
@@ -522,10 +525,10 @@ export class DesktopDelegation {
             (state.settings.useConnectedTargets ? dispatchAccess(action.agent) : defaultDelegationAccess(action.agent))
           const now = Date.now()
           const task: DelegatedTask = {
-            id, agent: action.agent, cwd, prompt: action.prompt.slice(0, 2000), ...(action.title ? { title: action.title } : {}), status: 'starting', turns: 0,
+            id, agent: action.agent, cwd, prompt: action.prompt, ...(action.title ? { title: action.title } : {}), status: 'starting', turns: 0,
             originTargetId: origin.target.id, originAgent: origin.agent, originThreadId: origin.thread, workerTargetId,
             ...(origin.terminal ? { originTerminalId: origin.terminal.id, originCwd: origin.terminal.cwd } : {}),
-            createdAt: now, updatedAt: now,
+            dispatchedAt: now, createdAt: now, updatedAt: now,
           }
           state.tasks.unshift({ task, confirmed: false, access, ...(granted ? { granted: true as const } : {}), ...(action.worktree ? { sourceCwd: cwd } : {}),
             ...(origin.terminal ? { terminalScope: origin.terminal.scope } : {}) })
@@ -855,11 +858,11 @@ export class DesktopDelegation {
     const id = randomUUID()
     const now = Date.now()
     const base: DelegatedTask = {
-      id, agent: item.agent, cwd: item.cwd ?? mirror ?? originCwd, prompt: input.prompt.slice(0, 2000), status: 'starting', turns: 0,
+      id, agent: item.agent, cwd: item.cwd ?? mirror ?? originCwd, prompt: input.prompt, status: 'starting', turns: 0,
       originTargetId, workerTargetId: item.targetId, initiator: 'user', originCwd,
       ...(input.originThreadId ? { originThreadId: input.originThreadId } : {}),
       ...(input.originTerminalId ? { originTerminalId: input.originTerminalId } : {}),
-      ...(groupId ? { groupId } : {}), createdAt: now, updatedAt: now,
+      ...(groupId ? { groupId } : {}), dispatchedAt: now, createdAt: now, updatedAt: now,
     }
     try {
       if (!target || target.kind === 'direct') throw new RouterError('forbidden', '派发执行需要本机或 SSH 的 IPC 通道。')
@@ -987,7 +990,7 @@ export class DesktopDelegation {
 
   private async sendFromUser(params: { id: string; prompt: string } | undefined): Promise<DelegatedTask> {
     const prompt = params?.prompt
-    if (typeof params?.id !== 'string' || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 32000 || prompt.includes('\0')) {
+    if (typeof params?.id !== 'string' || typeof prompt !== 'string' || !prompt.trim() || prompt.length > MAX_TASK_PROMPT || prompt.includes('\0')) {
       throw new RouterError('invalid_params', '追问需要任务 id 和 1 到 32000 字符的提示词。')
     }
     return this.send(undefined, await this.find(params.id), prompt)

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight } from 'lucide-react'
-import { ContextMenu, DropdownMenu, HoverCard as RadixHoverCard, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
+import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import { TITLEBAR_HEIGHT } from '../lib/layout'
@@ -289,75 +289,6 @@ export function Tip({
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>
-  )
-}
-
-// ---------- 悬浮卡片 ----------
-
-/**
- * 悬停整行/整卡时展示详情（参照 Orca hover-card）：按下、右键或 Esc 后关闭，直到指针离开触发区前不再弹出，
- * 避免点击打开对话时卡片又跳出来；键盘只在 :focus-visible 时预览。触屏由 Radix 排除。
- */
-export function HoverCard({
-  trigger,
-  children,
-  disabled,
-  openDelay = 450,
-  closeDelay = 120,
-  side = 'top',
-  align = 'start',
-  className,
-}: {
-  /** 单个能接收 ref 的元素。 */
-  trigger: ReactNode
-  children: ReactNode
-  disabled?: boolean
-  openDelay?: number
-  closeDelay?: number
-  side?: 'top' | 'bottom' | 'left' | 'right'
-  align?: 'start' | 'center' | 'end'
-  className?: string
-}) {
-  const [open, setOpen] = useState(false)
-  const blocked = useRef(false)
-  const dismiss = () => {
-    blocked.current = true
-    setOpen(false)
-  }
-  const reset = () => { blocked.current = false }
-  useEffect(() => {
-    if (disabled) setOpen(false)
-  }, [disabled])
-  return (
-    <RadixHoverCard.Root open={open && !disabled} openDelay={openDelay} closeDelay={closeDelay} onOpenChange={(next) => {
-      if (next && (blocked.current || disabled)) return
-      // 与共享提示互斥：卡片打开时收起当前的小提示。
-      if (next) tooltipEvents.dispatchEvent(new Event('tip-open'))
-      setOpen(next)
-    }}>
-      <RadixHoverCard.Trigger asChild
-        onPointerDown={dismiss}
-        onContextMenu={dismiss}
-        onPointerLeave={reset}
-        onBlur={reset}
-        onFocus={(event) => {
-          if (!(event.target instanceof Element && event.target.matches(':focus-visible'))) event.preventDefault()
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && open) {
-            event.stopPropagation()
-            dismiss()
-          }
-        }}
-      >{trigger}</RadixHoverCard.Trigger>
-      <RadixHoverCard.Portal>
-        <RadixHoverCard.Content side={side} align={align} sideOffset={6} collisionPadding={tooltipCollisionPadding}
-          onEscapeKeyDown={dismiss}
-          className={cn(floatSurface, 'qn-scroll z-[60] max-h-(--radix-hover-card-content-available-height) overflow-y-auto overscroll-contain rounded-lg outline-none', className)}>
-          {children}
-        </RadixHoverCard.Content>
-      </RadixHoverCard.Portal>
-    </RadixHoverCard.Root>
   )
 }
 

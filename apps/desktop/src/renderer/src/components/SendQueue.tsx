@@ -263,7 +263,7 @@ export function SendQueue({
                         </MenuContent>
                       </Menu>
                     )}
-                    {(item.compact || replies) && (
+                    {!editing && (
                       <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
                         <X size={13} aria-hidden />
                       </IconButton>

@@ -41,6 +41,8 @@ export type DelegatedTask = DelegationTask & {
   originTerminalId?: string
   originAgent?: AgentKind
   workerTargetId: string
+  /** 桌面发起任务的时间，用于固定执行方顺序。旧记录可回退到 createdAt。 */
+  dispatchedAt?: number
   prompt: string
   /** Agent 派发时给出的短任务名；缺省由界面从 prompt 第一行推出。 */
   title?: string

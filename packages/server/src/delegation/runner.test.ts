@@ -45,6 +45,7 @@ function setup() {
         reply({ thread: { id: msg.params.threadId, cwd: threadDirs.get(msg.params.threadId) ?? dir, status: { type: manualBusy ? 'active' : 'idle' } } })
       } else if (msg.method === 'turn/start') {
         const turnId = 'turn' + ++nextTurn
+        emit(agent, 'turn/started', { threadId: msg.params.threadId, turn: { id: turnId, status: 'inProgress' } })
         if (earlyApproval && isDelegationClient(client)) {
           emit(agent, 'item/tool/requestUserInput', { turnId, threadId: msg.params.threadId }, 'approval')
         }
@@ -127,6 +128,54 @@ it('拒绝用户已经接管并正在运行的会话，保留原任务终态', a
   manualBusy()
   await expect(runner.send({ id: 'task', prompt: '继续' })).rejects.toMatchObject({ code: 'busy' })
   expect(runner.read('task')).toMatchObject({ turns: 1, status: 'interrupted' })
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('在 %s 原对话续跑后上报任务状态与新结果', async (agent) => {
+  const { runner, launch, emit, update } = setup()
+  await launch('task', { agent })
+  await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
+  const { threadId } = runner.stop('task')
+  const turnId = 'manual-turn'
+  const started = { threadId, turn: { id: turnId, status: 'inProgress' } }
+  update.mockClear()
+  emit(agent, 'turn/started', { ...started, threadId: 'fork' })
+  emit(agent === 'codex' ? 'claude' : 'codex', 'turn/started', started)
+  expect(runner.read('task')).toMatchObject({ status: 'interrupted', turns: 1 })
+
+  emit(agent, 'turn/started', started)
+  emit(agent, 'turn/started', started)
+  emit(agent, 'turn/completed', { threadId, turn: { id: 'turn1', status: 'interrupted' } })
+  expect(runner.read('task')).toMatchObject({ status: 'running', turns: 2 })
+  await expect(runner.send({ id: 'task', prompt: '再追问' })).rejects.toMatchObject({ code: 'busy' })
+
+  emit(agent, 'item/commandExecution/requestApproval', { threadId, turnId, command: 'make' }, 'cmd')
+  expect(runner.read('task')).toMatchObject({ status: 'waiting', activity: '$ make' })
+  expect(runner.read('task').pendingApproval).toBeUndefined()
+  expect(() => runner.approve({ id: 'task', requestId: 'cmd', decision: 'accept' }))
+    .toThrow(expect.objectContaining({ code: 'already_resolved' }))
+  emit(agent, 'serverRequest/resolved', { requestId: 'cmd' })
+  emit(agent, 'item/completed', { threadId, turnId, item: { type: 'agentMessage', text: '已按要求修改' } })
+  emit(agent, 'turn/completed', { threadId, turn: { id: turnId, status: 'completed' } })
+  expect(runner.read('task')).toMatchObject({ status: 'completed', turns: 2, result: '已按要求修改' })
+  expect(update.mock.calls.map(([task]) => task.status)).toEqual(['running', 'waiting', 'running', 'running', 'completed'])
+  expect(runner.busy).toBe(false)
+})
+
+it('直接续跑与主控追问同时开始时，只登记真正启动的轮次', async () => {
+  const { runner, launch, emit, fake, manualBusy } = setup()
+  await launch('task')
+  await vi.waitFor(() => expect(runner.read('task').status).toBe('running'))
+  const { threadId } = runner.stop('task')
+  const turn = { id: 'manual-turn', status: 'inProgress' }
+  fake.codex.open.mockImplementationOnce(async () => {
+    emit('codex', 'turn/started', { threadId, turn })
+    manualBusy()
+    return { initialize: null, lastSeq: 0 }
+  })
+  await expect(runner.send({ id: 'task', prompt: '再次检查' })).rejects.toMatchObject({ code: 'busy' })
+  expect(runner.read('task')).toMatchObject({ turns: 2, status: 'running' })
+  emit('codex', 'turn/completed', { threadId, turn: { ...turn, status: 'completed' } })
+  expect(runner.read('task')).toMatchObject({ turns: 2, status: 'completed' })
 })
 
 it('最多四个派发，与定时任务同时工作，重启恢复未结束记录', async () => {
@@ -237,7 +286,28 @@ it('复用 T47 工作区，生成可应用的完整补丁并保护索引、文�
   expect(await restarted.cleanup(id)).toEqual(restarted.read(id))
   await expect(restarted.diff(id)).rejects.toMatchObject({ code: 'not_found' })
   await expect(restarted.send({ id, prompt: 'again' })).rejects.toMatchObject({ code: 'not_found' })
+  restarted.receive('codex', { method: 'turn/started', params: { threadId, turn: { id: 'manual-turn', status: 'inProgress' } } })
+  expect(restarted.read(id)).toMatchObject({ turns: 2, status: 'completed' })
 }, 25_000)
+
+it('统计独立工作区改动期间续跑时，旧结果不会覆盖新一轮', async () => {
+  const { dir, runner, launch, emit } = setup()
+  const { cwd } = await gitProject(dir)
+  const id = randomUUID()
+  await launch(id, { cwd, worktree: {} })
+  await vi.waitFor(() => expect(runner.read(id).status).toBe('running'), { timeout: 5000 })
+  const { threadId, worktree } = runner.read(id)
+  emit('codex', 'turn/completed', { threadId, turn: { id: 'turn1', status: 'interrupted' } })
+  emit('codex', 'turn/started', { threadId, turn: { id: 'manual-turn', status: 'inProgress' } })
+  expect(runner.read(id)).toMatchObject({ turns: 2, status: 'running' })
+  await writeFile(join(worktree!.path, 'second.txt'), '续跑改动\n')
+  emit('codex', 'turn/completed', {
+    threadId, turn: { id: 'manual-turn', status: 'completed', items: [{ type: 'agentMessage', text: '已完成修改' }] },
+  })
+  await vi.waitFor(() => expect(runner.read(id)).toMatchObject({
+    turns: 2, status: 'completed', changes: 1, result: '已完成修改',
+  }), { timeout: 5000 })
+})
 
 it('工作区补丁超过 8 MiB 时返回文件数并省略整份补丁', async () => {
   const { dir, runner, launch, emit } = setup()
