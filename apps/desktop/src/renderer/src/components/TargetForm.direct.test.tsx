@@ -77,28 +77,6 @@ describe('SSH 直连加速选择', () => {
   const autoDirect = () => Array.from(host.querySelectorAll('label'))
     .find((label) => label.textContent?.trim() === '开启直连加速')?.querySelector('input')
 
-  it('默认优先使用 Agent CLI X，连接测试显示实际使用的中转', async () => {
-    test.mockResolvedValue({ os: 'Linux', nodeVersion: '26', sshRoute: 'agent-cli-x' })
-    await render(ssh)
-    const preferred = Array.from(host.querySelectorAll('label'))
-      .find((label) => label.textContent?.trim() === '优先使用 Agent CLI X')?.querySelector('input')
-    expect(preferred?.checked).toBe(true)
-    expect(host.textContent).toContain('留空按主机地址匹配本机已登记的 peer')
-    await click('测试连接')
-    expect(host.textContent).toContain('Linux · Node 26 · Agent CLI X')
-  })
-
-  it.each([
-    ['agent-cli-x-bundled', '内置 Agent CLI X'],
-    ['no-peer', 'Agent CLI X 已就绪，未匹配到此主机的 peer'],
-    ['missing', '本机未找到 Agent CLI X'],
-  ])('连接测试报告 Agent CLI X 状态 %s', async (sshRoute, label) => {
-    test.mockResolvedValue({ os: 'Linux', nodeVersion: '26', sshRoute })
-    await render(ssh)
-    await click('测试连接')
-    expect(host.textContent).toContain(label)
-  })
-
   it('新 SSH 先测试再保存，默认在连接就绪后配置直连', async () => {
     await render()
     expect(autoDirect()?.checked).toBe(true)

@@ -13,7 +13,7 @@ import {
 } from '../shared/backendApi'
 import { isTargetNote } from '../shared/targetNote'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
-import { parseAgentCliXPeer, parseAgentProjectAccess } from './targetInput'
+import { parseAgentProjectAccess } from './targetInput'
 
 const TARGETS_FILE = 'targets.json'
 
@@ -39,7 +39,6 @@ function parseSshTarget(x: unknown): SshTarget | null {
   if (!auth) return null
   const direct = parseSshDirect(x.direct)
   const agentProjects = parseAgentProjectAccess(x.agentProjects)
-  const agentCliXPeer = parseAgentCliXPeer(x.agentCliXPeer)
   const note = isTargetNote(x.note) ? x.note.trim() : ''
   // 只保留已知字段，避免把旧版本残留的密码写回磁盘。
   return {
@@ -51,7 +50,6 @@ function parseSshTarget(x: unknown): SshTarget | null {
     port: x.port,
     username: x.username,
     auth,
-    ...(agentCliXPeer !== undefined ? { agentCliXPeer } : {}),
     ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
     ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
@@ -67,7 +65,7 @@ function parseSshDirect(x: unknown): SshDirect | null {
   if (typeof x.port !== 'number' || !Number.isInteger(x.port) || x.port < 1 || x.port > 65535) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
   if (typeof x.grantId !== 'string' || x.grantId === '') return null
-  return { host: x.host, port: x.port, fingerprint: x.fingerprint, grantId: x.grantId }
+  return { host: x.host, port: x.port, fingerprint: x.fingerprint, grantId: x.grantId, ...(x.delegation === true ? { delegation: true as const } : {}) }
 }
 
 /** 设置或清除 SSH 目标的直连配置；目标不存在或不是 SSH 时返回 null。 */
@@ -146,7 +144,6 @@ export function upsertTarget(
     port: input.port,
     username: input.username,
     auth: input.auth,
-    ...(input.agentCliXPeer !== undefined ? { agentCliXPeer: input.agentCliXPeer } : {}),
     ...(enabled !== undefined ? { enabled } : {}),
     ...(autoConnectOnStartup !== undefined ? { autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),

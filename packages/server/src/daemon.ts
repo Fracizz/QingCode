@@ -121,6 +121,10 @@ const ADMIN_METHODS = new Set([
   'codex.mcpReload',
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
+])
+
+// 派发方法默认只给本机 IPC；桌面经 SSH 开启直连时自建的授权带 delegation，可经 TLS 直连调用。
+const DELEGATION_METHODS: ReadonlySet<string> = new Set([
   DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list, DELEGATION.diff, DELEGATION.cleanup,
   DELEGATION.repo, DELEGATION.bundle, DELEGATION.importBundle, DELEGATION.applyPatch, DELEGATION.applyAtWorker,
   DELEGATION.approve,
@@ -401,7 +405,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     if (agent === null) {
       return sendErr(session, id, 'params', 'agent 只能是 codex、claude 或 pi')
     }
-    if (session.origin === 'direct' && (ADMIN_METHODS.has(method) || isPluginManagementMethod(method))) {
+    if (session.origin === 'direct' && (ADMIN_METHODS.has(method) || isPluginManagementMethod(method) ||
+        (DELEGATION_METHODS.has(method) && !direct.allowsDelegation(session.grantId)))) {
       return sendErr(session, id, 'forbidden', `直连客户端不能调用 ${method}`)
     }
     if (session.origin === 'agent' && !AGENT_REQ_METHODS.has(method)) {

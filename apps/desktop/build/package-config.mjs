@@ -1,23 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { minimumReleaseBase, releaseBase } from '../../../scripts/qn-release-version.mjs'
 import { pruneReleaseVersions } from './release-retention.mjs'
-
-const agentCliXWindowsX64Sha256 = '2e9b62973d3d21184c636d3399c108d9da2f66e693629ce1d76cfb362fa8b4f5'
-
-function bundleAgentCliX(binary, resources) {
-  const contents = readFileSync(binary)
-  // 使用已验收的 0.0.25 Windows x64 二进制，在构建机离线复制。
-  if (createHash('sha256').update(contents).digest('hex') !== agentCliXWindowsX64Sha256) {
-    throw new Error('Agent CLI X Windows x64 0.0.25 SHA-256 verification failed')
-  }
-  const directory = join(resources, 'agent-cli-x')
-  mkdirSync(directory, { recursive: true })
-  writeFileSync(join(directory, 'agent-cli-x.exe'), contents)
-  copyFileSync(new URL('./agent-cli-x.LICENSE.txt', import.meta.url), join(directory, 'LICENSE.txt'))
-}
 
 function readGitHubOrigin(projectDir) {
   let origin
@@ -82,13 +67,10 @@ export default function packageConfig(
   return {
     extraMetadata: { version },
     directories: { output: join(outputRoot, version) },
-    async afterPack({ appOutDir, packager, electronPlatformName = process.platform }) {
+    async afterPack({ appOutDir, packager }) {
       // 采用 Electron 最终写入安装包的版本，并在签名前生成每个包独立的 Server 产物。
       const { buildServerBundle } = await import('../../../packages/server/build.mjs')
-      const resources = packager.getResourcesDir(appOutDir)
-      const agentCliX = process.env.QINGCODE_PACKAGE_AGENT_CLI_X
-      if (electronPlatformName === 'win32' && agentCliX) bundleAgentCliX(agentCliX, resources)
-      await buildServerBundle(join(resources, 'server'), packager.appInfo.version)
+      await buildServerBundle(join(packager.getResourcesDir(appOutDir), 'server'), packager.appInfo.version)
     },
     afterAllArtifactBuild({ outDir, artifactPaths }) {
       // 只在仓库根的安装包出完后清理，Windows 构建机可以指定自己的中间目录。

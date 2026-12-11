@@ -1,6 +1,5 @@
 import type { AgentKind } from '../shared/backendApi'
-import type { BackendParams, DirectTarget, SshRoute, SshTarget, TargetState } from '../shared/backendApi'
-import type { AgentCliXRoute } from './agentCliX'
+import type { BackendParams, DirectTarget, SshTarget, TargetState } from '../shared/backendApi'
 
 export type SshPreviewEndpoint = Pick<BackendParams<'browserPreview.forward'>, 'host' | 'port'> & { localPort?: number }
 export type OpenSshPreview = (endpoint: SshPreviewEndpoint, signal: AbortSignal, onDisconnect: () => void) => Promise<number>
@@ -18,7 +17,6 @@ export type TargetCredentials = {
 
 export interface TargetLink {
   viaDirect?: true
-  sshRoute?: SshRoute
   /** 连接的是哪一个 daemon，供重连时判断事件序号是否仍有效。 */
   server?: { pid: number; version: string; builtAt?: number }
   /** 连接可用但需要提醒用户的情况（如旧版 server 未能替换），就绪时随状态展示。 */
@@ -49,9 +47,6 @@ export interface SshTestContext {
   target: SshTarget
   credentials: TargetCredentials
   gate: HostKeyVerifier
-  /** 正式连接可预先解析，以便决定是否优先走 SSH 管理通道。 */
-  resolvedAgentCliX?: AgentCliXRoute
-  onSshTransport?(route: SshRoute | undefined): void
 }
 
 /** 经 SSH 执行远端 server 子命令（开启/关闭直连等）所需的信息。 */
