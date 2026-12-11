@@ -169,6 +169,28 @@ export type DelegationBridgeAction =
   | { operation: 'diff'; id: string }
   | { operation: 'approve'; id: string; requestId: string; decision: DelegationApproveDecision }
   | { operation: 'list' }
+  | { operation: 'exec'; target: string; cwd: string; command: string }
+  | { operation: 'output'; id: string; since?: number }
+  | { operation: 'kill'; id: string }
+
+/** 主控远程命令行的长度上限（字符）；Windows 的 cmd 只接受单行。 */
+export const DELEGATION_EXEC_COMMAND_MAX = 8000
+
+/** 主控远程命令（T56）：执行机运行配置的一次运行，输出按序号增量读取。 */
+export type DelegationExecOutput = {
+  id: string
+  target: string
+  cwd: string
+  command: string
+  running: boolean
+  /** 结束后才有；被信号结束时为 null。 */
+  exitCode?: number | null
+  signal?: string | null
+  chunks: Array<{ seq: number; stream: 'stdout' | 'stderr'; data: string }>
+  lastSeq: number
+  /** 请求的起点之前已有输出被缓冲区丢弃。 */
+  truncated: boolean
+}
 
 /** 派发时可选的短任务名上限（字符）。 */
 export const DELEGATION_TITLE_LIMIT = 80
@@ -181,8 +203,13 @@ const bounded = (value: unknown, max: number): value is string =>
 
 export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { operation, target, agent, cwd, prompt, title, model, effort, serviceTier, id, worktree, requestId, decision } = value as Record<string, unknown>
+  const { operation, target, agent, cwd, prompt, title, model, effort, serviceTier, id, worktree, requestId, decision, command, since } = value as Record<string, unknown>
   if (operation === 'targets' || operation === 'list') return { operation }
+  if (operation === 'exec') {
+    if (!bounded(target, 128) || !bounded(cwd, 4096) || cwd.trim() !== cwd || !isAbsoluteTargetPath(cwd) ||
+        !bounded(command, DELEGATION_EXEC_COMMAND_MAX)) return
+    return { operation, target, cwd, command }
+  }
   if (operation === 'start' && bounded(target, 128) && isAgentKind(agent) &&
       bounded(cwd, 4096) && cwd.trim() === cwd && isAbsoluteTargetPath(cwd) && bounded(prompt, 32000)) {
     // 短任务名用于执行方会话名和界面卡片；控制字符会破坏单行显示，直接拒绝。
@@ -207,7 +234,12 @@ export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAct
     } }
   }
   if (!bounded(id, 128)) return
-  if (operation === 'read' || operation === 'stop' || operation === 'diff') return { operation, id }
+  if (operation === 'read' || operation === 'stop' || operation === 'diff' || operation === 'kill') return { operation, id }
+  if (operation === 'output') {
+    if (since === undefined) return { operation, id }
+    if (typeof since !== 'number' || !Number.isInteger(since) || since < 0) return
+    return { operation, id, since }
+  }
   if (operation === 'send' && bounded(prompt, 32000)) return { operation, id, prompt }
   if (operation === 'approve' && bounded(requestId, 256) && (decision === 'accept' || decision === 'decline')) {
     return { operation, id, requestId, decision }

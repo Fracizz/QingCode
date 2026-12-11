@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import {
   PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, isTerminalDelegationStatus, parseDelegationBridgeAction, parseDelegationTask,
-  type DelegationBridgeAction,
+  type DelegationBridgeAction, type DelegationExecOutput,
 } from '@qn/protocol'
 import { asRecord } from '../agentV2'
 import { IpcClient, IpcRequestError } from '../client'
@@ -19,6 +19,8 @@ const HELP = [
   '  send <id> (--prompt <text> | --prompt-file <file>)',
   '  diff <id> [--out <file>]',
   '  approve <id> --request <request-id> --decision accept|decline',
+  '  exec --target <name-or-id> --cwd <absolute-worker-path> --command <single-line shell command> [--timeout <seconds>] [--detach]',
+  '  output <exec-id> [--wait [--timeout <seconds>]] | kill <exec-id>',
   'All commands accept --json. Run targets to see ready workers, available agents, trusted projects and which projects are Git repositories. You can delegate to the same target and the same agent in a new session.',
   'For file edits, use --worktree worker to review in QingCode and apply on the worker. It uses the worker project branch and its current commit as the baseline.',
   'To bring changes back, use --worktree new and retrieve the full Git patch with diff <id> --out <file>. Review it in your own repository with git apply --3way and follow its committing rules. The patch includes uncommitted and untracked edits.',
@@ -28,6 +30,7 @@ const HELP = [
   'Give the worker self-contained instructions. Keep credentials, coordinator-local paths and files available only on your machine out of the task.',
   'Use start --wait to combine dispatch and waiting. Use wait to resume checking an existing task. Both check every 3 seconds by default, wait for 300 seconds unless specified and accept at most 1800 seconds.',
   'Users handle approvals and questions in QingCode. Agents must never answer questions on their behalf.',
+  'Only when the user has enabled remote commands, exec runs one shell command (sh -lc on Linux and macOS, cmd on Windows) in a trusted project on another worker, without a second agent. It prints combined output while it runs and exits with the remote exit code. The command stops after --timeout seconds (default 300, at most 1800) and exec exits 124. Use --detach to get an exec id at once, then output <id> --wait and kill <id>. The command also appears in the worker\'s run list in QingCode. You cannot run commands on your own connection.',
   'Only when the user has enabled coordinator approvals, read and wait show a pendingApproval ({ requestId, kind, summary }) on a waiting task, and wait/start --wait exit with code 4 so you can decide. Run approve once per request with accept or decline, then wait again. Approve only what the task itself clearly needs, decline anything else, and never approve on behalf of the user for questions or access changes. Approvals are one-time; there is no session-wide allow. If the user answers first, approve fails with already_resolved.',
 ].join('\n')
 
@@ -43,6 +46,7 @@ type Command = {
   action?: unknown
   promptFile?: string
   out?: string
+  detach: boolean
 }
 
 const GLOBAL_FLAGS = ['--state-dir', '--route', '--thread']
@@ -51,14 +55,16 @@ const FLAGS: Readonly<Record<string, readonly string[]>> = {
   skill: [], targets: [], list: [],
   start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--title', '--model', '--effort', '--service-tier', '--worktree', '--base', '--timeout'],
   read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'], approve: ['--request', '--decision'],
+  exec: ['--target', '--cwd', '--command', '--timeout'], output: ['--timeout'], kill: [],
 }
 
 export function parseDelegationCli(args: readonly string[], terminalHandle = process.env[TERMINAL_DELEGATION_ENV]): Command {
   const fields = new Map<string, string>()
   const positional: string[] = []
-  const readId = new Set(['read', 'send', 'stop', 'wait', 'diff', 'approve'])
+  const readId = new Set(['read', 'send', 'stop', 'wait', 'diff', 'approve', 'output', 'kill'])
   let json = false
   let wait = false
+  let detach = false
   let currentTerminal = false
   let operation: string | undefined
   for (let index = 0; index < args.length; index++) {
@@ -67,14 +73,16 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
       json = true
     } else if (arg === '--current-terminal' && !currentTerminal) {
       currentTerminal = true
-    } else if (arg === '--wait' && operation === 'start' && !wait) {
+    } else if (arg === '--wait' && (operation === 'start' || operation === 'output') && !wait) {
       wait = true
+    } else if (arg === '--detach' && operation === 'exec' && !detach) {
+      detach = true
     } else if (arg === '--help' && !operation) {
       operation = 'skill'
     } else if (arg.startsWith('--')) {
       const allowed = GLOBAL_FLAGS.includes(arg) || (operation && FLAGS[operation]?.includes(arg))
       const value = args[++index]
-      if (!allowed || !value || (arg !== '--prompt' && value.startsWith('--')) || fields.has(arg)) {
+      if (!allowed || !value || (arg !== '--prompt' && arg !== '--command' && value.startsWith('--')) || fields.has(arg)) {
         throw new Error('Invalid command flags. Run agents --help for usage.')
       }
       fields.set(arg, value)
@@ -101,7 +109,7 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
     throw new Error('Invalid coordinator thread id.')
   }
   wait ||= operation === 'wait'
-  if (fields.has('--timeout') && !wait) throw new Error('--timeout requires wait or start --wait.')
+  if (fields.has('--timeout') && !wait && (operation !== 'exec' || detach)) throw new Error('--timeout requires wait, start --wait, output --wait or exec without --detach.')
   const timeoutValue = fields.get('--timeout') ?? '300'
   const timeout = Number(timeoutValue)
   if (!/^\d+$/.test(timeoutValue) || timeout < 1 || timeout > 1800) {
@@ -131,12 +139,16 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
     requestId: fields.get('--request'),
     decision: fields.get('--decision'),
     ...(worktree ? { worktree: worktree === 'worker' ? { delivery: 'worker' } : { base } } : {}),
+    command: fields.get('--command'),
   }
   if (operation === 'approve' && (!fields.has('--request') || !fields.has('--decision'))) {
     throw new Error('approve requires --request and --decision accept|decline.')
   }
-  if (action && !parseDelegationBridgeAction(action)) throw new Error('Invalid task id, worker, project path, prompt or approval decision.')
-  return { operation, stateDir, route, thread, ...(terminal ? { terminal } : {}), json, wait, timeout, action, promptFile, out: fields.get('--out') }
+  if (operation === 'exec' && /[\u0000-\u0008\u000a-\u001f\u007f]/.test(fields.get('--command') ?? '')) {
+    throw new Error('exec requires a single-line --command.')
+  }
+  if (action && !parseDelegationBridgeAction(action)) throw new Error('Invalid task id, worker, project path, prompt, command or approval decision.')
+  return { operation, stateDir, route, thread, ...(terminal ? { terminal } : {}), json, wait, timeout, action, promptFile, out: fields.get('--out'), detach }
 }
 
 async function filePrompt(path: string): Promise<string> {
@@ -202,6 +214,9 @@ export async function runDelegationCli(
         action: value,
       }, timeout))
       return reply?.ok === true ? { ok: true, data: reply.data } : { ok: false, error: reply?.error }
+    }
+    if (action.operation === 'exec' || action.operation === 'output' || action.operation === 'kill') {
+      return await runExec(command, action, request, print, io, pause)
     }
     let last: unknown
     let id = 'id' in action ? action.id : undefined
@@ -279,4 +294,89 @@ export async function runDelegationCli(
   } finally {
     client?.close()
   }
+}
+
+type BridgeReply = { ok: boolean; data?: unknown; error?: unknown }
+const EXEC_POLL_MS = 1000
+
+/**
+ * T56 远程命令：逐段打印合并输出，结束后以远程退出码退出。
+ * exec 到时请求停止并退出 124；output --wait 到时只退出 3，命令继续运行。
+ */
+async function runExec(
+  command: Command,
+  action: Extract<DelegationBridgeAction, { operation: 'exec' | 'output' | 'kill' }>,
+  request: (value: DelegationBridgeAction, timeout?: number) => Promise<BridgeReply>,
+  print: (reply: Reply) => void,
+  io: { stdout(text: string | Uint8Array): void; stderr(line: string): void },
+  pause: (ms: number) => Promise<unknown>,
+): Promise<number> {
+  let reply = await request(action)
+  if (!reply.ok) {
+    print(reply)
+    return 1
+  }
+  if (action.operation === 'kill') {
+    print({ ok: true, data: command.json ? reply.data : `Stopped ${action.id}.` })
+    return 0
+  }
+  let data = parseExec(reply.data)
+  const id = data.id
+  const output: string[] = []
+  const emit = () => {
+    for (const chunk of data.chunks) {
+      output.push(chunk.data)
+      if (!command.json) io.stdout(chunk.data)
+    }
+  }
+  const finish = (code: number, extra: Record<string, unknown> = {}) => {
+    const { chunks: _chunks, ...rest } = data
+    if (command.json) print({ ok: true, data: { ...rest, output: output.join(''), ...extra } })
+    return code
+  }
+  if (data.truncated && !command.json) io.stderr('Earlier output was dropped by the worker buffer.')
+  emit()
+  if (action.operation === 'exec' && command.detach) {
+    if (command.json) return finish(0)
+    io.stdout(`Started ${id}. Run output ${id} --wait to follow it, or kill ${id} to stop it.\n`)
+    return 0
+  }
+  if (action.operation === 'output' && !command.wait && data.running) {
+    if (command.json) return finish(0)
+    io.stderr(`Command ${id} is still running.`)
+    return 0
+  }
+  const deadline = Date.now() + command.timeout * 1000
+  while (data.running && Date.now() < deadline) {
+    await pause(Math.min(EXEC_POLL_MS, Math.max(0, deadline - Date.now())))
+    reply = await request({ operation: 'output', id, since: data.lastSeq })
+    if (!reply.ok) {
+      print(reply)
+      return 1
+    }
+    data = parseExec(reply.data)
+    emit()
+  }
+  if (data.running) {
+    if (action.operation === 'output') {
+      if (!command.json) io.stderr(`Command ${id} is still running. Run output ${id} --wait again.`)
+      return finish(3)
+    }
+    await request({ operation: 'kill', id }).catch(() => undefined)
+    if (!command.json) io.stderr(`Command ${id} exceeded ${command.timeout} seconds and was stopped.`)
+    return finish(124, { timedOut: true })
+  }
+  const code = typeof data.exitCode === 'number' ? Math.min(255, Math.max(0, data.exitCode)) : 1
+  if (!command.json && data.exitCode !== 0) {
+    io.stderr(`Remote command exited with ${data.exitCode === null || data.exitCode === undefined ? `signal ${data.signal ?? 'unknown'}` : data.exitCode}.`)
+  }
+  return finish(code)
+}
+
+function parseExec(value: unknown): DelegationExecOutput {
+  const data = asRecord(value)
+  if (!data || typeof data.id !== 'string' || typeof data.running !== 'boolean' || typeof data.lastSeq !== 'number' || !Array.isArray(data.chunks)) {
+    throw new Error('The desktop returned invalid command output.')
+  }
+  return data as unknown as DelegationExecOutput
 }

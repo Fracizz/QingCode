@@ -54,6 +54,8 @@ export interface TargetManagerOptions {
   terminalDelegationOwner?: (target: Target) => Promise<string | undefined>
   /** 主控代批开启时，说明块要附带 approve 用法。 */
   delegationApprovals?: () => Promise<boolean>
+  /** 说明块是否带主控远程执行用法（T56）。 */
+  delegationExec?: () => Promise<boolean>
   onAgentDelegationRequest?: (target: Target, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
   onDelegationUpdate?: (targetId: string, payload: unknown) => void
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
@@ -749,7 +751,8 @@ export class TargetManager {
         })
         tools.set(agent, tool)
       }
-      msg = withAgentToolContext(msg, await tool, await this.options.delegationApprovals?.().catch(() => false))
+      msg = withAgentToolContext(msg, await tool, await this.options.delegationApprovals?.().catch(() => false),
+        await this.options.delegationExec?.().catch(() => false))
     }
     if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
     this.sendAgentMessage(link, msg, agent)
