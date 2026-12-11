@@ -1,8 +1,10 @@
 import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { once } from 'node:events'
+import type { Socket } from 'node:net'
 import { pipeline } from 'node:stream/promises'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
+import { AgentCliXFingerprintError, openAgentCliXSocket, resolveAgentCliXPeer } from './agentCliX'
 import { fingerprintFromKey } from './hostKeys'
 import { redactToken } from './remoteCommands'
 import type { SshLinkContext, SshTestContext, TargetCredentials } from './types'
@@ -279,12 +281,24 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   const { target, gate } = context
   signal?.throwIfAborted()
   const auth = await buildAuthConfig(target, context.credentials)
+  const peer = context.resolvedAgentCliXPeer === undefined ? await resolveAgentCliXPeer(target, signal) : context.resolvedAgentCliXPeer
+  let socket: Socket | undefined
+  if (peer) {
+    try {
+      socket = await openAgentCliXSocket(peer, target.port, signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof AgentCliXFingerprintError) throw error
+    }
+  }
+  context.onSshTransport?.(socket ? 'agent-cli-x' : 'ssh', !!peer && !socket)
   // 握手超时后 ssh2 会销毁 Client；迟到的指纹确认不能再回调已失效的 verify。
   let verifyingClient = true
   let promptPending = false
   const config: ConnectConfig = {
     host: target.host,
     port: target.port,
+    ...(socket ? { sock: socket } : {}),
     username: target.username,
     readyTimeout: READY_TIMEOUT_MS + HOST_KEY_PROMPT_MAX_MS,
     keepaliveInterval: KEEPALIVE_INTERVAL_MS,
@@ -311,10 +325,13 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   }
 
   try {
-    const client = await openSshClient(config, () => promptPending, signal)
+    const opening = openSshClient(config, () => promptPending, signal)
+    socket?.resume()
+    const client = await opening
     return { client, stopVerifying: () => { verifyingClient = false } }
   } catch (err) {
     verifyingClient = false
+    socket?.destroy()
     throw err
   }
 }

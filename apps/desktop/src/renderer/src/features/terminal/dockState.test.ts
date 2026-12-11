@@ -41,9 +41,8 @@ describe('终端对话与主区页面', () => {
     expect(useDock.getState().view).toBe('preview')
   })
 
-  it('终端最大化盖住看板时，再点看板或定时任务会收起终端', () => {
+  it('派发看板暂时隐藏最大化终端，定时任务继续还原终端', () => {
     const scope = currentTerminalScope(useCodex.getState())
-    useDock.getState().setView('delegations')
     useTerminalDock.setState({ openScopes: new Set([scope]) })
     useTerminalDock.getState().remember(scope, { expanded: true })
     expect(isTerminalDockExpanded()).toBe(true)
@@ -51,10 +50,12 @@ describe('终端对话与主区页面', () => {
     openDelegationBoard()
     expect(isTerminalDockExpanded()).toBe(false)
     expect(useDock.getState().view).toBe('delegations')
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+    expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
 
-    useTerminalDock.getState().remember(scope, { expanded: true })
     openScheduleCenter()
     expect(isTerminalDockExpanded()).toBe(false)
     expect(useDock.getState().view).toBe('schedules')
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(false)
   })
 })

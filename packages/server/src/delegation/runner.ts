@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, sep } from 'node:path'
 import {
@@ -23,6 +23,7 @@ import type { ClaudeWorkerHookEvent } from '../terminal/claudeHookStatus'
 import { claudeWorkerPrompt } from '../terminal/claudeWorkerInput'
 import { ACTIVITY_INTERVAL_MS, approvalRequest, approvalResult, itemActivity, requestActivity } from './activity'
 import { DelegationStore, executionOptions, type ExecutionOptions } from './store'
+import type { createDelegationGit } from './gitOps'
 import { countWorktreeChanges, diffWorktree } from './worktreeDiff'
 
 function waitClaude(ms: number): Promise<void> {
@@ -115,6 +116,8 @@ export class DelegationRunner {
   private readonly store: DelegationStore
   private readonly active = new Map<number, Active>()
   private readonly cleaning = new Set<string>()
+  private readonly applying = new Set<string>()
+  private readonly applyingRoots = new Set<string>()
   private readonly diffs = new Map<string, Promise<DelegationDiff>>()
   private nextClient = -1
   private nextRequest = 0
@@ -144,7 +147,11 @@ export class DelegationRunner {
   read(id: unknown): DelegationTask { return this.entry(id).task }
 
   async run(params: Json): Promise<DelegationTask> {
-    const action = parseDelegationBridgeAction({ ...params, operation: 'start', target: 'worker' })
+    // 桌面的运行请求用 null 表示沿用执行方默认值，主控操作则省略这些字段。
+    const action = parseDelegationBridgeAction({
+      ...params, operation: 'start', target: 'worker',
+      model: params.model ?? undefined, effort: params.effort ?? undefined, serviceTier: params.serviceTier ?? undefined,
+    })
     const read = parseDelegationBridgeAction({ operation: 'read', id: params.id })
     if (action?.operation !== 'start' || !asRecord(params.runtime) || read?.operation !== 'read') {
       throw new WorkspaceError('params', '派发需要 id、Agent、绝对工作目录、提示词与运行配置。')
@@ -188,6 +195,7 @@ export class DelegationRunner {
     if (action?.operation !== 'send') throw new WorkspaceError('params', '追问需要任务 id 与提示词。')
     const { task, options } = this.entry(action.id)
     this.requireIdle(task)
+    if (task.workerApplication) throw new AgentHostError('already_applied', '改动已经应用到执行机。')
     if (!task.threadId) throw new WorkspaceError('not_found', '任务还没有可继续的会话。')
     const worktree = task.worktree && this.requireWorktree(task)
     const active = this.reserve(task, asRecord(params.runtime) ? executionOptions(task.agent, params) : options)
@@ -235,6 +243,51 @@ export class DelegationRunner {
     })()
     this.diffs.set(task.id, run)
     return run
+  }
+
+  async applyAtWorker(params: Json, applyPatch: ReturnType<typeof createDelegationGit>['applyPatch']) {
+    const { id, path, branch, revision } = params
+    if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') || path.length > 4096 ||
+        typeof branch !== 'string' || !branch || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
+      throw new WorkspaceError('params', '应用任务改动需要目标目录、分支和审阅版本。')
+    }
+    const { task, options } = this.entry(id)
+    const previous = task.workerApplication
+    if (previous) {
+      if (previous.path === path && previous.branch === branch && previous.revision === revision) {
+        return { files: previous.files, conflicts: previous.conflicts }
+      }
+      throw new AgentHostError('already_applied', '改动已经应用到执行机。')
+    }
+    this.requireIdle(task)
+    const worktree = this.requireWorktree(task)
+    this.applying.add(task.id)
+    let lockedRoot: string | undefined
+    try {
+      const root = await gitRoot(path)
+      const key = normalizePathForCompare(await realpath(root))
+      if (this.applyingRoots.has(key)) throw this.busyError()
+      this.applyingRoots.add(key)
+      lockedRoot = key
+      await this.worktrees.verify(task.id, worktree.path, root)
+      const currentBranch = await runGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { okCodes: [0, 1], readOnly: true })
+      if (currentBranch.stdout.trim() !== branch || relative(root, worktree.path) === '') {
+        throw new AgentHostError('worker_branch', '请先在执行机项目中切回派发时的分支。')
+      }
+      const status = await runGit(root, ['status', '--porcelain'], { readOnly: true })
+      if (status.stdout || status.truncated) throw new AgentHostError('worker_dirty', '请先处理执行机项目中的未提交改动。')
+      const diff = await diffWorktree(worktree.path, worktree.base)
+      if (diff.truncated) throw new AgentHostError('too_large', '改动超出审阅上限，请在执行机处理。')
+      if (!diff.patch || createHash('sha256').update(diff.patch).digest('hex') !== revision) {
+        throw new AgentHostError('review_changed', '审阅后改动已变化，请刷新审阅。')
+      }
+      const result = await applyPatch({ path: root, patch: diff.patch, encoding: diff.encoding })
+      this.patch(task, options, { workerApplication: { revision, path, branch, ...result } })
+      return result
+    } finally {
+      if (lockedRoot !== undefined) this.applyingRoots.delete(lockedRoot)
+      this.applying.delete(task.id)
+    }
   }
 
   async cleanup(id: unknown): Promise<DelegationTask> {
@@ -638,7 +691,7 @@ export class DelegationRunner {
   private followManualClaudeTurn(id: string, termId: string, sessionId: string | undefined, previous?: Active): Active | undefined {
     const entry = previous ?? this.store.get(id)
     if (!entry || !sessionId || entry.task.threadId !== sessionId || entry.task.termId !== termId ||
-        this.cleaning.has(id) || entry.task.worktree?.path === '') return previous
+        this.cleaning.has(id) || this.applying.has(id) || entry.task.workerApplication || entry.task.worktree?.path === '') return previous
     if (!previous && !isTerminalDelegationStatus(entry.task.status)) return undefined
     const terminal = this.terminals?.claudeWorker(termId)
     if (!terminal || terminal.sessionId() !== sessionId || relative(terminal.currentCwd(), entry.task.cwd) !== '') return previous
@@ -990,7 +1043,7 @@ export class DelegationRunner {
 
   private requireIdle(task: DelegationTask): void {
     if (!isTerminalDelegationStatus(task.status) || this.findActive(task.id) ||
-        this.cleaning.has(task.id) || this.diffs.has(task.id)) throw this.busyError()
+        this.cleaning.has(task.id) || this.applying.has(task.id) || this.diffs.has(task.id)) throw this.busyError()
   }
 
   private requireWorktree(task: DelegationTask): NonNullable<DelegationTask['worktree']> {

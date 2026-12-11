@@ -152,9 +152,12 @@ export function createWorktreeService(stateDir: string, busy: () => boolean) {
     })
   }
 
-  async function verify(id: string, cwd: string): Promise<void> {
+  async function verify(id: string, cwd: string, repository?: string): Promise<void> {
     const record = await read(validateId(id))
     if (record?.cwd !== cwd || !await matches(record)) throw new WorkspaceError('permission', '独立工作区路径已变化')
+    if (repository !== undefined && await commonGitDir(repository) !== record.commonDir) {
+      throw new WorkspaceError('permission', '工作区不属于当前仓库')
+    }
   }
 
   const handlers: WorkspaceHandlers = {

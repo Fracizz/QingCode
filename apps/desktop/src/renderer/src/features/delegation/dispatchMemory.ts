@@ -6,7 +6,7 @@ export type DispatchMemory = {
   picks: { targetId: string; agent: AgentKind }[]
   models: Record<string, { model: string; effort: string; serviceTier?: string }>
   access: Record<string, ScheduleAccessMode>
-  mode: 'worktree' | 'shared'
+  mode: 'worker' | 'worktree' | 'shared'
   route: 'arrange' | 'direct'
 }
 
@@ -26,7 +26,7 @@ export function parseDispatchMemory(raw: string | null): DispatchMemory | null {
   try {
     const value: unknown = JSON.parse(raw)
     if (!isRecord(value) || !Array.isArray(value.picks) || !isRecord(value.models) || !isRecord(value.access)) return null
-    if (value.mode !== 'worktree' && value.mode !== 'shared') return null
+    if (value.mode !== 'worker' && value.mode !== 'worktree' && value.mode !== 'shared') return null
     if (value.route !== 'arrange' && value.route !== 'direct') return null
     const picks = value.picks.filter((pick): pick is DispatchMemory['picks'][number] =>
       isRecord(pick) && typeof pick.targetId === 'string' && typeof pick.agent === 'string')

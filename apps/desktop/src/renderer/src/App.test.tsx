@@ -9,9 +9,11 @@ import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../shared/browse
 import { sshNodeInstallHint } from '../../shared/sshNodeInstall'
 import App from './App'
 import { tooltipDelay } from './components/primitives'
+import { useDelegation } from './features/delegation/delegationStore'
 import { useFiles } from './features/files'
 import { createTab } from './features/files/filesModel'
 import { useSettings, useSettingsDialog } from './features/settings'
+import { currentTerminalScope, useTerminalDock } from './features/terminal/dockState'
 import { BackendCallError, call } from './lib/backend'
 import { sessionKey } from './lib/agents'
 import { BackendCodexTransport } from './lib/codexTransport'
@@ -72,6 +74,69 @@ it('阻止桌面整页全选，保留文本输入框和终端的按键处理', a
     controls.remove()
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([false, true])('派发看板暂时隐藏终端，退出时恢复布局（终端最大化=%s）', async (expanded) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalView = useDock.getState().view
+  const originalTerminal = useTerminalDock.getState()
+  const originalDelegation = useDelegation.getState()
+  const originalSidebar = useUi.getState().sidebarCollapsed
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
+    useCodex.setState({ currentTargetId: 'local', currentCwd: '/project', currentThreadId: null, openingThread: null })
+    useUi.setState({ sidebarCollapsed: false })
+    useDock.getState().setView('chat')
+    const scope = currentTerminalScope(useCodex.getState())
+    const preferences = { height: 320, expanded, activeId: 'terminal-1' }
+    useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { [scope]: preferences } })
+    await act(() => root.render(<App />))
+    await act(() => useDelegation.setState({ settings: { ...originalDelegation.settings, enabled: true } }))
+
+    const terminal = host.querySelector<HTMLElement>('#qn-terminal-panel')!
+    const terminalToggle = host.querySelector<HTMLButtonElement>('#qn-terminal-toggle')!
+    const boardButton = [...host.querySelectorAll('button')].find((button) => button.textContent === '派发看板')!
+    expect(terminal.classList.contains('hidden')).toBe(false)
+
+    await act(async () => {
+      boardButton.click()
+      await import('./features/delegation/DelegationBoard')
+    })
+    expect(host.querySelector('section[aria-label="派发看板"]')).not.toBeNull()
+    expect(boardButton.getAttribute('aria-current')).toBe('page')
+    expect(terminal.classList.contains('hidden')).toBe(true)
+    expect(terminalToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(useTerminalDock.getState().preferences[scope]).toEqual(preferences)
+
+    const back = host.querySelector<HTMLButtonElement>('[aria-label="返回对话"]')!
+    await act(() => back.click())
+    expect(useDock.getState().view).toBe('chat')
+    expect(host.querySelector('#qn-terminal-panel')).toBe(terminal)
+    expect(terminal.classList.contains('hidden')).toBe(false)
+    expect(terminal.classList.contains('flex-1')).toBe(expanded)
+    expect(terminalToggle.getAttribute('aria-expanded')).toBe('true')
+
+    await act(() => boardButton.click())
+    await act(() => terminalToggle.click())
+    expect(useDock.getState().view).toBe('chat')
+    expect(terminal.classList.contains('hidden')).toBe(false)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    useDock.setState({ view: originalView })
+    useTerminalDock.setState(originalTerminal, true)
+    useDelegation.setState(originalDelegation, true)
+    useUi.setState({ sidebarCollapsed: originalSidebar })
     vi.unstubAllGlobals()
   }
 })

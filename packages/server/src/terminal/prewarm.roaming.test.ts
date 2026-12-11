@@ -292,6 +292,25 @@ describe('TerminalManager 跨项目预热', () => {
     expect(refill.written).toEqual(['/cd /a', '\r'])
   })
 
+  it('同规格并发打开时只有一个请求等待预热，其余在各自项目直接启动', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    const first = m.open(req({ cwd: '/a' }), makeCtx())
+    const direct: TermOpenResult[] = []
+    void m.open(req({ cwd: '/b' }), makeCtx()).then((term) => direct.push(term))
+    void m.open(req({ cwd: '/c' }), makeCtx()).then((term) => direct.push(term))
+    await advance(0)
+
+    expect(direct.map((term) => term.cwd)).toEqual(['/b', '/c'])
+    expect(direct.every((term) => term.prewarmed === undefined)).toBe(true)
+    expect(ptys.map((pty) => pty.options.cwd).sort()).toEqual([DIR, '/b', '/c'].sort())
+    const warm = ptys.find((pty) => pty.options.cwd === DIR)!
+    warm.onSubmit = () => MOVED_A
+    await warmUp(warm)
+    await advance(ROAMING_SUBMIT_DELAY_MS)
+    expect(await first).toMatchObject({ cwd: '/a', prewarmed: true })
+  })
+
   it('等待补位超时则在目标目录正常启动', async () => {
     const m = makeManager()
     m.prewarm(declare())

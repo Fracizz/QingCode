@@ -2,6 +2,23 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  'Agent CLI X 连接超时。': 'The Agent CLI X connection timed out.',
+  'Agent CLI X 中转不可用。': 'The Agent CLI X relay is unavailable.',
+  'Agent CLI X 返回无效的端口信息。': 'Agent CLI X returned invalid port information.',
+  'Agent CLI X 中转未能连接到远端 SSH。': 'The Agent CLI X relay could not reach the remote SSH service.',
+  '改动已应用到执行机，请在执行机项目中继续。': 'The changes are already applied. Continue in the worker project.',
+  '请在执行机项目中检出一个有提交的分支。': 'Check out a branch with a commit in the worker project.',
+  '请把改动应用到执行机项目。': 'Apply the changes in the worker project.',
+  '该任务没有执行机目标分支。': 'This task has no destination branch on the worker.',
+  '改动已经应用。': 'The changes are already applied.',
+  '任务还没有可应用的改动。': 'The task is not ready to apply.',
+  '请重新打开审阅后再应用。': 'Reopen the review before applying the changes.',
+  '执行目标未返回有效的应用结果。': 'The worker did not return a valid apply result.',
+  '改动已经应用到执行机。': 'The changes are already applied on the worker.',
+  '应用任务改动需要目标目录、分支和审阅版本。': 'A destination directory, branch, and reviewed revision are required.',
+  '请先在执行机项目中切回派发时的分支。': 'Switch the worker project back to the branch selected at dispatch.',
+  '改动超出审阅上限，请在执行机处理。': 'The changes exceed the review size limit. Handle them on the worker.',
+  '审阅后改动已变化，请刷新审阅。': 'The changes have changed since review. Refresh the review.',
   '请选择要安装项目 Skill 的 Agent。': 'Choose an agent for the project skill.',
   '请通过 SSH 安装项目 Skill。': 'Install the project skill over SSH.',
   '自动信任目录必须是目标机上的绝对路径。': 'The trust root must be an absolute path on the target host.',

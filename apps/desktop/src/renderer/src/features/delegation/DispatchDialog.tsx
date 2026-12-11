@@ -6,7 +6,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type 
 import { Check, ChevronDown, ChevronRight, FolderGit2, GitBranch, ImagePlus, MessagesSquare, RefreshCw, Send, SquareTerminal, X, Zap } from 'lucide-react'
 import { modelSpeedOptions, projectPathKey, t } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, delegationAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
-import type { DelegationCandidate } from '../../../../shared/backendApi'
+import type { DelegationCandidate, DelegationStartParams } from '../../../../shared/backendApi'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { modelOptionsFor, useScheduleModels } from '../schedule/useScheduleModels'
 import { AgentIcon } from '../../components/AgentIcon'
@@ -34,7 +34,7 @@ import { useDelegation, type DispatchRequest } from './delegationStore'
 import { loadDispatchMemory, saveDispatchMemory } from './dispatchMemory'
 import { arrangeImagesNote, MAX_DISPATCH_IMAGES, readDispatchImages, uploadDispatchImages, type DispatchImage } from './dispatchImages'
 
-type Mode = 'worktree' | 'shared'
+type Mode = DelegationStartParams['mode']
 /** 每个执行方的模型、推理强度与速度（Codex 服务档位）；空串表示跟随执行方 Agent 配置。 */
 type PickModel = { model: string; effort: string; serviceTier?: string }
 const NO_MODEL: PickModel = { model: '', effort: '' }
@@ -60,7 +60,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const [directories, setDirectories] = useState<Record<string, string>>({})
   const [accessModes, setAccessModes] = useState<Record<string, ScheduleAccessMode>>(() => memory?.access ?? {})
   const [pickModels, setPickModels] = useState<Record<string, PickModel>>(() => memory?.models ?? {})
-  const [mode, setMode] = useState<Mode>(memory?.mode ?? 'worktree')
+  const [mode, setMode] = useState<Mode>(memory?.mode ?? 'worker')
   const [advanced, setAdvanced] = useState(false)
   const [base, setBase] = useState('')
   const [busy, setBusy] = useState(false)
@@ -98,9 +98,9 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const choices = useMemo(() => (candidates ?? []).map((item) => {
     const project = item.projects?.find(({ path }) => path === directories[item.targetId])
     if (!project || project.path === item.mirror?.path) return item
-    // 与源仓库不匹配的项目只开放直接运行，避免把源仓库基线导入另一仓库。
+    // 手选的 Git 项目可以在执行机完成。回传方式仍要求与源仓库匹配。
     return { ...item, problem: undefined, base: undefined,
-      mirror: { path: project.path, projectName: project.name, match: 'same' as const, git: false } }
+      mirror: { path: project.path, projectName: project.name, match: 'same' as const, git: project.git === true } }
   }), [candidates, directories])
   const pickedCandidates = choices.filter((item) => picks.some((pick) => pick.targetId === item.targetId))
   const workers = picks.flatMap((pick) => {
@@ -114,7 +114,8 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   })
   const fullAccess = workers.some(({ access }) => access === 'fullAccess')
   const canWorktree = worktreeAvailable(choices, picks)
-  const effectiveMode: Mode = canWorktree ? mode : 'shared'
+  const canReturn = canWorktree && pickedCandidates.every((candidate) => !!candidate.base)
+  const effectiveMode: Mode = !canWorktree ? 'shared' : mode === 'worktree' && !canReturn ? 'worker' : mode
   const head = pickedCandidates.find((item) => item.base)?.base ?? candidates?.find((item) => item.base)?.base
   const missingBase = pickedCandidates.filter((item) => item.base && !item.base.present)
   // 执行方在分工里的称呼：连接名加 Agent 名，分工行、说明和安排消息用同一套称呼。
@@ -195,7 +196,8 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
         label: labels[index]!, targetId, agent, cwd, ...(model ? { model } : {}), ...(effort ? { effort } : {}),
         ...(serviceTier ? { serviceTier } : {}),
       })),
-      worktree: effectiveMode === 'worktree',
+      worktree: effectiveMode !== 'shared',
+      ...(effectiveMode === 'worker' ? { worker: true } : {}),
       ...(effectiveMode === 'worktree' && resolvedBase ? { base: resolvedBase } : {}),
     }) + arrangeImagesNote(imagePaths)
     let failure: string | null = null
@@ -404,10 +406,13 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
 
           <section className="space-y-1.5">
             <span className="text-ui-md font-medium text-qn-text">{t('方式')}</span>
-            <div role="radiogroup" aria-label={t('方式')} className="grid gap-2 sm:grid-cols-2">
-              <ChoiceCard checked={effectiveMode === 'worktree'} disabled={!canWorktree} onSelect={() => setMode('worktree')}
-                title={t('独立工作区（推荐）')}
-                detail={canWorktree ? t('执行方在新分支和独立目录里改，完成后在这里审阅并应用') : t('所选执行方的项目不是 Git 仓库')} />
+            <div role="radiogroup" aria-label={t('方式')} className="grid gap-2 sm:grid-cols-3">
+              <ChoiceCard checked={effectiveMode === 'worker'} disabled={!canWorktree} onSelect={() => setMode('worker')}
+                title={t('在执行机完成（推荐）')}
+                detail={t('以执行机当前分支为基准，在这里审阅，改动应用到执行机。')} />
+              <ChoiceCard checked={effectiveMode === 'worktree'} disabled={!canReturn} onSelect={() => setMode('worktree')}
+                title={t('带回发起方')}
+                detail={t('在镜像仓库的独立工作区修改，再把改动应用到发起方。')} />
               <ChoiceCard checked={effectiveMode === 'shared'} onSelect={() => setMode('shared')}
                 title={t('直接在项目目录')}
                 detail={t('与执行方项目共用目录，适合评审、分析等不改文件的任务')} />

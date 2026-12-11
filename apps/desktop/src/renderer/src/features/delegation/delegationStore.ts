@@ -3,6 +3,7 @@ import { t } from '@qn/codex-client'
 import type { AgentKind } from '@qn/protocol'
 import { create } from 'zustand'
 import type { DelegatedTask, DelegationApplyMode, DelegationApplyResult, DelegationSettings, DelegationStartParams } from '../../../../shared/backendApi'
+import { delegationAttentionKey } from '../../../../shared/delegationAttention'
 import { targetDisplayName } from '../../components/targetName'
 import { sessionKey } from '../../lib/agents'
 import { call, on, onBackendRestart } from '../../lib/backend'
@@ -14,7 +15,7 @@ import { useTargets } from '../../store/targets'
 import { AGENT_CAPABILITIES, isTerminalDelegationStatus } from '@qn/protocol'
 import { openAgentTerminal, prefersTerminal } from '../terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals } from '../terminal/agentTerminals'
-import { collapseTerminal, isTerminalDockExpanded, useTerminalDock } from '../terminal/dockState'
+import { useTerminalDock } from '../terminal/dockState'
 import { useSettings } from '../settings/settingsStore'
 import {
   approvalWakeKey, approvalWakeText, DEFAULT_DELEGATION_SETTINGS, MAX_REVIEW_NOTES, shouldWake, shouldWakeForApproval, statusLabel,
@@ -70,9 +71,10 @@ type DelegationState = {
   start: (params: DelegationStartParams) => Promise<DelegatedTask[]>
   /** 给已结束的执行方会话追加一句要求。 */
   send: (id: string, prompt: string) => Promise<void>
-  apply: (id: string, mode: DelegationApplyMode) => Promise<DelegationApplyResult>
+  apply: (id: string, mode: DelegationApplyMode, revision?: string) => Promise<DelegationApplyResult>
   /** 看板「关闭」或「恢复」：失败时抛出。 */
   dismiss: (id: string, dismissed: boolean) => Promise<void>
+  ignoreAttention: (task: DelegatedTask, ignored: boolean) => Promise<void>
   /** 审阅页的行内批注，按任务暂存在本窗口，发回执行方后清空。 */
   notes: Record<string, ReviewNote[]>
   addNote: (taskId: string, note: Omit<ReviewNote, 'id'>) => boolean
@@ -84,13 +86,10 @@ type DelegationState = {
   markSeen: (task: DelegatedTask) => void
 }
 
-/** 主区切到派发看板；终端最大化盖住主区时先收起，否则点了看不到看板。 */
+/** 切到派发看板，终端布局随当前主区页面暂时隐藏。 */
 export function openDelegationBoard(): void {
-  if (useDock.getState().view === 'delegations' && !isTerminalDockExpanded()) return
-  transitionLayout('view', () => {
-    collapseTerminal()
-    useDock.getState().setView('delegations')
-  })
+  if (useDock.getState().view === 'delegations') return
+  transitionLayout('view', () => useDock.getState().setView('delegations'))
 }
 
 function readWoken(): Set<string> {
@@ -215,11 +214,15 @@ export const useDelegation = create<DelegationState>((set, get) => ({
     const task = await call('delegation.send', { id, prompt })
     get().receive(task)
   },
-  async apply(id, mode) {
-    return call('delegation.apply', { id, mode })
+  async apply(id, mode, revision) {
+    return call('delegation.apply', { id, mode, ...(revision ? { revision } : {}) })
   },
   async dismiss(id, dismissed) {
     get().receive(await call('delegation.dismiss', { id, dismissed }))
+  },
+  async ignoreAttention(task, ignored) {
+    const attention = delegationAttentionKey(task)
+    if (attention) get().receive(await call('delegation.ignoreAttention', { id: task.id, attention, ignored }))
   },
   seen: readSeen(),
   markSeen(task) {
@@ -355,8 +358,8 @@ export function openOriginConversation(task: DelegatedTask): void {
 
 /**
  * 打开执行方会话，和定时任务的运行记录一致：先切目标，再按会话目录切上下文（切目标后项目列表不再恢复上次项目覆盖它）。
- * 执行方的 Agent 在该连接默认用终端对话时，任务结束后在终端里续接原会话；运行中在终端里分出新会话，
- * 避免终端 CLI 与派发进程同写一个会话；等你处理时仍到对话页审批。已有终端在跑这个会话时直接切过去。
+ * 终端执行方按原会话查找终端。对话执行方默认用终端查看时，任务结束后续接原会话，
+ * 运行中分出新会话以避免同时写入原会话，等你处理时打开对话页。
  */
 export function openWorkerThread(task: DelegatedTask): void {
   const { threadId, workerTargetId: targetId, agent, cwd } = task
@@ -366,14 +369,21 @@ export function openWorkerThread(task: DelegatedTask): void {
   if (targets.selectedId !== targetId) targets.select(targetId)
   const codex = useCodex.getState()
   if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) codex.setContext(targetId, cwd)
-  // 终端执行方（Claude）：打开或接回执行目标上的这个终端；终端刚好退出时按会话续接，不再打开对话页。
+  // 派发记录的 termId 只跟踪执行进程。会话续接到新标签后仍可按原会话 id 打开。
+  if (threadId && !AGENT_CAPABILITIES[agent].chat) {
+    const link = useAgentTerminals.getState().links[targetId]?.[agentThreadKey(agent, threadId)]
+    useTerminalDock.getState().focus({
+      targetId, cwd, termId: link?.termId ?? task.termId, session: { agent, id: threadId },
+      onMissing: () => resumeWorkerTerminal(task),
+    })
+    return
+  }
   if (task.termId) {
     useDock.getState().setView('chat')
     useTerminalDock.getState().focus({ targetId, cwd, termId: task.termId, onMissing: () => resumeWorkerTerminal(task) })
     return
   }
   if (!threadId) return
-  if (!AGENT_CAPABILITIES[agent].chat) return resumeWorkerTerminal(task)
   const link = useAgentTerminals.getState().links[targetId]?.[agentThreadKey(agent, threadId)]
   if (link) {
     useDock.getState().setView('chat')

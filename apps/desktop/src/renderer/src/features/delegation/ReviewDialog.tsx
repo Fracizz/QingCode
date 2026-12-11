@@ -24,7 +24,7 @@ import { openWorkerThread, useDelegation } from './delegationStore'
 import { DelegationStatusIcon } from './DelegationStatusIcon'
 
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; review: DelegationReview }
-type Confirm = 'current' | 'discard' | 'others' | null
+type Confirm = 'current' | 'worker' | 'discard' | 'others' | null
 
 const NO_NOTES: ReviewNote[] = []
 
@@ -113,7 +113,8 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
       await action()
     } catch (reason) {
       const code = reason instanceof BackendCallError ? reason.code : undefined
-      setError(dispatchErrorText(code) ?? friendlyError(reason, label))
+      if (code === 'review_changed') setReload((value) => value + 1)
+      setError((task.workerBranch && (code === 'apply_failed' || code === 'busy') ? null : dispatchErrorText(code)) ?? friendlyError(reason, label))
     } finally {
       setBusy(null)
     }
@@ -121,7 +122,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
 
   const applyAs = (mode: DelegationApplyMode) => run(t('应用改动失败'), async () => {
     setConfirm(null)
-    setResult(await apply(task.id, mode))
+    setResult(await apply(task.id, mode, mode === 'worker' && load.status === 'ready' ? load.review.revision : undefined))
   })
 
   const files = load.status === 'ready' ? load.review.files : []
@@ -130,7 +131,8 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
   const applicable = canApply(task)
   const coordinatorReview = task.initiator !== 'user' && !task.originTerminalId && !!task.originThreadId && !!task.originAgent
   // 批注要发回执行方原对话，工作区也得还在，执行方才能接着改。
-  const canNote = done && !!task.threadId && !!task.worktree?.path
+  const canResume = done && !!task.threadId && task.applied?.mode !== 'worker'
+  const canNote = canResume && !!task.worktree?.path
   const sendNotes = () => run(t('发回失败'), async () => {
     await send(task.id, reviewNotesMessage(notes))
     clearNotes(task.id)
@@ -157,6 +159,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
             <span className="font-mono text-qn-dim">{t('基于 {sha}', { sha: shortSha(task.worktree.base) })}</span>
           </span>
         )}
+        {task.workerBranch && <span className="text-qn-muted">{t('应用到执行机分支 {branch}', { branch: task.workerBranch })}</span>}
         {load.status === 'ready' && (
           <span className="text-qn-muted">
             {t('{count} 个文件', { count: files.length })} <span className="text-qn-ok">+{totals.add}</span> <span className="text-qn-danger">−{totals.del}</span>
@@ -211,7 +214,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
             <div className="flex min-w-0 flex-1 flex-col">
               {file && (file.binary
                 ? <EmptyState className="m-auto">{t('二进制文件，不显示内容')}</EmptyState>
-                : <DiffView key={file.path} diff={file.diff} status="ready" path={file.path} targetId={task.originTargetId} mode="text"
+                : <DiffView key={file.path} diff={file.diff} status="ready" path={file.path} targetId={task.workerBranch ? task.workerTargetId : task.originTargetId} mode="text"
                     truncated={load.status === 'ready' && load.review.truncated}
                     referencePath={canNote ? file.path : undefined} annotationLineNumbers
                     annotationSubmitLabel={t('加入批注清单')}
@@ -255,12 +258,19 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
           </div>
         )}
         {task.applied && !result && (
-          <p className="flex items-center gap-1.5 text-ui-sm text-qn-muted">
-            <CircleCheck size={13} className="text-qn-ok" aria-hidden />
-            {task.applied.mode === 'branch'
-              ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' })
-              : t('已应用到当前工作区')}
-          </p>
+          <>
+            <p className="flex items-center gap-1.5 text-ui-sm text-qn-muted">
+              <CircleCheck size={13} className="text-qn-ok" aria-hidden />
+              {task.applied.mode === 'worker'
+                ? t('已应用到执行机分支 {branch}', { branch: task.applied.branch ?? '' })
+                : task.applied.mode === 'branch'
+                  ? t('已应用到分支 {branch}', { branch: task.applied.branch ?? '' })
+                  : t('已应用到当前工作区')}
+            </p>
+            {!!task.workerApplication?.conflicts.length && <p className="text-ui-sm text-qn-warn">{t('有冲突需要手动解决：{files}', {
+              files: task.workerApplication.conflicts.join('、'),
+            })}</p>}
+          </>
         )}
         {(result || task.applied) && leftovers.length > 0 && confirm !== 'others' && (
           <p className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
@@ -294,6 +304,11 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
             text={t('改动会以三方合并写进 {path} 并加入暂存区。有冲突的文件会留下冲突标记，需要你手动解决。', { path: task.originCwd ?? '' })}
             action={t('确认应用')} />
         )}
+        {confirm === 'worker' && (
+          <ConfirmRow danger={false} busy={!!busy} onCancel={() => setConfirm(null)} onConfirm={() => void applyAs('worker')}
+            text={t('改动会应用到 {name} 的 {branch} 分支并加入暂存区。', { name, branch: task.workerBranch ?? '' })}
+            action={t('确认应用')} />
+        )}
         {confirm === 'discard' && (
           <ConfirmRow danger busy={!!busy} onCancel={() => setConfirm(null)} text={t('将删除执行方上的独立工作区。没提交的改动会先提交到分支 {branch}，之后可以从分支找回；被忽略的文件（如依赖、构建产物）一并删除。', { branch: task.worktree?.branch ?? '' })}
             action={t('确认丢弃')} onConfirm={() => void run(t('丢弃失败'), async () => {
@@ -309,7 +324,7 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
               <Trash2 size={14} aria-hidden />{t('丢弃')}
             </button>
           )}
-          {done && task.threadId && (
+          {canResume && (
             <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5" aria-pressed={asking} disabled={!!busy} onClick={() => setAsking((value) => !value)}>
               <MessageSquarePlus size={14} aria-hidden />{t('继续修改')}
             </button>
@@ -322,7 +337,12 @@ function ReviewBody({ task, onClose }: { task: DelegatedTask; onClose: () => voi
           )}
           <span className="flex-1" />
           {busy && <Spinner label={busy === t('应用改动失败') ? t('正在应用…') : undefined} />}
-          {applicable && files.length > 0 && (
+          {applicable && task.workerBranch && !task.applied && !result && load.status === 'ready' && load.review.revision && files.length > 0 && (
+            <button type="button" className="qn-button inline-flex items-center gap-1.5" disabled={!!busy} onClick={() => setConfirm('worker')}>
+              <GitMerge size={14} aria-hidden />{t('应用到执行机项目')}
+            </button>
+          )}
+          {applicable && !task.workerBranch && files.length > 0 && (
             <>
               <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5" disabled={!!busy} onClick={() => setConfirm('current')}>
                 <GitMerge size={14} aria-hidden />{t('应用到当前工作区')}
@@ -388,7 +408,9 @@ function ApplyResult({ result, task, onDone }: { result: DelegationApplyResult; 
     <div className={cn('flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-ui-sm', result.conflicts.length ? 'bg-qn-warn/8' : 'bg-qn-ok/8')}>
       {result.conflicts.length ? <TriangleAlert size={14} className="text-qn-warn" aria-hidden /> : <CircleCheck size={14} className="text-qn-ok" aria-hidden />}
       <p className="min-w-0 flex-1">
-        {result.mode === 'branch'
+        {result.mode === 'worker'
+          ? t('已在执行机分支 {branch} 应用 {count} 个文件', { branch: task.workerBranch ?? '', count: result.files })
+          : result.mode === 'branch'
           ? t('已在新分支 {branch} 应用 {count} 个文件', { branch: worktree?.branch ?? '', count: result.files })
           : t('已在当前工作区应用 {count} 个文件', { count: result.files })}
         {result.conflicts.length > 0 && <span className="block text-qn-warn">{t('有冲突需要手动解决：{files}', { files: result.conflicts.join('、') })}</span>}

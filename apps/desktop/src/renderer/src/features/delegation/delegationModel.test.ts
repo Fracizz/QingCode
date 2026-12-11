@@ -287,6 +287,20 @@ describe('派发看板', () => {
     expect(boardColumn(task({ status: 'interrupted' }))).toBe('done')
   })
 
+  it('已忽略的任务仍可查看和处理，并从需要你的徽标移除', () => {
+    const waiting = task({ id: 'waiting', status: 'waiting', agent: 'claude', termId: 'terminal',
+      pendingApproval: { requestId: 1, kind: 'command', summary: 'pnpm test' } })
+    const failed = task({ id: 'failed', status: 'failed' })
+    const review = task({ id: 'review', status: 'completed', worktree: wt, changes: 2, workerBranch: 'main' })
+    const ignored = [waiting, failed, review].map((item): DelegatedTask => ({ ...item, attentionIgnored: true }))
+    const open = { project: ALL, target: ALL, closed: false }
+    expect(boardTasks(ignored, open).ignored).toEqual(expect.arrayContaining(ignored))
+    expect(boardAttention(ignored)).toBe(0)
+    expect(tasksForThread(ignored, 'local', 'th-1')).toHaveLength(3)
+    expect(cardApproval(ignored[0]!)).toEqual(waiting.pendingApproval)
+    expect(boardTasks([waiting, ...ignored.slice(1)], open).attention).toEqual([waiting])
+  })
+
   it('筛选项目、执行方与已关闭；关闭的任务不进托盘和侧栏', () => {
     const list = [
       task({ id: 'a', status: 'running', createdAt: 5, originCwd: '/p' }),

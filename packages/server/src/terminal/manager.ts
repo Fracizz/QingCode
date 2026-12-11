@@ -304,6 +304,7 @@ export class TerminalManager {
   private readonly delegationLeases = new Map<string, TerminalDelegationLease>()
   private readonly prewarmDeclarations = new Map<string, PrewarmDeclaration>()
   private readonly prewarmEntries = new Map<string, Map<string, PrewarmEntry>>()
+  private readonly roamingWaiters = new Set<string>()
   private readonly watchedContexts = new WeakSet<WorkspaceContext>()
   /** 关心终端列表的连接：运行状态变化要让侧栏等未接回终端的界面也能看到。 */
   private readonly listeners = new Set<WorkspaceContext>()
@@ -442,10 +443,7 @@ export class TerminalManager {
     }
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
-    const roaming = this.reserveRoaming(req)
-    const pending = roaming
-      ? this.relocateOrSpawn(id, req, roaming)
-      : this.roamingPending(req) ? this.awaitRoamingOrSpawn(id, req) : this.spawn(id, req)
+    const pending = this.openRoamingOrSpawn(id, req)
     this.opening.set(id, pending)
     let term: Terminal
     try {
@@ -1501,32 +1499,38 @@ export class TerminalManager {
     return { entries, entry, spec, command, resume: { sessionId: req.agent.from, command: roamingResumeCommand(req.agent.from) } }
   }
 
-  /** 跨项目条目仍在启动（刚领取后补位、或输出未静止）：值得等它就绪，而不是另起一个冷启动。 */
-  private roamingPending(req: OpenRequest): boolean {
-    const candidate = this.roamingCandidate(req)
-    if (!candidate) return false
-    const { entry } = candidate
+  /** 跨项目条目仍在准备专用目录、启动或输出尚未静止。 */
+  private roamingPending({ entry }: RoamingCandidate): boolean {
     return !entry || entry.spawning || (!!entry.term?.proc && !entry.term.closing)
   }
 
-  /** 连续打开同一 Agent 时补位条目尚未就绪：限时等待后领取，超时或条目失效再正常启动。 */
-  private async awaitRoamingOrSpawn(id: string, req: OpenRequest): Promise<Terminal> {
-    for (let waited = 0; waited < ROAMING_WAIT_MS && this.roamingPending(req); waited += ROAMING_WAIT_POLL_MS) {
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, ROAMING_WAIT_POLL_MS)
-        timer.unref?.()
-      })
-      const reserved = this.reserveRoaming(req)
-      if (reserved) return this.relocateOrSpawn(id, req, reserved)
+  /** 每个跨项目规格只允许一个请求等待预热，其他并发请求直接启动，避免逐个等待补位。 */
+  private async openRoamingOrSpawn(id: string, req: OpenRequest): Promise<Terminal> {
+    let candidate = this.roamingCandidate(req)
+    if (!candidate || this.roamingWaiters.has(candidate.spec)) return this.spawn(id, req)
+    const reserved = this.reserveRoaming(candidate)
+    if (reserved) return this.relocateOrSpawn(id, req, reserved)
+
+    const { spec } = candidate
+    this.roamingWaiters.add(spec)
+    try {
+      for (let waited = 0; waited < ROAMING_WAIT_MS && candidate && this.roamingPending(candidate); waited += ROAMING_WAIT_POLL_MS) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, ROAMING_WAIT_POLL_MS)
+          timer.unref?.()
+        })
+        candidate = this.roamingCandidate(req)
+        const ready = candidate && this.reserveRoaming(candidate)
+        if (ready) return this.relocateOrSpawn(id, req, ready)
+      }
+    } finally {
+      this.roamingWaiters.delete(spec)
     }
     return this.spawn(id, req)
   }
 
   /** 取出一个已就绪的跨项目条目。 */
-  private reserveRoaming(req: OpenRequest): ReservedRoaming | null {
-    const candidate = this.roamingCandidate(req)
-    if (!candidate) return null
-    const { entries, entry, spec, command, resume } = candidate
+  private reserveRoaming({ entries, entry, spec, command, resume }: RoamingCandidate): ReservedRoaming | null {
     if (!entries || !entry) return null
     const term = entry.term
     if (entry.spawning || !term?.proc || term.closing) return null

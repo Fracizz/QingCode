@@ -11,6 +11,7 @@ import { TargetManager, retryDelay, type TargetManagerOptions } from './targets'
 import type { DirectLinkContext, LinkHooks, LocalLinkContext, OpenSshPreview, SshLinkContext, TargetLink } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
+vi.mock('./agentCliX', () => ({ resolveAgentCliXPeer: vi.fn(async () => undefined) }))
 
 class FakeLink implements TargetLink {
   readonly requests: Array<{ method: string; params?: unknown }> = []

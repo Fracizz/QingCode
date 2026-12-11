@@ -50,6 +50,8 @@ export type DelegatedTask = DelegationTask & {
   initiator?: 'user'
   /** 发起方项目目录（界面派发必填），用于应用补丁。 */
   originCwd?: string
+  /** 采纳时写回执行机的这个分支。 */
+  workerBranch?: string
   /** 同一次多选派发的任务共用。 */
   groupId?: string
   /** 最近一次应用改动的记录。 */
@@ -58,6 +60,8 @@ export type DelegatedTask = DelegationTask & {
   coordinatorApproved?: number
   /** 用户在看板上关闭的时间：只从看板、托盘和侧栏隐藏，不动执行方的工作区。 */
   dismissed?: number
+  /** 用户在桌面看板上忽略了当前提醒。 */
+  attentionIgnored?: true
 }
 
 /** T55 §12：派发对话框里一个可选执行方。 */
@@ -74,7 +78,7 @@ export type DelegationCandidate = {
   /** 自动基线：发起方 HEAD；present=false 时派发会先经桌面传 bundle。 */
   base?: { sha: string; branch: string | null; present: boolean }
   problem?: 'offline' | 'no_mirror' | 'no_agents' | 'not_git'
-  projects?: { name: string; path: string }[]
+  projects?: { name: string; path: string; git?: boolean }[]
 }
 
 /**
@@ -111,7 +115,7 @@ export type DelegationStartParams = {
   /** images 为对话框附图在该执行方机器上的绝对路径（由桌面先写到执行方项目的 .qingcode/terminal-paste/ 下）。 */
   workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string; model?: string; effort?: string; serviceTier?: string; images?: string[] }[]
   fullAccessAcknowledged?: boolean
-  mode: 'worktree' | 'shared'
+  mode: 'worker' | 'worktree' | 'shared'
   /** 仅 worktree 模式；缺省为发起方 HEAD */
   base?: string
 }
@@ -127,9 +131,9 @@ export type DelegationReviewFile = {
   diff: string
 }
 
-export type DelegationReview = { base: string; head: string; files: DelegationReviewFile[]; truncated?: true }
+export type DelegationReview = { base: string; head: string; files: DelegationReviewFile[]; truncated?: true; revision?: string }
 
-export type DelegationApplyMode = 'branch' | 'current'
+export type DelegationApplyMode = 'branch' | 'current' | 'worker'
 
 export type DelegationApplyResult = {
   mode: DelegationApplyMode
@@ -149,6 +153,8 @@ export type SshTargetInput = {
   port: number
   username: string
   auth: SshAuth
+  /** 缺省按 SSH 主机匹配已登记的 peer；false 仅用普通连接。 */
+  agentCliXPeer?: string | false
   agentProjects?: AgentProjectAccess
 }
 
@@ -161,6 +167,7 @@ export type SshTarget = {
   port: number
   username: string
   auth: SshAuth
+  agentCliXPeer?: string | false
   agentProjects?: AgentProjectAccess
   /** 缺省为启用，兼容旧连接。 */
   enabled?: boolean
@@ -197,7 +204,7 @@ export type EnableDirectParams = {
 }
 
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
-export type TargetProbe = { os: string; nodeVersion: string }
+export type TargetProbe = { os: string; nodeVersion: string; sshRoute?: 'agent-cli-x' | 'ssh-fallback' }
 
 export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'
 
@@ -472,6 +479,8 @@ export interface BackendMethods {
   'delegation.decide': { params: { targetId: string; id: string; requestId: string; decision: 'accept' | 'decline' }; result: void }
   /** 关闭或恢复已结束的任务；只改桌面记录。 */
   'delegation.dismiss': { params: { id: string; dismissed: boolean }; result: DelegatedTask }
+  /** 忽略或恢复看板上的当前提醒；只改桌面记录。 */
+  'delegation.ignoreAttention': { params: { id: string; attention: string; ignored: boolean }; result: DelegatedTask }
   'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
   'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
   'delegation.grantAccess': { params: DelegationGrantParams; result: void }
@@ -482,7 +491,7 @@ export interface BackendMethods {
   'delegation.terminalGuide': { params: { targetId: string; termId: string }; result: string }
   'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }
   'delegation.review': { params: { id: string }; result: DelegationReview }
-  'delegation.apply': { params: { id: string; mode: DelegationApplyMode }; result: DelegationApplyResult }
+  'delegation.apply': { params: { id: string; mode: DelegationApplyMode; revision?: string }; result: DelegationApplyResult }
   'plugins.list': { params: void; result: RgPluginInfo[] }
   'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
   'plugins.import': { params: { path: string }; result: RgPluginInfo & { tool: OfflinePluginTool } }

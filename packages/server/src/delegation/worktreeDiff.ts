@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_FRAME_BYTES, type DelegationDiff } from '@qn/protocol'
@@ -17,7 +17,11 @@ async function withIntentIndex<T>(cwd: string, read: (env: NodeJS.ProcessEnv) =>
   const env = { GIT_INDEX_FILE: join(dir, 'index') }
   try {
     try {
-      await copyFile(index.stdout.trimEnd(), env.GIT_INDEX_FILE)
+      const source = index.stdout.trimEnd()
+      const times = await stat(source)
+      await copyFile(source, env.GIT_INDEX_FILE)
+      // 保留索引的时间基准，Git 才会重新读取在同一时刻写入的等长文件。
+      await utimes(env.GIT_INDEX_FILE, times.atime, times.mtime)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       await runGit(cwd, ['read-tree', 'HEAD'], { env })
@@ -66,7 +70,7 @@ export async function diffWorktree(cwd: string, base: string): Promise<Delegatio
     const files = await countFiles(cwd, base, env)
     const diff = { base, head, files }
     const { stdoutRaw, truncated } = await runGit(cwd,
-      ['-c', 'core.quotepath=true', ...diffArgs, '--binary', '--src-prefix=a/', '--dst-prefix=b/', base, '--'],
+      ['-c', 'core.quotepath=true', ...diffArgs, '--binary', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', base, '--'],
       { env, readOnly: true, maxStdout: DEFAULT_MAX_STDOUT })
     return truncated ? { ...diff, patch: '', truncated: true } : packPatch(stdoutRaw, diff)
   })

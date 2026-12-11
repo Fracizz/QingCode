@@ -17,11 +17,13 @@ const OWNERS_KEY = 'qn-terminal-owners'
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
 /**
- * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
- * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
- * 面板收起并改走这里，免得停在没有标签的空终端页。
+ * 聚焦已有终端标签。按会话打开时，termId 只是优先查看的标签，目标列表可找到已续接的新标签。
+ * onMissing 在刷新列表后仍找不到时执行。
  */
-export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string; onMissing?: () => void }
+export type TerminalFocusRequest = { targetId: string; cwd: string; onMissing?: () => void } & (
+  | { termId: string; session?: never }
+  | { termId?: string; session: { agent: AgentKind; id: string } }
+)
 /** order 为拖动排序后的标签 termId 顺序；splits 为分屏组。 */
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
@@ -126,10 +128,8 @@ export const useTerminalDock = create<{
     const launchId = project.agent
       ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind }) : undefined
     const update = () => {
-      if (project.agent) {
-        showConversationView()
-        get().remember(scope, { expanded: true })
-      }
+      if (project.agent || useDock.getState().view === 'delegations') showConversationView()
+      if (project.agent) get().remember(scope, { expanded: true })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope, ...(launchId ? { launchId } : {}) } }))
     }
     if (get().openScopes.has(scope)) update()
@@ -138,15 +138,15 @@ export const useTerminalDock = create<{
   focus: (request) => {
     const state = useCodex.getState()
     const currentScope = currentTerminalScope(state)
-    const owner = get().owners[request.targetId]?.[request.termId]
-    const scope = owner === currentScope ? currentScope : terminalScope(request.targetId, request.cwd)
+    const owner = request.termId && get().owners[request.targetId]?.[request.termId]
+    const scope = !request.session && owner === currentScope ? currentScope : terminalScope(request.targetId, request.cwd)
     const sameProject = state.currentTargetId === request.targetId && state.currentCwd === request.cwd
     const update = () => {
       // 显式打开别处的终端时，在项目草稿页显示这一个标签，避免带进正在看的聊天。
       const latest = useCodex.getState()
       if (sameProject && scope !== currentScope && currentTerminalScope(latest) === currentScope) latest.startDraft()
       showConversationView()
-      get().remember(scope, { activeId: request.termId })
+      if (!request.session) get().remember(scope, { activeId: request.termId })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), focusRequest: { ...request, scope } }))
     }
     if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
@@ -185,8 +185,11 @@ export const useTerminalDock = create<{
   },
   toggle: () => {
     const scope = currentTerminalScope(useCodex.getState())
-    if (get().openScopes.has(scope)) get().close()
-    else transitionLayout('terminal', () => set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope) })))
+    if (useDock.getState().view !== 'delegations' && get().openScopes.has(scope)) get().close()
+    else transitionLayout('terminal', () => {
+      if (useDock.getState().view === 'delegations') showConversationView()
+      set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope) }))
+    })
   },
   close: (target) => {
     const scope = target ?? currentTerminalScope(useCodex.getState())
@@ -206,7 +209,8 @@ export const useTerminalDock = create<{
 
 export function useTerminalDockOpen(): boolean {
   const scope = useCodex(currentTerminalScope)
-  return useTerminalDock((state) => state.openScopes.has(scope))
+  const boardOpen = useDock((state) => state.view === 'delegations')
+  return useTerminalDock((state) => !boardOpen && state.openScopes.has(scope))
 }
 
 export function collapseTerminal(): void {
@@ -217,6 +221,7 @@ export function collapseTerminal(): void {
 
 /** 事件回调里读当前作用域的终端是否最大化（终端对话时主聊区被终端盖住）。 */
 export function isTerminalDockExpanded(): boolean {
+  if (useDock.getState().view === 'delegations') return false
   const scope = currentTerminalScope(useCodex.getState())
   const terminal = useTerminalDock.getState()
   return terminal.openScopes.has(scope) && terminal.preferences[scope]?.expanded === true
@@ -229,8 +234,9 @@ export function isTerminalDockExpanded(): boolean {
 export function useExpandedDraftTerminalId(targetId: string, cwd: string): string | null {
   const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd
     && !state.currentThreadId && !state.openingThread ? currentTerminalScope(state) : null)
+  const boardOpen = useDock((state) => state.view === 'delegations')
   return useTerminalDock((state) => {
-    if (!scope || !state.openScopes.has(scope)) return null
+    if (boardOpen || !scope || !state.openScopes.has(scope)) return null
     const preferences = state.preferences[scope]
     return preferences?.expanded === true ? preferences.activeId ?? null : null
   })
@@ -238,7 +244,8 @@ export function useExpandedDraftTerminalId(targetId: string, cwd: string): strin
 
 export function useTerminalDockExpanded(): boolean {
   const scope = useCodex(currentTerminalScope)
-  return useTerminalDock((state) => state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
+  const boardOpen = useDock((state) => state.view === 'delegations')
+  return useTerminalDock((state) => !boardOpen && state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
 }
 
 /** 某个终端仍在启动中时返回其启动记录，终端视图据此显示启动动效。 */

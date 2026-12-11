@@ -31,6 +31,7 @@ export const DELEGATION = {
   bundle: 'delegation.bundle',
   importBundle: 'delegation.importBundle',
   applyPatch: 'delegation.applyPatch',
+  applyAtWorker: 'delegation.applyAtWorker',
   approve: 'delegation.approve',
   terminalGuide: 'delegation.terminalGuide',
   update: 'delegation.update',
@@ -56,6 +57,8 @@ export type DelegationTask = {
   createdAt: number
   updatedAt: number
   worktree?: { path: string; branch: string; base: string }
+  /** 执行机的应用回执，断线后仍可核对是否已完成。 */
+  workerApplication?: { revision: string; branch: string; path: string; files: number; conflicts: string[] }
   changes?: number
   /** starting 期间的准备步骤：base 由桌面同步基线，worktree/agent 由执行方上报。 */
   stage?: DelegationStage
@@ -151,11 +154,15 @@ export interface DelegationMethods {
     params: { path: string; patch: string; encoding?: 'base64'; check?: boolean }
     result: { files: number; conflicts: string[] }
   }
+  'delegation.applyAtWorker': {
+    params: { id: string; path: string; branch: string; revision: string }
+    result: { files: number; conflicts: string[] }
+  }
 }
 
 export type DelegationBridgeAction =
   | { operation: 'targets' }
-  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; serviceTier?: string; worktree?: { base?: string } }
+  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; serviceTier?: string; worktree?: { base?: string; delivery?: 'worker' } }
   | { operation: 'read'; id: string }
   | { operation: 'send'; id: string; prompt: string }
   | { operation: 'stop'; id: string }
@@ -192,9 +199,12 @@ export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAct
     }
     if (worktree === undefined) return { operation, target, agent, cwd, prompt, ...named }
     if (!worktree || typeof worktree !== 'object' || Array.isArray(worktree)) return
-    const { base } = worktree as Record<string, unknown>
+    const { base, delivery } = worktree as Record<string, unknown>
     if (base !== undefined && (!bounded(base, 250) || base.startsWith('-'))) return
-    return { operation, target, agent, cwd, prompt, ...named, worktree: base === undefined ? {} : { base } }
+    if (delivery !== undefined && (delivery !== 'worker' || base !== undefined)) return
+    return { operation, target, agent, cwd, prompt, ...named, worktree: {
+      ...(base !== undefined ? { base } : {}), ...(delivery === 'worker' ? { delivery } : {}),
+    } }
   }
   if (!bounded(id, 128)) return
   if (operation === 'read' || operation === 'stop' || operation === 'diff') return { operation, id }
@@ -219,7 +229,8 @@ function parsePendingApproval(value: unknown): DelegationPendingApproval | undef
 
 export function parseDelegationTask(value: unknown): DelegationTask | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { id, agent, cwd, threadId, termId, status, result, error, turns, createdAt, updatedAt, worktree, changes, stage, activity, pendingApproval } = value as Record<string, unknown>
+  const { id, agent, cwd, threadId, termId, status, result, error, turns, createdAt, updatedAt, worktree, changes, stage, activity, pendingApproval,
+    workerApplication } = value as Record<string, unknown>
   if (!bounded(id, 128) || !isAgentKind(agent) || !bounded(cwd, 4096) ||
       (status !== 'starting' && status !== 'running' && status !== 'waiting' && status !== 'completed' &&
        status !== 'failed' && status !== 'interrupted') ||
@@ -241,6 +252,13 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
         !bounded(branch, 255) || !bounded(base, 250)) return
     task.worktree = { path, branch, base }
   }
+  if (workerApplication && typeof workerApplication === 'object') {
+    const { revision, branch, path, files, conflicts } = workerApplication as Record<string, unknown>
+    if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) || !bounded(branch, 1024) ||
+        !bounded(path, 4096) || !isAbsoluteTargetPath(path) || typeof files !== 'number' || !Number.isSafeInteger(files) || files < 1 ||
+        !Array.isArray(conflicts) || conflicts.some((item) => !bounded(item, 4096))) return
+    task.workerApplication = { revision, branch, path, files, conflicts }
+  }
   if (termId !== undefined) task.termId = termId
   if (changes !== undefined) task.changes = changes
   if (stage !== undefined) task.stage = stage
@@ -256,6 +274,7 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
 /** 两端只在业务字段变化时推送，保留时间戳用于乱序保护。 */
 export function sameDelegationTaskState(a: DelegationTask, b: DelegationTask): boolean {
   return a.status === b.status && a.result === b.result && a.error === b.error && a.turns === b.turns && a.changes === b.changes &&
+    a.workerApplication?.revision === b.workerApplication?.revision &&
     a.stage === b.stage && a.activity === b.activity && a.termId === b.termId &&
     a.pendingApproval?.requestId === b.pendingApproval?.requestId && a.pendingApproval?.kind === b.pendingApproval?.kind &&
     a.pendingApproval?.summary === b.pendingApproval?.summary &&
