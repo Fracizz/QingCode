@@ -32,6 +32,7 @@ const TOOLS = [
     agent: { enum: ['codex', 'claude', 'pi'], type: 'string' },
     cwd: { type: 'string', description: 'Absolute project path on the worker host.' },
     prompt,
+    title: { type: 'string', maxLength: 80, description: 'Short task name shown to the user and used as the worker conversation name, e.g. "Add order export API".' },
     worktree: { type: 'object', properties: { base: { type: 'string', description: 'Git ref available on both targets.' } }, additionalProperties: false },
   }, ['target', 'agent', 'cwd', 'prompt']),
   tool('list', 'List recent QingCode tasks started from this terminal.'),

@@ -69,6 +69,8 @@ export type DelegationRunParams = {
   agent: AgentKind
   cwd: string
   prompt: string
+  /** 执行方会话名；缺省取提示词第一行。 */
+  title?: string
   access?: ScheduleAccessMode
   model?: string | null
   effort?: string | null
@@ -133,7 +135,7 @@ export interface DelegationMethods {
 
 export type DelegationBridgeAction =
   | { operation: 'targets' }
-  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; worktree?: { base?: string } }
+  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; worktree?: { base?: string } }
   | { operation: 'read'; id: string }
   | { operation: 'send'; id: string; prompt: string }
   | { operation: 'stop'; id: string }
@@ -141,20 +143,26 @@ export type DelegationBridgeAction =
   | { operation: 'approve'; id: string; requestId: string; decision: DelegationApproveDecision }
   | { operation: 'list' }
 
+/** 派发时可选的短任务名上限（字符）。 */
+export const DELEGATION_TITLE_LIMIT = 80
+
 const bounded = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length <= max && value.trim() !== '' && !value.includes('\0')
 
 export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { operation, target, agent, cwd, prompt, id, worktree, requestId, decision } = value as Record<string, unknown>
+  const { operation, target, agent, cwd, prompt, title, id, worktree, requestId, decision } = value as Record<string, unknown>
   if (operation === 'targets' || operation === 'list') return { operation }
   if (operation === 'start' && bounded(target, 128) && isAgentKind(agent) &&
       bounded(cwd, 4096) && cwd.trim() === cwd && isAbsoluteTargetPath(cwd) && bounded(prompt, 32000)) {
-    if (worktree === undefined) return { operation, target, agent, cwd, prompt }
+    // 短任务名用于执行方会话名和界面卡片；控制字符会破坏单行显示，直接拒绝。
+    if (title !== undefined && (!bounded(title, DELEGATION_TITLE_LIMIT) || /[\u0000-\u001f\u007f]/.test(title))) return
+    const named = typeof title === 'string' ? { title: title.trim() } : {}
+    if (worktree === undefined) return { operation, target, agent, cwd, prompt, ...named }
     if (!worktree || typeof worktree !== 'object' || Array.isArray(worktree)) return
     const { base } = worktree as Record<string, unknown>
     if (base !== undefined && (!bounded(base, 250) || base.startsWith('-'))) return
-    return { operation, target, agent, cwd, prompt, worktree: base === undefined ? {} : { base } }
+    return { operation, target, agent, cwd, prompt, ...named, worktree: base === undefined ? {} : { base } }
   }
   if (!bounded(id, 128)) return
   if (operation === 'read' || operation === 'stop' || operation === 'diff') return { operation, id }

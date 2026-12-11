@@ -639,7 +639,7 @@ export const ThreadRow = memo(function ThreadRow({
           <ContextMenuSeparator />
           {dispatchCwd && (
             <ShortcutItem icon={<Split size={14} />}
-              onSelect={() => useDelegation.getState().openDispatch({ targetId, cwd: dispatchCwd, threadId: thread.id, terminalId: terminalLink?.termId })}>
+              onSelect={() => useDelegation.getState().openDispatch({ targetId, cwd: dispatchCwd, threadId: thread.id, agent: thread.agent, terminalId: terminalLink?.termId })}>
               {t('派发到…')}
             </ShortcutItem>
           )}

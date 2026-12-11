@@ -6,6 +6,7 @@ import { ManageThreadsDialog } from '../../features/thread-management/ManageThre
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { ProjectDelegationRows, TerminalDelegationRows, ThreadDelegationRows } from '../../features/delegation/DelegationChildRows'
+import { workerThreadKeys } from '../../features/delegation/delegationModel'
 import { useDelegation } from '../../features/delegation/delegationStore'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
@@ -644,7 +645,7 @@ function useTerminalThreadKey(targetId: string, cwd: string, active: boolean): s
     : null)
 }
 
-function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
+function ThreadList({ project, active, list, threads: listed, prefs, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
   list: ReturnType<typeof threadListFor>
@@ -655,6 +656,13 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   onNewDraft: () => void
 }) {
   const { targetId, path: cwd } = project
+  // 派出的执行方会话已作为子行挂在发起对话下，不在执行方项目里重复列出。
+  const workerKeys = useDelegation(useShallow((state) => workerThreadKeys(Object.values(state.tasks), targetId)))
+  const threads = useMemo(() => {
+    if (!workerKeys.length) return listed
+    const hidden = new Set(workerKeys)
+    return listed.filter((thread) => !hidden.has(threadKey(thread.agent, thread.id)))
+  }, [listed, workerKeys])
   // 传给 memo 行的回调保持同一引用，列表刷新时内容未变的行不重绘。
   const latestActivate = useRef(activate)
   latestActivate.current = activate
@@ -674,7 +682,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
   // 列表按原始会话比对：被偏好隐藏的会话也算已在列表中，不再占位。
-  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
+  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? listed)
   const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [showAll, setShowAll] = useState(false)

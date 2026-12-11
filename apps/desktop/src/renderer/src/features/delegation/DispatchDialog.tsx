@@ -1,6 +1,8 @@
 // 派发对话框（T55 §12.3）：写任务、点选执行方卡片、选方式与基线，派发后立即关闭，进度在托盘和侧栏显示。
+// 有发起对话时默认「交给当前对话安排」：主控看得到上下文，由它为每个执行方各写一份说明再派出（参照 Orca 的主控编排）；
+// 「直接派发」把原文发给每个执行方，backend 会附上各自的身份与分工提示。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, FileText, FolderGit2, GitBranch, RefreshCw, Send } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, FileText, FolderGit2, GitBranch, MessagesSquare, RefreshCw, Send } from 'lucide-react'
 import { projectPathKey, t } from '@qn/codex-client'
 import { scheduleAccessModes, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate } from '../../../../shared/backendApi'
@@ -14,16 +16,23 @@ import { BackendCallError, call } from '../../lib/backend'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
+import { useTerminalDock } from '../terminal/dockState'
+import { fillProjectTerminal } from '../composer/projectMention'
+import { openSettings } from '../settings/dialogState'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { accessLabels } from '../schedule/scheduleApi'
 import {
-  candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, pickKey, problemLabel, shortSha, togglePick, worktreeAvailable,
+  arrangeMessage, candidateUsable, dispatchBlock, dispatchErrorText, dispatchPromptTemplate, pickKey, problemLabel, shortSha, togglePick, worktreeAvailable,
   MAX_DISPATCH_WORKERS, type DispatchPick,
 } from './delegationModel'
 import { useDelegation, type DispatchRequest } from './delegationStore'
 
 type Mode = 'worktree' | 'shared'
+type Route = 'arrange' | 'direct'
+
+/** 终端刚切到前台时还没登记输入框，等两帧再填。 */
+const nextFrames = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
 
 export function DispatchDialog({ request, onClose }: { request: DispatchRequest; onClose: () => void }) {
   const start = useDelegation((state) => state.start)
@@ -46,6 +55,12 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const [base, setBase] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 发起对话还在（普通对话或 Agent 终端），且该连接允许 Agent 派发时，才能交给它安排。
+  const hasConversation = !!request.terminalId || (!!request.threadId && !!request.agent)
+  const coordinatorAllowed = useDelegation((state) => state.savedCoordinatorTargets === 'all' || state.savedCoordinatorTargets.includes(request.targetId))
+  const canArrange = hasConversation && coordinatorAllowed
+  const [route, setRoute] = useState<Route>(canArrange ? 'arrange' : 'direct')
+  const arrange = route === 'arrange' && canArrange
 
   useEffect(() => {
     let alive = true
@@ -87,15 +102,16 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
   const head = pickedCandidates.find((item) => item.base)?.base ?? candidates?.find((item) => item.base)?.base
   const missingBase = pickedCandidates.filter((item) => item.base && !item.base.present)
   const block = dispatchBlock(prompt.trim() === insertedTemplate ? '' : prompt, workers, true)
+  // 执行方在分工里的称呼：同一连接选了两种 Agent 时带上 Agent 名，模板、说明和安排消息用同一套称呼。
+  const labels = workers.map(({ targetId, agent }) => {
+    const target = targets.find((item) => item.id === targetId)
+    const name = target ? targetDisplayName(target) : choices.find((item) => item.targetId === targetId)?.name ?? targetId
+    return workers.some((worker) => worker.targetId === targetId && worker.agent !== agent)
+      ? `${name} · ${agentLabel(agent)}` : name
+  })
 
   const insertTemplate = () => {
-    const names = workers.map(({ targetId, agent }) => {
-      const target = targets.find((item) => item.id === targetId)
-      const name = target ? targetDisplayName(target) : choices.find((item) => item.targetId === targetId)?.name ?? targetId
-      return workers.some((worker) => worker.targetId === targetId && worker.agent !== agent)
-        ? `${name} · ${agentLabel(agent)}` : name
-    })
-    const template = dispatchPromptTemplate(names)
+    const template = dispatchPromptTemplate(labels)
     setInsertedTemplate(template)
     setPrompt(template)
     requestAnimationFrame(() => {
@@ -105,18 +121,55 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
     })
   }
 
+  const sendToConversation = async () => {
+    const text = arrangeMessage({
+      prompt: prompt.trim(),
+      workers: workers.map(({ targetId, agent, cwd }, index) => ({ label: labels[index]!, targetId, agent, cwd })),
+      worktree: effectiveMode === 'worktree',
+      ...(effectiveMode === 'worktree' && base.trim() ? { base: base.trim() } : {}),
+    })
+    if (request.terminalId) {
+      // 终端里的 CLI 正在写这个会话，只填进它的输入框，由用户确认后回车。
+      let filled = fillProjectTerminal(request.targetId, request.cwd, text)
+      if (!filled) {
+        useTerminalDock.getState().focus({ targetId: request.targetId, cwd: request.cwd, termId: request.terminalId })
+        await nextFrames()
+        filled = fillProjectTerminal(request.targetId, request.cwd, text)
+      }
+      if (!filled) {
+        setError(t('终端当前无法输入，请切到发起派发的终端后重试。'))
+        return
+      }
+      useTargets.setState({ notice: t('已填入终端，确认后按回车发送。') })
+      onClose()
+      return
+    }
+    const sent = await useCodex.getState().send(text, {
+      targetId: request.targetId, agent: request.agent!, threadId: request.threadId!, mode: 'queue',
+    })
+    if (!sent) {
+      setError(useCodex.getState().error ?? t('发送失败，请稍后重试。'))
+      return
+    }
+    onClose()
+  }
+
   const submit = async () => {
     if (block || busy || workers.length !== picks.length) return
     setBusy(true)
     setError(null)
     try {
+      if (arrange) {
+        await sendToConversation()
+        return
+      }
       const tasks = await start({
         originTargetId: request.targetId,
         originCwd: request.cwd,
         ...(request.threadId ? { originThreadId: request.threadId } : {}),
         ...(request.terminalId ? { originTerminalId: request.terminalId } : {}),
         prompt: prompt.trim(),
-        workers,
+        workers: workers.map((worker, index) => ({ ...worker, label: labels[index]! })),
         ...(fullAccess ? { fullAccessAcknowledged: true } : {}),
         mode: effectiveMode,
         ...(effectiveMode === 'worktree' && base.trim() ? { base: base.trim() } : {}),
@@ -148,36 +201,53 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
         <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="min-w-0 flex-1 text-ui-sm text-qn-muted">
             {block && (prompt.trim() || picks.length) ? block
-              : picks.length > 1 ? t('每个选中的执行方都会收到同一份任务正文') : null}
+              : !arrange && picks.length > 1 ? t('每个选中的执行方都会收到同一份任务正文') : null}
           </span>
           <button type="button" className="qn-button-subtle" disabled={busy} onClick={onClose}>{t('取消')}</button>
           <button type="button" className="qn-button inline-flex items-center gap-2" disabled={!!block || busy || workers.length !== picks.length} onClick={() => void submit()}>
-            {busy ? <Spinner /> : <Send size={14} aria-hidden />}
-            {fullAccess ? t('以完全访问派发') : picks.length > 1 ? t('派发给 {count} 个执行方', { count: picks.length }) : t('派发')}
+            {busy ? <Spinner /> : arrange ? <MessagesSquare size={14} aria-hidden /> : <Send size={14} aria-hidden />}
+            {arrange ? request.terminalId ? t('填入终端') : t('交给当前对话')
+              : fullAccess ? t('以完全访问派发') : picks.length > 1 ? t('派发给 {count} 个执行方', { count: picks.length }) : t('派发')}
           </button>
         </div>
       }
     >
         <div className="space-y-4">
+          {hasConversation && (
+            <div role="radiogroup" aria-label={t('派发方式')} className="grid gap-2 sm:grid-cols-2">
+              <ChoiceCard checked={arrange} disabled={!canArrange} onSelect={() => setRoute('arrange')}
+                title={t('交给当前对话安排')} badge={t('推荐')}
+                detail={canArrange ? t('当前对话结合上下文，为每个执行方写好各自的任务说明再派发。')
+                  : t('这个连接还没允许 Agent 自主派发。在派发设置中打开后，才能交给当前对话安排。')} />
+              <ChoiceCard checked={!arrange} onSelect={() => setRoute('direct')}
+                title={t('直接派发')} detail={t('任务原文原样发给每个执行方，并附上各自的身份和分工提示。')} />
+            </div>
+          )}
+          {hasConversation && !coordinatorAllowed && (
+            <button type="button" className="text-ui-sm text-qn-muted underline-offset-2 hover:text-qn-text hover:underline"
+              onClick={() => { onClose(); openSettings('delegation') }}>{t('打开派发设置')}</button>
+          )}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={promptId} className="text-ui-md font-medium text-qn-text">{t('任务')}</label>
-              <button type="button" className="qn-button-subtle inline-flex min-h-7 items-center gap-1.5 px-2.5 py-1 text-ui-sm disabled:opacity-40"
-                disabled={busy || !!prompt.trim()} onClick={insertTemplate}>
-                <FileText size={14} aria-hidden />
-                {t('插入模板')}
-              </button>
+              {!arrange && (
+                <button type="button" className="qn-button-subtle inline-flex min-h-7 items-center gap-1.5 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                  disabled={busy || !!prompt.trim()} onClick={insertTemplate}>
+                  <FileText size={14} aria-hidden />
+                  {t('插入模板')}
+                </button>
+              )}
             </div>
             <textarea
               id={promptId}
               ref={promptInput}
               aria-describedby={`${promptId}-hint`}
               className="qn-input qn-scroll block w-full resize-y leading-6 placeholder:text-qn-muted"
-              rows={8}
+              rows={arrange ? 5 : 8}
               value={prompt}
               maxLength={32000}
               autoFocus
-              placeholder={[
+              placeholder={arrange ? t('说说要做什么、谁负责哪部分。当前对话会补全背景，为每个执行方写任务说明。') : [
                 t('任务示例：新增订单导出功能'),
                 '',
                 t('分工'),
@@ -189,13 +259,16 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
               ].join('\n')}
               onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event) => {
-                if (!fullAccess && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                if ((arrange || !fullAccess) && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault()
                   void submit()
                 }
               }}
             />
-            <p id={`${promptId}-hint`} className="text-ui-sm text-qn-muted">{t('执行方看不到当前对话，请补充必要背景。')}</p>
+            <p id={`${promptId}-hint`} className="text-ui-sm text-qn-muted">
+              {arrange ? t('当前对话结合上下文，为每个执行方写好各自的任务说明再派发。')
+                : t('执行方看不到当前对话。每个执行方都会收到同一份正文，并被提示只做分给自己的部分。')}
+            </p>
           </div>
 
           <section className="space-y-1.5">
@@ -217,7 +290,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
             {candidates && candidates.length > 0 && (
               <div className="grid gap-2 sm:grid-cols-2">
                 {choices.map((candidate) => (
-                  <CandidateCard key={candidate.targetId} candidate={candidate} picks={picks} accessModes={accessModes}
+                  <CandidateCard key={candidate.targetId} candidate={candidate} picks={picks} accessModes={accessModes} showAccess={!arrange}
                     directory={directories[candidate.targetId] ?? ''}
                     onDirectory={(path) => {
                       setDirectories((current) => ({ ...current, [candidate.targetId]: path }))
@@ -235,10 +308,10 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
           <section className="space-y-1.5">
             <span className="text-ui-md font-medium text-qn-text">{t('方式')}</span>
             <div role="radiogroup" aria-label={t('方式')} className="grid gap-2 sm:grid-cols-2">
-              <ModeOption checked={effectiveMode === 'worktree'} disabled={!canWorktree} onSelect={() => setMode('worktree')}
+              <ChoiceCard checked={effectiveMode === 'worktree'} disabled={!canWorktree} onSelect={() => setMode('worktree')}
                 title={t('独立工作区（推荐）')}
                 detail={canWorktree ? t('执行方在新分支和独立目录里改，完成后在这里审阅并应用') : t('所选执行方的项目不是 Git 仓库')} />
-              <ModeOption checked={effectiveMode === 'shared'} onSelect={() => setMode('shared')}
+              <ChoiceCard checked={effectiveMode === 'shared'} onSelect={() => setMode('shared')}
                 title={t('直接在项目目录')}
                 detail={t('与执行方项目共用目录，适合评审、分析等不改文件的任务')} />
             </div>
@@ -271,18 +344,20 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
             </section>
           )}
 
-          {fullAccess && <p className="text-ui-sm text-qn-warn">{t('完全访问会关闭执行方的沙箱和工具审批。')}</p>}
+          {fullAccess && !arrange && <p className="text-ui-sm text-qn-warn">{t('完全访问会关闭执行方的沙箱和工具审批。')}</p>}
           {error && <ErrorNote message={error} onClose={() => setError(null)} />}
         </div>
     </Modal>
   )
 }
 
-function CandidateCard({ candidate, picks, directory, accessModes, onDirectory, onAccess, onToggle }: {
+function CandidateCard({ candidate, picks, directory, accessModes, showAccess, onDirectory, onAccess, onToggle }: {
   candidate: DelegationCandidate
   picks: readonly DispatchPick[]
   directory: string
   accessModes: Partial<Record<string, ScheduleAccessMode>>
+  /** 交给主控安排时档位按派发设置，不在这里选。 */
+  showAccess: boolean
   onDirectory: (path: string) => void
   onAccess: (pick: DispatchPick, access: ScheduleAccessMode) => void
   onToggle: (pick: DispatchPick) => void
@@ -294,13 +369,20 @@ function CandidateCard({ candidate, picks, directory, accessModes, onDirectory, 
   const selected = picks.some((pick) => pick.targetId === candidate.targetId)
   // 目标机上确认没装或没登录的 Agent 不让选，免得派发后才失败。
   const statuses = useCodex((state) => state.agents[candidate.targetId])
+  // 选中用中性填充加对勾表达，不用强调色描边（桌面 UI 规范：无边框优先、品牌色只标当前上下文）。
   return (
-    <div className={cn('rounded-lg border px-3 py-2.5 transition-colors',
-      selected ? 'border-qn-accent/60 bg-qn-accent/6' : 'border-qn-card-divider', !usable && 'opacity-70')}>
+    <div className={cn('rounded-xl px-3 py-2.5 transition-colors',
+      selected ? 'bg-qn-segment-track' : 'bg-qn-segment-track/45', !usable && 'opacity-60')}>
       <div className="flex min-w-0 items-center gap-2">
         <StatusDot className={candidate.ready ? 'bg-qn-ok' : 'bg-qn-dim'} title={candidate.ready ? t('已连接') : t('未连接')} />
-        <span className="min-w-0 truncate font-medium text-qn-text">{name}</span>
+        <span className={cn('min-w-0 truncate text-qn-text', selected ? 'font-semibold' : 'font-medium')}>{name}</span>
         {candidate.self && <span className="shrink-0 text-ui-xs text-qn-muted">{t('当前连接')}</span>}
+        <span className="flex-1" />
+        {selected && (
+          <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-qn-segment-thumb text-qn-segment-text" aria-label={t('已选')}>
+            <Check size={11} strokeWidth={3} aria-hidden />
+          </span>
+        )}
       </div>
       <div className="mt-1 flex min-w-0 items-center gap-1.5 text-ui-sm text-qn-muted">
         <FolderGit2 size={13} className="shrink-0" aria-hidden />
@@ -317,8 +399,8 @@ function CandidateCard({ candidate, picks, directory, accessModes, onDirectory, 
       )}
       {problem && candidate.mirror && <p className="mt-1 text-ui-sm text-qn-warn">{problem}</p>}
       {candidate.agents.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {candidate.agents.map(({ agent, access }) => {
+        <div className="mt-2 flex flex-wrap gap-1">
+          {candidate.agents.map(({ agent }) => {
             const pick = { targetId: candidate.targetId, agent }
             const on = picks.some((item) => pickKey(item) === pickKey(pick))
             const status = statuses?.[agent]
@@ -327,44 +409,55 @@ function CandidateCard({ candidate, picks, directory, accessModes, onDirectory, 
               <button key={agent} type="button" aria-pressed={on} disabled={!usable || (missing && !on)}
                 data-qn-tip={missing ? status.detail ?? t('未找到 {agent}', { agent: agentLabel(agent) }) : undefined}
                 onClick={() => onToggle(pick)}
-                className={cn('inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed',
-                  on ? 'border-qn-accent bg-qn-accent/12 text-qn-text' : 'border-qn-outline text-qn-muted hover:bg-qn-hover hover:text-qn-text')}>
+                className={cn('inline-flex min-h-7 items-center gap-1.5 rounded-lg px-2.5 py-1 text-ui-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed',
+                  on ? 'bg-qn-segment-thumb font-semibold text-qn-segment-text'
+                    : 'text-qn-muted enabled:hover:bg-qn-hover enabled:hover:text-qn-text disabled:opacity-60')}>
                 <AgentIcon agent={agent} size={12} />
                 <span>{agentLabel(agent)}</span>
-                {missing
-                  ? <span className="text-ui-xs text-qn-dim">{t('不可用')}</span>
-                  : scheduleAccessModes(agent).length > 0 && <span className={cn('text-ui-xs', (accessModes[pickKey(pick)] ?? access) === 'fullAccess' ? 'text-qn-warn' : 'text-qn-dim')}>{accessLabels[accessModes[pickKey(pick)] ?? access]}</span>}
+                {missing && <span className="text-ui-xs font-normal text-qn-dim">{t('不可用')}</span>}
+                {on && <Check size={12} strokeWidth={2.5} aria-hidden />}
               </button>
             )
           })}
         </div>
       )}
-      {picks.filter((pick) => pick.targetId === candidate.targetId && scheduleAccessModes(pick.agent).length).map((pick) => (
-        <Select key={pickKey(pick)} className="mt-2 w-full" aria-label={t('{agent} 的访问档位', { agent: agentLabel(pick.agent) })}
-          value={accessModes[pickKey(pick)] ?? candidate.agents.find(({ agent }) => agent === pick.agent)?.access ?? 'default'}
-          options={scheduleAccessModes(pick.agent).map((mode) => ({ value: mode, label: accessLabels[mode] }))}
-          onValueChange={(mode) => onAccess(pick, mode as ScheduleAccessMode)} />
-      ))}
+      {showAccess && picks.filter((pick) => pick.targetId === candidate.targetId && scheduleAccessModes(pick.agent).length).map((pick) => {
+        const access = accessModes[pickKey(pick)] ?? candidate.agents.find(({ agent }) => agent === pick.agent)?.access ?? 'default'
+        return (
+          <div key={pickKey(pick)} className="mt-2 flex min-w-0 items-center gap-2">
+            <span className="flex shrink-0 items-center gap-1 text-ui-sm text-qn-muted"><AgentIcon agent={pick.agent} size={11} />{t('访问')}</span>
+            <Select className="min-w-0 flex-1" aria-label={t('{agent} 的访问档位', { agent: agentLabel(pick.agent) })}
+              value={access}
+              options={scheduleAccessModes(pick.agent).map((mode) => ({ value: mode, label: accessLabels[mode] }))}
+              onValueChange={(mode) => onAccess(pick, mode as ScheduleAccessMode)} />
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-function ModeOption({ checked, disabled, onSelect, title, detail }: {
+function ChoiceCard({ checked, disabled, onSelect, title, detail, badge }: {
   checked: boolean
   disabled?: boolean
   onSelect: () => void
   title: string
   detail: string
+  badge?: string
 }) {
   return (
     <button type="button" role="radio" aria-checked={checked} disabled={disabled} onClick={onSelect}
-      className={cn('rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed disabled:opacity-60',
-        checked ? 'border-qn-accent/60 bg-qn-accent/6' : 'border-qn-card-divider hover:bg-qn-hover')}>
-      <span className="flex items-center gap-2 text-ui text-qn-text">
-        <span className={cn('size-3 shrink-0 rounded-full border', checked ? 'border-[4px] border-qn-accent' : 'border-qn-outline')} aria-hidden />
+      className={cn('rounded-xl px-3 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:cursor-not-allowed disabled:opacity-60',
+        checked ? 'bg-qn-segment-track' : 'bg-qn-segment-track/45 enabled:hover:bg-qn-segment-track/75')}>
+      <span className={cn('flex items-center gap-2 text-ui text-qn-text', checked && 'font-semibold')}>
+        <span className={cn('flex size-3.5 shrink-0 items-center justify-center rounded-full border',
+          checked ? 'border-qn-text bg-qn-text text-qn-elevated' : 'border-qn-outline')} aria-hidden>
+          {checked && <Check size={9} strokeWidth={3.5} />}
+        </span>
         {title}
+        {badge && <span className="rounded-md bg-qn-segment-thumb px-1.5 text-ui-xs font-normal text-qn-segment-text">{badge}</span>}
       </span>
-      <span className="mt-0.5 block pl-5 text-ui-sm text-qn-muted">{detail}</span>
+      <span className="mt-0.5 block pl-5.5 text-ui-sm text-qn-muted">{detail}</span>
     </button>
   )
 }

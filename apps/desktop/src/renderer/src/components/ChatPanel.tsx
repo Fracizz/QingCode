@@ -493,7 +493,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         )}
         trailing={currentTargetId && <>
           {currentCwd && !editing && (
-            <DispatchButton targetId={currentTargetId} cwd={currentCwd} threadId={currentThreadId} draft={draft}
+            <DispatchButton targetId={currentTargetId} cwd={currentCwd} threadId={currentThreadId} agent={currentAgent} draft={draft}
               disabled={targetState !== 'ready'} />
           )}
           <ChatContextUsage commands={commands} currentAgent={currentAgent}
