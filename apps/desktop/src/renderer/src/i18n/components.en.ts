@@ -1,6 +1,10 @@
 // 键为中文原文，值为英文。
 export default {
   '优先使用 Agent CLI X': 'Prefer Agent CLI X',
+  '内置 Agent CLI X': 'Bundled Agent CLI X',
+  '本机未找到 Agent CLI X，已使用 SSH': 'Agent CLI X was not found on this computer. Connected via SSH.',
+  'Agent CLI X 已就绪，未匹配到此主机的 peer，已使用 SSH': 'Agent CLI X is available, but no peer matches this host. Connected via SSH.',
+  '无法读取 Agent CLI X 的 peer 列表，已使用 SSH': 'Could not read the Agent CLI X peer list. Connected via SSH.',
   'Peer 名称（可选）': 'Peer name (optional)',
   '留空按主机地址匹配本机已登记的 peer。中转不可用时改用 SSH。': 'Leave blank to match a registered peer by host address. Falls back to SSH if the relay is unavailable.',
   '请输入单个有效的 Agent CLI X peer 名称。': 'Enter a single valid Agent CLI X peer name.',

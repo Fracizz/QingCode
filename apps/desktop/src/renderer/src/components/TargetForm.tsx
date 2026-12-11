@@ -353,9 +353,18 @@ export function TargetForm({
     }
   }
 
-  const describeProbe = ({ os, nodeVersion, sshRoute }: TargetProbe) => t('连接成功：{os} · Node {version}', {
-    os, version: translateMessage(nodeVersion),
-  }) + (sshRoute === 'agent-cli-x' ? ' · Agent CLI X' : sshRoute === 'ssh-fallback' ? ` · ${t('Agent CLI X 不可用，改用 SSH')}` : '')
+  const describeProbe = ({ os, nodeVersion, sshRoute }: TargetProbe) => {
+    const detail = {
+      'agent-cli-x': 'Agent CLI X',
+      'agent-cli-x-bundled': t('内置 Agent CLI X'),
+      'ssh-fallback': t('Agent CLI X 不可用，改用 SSH'),
+      missing: t('本机未找到 Agent CLI X，已使用 SSH'),
+      'no-peer': t('Agent CLI X 已就绪，未匹配到此主机的 peer，已使用 SSH'),
+      'peers-unavailable': t('无法读取 Agent CLI X 的 peer 列表，已使用 SSH'),
+    }
+    const summary = t('连接成功：{os} · Node {version}', { os, version: translateMessage(nodeVersion) })
+    return sshRoute ? `${summary} · ${detail[sshRoute]}` : summary
+  }
 
   const runTest = async () => {
     setError(null)

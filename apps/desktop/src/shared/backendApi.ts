@@ -204,7 +204,8 @@ export type EnableDirectParams = {
 }
 
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
-export type TargetProbe = { os: string; nodeVersion: string; sshRoute?: 'agent-cli-x' | 'ssh-fallback' }
+export type SshRoute = 'agent-cli-x' | 'agent-cli-x-bundled' | 'ssh-fallback' | 'missing' | 'no-peer' | 'peers-unavailable'
+export type TargetProbe = { os: string; nodeVersion: string; sshRoute?: SshRoute }
 
 export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'
 

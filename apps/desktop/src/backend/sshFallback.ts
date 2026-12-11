@@ -1,5 +1,5 @@
 import type { DirectTarget, SshTarget } from '../shared/backendApi'
-import { resolveAgentCliXPeer } from './agentCliX'
+import { resolveAgentCliXRoute } from './agentCliX'
 import { redactToken } from './remoteCommands'
 import type { DirectLinkContext, LinkFactory, SshLinkContext, TargetLink } from './types'
 
@@ -27,13 +27,13 @@ export async function connectSshWithFallback(
   const { target, credentials, gate, hooks, signal, forceReplace, startup } = context
   const view = directViewOf(target)
   const token = credentials.directToken
-  const peer = await resolveAgentCliXPeer(target, signal)
+  const relay = await resolveAgentCliXRoute(target, context.resourcesPath, signal)
   const ssh = () => createSsh({
     ...context,
-    resolvedAgentCliXPeer: peer ?? null,
+    resolvedAgentCliX: relay,
     gate: startup ? { verify: (host, port, fingerprint) => gate.verify(host, port, fingerprint, false) } : gate,
   })
-  if (forceReplace || peer) return ssh()
+  if (forceReplace || relay.kind === 'relay') return ssh()
   if (view && token) {
     try {
       return await createDirect({

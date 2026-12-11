@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import type { Socket } from 'node:net'
 import { pipeline } from 'node:stream/promises'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
-import { AgentCliXFingerprintError, openAgentCliXSocket, resolveAgentCliXPeer } from './agentCliX'
+import { AgentCliXFingerprintError, openAgentCliXSocket, resolveAgentCliXRoute } from './agentCliX'
 import { fingerprintFromKey } from './hostKeys'
 import { redactToken } from './remoteCommands'
 import type { SshLinkContext, SshTestContext, TargetCredentials } from './types'
@@ -281,17 +281,19 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   const { target, gate } = context
   signal?.throwIfAborted()
   const auth = await buildAuthConfig(target, context.credentials)
-  const peer = context.resolvedAgentCliXPeer === undefined ? await resolveAgentCliXPeer(target, signal) : context.resolvedAgentCliXPeer
+  const relay = context.resolvedAgentCliX ?? await resolveAgentCliXRoute(target, context.resourcesPath, signal)
   let socket: Socket | undefined
-  if (peer) {
+  if (relay.kind === 'relay') {
     try {
-      socket = await openAgentCliXSocket(peer, target.port, signal)
+      socket = await openAgentCliXSocket(relay, target.port, signal)
     } catch (error) {
       signal?.throwIfAborted()
       if (error instanceof AgentCliXFingerprintError) throw error
     }
   }
-  context.onSshTransport?.(socket ? 'agent-cli-x' : 'ssh', !!peer && !socket)
+  context.onSshTransport?.(relay.kind === 'relay'
+    ? socket ? (relay.bundled ? 'agent-cli-x-bundled' : 'agent-cli-x') : 'ssh-fallback'
+    : relay.kind === 'disabled' ? undefined : relay.kind)
   // 握手超时后 ssh2 会销毁 Client；迟到的指纹确认不能再回调已失效的 verify。
   let verifyingClient = true
   let promptPending = false
