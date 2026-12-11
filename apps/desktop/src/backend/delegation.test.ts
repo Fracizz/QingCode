@@ -116,7 +116,7 @@ it('逐项校验授权、执行目标、Agent、目录与并发', async () => {
   expect(remote.request).toHaveBeenCalledWith('worker', DELEGATION.run, {
     id: expect.any(String), cwd: start.cwd, agent: 'codex', prompt: expect.stringMatching(/^\[QingCode delegated task\][\s\S]*\nTask:\n/),
     title: '派发：检查改动摘要', access: 'default', runtime: { codexPath: '/bin/codex', codexHome: '/profiles/codex' }, model: null, effort: null,
-  }, expect.any(Number))
+  }, expect.any(Number), expect.any(Function))
   const sent = remote.request.mock.calls.find(([, method]) => method === DELEGATION.run)![2] as { prompt: string }
   expect(sent.prompt.endsWith(`Task:\n${start.prompt}`)).toBe(true)
   expect(await call({ ...start, target: 'worker' })).toMatchObject({ ok: false, error: { code: 'busy' } })
@@ -128,7 +128,7 @@ it('在执行机完成：用执行方基线，保存应用状态，补丁不回�
   const result = await call({ ...start, worktree: { delivery: 'worker' } })
   expect(result).toMatchObject({ ok: true, data: { workerBranch: 'main' } })
   const { id } = result.data as DelegatedTask
-  expect(remote.request).toHaveBeenCalledWith('worker', DELEGATION.run, expect.objectContaining({ worktree: { base: 'a'.repeat(40) } }), expect.any(Number))
+  expect(remote.request).toHaveBeenCalledWith('worker', DELEGATION.run, expect.objectContaining({ worktree: { base: 'a'.repeat(40) } }), expect.any(Number), expect.any(Function))
   const task = tasks.get(id)!
   tasks.set(id, { ...task, status: 'completed', updatedAt: task.updatedAt + 1, changes: 1 })
   expect(await call({ operation: 'read', id })).toMatchObject({ ok: true })
@@ -283,7 +283,7 @@ it('允许同目标同种 Agent 派发，标注本机与 Git 项目，追问重�
   expect(task).toMatchObject({ originTargetId: 'local', workerTargetId: 'local', originAgent: 'claude', agent: 'claude',
     cwd: `/state/worktrees/${task.id}/src`, worktree: { path: `/state/worktrees/${task.id}`, branch: `qn/${task.id}` } })
   expect(remote.request).toHaveBeenCalledWith('local', DELEGATION.run,
-    expect.objectContaining({ cwd: start.cwd, worktree }), expect.any(Number))
+    expect.objectContaining({ cwd: start.cwd, worktree }), expect.any(Number), expect.any(Function))
   expect(await backend.enabled(LOCAL_TARGET, 'claude', 'main-thread')).toBe(true)
   expect(await backend.enabled(LOCAL_TARGET, 'claude', 'worker-thread')).toBe(false)
   await expect(router.invoke('delegation.cleanup', { id: task.id })).rejects.toMatchObject({ code: 'busy' })

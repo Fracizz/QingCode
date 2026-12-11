@@ -94,9 +94,12 @@ it('详情反映当前待审批内容，并能复制完整任务说明和基线'
   const summary = `请审批目录中的命令 ${'x'.repeat(350)} final-marker`
   await act(() => useDelegation.setState({ tasks: { [task.id]: {
     ...task, status: 'waiting', pendingApproval: { kind: 'command', requestId: 1, summary },
+    dispatchRoute: 'ssh-fallback',
     worktree: { path: '/wt', branch: 'qn/t1', base },
   } } }))
   expect(detail()?.textContent).toContain(summary)
+  expect(detail()?.textContent).toContain('派发时连接')
+  expect(detail()?.textContent).toContain('Agent CLI X 转发不可用，已使用普通 SSH')
   await act(async () => detail()!.querySelector<HTMLButtonElement>('button[aria-label="复制基线"]')!.click())
   expect(writeText).toHaveBeenLastCalledWith(base)
   const briefTab = [...detail()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent === '任务说明')!

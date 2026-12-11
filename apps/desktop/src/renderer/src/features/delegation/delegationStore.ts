@@ -204,7 +204,9 @@ export const useDelegation = create<DelegationState>((set, get) => ({
       const next = { ...state.tasks }
       for (const task of tasks) {
         const known = next[task.id]
-        if (!known || known.updatedAt <= task.updatedAt) next[task.id] = task
+        if (!known || known.updatedAt <= task.updatedAt) {
+          next[task.id] = known?.dispatchRoute && !task.dispatchRoute ? { ...task, dispatchRoute: known.dispatchRoute } : task
+        }
       }
       return { tasks: next }
     })

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
 import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, DELEGATION, PROJECT_BRIDGE, isAgentKind, type PluginManagementMethod } from '@qn/protocol'
-import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
+import type { AgentKind, AppSettings, BackendMethods, DelegationDispatchRoute, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
@@ -228,8 +228,17 @@ export class TargetManager {
     const session = this.sessions.get(id)
     const state = session?.state ?? 'idle'
     const server = session?.link?.server
+    let dispatchTransport: TargetStateEvent['dispatchTransport']
+    if (state === 'ready' && session?.link) {
+      if (session.target.kind === 'local') dispatchTransport = 'local'
+      if (session.target.kind === 'ssh') {
+        if (session.link.viaDirect) dispatchTransport = 'on-dispatch'
+        else dispatchTransport = session.link.sshRoute === 'agent-cli-x' || session.link.sshRoute === 'agent-cli-x-bundled' ? 'agent-cli-x' : 'ssh'
+      }
+    }
     return {
       id, state,
+      ...(dispatchTransport ? { dispatchTransport } : {}),
       ...(state === 'ready' && session?.target.kind !== 'direct' && server?.version && this.bundledServerBuild
         ? { serverUpToDate: !this.serverNeedsReplace(server) } : {}),
     }
@@ -641,19 +650,23 @@ export class TargetManager {
     return this.requestManagement(id, 'codex.mcpReload', params, '请通过本机或 SSH 连接重新加载 MCP 配置')
   }
 
-  requestDelegation(id: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+  requestDelegation(id: string, method: string, params: unknown, timeoutMs?: number, onDispatchRoute?: (route: DelegationDispatchRoute) => void): Promise<unknown> {
     if (this.getStateSnapshot(id).state !== 'ready') throw new RouterError('not_connected', '执行目标未连接。')
     const deadline = Date.now() + (timeoutMs ?? 8000)
-    return this.requestManagement(id, method, params, '派发执行需要本机或 SSH 的 IPC 通道。', timeoutMs, deadline)
+    return this.requestManagement(id, method, params, '派发执行需要本机或 SSH 的 IPC 通道。', timeoutMs, deadline, onDispatchRoute)
   }
 
   private async requestManagement(
     id: string, method: string, params: unknown, forbidden: string, timeoutMs?: number, deadline?: number,
+    onDispatchRoute?: (route: DelegationDispatchRoute) => void,
   ): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', '请先连接目标')
     if (session.target.kind === 'direct') throw new RouterError('forbidden', forbidden)
-    if (session.target.kind !== 'ssh' || !session.link.viaDirect) return this.request(id, method, params, timeoutMs)
+    if (session.target.kind !== 'ssh' || !session.link.viaDirect) {
+      onDispatchRoute?.(session.target.kind === 'local' ? 'local' : session.link.sshRoute ?? 'ssh')
+      return this.request(id, method, params, timeoutMs)
+    }
     const generation = session.generation
     const remaining = () => deadline === undefined ? timeoutMs : Math.max(0, deadline - Date.now())
     const signal = deadline === undefined ? undefined : AbortSignal.timeout(remaining()!)
@@ -671,6 +684,7 @@ export class TargetManager {
     try {
       if (session.generation !== generation) throw new RouterError('not_connected', '请先连接目标')
       if (remaining() === 0) throw new RouterError('timeout', '等待 SSH 管理连接超时。')
+      onDispatchRoute?.(link.sshRoute ?? 'ssh')
       return await link.request(method, params, remaining())
     } catch (error) {
       if (error instanceof ServerClientError) throw new RouterError(error.code, error.message)

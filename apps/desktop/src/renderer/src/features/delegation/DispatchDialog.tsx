@@ -3,7 +3,7 @@
 // 没有可安排的对话时才回退为把原文发给每个执行方，backend 会附上各自的身份与分工提示。
 // 任务框预置「任务 / 分工」骨架，分工行随所选执行方自动增减。
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent } from 'react'
-import { Check, ChevronDown, ChevronRight, FolderGit2, GitBranch, ImagePlus, MessagesSquare, RefreshCw, Send, SquareTerminal, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, ImagePlus, MessagesSquare, RefreshCw, Send, SquareTerminal, X, Zap } from 'lucide-react'
 import { modelSpeedOptions, projectPathKey, t } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, delegationAccessModes, type AgentKind, type ScheduleAccessMode } from '@qn/protocol'
 import type { DelegationCandidate, DelegationStartParams } from '../../../../shared/backendApi'
@@ -21,6 +21,7 @@ import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 import { useTerminalDock } from '../terminal/dockState'
 import { fillProjectTerminal } from '../composer/projectMention'
+import { WebLink } from '../files/LinkMenu'
 import { openSettings } from '../settings/dialogState'
 import { projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -302,6 +303,7 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
       }
     >
         <div className="space-y-4">
+          <DispatchConnections candidates={pickedCandidates} />
           {hasConversation && !coordinatorAllowed && (
             <p className="text-ui-sm text-qn-muted">
               {t('这个连接还没允许 Agent 自主派发。在派发设置中打开后，才能交给当前对话安排。')}{' '}
@@ -405,17 +407,17 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
           </section>
 
           <section className="space-y-1.5">
-            <span className="text-ui-md font-medium text-qn-text">{t('方式')}</span>
-            <div role="radiogroup" aria-label={t('方式')} className="grid gap-2 sm:grid-cols-3">
+            <span className="text-ui-md font-medium text-qn-text">{t('工作方式')}</span>
+            <div role="radiogroup" aria-label={t('工作方式')} className="grid gap-2 sm:grid-cols-3">
               <ChoiceCard checked={effectiveMode === 'worker'} disabled={!canWorktree} onSelect={() => setMode('worker')}
-                title={t('在执行机完成（推荐）')}
-                detail={t('以执行机当前分支为基准，在这里审阅，改动应用到执行机。')} />
+                title={t('把改动留在执行机（推荐）')}
+                detail={t('在执行机另建工作区。审阅通过后，可把改动应用到执行机的分支。')} />
               <ChoiceCard checked={effectiveMode === 'worktree'} disabled={!canReturn} onSelect={() => setMode('worktree')}
-                title={t('带回发起方')}
-                detail={t('在镜像仓库的独立工作区修改，再把改动应用到发起方。')} />
+                title={t('把改动带回当前项目')}
+                detail={t('在执行机另建工作区。完成后，可把改动带回发起任务的项目。')} />
               <ChoiceCard checked={effectiveMode === 'shared'} onSelect={() => setMode('shared')}
-                title={t('直接在项目目录')}
-                detail={t('与执行方项目共用目录，适合评审、分析等不改文件的任务')} />
+                title={t('直接用执行机项目目录')}
+                detail={t('直接在执行机现有的项目目录工作。修改文件会立即影响该目录。')} />
             </div>
           </section>
 
@@ -450,6 +452,41 @@ export function DispatchDialog({ request, onClose }: { request: DispatchRequest;
           {error && <ErrorNote message={error} onClose={() => setError(null)} />}
         </div>
     </Modal>
+  )
+}
+
+function DispatchConnections({ candidates }: { candidates: readonly DelegationCandidate[] }) {
+  const states = useTargets((state) => state.states)
+  const targets = useTargets((state) => state.targets)
+  const labels = {
+    local: t('本机连接'),
+    'agent-cli-x': t('使用 Agent CLI X'),
+    ssh: t('普通 SSH'),
+    'on-dispatch': t('派发时确认连接方式'),
+  }
+  return (
+    <section aria-label={t('派发连接')} className="rounded-lg bg-qn-panel px-3 py-2 text-ui-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="text-ui-md font-medium text-qn-text">{t('派发连接')}</span>
+        <WebLink href="https://github.com/Fracizz/agent-cli-x" withMenu={false} external
+          className="inline-flex items-center gap-1 text-qn-accent underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+          {t('Agent CLI X 开源项目')}<ExternalLink size={12} aria-hidden />
+        </WebLink>
+      </div>
+      {candidates.length > 0 ? (
+        <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-qn-muted" aria-live="polite">
+          {candidates.map(({ targetId, name }) => {
+            const state = states[targetId]
+            const target = targets.find((item) => item.id === targetId)
+            const detail = state && state.state !== 'ready' ? t('未连接')
+              : state?.dispatchTransport ? labels[state.dispatchTransport] : t('连接方式未知')
+            return <li key={targetId} className="max-w-full break-words">
+              <span className="text-qn-text">{target ? targetDisplayName(target) : name}</span> · {detail}
+            </li>
+          })}
+        </ul>
+      ) : <p className="mt-1 text-qn-muted">{t('选择执行方后显示连接方式')}</p>}
+    </section>
   )
 }
 
