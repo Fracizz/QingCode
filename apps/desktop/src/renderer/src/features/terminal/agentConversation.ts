@@ -1,6 +1,6 @@
 // 终端对话模式的桌面入口：按“目标 × Agent”的默认对话方式决定新建对话走草稿还是终端，
 // 以及对话与终端之间的分支接续。终端里的输入全部由用户发起，这里只负责按官方参数启动 CLI。
-import { t } from '@qn/codex-client'
+import { t, terminalForkTitle } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, agentConversationMode, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
@@ -14,7 +14,7 @@ import { useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
 
 /** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
-export type TerminalAgentRequest = { kind: AgentKind; from?: string; fork?: boolean }
+export type TerminalAgentRequest = Omit<TermAgentLaunch, 'runtime'>
 
 const AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 
@@ -40,6 +40,7 @@ export function terminalAgentLaunch(settings: AppSettings, targetId: string, req
     ...(Object.keys(runtime).length ? { runtime } : {}),
     ...(request.from ? { from: request.from } : {}),
     ...(request.fork ? { fork: true } : {}),
+    ...(request.fork && request.forkName ? { forkName: request.forkName } : {}),
   }
 }
 
@@ -56,8 +57,9 @@ export function terminalResumeRequest(
 }
 
 /** 打开终端面板并在其中启动 Agent；终端全屏界面较大，默认最大化面板，用户可以还原。 */
-export function openAgentTerminal(targetId: string, cwd: string, agent: TerminalAgentRequest): void {
-  useTerminalDock.getState().openNew({ targetId, cwd, agent })
+export function openAgentTerminal(targetId: string, cwd: string, agent: TerminalAgentRequest, sourceTitle?: string): void {
+  const forkName = agent.fork && AGENT_CAPABILITIES[agent.kind].terminalForkNameSince ? terminalForkTitle(sourceTitle) : undefined
+  useTerminalDock.getState().openNew({ targetId, cwd, agent: forkName ? { ...agent, forkName } : agent })
 }
 
 /**

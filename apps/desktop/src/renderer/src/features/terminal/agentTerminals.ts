@@ -3,7 +3,7 @@
 import type { AgentKind, TermActivityEvt, TermAgentInfo, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { t } from '@qn/codex-client'
+import { terminalForkTitle } from '@qn/codex-client'
 import { sessionKey } from '../../lib/agents'
 import type { ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
@@ -23,6 +23,7 @@ export type AgentTerminalEntry = {
   sessionId?: string
   from?: string
   fork?: boolean
+  forkName?: string
   startedAt: number
   /** CLI 正在工作 */
   busy?: true
@@ -89,6 +90,7 @@ export function agentTerminalEntries(terminals: readonly TermInfo[]): AgentTermi
     ...(info.agent.sessionId ? { sessionId: info.agent.sessionId } : {}),
     ...(info.agent.from ? { from: info.agent.from } : {}),
     ...(info.agent.fork ? { fork: true } : {}),
+    ...(info.agent.forkName ? { forkName: info.agent.forkName } : {}),
     startedAt: info.startedAt,
     ...(info.busy ? { busy: true as const } : {}),
   }] : [])
@@ -99,12 +101,13 @@ export function followAgentSession(entries: readonly AgentTerminalEntry[], termI
   const index = entries.findIndex((entry) => entry.termId === termId)
   const current = entries[index]
   if (!current || current.kind !== agent.kind || current.sessionId === agent.sessionId) return null
-  const { sessionId: _sessionId, from: _from, fork: _fork, ...rest } = current
+  const { sessionId: _sessionId, from: _from, fork: _fork, forkName: _forkName, ...rest } = current
   const next: AgentTerminalEntry = {
     ...rest,
     ...(agent.sessionId ? { sessionId: agent.sessionId } : {}),
     ...(agent.from ? { from: agent.from } : {}),
     ...(agent.fork ? { fork: true } : {}),
+    ...(agent.forkName ? { forkName: agent.forkName } : {}),
   }
   return entries.map((entry, i) => i === index ? next : entry)
 }
@@ -435,15 +438,16 @@ export function agentTerminalTitles(
  * 免得侧栏与标签里一排「新对话」分不清。本地重命名优先；新建的终端没有来源，返回 undefined。
  */
 export function pendingAgentTerminalTitle(
-  entry: Pick<AgentTerminalEntry, 'kind' | 'from' | 'fork'>,
+  entry: Pick<AgentTerminalEntry, 'kind' | 'from' | 'fork' | 'forkName'>,
   threads: readonly Pick<ThreadSummary, 'id' | 'agent' | 'title'>[],
   names: Readonly<Record<string, string>> | undefined,
 ): string | undefined {
+  if (entry.forkName) return entry.forkName
   if (!entry.from) return undefined
   const source = names?.[agentThreadKey(entry.kind, entry.from)]?.trim()
     || threads.find((thread) => thread.agent === entry.kind && thread.id === entry.from)?.title.trim()
   if (!source) return undefined
-  return entry.fork ? t('{title}（分支）', { title: source }) : source
+  return entry.fork ? terminalForkTitle(source) : source
 }
 
 /** 目标上各 Agent 终端的标题：已关联会话取会话标题，否则按启动来源起名。 */

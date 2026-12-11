@@ -31,6 +31,8 @@ export type TermAgentLaunch = {
   from?: string
   /** 为 true 时从原会话分出新会话，避免终端与对话进程同时写同一个会话 */
   fork?: boolean
+  /** 创建分支时通过官方 CLI 写入的新会话名称 */
+  forkName?: string
 }
 
 /** 终端信息里的 Agent 元数据，供电脑和手机识别、接管与转回对话。 */
@@ -40,6 +42,16 @@ export type TermAgentInfo = {
   sessionId?: string
   from?: string
   fork?: boolean
+  /** 已传给 CLI 的分支名称，会话进入列表之前用于显示 */
+  forkName?: string
+}
+
+export const TERMINAL_FORK_NAME_LIMIT = 240
+
+export function normalizeTerminalForkName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const name = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim()
+  return Array.from(name).slice(0, TERMINAL_FORK_NAME_LIMIT).join('').trimEnd() || undefined
 }
 
 // 会话 id 会拼进 Shell 命令行，只接受字母、数字与少量分隔符，杜绝注入。

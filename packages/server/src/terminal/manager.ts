@@ -2,7 +2,7 @@
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
-import { TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -27,7 +27,7 @@ import { TerminalActivity } from './activity'
 import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
-import { createClaudeVersionProbe } from './claudeVersion'
+import { createTerminalVersionProbe } from './agentVersion'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
@@ -76,6 +76,7 @@ import {
 } from './prewarm'
 import { createDefaultResolver } from './posix'
 import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from './agentLaunch'
+import { wrapPiCommand } from '../pi/resolve'
 
 const FLUSH_DELAY_MS = 8
 const EXITED_RETENTION_MS = 10 * 60 * 1000
@@ -270,6 +271,7 @@ export class TerminalManager {
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private readonly claudeHooks: ClaudeHookChannel | null
   private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
+  private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
   private stopped = false
   private onWorkEnded?: () => void
 
@@ -287,7 +289,7 @@ export class TerminalManager {
     this.roamingDir = options.roamingDir
     this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
     this.claudeHooks = options.claudeHooks ?? null
-    this.claudeVersion = options.claudeVersion ?? createClaudeVersionProbe()
+    this.claudeVersion = options.claudeVersion ?? createTerminalVersionProbe()
     this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
   }
 
@@ -465,20 +467,27 @@ export class TerminalManager {
   private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
+    const agent = req.agent
+    const launchDeps = this.agentLaunchDeps()
+    const executable = agent ? launchDeps.resolveExecutable(agent.kind, agent.runtime ?? {}) : null
+    const namedFork = agent?.forkName && AGENT_CAPABILITIES[agent.kind].terminalForkNameSince
+    const versionProbe = agent?.kind === 'claude' ? this.claudeVersion : this.piVersion
+    const version = namedFork || (agent?.kind === 'claude' && this.claudeHooks)
+      ? await versionProbe(executable).catch(() => undefined) : undefined
     // Claude 的 Hook 事件先于终端对象到达也无妨：只有启动时的 SessionStart，会话 id 与启动时一致，丢弃即可。
     let hookTarget: Terminal | null = null
     const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
-      ? await this.leaseClaudeHooks(req.agent, (event) => {
+      ? await this.leaseClaudeHooks(version, (event) => {
         if (hookTarget?.proc) this.onClaudeHook(hookTarget, event)
       })
       : req.agent?.kind === 'pi' && this.claudeHooks?.leasePi
         ? await this.claudeHooks.leasePi((event) => {
-          if (hookTarget?.proc) this.followAgentSession(hookTarget, 'pi', event.sessionId)
+          if (hookTarget?.proc) this.followAgentSession(hookTarget, 'pi', event.sessionId, event.reason === 'startup')
         }).catch(() => null)
         : null
     let plan
     try {
-      plan = req.agent ? planAgentLaunch(req.agent, this.agentLaunchDeps(), hookLease ?? undefined) : null
+      plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable }, hookLease ?? undefined, version) : null
     } catch (error) {
       hookLease?.release()
       throw error
@@ -613,11 +622,9 @@ export class TerminalManager {
   }
 
   /** 按本次启动的 CLI 版本领取 Hook 登记；版本探测或登记失败都不影响启动。 */
-  private async leaseClaudeHooks(agent: TermAgentLaunch, onEvent: (event: ClaudeHookEvent) => void): Promise<ClaudeHookLease | null> {
+  private async leaseClaudeHooks(version: string | undefined, onEvent: (event: ClaudeHookEvent) => void): Promise<ClaudeHookLease | null> {
     if (!this.claudeHooks) return null
     try {
-      const file = this.agentLaunchDeps().resolveExecutable('claude', agent.runtime ?? {})
-      const version = await this.claudeVersion(file).catch(() => undefined)
       return await this.claudeHooks.lease(onEvent, version ? { version } : {})
     } catch {
       return null
@@ -653,9 +660,10 @@ export class TerminalManager {
    * 终端里的 CLI 换到另一个会话（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork）：改关联到新会话并随状态下发，
    * 客户端据此移动侧栏标记，空闲休眠后也接续新会话。换绑后不再沿用启动时的 from 与 fork。返回是否换绑。
    */
-  private followAgentSession(term: Terminal, kind: AgentKind, id: string | undefined): boolean {
+  private followAgentSession(term: Terminal, kind: AgentKind, id: string | undefined, startup = false): boolean {
     if (term.agent?.kind !== kind || !isAgentSessionId(id) || id === term.agent.sessionId) return false
-    term.agent = { kind, sessionId: id }
+    const forkName = startup && !term.agent.sessionId ? term.agent.forkName : undefined
+    term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
     const status = this.status(term)

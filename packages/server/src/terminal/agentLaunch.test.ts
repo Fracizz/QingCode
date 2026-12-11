@@ -39,6 +39,13 @@ describe('parseAgentLaunch', () => {
     expect(parseAgentLaunch({ kind: 'codex', runtime: { codexPath: ' ', codexHome: '/h/.codex' }, from: 'abc', fork: true }, 'linux'))
       .toEqual({ kind: 'codex', runtime: { codexHome: '/h/.codex' }, from: 'abc', fork: true })
   })
+
+  it('只有分支接受名称，换行和控制字符不会进入 CLI 参数', () => {
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一\n阶段二\u001b（分支）' }))
+      .toEqual({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一 阶段二 （分支）' })
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', forkName: '续接不能改名' }))
+      .toEqual({ kind: 'claude', from: 'abc' })
+  })
 })
 
 describe('planAgentLaunch', () => {
@@ -129,6 +136,38 @@ describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () 
       .toBe(`& 'C:\\bin\\codex.cmd' 'fork' 'thread-a'`)
     expect(planAgentLaunch({ kind: 'pi', from: 'pi-a', fork: true }, w).args[3])
       .toBe(`& 'C:\\bin\\pi.cmd' '--fork' 'pi-a'`)
+  })
+
+  it('Claude 和 pi 创建分支时原生保存标题，标题通过环境交给 Shell', () => {
+    const forkName = "deploy's pkg & k3s（分支）"
+    const claude = planAgentLaunch({ kind: 'claude', from: 'old', fork: true, forkName }, posix(), undefined, '2.1.319')
+    const pi = planAgentLaunch({ kind: 'pi', from: 'old', fork: true, forkName }, posix(), undefined, '1.6.1')
+    expect(claude.args[2]).toContain('--fork-session --resume old --name="$QINGCODE_TERMINAL_FORK_NAME"')
+    expect(pi.args[2]).toContain('--fork old --name "$QINGCODE_TERMINAL_FORK_NAME"')
+    for (const plan of [claude, pi]) {
+      expect(plan.args.join(' ')).not.toContain(forkName)
+      expect(plan.env.QINGCODE_TERMINAL_FORK_NAME).toBe(forkName)
+      expect(plan.info.forkName).toBe(forkName)
+    }
+  })
+
+  it('Windows 批处理垫片不会将标题标点解释为命令或变量', () => {
+    const plan = planAgentLaunch({ kind: 'pi', from: 'old', fork: true, forkName: '"A&B | %PATH%! (fork)' }, win(), undefined, '1.6.1')
+    expect(plan.args[3]).toContain("'--fork' 'old' '--name' $env:QINGCODE_TERMINAL_FORK_NAME")
+    expect(plan.env.QINGCODE_TERMINAL_FORK_NAME).toBe('＂A＆B ｜ ％PATH％！ （fork）')
+  })
+
+  it('旧版 CLI、Codex 和直接续接沿用原启动参数', () => {
+    const forkName = '阶段一（分支）'
+    for (const [kind, version, fork] of [
+      ['claude', '2.1.75', true], ['pi', '0.77.0', true], ['codex', '0.175.0', true],
+      ['claude', undefined, true], ['claude', '2.1.319', false],
+    ] as const) {
+      const plan = planAgentLaunch({ kind, from: 'old', fork, forkName }, posix(), undefined, version)
+      expect(plan.args[2]).not.toContain('--name')
+      expect(plan.env.QINGCODE_TERMINAL_FORK_NAME).toBeUndefined()
+      expect(plan.info.forkName).toBeUndefined()
+    }
   })
 
   it('启动命令不带自动审批或 prompt 注入参数', () => {

@@ -469,7 +469,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       icon: SquareTerminal, label: t('在终端中继续'), disabled: syncing || !eventsConnected || (!terminalHibernated && !session?.opened),
       onClick: () => launchTerminal(activeId, project, terminalHibernated
         ? { kind: selectedAgent, from: selectedThreadId }
-        : { kind: selectedAgent, from: selectedThreadId, fork: true }),
+        : { kind: selectedAgent, from: selectedThreadId, fork: true }, threadTitle),
     }] : []),
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())

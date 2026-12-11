@@ -26,4 +26,13 @@ describe('terminalTitles', () => {
       f: '新对话',
     })
   })
+
+  it('从启动名称切换到 CLI 持久化的标题，随后跟随手动改名', () => {
+    const name = '排查日志（分支）'
+    const terminal = term('a', { agent: { kind: 'claude', sessionId: 'fork', from: 'source', fork: true, forkName: name } })
+    const source = { id: 'source', agent: 'claude' as const, title: '排查日志' }
+    expect(terminalTitles([terminal], [source])).toEqual({ a: name })
+    expect(terminalTitles([terminal], [source, { ...source, id: 'fork', title: name }])).toEqual({ a: name })
+    expect(terminalTitles([terminal], [source, { ...source, id: 'fork', title: '手动命名' }])).toEqual({ a: '手动命名' })
+  })
 })

@@ -4,9 +4,11 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  AGENT_CAPABILITIES,
   agentTerminalArgs,
   agentTerminalPresetsSessionId,
   isAgentSessionId,
+  normalizeTerminalForkName,
   type AgentKind,
   type ScheduleRuntime,
   type TermAgentInfo,
@@ -17,6 +19,7 @@ import { agentConfigEnv, parseAgentConfigDir } from '../agentHost'
 import { claudeCandidates, defaultClaudeResolveEnv } from '../claude/resolve'
 import { codexCandidates, defaultCodexResolveEnv } from '../codexHost'
 import { piCandidates } from '../pi/resolve'
+import { compareVersions } from '../workspace/agents/updatesLogic'
 
 const KINDS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 const RUNTIME_KEYS = ['codexPath', 'codexHome', 'claudePath', 'claudeConfigDir', 'piPath'] as const
@@ -63,6 +66,10 @@ export function parseAgentLaunch(value: unknown, platform: NodeJS.Platform = pro
     if (raw.fork && !launch.from) throw paramsError('agent.fork 需要同时提供 agent.from')
     launch.fork = raw.fork
   }
+  if (launch.fork) {
+    const name = normalizeTerminalForkName(raw.forkName)
+    if (name) launch.forkName = name
+  }
   return launch
 }
 
@@ -102,7 +109,9 @@ function windowsPowerShell(env: NodeJS.ProcessEnv): string {
 /** 追加到 CLI 的参数与环境，如 Claude 状态 Hook 的 `--settings`（见 claudeHookServer.ts）。 */
 export type AgentLaunchExtras = { args: string[]; env: Record<string, string> }
 
-export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras): AgentLaunchPlan {
+const FORK_NAME_ENV = 'QINGCODE_TERMINAL_FORK_NAME'
+
+export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras, version?: string): AgentLaunchPlan {
   const { kind, from, fork } = launch
   const runtime = launch.runtime ?? {}
   const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
@@ -120,21 +129,34 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   // 用 pi 官方的进程级开关直接开启自报（只作用于本进程，不改用户配置）。
   if (kind === 'pi') configEnv.PI_PROGRAM_STATUS = '1'
   if (extras) Object.assign(configEnv, extras.env)
+  const since = AGENT_CAPABILITIES[kind].terminalForkNameSince
+  const supportsName = version && since && (compareVersions(version, since) ?? -1) >= 0
+  let forkName = from && fork && supportsName ? normalizeTerminalForkName(launch.forkName) : undefined
+  if (forkName && deps.platform === 'win32') {
+    // Windows PowerShell 把参数转为原生命令行；批处理包装还会再经过 cmd 解析。
+    const unsafe = /\.(cmd|bat)$/i.test(executable) ? /["%!^&|<>()]/g : /"/g
+    forkName = forkName.replace(unsafe, (char) => String.fromCharCode(char.charCodeAt(0) + 0xfee0))
+  }
+  // 名称来自对话标题，交给 Shell 以数据展开，不能嵌入启动脚本。
+  if (forkName) configEnv[FORK_NAME_ENV] = forkName
   const info: TermAgentInfo = {
     kind,
     ...(sessionId ? { sessionId } : {}),
     ...(from ? { from } : {}),
     ...(fork ? { fork: true } : {}),
+    ...(forkName ? { forkName } : {}),
   }
 
   if (deps.platform === 'win32') {
     // ConPTY 后端会给每个参数加引号，.cmd 包装经 cmd /c 转义不可靠；交给 PowerShell 的 & 调用，退出后保留 Shell。
-    const command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}`
+    const nameArg = !forkName ? '' : kind === 'claude' ? ` ('--name=' + $env:${FORK_NAME_ENV})` : ` '--name' $env:${FORK_NAME_ENV}`
+    const command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}${nameArg}`
     return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info }
   }
   // 登录 Shell 加载用户 PATH（nvm 等），CLI 退出后 exec 回到交互式 Shell。
   const shell = deps.defaultShell
-  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}; exec ${quotePosix(shell)} -l`
+  const nameArg = !forkName ? '' : kind === 'claude' ? ` --name="$${FORK_NAME_ENV}"` : ` --name "$${FORK_NAME_ENV}"`
+  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; exec ${quotePosix(shell)} -l`
   return { shell, args: ['-l', '-c', line], env: configEnv, info }
 }
 

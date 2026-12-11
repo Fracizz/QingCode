@@ -129,7 +129,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const continueInTerminal = () => {
     if (!targetId || !cwd || !threadId) return
     if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
-    else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true })
+    else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true }, title)
   }
 
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
