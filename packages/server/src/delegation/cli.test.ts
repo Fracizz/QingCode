@@ -182,3 +182,49 @@ it('approve 需要请求 id 与决定；waiting 且带待审批项时 wait 退�
   const pause = vi.fn(async (ms: number) => { vi.setSystemTime(Date.now() + ms) })
   expect(await runDelegationCli([...prefix, 'wait', 'task', '--timeout', '4'], plain.io, plain.connect, pause)).toBe(3)
 })
+
+const execOutput = (over: Record<string, unknown> = {}) => ({
+  id: 'run-1', target: 'worker', cwd: '/repo', command: 'make test', running: true, chunks: [], lastSeq: 0, truncated: false, ...over,
+})
+
+it('exec 解析单行命令，--timeout 只用于前台等待', () => {
+  const exec = [...prefix, 'exec', '--target', 'worker', '--cwd', '/repo', '--command']
+  expect(parseDelegationCli([...exec, '--version'])).toMatchObject({ action: { operation: 'exec', target: 'worker', cwd: '/repo', command: '--version' }, timeout: 300 })
+  expect(parseDelegationCli([...exec, 'make', '--timeout', '9'])).toMatchObject({ timeout: 9, detach: false })
+  expect(parseDelegationCli([...exec, 'make', '--detach'])).toMatchObject({ detach: true })
+  expect(() => parseDelegationCli([...exec, 'make', '--detach', '--timeout', '9'])).toThrow(/--timeout/)
+  expect(() => parseDelegationCli([...exec, 'a\nb'])).toThrow(/single-line/)
+  expect(() => parseDelegationCli([...prefix, 'exec', '--target', 'worker', '--cwd', 'relative', '--command', 'ls'])).toThrow()
+  expect(parseDelegationCli([...prefix, 'output', 'run-1', '--wait', '--timeout', '5'])).toMatchObject({ wait: true, timeout: 5, action: { operation: 'output', id: 'run-1' } })
+  expect(parseDelegationCli([...prefix, 'kill', 'run-1'])).toMatchObject({ action: { operation: 'kill', id: 'run-1' } })
+  expect(() => parseDelegationCli([...prefix, 'output'])).toThrow()
+})
+
+it('exec 逐段打印输出并以远程退出码退出', async () => {
+  const { io, client, connect } = setup()
+  client.request
+    .mockResolvedValueOnce({ ok: true, data: execOutput({ chunks: [{ seq: 1, stream: 'stdout', data: 'build\n' }], lastSeq: 1 }) })
+    .mockResolvedValueOnce({ ok: true, data: execOutput({ running: false, exitCode: 2, chunks: [{ seq: 2, stream: 'stderr', data: 'failed\n' }], lastSeq: 2 }) })
+  const delay = vi.fn(async () => undefined)
+  expect(await runDelegationCli([...prefix, 'exec', '--target', 'worker', '--cwd', '/repo', '--command', 'make test'], io, connect, delay)).toBe(2)
+  expect(io.stdout.mock.calls.map(([text]) => text)).toEqual(['build\n', 'failed\n'])
+  expect(client.request).toHaveBeenLastCalledWith(PROJECT_BRIDGE.call, expect.objectContaining({
+    action: { operation: 'output', id: 'run-1', since: 1 },
+  }), expect.any(Number))
+  expect(io.stderr).toHaveBeenCalledWith('Remote command exited with 2.')
+})
+
+it('exec 到时停止命令并退出 124；--detach 立即返回 id', async () => {
+  vi.useFakeTimers()
+  const { io, client, connect } = setup()
+  client.request.mockResolvedValue({ ok: true, data: execOutput() })
+  const delay = vi.fn(async (ms: number) => { vi.setSystemTime(Date.now() + ms) })
+  expect(await runDelegationCli([...prefix, 'exec', '--target', 'worker', '--cwd', '/repo', '--command', 'sleep 9', '--timeout', '2', '--json'], io, connect, delay)).toBe(124)
+  expect(client.request).toHaveBeenLastCalledWith(PROJECT_BRIDGE.call, expect.objectContaining({ action: { operation: 'kill', id: 'run-1' } }), expect.any(Number))
+  expect(JSON.parse(io.stdout.mock.calls.at(-1)![0])).toMatchObject({ ok: true, data: { id: 'run-1', timedOut: true } })
+  client.request.mockClear()
+  io.stdout.mockClear()
+  expect(await runDelegationCli([...prefix, 'exec', '--target', 'worker', '--cwd', '/repo', '--command', 'sleep 9', '--detach'], io, connect, delay)).toBe(0)
+  expect(client.request).toHaveBeenCalledOnce()
+  expect(io.stdout).toHaveBeenLastCalledWith(expect.stringContaining('output run-1 --wait'))
+})

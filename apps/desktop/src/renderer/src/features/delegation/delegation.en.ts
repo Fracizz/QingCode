@@ -153,6 +153,14 @@ export default {
   '允许主控代批审批？': 'Let the delegating agent approve?',
   '允许主控代批执行方审批': 'Let delegating agents approve worker requests',
   '允许代批': 'Allow',
+  '允许主控 Agent 在执行机运行命令': 'Let delegating agents run commands on workers',
+  '打开后，主控 Agent 可以在其他连接上已信任的项目里直接运行单条命令，用于编译、测试或查看日志，不另起执行方 Agent。命令出现在执行机的运行列表里，可随时停止。不能在主控自己的连接上运行。默认关闭。':
+    'When on, a delegating agent can run a single command in a trusted project on another connection to build, test or read logs, without starting a worker agent. The command appears in the worker run list, where you can stop it. Commands cannot run on the delegating agent\'s own connection. Off by default.',
+  '允许主控 Agent 远程运行命令？': 'Let the delegating agent run remote commands?',
+  '主控 Agent 可以在执行机已信任的项目里运行任意单行命令，命令以执行机上运行 QingCode 的用户身份执行，不经过执行方的审批。':
+    'The delegating agent can run any single-line command in trusted projects on workers. Commands run as the user running QingCode on the worker and skip worker approvals.',
+  '允许远程命令': 'Allow remote commands',
+  '主控 Agent 自己运行该工具时仍按其访问档位请求你的批准，批准前请核对完整命令。': 'The delegating agent still asks for your approval to run the tool according to its own access mode. Check the full command before you approve.',
   '全部派发记录。进行中的任务也显示在发起对话的托盘和侧栏里。': 'All delegated tasks. Tasks in progress also appear in the tray of the conversation that started them and in the sidebar.',
   '任务：': 'Task: ',
   '分工': 'Responsibilities',

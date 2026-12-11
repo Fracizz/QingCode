@@ -5,7 +5,7 @@ import {
   AGENT_TOOL_GUIDE_END, AGENT_TOOL_GUIDE_START, DELEGATION, PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS,
   DELEGATION_MODEL_LIMIT, defaultDelegationAccess, defaultScheduleAccess, delegationAccessModes, isAbsoluteTargetPath, isAgentKind, isDelegationTerminalId, isGitObjectId, isTerminalDelegationStatus,
   parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, scheduleAccessModes,
-  type AgentKind, type DelegationBridgeAction, type DelegationRepoInfo, type DelegationRunParams, type DelegationTask,
+  type AgentKind, type DelegationBridgeAction, type DelegationExecOutput, type DelegationRepoInfo, type DelegationRunParams, type DelegationTask,
   type ManagedGitWorktree, type ScheduleAccessMode,
 } from '@qn/protocol'
 import { agentRuntime } from '../shared/agentOpenConfig'
@@ -68,10 +68,12 @@ function parseSettings(value: unknown): DelegationSettings | undefined {
     workers.set(worker.targetId, { targetId: worker.targetId, agents, ...(Object.keys(access).length ? { access } : {}) })
   }
   if ((value.coordinatorApprovals !== undefined && typeof value.coordinatorApprovals !== 'boolean') ||
+      (value.remoteExec !== undefined && typeof value.remoteExec !== 'boolean') ||
       (value.useConnectedTargets !== undefined && typeof value.useConnectedTargets !== 'boolean')) return
   return {
     enabled: value.enabled, coordinators: [...new Set(value.coordinators)], workers: [...workers.values()], maxRunning: value.maxRunning,
     ...(value.coordinatorApprovals === true ? { coordinatorApprovals: true } : {}),
+    ...(value.remoteExec === true ? { remoteExec: true } : {}),
     ...(value.useConnectedTargets === true ? { useConnectedTargets: true } : {}),
   }
 }
@@ -267,21 +269,21 @@ function transportError(error: unknown): boolean {
   return !(error instanceof RouterError) || ['closed', 'not_connected', 'timeout', 'server_restart'].includes(error.code)
 }
 
-export function withAgentToolContext(msg: Record<string, unknown>, tool: unknown, approvals = false): Record<string, unknown> {
+export function withAgentToolContext(msg: Record<string, unknown>, tool: unknown, approvals = false, exec = false): Record<string, unknown> {
   const thread = isRecord(msg.params) ? msg.params.threadId : undefined
   if (typeof thread !== 'string' || !thread.trim() || thread.length > 4096 || thread.includes('\0')) return msg
   const command = bridgeCommand(tool, 'agents', ['--thread', thread])
   if (!command.length) return msg
-  return appendBridgeGuide(msg, agentGuide(command, approvals))
+  return appendBridgeGuide(msg, agentGuide(command, approvals, exec))
 }
 
-export function terminalAgentToolGuide(tool: unknown, approvals: boolean): string {
+export function terminalAgentToolGuide(tool: unknown, approvals: boolean, exec = false): string {
   const command = bridgeCommand(tool, 'agents')
   if (!command.length) throw new RouterError('invalid_response', '目标未返回可用的终端派发命令。')
-  return agentGuide(command, approvals).join('\n')
+  return agentGuide(command, approvals, exec).join('\n')
 }
 
-function agentGuide(command: string[], approvals: boolean): string[] {
+function agentGuide(command: string[], approvals: boolean, exec = false): string[] {
   return [
     AGENT_TOOL_GUIDE_START,
     'To delegate work in QingCode Next, use this command prefix and append a command below.',
@@ -292,8 +294,10 @@ function agentGuide(command: string[], approvals: boolean): string[] {
     'send TASK_ID --prompt FOLLOW_UP',
     'diff TASK_ID --out PATCH_FILE',
     ...(approvals ? ['approve TASK_ID --request REQUEST_ID --decision accept|decline'] : []),
+    ...(exec ? ['exec --target TARGET --cwd WORKER_PATH [--timeout SECONDS] [--detach] --command COMMAND', 'output EXEC_ID [--wait]', 'kill EXEC_ID'] : []),
     'Use --worktree worker to finish on the worker, or --worktree new --base SHARED_REF to bring the changes back as a patch. Omit --worktree for read-only work in the shared project directory. Users handle approvals and questions in QingCode.' +
       (approvals ? ' The user allowed you to approve tool requests of delegated tasks; when wait exits with code 4, decide with approve. Questions stay with the user.' : '') +
+      (exec ? ' To only build, test or inspect on another machine without a second agent, run a shell command there with exec; it prints the output and exits with the remote exit code.' : '') +
       ' Append skill for full help.',
     AGENT_TOOL_GUIDE_END,
   ]
@@ -304,6 +308,12 @@ function parseTerminalOrigin(value: unknown): TerminalOrigin | undefined {
     || typeof value.cwd !== 'string' || !isAbsoluteTargetPath(value.cwd)) return
   return { id: value.id, scope: value.scope, cwd: value.cwd }
 }
+
+/** 远程命令按发起连接、Agent 终端或会话归属。 */
+const execOwner = (origin: Origin) => [origin.target.id, origin.agent, origin.terminal?.scope ?? '', origin.terminal?.id ?? '', origin.thread ?? ''].join('\0')
+// Windows 的 cmd 只执行单行；换行和其他控制字符一律拒绝。
+const EXEC_COMMAND_INVALID = /[\u0000-\u0008\u000a-\u001f\u007f]/
+const EXEC_JOB_TTL_MS = 24 * 60 * 60 * 1000
 
 function ownsTask(entry: StoredTask, origin: Origin): boolean {
   const { task, terminalScope } = entry
@@ -330,6 +340,7 @@ export class DesktopDelegation {
   private readonly file: string
   private readonly inFlight = new Set<string>()
   private readonly grants = new Map<string, AccessGrant>()
+  private readonly execJobs = new Map<string, { targetId: string; cwd: string; command: string; owner: string; at: number }>()
   private readonly dispatching = new Map<string, Promise<unknown>>()
   private readonly jobs = new Set<Promise<void>>()
   private readonly repoCache = new Map<string, { at: number; info: Promise<DelegationRepoInfo> }>()
@@ -397,6 +408,12 @@ export class DesktopDelegation {
     })
     // 同一个 daemon 可以从多个连接访问，每条桌面记录的终端路由分别绑定。
     if (desktopId) return createHash('sha256').update(desktopId).update('\0').update(target.id).digest('hex')
+  }
+
+  /** 说明块是否带 exec 用法：总开关和主控远程执行都开启。 */
+  async coordinatorExec(): Promise<boolean> {
+    const { settings } = await this.load()
+    return settings.enabled && settings.remoteExec === true
   }
 
   /** 说明块是否带 approve 用法：总开关和主控代批都开启。 */
@@ -481,6 +498,9 @@ export class DesktopDelegation {
       if (workerTarget.kind === 'ssh' && workerTarget.enabled === false) throw new RouterError('not_connected', '执行目标未启用。')
       return this.forCoordinator(await this.start(origin, workerTarget.id, action), settings)
     }
+    if (action.operation === 'exec' || action.operation === 'output' || action.operation === 'kill') {
+      return this.remoteExec(origin, action, settings, targets)
+    }
     const task = state.tasks.find((entry) => entry.task.id === action.id && ownsTask(entry, origin))?.task
     if (!task) throw new RouterError('not_found', '派发任务不存在。')
     if (action.operation === 'read') return this.forCoordinator(await this.read(task), settings)
@@ -488,6 +508,69 @@ export class DesktopDelegation {
     if (action.operation === 'diff') return this.worker.request(task.workerTargetId, DELEGATION.diff, { id: task.id }, PROJECT_BRIDGE_TIMEOUT_MS - 1500)
     if (action.operation === 'approve') return this.forCoordinator(await this.approve(task, action, settings), settings)
     return this.forCoordinator(await this.send(origin, task, action.prompt), settings)
+  }
+
+  /**
+   * T56 主控远程命令：复用执行机的运行配置接口，命令出现在执行机的运行列表里，用户可查看或停止。
+   * 命令 id 只在内存里按主控来源登记，其他主控读不到；桌面重启后失效。
+   */
+  private async remoteExec(origin: Origin, action: Extract<DelegationBridgeAction, { operation: 'exec' | 'output' | 'kill' }>,
+    settings: DelegationSettings, targets: Target[]): Promise<DelegationExecOutput | Record<string, never>> {
+    if (settings.remoteExec !== true) throw new RouterError('forbidden', '未开启主控远程执行。')
+    if (action.operation === 'exec') {
+      const target = targets.find(({ id }) => id === action.target)
+      const names = target ? [target] : targets.filter(({ name }) => name === action.target)
+      if (!names.length) throw new RouterError('not_found', '没有找到执行目标。')
+      if (names.length !== 1) throw new RouterError('ambiguous_target', '有多个目标使用此名称，请使用目标 id。')
+      const worker = names[0]!
+      if (worker.kind === 'direct') throw new RouterError('forbidden', '派发执行需要本机或 SSH 的 IPC 通道。')
+      if (worker.kind === 'ssh' && worker.enabled === false) throw new RouterError('not_connected', '执行目标未启用。')
+      // 在主控自己的连接上执行等于绕过主控自身的沙箱。
+      if (worker.id === origin.target.id) throw new RouterError('forbidden', '不能在主控自己的连接上运行命令。')
+      if (!this.workers(settings, targets, false).some(({ targetId }) => targetId === worker.id)) {
+        throw new RouterError('forbidden', '该目标未配置为执行方。')
+      }
+      if (!this.worker.ready(worker.id)) throw new RouterError('not_connected', '执行目标未连接。')
+      if (EXEC_COMMAND_INVALID.test(action.command)) throw new RouterError('invalid_params', '命令须为单行文本。')
+      const cwd = await this.trustedDirectory(worker.id, action.cwd)
+      const started = await this.worker.request(worker.id, 'run.start', {
+        cwd, task: { type: 'command', target: action.command }, label: `exec: ${action.command}`, key: `qn-exec/${origin.target.id}`,
+      }, MAX_RPC_TIME)
+      if (!isRecord(started) || typeof started.runId !== 'string') throw new RouterError('invalid_response', '执行目标未返回有效的运行 id。')
+      for (const [id, job] of this.execJobs) if (Date.now() - job.at > EXEC_JOB_TTL_MS) this.execJobs.delete(id)
+      this.execJobs.set(started.runId, { targetId: worker.id, cwd, command: action.command, owner: execOwner(origin), at: Date.now() })
+      return this.execOutput(started.runId, 0)
+    }
+    const job = this.execJobs.get(action.id)
+    if (!job || job.owner !== execOwner(origin)) throw new RouterError('not_found', '远程命令不存在或已过期。')
+    if (action.operation === 'kill') {
+      await this.worker.request(job.targetId, 'run.stop', { runId: action.id }, MAX_RPC_TIME)
+      return {}
+    }
+    return this.execOutput(action.id, action.since ?? 0)
+  }
+
+  private async execOutput(id: string, since: number): Promise<DelegationExecOutput> {
+    const job = this.execJobs.get(id)!
+    const output = await this.worker.request(job.targetId, 'run.output', { runId: id, sinceSeq: since }, MAX_RPC_TIME)
+    if (!isRecord(output) || !Array.isArray(output.chunks) || typeof output.lastSeq !== 'number' || typeof output.running !== 'boolean') {
+      throw new RouterError('invalid_response', '执行目标未返回有效的命令输出。')
+    }
+    const chunks = output.chunks.flatMap((chunk): DelegationExecOutput['chunks'] =>
+      isRecord(chunk) && typeof chunk.seq === 'number' && (chunk.stream === 'stdout' || chunk.stream === 'stderr') && typeof chunk.data === 'string'
+        ? [{ seq: chunk.seq, stream: chunk.stream, data: chunk.data }] : [])
+    const result: DelegationExecOutput = { id, target: job.targetId, cwd: job.cwd, command: job.command, running: output.running,
+      chunks, lastSeq: output.lastSeq, truncated: output.truncated === true }
+    if (!output.running) {
+      // run.output 不带退出码，结束后从运行列表补上。
+      const list = await this.worker.request(job.targetId, 'run.list', {}, MAX_RPC_TIME)
+      const info = isRecord(list) && Array.isArray(list.runs) ? list.runs.find((run) => isRecord(run) && run.runId === id) : undefined
+      if (isRecord(info)) {
+        result.exitCode = typeof info.exitCode === 'number' ? info.exitCode : null
+        result.signal = typeof info.signal === 'string' ? info.signal : null
+      }
+    }
+    return result
   }
 
   /** 待审批内容只给已获授权的主控：设置开启、Agent 发起且有主控对话。其他情况一律不暴露。 */

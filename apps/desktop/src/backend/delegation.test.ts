@@ -381,3 +381,51 @@ it('对本机 Electron 和 Windows shell 生成带主控会话的命令前缀', 
   expect(text).toMatch(/\nstart --wait .*\nread TASK_ID\nsend TASK_ID .*\ndiff TASK_ID --out PATCH_FILE\n/)
   expect(msg.params.input).toHaveLength(1)
 })
+
+it('主控远程命令：开关、目标、信任目录与归属逐项校验，复用执行机运行配置', async () => {
+  const { call, save, remote, dir } = await setup()
+  const fallback = remote.request.getMockImplementation()!
+  const runs = new Map<string, { running: boolean }>()
+  remote.request.mockImplementation(async (id: string, method: string, params?: unknown) => {
+    const input = (params ?? {}) as Record<string, unknown>
+    if (method === 'run.start') {
+      runs.set('run-1', { running: true })
+      return { runId: 'run-1', pid: 9 }
+    }
+    if (method === 'run.output') return { runId: input.runId, chunks: [{ seq: 1, stream: 'stdout', data: 'ok\n' }], truncated: false, lastSeq: 1, running: runs.get('run-1')!.running }
+    if (method === 'run.list') return { platform: 'linux', runs: [{ runId: 'run-1', exitCode: 3, signal: null }] }
+    if (method === 'run.stop') {
+      runs.set('run-1', { running: false })
+      return {}
+    }
+    return fallback(id, method, params)
+  })
+  const exec = { operation: 'exec', target: 'Worker', cwd: '/projects/app/src', command: 'make test' }
+  await save()
+  expect(await call(exec)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  await save({ remoteExec: true })
+  expect(await call({ ...exec, cwd: '/private' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  expect(await call({ ...exec, command: 'a\u0007b' })).toMatchObject({ ok: false, error: { code: 'invalid_params' } })
+  await writeTargets(dir, [workerTarget, other])
+  expect(await call({ ...exec, target: 'other' }, other)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  expect(await call({ ...exec, target: 'other' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+  expect(remote.request.mock.calls.filter(([, method]) => method === 'run.start')).toHaveLength(0)
+
+  expect(await call(exec)).toMatchObject({ ok: true, data: { id: 'run-1', target: 'worker', running: true, chunks: [{ data: 'ok\n' }] } })
+  expect(remote.request).toHaveBeenCalledWith('worker', 'run.start', {
+    cwd: '/projects/app/src', task: { type: 'command', target: 'make test' }, label: 'exec: make test', key: 'qn-exec/local',
+  }, expect.any(Number))
+  // 其他主控对话读不到这条命令。
+  expect(await call({ operation: 'output', id: 'run-1' }, LOCAL_TARGET, true, { thread: 'another' })).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  expect(await call({ operation: 'kill', id: 'run-1' })).toMatchObject({ ok: true })
+  expect(await call({ operation: 'output', id: 'run-1', since: 1 })).toMatchObject({ ok: true, data: { running: false, exitCode: 3 } })
+  expect(remote.request).toHaveBeenCalledWith('worker', 'run.output', { runId: 'run-1', sinceSeq: 1 }, expect.any(Number))
+  await save({ remoteExec: false })
+  expect(await call({ operation: 'output', id: 'run-1' })).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+})
+
+it('说明块按开关附带远程命令用法', () => {
+  const tool = { argv: ['node', '/opt/qn-server.cjs', 'agents', '--state-dir', '/state', '--current-terminal'], shell: 'posix' }
+  expect(terminalAgentToolGuide(tool, false)).not.toContain('exec --target')
+  expect(terminalAgentToolGuide(tool, false, true)).toContain('exec --target TARGET --cwd WORKER_PATH')
+})

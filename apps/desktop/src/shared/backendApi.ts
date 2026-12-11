@@ -33,6 +33,8 @@ export type DelegationSettings = {
   useConnectedTargets?: boolean
   /** 允许主控 Agent 代批执行方的工具审批（T55 §12.5）；缺省关闭，开启须确认。 */
   coordinatorApprovals?: boolean
+  /** 允许主控 Agent 在执行机运行命令（T56）；缺省关闭。 */
+  remoteExec?: boolean
 }
 
 export type DelegatedTask = DelegationTask & {
