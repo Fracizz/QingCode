@@ -75,11 +75,26 @@ export type DelegationCandidate = {
   projects?: { name: string; path: string }[]
 }
 
-/** 「交给当前对话安排」前登记用户为每个执行方确认的访问档位，主控随后派发时按次取用。 */
+/**
+ * 「交给当前对话安排」前登记用户为每个执行方确认的访问档位，主控随后派发时按次取用。
+ * 档位只给这一次安排的发起会话（普通对话 originThreadId 或 Agent 终端 originTerminalId，二选一），
+ * 同一连接上的其他对话或终端拿不到。
+ */
 export type DelegationGrantParams = {
   originTargetId: string
+  originThreadId?: string
+  originTerminalId?: string
   workers: { targetId: string; agent: AgentKind; access: ScheduleAccessMode }[]
   fullAccessAcknowledged?: boolean
+}
+
+/** 「交给当前对话安排」用独立工作区时，先把基线提交传到各执行方，主控派发时按这个提交建工作区。 */
+export type DelegationBaseParams = {
+  originTargetId: string
+  originCwd: string
+  /** 缺省为发起方 HEAD */
+  base?: string
+  workers: { targetId: string; agent: AgentKind; cwd: string }[]
 }
 
 export type DelegationStartParams = {
@@ -455,6 +470,10 @@ export interface BackendMethods {
   'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
   'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
   'delegation.grantAccess': { params: DelegationGrantParams; result: void }
+  /** 安排没有送达主控（填入终端或发送失败）时撤回刚登记的档位。 */
+  'delegation.revokeAccess': { params: DelegationGrantParams; result: void }
+  /** 返回实际使用的基线（自动时为发起方 HEAD 的提交号）。 */
+  'delegation.prepareBase': { params: DelegationBaseParams; result: { base: string } }
   'delegation.terminalGuide': { params: { targetId: string; termId: string }; result: string }
   'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }
   'delegation.review': { params: { id: string }; result: DelegationReview }
