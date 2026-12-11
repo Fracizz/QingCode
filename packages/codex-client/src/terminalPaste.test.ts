@@ -38,10 +38,13 @@ function fakeFs(existing: readonly string[] = [], dirs: readonly string[] = ['/w
 
 describe('终端粘贴路径纯逻辑', () => {
   it('清理文件名、生成时间戳、按目标机风格拼路径', () => {
-    expect(safeUploadName('../截图 (1).png')).toBe('截图_1_.png')
+    expect(safeUploadName('../截图 (1).png')).toBe('截图_1.png')
     expect(safeUploadName('..\\..\\a$b.txt')).toBe('a_b.txt')
     expect(safeUploadName('')).toBe('file')
     expect(safeUploadName(42)).toBe('file')
+    expect(safeUploadName('Screenshot_2026-12-11-23-12-42-75_3ce82ddd3eecf04b949ae4285313c551.jpg')).toBe('Screenshot_2026-12-11-23.jpg')
+    expect(safeUploadName('.png')).toBe('png')
+    expect(safeUploadName('3ce82ddd3eecf04b949ae4285313c551.png')).toBe('file.png')
     expect(uploadStamp(new Date(2026, 11, 7, 9, 5, 3, 42))).toBe('20261207-090503-042')
     expect(joinTargetPath('D:\\code\\demo\\', '.qingcode', 'x')).toBe('D:\\code\\demo\\.qingcode\\x')
     expect(joinTargetPath('/D:/code/demo', 'a')).toBe('D:/code/demo/a')
@@ -60,7 +63,7 @@ describe('uploadTerminalPaste', () => {
   it('首次上传补建父目录，再并发写 .gitignore 与文件', async () => {
     const fs = fakeFs()
     const paths = await uploadTerminalPaste(fs.req, '/work/demo', [{ name: '../截图 (1).png', data: 'aGVsbG8=' }], now)
-    expect(paths).toEqual(['/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1_.png'])
+    expect(paths).toEqual(['/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1.png'])
     expect(fs.calls.map((call) => call.method)).toEqual(['fs.mkdir', 'fs.mkdir', 'fs.mkdir', 'fs.write', 'fs.write'])
     expect(fs.calls[1]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste', recursive: true })
     expect(fs.calls[3]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste/.gitignore', content: '*\n', create: true })

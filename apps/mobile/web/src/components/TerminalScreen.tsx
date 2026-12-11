@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, Split, TextCursorInput, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, Split, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -72,11 +72,15 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const imagePicker = useRef<HTMLInputElement>(null)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const enterSends = useMobilePreferences((state) => state.terminalSendKey) === 'send'
+  const updatePreferences = useMobilePreferences((state) => state.update)
+  /** 本次回车由 keydown 判定为换行（Shift/Alt+Enter 或回车换行模式），beforeinput 不再当作发送。 */
+  const lineBreakKey = useRef(false)
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const [composerPreferred, setComposerPreferred] = useState(readTerminalComposer)
   // 有未发送草稿（含刚上传的附件路径）时始终展开，避免内容被藏起来。
   const composerOpen = composerPreferred || draft !== ''
   const focusDraft = useRef(false)
+  const focusAfterUpload = useRef(false)
   const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
   const desktopKeys = useApp((s) => s.agentSettings?.terminalKeys) ?? []
 
@@ -125,7 +129,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         if (text) parts.push(text)
         else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
       }
-      if (parts.length) setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${parts.join(' ')}`)
+      if (parts.length) {
+        setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${parts.join(' ')}`)
+        focusAfterUpload.current = true
+      }
     } catch (error) {
       toast(friendlyError(error, t('附件上传失败')), { tone: 'error' })
     } finally {
@@ -194,11 +201,31 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   }
   const sendWithKeyboard = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // 默认回车换行、Ctrl/⌘+Enter 发送；设置为「回车发送」后 Shift+Enter 换行。
-    if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
-    if (!event.ctrlKey && !event.metaKey && !enterSends) return
+    lineBreakKey.current = false
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+    if (event.shiftKey || event.altKey || (!event.ctrlKey && !event.metaKey && !enterSends)) {
+      lineBreakKey.current = true
+      return
+    }
     event.preventDefault()
     void submit()
   }
+  const submitRef = useRef(submit)
+  submitRef.current = submit
+  // 部分安卓输入法的回车 keydown 只报 229（Unidentified），只能从 beforeinput 的换行识别为回车。
+  useEffect(() => {
+    const input = draftInput.current
+    if (!input || !enterSends) return
+    const onBeforeInput = (event: InputEvent) => {
+      const allowBreak = lineBreakKey.current
+      lineBreakKey.current = false
+      if (event.inputType !== 'insertLineBreak' || event.isComposing || allowBreak) return
+      event.preventDefault()
+      void submitRef.current()
+    }
+    input.addEventListener('beforeinput', onBeforeInput)
+    return () => input.removeEventListener('beforeinput', onBeforeInput)
+  }, [composerOpen, enterSends])
   const toggleComposer = () => {
     const next = !composerOpen
     // 收起时草稿仍在，需先清空草稿才会真正隐藏；这里只记偏好，避免误删用户输入。
@@ -221,6 +248,16 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     focusDraft.current = false
     draftInput.current?.focus()
   }, [composerOpen])
+  // 上传完成、路径填进草稿后把光标放到末尾并弹出输入法，方便接着写说明。
+  useEffect(() => {
+    const input = draftInput.current
+    if (!focusAfterUpload.current || !input || uploading) return
+    focusAfterUpload.current = false
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
+    // 上传结束时已没有用户手势，App 里需由原生层弹出键盘；旧版 App 不支持时忽略。
+    if (!browserBuild) void callDevice('keyboard.show').catch(() => undefined)
+  }, [draft, uploading, composerOpen])
   const find = (value: string, backwards = false) => setFound(controls.current?.search(value, backwards) ?? false)
   const changeFont = (size: number) => {
     setFont(size)
@@ -276,6 +313,12 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           <SheetAction icon={BookOpen} onClick={() => { onCloseMenu(); setSelectableText(controls.current?.readText() ?? '') }}>{t('阅读输出')}</SheetAction>
           <SheetAction icon={Type} onClick={() => { onCloseMenu(); setExtra('font') }}>{t('终端字号')}</SheetAction>
           <SheetAction icon={Keyboard} onClick={() => { onCloseMenu(); setExtra('keySettings') }}>{t('设置常用快捷键')}</SheetAction>
+          <SheetAction icon={CornerDownLeft} onClick={() => {
+            onCloseMenu()
+            const next = enterSends ? 'newline' : 'send'
+            if (!updatePreferences({ terminalSendKey: next })) toast(t('无法保存到本机存储，重启后可能恢复到上次保存值。'), { tone: 'warn' })
+            else toast(next === 'send' ? t('草稿框回车直接发送，Shift+Enter 换行') : t('草稿框回车换行，Ctrl 或 ⌘+Enter 发送'))
+          }}>{enterSends ? t('草稿回车改为换行') : t('草稿回车直接发送')}</SheetAction>
           <SheetAction icon={X} danger disabled={!connected || busy} onClick={onCloseTerminal}>{t('关闭终端')}</SheetAction>
         </div>
       </Dialog>}

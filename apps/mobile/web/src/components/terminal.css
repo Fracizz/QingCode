@@ -171,43 +171,59 @@
   box-shadow: 0 4px 16px var(--qn-composer-shadow);
 }
 
+/* 程序内滚动：上下翻页按钮与拖动条收进一枚细长胶囊，贴右侧居中，少遮挡终端内容。 */
 .qn-terminal-program-scroll {
   position: absolute;
   z-index: 6;
-  inset-inline-end: 2px;
+  inset-inline-end: 4px;
   inset-block-start: 50%;
   transform: translateY(-50%);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   justify-items: center;
-  height: min(164px, 100%);
+  width: 34px;
+  height: min(176px, 100%);
+  padding: 2px 0;
+  border: 1px solid var(--color-qn-outline);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--color-qn-composer) 88%, transparent);
+  box-shadow: 0 2px 10px var(--qn-composer-shadow);
 }
 
 .qn-terminal-program-scroll[data-mode="page"] {
   height: auto;
   grid-template-rows: auto auto;
+  gap: 2px;
 }
 
 .qn-terminal-program-scroll .qn-button {
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 30px;
+  min-height: 30px;
   padding: 0;
+  border: 0;
   border-radius: 50%;
-  box-shadow: 0 2px 8px var(--qn-composer-shadow);
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-qn-text);
+}
+
+.qn-terminal-program-scroll .qn-button:active {
+  background: var(--color-qn-control-active);
 }
 
 .qn-terminal-program-track {
   position: relative;
   display: grid;
   place-items: center;
-  width: 32px;
+  width: 100%;
+  margin-block: 2px;
   overflow: hidden;
   touch-action: none;
 }
 
 .qn-terminal-program-track::before {
   position: absolute;
-  inset-block: 0;
+  inset-block: 4px;
   width: 2px;
   border-radius: 1px;
   background: var(--color-qn-outline);
@@ -216,13 +232,15 @@
 
 .qn-terminal-program-thumb {
   position: relative;
-  width: 10px;
-  height: min(44px, 100%);
-  border-radius: 5px;
+  width: 6px;
+  height: min(32px, 100%);
+  border-radius: 3px;
   background: var(--color-qn-muted);
+  transition: width 120ms ease, background-color 120ms ease;
 }
 
 .qn-terminal-program-track[data-dragging] .qn-terminal-program-thumb {
+  width: 8px;
   background: var(--color-qn-accent);
 }
 

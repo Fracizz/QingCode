@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { isAgentSessionId, normalizeTerminalForkName, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, normalizeTerminalForkName, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
@@ -67,6 +67,35 @@ function parseAgent(value: unknown): Omit<TermAgentLaunch, 'runtime'> | undefine
   return launch
 }
 
+/** 预热声明在 daemon 里保留 10 分钟；手机每 15 秒读一次列表，这里最多每 4 分钟续一次。 */
+export const MOBILE_PREWARM_RENEW_MS = 4 * 60 * 1000
+
+export type MobilePrewarmDeclaration = { cwd: string; shell: boolean; agents: TermAgentLaunch[] }
+
+/**
+ * 手机所在项目的预热声明，规则同电脑 useTerminalPrewarm：按连接开关，一个 Shell，
+ * 加上已启用、默认对话方式为终端的 Agent 各一个；runtime 与手机 term.open 补的一致，才能领取到。
+ * 未开启预热时返回 null，不撤销电脑可能为同一目录做的声明。
+ */
+export function mobilePrewarmDeclaration(settings: unknown, targetId: string, cwd: string): MobilePrewarmDeclaration | null {
+  if (!isRecord(settings)) return null
+  const prewarm = isRecord(settings.terminalPrewarm) ? settings.terminalPrewarm : null
+  if (!prewarm || !Object.hasOwn(prewarm, targetId) || prewarm[targetId] !== true) return null
+  const all = isRecord(settings.agents) && Object.hasOwn(settings.agents, targetId) && isRecord(settings.agents[targetId]) ? settings.agents[targetId] : {}
+  const agents = AGENT_KINDS.flatMap((kind): TermAgentLaunch[] => {
+    const prefs = Object.hasOwn(all, kind) && isRecord(all[kind]) ? all[kind] : {}
+    const capabilities = AGENT_CAPABILITIES[kind]
+    if (prefs.enabled === false || !capabilities.terminalMode) return []
+    if (capabilities.chat && agentConversationMode(kind, prefs.conversationMode) !== 'terminal') return []
+    const runtime = configuredAgentRuntime(kind, {
+      path: typeof prefs.path === 'string' ? prefs.path : undefined,
+      configDir: typeof prefs.configDir === 'string' ? prefs.configDir : undefined,
+    })
+    return [{ kind, ...(Object.keys(runtime).length ? { runtime } : {}) }]
+  })
+  return { cwd, shell: true, agents }
+}
+
 export class MobileTerminals {
   private enabled = false
   private readonly subscriptions = new Map<string, Subscription>()
@@ -74,6 +103,8 @@ export class MobileTerminals {
   private readonly shared = new Map<string, Set<string>>()
   private revision = 0
   private readonly now: () => Date
+  /** (目标, 项目根) → 上次替手机声明预热的时间 */
+  private readonly prewarmed = new Map<string, number>()
 
   constructor(options: { now?: () => Date } = {}) {
     this.now = options.now ?? (() => new Date())
@@ -93,6 +124,7 @@ export class MobileTerminals {
     this.revision += 1
     this.subscriptions.clear()
     this.shared.clear()
+    this.prewarmed.clear()
   }
 
   disconnectDevice(deviceId: string): void {
@@ -142,6 +174,8 @@ export class MobileTerminals {
     }
     switch (method) {
       case 'mobile.term.list':
+        // 手机看项目时定期读列表，顺带声明预热，电脑不在这个项目上时手机新建终端也能领取预热进程。
+        this.declarePrewarm(invoke, req, project)
         return { terminals: await listTerminals() }
       case 'mobile.term.open': {
         const agent = parseAgent(project.params.agent)
@@ -211,6 +245,21 @@ export class MobileTerminals {
   }
 
   /** 沿用电脑为该目标保存的 Agent 路径与配置目录；手机不能指定目标机上的程序。 */
+  private declarePrewarm(invoke: Invoke, req: (name: string, params: unknown) => Promise<unknown>, project: Project): void {
+    const key = JSON.stringify([project.targetId, project.root])
+    const now = this.now().getTime()
+    const last = this.prewarmed.get(key)
+    if (last !== undefined && now - last < MOBILE_PREWARM_RENEW_MS) return
+    this.prewarmed.set(key, now)
+    void (async () => {
+      const declaration = mobilePrewarmDeclaration(await invoke('settings.get', {}), project.targetId, project.root)
+      if (declaration) await req('term.prewarm', declaration)
+    })().catch(() => {
+      // 旧版 server 不支持预热或设置读取失败时静默忽略，下次读列表再试。
+      if (this.prewarmed.get(key) === now) this.prewarmed.delete(key)
+    })
+  }
+
   private async agentRuntime(invoke: Invoke, targetId: string, kind: AgentKind) {
     let settings: unknown = null
     try {

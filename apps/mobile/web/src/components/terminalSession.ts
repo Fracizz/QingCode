@@ -14,6 +14,7 @@ import { createTerminalWebgl } from '../terminalGpu'
 import { readTerminalFont } from '../terminalPreferences'
 import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
 import { attachTerminalScrollbar } from './terminalScrollbar'
+import { TERMINAL_SYMBOLS_FAMILY, TERMINAL_SYMBOLS_RANGE, TERMINAL_SYMBOLS_WOFF } from './terminalSymbolsFont'
 import { attachTerminalTouchScroll, dispatchTerminalWheel, programScrollMode, type ProgramScrollMode } from './terminalScrollInput'
 import type { Project } from '../types'
 
@@ -59,6 +60,20 @@ function terminalTheme(host: HTMLElement) {
   return { background: backgroundColor, foreground: color, cursor: caretColor, cursorAccent: backgroundColor, selectionBackground: caretColor }
 }
 
+let symbolsFont: Promise<boolean> | undefined
+
+/** 安卓缺 Claude Code 状态栏的 ⏵⏵ 等字形，用内置的小字体补齐；只注册一次。 */
+function loadTerminalSymbols(): Promise<boolean> {
+  symbolsFont ??= (async () => {
+    if (typeof FontFace === 'undefined' || !document.fonts) return false
+    const face = new FontFace(TERMINAL_SYMBOLS_FAMILY, `url(data:font/woff;base64,${TERMINAL_SYMBOLS_WOFF}) format('woff')`,
+      { unicodeRange: TERMINAL_SYMBOLS_RANGE })
+    document.fonts.add(await face.load())
+    return true
+  })().catch(() => false)
+  return symbolsFont
+}
+
 export function mountTerminal(
   host: HTMLDivElement,
   desktopId: string,
@@ -76,7 +91,8 @@ export function mountTerminal(
     disableStdin: true,
     allowProposedApi: true,
     fontSize: readTerminalFont(),
-    fontFamily: 'ui-monospace, Consolas, monospace',
+    // 补字字体只覆盖 U+23F4–23FA，其余字符照常落到等宽字体。
+    fontFamily: `"${TERMINAL_SYMBOLS_FAMILY}", ui-monospace, Consolas, monospace`,
     scrollback: 2500,
     minimumContrastRatio: 4.5,
     theme: terminalTheme(host),
@@ -95,6 +111,12 @@ export function mountTerminal(
   terminal.loadAddon(new Unicode11Addon())
   terminal.unicode.activeVersion = '11'
   terminal.open(host)
+  // 字体异步载入；之前已画进字形图集的方框要清掉重画。
+  void loadTerminalSymbols().then((loaded) => {
+    if (!loaded || disposed) return
+    terminal.clearTextureAtlas()
+    terminal.refresh(0, terminal.rows - 1)
+  })
   // WebGL 在 open 之后加载；单元格尺寸随渲染器变化，切换后重新适配行列数。
   const webgl = createTerminalWebgl(terminal, { onRendererChange: () => scheduleFit() })
   webgl.setMode(useMobilePreferences.getState().terminalGpu)
