@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cardApproval, mobileDelegationCards, parseDelegationTask, receiveDelegation, runsInTerminal, taskTitle, useDelegations, workerProject, type MobileDelegationTask } from './delegations'
 
 const task = (patch: Partial<MobileDelegationTask> = {}): MobileDelegationTask => ({
-  id: 't1', agent: 'claude', cwd: '/repo', status: 'running', updatedAt: 1, workerTargetId: 'ssh1', prompt: '修复登录\n细节', ...patch,
+  id: 't1', agent: 'claude', cwd: '/repo', status: 'running', updatedAt: 1, workerTargetId: 'ssh1', title: ' 修复登录 ', ...patch,
 })
 
 describe('手机派发卡片', () => {

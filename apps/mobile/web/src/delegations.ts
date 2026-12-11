@@ -8,8 +8,8 @@ import type { AgentKind, Connection, Project } from './types'
 
 export type MobileDelegationTask = Pick<DelegationTask, 'id' | 'agent' | 'cwd' | 'status' | 'updatedAt' | 'threadId' | 'termId' | 'activity' | 'pendingApproval'> & {
   workerTargetId: string
-  prompt: string
-  title?: string
+  /** 电脑网关给出的任务名（缺省时为任务原文第一行），手机拿不到任务原文。 */
+  title: string
   dismissed?: number
 }
 
@@ -23,13 +23,15 @@ const text = (value: unknown): value is string => typeof value === 'string' && v
 /** 只取界面用到的字段，格式不对的条目直接丢弃。 */
 export function parseDelegationTask(value: unknown): MobileDelegationTask | null {
   if (!isRecord(value)) return null
-  const { id, agent, cwd, status, updatedAt, workerTargetId, prompt } = value
+  const { id, agent, cwd, status, updatedAt, workerTargetId, title } = value
   if (!text(id) || !AGENTS.includes(agent as AgentKind) || !text(cwd) || !STATUSES.includes(status as DelegationTask['status']) ||
-      typeof updatedAt !== 'number' || !text(workerTargetId) || typeof prompt !== 'string') return null
-  const task: MobileDelegationTask = { id, agent: agent as AgentKind, cwd, status: status as DelegationTask['status'], updatedAt, workerTargetId, prompt }
+      typeof updatedAt !== 'number' || !text(workerTargetId)) return null
+  const task: MobileDelegationTask = {
+    id, agent: agent as AgentKind, cwd, status: status as DelegationTask['status'], updatedAt, workerTargetId,
+    title: typeof title === 'string' ? title : '',
+  }
   if (text(value.threadId)) task.threadId = value.threadId
   if (text(value.termId)) task.termId = value.termId
-  if (text(value.title)) task.title = value.title
   if (typeof value.activity === 'string') task.activity = value.activity
   if (typeof value.dismissed === 'number') task.dismissed = value.dismissed
   const approval = value.pendingApproval
@@ -69,8 +71,8 @@ export function workerProject(task: Pick<MobileDelegationTask, 'workerTargetId' 
   return projects.find((project) => project.targetId === task.workerTargetId && pathKey(project.path) === key) ?? null
 }
 
-export function taskTitle(task: Pick<MobileDelegationTask, 'prompt' | 'title'>): string {
-  return task.title?.trim() || task.prompt.trim().split('\n')[0]?.slice(0, 80) || ''
+export function taskTitle(task: Pick<MobileDelegationTask, 'title'>): string {
+  return task.title.trim()
 }
 
 type DelegationState = { tasks: Record<string, MobileDelegationTask[]> }

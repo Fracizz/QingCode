@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkRpcWhitelist, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams, mobileAgentsFromSettings, mobileDelegationList, mobileEventFromRouter } from './gatewayPolicy'
 
 it('向手机同步远程目标启用状态，切换状态由电脑处理', () => {
   const payload = { id: 'remote', enabled: false }
@@ -104,5 +104,28 @@ it('手机可读派发任务并答复单次审批，参数只转发 decide 所�
     expect(checkRpcWhitelist(method, params)).toMatchObject({ ok: false, code: 'forbidden' })
   }
   const task = { id: 't1', status: 'waiting' }
-  expect(mobileEventFromRouter('delegation.changed', { task })).toEqual({ name: 'delegation.changed', payload: { task } })
+  expect(mobileEventFromRouter('delegation.changed', { task })).toEqual({ name: 'delegation.changed', payload: { task: { ...task, title: '' } } })
+})
+
+describe('派发任务给手机只带卡片字段', () => {
+  const full = {
+    id: 't1', agent: 'claude', cwd: '/repo', status: 'waiting', updatedAt: 2, workerTargetId: 'ssh1', termId: 'term-1',
+    activity: '运行 Bash', pendingApproval: { requestId: 'r1', kind: 'command', summary: 'Bash: ls' },
+    prompt: '修复登录\n附带的密钥说明', result: '已完成', error: 'x', originThreadId: 'o1', worktree: { path: '/w', branch: 'qn/t1', base: 'abc' },
+  }
+
+  it('事件与列表都去掉原文、结果和发起会话，标题取原文第一行', () => {
+    const event = mobileEventFromRouter('delegation.changed', { task: full })
+    expect(event?.payload).toEqual({ task: {
+      id: 't1', agent: 'claude', cwd: '/repo', status: 'waiting', updatedAt: 2, workerTargetId: 'ssh1', termId: 'term-1',
+      activity: '运行 Bash', pendingApproval: full.pendingApproval, title: '修复登录',
+    } })
+    expect(mobileDelegationList([full, { ...full, id: 't2', status: 'completed' }, 'bad'])).toEqual([(event?.payload as { task: unknown }).task])
+  })
+
+  it('有任务名时用任务名并限长', () => {
+    const [task] = mobileDelegationList([{ ...full, title: 'a'.repeat(100) }])
+    expect(task?.title).toBe('a'.repeat(80))
+    expect(mobileEventFromRouter('delegation.changed', { task: 'bad' })).toBeNull()
+  })
 })
