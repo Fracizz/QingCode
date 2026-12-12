@@ -811,6 +811,7 @@ export function mountTerminalSession(
         terminal.textarea?.blur()
       }
     },
+    screenSeq: () => renderedSeq,
     chatScreen(): string[] | null {
       if (disposed || !ready || !status.writable || status.attaching || renderedSeq !== lastSeq) return null
       return terminalChatScreen(terminal.buffer.active, terminal.rows)

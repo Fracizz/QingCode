@@ -41,7 +41,7 @@ const emptyDraft: TerminalChatDraft = { text: '', images: [] }
 const emptyItems: ItemView[] = []
 
 export function TerminalChat({
-  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, draft = emptyDraft, setDraft,
+  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, draft = emptyDraft, setDraft,
   historyScope, historyEntries, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
 }: {
   openFind: RefObject<(() => void) | null>
@@ -56,6 +56,7 @@ export function TerminalChat({
   ready: boolean
   terminalWritable: boolean
   readScreen: () => string[] | null
+  screenSeq: () => number
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   inline: boolean
@@ -99,6 +100,7 @@ export function TerminalChat({
         throw error
       })
     const rpc: TerminalChatRpc = {
+      screenSeq,
       subscribe: (receive) => subscribeTerminalEvents(desktopId, (event) => {
         if (event.targetId === targetId && event.projectId === id) receive(event.name, event.payload)
       }),
@@ -114,7 +116,7 @@ export function TerminalChat({
       controller.current = null
       current.dispose()
     }
-  }, [desktopId, id, targetId, termId, sessionId, readScreen])
+  }, [desktopId, id, targetId, termId, sessionId, readScreen, screenSeq])
 
   useEffect(() => {
     const current = controller.current
@@ -154,6 +156,7 @@ export function TerminalChat({
       await controller.current.earlier()
     },
   })
+  const decision = visible && ready && terminalWritable && lastVisible === timeline.length ? state?.decision : undefined
   const canInput = visible && ready && terminalWritable && !blocked
   const history = useTerminalHistory({
     state, controller, pending: actionPending, enabled: canInput && !uploading,
@@ -348,6 +351,7 @@ export function TerminalChat({
               )}
               {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
               {ready && lastVisible === timeline.length && <TerminalLive state={state} onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
+                onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
                 onTerminal={onTerminal}>
                 {progress && <ReplyProgress text={progress} />}
               </TerminalLive>}
@@ -378,10 +382,10 @@ export function TerminalChat({
         {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queuePaused &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
-        {blocked
+        {!decision && (blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
             extraAction={ready && terminalWritable && info.status?.kind !== 'auth' && <button type="button" className="qn-note-action" onClick={onInline}>{t('在此处理')}</button>} />
-          : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />}
+          : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />)}
         {unsupportedCommand && !commands.hasMatches && !composing && !state?.skillsLoading && !blocked && !state?.notice && <Note message={t('请在终端中输入命令。')}
           actionLabel={t('转到终端')} onAction={onTerminal} />}
         {commands.menu}

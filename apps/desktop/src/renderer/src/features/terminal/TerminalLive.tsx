@@ -1,6 +1,7 @@
 import { t, type TerminalChatState } from '@qn/codex-client'
 import { Check, SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { TerminalDecision } from './TerminalDecision'
 import './terminalLive.css'
 
 // 按本端连续等待的时间提示，避免用远端时间戳或历史消息的时间推断卡住。
@@ -18,15 +19,18 @@ function WaitingForReply({ onTerminal, children }: { onTerminal: () => void; chi
 }
 
 /** 两端共享的瞬时内容，不写入会话历史，也不参与搜索。 */
-export function TerminalLive({ state, onTerminal, onCloseSide, children }: {
+export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, children }: {
   state: TerminalChatState | null
   onCloseSide?: () => void
+  onRespond?: (value: string) => void
   onTerminal: () => void
   children?: ReactNode
 }) {
   const [hidden, setHidden] = useState(false)
   if (!state) return null
   const { preview, panel } = state
+  if (state.decision && onRespond) return <TerminalDecision decision={state.decision} busy={state.sending}
+    onTerminal={onTerminal} onRespond={onRespond} />
   if (panel) {
     const action = panel.kind === 'permission' ? t('在终端审批')
       : panel.kind === 'question' ? t('在终端回答') : t('前往终端')

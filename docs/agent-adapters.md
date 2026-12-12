@@ -56,7 +56,8 @@ SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true
 - **启动**：server 按 §7 的规则解析可执行文件，在登录 Shell 里运行 CLI，Windows 用 PowerShell 的 `&` 调用。普通终端在 CLI 退出后回到 Shell。可使用 CLI 的公开命令行参数和 `-c` 一类只作用于本进程的配置覆盖，常用的有：Claude [`--session-id`、`--resume`、`--fork-session`](https://code.claude.com/docs/en/cli-reference)，Codex `resume`、`fork` 子命令，pi `--session-id`、`--session`、`--fork`。配置目录沿用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`。
 - **自动化输入（适度开放）**：终端是 CLI 的普通交互界面，QingCode 可以为便利功能向 CLI 写入输入，例如把用户选中或指定的内容填入输入框、发送切换目录或查询状态的斜杠命令（如 `/cd`、`/pwd`、`/status`，以及预热领取时续接原会话的 `/resume <会话 id>`）、在 QingCode 专用空目录里确认目录信任提示。用户可见的提示词默认只填入不提交，由用户按回车；用户明确发起的功能（如一键继续、定时任务）可以代为提交。
 - **Claude 终端聊天的模型与强度**：仅在用户发起 `/model <ID>` 或 `/effort` 且原会话、发送 ID、输入版本和空闲 Hook 均有效时，根据同一 PTY 的面板回显响应用户点选。强度只选择本次会话，模型保存范围遵循 CLI 自身行为。重读历史须由用户确认。审批、提问、接管、超时或面板不明时停止发键，保持聊天布局。
-- **Claude 终端临时提问**：两端在主会话 Hook 确认空闲时可按用户明确提交的 [`/btw 问题`](https://code.claude.com/docs/en/commands) 在原 PTY 单行提问。本项目启用版本为 2.1.331 及以上。只读本次面板，点击关闭时再核对发送 ID、输入版本、空闲 Hook 和面板。仅允许一次 Esc，不代选历史或分支。审批、提问和回退复用原终端，由用户自行操作。
+- **Claude 终端临时提问**：两端在主会话 Hook 确认空闲时可按用户明确提交的 [`/btw 问题`](https://code.claude.com/docs/en/commands) 在原 PTY 单行提问。本项目启用版本为 2.1.331 及以上。只读本次面板，点击关闭时再核对发送 ID、输入版本、空闲 Hook 和面板。仅允许一次 Esc，不代选历史或分支。回退范围仍由用户在原终端选择。
+- **Claude 终端聊天的审批与回答**：项目在 CLI 2.1.331 及以上启用。主会话 Hook、同一 PTY 已绘制的完整菜单与目标返回的 `decision` 一致时，用户可在聊天直接操作。每次操作核对会话、输入版本和输出序号。编号审批只发用户所点的编号，保留 CLI 的授权范围。无编号审批先移动光标，再由用户确认。自定义回答只在同一问题完整回显后提交。面板无法识别、过期或接管后不代选、不重试。Hook 始终返回空响应。登录和信任提示不提供卡片。
 - **自动化红线**：只要不触及以下两类，就不需要逐条审批。
   - 危险操作：代答工具审批或权限请求（R7），附带 `--dangerously-*`、`bypassPermissions` 一类放权参数，确认用户项目或用户主目录的信任提示，为放权改写 Agent 配置（R8）。
   - 鉴权：代发 `/login`、`/logout` 等认证命令、代答登录或账号选择提示，以及读写凭据（R1、R2、R12）。
@@ -133,7 +134,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 
 ## 6. 审批与权限
 
-- 审批请求原样透传：Codex 的 server request 与 decision 选项不改写含义，Claude 在原终端或经 SDK 的 `canUseTool` 交给用户；每个请求都必须能被拒绝。
+- 审批请求原样透传：Codex 的 server request 与 decision 选项不改写含义，Claude 在原终端、终端聊天卡片或经 SDK 的 `canUseTool` 交给用户；每个请求都必须能被拒绝。
 - 只能映射**Agent 原生支持**的决策；不支持的模式在界面置灰并说明，不在 QingCode 里模拟。
 - 默认权限：Codex 用其自身默认；Claude 由用户在 CLI 或 SDK 对话的权限选择器内切换。提升到 `acceptEdits`/`bypassPermissions`/Codex `danger-full-access` 必须用户在会话内显式选择，且在输入框区域常驻标识。
 - 多客户端（桌面+手机）同时在线时，"第一个响应生效"，不得由 server 代答。测试脚本（如 `test/claude-probe.mjs`）里的自动 accept 只允许存在于 `test/`，不得进入产品代码路径。

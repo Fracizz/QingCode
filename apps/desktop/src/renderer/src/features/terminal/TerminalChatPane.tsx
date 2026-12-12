@@ -65,6 +65,7 @@ type Props = {
   ready: boolean
   ptyWritable: boolean
   screen: () => string[] | null
+  screenSeq: () => number
   onShowTerminal: () => void
   onHandleHere?: () => void
   temporaryTerminal?: boolean
@@ -73,7 +74,7 @@ type Props = {
 }
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, onShowTerminal,
   onHandleHere, temporaryTerminal, status, welcome,
 }: Props) {
   const { termId } = info
@@ -175,6 +176,7 @@ export function TerminalChatPane({
   useEffect(() => {
     // 与终端一样向当前目标转发，参数里的终端与会话身份由控制器绑定。
     const rpc: TerminalChatRpc = {
+      screenSeq,
       subscribe: (receive) => on('server.evt', (event) => {
         if (event.targetId === targetId && event.name.startsWith('term.')) receive(event.name, event.payload)
       }),
@@ -194,7 +196,7 @@ export function TerminalChatPane({
       controller.current = null
       chat.dispose()
     }
-  }, [targetId, termId, sessionId, screen])
+  }, [targetId, termId, sessionId, screen, screenSeq])
 
   useEffect(() => {
     // 即使迅速重连，也不能把断线前的剩余按键写入恢复后的终端。
@@ -273,7 +275,8 @@ export function TerminalChatPane({
   const messageOptions = useMemo(() => (item: ItemView) => ({
     ...history.message(item), onOpenRewindMenu: history.rewind,
   }), [history])
-  const waitingForUser = state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question'
+  const decision = visible && ready && ptyWritable ? state?.decision : undefined
+  const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const fork = ready && AGENT_CAPABILITIES[agent].fork ? () => {
     const title = threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
       .find((thread) => thread.id === sessionId && thread.agent === agent)?.title
@@ -505,6 +508,7 @@ export function TerminalChatPane({
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
             {ready && <TerminalLive state={state} onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
+              onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
               onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
           </div>
         </SelectionLayer>

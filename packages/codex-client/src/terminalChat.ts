@@ -1,3 +1,4 @@
+import { customAnswerEcho, decisionValueAllowed, terminalDecision, type TerminalDecisionView } from './terminalDecision'
 import { ChatQueue } from './terminalQueue'
 import { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalLiveText, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { t, translateMessage } from '../../protocol/src/i18n'
@@ -20,6 +21,7 @@ import { terminalPermissionLabel, terminalPermissionMode, terminalPermissionMode
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
 export type TerminalChatRpc = {
+  screenSeq?(): number
   queue?(params: TerminalQueueParams): Promise<TerminalQueueSnapshot>
   queueDelivered?(images: string[]): void
   subscribe?(listener: (name: string, payload: unknown) => void): () => void
@@ -33,6 +35,7 @@ export type TerminalChatState = {
   subagents?: TerminalSubagent[]
   preview?: string
   panel?: TerminalPanel
+  decision?: TerminalDecisionView
   delivery?: TerminalDelivery
   model?: string
   modelIds?: boolean
@@ -174,6 +177,7 @@ export type TerminalChatController = {
   pickCommand(choice: string): Promise<boolean>
   setPermissionMode(mode: TerminalPermissionMode): Promise<boolean>
   closeSideQuestion?(): Promise<void>
+  respond?(decision: TerminalDecisionView, value: string): Promise<void>
   stop(): Promise<void>
   earlier(): Promise<void>
   loadSkills?(): Promise<void>
@@ -291,8 +295,12 @@ export function createTerminalChat(
     // CLI 的模式选择早于 PermissionRequest。看到完整面板就暂停排队，下一次回读再恢复可写性。
     const deciding = panel?.kind === 'mode' || panel?.kind === 'permission' || panel?.kind === 'question'
     if (deciding) pauseQueue()
+    const samePanel = panel && panel.kind === state.panel?.kind && panel.text === state.panel.text
+    const decision = deciding && latest?.decision && rpc.screenSeq?.() === latest.decision.seq
+      ? terminalDecision(panel, latest) : undefined
     update({ preview: deciding ? undefined : preview,
-      panel: panel && panel.kind === state.panel?.kind && panel.text === state.panel.text ? state.panel : panel,
+      decision: samePanel && decision && decision.revision === state.decision?.revision ? state.decision : decision,
+      panel: samePanel ? state.panel : panel,
       ...(deciding ? { working: false, blocked: true, writable: false, canQueue: false, canSteer: false, canInsert: false } : {}) })
     if (frame && frame !== preview) scheduleSample()
   }
@@ -305,6 +313,57 @@ export function createTerminalChat(
       const lines = screen()
       if (lines) sample(lines)
     }, state.working ? 50 : 100)
+  }
+
+  async function respond(view: TerminalDecisionView, value: string) {
+    if (disposed || !visible || state.sending || !state.blocked || state.decision !== view ||
+        !decisionValueAllowed(view, value) || !latest?.decision || latest.revision !== view.revision) return
+    const original = state.panel
+    const current = generation
+    const valid = () => !disposed && visible && generation === current
+    const status = latest.status
+    const gate = latest.decision
+    const sendId = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    const write = (text: string, revision: string, decisionSeq: number) =>
+      rpc.input({ ...binding, action: 'respond', sendId, revision, decisionSeq, text })
+    // 同一张卡片是一次操作。终端回放未完成、另一端已选或页面切走时不补发。
+    if (!original || readTerminalPanel(screen() ?? [], status)?.text !== original.text || rpc.screenSeq?.() !== gate.seq) {
+      actionError = t('未确认本次操作，请核对最新面板。')
+      await refresh()
+      return
+    }
+    if (gate.kind === 'binary' && (value === 'yes' || value === 'no')) {
+      if (view.options.find((item) => item.selected)?.value === value) return
+      value = value === 'yes' ? 'down' : 'up'
+    }
+    if (view.review && value === 'confirm') value = 'next'
+    pauseQueue()
+    actionError = null
+    update({ sending: true, error: null })
+    try {
+      const result = await write(value, view.revision, gate.seq)
+      if (value.startsWith('text:')) {
+        const deadline = Date.now() + 3500
+        while (valid()) {
+          await delay(60)
+          if (!valid()) return
+          const panel = readTerminalPanel(screen() ?? [], status)
+          const seq = rpc.screenSeq?.()
+          if (seq && seq > gate.seq && panel?.kind === 'question' && customAnswerEcho(original.text, panel.text, value.slice(5))) {
+            await write(view.multi ? 'up' : 'submitText', result.revision, seq)
+            break
+          }
+          if (Date.now() >= deadline) throw new Error()
+        }
+      }
+      // 等待 CLI 重绘，防止双击落在同一位置的下一项上。
+      await delay(200)
+    } catch {
+      if (valid()) actionError = t('未确认本次操作，请核对最新面板。')
+    } finally {
+      update({ sending: false, error: actionError })
+      if (valid()) await refresh()
+    }
   }
 
   async function closeSideQuestion() {
@@ -330,7 +389,7 @@ export function createTerminalChat(
   function clearLive() {
     clearTimeout(sampleTimer)
     sampleTimer = previousFrame = previewUser = liveCommand = priorReply = undefined
-    update({ preview: undefined, panel: undefined })
+    update({ preview: undefined, panel: undefined, decision: undefined })
   }
 
   function onEvent(name: string, payload: unknown) {
@@ -893,7 +952,7 @@ export function createTerminalChat(
       const command = 'effort' in setting ? '/effort' : setting.fastMode ? '/fast on' : '/fast off'
       return submit(command, { setting })
     },
-    closeSideQuestion,
+    closeSideQuestion, respond,
     pickCommand: (choice) => pickCommand(choice),
     setPermissionMode: (mode) => submit('', { permission: mode }),
     async stop() { await submit('', { stop: true }) },

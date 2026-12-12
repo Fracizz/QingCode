@@ -449,6 +449,7 @@ export class TerminalManager {
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
+      decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
@@ -461,6 +462,18 @@ export class TerminalManager {
   chatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
+    if (params.action === 'respond') {
+      // 同步刷出未下发的输出。任一端已操作、菜单改画或 CLI 正在登录时都不能消费旧卡片。
+      this.flush(term)
+      const root = term.program.root
+      const status = this.status(term)
+      if (root?.state === 'blocked' && (root.kind === 'auth' || (root.kind && root.kind !== status?.kind && status?.state === 'blocked'))) {
+        throw termError('params', '终端面板已变化，请重新查看')
+      }
+      const result = chat.input(params, status, (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+      this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
+      return result
+    }
     if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
@@ -660,6 +673,7 @@ export class TerminalManager {
         // 运行中发送采用具备原生队列操作的 CLI 版本，版本未知只提供本地排队。
         claudeVersionReaches(version, '2.1.275') === true,
         AGENT_CAPABILITIES.claude.terminalSideQuestion && claudeVersionReaches(version, '2.1.331') === true,
+        AGENT_CAPABILITIES.claude.terminalChatDecisions && claudeVersionReaches(version, '2.1.331') === true,
       ) } : {}),
       hookLease,
       statusKey: '',
