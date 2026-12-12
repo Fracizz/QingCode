@@ -1,5 +1,3 @@
-import { appendDictation } from '@qn/codex-client/browser/voice'
-import { DictationButton } from './DictationButton'
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
@@ -642,8 +640,6 @@ export function Composer({
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
-            {!disabled && !sending && !picking && !imeActive && <DictationButton key={draftKey}
-              onInsert={(value) => onChangeText(appendDictation(text, value))} />}
             {trailing}
             {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
               onChange={(event) => {

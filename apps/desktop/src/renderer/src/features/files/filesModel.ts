@@ -1,8 +1,8 @@
 import type { FsReadResult } from '@qn/protocol'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
-import { isHtmlPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
+import { isHtmlPath, isMarkdownPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
 import type { OpenDiffRequest, OpenRequest } from '../workspace/openers'
-import { basename, dirname, fileKind } from './fileLinks'
+import { basename, dirname } from './fileLinks'
 import { applyDiskText, type Eol } from './editModel'
 
 export type TabStatus = 'loading' | 'ready' | 'error'
@@ -105,7 +105,7 @@ export function createTab(req: OpenRequest, id: string): Tab {
     truncated: false,
     binary: false,
     diff: '',
-    view: req.kind === 'file' && !req.line && (fileKind(req.path) === 'markdown' || isHtmlPath(req.path) || isMermaidPath(req.path))
+    view: req.kind === 'file' && (isMarkdownPath(req.path) || (!req.line && (isHtmlPath(req.path) || isMermaidPath(req.path))))
       ? 'preview' : 'source',
   }
   if (req.kind === 'file') {
@@ -144,15 +144,15 @@ export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): Ups
   if (!existing) return { tabs: [...tabs, incoming], id: incoming.id, created: true, retry: false }
   // 错误态且有本地改动时不重试读取，避免重新打开同一文件丢掉未保存编辑。
   const retry = existing.status === 'error' && !existing.dirty
-  // 普通打开保留已打开标签的视图，行号与显式预览引用按入口切换。
-  let view = existing.view
-  if (incoming.line) view = 'source'
-  else if (forcePreview && incoming.kind === 'file' && incoming.view === 'preview') view = 'preview'
+  // 重新打开 Markdown 时使用预览。标签切换由 activate 处理，保留用户手动选择的视图。
+  const markdown = incoming.kind === 'file' && isMarkdownPath(incoming.path)
+  const view = markdown || incoming.line !== undefined || (forcePreview && incoming.view === 'preview')
+    ? incoming.view : existing.view
   const merged: Tab = {
     ...existing,
     view,
     cwd: incoming.cwd ?? existing.cwd,
-    ...(incoming.line !== undefined ? {
+    ...(markdown || incoming.line !== undefined ? {
       line: incoming.line,
       column: incoming.column,
       locationRequestId: incoming.locationRequestId,

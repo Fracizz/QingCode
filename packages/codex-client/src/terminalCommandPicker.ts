@@ -61,13 +61,19 @@ export function terminalScreenEffort(lines: string[], purpose: 'display' | 'conf
   const bottom = lines.findLastIndex((line) => /^─{8,}$/u.test(line.trim()))
   const top = lines.findLastIndex((line, i) => i < bottom && /^─{8,}$/u.test(line.trim()))
   if (top < 1 || !lines[top + 1]?.trim().startsWith('❯')) return
-  const badge = /^[○◐●◉◈] (low|medium|high|xhigh|max) · \/effort$/u.exec(lines[top - 1]!.trim())
+  // 窄屏可能把 /effort 折到下一行，只检查紧贴输入框的这两行。
+  const badgePattern = /^[○◐●◉◈]\s+(low|medium|high|xhigh|max)\s+·\s+\/effort$/u
+  const badgeRows = lines.slice(Math.max(0, top - 2), top).map((line) => line.trim())
+  const badge = badgePattern.exec(badgeRows.at(-1)!) ?? badgePattern.exec(badgeRows.join(' '))
   if (badge) return badge[1]
   // 横幅只说明启动时的设置，不能确认新的选择或覆盖之后手动切换的值。
   if (purpose === 'confirmation' || lines.slice(0, top).some((line) => /^\s*❯\s*\/(?:effort|model)\b/u.test(line))) return
   const title = lines.findIndex((line) => /^[\s\u2580-\u259f]*Claude Code v\d+\.\d+\.\d+\s*$/u.test(line))
   if (title < 0 || title > 3) return
-  return /^[\s\u2580-\u259f]*(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)? with (low|medium|high|xhigh|max) effort(?:\s+·|\s*$)/u.exec(lines[title + 1] ?? '')?.[1]
+  const bannerPattern = /^(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)? with (low|medium|high|xhigh|max) effort(?:\s+·|\s*$)/u
+  const banner = lines.slice(title + 1, Math.min(title + 4, top))
+    .map((line) => line.replace(/^[\s\u2580-\u259f]*/u, '').trimEnd())
+  return (bannerPattern.exec(banner[0] ?? '') ?? bannerPattern.exec(banner.join(' ')))?.[1]
 }
 
 /** 只用最后一次命令紧接的回显，不能用别名或选择动作推断实际生效值。 */

@@ -1,9 +1,10 @@
 import { Image } from 'lucide-react'
-import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, previewSandboxFile, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
+import { addMarkdownSourceLines, markdownSourceStart, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageLink } from './MessageLink'
@@ -130,14 +131,16 @@ function InlineCodeText({ text, actions }: { text: string; actions: FileActions 
   return preview || linked ? text : <PathText text={text} actions={actions} />
 }
 
-function MarkdownPre({ children }: { children?: ReactNode }) {
+const MarkdownPre: NonNullable<Components['pre']> = ({ children, node, ...props }) => {
   const preview = useContext(MarkdownPreviewContext)
   const child = Children.toArray(children)[0]
   if (!preview && isValidElement<{ className?: string; children?: ReactNode }>(child) &&
     child.props.className?.toLowerCase() === 'language-mermaid' && typeof child.props.children === 'string') {
-    return <MermaidBlock code={child.props.children} />
+    const diagram = <MermaidBlock code={child.props.children} />
+    return node?.properties[markdownSourceStart] === undefined ? diagram
+      : <div data-qn-source-start={node.position?.start.line} data-qn-source-end={node.position?.end.line}>{diagram}</div>
   }
-  return <pre className="qn-pre">{children}</pre>
+  return <pre {...props} className="qn-pre">{children}</pre>
 }
 
 function markdownComponents(actions: FileActions | null, interactiveTables: boolean): Components {
@@ -181,9 +184,9 @@ function markdownComponents(actions: FileActions | null, interactiveTables: bool
     ...(interactiveTables ? {
       table: ({ children }) => <MessageTable>{children}</MessageTable>,
     } : {
-      table: ({ children }) => (
+      table: ({ children, node: _node, ...props }) => (
         <div className="overflow-x-auto">
-          <table className="my-2 w-full border-collapse text-xs">{children}</table>
+          <table {...props} className="my-2 w-full border-collapse text-xs">{children}</table>
         </div>
       ),
       th: ({ children }) => <th className="border border-qn-divider px-2 py-1 text-left">{children}</th>,
@@ -196,22 +199,23 @@ const remarkPlugins = [remarkGfm]
 const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
-const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, tree, preview }: {
+const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, tree, preview, showSourceLines }: {
   text: string
   components: Components
   actions: FileActions | null
   tree?: MarkdownTree | null
   preview?: boolean
+  showSourceLines?: boolean
 }) {
   const blockComponents = useMemo<Components>(() => {
     if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
     return {
       ...components,
-      p: ({ children, node }) => {
+      p: ({ children, node, ...props }) => {
         const reference = visualizeReferenceInParagraph(text, node?.position)
-        if (!reference) return <p>{children}</p>
+        if (!reference) return <p {...props}>{children}</p>
         const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
-        return <p>{actions
+        return <p {...props}>{actions
           ? <MessageLink link={{ kind: 'file', path: reference.path, open: () => actions.openFile({ path: reference.path }) }}>{label}</MessageLink>
           : label}</p>
       },
@@ -220,7 +224,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, t
   if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
   return (
     <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents} urlTransform={urlTransform}
-      rehypePlugins={tree ? [markdownTreePlugin(tree)] : undefined}>
+      rehypePlugins={[...(tree ? [markdownTreePlugin(tree)] : []), ...(showSourceLines ? [addMarkdownSourceLines] : [])]}>
       {tree ? '' : text}
     </ReactMarkdown>
   )
@@ -236,10 +240,11 @@ function StreamingMarkdown({ blocks: { settled, tail }, components, actions }: {
 }
 
 /** 流式只格式化短块，长回复完成时在 Worker 中恢复整篇 Markdown 的语义。 */
-export const Markdown = memo(function Markdown({ text, streaming, interactiveTables = true }: {
+export const Markdown = memo(function Markdown({ text, streaming, interactiveTables = true, sourceLocation }: {
   text: string
   streaming: boolean
   interactiveTables?: boolean
+  sourceLocation?: { line: number; container: RefObject<HTMLDivElement | null> }
 }): ReactNode {
   const actions = useContext(FileActionsContext)
   const previous = useRef<MarkdownPreview>(undefined)
@@ -252,6 +257,8 @@ export const Markdown = memo(function Markdown({ text, streaming, interactiveTab
   const needsWorker = !streaming && long && !keepBlocks
   const preview = streaming || (needsWorker && parsed?.text !== text)
   const useBlocks = blocks && (preview || keepBlocks)
+  const { line, container } = sourceLocation ?? {}
+  const locatedText = line && !preview ? text : null
   useEffect(() => {
     if (!needsWorker) return
     let active = true
@@ -260,13 +267,17 @@ export const Markdown = memo(function Markdown({ text, streaming, interactiveTab
     })
     return () => { active = false }
   }, [needsWorker, text])
+  useEffect(() => {
+    if (locatedText !== null && line && container) scrollToMarkdownLine(container.current, line)
+  }, [container, line, locatedText])
   const components = useMemo(() => markdownComponents(actions, interactiveTables), [actions, interactiveTables])
   return (
     <ImagePreviewGroup>
       <MarkdownPreviewContext.Provider value={preview}>
         {useBlocks ? <StreamingMarkdown blocks={blocks} components={components} actions={actions} />
           : preview ? <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
-          : <MarkdownBlock text={text} components={components} actions={actions} tree={needsWorker ? parsed?.tree : undefined} />}
+          : <MarkdownBlock text={text} components={components} actions={actions} tree={needsWorker ? parsed?.tree : undefined}
+              showSourceLines={line !== undefined} />}
       </MarkdownPreviewContext.Provider>
     </ImagePreviewGroup>
   )

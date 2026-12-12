@@ -238,6 +238,23 @@
   font-size: 13px;
 }
 
+.qn-composer-effort {
+  flex-shrink: 0;
+  border-inline-start: 1px solid var(--color-qn-divider);
+  padding-inline-start: 5px;
+  color: var(--color-qn-text);
+  font-weight: 600;
+}
+
+.qn-composer-model > .qn-button:disabled:has(.qn-composer-effort) {
+  opacity: 1;
+  color: var(--color-qn-muted);
+}
+
+.qn-composer-model > .qn-button:disabled:has(.qn-composer-effort)::before {
+  background: var(--color-qn-composer);
+}
+
 .qn-access-chip {
   flex-shrink: 0;
   width: 36px;

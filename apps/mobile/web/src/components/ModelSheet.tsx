@@ -126,9 +126,12 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     close()
     void terminal.setOption(setting)
   }
-  const { name, effort, tooltip } = choices
-    ? { name: choices.label, effort: effortLabel(terminal?.effort), tooltip: choices.tooltip }
+  const { name, effort } = choices
+    ? { name: choices.label, effort: effortLabel(currentEffort) }
     : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
+  const effortText = effort || (terminal?.model && terminal.effortPicker ? t('待识别') : '')
+  const modelDescription = [choices?.tooltip ?? name, effortText && `${t('推理强度')} · ${effortText}`, selectedSpeed?.label]
+    .filter(Boolean).join(' · ')
   const close = () => {
     setOpen(false)
     setQuery('')
@@ -143,7 +146,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   return (
     <div className="qn-composer-model">
       <Button variant="ghost" onClick={() => setOpen(true)}
-        disabled={terminal?.disabled} aria-label={terminal ? t('切换模型') : t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={tooltip}>
+        disabled={terminal?.disabled} aria-label={terminal ? t('切换模型') : t('选择模型与推理强度')}
+        aria-description={modelDescription} aria-haspopup="dialog" aria-expanded={open} title={modelDescription}>
         {loading && models.length === 0 && <LoadingIcon size={13} />}
         {(terminal?.fastMode || (selectedSpeed && selectedSpeed.boltCount > 0)) && (
           <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
@@ -156,8 +160,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
           </span>
         )}
         {/* 窄屏只截断模型名，推理强度始终可见。 */}
-        <span className="truncate">{name}</span>
-        {effort && <span className="shrink-0">· {effort}</span>}
+        <span className="min-w-0 truncate">{name}</span>
+        {effortText && <span className="qn-composer-effort">{effortText}</span>}
         <ChevronDown size={14} className="shrink-0" aria-hidden />
       </Button>
       {open && (
@@ -170,6 +174,35 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                 <p className="mb-2 break-words text-sm text-qn-muted">{t('当前终端模型为 {model}。', { model: choices.tooltip })}</p>
               )}
               {eventsConnected && !loading && error && <Note tone="error" message={error} actionLabel={t('重试')} onAction={retryModels} />}
+              {efforts.length > 0 && (
+                <div className="mb-3">
+                  <div className="qn-label">{t('推理强度')}</div>
+                  <div className={efforts.length > 6 ? 'qn-segment qn-efforts' : 'qn-segment'}
+                    role="radiogroup" aria-label={t('推理强度')}>
+                    {efforts.map((effort) => {
+                      const active = effort.value === currentEffort
+                      return (
+                        <button
+                          key={effort.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => {
+                            if (!terminal) setPrefs(targetId, agent, { ...prefs, effort: effort.value })
+                            else if (!active) apply({ effort: effort.value })
+                          }}
+                        >
+                          {effortLabel(effort.value)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {currentEffort && effortHint(currentEffort) && (
+                    <p className="qn-hint text-qn-muted">{effortHint(currentEffort)}</p>
+                  )}
+                </div>
+              )}
+
               {searchable && (
                 <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
               )}
@@ -199,35 +232,6 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                       </button>
                     )
                   })}
-                </div>
-              )}
-
-              {efforts.length > 0 && (
-                <div className="mb-3">
-                  <div className="qn-label">{t('推理强度')}</div>
-                  <div className={efforts.length > 6 ? 'qn-segment qn-efforts' : 'qn-segment'}
-                    role="radiogroup" aria-label={t('推理强度')}>
-                    {efforts.map((effort) => {
-                      const active = effort.value === currentEffort
-                      return (
-                        <button
-                          key={effort.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => {
-                            if (!terminal) setPrefs(targetId, agent, { ...prefs, effort: effort.value })
-                            else if (!active) apply({ effort: effort.value })
-                          }}
-                        >
-                          {effortLabel(effort.value)}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  {currentEffort && effortHint(currentEffort) && (
-                    <p className="qn-hint text-qn-muted">{effortHint(currentEffort)}</p>
-                  )}
                 </div>
               )}
 

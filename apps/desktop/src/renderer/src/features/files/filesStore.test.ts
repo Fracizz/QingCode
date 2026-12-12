@@ -46,12 +46,13 @@ it('两个视图共用标签和未保存文本，文件视图不会撑开对话�
   useFiles.getState().edit(tab.id, 'draft')
   useFiles.getState().activate(tab.id)
   expect(useFiles.getState().open).toBe(false)
+  expect(useFiles.getState().tabs[0]?.view).toBe('source')
   useDock.getState().setView('chat')
   openFile(location)
   const state = useFiles.getState()
   expect(state.open).toBe(true)
   expect(state.tabs).toHaveLength(1)
-  expect(state.tabs[0]).toMatchObject({ view: 'source', content: 'draft', dirty: true })
+  expect(state.tabs[0]).toMatchObject({ id: tab.id, view: 'preview', content: 'draft', dirty: true })
 })
 
 it('文件视图收起后，快速打开同一文件会显示已有标签和未保存文本', async () => {

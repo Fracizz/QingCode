@@ -1,4 +1,4 @@
-import { basename, extname, isImagePath } from '@qn/codex-client'
+import { basename, extname, isImagePath, isMarkdownPath } from '@qn/codex-client'
 import { normalizeLang } from '../../lib/highlight'
 
 export {
@@ -8,11 +8,9 @@ export {
 
 export type FileKind = 'image' | 'markdown' | 'text'
 
-const MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.mdx'])
-
 export function fileKind(path: string): FileKind {
   if (isImagePath(path)) return 'image'
-  if (MARKDOWN_EXTS.has(extname(path).toLowerCase())) return 'markdown'
+  if (isMarkdownPath(path)) return 'markdown'
   return 'text'
 }
 

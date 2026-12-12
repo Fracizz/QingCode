@@ -398,7 +398,7 @@ export function createTerminalChat(
       }
       // 旧 daemon 的 writable 不含待确认状态。版本未改变时禁止重复提交或切权限。
       const prompt = claudePrompt(lines)
-      if (lines && prompt === '' && idle && !page.effort && !effort) effort = terminalScreenEffort(lines)
+      if (lines && prompt !== null && idle && !page.effort && !effort) effort = terminalScreenEffort(lines)
       // 引导不一定触发提交 Hook。等待入队记录期间不能再次引导，但仍允许用户主动停止。
       const awaitingHook = unconfirmed?.revision === page.revision && unconfirmed.check.sendId !== page.submitted &&
         !(working && unconfirmed.check.sendId === page.steerId)

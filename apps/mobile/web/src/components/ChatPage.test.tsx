@@ -350,7 +350,7 @@ it('手机 /model 复用模型列表，模型按钮随速度档位显示对应�
       await act(() => speeds[index]!.click())
       expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(index === 1 ? 1 : 0)
       expect(trigger.querySelectorAll('svg.qn-ultrafast-icon')).toHaveLength(index === 2 ? 1 : 0)
-      expect(trigger.getAttribute('aria-description')).toBe(speeds[index]!.textContent)
+      expect(trigger.getAttribute('aria-description')?.split(' · ').at(-1)).toBe(speeds[index]!.textContent)
     }
   } finally {
     await act(() => root.unmount())

@@ -1,5 +1,3 @@
-import { appendDictation } from '@qn/codex-client/browser/voice'
-import { DictationButton } from './DictationButton'
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
@@ -490,9 +488,6 @@ export function Composer({
               {model}
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
-              {!disabled && !sending && !imeActive && <DictationButton
-                key={JSON.stringify([targetId, root, agent, threadId, sideScope?.key])}
-                onInsert={(text) => onChange(appendDictation(value, text))} />}
               {trailing}
               {attach?.onAddFiles && (
                 <>

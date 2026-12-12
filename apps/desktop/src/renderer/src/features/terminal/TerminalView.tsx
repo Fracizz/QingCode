@@ -1,6 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, MessagesSquare, ScanText, Search, SquarePen, SquareTerminal, Workflow, X } from 'lucide-react'
+import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns2, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, MessagesSquare, ScanText, Search, SquarePen, SquareTerminal, Workflow, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -350,13 +350,17 @@ export default function TerminalView({
       {visible && focused && actionsHost && createPortal(<>
         {chatKey && agent && <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
-            <div className="flex shrink-0 items-center rounded-md border border-qn-border p-0.5" role="group"
+            <div className="qn-segment flex shrink-0 items-center gap-0.5 !p-0.5" role="group"
               aria-label={t('终端视图')} data-qn-tip={t('右键设置此目标机的默认视图')}>
-              {(['chat', 'terminal', 'split'] as const).map((view) => (
+              {([
+                ['chat', MessagesSquare, t('聊天')],
+                ['terminal', SquareTerminal, t('终端')],
+                ['split', Columns2, t('双窗')],
+              ] as const).map(([view, Icon, label]) => (
                 <button key={view} type="button" aria-pressed={selectedView === view}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => showView(view)}
-                  className="rounded px-1.5 py-0.5 text-ui-xs text-qn-muted hover:bg-qn-hover focus-visible:outline-qn-outline-hover aria-pressed:bg-qn-hover aria-pressed:text-qn-text">
-                  {view === 'chat' ? t('聊天') : view === 'split' ? t('双窗') : t('终端')}
+                  className="inline-flex min-h-6 items-center gap-1 whitespace-nowrap px-1.5 text-ui-xs hover:bg-qn-hover focus-visible:outline-qn-outline-hover">
+                  <Icon size={13} aria-hidden />{label}
                 </button>
               ))}
             </div>
