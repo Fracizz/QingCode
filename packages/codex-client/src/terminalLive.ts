@@ -105,6 +105,13 @@ function autoModePanel(lines: string[], working: boolean): TerminalPanel | undef
 
 function decision(lines: string[], kind: 'permission' | 'question'): TerminalPanel | undefined {
   const selected = lines.findLastIndex((line) => /^\s*❯\s*\d+[.)]\s/u.test(textOnly(line)))
+  if (selected < 0 && kind === 'question') {
+    const start = lines.findLastIndex((line) => divider.test(line))
+    const rows = lines.slice(start + 1).map(textOnly).filter((line) => line.trim())
+    const text = rows.join('\n').trim()
+    if (start >= 0 && /^Ask\s/u.test(text) && text.length <= 4096 &&
+        /❯\s+Submit\s+enter to confirm · esc to cancel$/iu.test(text)) return { kind, text }
+  }
   if (selected < 0) return
   const start = lines.findLastIndex((line, i) => i < selected && (divider.test(line) || /^\s*╭─+/u.test(line)))
   if (start < 0 || lines.length - start > 60) return
@@ -112,7 +119,7 @@ function decision(lines: string[], kind: 'permission' | 'question'): TerminalPan
   if (body.some((line) => /^\s*❯(?!\s*\d+[.)])/u.test(line)) ||
     body.filter((line) => /^\s*(?:❯\s*)?\d+[.)]\s/u.test(line)).length < 2) return
   const text = body.join('\n').trim()
-  if (text.length <= 4096 && /[?？]|Enter to (?:confirm|select|submit)/iu.test(text)) return { kind, text }
+  if (text.length <= 4096 && /[?？]|Enter to (?:confirm|select|submit)|space to toggle/iu.test(text)) return { kind, text }
 }
 
 /** 只读当前面板。普通审批与提问需阻塞 Hook，Auto 模式的完整面板可能先于阻塞事件出现。 */

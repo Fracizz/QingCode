@@ -59,9 +59,9 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 在 CLI 内展示。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
 | 引导（steer） | ◐ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ✗ | ✓ | ✓ | pi 扩展触发或队列续跑显示为独立轮次。 |
-| 审批 | ◐ | ✓ | — | Claude 在终端使用原生审批，SDK 使用审批卡片。pi 扩展可把命令确认为提问。 |
+| 审批 | ◐ | ✓ | — | Claude 支持原生审批、终端聊天审批卡片和 SDK 审批卡片。pi 扩展可把命令确认为提问。 |
 | pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
-| Agent 提问 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 提问卡片回答，pi 使用扩展对话框。 |
+| Agent 提问 | ◐ | ✓ | ✓ | Claude 支持原终端、终端聊天和 SDK 提问卡片，pi 使用扩展对话框。 |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
 | QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
@@ -79,6 +79,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 原生斜杠命令列表 | ◐ | ◐ | ✓ | Claude 终端聊天内置常用命令，SDK 从活动会话读取命令，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
 | 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。此视图不启动 SDK。 |
+| 终端聊天审批与回答（`terminalChatDecisions`） | ◐ | — | — | 本项目对 CLI 2.1.331 及以上启用。需有 `term.chatRead.decision` 且主会话 Hook 和当前可见菜单匹配。支持用户点选工具审批、Auto 模式提示、AskUserQuestion 单选、多选、切题、提交和自定义回答。MCP elicitation、子任务和未识别的界面由用户在 CLI 操作。 |
 | 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。客户端可从同一 PTY 展示短暂回复预览和用户主动打开的命令面板，历史始终取自会话文件。 |
 | 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。发送前先追读到文件末尾。旧目标、首条消息前尚无记录或 CLI 正在写半行时只确认提交。 |
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅空闲时直接提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。 |
@@ -101,7 +102,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 
 ## 3. 交互请求的映射
 
-结构化对话的提问类请求走以下方法。Claude 终端聊天可临时展开原终端，由用户在 CLI 中回答，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
+结构化对话的提问类请求走以下方法。Claude 终端聊天通过 `term.chatInput` 的 `respond` 动作将用户的选择送到原 PTY，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
 
 | 来源 | 请求 | 跳过或拒绝时的回复 |
 |---|---|---|

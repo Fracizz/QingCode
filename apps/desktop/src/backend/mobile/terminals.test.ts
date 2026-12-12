@@ -254,6 +254,9 @@ it('手机终端聊天沿用终端授权，项目路径和参数由网关限定'
   await expect(mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)).rejects.toMatchObject({ code: 'terminal_disabled' })
   mobile.setEnabled(true)
   await expect(mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, termId: 'unknown' })).rejects.toMatchObject({ code: 'forbidden' })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'respond', decisionSeq: 7, text: '2', revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'respond', decisionSeq: 7, text: '2', revision: 'r', sendId: 'u' } })
   await mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo' } })

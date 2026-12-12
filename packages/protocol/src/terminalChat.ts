@@ -58,6 +58,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   commandPicker?: boolean
   rewindPicker?: boolean
   sideQuestion?: boolean
+  /** 只允许操作已经由本端 xterm 绘制完成的同一帧。 */
+  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary'; seq: number }
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
@@ -88,7 +90,8 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */
 export type TerminalChatInputParams = Binding & {
   revision: string
-  action: 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'cyclePermission' | TerminalCommandPickerAction
+  decisionSeq?: number
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }

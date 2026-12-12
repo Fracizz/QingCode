@@ -6,6 +6,7 @@ import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, 
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
+import { ClaudeDecision } from './claudeDecision'
 import { CommandPicker, isPickerAction } from './commandPicker'
 import { parseTermId, termError, MAX_WRITE_BYTES } from './logic'
 
@@ -35,10 +36,14 @@ export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParam
 
 export function parseChatInput(p: Record<string, unknown>): TerminalChatInputParams {
   const binding = parseChatRead(p)
-  const { action, revision, sendId, text } = p
+  const { action, revision, sendId, text, decisionSeq } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
+      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
+  if (action === 'respond') {
+    if (typeof decisionSeq !== 'number' || !Number.isSafeInteger(decisionSeq) || decisionSeq <= 0) invalid()
+    return { ...binding, action, revision, sendId, text, decisionSeq }
+  }
   return { ...binding, action, revision, sendId, text }
 }
 
@@ -83,7 +88,11 @@ export class ClaudeTerminalChat {
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
-  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false, readonly sideQuestion = false) {}
+  readonly decision?: ClaudeDecision
+  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false,
+    readonly sideQuestion = false, decisions = false) {
+    if (decisions) this.decision = new ClaudeDecision()
+  }
 
   // 仅由管理器传入本次绑定目录扫描结果，不能信任客户端传入的技能名、路径或目录。
   bindSkills(entries: TerminalChatSkill[]): void {
@@ -123,6 +132,7 @@ export class ClaudeTerminalChat {
   }
 
   takeOver(): void {
+    this.decision?.reset()
     this.fastMode = { at: Date.now() }
     this.setEffort()
     this.invalidate()
@@ -177,11 +187,15 @@ export class ClaudeTerminalChat {
     this.tail = combined.slice(1 - marker.length)
     if (this.picker?.expired) this.picker = undefined
     this.picker?.observe(text)
+    this.decision?.observe(text)
     return text
   }
 
   hook(event: ClaudeHookEvent): void {
     this.releaseStaleSteer()
+    if ((event.sessionId && event.sessionId !== this.confirmed) ||
+        (event.agentId && (event.name === 'PermissionRequest' || event.toolName === 'AskUserQuestion'))) this.decision?.reset()
+    else this.decision?.hook(event)
     // 子任务也可能向用户提问。即使两次客户端轮询之间已处理完，也不能接着代发。
     if (event.name === 'PermissionRequest' || event.name === 'Elicitation' ||
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
@@ -219,7 +233,17 @@ export class ClaudeTerminalChat {
     this.queueTurn = event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
   }
 
-  input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void) {
+  input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void, seq?: number) {
+    if (p.action === 'respond') {
+      const gate = seq && this.decision?.current(status, seq)
+      if (!gate || this.ended || this.confirmed !== p.sessionId || !this.acceptsNewInput || p.revision !== this.revision) invalid()
+      const bytes = this.decision?.consume(p, gate)
+      if (!bytes) invalid()
+      this.invalidate()
+      const revision = this.revision
+      write(bytes)
+      return { revision }
+    }
     this.releaseStaleSteer()
     const insert = p.action === 'insert'
     const stop = p.action === 'stop' || insert

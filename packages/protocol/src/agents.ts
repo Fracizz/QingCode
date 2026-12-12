@@ -83,6 +83,7 @@ export type AgentCapabilities = {
   terminalRewindPicker?: boolean
   /** 在同一 CLI 临时提问，不开启结构化侧聊。 */
   terminalSideQuestion?: boolean
+  terminalChatDecisions?: boolean
   /** 仅在已确认的当前轮次提供终端聊天排队。 */
   terminalChatQueue?: boolean
   terminalSharedQueue?: boolean
@@ -110,7 +111,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
-    terminalRewindPicker: true, terminalSideQuestion: true,
+    terminalRewindPicker: true, terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalEffortPicker: true, terminalFastMode: true, terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalForkNameSince: '2.1.76',
   },

@@ -140,6 +140,7 @@ export default function TerminalView({
   useEffect(() => {
     if (chatVisible && !selection.visited) setSelection((current) => ({ ...current, visited: true }))
   }, [chatVisible, selection.visited])
+  const screenSeq = useCallback(() => session.current?.screenSeq?.() ?? 0, [])
   const readChatScreen = useCallback(() => session.current?.chatScreen() ?? null, [])
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
@@ -556,7 +557,7 @@ export default function TerminalView({
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               ready={ready} ptyWritable={status.writable && !status.attaching}
-              screen={readChatScreen} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
+              screen={readChatScreen} screenSeq={screenSeq} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />
           </div>

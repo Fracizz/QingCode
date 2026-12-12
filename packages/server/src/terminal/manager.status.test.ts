@@ -558,6 +558,43 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('审批需同一 Hook、输入版本和已渲染的输出序号。两端竞争、未刷出的新屏幕及手动接管后均不补发', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const hook = handlers[0]!
+    const pty = ptys[0]!
+    hook({ name: 'SessionStart', sessionId })
+    hook({ name: 'PermissionRequest', sessionId, toolName: 'Write' })
+    pty.emitData('Create file\rDo you want to create test.txt?\r❯ 1. Yes\r  2. No\rtab to amend · esc to cancel')
+    await vi.advanceTimersByTimeAsync(10)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const page = await read()
+    expect(page.decision?.kind).toBe('permission')
+    const p = { termId, sessionId, action: 'respond' as const, sendId: 'one', revision: page.revision, decisionSeq: page.decision!.seq, text: '2' }
+    for (const text of ['1\r', 'text:hello', 'confirm', '0', 'stay', 'submitText']) {
+      expect(() => manager.chatInput({ ...p, text })).toThrow()
+    }
+    pty.emitData('redraw')
+    expect(() => manager.chatInput(p)).toThrow()
+    const current = await read()
+    p.decisionSeq = current.decision!.seq
+    manager.chatInput(p)
+    expect(() => manager.chatInput({ ...p, sendId: 'two' })).toThrow()
+    expect(pty.written).toEqual(['2'])
+    expect((await read()).decision).toBeUndefined()
+    hook({ name: 'PreToolUse', sessionId, toolName: 'AskUserQuestion' })
+    pty.emitData('Ask · test')
+    await vi.advanceTimersByTimeAsync(10)
+    const question = await read()
+    expect(question.decision?.kind).toBe('question')
+    manager.write(termId, Buffer.from('1'))
+    expect(() => manager.chatInput({ ...p, revision: question.revision, decisionSeq: question.decision!.seq })).toThrow()
+    expect((await read()).decision).toBeUndefined()
+    expect(pty.written).toEqual(['2', '1'])
+    manager.shutdown()
+  })
+
   it('聊天面板只在原版本写入，OSC 报告审批即使同一块内已解除也会中断按键', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

@@ -303,6 +303,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const desktopKeyLabel = (key: MobileTerminalKey) => key.name || key.text
   const scrollProgram = useCallback((lines: number) => controls.current?.scrollProgram(lines), [])
   const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
+  const screenSeq = useCallback(() => controls.current?.screenSeq?.() ?? 0, [])
   const readScreen = useCallback(() => controls.current?.readScreen() ?? null, [])
 
   return (
@@ -497,7 +498,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           inline={inline} onInline={() => setInlineSession(chat.sessionId)}
           historyScope={historyScope} historyEntries={historyEntries} openFind={openChatFind}
           closeHistory={chatActive && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
-          terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
+          terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           pickImages={canUpload ? () => pickImages(chat) : undefined}
           pickFiles={canUpload && browserBuild ? () => pickFiles(chat) : undefined} enterSends={enterSends} />}

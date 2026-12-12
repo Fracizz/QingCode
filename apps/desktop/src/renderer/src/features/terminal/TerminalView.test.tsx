@@ -690,7 +690,7 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     await act(() => root.render(
       <TooltipProvider>
         <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
-          visible focused ready ptyWritable screen={() => []} onShowTerminal={vi.fn()} />
+          visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
       </TooltipProvider>,
     ))
     const field = host.querySelector<HTMLElement>('.cm-content')!
@@ -961,7 +961,7 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
   try {
     await act(() => root.render(<TooltipProvider>
       <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
-        visible focused ready ptyWritable screen={() => []} onShowTerminal={onTerminal} onHandleHere={onHandleHere} />
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={onTerminal} onHandleHere={onHandleHere} />
     </TooltipProvider>))
     const input = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
     await type(input, '未发送的草稿')
@@ -1030,7 +1030,7 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
   }))
   const render = (id: string) => act(() => root.render(<TooltipProvider>
     <TerminalChatPane key={id} agent="claude" targetId="host" info={info} sessionId={id} projectCwd={info.cwd}
-      visible focused ready ptyWritable screen={screen} onShowTerminal={vi.fn()} />
+      visible focused ready ptyWritable screenSeq={() => 0} screen={screen} onShowTerminal={vi.fn()} />
   </TooltipProvider>))
   const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
   const type = (text: string) => act(() => {
