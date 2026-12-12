@@ -3,13 +3,16 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { isTerminalModelId, isTerminalModelLabel } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalModelId, isTerminalModelLabel, isTerminalSkillName } from '@qn/protocol'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../../protocol/src/projectBridge'
-import type { TerminalTranscriptEntry, TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
+import { withoutTerminalImageMarkers, type TerminalTranscriptEntry, type TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
 import { unifiedDiff } from '../agentToolDiff'
+import { imageDataUrl, isSupportedMediaType } from './userInput'
 import { unwrapPasted } from './injected'
-import { parseLocalCommand } from './localCommand'
+import { promptDigest, TERMINAL_TEXT_LIMIT } from './terminalPromptDigest'
+import { isLocalSlashCommand, parseLocalCommand } from './localCommand'
 import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
+import { readSubagents } from './terminalSubagentFiles'
 
 const transcripts = new ClaudeTranscriptPaths()
 const cursorKey = randomBytes(32)
@@ -17,9 +20,10 @@ const CHUNK_BYTES = 64 * 1024
 const PAGE_SCAN_BYTES = 4 * 1024 * 1024
 const MAX_LINE_BYTES = 32 * 1024 * 1024
 const PAGE_BYTES = 512 * 1024
+// 图片单独限额，给手机响应中的正文和子任务留出空间。超大的单条消息仍可按数量显示。
+const PAGE_IMAGE_BYTES = 4 * 1024 * 1024
 const PAGE_ENTRIES = 100
 const ANCHOR_BYTES = 4096
-const TEXT_CHARS = 16_384
 const DIFF_CHARS = 32_768
 
 type Direction = 'before' | 'after'
@@ -38,7 +42,7 @@ const identifier = (value: unknown): string | undefined => {
   const text = string(value)
   return text && text.length <= 256 ? text : undefined
 }
-const clip = (text: string, limit = TEXT_CHARS): string =>
+const clip = (text: string, limit = TERMINAL_TEXT_LIMIT): string =>
   text.length > limit ? `${text.slice(0, limit - 1)}…` : text
 
 /** 只接受解析器找到的官方布局，再核对目录、真实路径与即将打开的文件。 */
@@ -240,6 +244,23 @@ function structuredDiff(hunks: unknown, filePath: string): string | undefined {
   if (length <= DIFF_CHARS) return diff.join('\n')
 }
 
+function questionAnswers(details?: JsonRecord): ToolResult['answers'] {
+  const answers = record(details?.answers)
+  const questions = details?.questions
+  if (!answers || !Array.isArray(questions) || !questions.length || questions.length > 16) return
+  const pairs = []
+  let remaining = TERMINAL_TEXT_LIMIT
+  for (const item of questions) {
+    const question = string(record(item)?.question)
+    const answer = question && string(answers[question])
+    if (!question?.trim() || !answer?.trim()) return
+    remaining -= question.length + answer.length
+    if (remaining < 0) return
+    pairs.push({ question, answer })
+  }
+  return pairs
+}
+
 function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolResult | undefined {
   const toolId = identifier(block.tool_use_id)
   if (!toolId) return
@@ -250,6 +271,9 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolRe
     }).join('\n')
   const text = blockText(block.content)
   const result: ToolResult = { kind: 'toolResult', id, toolId, text: clip(output || text) }
+  const answers = questionAnswers(details)
+  if (answers) result.answers = answers
+  if (details?.status === 'async_launched') result.background = true
   const exitCode = details?.exitCode ?? /^Exit code (-?\d+)\b/.exec(text)?.[1]
   if ((typeof exitCode === 'number' || (typeof exitCode === 'string' && /^-?\d+$/.test(exitCode))) &&
       Number.isSafeInteger(Number(exitCode))) {
@@ -274,12 +298,39 @@ type TranscriptPage = TerminalTranscriptPage & {
   reportedEffort?: { level: string; at: number }
 }
 
-function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean): TerminalTranscriptEntry[] {
+/** 只接收会话内的位图，不按记录提供的路径或 URL 读取。整组可用才返回，避免文件名错位。 */
+function embeddedImages(blocks: JsonRecord[]): string[] | undefined {
+  if (!blocks.length || blocks.length > 20) return
+  const images: string[] = []
+  let remaining = PAGE_IMAGE_BYTES
+  for (const block of blocks) {
+    const source = record(block.source)
+    const mime = string(source?.media_type)?.toLowerCase()
+    const data = string(source?.data)
+    if (source?.type !== 'base64' || !mime || !isSupportedMediaType(mime) ||
+        !data || data.length > remaining || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(data)) return
+    const url = imageDataUrl(mime, data)
+    remaining -= url.length
+    if (remaining < 0) return
+    images.push(url)
+  }
+  return images
+}
+
+function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean, includeImages: boolean): TerminalTranscriptEntry[] {
   if (!line.text) return []
   let row: JsonRecord | undefined
   try { row = record(JSON.parse(line.text)) } catch { return [] }
   if (!row || row.isSidechain === true ||
       (row.sessionId !== undefined && string(row.sessionId)?.toLowerCase() !== sessionId.toLowerCase())) return []
+  // 运行中提交的正文会先进入 CLI 队列，此时尚无 UserPromptSubmit。历史页和子任务不参与核对。
+  if (row.type === 'queue-operation') {
+    if (!backwards && row.operation === 'enqueue' && row.sessionId && !row.agentId && !row.isMeta && !row.isSynthetic) {
+      page.enqueueDigest = page.enqueueDigest === undefined && typeof row.content === 'string'
+        ? promptDigest(unwrapPasted(row.content)) : null
+    }
+    return []
+  }
   const id = identifier(row.uuid) ?? `offset:${line.start}`
   if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
   const message = record(row.message)
@@ -323,20 +374,38 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     const interrupted = interruptedMessage || content.some((block) =>
       block.type === 'text' && INTERRUPTED.test(string(block.text)?.trim() ?? ''))
     if (interrupted) entries.push({ id: interruptedMessage ? `interrupt:${interruptedMessage}` : id, kind: 'interruption' })
+    const origin = record(row.origin)
     if (interrupted || row.isMeta === true || row.isSynthetic === true || row.isCompactSummary === true ||
-        record(row.origin)?.kind === 'task-notification') return entries
-    const userText = unwrapPasted(blockText(content))
-    const imageCount = content.filter((block) => block.type === 'image').length
+        origin?.kind === 'task-notification' || (origin?.kind === 'peer' && origin.handback === true)) return entries
+    // 先解开 CLI 的粘贴标签再裁剪，否则闭标签可能丢失，无法核对长输入。
+    const userText = content.flatMap((block) => {
+      if (block.type !== 'text' || typeof block.text !== 'string') return []
+      // 技能调用以 command-* 保存，展开后的提示是另一条 isMeta 记录，不作为用户正文展示。
+      if (block.text.trimStart().startsWith('<command-')) {
+        const command = parseLocalCommand(block.text)
+        if (command?.kind === 'command' && command.text.startsWith('/') && !isLocalSlashCommand(command.text) &&
+          isTerminalSkillName(command.text.slice(1).split(/\s/u, 1)[0]!)) return [command.text]
+      }
+      const shell = BASH_INPUT.exec(block.text)?.[1]
+      const body = shell === undefined ? unwrapPasted(visibleText(block.text)) : `!${shell}`
+      return body.trim() ? [body] : []
+    }).join('\n')
+    const imageBlocks = content.filter((block) => block.type === 'image')
+    const imageCount = imageBlocks.length
+    const images = includeImages ? embeddedImages(imageBlocks) : undefined
     const sentAt = Date.parse(string(row.timestamp) ?? '')
     if (userText.trim() || imageCount) {
-      entries.push({ id, kind: 'user', text: userText, ...(imageCount ? { imageCount } : {}),
-        ...(Number.isFinite(sentAt) ? { sentAt } : {}) })
+      const bodyDigest = userText.length > TERMINAL_TEXT_LIMIT
+        ? promptDigest(withoutTerminalImageMarkers(userText, imageCount)) : undefined
+      entries.push({ id, kind: 'user', text: clip(userText), ...(bodyDigest ? { bodyDigest } : {}), ...(imageCount ? { imageCount } : {}),
+        ...(images ? { images } : {}), ...(Number.isFinite(sentAt) ? { sentAt } : {}) })
     }
     return entries
   }
   if (row.type !== 'assistant' || row.isMeta === true || row.isSynthetic === true || message?.model === '<synthetic>') return []
   const messageId = identifier(message?.id)
   const model = string(message?.model)
+  const completedAtMs = Date.parse(string(row.timestamp) ?? '')
   return content.flatMap((block, index): TerminalTranscriptEntry[] => {
     const blockId = `${id}:block:${index}`
     if (block.type === 'tool_use') {
@@ -348,25 +417,27 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     if (!visible.trim()) return []
     return [{ id: blockId, kind: block.type === 'thinking' ? 'thinking' : 'assistant', text: visible,
       ...(block.type === 'text' && model && isTerminalModelId(model) ? { model } : {}),
+      ...(block.type === 'text' && Number.isFinite(completedAtMs) ? { completedAtMs } : {}),
       ...(messageId ? { messageId } : {}) }]
   })
 }
 
 async function readPage(
-  file: FileHandle, identity: string, sessionId: string, stats: Stats, direction?: Direction, cursor?: Cursor,
+  file: FileHandle, identity: string, sessionId: string, stats: Stats, includeImages: boolean, direction?: Direction, cursor?: Cursor,
 ): Promise<TranscriptPage> {
   const page: TranscriptPage = { entries: [] }
   const backwards = direction !== 'after'
   const rows: TerminalTranscriptEntry[][] = []
   let count = 0
   let bytes = 0
+  let imageBytes = 0
   const start = cursor?.offset ?? stats.size
   let oldest: Position = { offset: start }
   let newest: Position = { offset: backwards ? 0 : start }
   let atEnd = true
   let index = cursor?.index
   for await (const line of transcriptLines(file, start, stats.size, backwards)) {
-    const entries = lineEntries(line, sessionId, page, backwards)
+    const entries = lineEntries(line, sessionId, page, backwards, includeImages)
     const row: TerminalTranscriptEntry[] = []
     // 一行可能包含多个内容块。到达分页上限时保留行内位置。
     const first = backwards ? 0 : index ?? 0
@@ -375,8 +446,11 @@ async function readPage(
     index = undefined
     while (backwards ? next > first : next < last) {
       const entry = entries[backwards ? next - 1 : next]!
-      const size = Buffer.byteLength(JSON.stringify(entry)) + 1
-      if (count === PAGE_ENTRIES || bytes + size > PAGE_BYTES) break
+      const images = entry.kind === 'user' ? entry.images : undefined
+      const payload = images?.reduce((sum, url) => sum + url.length, 0) ?? 0
+      const size = Buffer.byteLength(JSON.stringify(images ? { ...entry, images: undefined } : entry)) + 1
+      if (count === PAGE_ENTRIES || bytes + size > PAGE_BYTES || imageBytes + payload > PAGE_IMAGE_BYTES) break
+      imageBytes += payload
       row.push(entry)
       count++
       bytes += size
@@ -402,12 +476,16 @@ async function readPage(
     delete page.reportedFastMode
   }
   if (backwards && newest.offset > 0 && oldest.offset > 0) page.before = await writeCursor(file, identity, 'before', oldest, stats)
-  if (direction !== 'before') page.after = await writeCursor(file, identity, 'after', newest, stats, atEnd)
+  if (direction !== 'before') {
+    page.after = await writeCursor(file, identity, 'after', newest, stats, atEnd)
+    if (newest.offset !== stats.size) page.incompleteTail = true
+  }
   return page
 }
 
 export async function readTerminalTranscript(
-  sessionId: string, configDir?: string, cursor?: { before?: string; after?: string },
+  sessionId: string, configDir?: string, cursor?: { before?: string; after?: string; subagentCursor?: string; includeImages?: true },
+  onResolved?: (file: string, subagentsDir?: string) => void,
 ): Promise<TranscriptPage> {
   if (typeof sessionId !== 'string' || sessionId.length !== 36 || !isClaudeSessionId(sessionId)) return unavailable()
   const config = path.resolve(configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'))
@@ -425,12 +503,22 @@ export async function readTerminalTranscript(
       const position = direction && !(cursor?.before !== undefined && cursor?.after !== undefined)
         ? await readCursor(handle, identity, direction, cursor?.[direction], stats) : undefined
       // 未写换行的尾行可能有图片。文件没变化时直接沿用游标，避免每次轮询都重读附件。
-      const page = direction === 'after' && position?.atEnd && position.fileSize === stats.size
-        ? { entries: [], after: cursor?.after }
-        : await readPage(handle, identity, sessionId, stats, position ? direction : undefined, position)
+      const page: TranscriptPage = direction === 'after' && position?.atEnd && position.fileSize === stats.size
+        ? { entries: [], after: cursor?.after, ...(position.offset < stats.size ? { incompleteTail: true as const } : {}) }
+        : await readPage(handle, identity, sessionId, stats, cursor?.includeImages === true, position ? direction : undefined, position)
+      const children = onResolved && AGENT_CAPABILITIES.claude.terminalSubagents && direction !== 'before'
+        ? await readSubagents(config, file, handle, stats, sessionId, visibleText)
+          .catch(() => ({ agents: [], directory: undefined }))
+        : undefined
       const current = await transcriptStat(config, file, sessionId)
       if (!current || fileIdentity(file, current) !== identity || current.size < stats.size ||
           (current.size === stats.size && current.mtimeMs !== stats.mtimeMs)) return unavailable()
+      if (direction !== 'before') onResolved?.(file, children?.directory)
+      if (children) {
+        // 即使主记录没有新行，后台子任务也可能独立更新。版本绑定主文件身份，不接受客户端路径。
+        page.subagentCursor = createHmac('sha256', cursorKey).update(identity).update(JSON.stringify(children.agents)).digest('base64url')
+        if (page.subagentCursor !== cursor?.subagentCursor || !position) page.subagents = children.agents
+      }
       return direction && !position ? { ...page, reset: true } : page
     } finally {
       await handle.close()

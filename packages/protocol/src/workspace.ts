@@ -434,6 +434,7 @@ export interface WorkspaceMethods {
   /** 声明式：对 cwd 计算规格差集，异步补齐隐藏终端；返回该 cwd 当前就绪与准备中的数量 */
   'term.prewarm': { params: TermPrewarmParams; result: TermPrewarmResult }
   /** data 为 base64；返回实际接受的原始字节数 */
+  'term.chatQueue': { params: import('./terminalChat').TerminalQueueParams; result: import('./terminalChat').TerminalQueueSnapshot }
   'term.chatRead': { params: import('./terminalChat').TerminalChatReadParams; result: import('./terminalChat').TerminalChatReadResult }
   'term.chatInput': { params: import('./terminalChat').TerminalChatInputParams; result: import('./terminalChat').TerminalChatInputResult }
   'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }

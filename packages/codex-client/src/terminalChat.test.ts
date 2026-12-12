@@ -6,15 +6,19 @@ import { terminalPermissionMode } from './terminalPermissions'
 const rule = '─'.repeat(50)
 const lines = (value = '') => ['❯ old', rule, '❯\u00a0' + value, rule, ' ? for shortcuts']
 
-function fixture() {
+function fixture(subscribe?: (listener: (name: string, payload: unknown) => void) => () => void) {
   const page: TerminalChatReadResult = { entries: [], after: 'end', before: 'first', writable: true, revision: '0' }
   let screen: string[] | null = lines()
   let state!: TerminalChatState
   const input = vi.fn(async (params: TerminalChatInputParams) => {
     expect(params.revision).toBe(page.revision)
-    if (params.action === 'command') screen = lines(params.text)
+    if (params.action === 'command' || params.action === 'skill') screen = lines(params.text)
     if (params.action === 'image') screen = lines('[Image #1]')
-    if (params.action === 'paste') screen = lines((claudePrompt(screen) ?? '') + (params.text!.length > 100 ? '[Pasted text #2 +3 lines]' : params.text!.replaceAll('\n', '\n  ')))
+    if (params.action === 'paste') {
+      // xterm 的空白行可能没有绘制续行缩进，尤其是两条排队消息之间的空行。
+      const body = params.text!.length > 100 ? '[Pasted text #2 +3 lines]' : params.text!.replaceAll(/\n(?=[^\n])/gu, '\n  ')
+      screen = lines((claudePrompt(screen) ?? '') + body)
+    }
     if (params.action === 'submit') {
       page.submitted = params.sendId
       screen = lines()
@@ -23,12 +27,195 @@ function fixture() {
     return { revision: page.revision }
   })
   const read = vi.fn(async () => ({ ...page }))
-  const chat = createTerminalChat({ input, read }, () => screen, (s) => { state = s }, { termId: 't', sessionId: 's' })
+  const chat = createTerminalChat({ input, read, subscribe }, () => screen, (s) => { state = s }, { termId: 't', sessionId: 's' })
   chat.start()
   return { chat, page, read, input, state: () => state, show: (next: string[] | null) => { screen = next } }
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('终端按需刷新技能，提交前再检查一次，禁止未知命令、贴图、认证及跨行技能参数', async () => {
+  vi.useFakeTimers()
+  const { chat, page, input, state, read } = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  page.status = { source: 'hook', state: 'idle' }
+  page.skills = [{ name: 'qn-package', description: '打包', scope: 'repo' }, { name: 'login', description: '', scope: 'user' }]
+  expect(await chat.send('/qn-package')).toBe(false)
+  await chat.loadSkills?.()
+  expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ includeSkills: true }))
+  expect(state().skills).toEqual(page.skills)
+  for (const value of ['/unknown', '/login', '/qn-package\n/unknown', '/qn-package /login']) {
+    expect(await chat.send(value)).toBe(false)
+  }
+  expect(await chat.send('/qn-package', ['/tmp/a.png'])).toBe(false)
+  expect(input).not.toHaveBeenCalled()
+  const result = chat.send(' /qn-package all ')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(await result).toBe(true)
+  expect(input.mock.calls.map(([params]) => [params.action, params.text])).toEqual([
+    ['skill', '/qn-package all'], ['submit', undefined],
+  ])
+  page.skills = []
+  expect(await chat.send('/qn-package')).toBe(false)
+  expect(state().skills).toEqual([])
+  expect(input).toHaveBeenCalledTimes(2)
+  chat.dispose()
+})
+
+describe('Claude 终端投递核对', () => {
+  const user = { kind: 'user', id: 'new', text: '继续' } as const
+  async function setup() {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.page.deliveryCheck = true
+    await vi.advanceTimersByTimeAsync(0)
+    return f
+  }
+  it('相同旧正文不算新回执，超时后只清一次迟到回执对应的原稿', async () => {
+    const { chat, page, input, state } = await setup()
+    page.entries = [{ ...user, id: 'old' }]
+    page.after = 'old'
+    const clear = vi.fn()
+    const result = chat.send(user.text, [], clear)
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = []
+    await vi.advanceTimersByTimeAsync(300)
+    expect(state().delivery).toBe('submitted')
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(await result).toBe(false)
+    expect(state().delivery).toBe('unknown')
+    expect(clear).not.toHaveBeenCalled()
+    page.entries = [user]
+    page.after = 'after'
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(clear).toHaveBeenCalledOnce()
+    expect(state()).toMatchObject({ delivery: 'verified', error: null })
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    await vi.advanceTimersByTimeAsync(4100)
+    expect(state().delivery).toBeUndefined()
+    chat.dispose()
+  })
+  it('回执晚于转录时保留首条核对结果，不把增量本身当成发送成功', async () => {
+    const { chat, page, state } = await setup()
+    const result = chat.send('继续')
+    await vi.advanceTimersByTimeAsync(200)
+    const submitted = page.submitted
+    page.submitted = undefined
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(250)
+    expect(state().delivery).toBe('sending')
+    page.entries = []
+    page.submitted = submitted
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await result).toBe(true)
+    expect(state().delivery).toBe('verified')
+    chat.dispose()
+  })
+  it.each(['正文', '图片', '多条', '重置', '旧记录', '半行'])('%s 不匹配或无法归属，保留草稿且不补发', async (reason) => {
+    const { chat, page, state, input } = await setup()
+    if (reason === '旧记录') page.entries = [user]
+    if (reason === '半行') page.incompleteTail = true
+    const clear = vi.fn()
+    const result = chat.send(user.text, reason === '图片' ? ['/tmp/one.png'] : [], clear)
+    await vi.advanceTimersByTimeAsync(300)
+    page.entries = reason === '正文' ? [{ ...user, text: '继' }]
+      : reason === '多条' ? [user, { ...user, id: 'duplicate' }] : [user]
+    page.after = 'next'
+    if (reason === '重置') page.reset = true
+    await vi.advanceTimersByTimeAsync(3600)
+    expect(await result).toBe(false)
+    expect(state().delivery).toBe(['正文', '图片'].includes(reason) ? 'mismatch' : 'unknown')
+    expect(state().error).toContain('草稿')
+    expect(clear).not.toHaveBeenCalled()
+    expect(input.mock.calls.filter(([p]) => p.action === 'submit')).toHaveLength(1)
+    chat.dispose()
+  })
+  it('首次发送尚无转录文件，只有 Hook 时不显示完整核对成功', async () => {
+    const { chat, page, state } = await setup()
+    page.unavailable = true
+    page.after = undefined
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(await result).toBe(true)
+    expect(state().delivery).toBe('accepted')
+    chat.dispose()
+  })
+  it('终端事件抢先到达也不吞掉回执，真实图片数决定可移除的前缀数量', async () => {
+    vi.useFakeTimers()
+    let emit!: (name: string, payload: unknown) => void
+    const { chat, page, input, state, read } = fixture((listener) => { emit = listener; return () => {} })
+    page.deliveryCheck = page.chatEvents = true
+    await vi.advanceTimersByTimeAsync(0)
+    const text = '[Image #7] 是正文'
+    const result = chat.send(text, ['/tmp/1.png'])
+    await vi.advanceTimersByTimeAsync(275)
+    page.entries = [{ ...user, text: '[Image #1]\n\n' + text, imageCount: 1 }]
+    page.after = 'new'
+    const before = read.mock.calls.length
+    for (let i = 0; i < 10; i++) emit('term.chatChanged', { termId: 't', sessionId: 's' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(read.mock.calls).toHaveLength(before)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await result).toBe(true)
+    expect(state().delivery).toBe('verified')
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['image', 'paste', 'submit'])
+    chat.dispose()
+  })
+  it('正文不符时保持错误提示，允许显式提交修改后的草稿', async () => {
+    const { chat, page, state, input } = await setup()
+    const result = chat.send('第一条')
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [{ ...user, text: '[Image #1]第一条' }]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(700)
+    expect(await result).toBe(false)
+    expect(state()).toMatchObject({ delivery: 'mismatch', writable: true })
+    expect(input.mock.calls).toHaveLength(2)
+    page.entries = []
+    const next = chat.send('继续')
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [{ ...user, id: 'newer' }]
+    page.after = 'newer'
+    await vi.advanceTimersByTimeAsync(400)
+    expect(await next).toBe(true)
+    expect(state()).toMatchObject({ delivery: 'verified', error: null })
+    chat.dispose()
+  })
+  it.each([true, false])('长文预览相同，按完整摘要判断内容是否一致（%s）', async (same) => {
+    const { chat, page, state, input } = await setup()
+    const transport = input.getMockImplementation()!
+    input.mockImplementationOnce(async (p) => ({ ...await transport(p), bodyDigest: 'complete' }))
+    const text = '正文'.repeat(10_000)
+    const result = chat.send(text)
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [{ ...user, text: text.slice(0, 16_383) + '…', bodyDigest: same ? 'complete' : 'cut' }]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(600)
+    expect(await result).toBe(same)
+    expect(state().delivery).toBe(same ? 'verified' : 'mismatch')
+    chat.dispose()
+  })
+  it('另一端接管后不接受迟到的同文记录和已过期的提交回执', async () => {
+    const { chat, page, state } = await setup()
+    const clear = vi.fn()
+    const result = chat.send('继续', [], clear)
+    await vi.advanceTimersByTimeAsync(200)
+    const old = page.submitted
+    page.submitted = undefined
+    page.revision = 'raw-input'
+    await vi.advanceTimersByTimeAsync(3400)
+    expect(await result).toBe(false)
+    expect(state().writable).toBe(true)
+    page.submitted = old
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(state().delivery).toBe('unknown')
+    expect(clear).not.toHaveBeenCalled()
+    chat.dispose()
+  })
+})
 
 it('命令提示区分直接选模型和原生菜单，不展示压缩指令的正文', () => {
   expect(terminalCommandNotice(' /model opus ')).toContain('/model opus')
@@ -302,7 +489,11 @@ describe('终端聊天', () => {
     ['  indented', 'indented'],
     ['a\n    b', 'a\n    b'], // 屏幕续行含两格 CLI 前缀，实际只回显了两格缩进。
     ['a\tb', 'a b'],
-  ])('回显丢失重要空白时不提交 %j', async (text, visible) => {
+    ['a\n\nb', 'a\n  b'],
+    ['a\nb', 'a\n\n  b'],
+    ['a\nb', 'a\n  \n  b'],
+    ['a\n\n  b', 'a\n\n  b'],
+  ])('回显的重要空白不匹配时不提交 %j', async (text, visible) => {
     vi.useFakeTimers()
     const { chat, input, show } = fixture()
     await vi.advanceTimersByTimeAsync(0)
@@ -316,6 +507,8 @@ describe('终端聊天', () => {
   })
   it.each([
     ['a b', 'a b '],
+    ['a\n\nb', 'a\n  \n  b'],
+    ['a\n\n\n  b', 'a\n\n\n    b'],
     ['  a \n  b\n  c', '  a\n    b\n    c'],
     ['hello   world   '.repeat(6), 'hello   world   hello   world   hello   world   hello\n  world   hello   world   hello   world'],
     ['  a  b  ', '  a  b   '],
@@ -455,7 +648,7 @@ describe('终端聊天', () => {
     page.reset = true
     page.entries = []
     await vi.advanceTimersByTimeAsync(1300)
-    expect(read).toHaveBeenLastCalledWith({ termId: 't', sessionId: 's', after: 'end' })
+    expect(read).toHaveBeenLastCalledWith({ termId: 't', sessionId: 's', after: 'end', includeImages: true })
     expect(state().items).toEqual([])
     chat.dispose()
   })
@@ -513,4 +706,83 @@ describe('Claude 终端聊天下一轮排队', () => {
     expect(state().queued).toEqual([])
     chat.dispose()
   })
+})
+
+describe('Claude 临时面板', () => {
+  it('首次发送前没有转录也可查看用量，其他终端输入会清除面板', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.page.unavailable = true
+    f.page.status = { state: 'idle', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = f.chat.send('/usage')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await sent).toBe(true)
+    f.show(['Settings Usage', 'Current session', '██ 31% used', 'Esc to close'])
+    await vi.advanceTimersByTimeAsync(150)
+    expect(f.state().panel?.text).toContain('31% used')
+    f.page.revision = 'takeover'
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().panel).toBeUndefined()
+    f.chat.dispose()
+  })
+
+  it('重新执行 /context 时，旧的统计内容不能作为新结果显示', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const context = (value: number) => ['Context usage', 'Messages: ' + value + 'k tokens', ...lines()]
+    f.show(context(20))
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = f.chat.send('/context')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await sent).toBe(true)
+    f.show(context(20))
+    await vi.advanceTimersByTimeAsync(150)
+    expect(f.state().panel).toBeUndefined()
+    f.show(context(21))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().panel?.text).toContain('21k')
+    f.chat.dispose()
+  })
+})
+
+it('慢连接先收到用量画面时等待新版本回读，不用提交前的版本取消面板', async () => {
+  vi.useFakeTimers()
+  const f = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  const sent = f.chat.send('/usage')
+  await vi.advanceTimersByTimeAsync(100)
+  f.read.mockImplementationOnce(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return { ...f.page }
+  })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(await sent).toBe(true)
+  f.show(['Settings Usage', 'Current session', '██ 36% used', 'Esc to close'])
+  await vi.advanceTimersByTimeAsync(150)
+  expect(f.state().panel).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(f.state().panel?.text).toContain('36% used')
+  f.chat.dispose()
+})
+
+it('只在空闲且目标支持时打开原终端回退菜单，不代选历史位置和恢复范围', async () => {
+  vi.useFakeTimers()
+  const { chat, page, input, state } = fixture()
+  page.entries = [{ id: 'ask', kind: 'user', text: '问题' }, { id: 'stopped', kind: 'interruption' }]
+  page.status = { source: 'hook', state: 'idle' }
+  await vi.advanceTimersByTimeAsync(1200)
+  expect(state().history?.interruptedUserId).toBe('ask')
+  expect(await chat.send('/rewind')).toBe(false)
+  page.entries = []
+  page.rewindPicker = true
+  await vi.advanceTimersByTimeAsync(1200)
+  expect(state().rewindPicker).toBe(true)
+  expect(await chat.send('/rewind 2')).toBe(false)
+  expect(input).not.toHaveBeenCalled()
+  const result = chat.send('/rewind')
+  await vi.advanceTimersByTimeAsync(1200)
+  expect(await result).toBe(true)
+  expect(input.mock.calls.map(([p]) => [p.action, p.text])).toEqual([['command', '/rewind'], ['submit', undefined]])
+  chat.dispose()
 })

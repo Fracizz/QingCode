@@ -1577,6 +1577,64 @@ it.each(['codex', 'claude', 'pi'] as const)('从 %s 的已结束回复创建新�
   }
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('%s 主聊和侧聊在各自顶栏打开查找，关闭后不占行', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targetId = 'local'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn(), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const thread = (id: string): ThreadView => ({
+    id, status: 'idle', activeTurnId: null, pendingApprovals: [], items: [{ id: 'question', kind: 'user', text: id }],
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useCodex.setState({
+      currentTargetId: targetId, currentAgent: agent, currentCwd: '/work', currentThreadId: 'front',
+      sessions: { [key]: {
+        key, targetId, agent, rpc, transport, state: { threads: { front: thread('front'), side: thread('side') } },
+        threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+      } },
+    })
+    useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
+      targetId, agent, cwd: '/work', parentThreadId: 'front', threadId: 'side',
+      open: true, busy: false, expired: false, draft: '', draftId: Symbol(), firstMessage: '', annotations: [], error: null,
+    } } })
+    await act(() => root.render(
+      <TooltipProvider><ChatPanel onConnect={vi.fn()} onAddTarget={vi.fn()} /><SideChat /></TooltipProvider>,
+    ))
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.qn-chat-tools > button[aria-label="查找对话正文"]')
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0]!.previousElementSibling?.getAttribute('aria-label')).toBe('在终端中继续')
+    expect(buttons[0]!.nextElementSibling?.getAttribute('aria-label')).toBe('对话操作')
+    expect(host.querySelector('.qn-chat-find')).toBeNull()
+    for (const button of buttons) {
+      await act(() => button.click())
+      const input = button.closest('[data-chat-find-scope]')!.querySelector<HTMLInputElement>('.qn-chat-find input')!
+      expect(document.activeElement).toBe(input)
+      expect(host.querySelectorAll('.qn-chat-find')).toHaveLength(1)
+      expect(button.getAttribute('aria-expanded')).toBe('true')
+      await act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(document.activeElement).toBe(button)
+      expect(host.querySelector('.qn-chat-find')).toBeNull()
+      await act(() => { button.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true })) })
+      expect(button.getAttribute('aria-expanded')).toBe('true')
+      await act(() => button.click())
+      expect(host.querySelector('.qn-chat-find')).toBeNull()
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('主对话和侧聊根据思考、等待输入和子代理运行更新进度', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

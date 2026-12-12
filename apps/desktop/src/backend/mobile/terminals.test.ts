@@ -37,6 +37,11 @@ describe('手机终端授权', () => {
       deviceId: 'a',
       event: { name: 'mobile.terminal', payload: { ...output, projectId: 'project' } },
     })
+    const changed = { targetId: 'local', name: 'term.chatChanged', payload: { termId: result.termId, sessionId: 's' } }
+    expect(mobile.toDevice(changed)).toEqual({
+      deviceId: 'a', event: { name: 'mobile.terminal', payload: { ...changed, projectId: 'project' } },
+    })
+    expect(mobile.toDevice({ ...changed, targetId: 'remote' })).toBeNull()
     expect(mobile.toDevice({ ...output, targetId: 'remote' })).toBeNull()
     await mobile.run(invoke, 'a', 'mobile.term.detach', { ...request, termId: result.termId })
     expect(mobile.toDevice(output)).toBeNull()
@@ -217,4 +222,27 @@ it('手机终端聊天沿用终端授权，项目路径和参数由网关限定'
   await mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, includeImages: true })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', includeImages: true, projectRoot: '/work/demo' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, includeSkills: true, skills: [{ name: 'login' }] })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', includeSkills: true, projectRoot: '/work/demo' } })
+})
+
+it('手机共享终端队列沿用项目授权，不能覆盖主机、项目或传递终端按键', async () => {
+  const mobile = new MobileTerminals()
+  const agent = { termId: 'agent', cwd: '/work/demo', agent: { kind: 'claude' }, alive: true }
+  const invoke = vi.fn(async (method: string, _params: unknown) => method === 'projects.list' ? projects : { terminals: [agent] })
+  const items = [{ text: '手机排队', images: [] }]
+  const raw = { ...request, termId: 'agent', sessionId: 'sid', projectRoot: '/other', data: 'raw', action: 'replace', version: 'v', items }
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatQueue', raw)).rejects.toMatchObject({ code: 'terminal_disabled' })
+  mobile.setEnabled(true)
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, termId: 'other' })).rejects.toMatchObject({ code: 'forbidden' })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, queueVersion: 'v' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', queueVersion: 'v' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatQueue', raw)
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'replace', version: 'v', items } })
 })

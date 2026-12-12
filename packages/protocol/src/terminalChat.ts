@@ -3,8 +3,33 @@ import type { TermAgentStatus } from './workspace'
 
 type Binding = { termId: string; sessionId: string; projectRoot?: string }
 
-export type TerminalChatReadParams = Binding & { before?: string; after?: string }
+export type TerminalQueueItem = { text: string; images: string[] }
+export type TerminalQueueSnapshot = { version: string; items: TerminalQueueItem[]; busy?: boolean }
+export type TerminalQueueParams = Binding & { version: string } & (
+  | { action: 'replace'; items: TerminalQueueItem[] }
+  | { action: 'claim' | 'release' | 'complete' }
+)
+
+export type TerminalChatReadParams = Binding & {
+  before?: string
+  after?: string
+  subagentCursor?: string
+  /** 支持共享队列的客户端首次传 0，随后只在版本变化时读取正文。 */
+  queueVersion?: string
+  /** 仅聊天视图请求主会话用户消息的内嵌图片，未请求时只返回数量。 */
+  includeImages?: true
+  /** 仅打开斜杠菜单或即将提交技能时读取，不随历史轮询反复扫描。 */
+  includeSkills?: true
+}
+export type TerminalChatSkill = { name: string; description: string; scope: 'user' | 'repo'; argumentHint?: string }
+/** term.chatChanged 只唤醒绑定的终端视图，正文仍走已授权的 chatRead。 */
+export type TerminalChatChangedEvt = { termId: string; sessionId: string }
+
 export type TerminalChatReadResult = TerminalTranscriptPage & {
+  skills?: TerminalChatSkill[]
+  /** 支持在提交后比对主转录的新增用户消息和粘贴正文摘要。 */
+  deliveryCheck?: boolean
+  chatEvents?: true
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
   model?: string
@@ -21,12 +46,21 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   fastMode?: boolean
   /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
   commandPicker?: boolean
+  rewindPicker?: boolean
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
   submitted?: string
   /** 仅关联当前已确认的提问与正常结束事件。接管、审批、中断和切会话时失效。 */
   queueTurn?: string
+  /** 仅在支持运行中输入的终端会话中提供。 */
+  steer?: true
+  insert?: true
+  /** 刚在原终端提交的引导，仍需按增量转录确认是否被 CLI 收到。 */
+  steerId?: string
+  /** 插入所发的中断请求，接管、审批或换轮即失效。 */
+  insertId?: string
+  queue?: TerminalQueueSnapshot
 }
 
 export type TerminalCommandPickerAction = 'effortLeft' | 'effortRight' | 'effortSession' | 'confirmSwitch' | 'cancelPicker'
@@ -43,14 +77,45 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */
 export type TerminalChatInputParams = Binding & {
   revision: string
-  action: 'command' | 'paste' | 'image' | 'submit' | 'stop' | 'cyclePermission' | TerminalCommandPickerAction
+  action: 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }
-export type TerminalChatInputResult = { revision: string }
+export type TerminalChatInputResult = { revision: string; bodyDigest?: string }
+
+/** 运行中只交付正文。CLI 会先清理格式字符再识别命令、Shell、记忆或后台任务前缀。 */
+export function isTerminalLiveText(text: string): boolean {
+  // 插入会先中断。提前预留 PTY 括号粘贴的 12 字节，避免中断后才发现超限。
+  const limit = 1024 * 1024 - 12
+  if (text.length > limit || (text.length * 3 > limit && new TextEncoder().encode(text).length > limit)) return false
+  const first = text.replace(/^[\s\p{Cf}]+/u, '')
+  return !!first && !/^[!/&#]/u.test(first) && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text)
+}
 
 /** 只允许用户显式发起的单行 CLI 命令。认证、Shell 和任意按键不能走这个入口。 */
 export const CLAUDE_TERMINAL_COMMANDS = ['model', 'permissions', 'effort', 'compact', 'context', 'cost', 'usage', 'status', 'plan', 'help'] as const
+
+// 项目可自行创建同名文件。保留 CLI 内置入口的原始限制，尤其不能靠技能名打开认证或管理面板。
+const reservedCommands = new Set([
+  ...CLAUDE_TERMINAL_COMMANDS, 'account', 'auth', 'login', 'logout', 'signin', 'signout', 'setup-token',
+  'cd', 'branch', 'clear', 'config', 'exit', 'fast', 'fork', 'init', 'keybindings', 'mcp', 'memory',
+  'plugin', 'plugins', 'privacy-settings', 'quit', 'remote-control', 'reset', 'resume', 'rewind', 'sandbox',
+  'settings', 'skills', 'terminal-setup', 'trust', 'upgrade',
+])
+
+export function isTerminalSkillName(name: string): boolean {
+  return name.length <= 128 && /^[a-zA-Z0-9_][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_][a-zA-Z0-9_-]*)*$/u.test(name) &&
+    !reservedCommands.has(name.toLowerCase())
+}
+
+/** 单次只提交当前 PTY 已发现的一个技能及单行参数，不能将任意 /命令包装成技能。 */
+export function isTerminalChatSkill(text: string, skills: readonly TerminalChatSkill[] | undefined): boolean {
+  if (!skills?.length || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return false
+  const match = /^\/([^ ]+)(?: +(.+))?$/u.exec(text.trim())
+  if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '')) return false
+  const name = match[1]!
+  return isTerminalSkillName(name) && skills.some((skill) => skill.name === name)
+}
 
 /** 只允许单个模型标识符，包括提供方前缀、版本和长上下文后缀。 */
 export function isTerminalModelId(value: string): boolean {
@@ -62,7 +127,8 @@ export function isTerminalModelLabel(value: string): boolean {
   return isTerminalModelId(value) || /^(?:Claude )?(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?$/u.test(value)
 }
 
-export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false): boolean {
+export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false, rewindPicker = false): boolean {
+  if (text === '/rewind') return rewindPicker
   if (text === '/fast on' || text === '/fast off') return fastModeCommand
   if (text === '/effort') return effortPicker
   if (text.startsWith('/model ')) {

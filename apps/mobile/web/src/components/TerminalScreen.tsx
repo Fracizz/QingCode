@@ -1,12 +1,12 @@
-import { formatMention, t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
+import { formatMention, inputHistory, t } from '@qn/codex-client'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
-import { isDraftImage } from '../composerLogic'
+import { isDraftImage, MAX_IMAGES } from '../composerLogic'
 import { isAbsolutePath } from '../fileLinks'
 import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
@@ -17,6 +17,7 @@ import type { MobileTerminalKey } from '../agents'
 import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTerminalFont, readTerminalQuickKeys, saveTerminalComposer, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
+import { mobileHistoryScope } from './InputHistoryDialog'
 import { SearchField } from './SearchField'
 import { TerminalChat, type TerminalChatDraft } from './TerminalChat'
 import { TerminalProgramScroll } from './TerminalProgramScroll'
@@ -38,12 +39,15 @@ const extraKeys = [
 /** 一次从相册上传的图片数；压缩后合计不超过网关单个上传上限，保证每张都能通过。 */
 const TERMINAL_MAX_IMAGES = 4
 
+type UploadItem = { name: string; data: string; image: boolean; preview?: string }
+
 type ChatView = {
   sessionId: string
   visible: boolean
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   onTerminal: () => void
+  onFork?: () => void
   onUnsupported: () => void
 }
 
@@ -95,6 +99,11 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
   const desktopKeys = useApp((s) => s.agentSettings?.terminalKeys) ?? []
   const chatVisible = chat?.visible === true
+  const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === desktopId)?.fp)
+  const historyScope = mobileHistoryScope(desktopId, fingerprint, project.targetId, project.id)
+  const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(chatVisible ? historyScope : null))
+  const [historySession, setHistorySession] = useState<string>()
+  useEffect(() => setHistorySession(undefined), [chatVisible, chat?.sessionId, historyScope])
   const [lastChat, setLastChat] = useState<string>()
 
   useEffect(() => {
@@ -137,20 +146,22 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
    * 上传到项目 .qingcode/terminal-paste/ 后把路径追加到草稿，由用户确认后再发送。
    * 每项在需要时才读取内容，图片先在手机上压缩，避免超过网关单个 700 KB 的上限。
    */
-  const uploadAll = async (read: () => Promise<{ name: string; data: string; image: boolean }[]>, destination?: ChatView) => {
+  const uploadAll = async (read: () => Promise<UploadItem[]>, destination?: ChatView) => {
     if (uploading) return
     setUploading(true)
     // 上传完成后展开草稿框，让用户看到填入的路径。
     if (!destination) setComposerPreferred(true)
     const paths: string[] = []
-    const images: string[] = []
+    const images: TerminalChatDraft['images'] = []
     try {
-      for (const { name, data, image } of await read()) {
+      for (const { name, data, image, preview } of await read()) {
         const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
         if (destination) {
           // 图片交给共用控制器处理，保留上传返回的绝对路径与原始分隔符。
-          if (typeof path === 'string' && isAbsolutePath(path) && !/[\x00-\x1f\x7f]/.test(path)) (image ? images : paths).push(path)
-          else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
+          if (typeof path === 'string' && isAbsolutePath(path) && !/[\x00-\x1f\x7f]/.test(path)) {
+            if (image) images.push({ path, preview })
+            else paths.push(path)
+          } else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
         } else {
           const text = terminalPastePath(info.agent ? terminalRelativePath(path, info.cwd) : path, info.backend)
           if (text) paths.push(text)
@@ -164,7 +175,9 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         destination.setDraft((current) => ({
           // 文件引用可以作为首行，避免 POSIX 绝对路径被当成斜杠命令。
           text: [current.text, ...paths.map(formatMention)].filter(Boolean).join('\n'),
-          images: [...current.images, ...images],
+          // 只在内存中保留最近一组缩略图。恢复草稿时只用文件名，不从目标路径读取图片。
+          images: [...current.images, ...images].map((item, index, all) =>
+            index < all.length - MAX_IMAGES ? { path: item.path } : item),
         }))
       } else if (paths.length) {
         setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.join(' ')}`)
@@ -176,13 +189,16 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const upload = (files: File[], destination?: ChatView) => {
     if (!files.length) return
     void uploadAll(async () => {
-      const items: { name: string; data: string; image: boolean }[] = []
+      const items: UploadItem[] = []
       for (const file of files) {
         if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
           toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
           continue
         }
-        items.push({ name: file.name, data: await readBase64(file), image: file.type.startsWith('image/') })
+        const data = await readBase64(file)
+        const candidate = { name: file.name, mime: file.type, dataUrl: `data:${file.type};base64,${data}` }
+        items.push({ name: file.name, data, image: file.type.startsWith('image/'),
+          preview: destination && isDraftImage(candidate) ? candidate.dataUrl : undefined })
       }
       return items
     }, destination)
@@ -199,7 +215,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       if (result?.overLimit) toast(t('一次最多上传 {max} 张图片，已忽略多出的 {count} 张', { max: TERMINAL_MAX_IMAGES, count: result.overLimit }), { tone: 'warn' })
       if (result?.heifUnsupported) toast(t('有 {count} 张 HEIF 照片无法添加，请选择 JPEG 或 PNG', { count: result.heifUnsupported }), { tone: 'warn' })
       if (result?.skipped) toast(t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: result.skipped }), { tone: 'warn' })
-      return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true }))
+      return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true, preview: image.dataUrl }))
     }, destination)
   }
   const pickImages = (destination?: ChatView) => {
@@ -288,6 +304,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {menu && <Dialog title={t('终端操作')} onClose={onCloseMenu}>
         <div className="qn-sheet-actions">
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
+          {chatVisible && historyEntries.length > 0 && <SheetAction icon={History} disabled={uploading}
+            onClick={() => { onCloseMenu(); setHistorySession(chat.sessionId) }}>{t('输入历史')}</SheetAction>}
           {!chatVisible && <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>}
           {!chatVisible && <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>}
           {canUpload && <SheetAction icon={ImagePlus} disabled={!status.writable || uploading}
@@ -444,8 +462,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         </div>
         {chat && (chatVisible || lastChat === chat.sessionId) && <TerminalChat key={chat.sessionId} desktopId={desktopId}
           project={project} info={info} sessionId={chat.sessionId} visible={chatVisible} ready={ready}
+          historyScope={historyScope} historyEntries={historyEntries}
+          closeHistory={chatVisible && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
-          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} uploading={uploading}
+          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onFork={chat.onFork} uploading={uploading}
           pickImages={canUpload ? () => pickImages(chat) : undefined}
           pickFiles={canUpload && browserBuild ? () => pickFiles(chat) : undefined} enterSends={enterSends} />}
       </div>

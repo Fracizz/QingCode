@@ -6,15 +6,15 @@ import { cn } from '../../lib/cn'
 import { copyText } from '../../lib/clipboard'
 import { appendComposerSeed, clampComposerRect, readComposerRect, saveComposerRect, type ComposerRect } from './terminalComposerModel'
 
-// 草稿只在本次运行内按终端保留，关闭面板不丢。
+// 草稿只在本次运行内按终端和会话保留，关闭面板不丢。
 const drafts = new Map<string, string>()
-// 已带入草稿的选区按终端记下，面板因切换标签等原因重新挂载时不重复追加。
+// 已带入草稿的选区按终端和会话记下，面板因切换标签等原因重新挂载时不重复追加。
 const appliedSeeds = new Map<string, number>()
 
 export type ComposerSeed = { id: number; text: string }
 
-export function TerminalComposer({ termId, seed, onClose, onFill, canFillMultiline, onAttach }: {
-  termId: string
+export function TerminalComposer({ draftKey, seed, onClose, onFill, canFillMultiline, onAttach }: {
+  draftKey: string
   /** 从右键菜单打开时终端里选中的文字，id 变化即追加一次 */
   seed?: ComposerSeed | null
   onClose: () => void
@@ -27,19 +27,19 @@ export function TerminalComposer({ termId, seed, onClose, onFill, canFillMultili
   const panel = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const [text, setText] = useState(() => drafts.get(termId) ?? '')
+  const [text, setText] = useState(() => drafts.get(draftKey) ?? '')
   const [rect, setRect] = useState<ComposerRect>(readComposerRect)
   const [notice, setNotice] = useState<string | null>(null)
   const [attaching, setAttaching] = useState(false)
   const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
-    drafts.set(termId, text)
-  }, [termId, text])
+    drafts.set(draftKey, text)
+  }, [draftKey, text])
   useEffect(() => input.current?.focus(), [])
   useEffect(() => {
-    if (!seed || appliedSeeds.get(termId) === seed.id) return
-    appliedSeeds.set(termId, seed.id)
+    if (!seed || appliedSeeds.get(draftKey) === seed.id) return
+    appliedSeeds.set(draftKey, seed.id)
     setText((current) => appendComposerSeed(current, seed.text))
     // 光标放到末尾并滚到底，接着写补充说明。
     requestAnimationFrame(() => {
@@ -49,7 +49,7 @@ export function TerminalComposer({ termId, seed, onClose, onFill, canFillMultili
       element.setSelectionRange(element.value.length, element.value.length)
       element.scrollTop = element.scrollHeight
     })
-  }, [termId, seed])
+  }, [draftKey, seed])
 
   // 容器尺寸变化时把面板拉回可见范围。
   useLayoutEffect(() => {

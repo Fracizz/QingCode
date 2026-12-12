@@ -5,6 +5,20 @@ import { appendImageNote } from './attachmentText'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 describe('Claude 终端聊天条目', () => {
+  it('AskUserQuestion 成功回执复用普通问答卡片，失败、中断和其他工具保留工具状态', () => {
+    const tool = { id: 'q', kind: 'tool', toolId: 'call1', name: 'AskUserQuestion' } as const
+    const result: TerminalTranscriptEntry = {
+      id: 'r', kind: 'toolResult', toolId: 'call1', text: '内部格式', answers: [{ question: '颜色？', answer: '绿色' }],
+    }
+    expect(terminalTranscriptItems([tool, result, result])).toEqual([{
+      id: 'q', kind: 'user', text: '颜色？\n绿色',
+      answeredQuestions: [{ questionItemId: 'call1:0', question: '颜色？', answer: '绿色' }],
+    }])
+    expect(terminalTranscriptItems([tool, { ...result, failed: true }])[0]).toMatchObject({ kind: 'other', status: 'failed' })
+    expect(terminalTranscriptItems([tool, { ...result, interrupted: true }])[0]).toMatchObject({ kind: 'other', status: 'interrupted' })
+    expect(terminalTranscriptItems([{ ...tool, name: 'Read' }, result])[0]?.kind).toBe('other')
+  })
+
   it('终端与结构化回复保留真实模型，未知来源不猜测', () => {
     const items = terminalTranscriptItems([
       { kind: 'assistant', id: 'a', text: '一', model: 'model-1' },
@@ -38,6 +52,15 @@ describe('Claude 终端聊天条目', () => {
       { kind: 'user', id: 'a', text, imageCount: 1 },
       { kind: 'user', id: 'b', text },
     ])).toMatchObject([{ text: '[QA.png] 检查\n\n图片附件（1）' }, { text }])
+  })
+
+  it('图文保留普通聊天需要的文件名说明，纯图片不追加计数，重叠页不重复展示', () => {
+    const text = appendImageNote('[a.png] [b.png] 看看', ['a.png', 'b.png'])
+    const images = ['data:image/png;base64,YQ==', 'data:image/png;base64,Yg==']
+    const row = { kind: 'user', id: 'u', text: '[Image #3] [Image #4]\n' + text, imageCount: 2, images } as const
+    expect(terminalTranscriptItems([row, row, { ...row, id: 'only', text: '' }])).toEqual([
+      { kind: 'user', id: 'u', text, images }, { kind: 'user', id: 'only', text: '', images },
+    ])
   })
 
   it('拼接重叠页后按内容块和工具 ID 去重，并把晚到的结果更新到原位置', () => {

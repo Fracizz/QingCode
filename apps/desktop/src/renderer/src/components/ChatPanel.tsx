@@ -1,5 +1,3 @@
-import { ChatLibrary } from '../features/composer/ChatLibrary'
-import { appendLibraryQuote } from '@qn/codex-client'
 import { ChatFind } from './ChatFind'
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -335,19 +333,16 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
     >
-      <MainHeader previewOpen={!!browserPreview}
-        subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />
-
+      <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
+        header={<MainHeader previewOpen={!!browserPreview}
+          subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />}
+        cursor={view?.historyCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
       {openingThread && targetState === 'ready' && (
         <div className="flex items-center gap-2 border-b border-qn-border px-6 py-2 text-ui-md text-qn-muted" role="status">
           <LoadingIcon size={14} aria-hidden /> {t('正在加载对话历史…')}
         </div>
       )}
 
-      <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
-        tools={<ChatLibrary key={draftKey} targetId={currentTargetId} cwd={currentCwd} items={items}
-          onInsert={terminalLock || editing || confirmingCurrentThread ? undefined : (quote) => setDraft(appendLibraryQuote(draft, quote))} />}
-        cursor={view?.historyCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
       <div ref={messageArea} className="relative flex min-h-12 flex-1">
         <SelectionLayer
           containerRef={scrollRef}

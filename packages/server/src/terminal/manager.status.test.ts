@@ -1,4 +1,7 @@
 // manager 层的 Agent 状态（OSC 7501 合并）与本地地址检测。伪造 PTY 的方式沿用 manager.test.ts。
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
@@ -355,6 +358,46 @@ describe('Claude 状态 Hook', () => {
     return { manager, handlers, released, versions, piHandlers }
   }
 
+  it('主记录和子目录变化均唤醒原订阅，补读沿用游标，脱离和换绑停止通知', async () => {
+    vi.useRealTimers()
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-watch-'))
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const project = path.join(dir, 'projects', '-work')
+    const children = path.join(project, sessionId, 'subagents')
+    const file = path.join(project, sessionId + '.jsonl')
+    const { ctx } = makeCtx(1)
+    const events: unknown[] = []
+    ctx.emit = (name, payload) => { if (name === 'term.chatChanged') events.push(payload) }
+    try {
+      await mkdir(children, { recursive: true })
+      await writeFile(file, '')
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), ctx)
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      const binding = { termId, sessionId }
+      const page = await manager.chatRead(binding)
+      expect(page.chatEvents).toBe(true)
+      await vi.waitFor(() => expect(events).toEqual([binding]))
+      await appendFile(file, JSON.stringify({ uuid: 'new', type: 'user', sessionId, message: { content: '已追加' } }) + '\n')
+      await vi.waitFor(() => expect(events).toHaveLength(2))
+      expect((await manager.chatRead({ ...binding, after: page.after })).entries[0]).toMatchObject({ text: '已追加' })
+      await writeFile(path.join(children, 'agent-child.jsonl'), '{}\n')
+      await vi.waitFor(() => expect(events).toHaveLength(3))
+      manager.detach(termId, ctx)
+      manager.attach(termId, 0, ctx)
+      await appendFile(file, '{}\n')
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(events).toHaveLength(3)
+      await manager.chatRead(binding)
+      handlers[0]!({ name: 'SessionStart', sessionId: '79f01ea0-0ec4-416c-8692-803ff6c76c93' })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(events).toHaveLength(3)
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('电脑和手机同时续接同一 Claude 会话只领取一个进程，分支独立', async () => {
     const { manager } = hookManager()
     const from = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
@@ -367,6 +410,54 @@ describe('Claude 状态 Hook', () => {
     expect((await open(4, true)).termId).not.toBe(a.termId)
     expect(ptys).toHaveLength(2)
     manager.shutdown()
+  })
+
+  it('技能仅按绑定项目和配置目录发现，隐藏同名禁用项、认证与保留命令，接管后旧清单失效', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skills-'))
+    const config = path.join(cwd, 'custom')
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const skill = async (base: string, name: string, extra = '') => {
+      const dir = path.join(base, 'skills', name)
+      await mkdir(dir, { recursive: true })
+      await writeFile(path.join(dir, 'SKILL.md'), '---\ndescription: test\n' + extra + '\n---\nbody')
+    }
+    try {
+      const repo = path.join(cwd, '.claude')
+      await skill(repo, 'qn-package', 'argument-hint: "[target]"\ndisable-model-invocation: true')
+      await skill(repo, 'hidden', 'user-invocable: false # background only')
+      await skill(config, 'hidden')
+      await skill(config, 'personal')
+      for (const name of ['login', 'logout', 'rewind', 'permissions', 'model', 'fast', 'hooks']) await skill(repo, name)
+      const { termId } = await manager.open(req({ cwd, agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: config } }), makeCtx(1).ctx)
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      const binding = { termId, sessionId }
+      const { revision, skills } = await manager.chatRead(binding)
+      expect(skills).toBeUndefined()
+      const input = { ...binding, revision, sendId: 'a', action: 'skill', text: '/qn-package all' } as const
+      expect(() => manager.chatInput(input)).toThrow()
+      const list = await manager.chatRead({ ...binding, includeSkills: true })
+      expect(list.skills).toEqual([
+        { name: 'personal', scope: 'user', description: 'test' },
+        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]' },
+      ])
+      for (const text of ['/login', '/hidden', '/unknown', '/qn-package /logout', '/qn-package\n/login', '/qn-package\x1b', '/model']) {
+        expect(() => manager.chatInput({ ...input, text })).toThrow()
+      }
+      expect(() => manager.chatInput({ ...input, action: 'paste' })).toThrow()
+      const ack = manager.chatInput(input)
+      expect(() => manager.chatInput({ ...input, ...ack, action: 'paste', text: 'extra' })).toThrow()
+      const sent = manager.chatInput({ ...binding, ...ack, sendId: input.sendId, action: 'submit' })
+      expect(ptys[0]!.written).toEqual(['\x1b[200~/qn-package all\x1b[201~', '\r'])
+      expect(() => manager.chatInput({ ...input, ...sent })).toThrow()
+      await manager.chatRead({ ...binding, includeSkills: true })
+      manager.write(termId, Buffer.from('input'))
+      const taken = await manager.chatRead(binding)
+      expect(() => manager.chatInput({ ...input, revision: taken.revision })).toThrow()
+    } finally {
+      manager.shutdown()
+      await rm(cwd, { recursive: true, force: true })
+    }
   })
 
   it('权限切换只写一次 Shift+Tab，拒绝附加文本、手动接管、未提交输入及审批期间的切换', async () => {
@@ -454,6 +545,87 @@ describe('Claude 状态 Hook', () => {
     const submitted = manager.chatInput({ ...command, ...ack, action: 'submit' })
     manager.chatInput({ ...command, ...submitted, sendId: 'b', action: 'paste', text: 'hello' })
     expect(ptys[0]!.written).toEqual(['\x1b[200~/model Gateway/Model-V2[1m]\x1b[201~', '\r', '\x1b[200~hello\x1b[201~'])
+    manager.shutdown()
+  })
+
+  it.each(['2.1.274', '2.1.341'])('CLI %s 引导只允许在原主轮提交普通文本，插入只发 Esc', async (version) => {
+    const { manager, handlers } = hookManager({ version })
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    const page = await read()
+    const input = { termId, sessionId, sendId: 'steering', revision: page.revision }
+    const steer = (text: string) => manager.chatInput({ ...input, action: 'steer', text })
+    if (version === '2.1.274') {
+      expect(page.steer).toBeUndefined()
+      expect(page.insert).toBeUndefined()
+      expect(() => steer('普通正文')).toThrow()
+      expect(() => manager.chatInput({ ...input, action: 'insert' })).toThrow()
+    } else {
+      expect(page).toMatchObject({ steer: true, insert: true })
+      for (const text of ['/login', '  /help', '\u200b/logout', '!pwd', '#memory', '&task', 'a\x1b[201~']) {
+        expect(() => steer(text)).toThrow()
+      }
+      const ack = steer('普通正文')
+      expect(ack.bodyDigest).toBeTruthy()
+      const enter = { ...input, revision: ack.revision, action: 'submit' } as const
+      expect(() => manager.chatInput({ ...enter, sendId: 'other' })).toThrow()
+      expect(() => manager.chatInput({ ...enter, action: 'paste', text: 'again' })).toThrow()
+      emit('PreToolUse')
+      manager.chatInput(enter)
+      expect(() => manager.chatInput(enter)).toThrow()
+      emit('PostToolUse')
+      const queued = await read()
+      expect(queued.steerId).toBe(input.sendId)
+      expect(queued.submitted).toBeUndefined()
+      const interrupted = manager.chatInput({ ...input, revision: queued.revision, sendId: 'interrupt', action: 'insert' })
+      emit('PostToolUseFailure')
+      expect(await read()).toMatchObject({ insertId: 'interrupt', revision: interrupted.revision })
+      expect(ptys[0]!.written).toEqual(['\x1b[200~普通正文\x1b[201~', '\r', '\x1b'])
+      manager.write(termId, Buffer.from('draft'))
+      expect((await read()).insertId).toBeUndefined()
+    }
+    manager.shutdown()
+  })
+
+  it.each(['审批', '接管', '结束', '新轮'])('引导粘贴后遇到%s不能再写回车', async (reason) => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    const params = { termId, sessionId, sendId: 'a' }
+    const { revision } = manager.chatInput({ ...params, revision: (await manager.chatRead(params)).revision, action: 'steer', text: '引导' })
+    if (reason === '审批') {
+      handlers[0]!({ name: 'PermissionRequest', sessionId, agentId: 'sub' })
+      emit('PostToolUse')
+    } else if (reason === '接管') manager.write(termId, Buffer.from('x'))
+    else emit(reason === '结束' ? 'Stop' : 'UserPromptSubmit')
+    expect(() => manager.chatInput({ ...params, revision, action: 'submit' })).toThrow()
+    expect(ptys[0]!.written).not.toContain('\r')
+    manager.shutdown()
+  })
+
+  it('仅支持共享队列的客户端读取变化的快照，另一端不能用旧版本领取或跨项目写入', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const binding = { termId, sessionId }
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    expect((await manager.chatRead(binding)).queue).toBeUndefined()
+    const { queue } = await manager.chatRead({ ...binding, queueVersion: '0' })
+    const items = [{ text: '草稿', images: [] }]
+    const change = { ...binding, version: queue!.version, action: 'replace', items } as const
+    expect(() => manager.chatQueue({ ...change, projectRoot: '/other' })).toThrow()
+    const next = manager.chatQueue(change)
+    expect((await manager.chatRead({ ...binding, queueVersion: queue!.version })).queue?.items).toEqual(items)
+    expect((await manager.chatRead({ ...binding, queueVersion: next.version })).queue).toBeUndefined()
+    expect(() => manager.chatQueue({ ...binding, version: queue!.version, action: 'claim' })).toThrow()
+    expect(ptys[0]!.written).not.toContain('草稿')
     manager.shutdown()
   })
 

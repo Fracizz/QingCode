@@ -114,6 +114,60 @@ describe('Claude 命令面板输入保护', () => {
     expect(chat.acceptsNewInput).toBe(true)
   })
 
+  it('2.1.340 的 Tab、Enter、Esc 按键提示也须完整核对面板和二次确认', () => {
+    const { chat, send, written } = setup('/effort')
+    const legacy = (text: string) => text.replace('tab to', 'Tab to').replace('enter to', 'Enter to').replace('esc to', 'Esc to')
+    chat.output(legacy(effort))
+    send('effortSession')
+    chat.output(legacy(confirm(false)))
+    send('confirmSwitch')
+    expect(written.slice(2)).toEqual(['s', '1'])
+  })
+
+  it('费用估算随滑块局部重绘，必须仍有档位标记才能继续', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(effort.replace('←/→', '~1.9x the estimated cost of medium (the default)\r\n←/→'))
+    send('effortRight')
+    chat.output('─▲\x1b[2B2.3')
+    send('effortLeft')
+    chat.output('▲─\r\n~1.9x the estimated cost of medium (the default)')
+    send('effortLeft')
+    chat.output('1.0')
+    expect(() => send('effortSession')).toThrow()
+    expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[D', '\x1b[D'])
+  })
+
+  it.each(['─▲1.9', '─▲~1.9x the estimated cost of medium (the default)❯', '─▲Allow access?'])(
+    '无费用说明的面板不接受夹杂数字或其他提示的局部重绘 %s', (redraw) => {
+      const { chat, send, written } = setup('/effort')
+      chat.output(effort)
+      send('effortLeft')
+      chat.output(redraw)
+      expect(() => send('effortSession')).toThrow()
+      expect(written).toHaveLength(3)
+    },
+  )
+
+  it('WinDev 2.1.345 重画相邻标签、默认档说明、最高档警告和动画后能逐档保存', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(effort.replace('←/→', '~1.9x the estimated cost of medium (the default)\r\n←/→'))
+    send('effortRight')
+    chat.output('─▲highxhigh35ig\bgh\bh')
+    send('effortRight')
+    chat.output('─▲xhighmaxMayuseexcessivetokensresultinginlongrsponsetimesoroverthinking.' +
+      'Usesparinglyforthehardesttasks.(~10.2x)enertousethisessiononly·esctocancelmaxmaxmax')
+    send('effortLeft')
+    chat.output('▲─xhighmax~3.5xtheestimatedcostofmdium(thedefault)sousethissesiononly·entertosave·esctocancelgh\bh')
+    send('effortLeft')
+    chat.output('\bih▲─highxhigh19')
+    send('effortLeft')
+    chat.output('▲─mediumhighThdefulteffortforthismodel')
+    send('effortLeft')
+    chat.output('▲─lowmedium~0.9xthestimtedcostofmedium(thedefault)')
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[C', '\x1b[D', '\x1b[D', '\x1b[D', '\x1b[D', 's'])
+  })
+
   it('窄屏取消重读确认后回到档位菜单，同一发送者可以继续取消一次', () => {
     const { chat, send, written } = setup('/effort')
     const narrow = '▔▔▔▔▔▔▔▔\rEffort\r‹ high ›\r←/→ to adjust · s to use this session\ronly · enter to save · esc to cancel'
@@ -213,4 +267,16 @@ describe('Claude 命令面板输入保护', () => {
     chat.output(confirm(true))
     expect(() => send('confirmSwitch')).toThrow()
   })
+})
+
+it('仅允许空闲主会话打开 /rewind，拒绝附加选择、二次提交和代答审批', () => {
+  expect(() => setup('/rewind 1')).toThrow()
+  expect(() => setup('/rewind\n1')).toThrow()
+  const { send, written, chat } = setup('/rewind')
+  expect(chat.acceptsNewInput).toBe(true)
+  expect(() => send('submit')).toThrow()
+  expect(() => send('confirmSwitch')).toThrow()
+  expect(() => send('command', { text: '/rewind' }, { state: 'blocked', source: 'hook' })).toThrow()
+  expect(() => send('command', { text: '/rewind' }, { state: 'done', source: 'output' })).toThrow()
+  expect(written).toEqual(['\x1b[200~/rewind\x1b[201~', '\r'])
 })

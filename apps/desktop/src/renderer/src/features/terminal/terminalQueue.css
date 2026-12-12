@@ -32,3 +32,47 @@
 @media (pointer: coarse) {
   .qn-terminal-queue button { min-height: 40px; min-width: 40px; }
 }
+
+.qn-terminal-queue button.qn-terminal-queue-preview {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+}
+
+.qn-terminal-queue-preview span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qn-terminal-queue-preview[aria-expanded="false"] span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qn-terminal-queue-edit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.qn-terminal-queue-edit textarea {
+  width: 100%;
+  background: transparent;
+  color: var(--color-qn-text);
+  border: 1px solid var(--color-qn-outline-hover);
+  border-radius: 6px;
+  padding: 6px;
+  resize: none;
+  outline-offset: -2px;
+}
+
+.qn-terminal-queue button:focus-visible, .qn-terminal-queue-edit textarea:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+}
+
+.qn-terminal-queue-edit button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

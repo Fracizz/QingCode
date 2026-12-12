@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { isTerminalChatCommand, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalChatSkill, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
+import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
 import { CommandPicker, isPickerAction } from './commandPicker'
 import { parseTermId, termError, MAX_WRITE_BYTES } from './logic'
@@ -14,31 +15,42 @@ function invalid(): never {
 
 export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParams {
   const termId = parseTermId(p.termId, 'term.chatRead')
-  const { sessionId, projectRoot, before, after } = p
+  const { sessionId, projectRoot, before, after, subagentCursor } = p
   if (typeof sessionId !== 'string' || sessionId.length !== 36 || !isClaudeSessionId(sessionId) ||
       (projectRoot !== undefined && (typeof projectRoot !== 'string' || !projectRoot)) ||
       (before !== undefined && (typeof before !== 'string' || before.length > 1024)) ||
       (after !== undefined && (typeof after !== 'string' || after.length > 1024)) ||
+      (subagentCursor !== undefined && (typeof subagentCursor !== 'string' || !/^[\w-]{43}$/.test(subagentCursor))) ||
       (after !== undefined && before !== undefined)) invalid()
-  return { termId, sessionId, projectRoot, before, after }
+  const includeImages = AGENT_CAPABILITIES.claude.terminalChatImages && p.includeImages === true
+  const includeSkills = AGENT_CAPABILITIES.claude.terminalChatSkills && p.includeSkills === true
+  const queueVersion = p.queueVersion
+  if (queueVersion !== undefined && (typeof queueVersion !== 'string' || queueVersion.length > 64)) invalid()
+  return { termId, sessionId, projectRoot, before, after, subagentCursor,
+    ...(queueVersion ? { queueVersion } : {}),
+    ...(includeImages ? { includeImages: true } : {}), ...(includeSkills ? { includeSkills: true } : {}) }
 }
 
 export function parseChatInput(p: Record<string, unknown>): TerminalChatInputParams {
   const binding = parseChatRead(p)
   const { action, revision, sendId, text } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'stop' && action !== 'command' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
+      (action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
   return { ...binding, action, revision, sendId, text }
 }
 
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
-  if (action === 'stop') return Buffer.from('\x1b')
+  if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
   if (action === 'submit') return Buffer.from('\r')
   const body = text?.replace(/\r\n?/g, '\n')
-  if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body) ||
-    (action === 'command' ? !isTerminalChatCommand(body, true, true, fastModeCommand) : action === 'image' ? !path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body) : /^[!/]/u.test(body.trimStart()))) invalid()
+  if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
+  if (action === 'command') {
+    if (!isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker)) invalid()
+  } else if (action === 'image') {
+    if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
+  } else if (action !== 'skill' && /^[\s\p{Cf}]*[!/]/u.test(body)) invalid()
   const bytes = Buffer.from('\x1b[200~' + body + '\x1b[201~')
   if (bytes.length > MAX_WRITE_BYTES) invalid()
   return bytes
@@ -48,6 +60,9 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
 export class ClaudeTerminalChat {
   revision: string = randomUUID()
   submitted?: string
+  steerId?: string
+  insertId?: string
+  private steering = false
   private queueTurn?: string
   private queueFinished = false
   private pending?: string
@@ -59,10 +74,16 @@ export class ClaudeTerminalChat {
   private tail = ''
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
-  private command?: 'speed' | 'effort' | 'modelConfirm' | 'other'
+  private command?: 'speed' | 'effort' | 'modelConfirm' | 'rewind' | 'skill' | 'other'
+  private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
-  constructor(readonly configDir?: string, readonly fastModeCommand = false) {}
+  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false) {}
+
+  // 仅由管理器传入本次绑定目录扫描结果，不能信任客户端传入的技能名、路径或目录。
+  bindSkills(entries: TerminalChatSkill[]): void {
+    this.skills = { revision: this.revision, entries, expires: Date.now() + 15_000 }
+  }
 
   // 读取方只能发起新操作。已开始的粘贴仍可用原 sendId 继续写入并提交。
   get acceptsNewInput(): boolean {
@@ -100,6 +121,8 @@ export class ClaudeTerminalChat {
 
   invalidate(): void {
     this.queueTurn = undefined
+    this.steering = false
+    this.steerId = this.insertId = undefined
     this.pending = undefined
     this.owner = undefined
     this.command = undefined
@@ -108,7 +131,7 @@ export class ClaudeTerminalChat {
   }
 
   blockPicker(): void {
-    if (this.picker || this.command) this.invalidate()
+    if (this.picker || this.command || this.queueTurn || this.insertId || this.steerId) this.invalidate()
   }
 
   exit() {
@@ -141,6 +164,10 @@ export class ClaudeTerminalChat {
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
        event.name === 'Notification' || event.name === 'Stop')
     const turn = sameTurn ? this.queueTurn : undefined
+    // Esc 中断工具后会先收到工具结束事件，身份保留到确认空闲。引导只能在原轮继续。
+    if (sameTurn && this.insertId && (event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')) return
+    if (turn && this.steering && event.name !== 'Stop') return
+    const steerId = turn ? this.steerId : undefined
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.fastMode = { at: Date.now() }
@@ -154,22 +181,38 @@ export class ClaudeTerminalChat {
       if (event.reason !== 'clear' && event.reason !== 'resume') this.ended = true
     }
     if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
-    if (event.name === 'UserPromptSubmit') this.submitted = this.pending
+    if (event.name === 'UserPromptSubmit') this.submitted = this.pending ?? this.steerId
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
     this.invalidate()
+    this.steerId = steerId
     this.queueFinished = event.name === 'Stop'
     this.queueTurn = event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
   }
 
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void) {
-    const stop = p.action === 'stop'
+    const insert = p.action === 'insert'
+    const stop = p.action === 'stop' || insert
+    const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
+    if (steer || insert) {
+      if (!this.liveInput || !this.queueBinding(status) ||
+        (insert ? !AGENT_CAPABILITIES.claude.terminalChatInsert : !AGENT_CAPABILITIES.claude.terminalChatSteer) ||
+        (p.action === 'submit' ? p.text !== undefined : !!this.owner) ||
+        (insert && p.text !== undefined) ||
+        (p.action === 'steer' && !isTerminalLiveText(p.text ?? ''))) invalid()
+    }
     const cycle = p.action === 'cyclePermission'
     if (this.pending || this.confirmed !== p.sessionId || this.revision !== p.revision || !status || status.state === 'blocked' ||
-      stop !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
-      (this.owner && (p.action === 'command' || (this.command && p.action !== 'submit'))) ||
+      (stop || steer) !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
+      (this.steering && p.action !== 'submit') ||
+      (this.owner && (p.action === 'command' || p.action === 'skill' || (this.command && p.action !== 'submit'))) ||
       (p.action === 'submit' && this.owner !== p.sendId)) invalid()
     // 选择器和 Shift+Tab 都只能在 Hook 确认空闲的主会话使用，禁止给审批框发按键。
     const action = p.action
+    if (action === 'skill' || this.command === 'skill') {
+      if (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done')) invalid()
+      if (action === 'skill' && (!AGENT_CAPABILITIES.claude.terminalChatSkills || this.skills?.revision !== p.revision ||
+        this.skills.expires <= Date.now() || !p.text || p.text !== p.text.trim() || !isTerminalChatSkill(p.text, this.skills.entries))) invalid()
+    }
     const picking = isPickerAction(action)
     if ((cycle || picking) && (p.text !== undefined || this.owner || status.source !== 'hook' ||
       (status.state !== 'idle' && status.state !== 'done'))) invalid()
@@ -181,20 +224,24 @@ export class ClaudeTerminalChat {
       bytes = key.bytes
     } else {
       const speed = (p.action === 'command' && p.text?.startsWith('/fast ')) || this.command === 'speed'
-      if (speed && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
+      const rewind = (p.action === 'command' && p.text === '/rewind') || this.command === 'rewind'
+      if ((speed || rewind) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
       bytes = inputBytes(p, this.fastModeCommand)
       // 切模型也可能关闭或恢复快速模式，不能沿用上一次回执。
       if (p.action === 'submit' && (speed || this.command === 'modelConfirm')) this.fastMode = { at: Date.now() }
       this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort')
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
-    this.queueTurn = undefined
+    if (!steer) this.queueTurn = undefined
+    this.steering = p.action === 'steer'
+    this.steerId = steer && p.action === 'submit' ? p.sendId : undefined
+    this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()
     this.owner = stop || cycle || picking || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
-    if (p.action === 'submit' && !this.command) this.pending = p.sendId
-    this.command = p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
-      : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : 'other'
+    if (p.action === 'submit' && !this.command && !steer) this.pending = p.sendId
+    this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
+      : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : 'other'
     const revision = this.revision
     try {
       write(bytes)
@@ -202,6 +249,6 @@ export class ClaudeTerminalChat {
       this.invalidate()
       throw error
     }
-    return { revision }
+    return (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
   }
 }

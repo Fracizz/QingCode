@@ -822,6 +822,14 @@ button:disabled {
   }
 }
 
+/* 按消息区的剩余高度收紧欢迎页，给最近对话和输入框留出空间。 */
+@container (height < 27rem) {
+  .qn-welcome { padding-bottom: 0.5rem; }
+  .qn-welcome-logo { width: 2.5rem; height: 2.5rem; }
+  .qn-welcome > h1 { font-size: 1.5rem; line-height: 2rem; }
+  .qn-welcome > :is(h1, button, nav) { margin-top: 0.5rem; }
+}
+
 /* 右侧停靠栏打开时，按对话区宽度收紧工具按钮。 */
 @container (width < 28rem) {
   .qn-chat-tools > button {

@@ -540,6 +540,62 @@ describe('桌面终端连接', () => {
     agent.dispose()
   })
 
+  it('重试粘贴成功撤销剪贴板读取错误，不清除其他终端错误', async () => {
+    const readTerminalClipboardPayload = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue({ kind: 'files', paths: ['/image.png'] })
+    vi.stubGlobal('window', { qn: { readTerminalClipboardPayload } })
+    mocked.request.mockResolvedValueOnce(replay(0, []))
+    const status = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'local', info, status, () => {})
+    session.setVisible(true)
+    session.setReady(true)
+    await Promise.resolve()
+    await session.paste()
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ error: '无法读取系统剪贴板' }))
+    await session.paste()
+    expect(mocked.state.current!.paste).toHaveBeenCalledWith('/image.png')
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ error: null }))
+    mocked.events.get('term.error')?.('local', { termId: info.termId, message: '其他错误' })
+    await session.paste()
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ error: '其他错误' }))
+    session.dispose()
+  })
+
+  it('同一终端切换 Agent 会话后，丢弃旧会话仍在读取的图片，只记录新会话的附件', async () => {
+    const readTerminalClipboardPayload = vi.fn().mockResolvedValue({ kind: 'files', paths: ['/image.png'] })
+    vi.stubGlobal('window', { qn: { readTerminalClipboardPayload } })
+    const agent = { kind: 'claude' as const, sessionId: 'one' }
+    mocked.request.mockResolvedValueOnce({ ...replay(0, []), agent })
+    const onAttachmentsPasted = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'local', { ...info, agent }, () => {}, () => {}, undefined, undefined, { onAttachmentsPasted })
+    session.setVisible(true)
+    session.setReady(true)
+    await Promise.resolve()
+    const pending = session.paste()
+    mocked.events.get('term.activity')?.('local', { termId: info.termId, agent: { ...agent, sessionId: 'two' } })
+    await pending
+    expect(mocked.state.current!.paste).not.toHaveBeenCalled()
+    expect(onAttachmentsPasted).not.toHaveBeenCalled()
+    await session.paste()
+    expect(mocked.state.current!.paste).toHaveBeenCalledExactlyOnceWith('/image.png')
+    expect(onAttachmentsPasted).toHaveBeenCalledExactlyOnceWith([{ path: '/image.png', pasted: false }], 'two')
+    session.dispose()
+  })
+
+  it('接回终端时优先使用快照之后收到的会话，附件归属不会退回旧会话', async () => {
+    vi.stubGlobal('window', { qn: { readTerminalClipboardPayload: async () => ({ kind: 'files', paths: ['/new.png'] }) } })
+    const agent = { kind: 'claude' as const, sessionId: 'old' }
+    mocked.request.mockResolvedValueOnce({ ...replay(0, []), agent })
+    const onAttachmentsPasted = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'local', { ...info, agent }, () => {}, () => {}, undefined, undefined, { onAttachmentsPasted })
+    session.setVisible(true)
+    session.setReady(true)
+    mocked.events.get('term.activity')?.('local', { termId: info.termId, agent: { ...agent, sessionId: 'new' } })
+    await Promise.resolve()
+    await session.paste()
+    expect(onAttachmentsPasted).toHaveBeenCalledExactlyOnceWith([{ path: '/new.png', pasted: false }], 'new')
+    session.dispose()
+  })
+
   it('切换标签或断线时丢弃未完成的粘贴', async () => {
     const readTerminalClipboard = vi.fn<() => Promise<string>>()
     let resolveClipboard: ((text: string) => void) | undefined

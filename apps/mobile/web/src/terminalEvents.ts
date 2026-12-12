@@ -1,7 +1,7 @@
 export type MobileTerminalEvent = {
   targetId: string
   projectId: string
-  name: 'term.data' | 'term.exit' | 'term.resized' | 'term.error' | 'term.activity'
+  name: 'term.data' | 'term.exit' | 'term.resized' | 'term.error' | 'term.activity' | 'term.chatChanged'
   payload: unknown
 }
 
@@ -23,6 +23,6 @@ export function deliverTerminalEvent(desktopId: string, raw: unknown): void {
   const event = raw as Partial<MobileTerminalEvent>
   if (typeof event.targetId !== 'string' || typeof event.projectId !== 'string' ||
     (event.name !== 'term.data' && event.name !== 'term.exit' && event.name !== 'term.resized' && event.name !== 'term.error' &&
-      event.name !== 'term.activity')) return
+      event.name !== 'term.activity' && event.name !== 'term.chatChanged')) return
   for (const listener of listeners.get(desktopId) ?? []) listener(event as MobileTerminalEvent)
 }
