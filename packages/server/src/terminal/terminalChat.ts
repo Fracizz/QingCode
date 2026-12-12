@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { isTerminalChatCommand, isTerminalModelId } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import type { ClaudeHookEvent } from './claudeHookStatus'
+import { CommandPicker, isPickerAction } from './commandPicker'
 import { parseTermId, termError, MAX_WRITE_BYTES } from './logic'
 
 function invalid(): never {
@@ -25,7 +27,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   const binding = parseChatRead(p)
   const { action, revision, sendId, text } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'stop' && action !== 'command' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission') ||
+      (action !== 'stop' && action !== 'command' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
   return { ...binding, action, revision, sendId, text }
 }
@@ -50,11 +52,14 @@ export class ClaudeTerminalChat {
   private queueFinished = false
   private pending?: string
   confirmed?: string
+  private effort: { level?: string; at: number } = { at: Date.now() }
   private model?: { id: string; at: number }
   ended = false
   private tail = ''
+  private readonly decoder = new StringDecoder('utf8')
   private owner?: string
-  private command = false
+  private command?: 'effort' | 'modelConfirm' | 'other'
+  private picker?: CommandPicker
 
   constructor(readonly configDir?: string) {}
 
@@ -69,6 +74,17 @@ export class ClaudeTerminalChat {
     return this.model?.id
   }
 
+  // 会话级设置不能由历史页或上次启动的回执恢复。手动接管后等下一条明确回执。
+  currentEffort(reported?: { level: string; at: number }): string | undefined {
+    if (reported && reported.at >= this.effort.at) this.effort = reported
+    return this.effort.level
+  }
+
+  takeOver(): void {
+    this.effort = { at: Date.now() }
+    this.invalidate()
+  }
+
   // 不把推断出的空闲或暂时停止输出当成主会话正常结束。
   queueBinding(status: TermAgentStatus | undefined): string | undefined {
     if (status?.source !== 'hook' || status.state !== (this.queueFinished ? 'done' : 'working')) return
@@ -79,23 +95,33 @@ export class ClaudeTerminalChat {
     this.queueTurn = undefined
     this.pending = undefined
     this.owner = undefined
-    this.command = false
+    this.command = undefined
+    this.picker = undefined
     this.revision = randomUUID()
+  }
+
+  blockPicker(): void {
+    if (this.picker || this.command) this.invalidate()
   }
 
   exit() {
     this.confirmed = undefined
     this.ended = true
-    this.invalidate()
+    this.takeOver()
   }
 
   // CLI 异常退出可能没有 SessionEnd，启动脚本在返回 Shell 前再发一个标记。
-  output(text: string) {
-    if (this.ended) return
+  output(chunk: Buffer | string): string {
+    // 分块可能落在滑块或选中标记的 UTF-8 编码中间。
+    const text = typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
+    if (this.ended) return text
     const marker = '\x1b]777;qn-claude-exit\x07'
     const combined = this.tail + text
     if (combined.includes(marker)) this.exit()
     this.tail = combined.slice(1 - marker.length)
+    if (this.picker?.expired) this.picker = undefined
+    this.picker?.observe(text)
+    return text
   }
 
   hook(event: ClaudeHookEvent): void {
@@ -109,6 +135,9 @@ export class ClaudeTerminalChat {
        event.name === 'Notification' || event.name === 'Stop')
     const turn = sameTurn ? this.queueTurn : undefined
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
+    if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
+      this.effort = { at: Date.now() }
+    }
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
     }
@@ -131,16 +160,29 @@ export class ClaudeTerminalChat {
       stop !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
       (this.owner && (p.action === 'command' || (this.command && p.action !== 'submit'))) ||
       (p.action === 'submit' && this.owner !== p.sendId)) invalid()
-    // Shift+Tab 在计划审批界面可能代表同意，只允许空闲主会话的独立按键。
-    if (cycle && (p.text !== undefined || this.owner || status.source !== 'hook' ||
+    // 选择器和 Shift+Tab 都只能在 Hook 确认空闲的主会话使用，禁止给审批框发按键。
+    const action = p.action
+    const picking = isPickerAction(action)
+    if ((cycle || picking) && (p.text !== undefined || this.owner || status.source !== 'hook' ||
       (status.state !== 'idle' && status.state !== 'done'))) invalid()
-    const bytes = inputBytes(p)
+    let bytes: Buffer
+    if (picking) {
+      const key = this.picker?.consume(action, p.sendId)
+      if (!key) invalid()
+      this.picker = key.next
+      bytes = key.bytes
+    } else {
+      bytes = inputBytes(p)
+      this.picker = p.action === 'submit' && this.command && this.command !== 'other'
+        ? new CommandPicker(p.sendId, this.command) : undefined
+    }
     this.queueTurn = undefined
     this.revision = randomUUID()
-    this.owner = stop || cycle || p.action === 'submit' ? undefined : p.sendId
+    this.owner = stop || cycle || picking || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command) this.pending = p.sendId
-    this.command = p.action === 'command'
+    this.command = p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
+      : p.text?.startsWith('/model ') ? 'modelConfirm' : 'other'
     const revision = this.revision
     try {
       write(bytes)

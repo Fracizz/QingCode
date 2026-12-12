@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import { itemViewFromRaw } from './conversationItems'
+import { appendImageNote } from './attachmentText'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 describe('Claude 终端聊天条目', () => {
@@ -17,6 +18,14 @@ describe('Claude 终端聊天条目', () => {
     expect(itemViewFromRaw({ ...item, model: 'actual' }, 0, false)).toMatchObject({ model: 'actual' })
     expect(itemViewFromRaw({ ...item, model: '<synthetic>' }, 0, false)).not.toHaveProperty('model')
   })
+  it('图片消息隐藏注入编号，普通消息保留同名文字', () => {
+    const text = appendImageNote('[Image #1]\n\n[QA.png] 检查', ['QA.png'])
+    expect(terminalTranscriptItems([
+      { kind: 'user', id: 'a', text, imageCount: 1 },
+      { kind: 'user', id: 'b', text },
+    ])).toMatchObject([{ text: '[QA.png] 检查\n\n图片附件（1）' }, { text }])
+  })
+
   it('拼接重叠页后按内容块和工具 ID 去重，并把晚到的结果更新到原位置', () => {
     const user: TerminalTranscriptEntry = { id: 'user', kind: 'user', text: '看看', imageCount: 2, sentAt: 123 }
     const thought: TerminalTranscriptEntry = { id: 'think', kind: 'thinking', messageId: 'm', text: '先看看' }

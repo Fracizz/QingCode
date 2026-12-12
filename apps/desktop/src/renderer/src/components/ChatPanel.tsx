@@ -64,13 +64,15 @@ const noTurnOpeners = new Map<string, string>()
 const BrowserPreviewPanel = lazy(() => import('../features/browserPreview').then(({ BrowserPreviewPanel }) => ({ default: BrowserPreviewPanel })))
 
 function BrowserPreviewDock({ children }: { children: ReactNode }) {
+  const dock = useRef<HTMLElement>(null)
   const workspaceWidth = useWorkspaceWidth()
   const preferredWidth = useDock((s) => s.previewWidth)
   const { width, min, max } = toolPanelLayout(preferredWidth ?? Math.round(workspaceWidth / 2), workspaceWidth)
   const { setPreviewWidth } = useDock.getState()
   return (
-    <aside className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-panel" style={{ width }}>
+    <aside ref={dock} className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-panel" style={{ width }}>
       <ResizeHandle orientation="vertical" direction={-1} value={width} min={min} max={max}
+        onDragPreview={(next) => { if (dock.current) dock.current.style.width = `${next}px` }}
         onChange={setPreviewWidth} onReset={() => setPreviewWidth(null)}
         label={t('调整浏览器宽度')} className="absolute inset-y-0 -left-1 z-10" />
       {/* 预览独占右侧，顶部放面板标签条，可直接切到其他面板。 */}

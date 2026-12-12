@@ -1,0 +1,65 @@
+import { claudeSwitchPrompt, isTerminalModelLabel } from '../../protocol/src/terminalChat'
+
+export type TerminalCommandPicker =
+  | { kind: 'effort'; levels: string[]; selected: string }
+  | { kind: 'confirm'; setting: 'effort' | 'model'; target: string }
+
+const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+const compact = (lines: string[]) => lines.join(' ').trim().replace(/\s+/gu, ' ')
+
+// 2.1.341 在窄屏只显示当前档。宽屏用滑块的列号核对档位，不能把高亮颜色当成光标。
+function effortLevel(body: string[]): string | undefined {
+  const line = body[1]?.trim()
+  if (line === 'low ›') return 'low'
+  if (line === '‹ max') return 'max'
+  const narrow = /^‹ (medium|high|xhigh) ›$/u.exec(line ?? '')
+  if (narrow) return narrow[1]
+  const bar = body[2]
+  const labels = body[3]
+  if (!line || !/^Faster\s+Smarter$/u.test(line) || !bar || !labels ||
+      !/^\s*─+▲─+(?:\s+Ultracode\s+off)?$/u.test(bar) ||
+      !/^\s*low\s+medium\s+high\s+xhigh\s+max(?:\s+tab to toggle)?$/u.test(labels)) return
+  const marker = bar.indexOf('▲')
+  for (const item of labels.matchAll(/\b(low|medium|high|xhigh|max)\b/gu)) {
+    if (marker >= item.index && marker < item.index + item[0].length) return item[0]
+  }
+}
+
+/** 只接受屏幕末尾完整的原生面板。确认框须同时核对标题、代价说明、选中项和退出说明。 */
+export function terminalCommandPicker(lines: string[] | null, command: string, effortTarget?: string): TerminalCommandPicker | undefined {
+  if (!lines) return
+  const border = lines.findLastIndex((line) => /^(?:▔{8,}|─{8,})$/u.test(line.trim()))
+  if (border < 0) return
+  const body = lines.slice(border + 1).filter((line) => line.trim())
+  const effort = command === '/effort'
+  if (effort && body[0]?.trim() === 'Effort') {
+    const selected = effortLevel(body)
+    if (!selected) return
+    const hints = compact(body.slice(body[1]?.trim().startsWith('Faster') ? 4 : 2))
+      .replace('Ultracode off tab to toggle ', '')
+      .replace('May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks. ', '')
+    if (hints !== '←/→ to adjust · s to use this session only · enter to save · esc to cancel' &&
+        !(selected === 'max' && hints === '←/→ to adjust · enter to use this session only · esc to cancel')) return
+    return { kind: 'effort', levels, selected }
+  }
+  if (effort ? !effortTarget : !command.startsWith('/model ')) return
+  const setting = effort ? 'effort' : 'model'
+  const text = compact(body)
+  const target = /❯ 1\. Yes, switch to (.{1,256}?) 2\. No, go back/u.exec(text)?.[1]
+  if (!target || !isTerminalModelLabel(target) || (effort && target !== effortTarget)) return
+  if (text !== claudeSwitchPrompt(setting, target)) return
+  return { kind: 'confirm', setting, target }
+}
+
+/** 只用最后一次命令紧接的回显，不能用别名或选择动作推断实际生效值。 */
+export function terminalCommandResult(lines: string[], command: string): string | undefined {
+  const start = lines.findLastIndex((line) => line.trim().startsWith('❯') && line.trim() !== '❯')
+  if (start < 0 || lines[start]!.trim().slice(1).trim() !== command) return
+  const end = lines.findIndex((line, i) => i > start && /^─{8,}$/u.test(line.trim()))
+  if (end < 0) return
+  const result = compact(lines.slice(start + 1, end))
+  if (command === '/effort') return /^⎿ Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(result)?.[1]
+  // 长 ID 在手机上可能被拆成两行。无法确认完整名称时不展示截断的前缀。
+  const id = /^⎿ (?:Set model to|Kept model as) (.+?)(?: and saved as your default for new sessions)?$/u.exec(result)?.[1]
+  if (id && isTerminalModelLabel(id)) return id
+}

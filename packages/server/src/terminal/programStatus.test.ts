@@ -137,16 +137,16 @@ describe('createProgramStatusScanner', () => {
 describe('ProgramStatusTracker', () => {
   it('根记录变化才报 changed，查询单独标记', () => {
     const t = new ProgramStatusTracker()
-    expect(t.feed(osc('?'))).toEqual({ query: true, changed: false })
-    expect(t.feed(osc('state=working'))).toEqual({ query: false, changed: true })
-    expect(t.feed(osc('state=working'))).toEqual({ query: false, changed: false })
-    expect(t.feed(osc(`state=working:msg=${b64('编译中')}`))).toEqual({ query: false, changed: true })
+    expect(t.feed(osc('?'))).toEqual({ query: true, changed: false, blocked: false })
+    expect(t.feed(osc('state=working'))).toEqual({ query: false, changed: true, blocked: false })
+    expect(t.feed(osc('state=working'))).toEqual({ query: false, changed: false, blocked: false })
+    expect(t.feed(osc(`state=working:msg=${b64('编译中')}`))).toEqual({ query: false, changed: true, blocked: false })
     expect(t.root).toEqual({ state: 'working', msg: '编译中' })
   })
 
   it('忽略子记录', () => {
     const t = new ProgramStatusTracker()
-    expect(t.feed(osc('state=working:id=sub/1'))).toEqual({ query: false, changed: false })
+    expect(t.feed(osc('state=working:id=sub/1'))).toEqual({ query: false, changed: false, blocked: false })
     expect(t.root).toBeNull()
   })
 
@@ -183,6 +183,8 @@ describe('ProgramStatusTracker', () => {
     const t = new ProgramStatusTracker()
     t.feed(`${osc('state=working')}${osc('state=blocked:kind=permission')}`)
     expect(t.root).toEqual({ state: 'blocked', kind: 'permission' })
+    expect(t.feed(osc('state=blocked:kind=permission') + osc('state=idle')).blocked).toBe(true)
+    expect(t.root).toEqual({ state: 'idle' })
   })
 })
 

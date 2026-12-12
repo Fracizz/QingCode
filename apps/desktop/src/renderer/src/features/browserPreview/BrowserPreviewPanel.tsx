@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Globe, KeyRound, MousePointer2, RotateCw, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Globe, History, KeyRound, MousePointer2, RotateCw, SlidersHorizontal, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { browserPreviewZoomShortcut, type BrowserCredentialOffer, type BrowserPreviewEvent, type BrowserPreviewZoomAction } from '../../../../shared/browserPreview'
 import type { BrowserPreviewDocument } from '../../store/browserPreview'
@@ -58,6 +58,7 @@ type LivePage = {
 }
 type PageStatus = 'empty' | 'opening' | 'loading' | 'ready' | 'failed'
 
+const EMPTY_NAVIGATION = { canGoBack: false, canGoForward: false }
 const SUCCESS_NOTICE_MS = 4000
 
 function releaseResolution(release?: BrowserPreviewResolution['release']): void {
@@ -85,7 +86,7 @@ function BrowserPreviewSurface({
   const [viewControlsOpen, setViewControlsOpen] = useState(false)
   const viewControlsId = useId()
   const [status, setStatus] = useState<PageStatus>('empty')
-  const [canGoBack, setCanGoBack] = useState(false)
+  const [{ canGoBack, canGoForward }, setNavigation] = useState(EMPTY_NAVIGATION)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(0)
   const [selecting, setSelecting] = useState(false)
@@ -173,14 +174,14 @@ function BrowserPreviewSurface({
         closePage()
         setOwner(null)
         setZoom(100)
-        setCanGoBack(false)
+        setNavigation(EMPTY_NAVIGATION)
         setStatus('opening')
         page.current = live
         const unsubscribe = route.onClosed?.(() => {
           if (page.current !== live) return
           closePage()
           setOwner(null)
-          setCanGoBack(false)
+          setNavigation(EMPTY_NAVIGATION)
           if (resolvingAddress.current) return
           setStatus('failed')
           setSelecting(false)
@@ -203,7 +204,7 @@ function BrowserPreviewSurface({
       } else {
         closePage()
         setOwner(null)
-        setCanGoBack(false)
+        setNavigation(EMPTY_NAVIGATION)
         setStatus('failed')
         setError((message) => message ?? t('无法打开网页。请检查网址或服务器。'))
       }
@@ -213,7 +214,7 @@ function BrowserPreviewSurface({
       resolvingAddress.current = false
       closePage()
       setOwner(null)
-      setCanGoBack(false)
+      setNavigation(EMPTY_NAVIGATION)
       setStatus('failed')
       setError(friendlyError(failure, t('无法打开网页。请检查网址或服务器。')))
     }
@@ -229,7 +230,7 @@ function BrowserPreviewSurface({
     closePage()
     setOwner(null)
     setZoom(100)
-    setCanGoBack(false)
+    setNavigation(EMPTY_NAVIGATION)
     setInput(doc.name)
     setStatus('opening')
     setError(null)
@@ -260,13 +261,13 @@ function BrowserPreviewSurface({
         setZoom(event.percent)
         return
       case 'loading':
-        if (!event.loading) setCanGoBack(event.canGoBack)
+        if (!event.loading) setNavigation({ canGoBack: event.canGoBack, canGoForward: event.canGoForward })
         setStatus((previous) => event.loading ? 'loading' : previous === 'failed' ? previous : 'ready')
         return
       case 'navigation': {
         const nextUrl = replacePreviewOrigin(event.url, live.resolved, live.original)
         live.navigated = true
-        setCanGoBack(event.canGoBack)
+        setNavigation({ canGoBack: event.canGoBack, canGoForward: event.canGoForward })
         setStatus((previous) => previous === 'opening' ? 'ready' : previous)
         lastAddress.current = nextUrl
         setPageUrl(nextUrl)
@@ -281,7 +282,7 @@ function BrowserPreviewSurface({
           if (!live.navigated) setStatus('failed')
           return
         }
-        if (event.code === 'renderer-gone') setCanGoBack(false)
+        if (event.code === 'renderer-gone') setNavigation(EMPTY_NAVIGATION)
         setError(previewDocument ? t('无法在网页预览中打开此文件。') : t('无法打开网页。请检查网址或服务器。'))
         setStatus('failed')
         return
@@ -326,7 +327,7 @@ function BrowserPreviewSurface({
         lastAddress.current = ''
         setInput('')
         setOwner(null)
-        setCanGoBack(false)
+        setNavigation(EMPTY_NAVIGATION)
         setSelecting(false)
         setNotes([])
         setNotesDraft(null)
@@ -355,7 +356,7 @@ function BrowserPreviewSurface({
 
   const showPage = status === 'ready' || (status === 'loading' && !!page.current?.navigated)
   const historyOpen = historyQuery !== null && !suspended
-  const pageCovered = suspended || historyOpen || accountsOpen
+  const pageCovered = suspended || accountsOpen
   const changeZoom = (action: BrowserPreviewZoomAction) => {
     if (browser && owner && showPage && !pageCovered) void browser.zoom(owner, action).catch(() => {})
   }
@@ -469,14 +470,15 @@ function BrowserPreviewSurface({
     })
   }
 
-  const goBack = () => {
+  const navigateHistory = (direction: 'goBack' | 'goForward') => {
     const live = page.current
-    if (!browser || !live || !canGoBack) return
+    if (!browser || !live || loading || !(direction === 'goBack' ? canGoBack : canGoForward)) return
+    setHistoryQuery(null)
     cancelPicking()
     dirtyInput.current = false
     setError(null)
     setSuccess(0)
-    void browser.goBack(live.owner).catch(() => {
+    void browser[direction](live.owner).catch(() => {
       if (page.current === live) setError(t('无法打开网页。请检查网址或服务器。'))
     })
   }
@@ -566,7 +568,7 @@ function BrowserPreviewSurface({
         event.preventDefault()
         event.stopPropagation()
       }}>
-      <form className="qn-toolbar relative flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2"
+      <form className="flex min-h-9 max-h-[40%] shrink-0 flex-col"
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHistoryQuery(null) }}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && historyOpen && !event.nativeEvent.isComposing) {
@@ -575,40 +577,51 @@ function BrowserPreviewSurface({
             setHistoryQuery(null)
           }
         }}
-        onSubmit={(event) => { event.preventDefault(); if (!previewDocument) submitAddress(input) }}>
-        <IconButton size="sm" label={t('返回上一页')} disabled={!canGoBack || loading} onClick={goBack}>
-          <ArrowLeft size={14} />
-        </IconButton>
-        <input ref={address} autoFocus={!initialUrl && !previewDocument && !suspended} aria-label={t('网页地址')}
-          className="qn-input h-7 min-w-0 flex-1 px-2 py-0 text-ui-sm placeholder:text-qn-muted"
-          placeholder="http://localhost:5173" value={input} disabled={!browser} readOnly={!!previewDocument} spellCheck={false} autoComplete="off"
-          onChange={(event) => {
-            dirtyInput.current = true
-            setInput(event.target.value)
-            if (historyOpen || addressHistory.urls.length) setHistoryQuery(event.target.value)
-          }} />
-        <BrowserAddressHistory open={historyOpen} disabled={!browser || !!previewDocument} history={addressHistory} query={historyQuery ?? ''}
-          onToggle={(shown) => setHistoryQuery(shown ? '' : null)} onChoose={submitAddress} />
-        <IconButton size="sm" type="submit" label={t('打开网页')} disabled={!browser || !input.trim() || !!previewDocument}>
-          <ArrowRight size={14} />
-        </IconButton>
-        <IconButton size="sm" label={t('刷新')} disabled={status === 'empty' || loading} onClick={refresh}>
-          <RotateCw size={14} className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
-        </IconButton>
-        {browser?.credentials && !previewDocument && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
-          onClick={() => { cancelPicking(); setHistoryQuery(null); setAccountsOpen(true) }}><KeyRound size={14} /></IconButton>}
-        {owner && showPage && <IconButton size="sm" label={t('视口与缩放')} tooltipSide="top"
-          aria-expanded={viewControlsOpen} aria-controls={viewControlsId} className="aria-expanded:bg-qn-active aria-expanded:text-qn-text"
-          onClick={() => setViewControlsOpen((value) => !value)}><SlidersHorizontal size={14} /></IconButton>}
-        {/* 提示沿工具栏向左展开，避免被网页的原生视图遮挡。 */}
-        <Tip label={pickBlock ?? selectLabel} side="left">
-          <IconButton size="sm" ref={selectButton} label={selectLabel} tooltip={false}
-            aria-pressed={selecting} aria-description={pickBlock} className={cn(selecting && 'bg-qn-active text-qn-text')}
-            disabled={!canPick} onClick={() => void beginPicking()}>
-            <MousePointer2 size={14} aria-hidden />
+        onSubmit={(event) => { event.preventDefault(); if (browser && !previewDocument && input.trim()) submitAddress(input) }}>
+        <div className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2 @max-[400px]:gap-0 @max-[400px]:px-1">
+          <IconButton size="sm" label={t('返回上一页')} disabled={!canGoBack || loading} onClick={() => navigateHistory('goBack')}>
+            <ArrowLeft size={14} />
           </IconButton>
-        </Tip>
-        {onClose && <IconButton size="sm" label={t('关闭浏览器')} onClick={onClose}><X size={14} /></IconButton>}
+          <IconButton size="sm" label={t('前进到下一页')} disabled={!canGoForward || loading} onClick={() => navigateHistory('goForward')}>
+            <ArrowRight size={14} />
+          </IconButton>
+          <IconButton size="sm" label={t('刷新')} disabled={status === 'empty' || loading} onClick={refresh}>
+            <RotateCw size={14} className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
+          </IconButton>
+          <div className="qn-input qn-toolbar flex h-7 min-w-0 flex-1 items-center py-0 pr-0.5 pl-2 has-[input:focus]:border-qn-accent has-[input:focus]:outline-qn-accent">
+            <input ref={address} autoFocus={!initialUrl && !previewDocument && !suspended} aria-label={t('网页地址')}
+              className="h-full min-w-0 flex-1 bg-transparent text-ui-sm outline-none placeholder:text-qn-muted"
+              placeholder="http://localhost:5173" value={input} disabled={!browser} readOnly={!!previewDocument} spellCheck={false} autoComplete="off"
+              onChange={(event) => {
+                dirtyInput.current = true
+                setInput(event.target.value)
+                if (historyOpen || addressHistory.urls.length) setHistoryQuery(event.target.value)
+              }} />
+            <IconButton ref={addressHistory.trigger} size="sm" label={t('地址历史')} disabled={!browser || !!previewDocument}
+              aria-expanded={historyOpen} aria-controls={historyOpen ? addressHistory.id : undefined}
+              onClick={() => setHistoryQuery(historyOpen ? null : '')}><History size={14} /></IconButton>
+            {browser?.credentials && !previewDocument && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
+              onClick={() => { cancelPicking(); setHistoryQuery(null); setAccountsOpen(true) }}><KeyRound size={14} /></IconButton>}
+          </div>
+          {/* 提示沿工具栏向左展开，避免被网页的原生视图遮挡。 */}
+          <Tip label={pickBlock ?? selectLabel} side="left">
+            <IconButton size="sm" ref={selectButton} label={selectLabel} tooltip={false}
+              aria-pressed={selecting} aria-description={pickBlock} className={cn(selecting && 'bg-qn-active text-qn-text')}
+              disabled={!canPick} onClick={() => void beginPicking()}>
+              <MousePointer2 size={14} aria-hidden />
+            </IconButton>
+          </Tip>
+          {owner && showPage && <IconButton size="sm" label={t('视口与缩放')} tooltipSide="top"
+            aria-expanded={viewControlsOpen} aria-controls={viewControlsId} className="aria-expanded:bg-qn-active aria-expanded:text-qn-text"
+            onClick={() => setViewControlsOpen((value) => !value)}><SlidersHorizontal size={14} /></IconButton>}
+          {onClose && <>
+            <span aria-hidden className="h-4 w-px shrink-0 bg-qn-border" />
+            <IconButton size="sm" label={t('关闭浏览器')} onClick={onClose}><X size={14} /></IconButton>
+          </>}
+        </div>
+        {/* 原生网页位于 DOM 上层，历史列表占用实际高度，让网页随剩余空间调整。 */}
+        {historyOpen && <BrowserAddressHistory history={addressHistory} query={historyQuery}
+          onClose={() => setHistoryQuery(null)} onChoose={submitAddress} />}
       </form>
       {owner && showPage && <Collapse id={viewControlsId} open={viewControlsOpen} className="shrink-0">
         <PreviewViewControls zoom={zoom} viewportWidth={viewportWidth} disabled={pageCovered}

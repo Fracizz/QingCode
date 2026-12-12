@@ -8,12 +8,16 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
   model?: string
+  /** 本次 CLI 主会话明确回报的会话级思考强度。 */
+  effort?: string
   /** 旧服务仅接受四个固定别名。 */
   modelIds?: boolean
   /** 目标支持在空闲的 Claude 输入框中逐次切换权限模式。 */
   permissionCycle?: boolean
   /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
   effortPicker?: boolean
+  /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
+  commandPicker?: boolean
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
@@ -22,10 +26,21 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   queueTurn?: string
 }
 
+export type TerminalCommandPickerAction = 'effortLeft' | 'effortRight' | 'effortSession' | 'confirmSwitch' | 'cancelPicker'
+
+/** 两端独立核对同一个 Claude CLI 重读历史确认框，不识别其他同意或取消提示。 */
+export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string): string {
+  const title = setting === 'effort' ? 'Change effort level?' : 'Switch model?'
+  const subject = setting === 'effort' ? 'effort level' : 'model'
+  return `${title} Your next response will be slower and use more tokens ` +
+    `This conversation is cached for the current ${subject}. Switching to ${target} means the full history gets re-read. ` +
+    `❯ 1. Yes, switch to ${target} 2. No, go back enter to confirm · esc to cancel`
+}
+
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */
 export type TerminalChatInputParams = Binding & {
   revision: string
-  action: 'command' | 'paste' | 'image' | 'submit' | 'stop' | 'cyclePermission'
+  action: 'command' | 'paste' | 'image' | 'submit' | 'stop' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }
@@ -37,6 +52,11 @@ export const CLAUDE_TERMINAL_COMMANDS = ['model', 'permissions', 'effort', 'comp
 /** 只允许单个模型标识符，包括提供方前缀、版本和长上下文后缀。 */
 export function isTerminalModelId(value: string): boolean {
   return value.length <= 256 && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*(?:\[1[mM]\])?$/u.test(value)
+}
+
+/** CLI 回执也可能返回展示名称。它只能用于显示，不能作为带空格的命令参数。 */
+export function isTerminalModelLabel(value: string): boolean {
+  return isTerminalModelId(value) || /^(?:Claude )?(?:Opus|Sonnet|Haiku) \d+(?:\.\d+)?$/u.test(value)
 }
 
 export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true): boolean {

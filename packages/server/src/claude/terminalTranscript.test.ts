@@ -68,6 +68,21 @@ describe('Claude 终端历史', () => {
     expect((await readTerminalTranscript(SESSION, config, { after: latest.after })).reportedModel?.id).toBe('opus')
   })
 
+  it('读取 CLI 保存默认模型的回执和粘贴正文，忽略未配对的反引号', async () => {
+    await writeFile(file, jsonl(
+      user('model', '<local-command-stdout>Set model to `deepseek-v4-flash[1m]` and saved as your default for new sessions\n     ANTHROPIC_MODEL is set to `other`</local-command-stdout>'),
+      user('effort', '<local-command-stdout>Set effort level to medium (this session only): Balanced</local-command-stdout>'),
+      user('bad', '<local-command-stdout>Set model to `other</local-command-stdout>'),
+      user('msg', '<pasted_content id="abc">\nhello\nworld\n</pasted_content id="abc">'),
+    ))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.reportedEffort?.level).toBe('medium')
+    expect(page.reportedModel?.id).toBe('deepseek-v4-flash[1m]')
+    expect(page.entries).toEqual([{ id: 'msg', kind: 'user', text: 'hello\nworld' }])
+    await appendFile(file, jsonl(user('label', '<local-command-stdout>Set model to Opus 5.5 and saved as your default for new sessions</local-command-stdout>')))
+    expect((await readTerminalTranscript(SESSION, config, { after: page.after })).reportedModel?.id).toBe('Opus 5.5')
+  })
+
   it('在 UTF-8 多字节和读取块边界上保留半行，跳过坏行并继续分页', async () => {
     const oversized = user('large', [
       { type: 'text', text: '含图' },

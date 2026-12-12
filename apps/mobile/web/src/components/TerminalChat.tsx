@@ -1,4 +1,5 @@
 import { TerminalQueue } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
+import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { ChatLibrary } from '../../../../desktop/src/renderer/src/features/composer/ChatLibrary'
 import { appendLibraryQuote } from '@qn/codex-client'
 import { registerBackHandler } from '../workspace'
@@ -157,7 +158,9 @@ export function TerminalChat({
           if (controller.current === current) setDraft((latest) => latest === draft ? emptyDraft : latest)
         })
       if (controller.current !== current) return
-      if (sent && (shortcut || command)) toast(terminalCommandNotice(text))
+      // 支持原生选择的服务会回读面板或命令结果，避免同时提示用户转去终端。
+      const inline = state?.commandPicker && (text.trim() === '/effort' || text.trim().startsWith('/model '))
+      if (sent && (shortcut || command) && !inline) toast(terminalCommandNotice(text))
       if (sent && !shortcut) {
         setDraft((latest) => ({
           text: latest.text === draft.text ? '' : latest.text,
@@ -250,7 +253,7 @@ export function TerminalChat({
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
-          {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && (
+          {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && !state.picker && (
             <p className="py-4 text-center text-sm text-qn-muted">{t('发送消息开始对话。')}</p>
           )}
         </div>
@@ -262,6 +265,7 @@ export function TerminalChat({
           disabled={!canInput || uploading || composing || !!action || !!draft.images.length}
           setDraft={(text) => { setDraft((current) => ({ ...current, text })); input.current?.focus() }} />
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
+        {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
         {blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal} />
           : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />}
@@ -282,6 +286,8 @@ export function TerminalChat({
               input.current?.focus()
             }}>/{name}</Button>)}
         </div>}
+        {!blocked && <TerminalCommandPanel state={state} controller={controller}
+          disabled={!canInput || uploading || composing || !!action} />}
         <div className="qn-composer qn-terminal-chat-composer">
           <textarea ref={input} className="qn-textarea" rows={1} aria-label={t('消息')} placeholder={agentPlaceholder('claude')}
             value={draft.text} enterKeyHint={enterSends ? 'send' : 'enter'}
@@ -304,7 +310,8 @@ export function TerminalChat({
                 description={state?.permissionMode && terminalPermissionLabel(state.permissionMode)}
                 disabled={!canCommand} onClick={() => setPermissionsOpen(true)} />
               <ModelPicker targetId={targetId} agent="claude" terminal={{
-                model: state?.model, modelIds: !!state?.modelIds, effortPicker: !!state?.effortPicker,
+                model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
+                effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
                 disabled: !canCommand, send: submit,
               }} />
             </div>

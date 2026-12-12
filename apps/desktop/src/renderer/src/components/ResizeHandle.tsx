@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { cn } from '../lib/cn'
+
+type Drag = {
+  pointerId: number
+  start: number
+  startValue: number
+  pending: number
+  displayed: number
+  frame?: number
+}
 
 /**
  * 全局统一的拖拽分隔条（沿用旧版 QingCode 的 PanelResizer 外观与手感）：
@@ -14,6 +23,7 @@ export function ResizeHandle({
   min,
   max,
   onChange,
+  onDragPreview,
   onReset,
   label,
   direction = 1,
@@ -27,6 +37,8 @@ export function ResizeHandle({
   min: number
   max: number
   onChange: (value: number) => void
+  /** 提供时，拖动中按帧预览尺寸，结束时才调用 onChange。键盘仍直接提交。 */
+  onDragPreview?: (value: number) => void
   onReset?: () => void
   /** 同一面板对边已有键盘入口时，可省略标签来提供仅指针可操作的区域。 */
   label?: string
@@ -39,8 +51,12 @@ export function ResizeHandle({
   className?: string
 }) {
   const [active, setActive] = useState(false)
-  const drag = useRef<{ pointerId: number; start: number; startValue: number } | null>(null)
+  const drag = useRef<Drag | null>(null)
   const vertical = orientation === 'vertical'
+
+  useLayoutEffect(() => () => {
+    if (drag.current?.frame !== undefined) cancelAnimationFrame(drag.current.frame)
+  }, [])
 
   // 拖动期间给 body 打标，全局锁定光标并禁止选中文字。
   useEffect(() => {
@@ -60,18 +76,44 @@ export function ResizeHandle({
     if (event.button !== 0 || drag.current) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { pointerId: event.pointerId, start: vertical ? event.clientX : event.clientY, startValue: value }
+    drag.current = {
+      pointerId: event.pointerId, start: vertical ? event.clientX : event.clientY,
+      startValue: value, pending: value, displayed: value,
+    }
     setActive(true)
+  }
+  const dragValue = (gesture: Drag, event: ReactPointerEvent<HTMLDivElement>): number => {
+    const delta = (vertical ? event.clientX : event.clientY) - gesture.start
+    return clamp(gesture.startValue + delta * direction * (centered ? 2 : 1))
+  }
+  const preview = (gesture: Drag, handle: HTMLDivElement) => {
+    gesture.frame = undefined
+    if (gesture.displayed === gesture.pending) return
+    gesture.displayed = gesture.pending
+    onDragPreview?.(gesture.displayed)
+    if (label) handle.setAttribute('aria-valuenow', String(Math.round(gesture.displayed)))
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const gesture = drag.current
     if (gesture?.pointerId !== event.pointerId) return
-    const delta = (vertical ? event.clientX : event.clientY) - gesture.start
-    onChange(clamp(gesture.startValue + delta * direction * (centered ? 2 : 1)))
+    const next = dragValue(gesture, event)
+    if (!onDragPreview) return onChange(next)
+    gesture.pending = Math.round(next)
+    if (gesture.frame !== undefined || gesture.pending === gesture.displayed) return
+    const handle = event.currentTarget
+    gesture.frame = requestAnimationFrame(() => preview(gesture, handle))
   }
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (drag.current?.pointerId !== event.pointerId) return
+    const gesture = drag.current
+    if (gesture?.pointerId !== event.pointerId) return
     drag.current = null
+    if (onDragPreview) {
+      if (gesture.frame !== undefined) cancelAnimationFrame(gesture.frame)
+      // 取消或丢失捕获时事件坐标可能为零，沿用最后一次移动的位置。
+      gesture.pending = Math.round(event.type === 'pointerup' ? dragValue(gesture, event) : clamp(gesture.pending))
+      preview(gesture, event.currentTarget)
+      if (gesture.pending !== value) onChange(gesture.pending)
+    }
     setActive(false)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)

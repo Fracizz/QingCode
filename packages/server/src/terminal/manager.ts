@@ -32,6 +32,7 @@ import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
 import { readTerminalTranscript } from '../claude/terminalTranscript'
 import { ClaudeTerminalChat } from './terminalChat'
+import { isPickerAction } from './commandPicker'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -397,13 +398,14 @@ export class TerminalManager {
 
   async chatRead(params: TerminalChatReadParams): Promise<TerminalChatReadResult> {
     const { term, chat } = this.chatTarget(params)
-    const { reportedModel, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
+    const { reportedModel, reportedEffort, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     const status = this.status(term)
-    return { ...page, model: chat.currentModel(reportedModel), modelIds: true,
+    return { ...page, model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle,
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
+      commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       queueTurn: AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined }
@@ -412,7 +414,7 @@ export class TerminalManager {
   chatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
-    if (params.action === 'cyclePermission' && term.program.root?.state === 'blocked') {
+    if ((params.action === 'cyclePermission' || isPickerAction(params.action)) && term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
     return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))
@@ -427,7 +429,7 @@ export class TerminalManager {
     term.activity.input(this.now())
     term.lastActiveAt = this.now()
     const text = data.toString('utf8')
-    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) term.chat.invalidate()
+    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) term.chat.takeOver()
     term.inference.input(text)
     term.hooks.input(text)
     term.proc.write(data)
@@ -638,9 +640,9 @@ export class TerminalManager {
 
   /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
   private observeOutput(term: Terminal, chunk: Buffer): void {
-    const text = chunk.toString('utf8')
-    term.chat?.output(text)
+    const text = term.chat?.output(chunk) ?? chunk.toString('utf8')
     const seen = term.program.feed(text)
+    if (seen.blocked) term.chat?.blockPicker()
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
     if (!term.hidden) {

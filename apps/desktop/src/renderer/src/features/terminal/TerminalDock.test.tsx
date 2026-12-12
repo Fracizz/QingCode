@@ -483,6 +483,12 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
     await act(() => configure(true))
     const switchTo = (label: string) => act(() => [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
       .find((button) => button.textContent === label)!.click())
+    await switchTo('双窗')
+    expect(metrics()).toHaveLength(1)
+    expect(metrics()[0]?.closest('.qn-vt-composer')).toBeTruthy()
+    await act(() => configure(false))
+    expect(metrics()).toHaveLength(1)
+    await act(() => configure(true))
     await switchTo('终端')
     expect(metrics()).toHaveLength(1)
     expect(metrics()[0]?.closest('.qn-vt-composer')).toBeNull()

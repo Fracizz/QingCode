@@ -103,7 +103,7 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
   let notify!: (event: BrowserPreviewEvent) => void
   const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
   const browserPreview: BrowserPreviewApi = {
-    open, openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    open, openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
     zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
@@ -131,7 +131,7 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
       return new DOMRect(window.innerWidth - width, 90, width, 400)
     })
     const owner = open.mock.calls[0]![0]
-    await act(() => notify({ owner, type: 'loading', loading: false, canGoBack: false }))
+    await act(() => notify({ owner, type: 'loading', loading: false, canGoBack: false, canGoForward: false }))
     expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 900, y: 90, width: 600, height: 400 })
     expect(preview.style.width).toBe('600px')
     expect(handle.getAttribute('aria-valuemax')).toBe('900')
@@ -140,17 +140,41 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
     const pointer = (type: string, clientX: number) => act(() => handle.dispatchEvent(new PointerEvent(type, {
       clientX, pointerId: 1, button: 0, bubbles: true,
     })))
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    const frame = () => act(() => {
+      vi.advanceTimersToNextFrame()
+      syncPageBounds?.()
+    })
     await pointer('pointerdown', 900)
     expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 900, y: 90, width: 600, height: 400 })
+    await pointer('pointermove', 850)
     await pointer('pointermove', 800)
-    await act(() => syncPageBounds?.())
+    expect(preview.style.width).toBe('600px')
+    await frame()
     expect(preview.style.width).toBe('700px')
+    expect(handle.getAttribute('aria-valuenow')).toBe('700')
     expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 800, y: 90, width: 700, height: 400 })
     await pointer('pointermove', 100)
-    await act(() => syncPageBounds?.())
+    await frame()
     expect(browserPreview.setBounds).toHaveBeenLastCalledWith(owner, { x: 600, y: 90, width: 900, height: 400 })
+    expect(useDock.getState().previewWidth).toBeNull()
+    expect(localStorage.getItem('qn-dock')).toBe(savedDock)
+    await pointer('pointermove', 750)
     await pointer('pointerup', 100)
+    await frame()
     expect(preview.style.width).toBe('900px')
+    expect(JSON.parse(localStorage.getItem('qn-dock')!).previewWidth).toBe(900)
+    await pointer('pointerdown', 600)
+    await pointer('pointermove', 800)
+    await pointer('lostpointercapture', 0)
+    expect(useDock.getState().previewWidth).toBe(700)
+    await pointer('pointerdown', 800)
+    await pointer('pointermove', 750)
+    await pointer('pointerup', 600)
+    await frame()
+    expect(preview.style.width).toBe('900px')
+    expect(document.body.classList.contains('qn-resizing')).toBe(false)
+    vi.useRealTimers()
     await act(() => {
       window.innerWidth = 900
       window.dispatchEvent(new Event('resize'))
@@ -217,6 +241,7 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
       input: expect.arrayContaining([expect.objectContaining({ type: 'text', text: expect.stringContaining('#save') }), { type: 'image', url: dataUrl }]),
     }))
   } finally {
+    vi.useRealTimers()
     await act(() => root.unmount())
     host.remove()
     readImage.mockRestore()

@@ -1,5 +1,6 @@
 import { t } from '../../protocol/src/i18n'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { stripUserAttachmentNotes } from './userText'
 import type { ItemView } from './conversationState'
 
 type Tool = Extract<TerminalTranscriptEntry, { kind: 'tool' }>
@@ -52,7 +53,11 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
       case 'user': {
         pending.length = 0
         const images = entry.imageCount ? t('图片附件（{count}）', { count: entry.imageCount }) : ''
-        const text = [entry.text, images].filter(Boolean).join('\n\n')
+        // CLI 给图片添加编号，QingCode 另附文件名说明。仅在有真实图片时去掉这两层标记。
+        const body = entry.imageCount
+          ? stripUserAttachmentNotes(entry.text.replace(/^(?:\[Image #\d+\]\s*)+/u, ''))
+          : entry.text
+        const text = [body, images].filter(Boolean).join('\n\n')
         if (text) items.push({ kind: 'user', id: entry.id, text, sentAt: entry.sentAt })
         break
       }

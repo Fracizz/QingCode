@@ -32,6 +32,7 @@ const browserPreview: BrowserPreviewApi = {
   openDocument: (owner, html) => ipcRenderer.invoke('browser-preview:open-document', owner, html),
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
+  goForward: (owner) => ipcRenderer.invoke('browser-preview:forward', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
   zoom: (owner, action) => ipcRenderer.invoke('browser-preview:zoom', owner, action),
   setSelecting: (owner, selecting, hint) => {

@@ -3,7 +3,7 @@ import { MoreHorizontal } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Menu, MenuContent, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
-import { fitRightPanelTabs } from './rightPanelLayout'
+import { fitRightPanelTabs, tabLayoutWidth } from './rightPanelLayout'
 import { RightPanelMenuItem, useRightPanels } from './useRightPanels'
 
 const tabClass = 'h-7 w-7 shrink-0 rounded-md'
@@ -16,16 +16,17 @@ export function RightPanelTabs({ title, trailing }: { title?: string; trailing?:
   const { items, select } = useRightPanels()
   const stripRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState<number | null>(null)
+  const hasTitle = !!title
 
   useLayoutEffect(() => {
     const strip = stripRef.current
     if (!strip || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(Math.floor(entry.contentRect.width))
+      if (entry) setWidth(tabLayoutWidth(entry.contentRect.width, items.length, hasTitle))
     })
     observer.observe(strip)
     return () => observer.disconnect()
-  }, [])
+  }, [items.length, hasTitle])
 
   const { visible, overflow, showTitle } = fitRightPanelTabs(items, width)
   return (

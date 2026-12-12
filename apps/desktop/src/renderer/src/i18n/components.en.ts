@@ -217,6 +217,8 @@ export default {
   '…（仅显示末尾 200 行）': '… (showing only the last 200 lines)',
   '等待输出…': 'Waiting for output…',
   '无输出': 'No output',
+  '文件改动（{count}），等待结果': 'File changes ({count}), awaiting result',
+  '文件改动未完成': 'File changes did not complete',
   '等待改动内容…': 'Waiting for changes…',
   '编辑了 {count} 个文件': 'Edited {count} files',
   '等待输入…': 'Waiting for input…',
