@@ -4,7 +4,7 @@ export type TerminalCommandPicker =
   | { kind: 'effort'; levels: string[]; selected: string }
   | { kind: 'confirm'; setting: 'effort' | 'model'; target: string }
 
-const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+export const terminalEffortLevels = ['low', 'medium', 'high', 'xhigh', 'max']
 const compact = (lines: string[]) => lines.join(' ').trim().replace(/\s+/gu, ' ')
 
 // 2.1.341 在窄屏只显示当前档。宽屏用滑块的列号核对档位，不能把高亮颜色当成光标。
@@ -40,7 +40,7 @@ export function terminalCommandPicker(lines: string[] | null, command: string, e
       .replace('May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks. ', '')
     if (hints !== '←/→ to adjust · s to use this session only · enter to save · esc to cancel' &&
         !(selected === 'max' && hints === '←/→ to adjust · enter to use this session only · esc to cancel')) return
-    return { kind: 'effort', levels, selected }
+    return { kind: 'effort', levels: terminalEffortLevels, selected }
   }
   if (effort ? !effortTarget : !command.startsWith('/model ')) return
   const setting = effort ? 'effort' : 'model'

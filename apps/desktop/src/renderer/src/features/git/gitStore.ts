@@ -6,6 +6,7 @@ import {
   branchesStale,
   describeGitError,
   mergeLogFirstPage,
+  needsLiteralPath,
   repoKey,
   sameBranchStatus,
   sameBranches,
@@ -197,6 +198,15 @@ export const useGit = create<GitStore>((set, get) => {
     }
   }
 
+  // 旧目标会把文件名当成通配模式。批量操作整批拒绝，避免只改了部分文件。
+  const checkPaths = (targetId: string, cwd: string, paths: string[]) => {
+    const status = repo(repoKey(targetId, cwd)).status
+    if (!status?.supportsLiteralPaths && paths.some(needsLiteralPath)) {
+      throw new Error(t('目标服务可能把文件名当成路径模式，请先升级目标服务。'))
+    }
+    return status
+  }
+
   return {
     repos: {},
 
@@ -354,12 +364,21 @@ export const useGit = create<GitStore>((set, get) => {
     },
 
     stage: (targetId, cwd, paths) =>
-      run(targetId, cwd, 'stage', () => serverCall(targetId, 'git.stage', { cwd, paths })),
+      run(targetId, cwd, 'stage', () => {
+        checkPaths(targetId, cwd, paths)
+        return serverCall(targetId, 'git.stage', { cwd, paths })
+      }),
     unstage: (targetId, cwd, paths) =>
-      run(targetId, cwd, 'unstage', () => serverCall(targetId, 'git.unstage', { cwd, paths })),
+      run(targetId, cwd, 'unstage', () => {
+        checkPaths(targetId, cwd, paths)
+        return serverCall(targetId, 'git.unstage', { cwd, paths })
+      }),
     discard: (targetId, cwd, paths, includeUntracked = false) =>
       run(targetId, cwd, 'discard', () =>
-        serverCall(targetId, 'git.discard', { cwd, paths, includeUntracked }),
+        serverCall(targetId, 'git.discard', {
+          cwd, paths, includeUntracked,
+          ...(checkPaths(targetId, cwd, paths)?.supportsDiscardUnstaged ? { source: 'index' } : {}),
+        }),
       ),
     commit: (targetId, cwd, message, amend = false) =>
       run(targetId, cwd, 'commit', () =>

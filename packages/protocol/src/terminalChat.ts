@@ -16,6 +16,9 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   permissionCycle?: boolean
   /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
   effortPicker?: boolean
+  fastModeCommand?: boolean
+  /** 未收到本次会话的明确回执时留空。 */
+  fastMode?: boolean
   /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
   commandPicker?: boolean
   writable: boolean
@@ -56,10 +59,11 @@ export function isTerminalModelId(value: string): boolean {
 
 /** CLI 回执也可能返回展示名称。它只能用于显示，不能作为带空格的命令参数。 */
 export function isTerminalModelLabel(value: string): boolean {
-  return isTerminalModelId(value) || /^(?:Claude )?(?:Opus|Sonnet|Haiku) \d+(?:\.\d+)?$/u.test(value)
+  return isTerminalModelId(value) || /^(?:Claude )?(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?$/u.test(value)
 }
 
-export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true): boolean {
+export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false): boolean {
+  if (text === '/fast on' || text === '/fast off') return fastModeCommand
   if (text === '/effort') return effortPicker
   if (text.startsWith('/model ')) {
     const id = text.slice('/model '.length)

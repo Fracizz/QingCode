@@ -111,27 +111,38 @@ function repoPaths(root: string, values: string[]): string[] {
   return values.map((value) => toRel(root, value))
 }
 
+/** -- 只分隔命令参数。面板给出实际路径，避免 [id] 等文件名匹配到其他文件。 */
+function literalPaths(paths: string[]): string[] {
+  return ['--', ...paths.map((name) => `:(literal)${name}`)]
+}
+
+// 路径可能在任意字节处截断，不能把残缺的文件名交给暂存或清理操作。
+function pathOutput(result: { stdout: string; truncated: boolean }): string {
+  if (result.truncated) throw new WorkspaceError('too_large', '结果已截断')
+  return result.stdout
+}
+
 /** 用 ls-files 取「git 已知」的路径，避免把未跟踪路径传给 restore 导致整批失败。 */
-async function listTracked(root: string, rels: string[]): Promise<string[]> {
-  const res = await runGit(root, ['ls-files', '-z', '--', ...rels], { readOnly: true })
-  return splitNul(res.stdout)
+async function listTracked(root: string, rels: string[], includeHead = false): Promise<string[]> {
+  // 暂存删除和重命名后，旧路径只在 HEAD 里，取消暂存时也要恢复它们。
+  const args = ['ls-files', '-z', ...(includeHead ? ['--with-tree=HEAD'] : []), ...literalPaths(rels)]
+  const res = await runGit(root, args, { readOnly: true })
+  return splitNul(pathOutput(res))
 }
 
 /** -z + --untracked-files=all 列出每个未跟踪文件，而不是目录。 */
 async function listUntracked(root: string, rels: string[]): Promise<string[]> {
   const res = await runGit(
     root,
-    ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--', ...rels],
+    ['status', '--porcelain=v2', '-z', '--untracked-files=all', ...literalPaths(rels)],
     { readOnly: true },
   )
-  return parseStatus(res.stdout)
+  return parseStatus(pathOutput(res))
     .files.filter((file) => file.index === '?')
     .map((file) => file.path)
 }
 
-async function isUntrackedFile(root: string, rel: string): Promise<boolean> {
-  const untracked = await listUntracked(root, [rel])
-  if (!untracked.includes(rel)) return false
+function isFile(root: string, rel: string): boolean {
   try {
     return fs.statSync(path.join(root, rel)).isFile()
   } catch {
@@ -146,7 +157,7 @@ export async function gitStatus(params: Params): Promise<GitStatusResult> {
     ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'],
     { readOnly: true },
   )
-  return { root, ...parseStatus(res.stdout) }
+  return { root, ...parseStatus(pathOutput(res)), supportsDiscardUnstaged: true, supportsLiteralPaths: true }
 }
 
 export async function gitBranchStatus(params: Params): Promise<GitBranchStatus> {
@@ -169,6 +180,8 @@ export async function gitDiff(params: Params): Promise<{ diff: string; truncated
   const root = await gitRoot(requireCwd(params))
   const commit = optionalString(params, 'commit')
   const staged = optionalBool(params, 'staged')
+  const fromHead = !staged && commit === undefined && optionalBool(params, 'fromHead')
+  const emptyHead = fromHead && !(await hasHead(root))
   const contextLines = optionalInt(params, 'contextLines')
   const pathValue = optionalString(params, 'path')
   const rel = pathValue === undefined ? undefined : toRel(root, pathValue)
@@ -182,18 +195,20 @@ export async function gitDiff(params: Params): Promise<{ diff: string; truncated
       '--format=',
       ...contextArg,
       safeRef(commit, 'commit'),
-      ...(rel ? ['--', rel] : []),
+      ...(rel ? literalPaths([rel]) : []),
     ]
-  } else if (rel !== undefined && !staged && (await isUntrackedFile(root, rel))) {
+  } else if (rel !== undefined && !staged && isFile(root, rel) &&
+    (emptyHead || (await listUntracked(root, [rel])).includes(rel))) {
     // 未跟踪文件不在索引里，git diff 看不到它；用 --no-index 与空设备对比。
-    args = ['diff', '--no-index', ...contextArg, nullDevice(), rel]
+    // --no-index 直接接收文件名，单独的 - 表示标准输入。
+    args = ['diff', '--no-index', ...contextArg, '--', nullDevice(), rel === '-' ? './-' : rel]
     opts.okCodes = [0, 1]
   } else {
     args = [
       'diff',
-      ...(staged ? ['--cached'] : []),
+      ...(staged ? ['--cached'] : fromHead && !emptyHead ? ['HEAD'] : []),
       ...contextArg,
-      ...(rel ? ['--', rel] : []),
+      ...(rel ? literalPaths([rel]) : []),
     ]
   }
 
@@ -213,6 +228,7 @@ export async function gitShow(
       maxStdout: SHOW_MAX_STDOUT,
     })
     if (res.stdoutRaw.includes(0)) return { content: '', binary: true, exists: true }
+    if (res.truncated) throw new WorkspaceError('too_large', '文件过大，无法完整读取')
     return { content: res.stdout, binary: false, exists: true }
   } catch (err) {
     if (err instanceof GitRunError && isMissingObjectError(err.result.stderr)) {
@@ -225,19 +241,20 @@ export async function gitShow(
 export async function gitStage(params: Params): Promise<Record<string, never>> {
   const root = await gitRoot(requireCwd(params))
   const rels = repoPaths(root, requirePaths(params))
-  await runGit(root, ['add', '--', ...rels])
+  await runGit(root, ['add', ...literalPaths(rels)])
   return {}
 }
 
 export async function gitUnstage(params: Params): Promise<Record<string, never>> {
   const root = await gitRoot(requireCwd(params))
   const rels = repoPaths(root, requirePaths(params))
-  const tracked = await listTracked(root, rels)
+  const hasCommit = await hasHead(root)
+  const tracked = await listTracked(root, rels, hasCommit)
   if (tracked.length === 0) return {}
   // 空仓库没有 HEAD，restore --staged 会失败，只能用 rm --cached（-f 兼容已暂存的新文件）。
-  const args = (await hasHead(root))
-    ? ['restore', '--staged', '--', ...tracked]
-    : ['rm', '--cached', '-f', '--', ...tracked]
+  const args = hasCommit
+    ? ['restore', '--staged', ...literalPaths(tracked)]
+    : ['rm', '--cached', '-f', ...literalPaths(tracked)]
   await runGit(root, args)
   return {}
 }
@@ -246,14 +263,16 @@ export async function gitDiscard(params: Params): Promise<Record<string, never>>
   const root = await gitRoot(requireCwd(params))
   const rels = repoPaths(root, requirePaths(params))
   const includeUntracked = optionalBool(params, 'includeUntracked')
+  if (params.source !== undefined && params.source !== 'index') throw new WorkspaceError('params', '参数无效')
   const tracked = await listTracked(root, rels)
   if (tracked.length > 0) {
-    const source = (await hasHead(root)) ? ['--source=HEAD'] : []
-    await runGit(root, ['restore', '--worktree', ...source, '--', ...tracked])
+    // 旧客户端按 HEAD 恢复；未暂存分组只撤销工作区相对索引的变化。
+    const source = params.source !== 'index' && await hasHead(root) ? ['--source=HEAD'] : []
+    await runGit(root, ['restore', '--worktree', ...source, ...literalPaths(tracked)])
   }
   if (includeUntracked) {
     const untracked = await listUntracked(root, rels)
-    if (untracked.length > 0) await runGit(root, ['clean', '-f', '--', ...untracked])
+    if (untracked.length > 0) await runGit(root, ['clean', '-f', ...literalPaths(untracked)])
   }
   return {}
 }
@@ -367,7 +386,7 @@ export async function gitLog(params: Params): Promise<{ commits: GitCommit[] }> 
     String(limit),
     '--skip',
     String(skip),
-    ...(rel ? ['--', rel] : []),
+    ...(rel ? literalPaths([rel]) : []),
   ]
   try {
     const res = await runGit(root, args, { readOnly: true })
@@ -390,5 +409,5 @@ export async function gitCommitFiles(
     ['show', '--name-status', '-z', '--format=', '-M', '--root', commit],
     { readOnly: true },
   )
-  return { files: parseNameStatus(res.stdout) }
+  return { files: parseNameStatus(pathOutput(res)) }
 }

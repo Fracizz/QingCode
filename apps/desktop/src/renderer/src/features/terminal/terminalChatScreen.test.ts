@@ -1,0 +1,33 @@
+import { claudePrompt, terminalChatScreen } from '@qn/codex-client'
+import { Terminal } from '@xterm/xterm'
+import { describe, expect, it } from 'vitest'
+
+const rule = '─'.repeat(28)
+
+async function prompt(text: string, tail = '\x1b[3;3H') {
+  const terminal = new Terminal({ cols: 32, rows: 6, allowProposedApi: true })
+  try {
+    const output = ['❯ 旧消息', rule, '❯\u00a0' + text + '\x1b[0m', rule].join('\r\n') + tail
+    await new Promise<void>((resolve) => terminal.write(output, resolve))
+    const lines = terminalChatScreen(terminal.buffer.active, terminal.rows)
+    expect(lines[0]).toBe('❯ 旧消息')
+    return claudePrompt(lines)
+  } finally {
+    terminal.dispose()
+  }
+}
+
+describe('终端聊天输入区', () => {
+  it('行首光标和反色光标后的灰显建议不占用输入框', async () => {
+    expect(await prompt('\x1b[2m继续工作')).toBe('')
+    expect(await prompt('\x1b[7m继\x1b[0;2m续工作', '')).toBe('')
+  })
+
+  it('保留草稿、部分输入、多行以及光标不在行首的文本，审批仍不可写', async () => {
+    expect(await prompt('继续工作')).toBe('继续工作')
+    expect(await prompt('继续\x1b[2m工作')).toBe('继续工作')
+    expect(await prompt('\x1b[2m继续工作', '\x1b[3;11H')).toBe('继续工作')
+    expect(await prompt('\x1b[2m继续\r\n  工作')).toBe('继续\n  工作')
+    expect(await prompt('\x1b[2m继续工作', '\r\n❯ 1. Yes\r\nEnter to confirm\x1b[3;3H')).toBeNull()
+  })
+})

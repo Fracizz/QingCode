@@ -13,8 +13,15 @@ const root = path.resolve(path.parse(process.cwd()).root, 'repo')
 describe('toRepoRelative', () => {
   it('绝对路径转成仓库根相对、/ 分隔', () => {
     expect(toRepoRelative(root, path.join(root, 'src', 'a.ts'))).toBe('src/a.ts')
-    expect(toRepoRelative(root, 'src\\a.ts')).toBe('src/a.ts')
+    expect(toRepoRelative('C:\\repo', 'src\\a.ts', 'win32')).toBe('src/a.ts')
     expect(toRepoRelative(root, './src/../src/a.ts')).toBe('src/a.ts')
+  })
+
+  it('POSIX 根与文件名中的反斜杠不改变路径语义', () => {
+    expect(toRepoRelative('/repo', 'src\\a.ts', 'linux')).toBe('src\\a.ts')
+    expect(toRepoRelative('/repo', '/repo/\\a.ts', 'linux')).toBe('\\a.ts')
+    expect(toRepoRelative('/repo\\dir', '/repo\\dir/src\\a.ts', 'linux')).toBe('src\\a.ts')
+    expect(needCaseCanonicalization('/repo\\dir', 'linux')).toBe(false)
   })
 
   it('根本身转成 "."', () => {

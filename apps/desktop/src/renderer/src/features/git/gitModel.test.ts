@@ -4,6 +4,7 @@ import {
   aheadBehindBadge,
   aheadBehindText,
   branchLabel,
+  canDiscard,
   describeGitError,
   discardPrompt,
   filePaths,
@@ -127,6 +128,8 @@ describe('状态字母', () => {
 
   it('重命名带上原路径供 git add / restore', () => {
     expect(filePaths(file('new.ts', 'R', '.', { origPath: 'old.ts' }))).toEqual(['old.ts', 'new.ts'])
+    expect(filePaths(file('new.ts', 'R', 'M', { origPath: 'old.ts' }), 'unstaged')).toEqual(['new.ts'])
+    expect(filePaths(file('copy.ts', 'C', '.', { origPath: 'old.ts' }))).toEqual(['copy.ts'])
     expect(filePaths(file('new.ts', 'M', 'M'))).toEqual(['new.ts'])
     expect(pathsFor([
       file('new.ts', 'R', '.', { origPath: 'old.ts' }),
@@ -139,7 +142,9 @@ describe('状态字母', () => {
 describe('路径拼装', () => {
   it('POSIX 根与 Windows 根各自沿用分隔符', () => {
     expect(joinRepoPath('/home/u/repo', 'src/a.ts')).toBe('/home/u/repo/src/a.ts')
-    expect(joinRepoPath('/home/u/repo/', './src\\a.ts')).toBe('/home/u/repo/src/a.ts')
+    expect(joinRepoPath('/home/u/repo/', './src\\a.ts')).toBe('/home/u/repo/src\\a.ts')
+    expect(joinRepoPath('/repo ', ' a.ts ')).toBe('/repo / a.ts ')
+    expect(joinRepoPath('/', '\\a.ts')).toBe('/\\a.ts')
     expect(joinRepoPath('C:\\work\\repo', 'src/a.ts')).toBe('C:\\work\\repo\\src\\a.ts')
     expect(joinRepoPath('C:/work/repo', 'src/a.ts')).toBe('C:/work/repo/src/a.ts')
     expect(joinRepoPath('', 'src/a.ts')).toBe('src/a.ts')
@@ -222,6 +227,22 @@ describe('分支列表', () => {
 })
 
 describe('放弃确认文案', () => {
+  it('放弃仅限未暂存分组，旧目标不放弃混合状态及有歧义的文件名', () => {
+    const both = file('both', 'M', 'M')
+    expect(canDiscard(both, 'unstaged', true)).toBe(true)
+    expect(canDiscard(both, 'staged', true)).toBe(false)
+    expect(canDiscard(file('added', 'A', '.'), 'staged', true)).toBe(false)
+    expect(canDiscard(file('conflict', 'U', 'U'), 'conflicts', true)).toBe(false)
+    expect(canDiscard(both, 'unstaged', false)).toBe(false)
+    expect(canDiscard(file('work', '.', 'M'), 'unstaged', false)).toBe(true)
+    expect(canDiscard(file('[id].txt', '?', '?'), 'unstaged', false)).toBe(false)
+    expect(canDiscard(file('sub\\file', '?', '?'), 'unstaged', false)).toBe(false)
+    const text = discardPrompt([file('new.ts', 'R', 'M', { origPath: 'old.ts' })])
+    expect(text).toContain('保留已暂存内容')
+    expect(text).toContain('new.ts')
+    expect(text).not.toContain('old.ts')
+  })
+
   it('含未跟踪文件时明确提示将删除文件', () => {
     const text = discardPrompt([file('new.ts', '?', '?')])
     expect(text).toContain('将删除文件')
@@ -272,6 +293,7 @@ describe('轮询比对', () => {
     expect(sameStatus(st([f('a')]), st([f('a')]))).toBe(true)
     expect(sameStatus(st([f('a')]), st([f('a', 'D')]))).toBe(false)
     expect(sameStatus(st(), { ...st(), ahead: 1 })).toBe(false)
+    expect(sameStatus(st(), { ...st(), supportsDiscardUnstaged: true })).toBe(false)
     expect(sameStatus(null, st())).toBe(false)
   })
 

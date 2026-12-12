@@ -279,7 +279,8 @@ function BrowserPreviewSurface({
         if (event.code === 'outside-forwarded-origin' || event.code === 'navigation-blocked') {
           setError(event.code === 'outside-forwarded-origin' ? t('只能在当前转发的站点内跳转。')
             : previewDocument ? t('文件预览不能跳转到其他页面。') : t('只允许打开 HTTP(S) 网页。'))
-          if (!live.navigated) setStatus('failed')
+          // 文件预览使用 data: 地址，主进程不会上报 HTTP 导航。拦截外链时保留当前文档。
+          if (!previewDocument && !live.navigated) setStatus('failed')
           return
         }
         if (event.code === 'renderer-gone') setNavigation(EMPTY_NAVIGATION)

@@ -71,6 +71,7 @@ function v2Model(fields: {
   description: string
   isDefault: boolean
   efforts: Json[]
+  supportsFastMode?: boolean
 }): Json {
   return {
     id: fields.id,
@@ -90,6 +91,7 @@ function v2Model(fields: {
     multiAgentVersion: null,
     additionalSpeedTiers: [],
     // Claude 没有 Codex 的 serviceTier 概念；supportsFastMode 也不映射到它。
+    ...(fields.supportsFastMode ? { supportsFastMode: true } : {}),
     serviceTiers: [],
     defaultServiceTier: null,
     availableAccessPrograms: null,
@@ -140,6 +142,7 @@ export function supportedModelList(infos: unknown): Json | null {
         description: scalarText(info.description),
         isDefault,
         efforts: effortOptions(levels),
+        supportsFastMode: info.supportsFastMode === true,
       }),
     )
   }

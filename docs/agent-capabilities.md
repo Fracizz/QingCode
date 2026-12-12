@@ -41,7 +41,8 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
-| 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
+| 模型速度档位 | — | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID |
+| 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode` 时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
 | 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
@@ -71,7 +72,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 结构化对话支持请求批准、替我批准、完全访问。Claude 终端聊天用 [Shift+Tab](https://code.claude.com/docs/en/permission-modes#switch-permission-modes) 切换请求批准、自动接受编辑、计划模式和替我批准（CLI auto），以 CLI 底栏为准。仅支持 `terminalPermissionCycle` 和 `term.chatRead.permissionCycle` 的会话提供切换。 |
 | plan 模式 | ◐ | ✗ | — | Claude 使用 CLI 或 SDK 的计划模式。Codex 对应接口是实验性的。 |
-| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面和手机复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。支持 `terminalEffortPicker` 和 `term.chatRead.effortPicker` 时，可用 `/effort` 打开 [CLI 思考强度面板](https://code.claude.com/docs/en/model-config)，不代填会改变默认设置的档位参数。支持 `terminalCommandPicker` 且 `term.chatRead.commandPicker` 为真时，两端可在聊天内选择本次会话的思考强度、确认或取消重读历史，档位取主会话回报的 `effort`。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
+| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面和手机复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。支持 `terminalEffortPicker` 和 `term.chatRead.effortPicker` 时，可用 `/effort` 打开 [CLI 思考强度面板](https://code.claude.com/docs/en/model-config)，不代填会改变默认设置的档位参数。支持 `terminalCommandPicker` 且 `term.chatRead.commandPicker` 为真时，两端可在模型菜单按模型提供的档位选择本次会话的思考强度、确认或取消重读历史，档位取主会话回报的 `effort`。终端聊天用主会话的本地命令成功回执显示模型与强度切换记录。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
 | 图片、@ 文件 | ◐ | ✓ | ◐ | pi 不接收 http 图片 |
 | 技能 | ◐ | ✓ | ✓ | Claude 终端使用原生命令，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
 | 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |

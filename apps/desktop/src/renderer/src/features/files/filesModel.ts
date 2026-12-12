@@ -1,12 +1,12 @@
 import type { FsReadResult } from '@qn/protocol'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { isHtmlPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
-import type { OpenRequest } from '../workspace/openers'
+import type { OpenDiffRequest, OpenRequest } from '../workspace/openers'
 import { basename, dirname, fileKind } from './fileLinks'
 import { applyDiskText, type Eol } from './editModel'
 
 export type TabStatus = 'loading' | 'ready' | 'error'
-export type DiffMode = 'worktree' | 'staged' | 'commit' | 'text'
+export type DiffMode = NonNullable<OpenDiffRequest['mode']>
 export type TabView = 'source' | 'preview'
 
 /** 文件与差异共用一种标签，避免两套数组同步；未用到的字段留默认值。 */
@@ -58,6 +58,8 @@ export type Tab = {
 
 export function diffModeLabel(mode: DiffMode, commit?: string): string {
   switch (mode) {
+    case 'unstaged':
+      return t('未暂存')
     case 'staged':
       return t('暂存区对比')
     case 'commit':

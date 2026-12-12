@@ -244,6 +244,42 @@ it('在聊天内调整会话强度并确认或取消模型切换，保留草稿�
   }
 })
 
+it('模型弹层在当前会话直接选强度，快速模式先确认，取消时不发送', async () => {
+  const setModelOption = vi.fn().mockResolvedValue(true)
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: vi.fn() })
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => ({
+      start: () => push({ ...state, model: 'Opus 5.5', modelIds: true, effortPicker: true, commandPicker: true,
+        effort: 'high', fastModeCommand: true, fastMode: false }),
+      setModelOption, dispose() {},
+    }))
+    await mount('chat')
+    flushXterm()
+    await act(() => useApp.setState({
+      ensureOpen: vi.fn(async () => true),
+      models: { [sessionKey('local', 'claude')]: { loading: false, error: null, models: toModelOptions([
+        { model: 'opus', displayName: 'Opus 5.5', supportsFastMode: true,
+          supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }] },
+      ], 'claude') } },
+    }))
+    await act(() => editMessage('保留草稿'))
+    await act(() => button('切换模型').click())
+    expect(host.querySelector('[role="option"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(button('高').getAttribute('aria-checked')).toBe('true')
+    expect(button('标准').getAttribute('aria-checked')).toBe('true')
+    await act(() => button('快速').click())
+    expect(host.textContent).toContain('额外计费')
+    await act(() => button('取消').click())
+    expect(setModelOption).not.toHaveBeenCalled()
+    await act(() => button('中').click())
+    expect(setModelOption).toHaveBeenCalledExactlyOnceWith('Opus 5.5', { effort: 'medium' })
+    expect(chatInput().value).toBe('保留草稿')
+  } finally {
+    for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
+  }
+})
+
 it('手输模型命令失败时保留草稿，提交后清空草稿并继续聊天', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({

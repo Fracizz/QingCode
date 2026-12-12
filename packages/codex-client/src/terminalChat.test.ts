@@ -251,12 +251,13 @@ describe('终端聊天', () => {
     expect(state().model).toBe(page.model)
     chat.dispose()
   })
-  it('CLI 中断后恢复原文时，提示处理输入，不自动清空或重发', async () => {
+  it('CLI 中断后恢复原文时，不显示常驻提示，不自动清空或重发', async () => {
     vi.useFakeTimers()
     const { chat, state, show, input } = fixture()
     show(lines('restored draft'))
     await vi.advanceTimersByTimeAsync(1300)
-    expect(state().notice).toContain('未发送的内容')
+    expect(state().notice).toBeNull()
+    expect(await chat.send('/model opus')).toBe(false)
     expect(state().writable).toBe(false)
     expect(input).not.toHaveBeenCalled()
     show(lines())

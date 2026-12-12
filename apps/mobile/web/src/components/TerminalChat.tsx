@@ -312,7 +312,15 @@ export function TerminalChat({
               <ModelPicker targetId={targetId} agent="claude" terminal={{
                 model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
                 effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
+                fastMode: state?.fastMode, fastModeCommand: state?.fastModeCommand,
                 disabled: !canCommand, send: submit,
+                setOption: async (setting) => {
+                  const current = controller.current
+                  if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
+                  setActionError(null)
+                  const sent = await current.setModelOption(state.model, setting)
+                  if (sent && 'fastMode' in setting && current === controller.current) toast(terminalCommandNotice('/fast'))
+                },
               }} />
             </div>
             <div className="qn-composer-actions">

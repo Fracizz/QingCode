@@ -4,7 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import type { TermActivityEvt, TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
-import { parseOsc52, t, translateMessage, type FileLocation } from '@qn/codex-client'
+import { parseOsc52, terminalChatScreen, t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import type { TerminalGpuAcceleration } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
@@ -795,9 +795,7 @@ export function mountTerminalSession(
     },
     chatScreen(): string[] | null {
       if (disposed || !ready || !status.writable || status.attaching || renderedSeq !== lastSeq) return null
-      const buffer = terminal.buffer.active
-      return Array.from({ length: terminal.rows }, (_, row) =>
-        buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
+      return terminalChatScreen(terminal.buffer.active, terminal.rows)
     },
     copy,
     async copyVisibleOutput() {

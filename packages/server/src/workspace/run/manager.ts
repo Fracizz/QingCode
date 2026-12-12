@@ -30,6 +30,7 @@ const FLUSH_BYTES = 64 * 1024
 /** POSIX：SIGTERM 后多久补 SIGKILL。 */
 const KILL_GRACE_MS = 3000
 const WINDOWS_STOP_TIMEOUT_MS = 5000
+const WINDOWS_START_GRACE_MS = 500
 // ensure 最多等待旧 daemon 5 秒，给后续关闭监听留出时间。
 const WINDOWS_SHUTDOWN_TIMEOUT_MS = 3000
 /** 进程已退出但孙进程仍占着管道时，最多再等这么久就宣布结束。 */
@@ -221,6 +222,13 @@ export class RunManager {
     const pid = record.child.pid
     if (pid === undefined) return
     if (this.os === 'windows') {
+      // spawn 只确认 cmd 已创建。此时立即让 taskkill 枚举进程树，可能漏掉刚派生的子进程。
+      // 首次输出或退出即结束等待，无输出的任务也只在启动初期短暂等待。
+      const remaining = WINDOWS_START_GRACE_MS - (Date.now() - record.info.startedAt)
+      if (remaining > 0 && !record.pending && !record.info.lastSeq) {
+        await waitForWindowsStart(record.child, Math.min(remaining, WINDOWS_START_GRACE_MS))
+      }
+      if (record.finished || this.stopping || hasExited(record.child)) return
       await this.killWindowsTree(record.child, pid, WINDOWS_STOP_TIMEOUT_MS)
       return
     }
@@ -357,6 +365,27 @@ export class RunManager {
       }
     }
   }
+}
+
+function hasExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
+function waitForWindowsStart(child: ChildProcess, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (hasExited(child)) return resolve()
+    const done = (): void => {
+      clearTimeout(timer)
+      child.off('exit', done)
+      child.stdout?.off('data', done)
+      child.stderr?.off('data', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    child.once('exit', done)
+    child.stdout?.once('data', done)
+    child.stderr?.once('data', done)
+  })
 }
 
 function signalGroup(child: ChildProcess, pid: number, signal: NodeJS.Signals): void {

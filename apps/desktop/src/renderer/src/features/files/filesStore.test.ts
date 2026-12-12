@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useDock } from '../../store/dock'
-import { openFile } from '../workspace/openers'
+import { openDiff, openFile } from '../workspace/openers'
 import { serverCall } from '../workspace/serverCall'
+import { loadDiffSides } from './diffSides'
 import { useFiles } from './filesStore'
 
 vi.mock('../workspace/serverCall', () => ({
@@ -17,6 +18,22 @@ beforeEach(() => {
     path: '/repo/README.md', content: 'abc', length: 3, size: 3, offset: 0,
     mtimeMs: 1, encoding: 'utf8', binary: false, truncated: false,
   })
+})
+
+it('未暂存与 HEAD 对比使用不同标签，批注和并排视图按相同基线读取', async () => {
+  const location = { targetId: 'ssh', cwd: '/repo', path: '/repo/a.ts' }
+  const { targetId, ...file } = location
+  const rpc = vi.mocked(serverCall)
+  for (const mode of ['unstaged', 'worktree'] as const) {
+    rpc.mockResolvedValueOnce({ diff: 'patch', truncated: false })
+    openDiff({ ...location, mode })
+    expect(rpc).toHaveBeenLastCalledWith(targetId, 'git.diff', mode === 'worktree' ? { ...file, fromHead: true } : file)
+    rpc.mockResolvedValueOnce({ exists: true, binary: false, content: 'old' })
+    const sides = await loadDiffSides({ ...location, mode, diff: 'patch' })
+    expect(rpc).toHaveBeenCalledWith(targetId, 'git.show', mode === 'unstaged' ? { ...file, ref: ':0' } : file)
+    expect(sides).toMatchObject({ oldLabel: mode === 'unstaged' ? '暂存区' : 'HEAD', original: 'old', modified: 'abc' })
+  }
+  expect(useFiles.getState().tabs).toHaveLength(2)
 })
 
 it('两个视图共用标签和未保存文本，文件视图不会撑开对话停靠栏', async () => {

@@ -18,6 +18,20 @@ describe('Claude 终端聊天条目', () => {
     expect(itemViewFromRaw({ ...item, model: 'actual' }, 0, false)).toMatchObject({ model: 'actual' })
     expect(itemViewFromRaw({ ...item, model: '<synthetic>' }, 0, false)).not.toHaveProperty('model')
   })
+  it('按回执顺序在对话中显示切换提示，重叠页不重复显示', () => {
+    const effort = { id: 'e', kind: 'effortSwitch', effort: 'high' } as const
+    expect(terminalTranscriptItems([
+      { id: 'a', kind: 'assistant', text: '完成', model: 'old' },
+      { id: 'm', kind: 'modelSwitch', model: 'Sonnet 5.5' }, effort, effort,
+      { id: 'b', kind: 'user', text: '继续' },
+    ])).toMatchObject([
+      { kind: 'agent' },
+      { kind: 'notice', text: '模型已切换为 Sonnet 5.5' },
+      { kind: 'notice', text: '思考强度已切换为高' },
+      { kind: 'user' },
+    ])
+  })
+
   it('图片消息隐藏注入编号，普通消息保留同名文字', () => {
     const text = appendImageNote('[Image #1]\n\n[QA.png] 检查', ['QA.png'])
     expect(terminalTranscriptItems([

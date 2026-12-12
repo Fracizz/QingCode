@@ -189,6 +189,27 @@ describe('操作', () => {
     expect(calls().find(([, method]) => method === 'git.push')?.[2]).toEqual({ cwd: '/repo' })
   })
 
+  it.each(['stage', 'unstage', 'discard'] as const)('旧服务的 %s 不提交有通配符歧义的整批路径', async (operation) => {
+    const paths = ['other.ts', '[id].ts']
+    await useGit.getState().refresh('local', '/repo')
+    expect(await useGit.getState()[operation]('local', '/repo', paths)).toBe(false)
+    expect(calls().some(([, method]) => method === 'git.' + operation)).toBe(false)
+    hook = (method) => method === 'git.status' ? Promise.resolve({ ...status(), supportsLiteralPaths: true }) : null
+    await useGit.getState().refresh('local', '/repo')
+    expect(await useGit.getState()[operation]('local', '/repo', paths)).toBe(true)
+    expect(calls().find(([, method]) => method === 'git.' + operation)?.[2].paths).toEqual(paths)
+  })
+
+  it('目标支持时按暂存区内容放弃工作区修改', async () => {
+    hook = (method) => method === 'git.status'
+      ? Promise.resolve({ ...status(), supportsDiscardUnstaged: true }) : null
+    await useGit.getState().refresh('local', '/repo')
+    await useGit.getState().discard('local', '/repo', ['both.ts'])
+    expect(calls().find(([, method]) => method === 'git.discard')?.[2]).toEqual({
+      cwd: '/repo', paths: ['both.ts'], includeUntracked: false, source: 'index',
+    })
+  })
+
   it('switch / commit / discard 参数透传', async () => {
     await useGit.getState().switchBranch('local', '/repo', 'feature/x', true)
     await useGit.getState().commit('local', '/repo', 'msg', true)

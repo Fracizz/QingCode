@@ -314,7 +314,7 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager(options: { hibernateMs?: number } = {}) {
+  function hookManager(options: { hibernateMs?: number; version?: string } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
     const versions: Array<string | undefined> = []
@@ -349,7 +349,7 @@ describe('Claude 状态 Hook', () => {
       now: () => clock,
       agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => '/usr/bin/claude' },
       claudeHooks: channel,
-      claudeVersion: async (file) => (file === '/usr/bin/claude' ? '2.1.337' : undefined),
+      claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
       ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
     })
     return { manager, handlers, released, versions, piHandlers }
@@ -412,6 +412,26 @@ describe('Claude 状态 Hook', () => {
     expect(page.revision).not.toBe(moved.revision)
     expect(() => manager.chatInput({ ...binding, revision: page.revision, action: 'effortSession' })).toThrow()
     expect(pty.written).toEqual(['\x1b[200~/effort\x1b[201~', '\r', '\x1b[D'])
+    manager.shutdown()
+  })
+
+  it.each([['2.1.279', false], ['2.1.341', true]] as const)('按 CLI %s 同时控制速度能力和命令提交', async (version, enabled) => {
+    const { manager, handlers } = hookManager({ version })
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId, model: 'claude-opus-5-5' })
+    const { revision, fastModeCommand, fastMode } = await manager.chatRead({ termId, sessionId })
+    expect(fastModeCommand).toBe(enabled)
+    expect(fastMode).toBeUndefined()
+    const params = { termId, sessionId, sendId: 'speed', revision }
+    const paste = () => manager.chatInput({ ...params, action: 'command', text: '/fast on' })
+    if (enabled) {
+      manager.chatInput({ ...params, ...paste(), action: 'submit' })
+      expect(ptys[0]!.written).toEqual(['\x1b[200~/fast on\x1b[201~', '\r'])
+    } else {
+      expect(paste).toThrow()
+      expect(ptys[0]!.written).toEqual([])
+    }
     manager.shutdown()
   })
 

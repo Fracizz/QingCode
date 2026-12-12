@@ -14,6 +14,8 @@ export type TerminalTranscriptEntry = { id: string } & (
       exitCode?: number
       change?: TranscriptChange
     }
+  | { kind: 'modelSwitch'; model: string }
+  | { kind: 'effortSwitch'; effort: string }
   | { kind: 'compaction' | 'interruption' }
 )
 

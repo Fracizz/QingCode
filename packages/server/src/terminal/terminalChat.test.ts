@@ -18,8 +18,8 @@ function confirm(model: boolean) {
   ].join('\r\n')
 }
 
-function setup(command: string) {
-  const chat = new ClaudeTerminalChat()
+function setup(command: string, fastModeCommand = false) {
+  const chat = new ClaudeTerminalChat(undefined, fastModeCommand)
   const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
   chat.hook({ name: 'SessionStart', sessionId })
   const written: string[] = []
@@ -33,6 +33,24 @@ function setup(command: string) {
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('只允许支持快速模式的终端发送明确的开关命令，接管后清空状态', () => {
+  vi.useFakeTimers()
+  expect(() => setup('/fast on')).toThrow()
+  expect(() => setup('/fast', true)).toThrow()
+  expect(() => setup('/fast on\n/logout', true)).toThrow()
+  const { chat, send, written } = setup('/fast on', true)
+  expect(written).toEqual(['\x1b[200~/fast on\x1b[201~', '\r'])
+  const reported = { enabled: true, at: Date.now() }
+  expect(chat.currentFastMode(reported)).toBe(true)
+  vi.advanceTimersByTime(50)
+  send('command', { text: '/fast off' })
+  send('submit')
+  expect(chat.currentFastMode(reported)).toBeUndefined()
+  expect(chat.currentFastMode({ enabled: false, at: Date.now() })).toBe(false)
+  chat.takeOver()
+  expect(chat.currentFastMode()).toBeUndefined()
+})
 
 describe('Claude 会话级思考强度', () => {
   it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {

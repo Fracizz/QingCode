@@ -327,6 +327,10 @@ it('文件文档在网页预览中运行，地址栏只读且不提供批注', a
     expect(api.reload).toHaveBeenCalledExactlyOnceWith(owner)
     await act(() => handleEvent?.({ owner, type: 'error', code: 'navigation-blocked' }))
     expect(host.textContent).toContain('文件预览不能跳转到其他页面。')
+    expect(control('视口与缩放')).toBeTruthy()
+    await act(() => control('刷新').click())
+    expect(api.reload).toHaveBeenCalledTimes(2)
+    expect(api.openDocument).toHaveBeenCalledOnce()
   } finally {
     await act(() => root.unmount())
     host.remove()

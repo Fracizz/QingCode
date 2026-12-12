@@ -174,6 +174,7 @@ export class ScheduleRunner {
 
   private async launch(active: Active): Promise<void> {
     const host = this.hosts[active.agent]
+    active.deadline = setTimeout(() => this.finish(active, 'failed', 'timeout'), START_TIMEOUT).unref()
     try {
       await host.open({ ...active.runtime, requireSameConfiguration: true })
     } catch (error) {
@@ -181,6 +182,7 @@ export class ScheduleRunner {
         ? 'profileChanged' : 'agentUnavailable')
       return
     }
+    clearTimeout(active.deadline)
     if (this.active !== active) return
     try {
       const threadId = active.continueThreadId
@@ -224,7 +226,7 @@ export class ScheduleRunner {
       if (this.active !== active) return
       if (error instanceof RequestError && asRecord(error.data).code === SCHEDULE_THREAD_BUSY) {
         this.finish(active, 'skipped', 'threadBusy')
-      } else if (error instanceof RequestError && active.sending && (error.timedOut || active.turnId)) {
+      } else if (error instanceof RequestError && active.sending && active.turnId) {
         this.requestStop(active, isRateLimited(error.data) ? 'rateLimited' : 'timeout')
       } else {
         this.finish(active, error instanceof RequestError && isRateLimited(error.data) ? 'rateLimited' : 'failed',
@@ -297,7 +299,11 @@ export class ScheduleRunner {
         if (error) reject(error)
         else resolve(result)
       }
-      const timer = setTimeout(() => receive(new RequestError(undefined, true)), START_TIMEOUT).unref()
+      const timer = setTimeout(() => {
+        // 已发送的轮次可能仍在执行。保留启动回执，续用会话须凭它确定要中断的轮次。
+        if (method === 'turn/start') this.requestStop(active, 'timeout')
+        else receive(new RequestError(undefined, true))
+      }, START_TIMEOUT).unref()
       this.requests.set(id, receive)
       try {
         this.hosts[active.agent].handleClientMessage(CLIENT_ID, { id, method, params })
@@ -309,22 +315,37 @@ export class ScheduleRunner {
 
   private requestStop(active: Active, reason: NonNullable<Active['stop']>): void {
     if (this.active !== active) return
+    const stopping = !!active.stop
     active.stop ??= reason
     if (!active.sending) {
       this.finish(active, reason === 'rateLimited' ? 'rateLimited' : 'interrupted')
       return
     }
     if (active.stopSent) return
-    clearTimeout(active.deadline)
-    active.deadline = setTimeout(() => {
-      active.uncertain = true
-      active.update({ status: active.stop === 'rateLimited' ? 'rateLimited' : 'interrupted',
-        threadId: active.threadId, reason: 'timeout' }, active.resetAt)
-    }, INTERRUPT_TIMEOUT).unref()
+    if (!stopping) {
+      clearTimeout(active.deadline)
+      active.deadline = setTimeout(() => {
+        active.uncertain = true
+        active.update({ status: active.stop === 'rateLimited' ? 'rateLimited' : 'interrupted',
+          threadId: active.threadId, reason: 'timeout' }, active.resetAt)
+        this.releaseWhenIdle(active)
+      }, INTERRUPT_TIMEOUT).unref()
+    }
     if (active.turnId) {
       active.stopSent = true
       void this.request(active, 'turn/interrupt', { threadId: active.threadId, turnId: active.turnId }).catch(() => undefined)
     }
+  }
+
+  // 回执或结束事件也可能彻底丢失。运行记录已经收尾，只有宿主明确空闲才能允许下一次调度。
+  private releaseWhenIdle(active: Active): void {
+    if (this.active !== active) return
+    const host = this.hosts[active.agent]
+    if (host.activeTurns === 0 && host.hasPendingTurns === false) {
+      this.finish(active, 'interrupted', 'timeout')
+      return
+    }
+    active.deadline = setTimeout(() => this.releaseWhenIdle(active), INTERRUPT_TIMEOUT).unref()
   }
 
   private completeTurn(active: Active, turn: Json): void {

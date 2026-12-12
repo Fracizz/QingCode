@@ -111,8 +111,6 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   }, [rpc, failedEmpty, models.length, load, targetId, agent])
 
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  // 七档时收紧间距，英文名称较长，让分段控件独占一行并按按钮换行。
-  const compactEfforts = (selection.model?.efforts.length ?? 0) > 6
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
@@ -155,69 +153,87 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           <ChevronDown size={14} className="shrink-0" />
         </button>
       )}>
-      {selection.model && (selection.model.efforts.length > 0 || speeds.length > 0) && (
-        <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
-          {selection.model.efforts.length > 0 && (
-            <div className={cn('flex items-center justify-between gap-x-3 gap-y-1', compactEfforts && 'flex-wrap')}>
-              <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
-              <div
-                className={cn('qn-segment flex flex-wrap justify-end',
-                  compactEfforts ? 'grow basis-72 gap-0.5 [&:lang(en)]:basis-full' : 'gap-1')}
-                role="radiogroup"
-                aria-label={t('推理强度')}
-              >
-                {selection.model.efforts.map((effort) => {
-                  const active = effort.value === selection.effort
-                  const button = (
-                    <button
-                      key={effort.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={cn('h-8 flex-1 whitespace-nowrap text-ui-sm',
-                        compactEfforts ? 'px-1 [&:lang(en)]:basis-1/5' : 'px-2.5')}
-                      onClick={() => pickPrefs({ effort: effort.value })}
-                    >
-                      {effortLabel(effort.value)}
-                    </button>
-                  )
-                  const hint = effortHint(effort.value, effort.description)
-                  return hint ? (
-                    <Tip key={effort.value} label={hint}>
-                      {button}
-                    </Tip>
-                  ) : (
-                    button
-                  )
-                })}
-              </div>
-            </div>
-          )}
-          {speeds.length > 0 && (
-            <div className="flex items-center justify-between gap-3">
-              <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
-              <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
-                {speeds.map((speed) => (
-                  <button key={speed.id ?? ''} type="button" role="radio"
-                    aria-checked={selection.serviceTier === speed.id}
-                    data-qn-tip={speed.description || undefined}
-                    className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
-                    onClick={() => pickPrefs({ serviceTier: speed.id })}>
-                    {speed.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+      {selection.model && <ModelSettings efforts={selection.model.efforts} selectedEffort={selection.effort}
+        speeds={speeds} selectedSpeed={selection.serviceTier}
+        onEffort={(effort) => pickPrefs({ effort })} onSpeed={(serviceTier) => pickPrefs({ serviceTier })} />}
+    </ModelPickerPopover>
+  )
+}
+
+export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, children }: {
+  efforts: ModelOption['efforts']
+  selectedEffort?: string | null
+  speeds: ReturnType<typeof modelSpeedOptions>
+  selectedSpeed?: string | null
+  onEffort: (value: string) => void
+  onSpeed: (id: string | null) => void
+  children?: ReactNode
+}) {
+  if (!efforts.length && !speeds.length) return null
+  // 七档时收紧间距，英文名称较长，让分段控件独占一行并按按钮换行。
+  const compactEfforts = efforts.length > 6
+  return (
+    <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
+      {efforts.length > 0 && (
+        <div className={cn('flex items-center justify-between gap-x-3 gap-y-1', compactEfforts && 'flex-wrap')}>
+          <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
+          <div
+            className={cn('qn-segment flex flex-wrap justify-end',
+              compactEfforts ? 'grow basis-72 gap-0.5 [&:lang(en)]:basis-full' : 'gap-1')}
+            role="radiogroup"
+            aria-label={t('推理强度')}
+          >
+            {efforts.map((effort) => {
+              const active = effort.value === selectedEffort
+              const button = (
+                <button
+                  key={effort.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={cn('h-8 flex-1 whitespace-nowrap text-ui-sm',
+                    compactEfforts ? 'px-1 [&:lang(en)]:basis-1/5' : 'px-2.5')}
+                  onClick={() => onEffort(effort.value)}
+                >
+                  {effortLabel(effort.value)}
+                </button>
+              )
+              const hint = effortHint(effort.value, effort.description)
+              return hint ? (
+                <Tip key={effort.value} label={hint}>
+                  {button}
+                </Tip>
+              ) : (
+                button
+              )
+            })}
+          </div>
         </div>
       )}
-    </ModelPickerPopover>
+      {speeds.length > 0 && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
+          <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
+            {speeds.map((speed) => (
+              <button key={speed.id ?? ''} type="button" role="radio"
+                aria-checked={selectedSpeed === speed.id}
+                data-qn-tip={speed.description || undefined}
+                className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
+                onClick={() => onSpeed(speed.id)}>
+                {speed.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {children}
+    </div>
   )
 }
 
 /** 共用列表、搜索和隐藏设置，底部控件由实际会话能力提供。 */
 export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel, pick, loading, error,
-  reload, source, trigger, children }: {
+  reload, source, trigger, actions, children }: {
   agent: AgentKind
   open: boolean
   setOpen: (open: boolean) => void
@@ -228,6 +244,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
   error?: string | null
   reload: (refresh: boolean) => void
   source?: string
+  actions?: ReactNode
   trigger: ReactNode
   children: ReactNode
 }) {
@@ -301,6 +318,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
                 : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : source}
             </span>
             <span className="flex shrink-0 items-center gap-0.5">
+            {actions}
             <IconButton
               size="sm"
               className="h-7 w-7"

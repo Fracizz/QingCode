@@ -7,9 +7,9 @@ import type { AgentKind, TermInfo } from '@qn/protocol'
 import {
   CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, createTerminalChat, isImagePath, retainDraftAttachments,
   effortLabel, t, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
-  type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
+  type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
-import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
+import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AgentIcon } from '../../components/AgentIcon'
 import { AnnotationBar } from '../../components/AnnotationBar'
@@ -17,9 +17,9 @@ import { SelectionLayer } from '../../components/SelectionLayer'
 import { Composer } from '../../components/Composer'
 import { ChatHistoryButton, ChatJumpToBottom } from '../../components/ChatTranscript'
 import { MessageItem, TurnProgress } from '../../components/MessageItem'
-import { ModelPickerPopover, modelTriggerClass } from '../../components/ModelPicker'
+import { ModelPickerPopover, ModelSettings, modelTriggerClass } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
-import { ErrorNote, Spinner } from '../../components/ui'
+import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { call } from '../../lib/backend'
 import { cn } from '../../lib/cn'
@@ -441,8 +441,17 @@ export function TerminalChatPane({
             <MenuItem icon={<Settings2 size={16} aria-hidden />} disabled={!canCommand}
               onSelect={() => void sendCommand('/permissions')}>{t('管理权限规则')}</MenuItem>
           </AccessMenu>
-          <TerminalModelMenu targetId={targetId} disabled={!canCommand} model={state?.model} effort={state?.effort}
-            modelIds={!!state?.modelIds} effortPicker={!!state?.effortPicker} commandPicker={!!state?.commandPicker} sendCommand={sendCommand} /></>}
+          <TerminalModelMenu targetId={targetId} disabled={!canCommand} state={state} sendCommand={sendCommand}
+            setOption={(setting) => {
+              const model = state?.model
+              if (!canCommand || submitting.current || !model) return
+              void run(async (chat) => {
+                const sent = await chat.setModelOption(model, setting)
+                if (sent && 'fastMode' in setting && controller.current === chat) {
+                  useCodex.setState({ notice: terminalCommandNotice('/fast') })
+                }
+              }, t('终端输入发送失败'))
+            }} /></>}
           trailing={state?.sending && !state.permissionTarget && <Spinner label={t('正在发送…')} />}
           footer={status}
         />
@@ -451,22 +460,28 @@ export function TerminalChatPane({
   )
 }
 
-function TerminalModelMenu({ targetId, disabled, model, effort, modelIds, effortPicker, commandPicker, sendCommand }: {
+function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }: {
   targetId: string
   disabled: boolean
-  model?: string
-  effort?: string
-  modelIds: boolean
-  effortPicker: boolean
-  commandPicker: boolean
+  state: TerminalChatState | null
   sendCommand: (text: string) => Promise<boolean>
+  setOption: (setting: TerminalModelSetting) => void
 }) {
+  const { model, effort, fastMode, effortPicker, commandPicker } = state ?? {}
   const key = sessionKey(targetId, 'claude')
   const list = useModels((s) => s.lists[key])
   const hidden = useSetting((settings) => settings.general.hiddenModels?.claude)
   const models = list?.models ?? []
   const [open, setOpen] = useState(false)
-  const choices = terminalModelChoices(models, model, modelIds, hidden)
+  const choices = terminalModelChoices(models, model, !!state?.modelIds, hidden, state ?? undefined)
+  const [pendingSpeed, setPendingSpeed] = useState<boolean>()
+  useEffect(() => { setPendingSpeed(undefined) }, [open, model, fastMode, choices.speeds.length])
+  const inline = choices.efforts.length > 0
+  const apply = (setting: TerminalModelSetting) => {
+    if (disabled) return
+    setOpen(false)
+    setOption(setting)
+  }
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
 
   // 复用目标连接预取的列表。首次打开或读取失败时补查元数据，不创建 SDK 对话。
@@ -488,24 +503,43 @@ function TerminalModelMenu({ targetId, disabled, model, effort, modelIds, effort
       setOpen(next)
       if (next) void load()
     }} models={choices.options} selectedModel={choices.selected} loading={list?.loading} error={list?.error}
-      source={modelIds ? choices.options[0]?.aliasFallback ? t('模型别名') : t('目标机模型缓存') : undefined}
+      source={state?.modelIds ? choices.options[0]?.aliasFallback ? t('模型别名') : t('目标机模型缓存') : undefined}
       pick={(id) => run('/model ' + id)} reload={() => void load(true)}
+      actions={inline && <IconButton size="sm" label={t('在终端中选择模型')} onClick={() => run('/model')}>
+        <SquareTerminal size={14} aria-hidden />
+      </IconButton>}
       trigger={(
         <button type="button" className={modelTriggerClass} aria-label={t('切换模型')} disabled={disabled}
+          aria-description={fastMode ? t('快速') : undefined}
           data-qn-tip={open ? undefined : choices.tooltip} data-qn-tip-align="start">
+          {fastMode && <Zap size={13} className="shrink-0 text-qn-warn" aria-hidden />}
           <span className="truncate">{choices.label}</span>
           {effort && <span className="shrink-0">· {effortLabel(effort)}</span>}
           <ChevronDown className="shrink-0" size={14} aria-hidden />
         </button>
       )}>
-      <div className="shrink-0 border-t border-qn-border p-1.5">
+      <ModelSettings efforts={choices.efforts} selectedEffort={effort} speeds={choices.speeds}
+        selectedSpeed={choices.speedId}
+        onEffort={(value) => { if (value !== effort) apply({ effort: value }) }}
+        onSpeed={(id) => setPendingSpeed(id === choices.speedId ? undefined : id === 'fast')}>
+        {pendingSpeed !== undefined && choices.speeds.length > 0 && (
+          <div className="space-y-2">
+            <p role="status" className="text-ui-sm text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</button>
+              <button type="button" className="qn-button" onClick={() => apply({ fastMode: pendingSpeed })}>{t('确认切换')}</button>
+            </div>
+          </div>
+        )}
+      </ModelSettings>
+      {!inline && <div className="shrink-0 border-t border-qn-border p-1.5">
         <button type="button" className={cn(menuItemClass, 'w-full text-qn-text hover:bg-qn-hover focus-visible:bg-qn-hover')} onClick={() => run('/model')}>
           <SquareTerminal size={16} className="text-qn-muted" aria-hidden />{t('在终端中选择模型')}
         </button>
         {effortPicker && <button type="button" className={cn(menuItemClass, 'w-full text-qn-text hover:bg-qn-hover focus-visible:bg-qn-hover')} onClick={() => run('/effort')}>
           <SlidersHorizontal size={16} className="text-qn-muted" aria-hidden />{commandPicker ? t('调整思考强度') : t('在终端中调整思考强度')}
         </button>}
-      </div>
+      </div>}
     </ModelPickerPopover>
   )
 }
