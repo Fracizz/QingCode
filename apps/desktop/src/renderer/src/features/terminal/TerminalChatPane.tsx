@@ -84,7 +84,6 @@ export function TerminalChatPane({
   useEffect(() => {
     if (!visible || !focused) return
     return receiveTerminalProjectInput(targetId, projectCwd, {
-      termId,
       preferred: isTerminalDockExpanded,
       fill: (text) => {
         setDraft((previous) => appendComposerSeed(previous, text))
@@ -92,7 +91,7 @@ export function TerminalChatPane({
         return true
       },
     })
-  }, [targetId, projectCwd, termId, visible, focused])
+  }, [targetId, projectCwd, visible, focused])
 
   useLayoutEffect(() => {
     if (!visible) return

@@ -5,10 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
-import { useDock } from '../../store/dock'
-import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
-import { openOriginConversation, openWorkerThread, useDelegation } from '../delegation/delegationStore'
 import { openAgentTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
@@ -146,85 +143,6 @@ it('终端标签支持新建、直接关闭及收起后接回', async () => {
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
-    request.mockReset()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('Claude 派发在原终端失效后只续接一次，之后重复查看同一标签', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const codex = useCodex.getState()
-  const targets = useTargets.getState()
-  const dock = useTerminalDock.getState()
-  const terminals = useAgentTerminals.getState()
-  const delegation = useDelegation.getState()
-  const task = {
-    id: 'task', agent: 'claude', cwd: 'C:\\repo', status: 'completed', turns: 1, createdAt: 1, updatedAt: 1,
-    originTargetId: 'local', workerTargetId: 'host', prompt: 'check', threadId: 'sid', termId: 'old',
-  } as const
-  const resumed: TermInfo = {
-    termId: 'resumed', cwd: 'c:/repo', shell: 'powershell', args: [], pid: 1,
-    backend: 'conpty', supportsResize: true, alive: true, lastSeq: 1,
-    cols: 80, rows: 24, startedAt: 1, agent: { kind: 'claude', sessionId: 'sid', from: 'sid' },
-  }
-  const remote: TermInfo[] = [{ ...resumed, termId: 'old', agent: { kind: 'claude', sessionId: 'other' } }]
-  let finishOpen!: () => void
-  const opening = new Promise<void>((resolve) => { finishOpen = resolve })
-  request.mockImplementation(async (_targetId, method) => {
-    if (method === 'term.list') return { terminals: [...remote] }
-    if (method === 'term.open') {
-      await opening
-      remote.push(resumed)
-      return resumed
-    }
-    return {}
-  })
-  useCodex.setState({ currentTargetId: 'host', currentCwd: task.cwd, currentThreadId: null, openingThread: null })
-  useTargets.setState({ selectedId: 'host', states: { host: { id: 'host', state: 'ready' } } })
-  useTerminalDock.setState({ openScopes: new Set(), preferences: {}, owners: {} })
-  useAgentTerminals.setState({ links: {}, entries: {} })
-  const host = document.createElement('div')
-  const root = createRoot(host)
-  const opens = () => request.mock.calls.filter(([, method]) => method === 'term.open')
-  const scope = terminalScope('host', task.cwd)
-
-  try {
-    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
-    await act(() => openWorkerThread(task))
-    expect(opens()).toEqual([['host', 'term.open', { cwd: task.cwd, agent: { kind: 'claude', from: 'sid' } }]])
-    await act(() => openWorkerThread(task))
-    expect(opens()).toHaveLength(1)
-    await act(async () => {
-      finishOpen()
-      await vi.dynamicImportSettled()
-    })
-    const screen = '[data-terminal-input][aria-hidden="false"]'
-    const terminal = host.querySelector(screen)
-    expect(terminal).not.toBeNull()
-    expect(useTerminalDock.getState().preferences[scope]?.activeId).toBe(resumed.termId)
-
-    await act(() => dock.close())
-    // 模拟切回目标时关联还没刷新，只能从目标终端列表匹配会话。
-    await act(() => useAgentTerminals.setState({ links: {}, entries: {} }))
-    await act(() => openWorkerThread(task))
-    await act(() => openWorkerThread({ ...task, termId: undefined }))
-    expect(useTerminalDock.getState().preferences[scope]?.activeId).toBe(resumed.termId)
-    expect(host.querySelector(screen)).toBe(terminal)
-    expect(opens()).toHaveLength(1)
-
-    await act(() => dock.close())
-    remote[1] = { ...resumed, alive: false, exit: { code: 0, signal: null, reason: 'hibernated' } }
-    await act(() => openWorkerThread({ ...task, termId: undefined }))
-    expect(useTerminalDock.getState().preferences[scope]?.activeId).toBe(resumed.termId)
-    expect(opens()).toHaveLength(1)
-  } finally {
-    finishOpen()
-    await act(() => root.unmount())
-    useCodex.setState(codex, true)
-    useTargets.setState(targets, true)
-    useTerminalDock.setState(dock, true)
-    useAgentTerminals.setState(terminals, true)
-    useDelegation.setState(delegation, true)
     request.mockReset()
     vi.unstubAllGlobals()
   }
@@ -484,82 +402,6 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
-    useAgentTerminals.setState(agentTerminals, true)
-    request.mockReset()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('终端任务卡片保持派发顺序，切换终端后隐藏另一终端的任务', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const codex = useCodex.getState()
-  const targets = useTargets.getState()
-  const dock = useTerminalDock.getState()
-  const layout = useDock.getState()
-  const projects = useProjects.getState()
-  const delegation = useDelegation.getState()
-  const agentTerminals = useAgentTerminals.getState()
-  const project = { targetId: 'host', cwd: '/work' }
-  const terminal: TermInfo = {
-    termId: 'delegating', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
-    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
-    agent: { kind: 'claude' }, delegationReady: true,
-  }
-  request.mockImplementation(async (_targetId, method) => method === 'term.list' ? {
-    terminals: [terminal, { ...terminal, termId: 'other', startedAt: 2 }],
-  } : {})
-  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
-  useTargets.setState({ selectedId: 'host', states: { host: { id: 'host', state: 'ready' } } })
-  useProjects.setState({ projects: [{ id: 'project', targetId: 'host', path: '/work', name: 'work', trusted: true, lastOpenedAt: 1 }] })
-  useDock.setState({ view: 'delegations' })
-  const task = {
-    id: 'task', agent: 'claude', cwd: '/elsewhere', status: 'running', turns: 1, createdAt: 1, updatedAt: 3,
-    originTargetId: 'host', originTerminalId: terminal.termId, originThreadId: 'claude-session', originCwd: '/work',
-    workerTargetId: 'worker', prompt: 'task prompt', result: 'worker result',
-  } as const
-  const otherTask = { ...task, id: 'second', agent: 'codex', prompt: 'second prompt', createdAt: 2 } as const
-  useDelegation.setState({
-    settings: { ...delegation.settings, enabled: true, coordinators: ['host'] },
-    tasks: { task, second: otherTask },
-  })
-  const host = document.createElement('div')
-  document.body.append(host)
-  const root = createRoot(host)
-
-  try {
-    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
-    await act(() => openOriginConversation(task))
-    expect(useDock.getState().view).toBe('chat')
-    expect(useCodex.getState().currentThreadId).toBeNull()
-    expect(host.textContent).toContain('2 个执行方')
-    const cards = () => Array.from(host.querySelectorAll('ul > li'), (card) => card.textContent)
-    const expectCardOrder = () => expect(cards()).toEqual([expect.stringContaining('task prompt'), expect.stringContaining('second prompt')])
-    expectCardOrder()
-    await act(() => useDelegation.getState().receive({ ...otherTask, updatedAt: 4, activity: 'checking files' }))
-    expectCardOrder()
-    expect(cards()[1]).toContain('checking files')
-    await act(() => useDelegation.getState().receive({ ...otherTask, status: 'waiting', updatedAt: 5 }))
-    expectCardOrder()
-    await act(() => useDelegation.getState().receive({ ...task, status: 'completed', updatedAt: 5 }))
-    expectCardOrder()
-    expect(cards()[0]).toContain('已完成')
-
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="派发给其他 Agent"]')!.click())
-    expect(useDelegation.getState().dispatch).toEqual({ ...project, terminalId: terminal.termId })
-    await act(() => dock.focus({ ...project, termId: 'other' }))
-    expect(host.textContent).not.toContain('2 个执行方')
-    const tab = host.querySelector('button[aria-pressed="true"]')!.parentElement!
-    await act(() => tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
-    expect(document.querySelector('[role="menu"][aria-label="终端标签操作"]')?.textContent).toContain('复制派发说明')
-  } finally {
-    await act(() => root.unmount())
-    host.remove()
-    useCodex.setState(codex, true)
-    useTargets.setState(targets, true)
-    useTerminalDock.setState(dock, true)
-    useDock.setState(layout, true)
-    useProjects.setState(projects, true)
-    useDelegation.setState(delegation, true)
     useAgentTerminals.setState(agentTerminals, true)
     request.mockReset()
     vi.unstubAllGlobals()

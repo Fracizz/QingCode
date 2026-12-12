@@ -158,7 +158,6 @@ describe('Claude daemon 的元数据与结构化对话边界', () => {
         })
       }
       await expect(client.req('agent.restart', { agent: 'claude' })).rejects.toThrow('Claude 只能在终端中使用')
-      await expect(client.req('delegation.approve', { id: 'missing', requestId: 'q1', decision: 'accept' })).rejects.toThrow('派发任务不存在')
       await client.req('claude.statusline.publish', {
         directory: root, windows: { five_hour: { used_percentage: 13, resets_at: Math.floor(Date.now() / 1000) + 3600 } },
       })

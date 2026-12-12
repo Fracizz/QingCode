@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, Split, TextCursorInput, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -82,7 +82,6 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [writing, setWriting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const uploadDestination = useRef<ChatView | undefined>(undefined)
-  const [loadingDelegationGuide, setLoadingDelegationGuide] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -223,23 +222,6 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     if (text) void copyWithFeedback(text, { failure: t('无法复制选区') })
     else toast(t('请先选中要复制的终端文本'), { tone: 'info' })
   }
-  const appendDelegationGuide = async () => {
-    const current = controls.current
-    if (!current || loadingDelegationGuide) return
-    onCloseMenu()
-    setLoadingDelegationGuide(true)
-    try {
-      const guide = await projectRpc<string>(project, 'mobile.term.delegationGuide', { termId: info.termId }, desktopId)
-      if (controls.current !== current) return
-      if (typeof guide !== 'string' || !guide.trim()) throw new Error(t('无法读取此终端的派发说明。'))
-      // 只把说明放进该终端的草稿，保留用户此前编辑的内容。
-      setDraft((text) => text ? `${text}\n\n${guide}` : guide)
-    } catch (error) {
-      if (controls.current === current) toast(friendlyError(error, t('无法读取此终端的派发说明。')), { tone: 'error' })
-    } finally {
-      if (controls.current === current) setLoadingDelegationGuide(false)
-    }
-  }
   const { input: draftInput, onKeyDown: sendWithKeyboard } = useTerminalDraftInput(draft, composerOpen, enterSends, submit)
   const toggleComposer = () => {
     const next = !composerOpen
@@ -308,11 +290,6 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
           {!chatVisible && <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>}
           {!chatVisible && <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>}
-          {!chatVisible && info.agent && info.alive && info.delegationReady && (
-            <SheetAction icon={Split} disabled={!status.writable || loadingDelegationGuide} onClick={() => void appendDelegationGuide()}>
-              {t('把派发说明加入草稿')}
-            </SheetAction>
-          )}
           {canUpload && <SheetAction icon={ImagePlus} disabled={!status.writable || uploading}
             onClick={() => { onCloseMenu(); pickImages(chatVisible ? chat : undefined) }}>{uploading ? t('正在上传附件…') : t('上传图片')}</SheetAction>}
           {canUpload && browserBuild && <SheetAction icon={Paperclip} disabled={!status.writable || uploading}

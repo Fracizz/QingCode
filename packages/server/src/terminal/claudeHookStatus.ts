@@ -2,9 +2,8 @@
 // 由 Claude 在提交、调用工具、请求审批、提问与结束时主动上报，比标题与屏幕推断及时。
 // 思路参考 Orca（MIT）：src/main/agent-hooks 的 Hook 优先、OSC 7501 与标题兜底，
 // 以及 claude-terminal-interrupt 的「Esc 后转为空闲即中断」，按本项目需要大幅简化。
-// 合规：Hook 只读取事件名与少量字段，普通终端响应为空，不做审批决定、不改输入（docs/agent-adapters.md §2.2 R7）。
+// 合规：Hook 只读取事件名与少量字段，响应永远为空，不做审批决定、不改输入（docs/agent-adapters.md §2.2 R7）。
 // 日志约束：Hook 负载含提示词、工具参数与输出，本文件不输出任何日志。
-import { DELEGATION_APPROVAL_SUMMARY_MAX, type DelegationApprovalKind } from '@qn/protocol'
 import path from 'node:path'
 import type { TermAgentBlockKind, TermAgentState } from './types'
 
@@ -22,7 +21,7 @@ export const CLAUDE_HOOK_EVENTS = [
   'Stop',
   'StopFailure',
 ] as const
-type ClaudeHttpHookEventName = (typeof CLAUDE_HOOK_EVENTS)[number] | 'Interrupt'
+type ClaudeHttpHookEventName = (typeof CLAUDE_HOOK_EVENTS)[number]
 export type ClaudeHookEventName = ClaudeHttpHookEventName | 'SessionStart'
 
 /**
@@ -42,7 +41,6 @@ const CLAUDE_HOOK_EVENT_FIRST_VERSIONS: Record<ClaudeHookEventName, string> = {
   Elicitation: '2.1.63',
   ElicitationResult: '2.1.63',
   StopFailure: '2.1.78',
-  Interrupt: '2.1.335',
 }
 
 /** command Hook 的 exec 形式（command + args，不经 Shell）自此版本起可用；SessionStart 依赖它，避免各平台 Shell 引号差异。 */
@@ -70,7 +68,6 @@ export const CLAUDE_HOOK_TOKEN_ENV = 'QINGCODE_HOOK_TOKEN'
 export const CLAUDE_HOOK_HEADER = 'x-qingcode-hook'
 /** Claude 等待 Hook 响应的上限（秒）：daemon 卡住时也不拖慢 CLI。 */
 const HOOK_TIMEOUT_S = 3
-export const CLAUDE_APPROVAL_TIMEOUT_S = 600
 
 /** SessionStart 的 command Hook（exec 形式）。 */
 export type ClaudeCommandHook = { type: 'command'; command: string; args: string[]; timeout: number }
@@ -92,7 +89,7 @@ export function claudeHookPlan(version: string | undefined, sessionStartAvailabl
 /** 生成传给 `claude --settings` 的设置：每个事件 POST 到本机 daemon 的 `/claude/<事件名>`；SessionStart 另用 command Hook。 */
 export function claudeHookSettings(
   port: number,
-  options: { events?: readonly ClaudeHttpHookEventName[]; sessionStart?: ClaudeCommandHook; worker?: boolean } = {},
+  options: { events?: readonly ClaudeHttpHookEventName[]; sessionStart?: ClaudeCommandHook } = {},
 ): { hooks: Record<string, unknown[]> } {
   const hooks: Record<string, unknown[]> = {}
   if (options.sessionStart) hooks.SessionStart = [{ hooks: [options.sessionStart] }]
@@ -100,7 +97,7 @@ export function claudeHookSettings(
     const hook = {
       type: 'http',
       url: `http://127.0.0.1:${port}/claude/${name}`,
-      timeout: name === 'PermissionRequest' && options.worker ? CLAUDE_APPROVAL_TIMEOUT_S : HOOK_TIMEOUT_S,
+      timeout: HOOK_TIMEOUT_S,
       headers: { 'X-QingCode-Hook': `$${CLAUDE_HOOK_TOKEN_ENV}` },
       allowedEnvVars: [CLAUDE_HOOK_TOKEN_ENV],
     }
@@ -110,7 +107,7 @@ export function claudeHookSettings(
 }
 
 export function isClaudeHookEvent(name: string): name is ClaudeHookEventName {
-  return name === 'SessionStart' || name === 'Interrupt' || (CLAUDE_HOOK_EVENTS as readonly string[]).includes(name)
+  return name === 'SessionStart' || (CLAUDE_HOOK_EVENTS as readonly string[]).includes(name)
 }
 
 /** 状态判断需要的字段；其余负载（提示词、工具参数与输出）一律丢弃。 */
@@ -130,25 +127,6 @@ export type ClaudeHookEvent = {
   cwd?: string
 }
 
-/** 仅派发终端取 Stop 结果与审批展示所需的参数摘要。 */
-export type ClaudeWorkerHookEvent = ClaudeHookEvent & {
-  result?: string
-  toolUseId?: string
-  approval?: { kind: DelegationApprovalKind; summary: string }
-}
-
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-
-function toolApproval(toolName: string, value: unknown): ClaudeWorkerHookEvent['approval'] {
-  if (toolName === 'AskUserQuestion') return
-  const kind = toolName === 'Bash' ? 'command' : EDIT_TOOLS.has(toolName) ? 'patch' : 'permission'
-  const input = value && typeof value === 'object' ? value as Record<string, unknown> : {}
-  const args = ['command', 'file_path', 'notebook_path', 'path', 'url', 'pattern', 'query', 'description']
-    .flatMap((key) => typeof input[key] === 'string' ? [(input[key] as string).slice(0, DELEGATION_APPROVAL_SUMMARY_MAX)] : [])
-  const summary = [toolName, ...args].join(' ').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, DELEGATION_APPROVAL_SUMMARY_MAX)
-  return { kind, summary }
-}
-
 const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
 
 function stringField(value: unknown, max = 200): string | undefined {
@@ -164,8 +142,8 @@ const CWD_LITERAL_RE = /"cwd"\s*:\s*("(?:[^"\\\x00-\x1f]|\\.){1,4096}")/
  * 从 Hook 请求体取出需要的字段。完整收到的 JSON 直接解析；过大被截断时（如读取大文件后的 PostToolUse），
  * 只在 tool_input 之前的公共字段里按字面查找，避免把工具参数里的同名文字当成字段。
  */
-export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, complete: boolean, worker = false): ClaudeWorkerHookEvent {
-  const event: ClaudeWorkerHookEvent = { name }
+export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, complete: boolean): ClaudeHookEvent {
+  const event: ClaudeHookEvent = { name }
   if (complete) {
     try {
       const parsed: unknown = JSON.parse(body)
@@ -177,17 +155,6 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         }
         const cwd = stringField(record.cwd, MAX_CWD_LENGTH)
         if (cwd) event.cwd = cwd
-        if (worker && name === 'Stop' && typeof record.last_assistant_message === 'string') {
-          event.result = record.last_assistant_message.slice(0, 8000)
-        }
-        if (worker && (name === 'PermissionRequest' || name === 'PostToolUse' || name === 'PostToolUseFailure')) {
-          const id = stringField(record.tool_use_id)
-          if (id) event.toolUseId = id
-        }
-        if (worker && name === 'PermissionRequest' && event.toolName) {
-          const approval = toolApproval(event.toolName, record.tool_input)
-          if (approval) event.approval = approval
-        }
       }
       return event
     } catch {
@@ -259,7 +226,6 @@ export class ClaudeHookTracker {
         // 压缩在同一会话里继续，状态由后续事件决定；启动、/clear、/resume 后都在等输入。
         if (event.source !== 'compact') this.set('idle')
         break
-      case 'Interrupt':
       case 'SessionEnd':
         // /clear 结束旧会话后立即开始新会话，回到空闲。
         this.set('idle')

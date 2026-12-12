@@ -1,6 +1,5 @@
 import { t } from '../../protocol/src/i18n'
-import { withoutAgentToolGuide } from '../../protocol/src/delegation'
-import { withoutProjectToolGuide } from '../../protocol/src/projectBridge'
+import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import type { UserInput } from './codex-types'
 import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
@@ -162,7 +161,7 @@ function userText(value: unknown): string {
     const text = scalarText(record.text)
     if (text) parts.push(text)
   }
-  // 桌面追加的项目工具与派发工具说明只给 Agent 看，界面不显示。
+  // 桌面追加的项目工具说明（及已归档派发功能的旧说明块）只给 Agent 看，界面不显示。
   return withoutAgentToolGuide(withoutProjectToolGuide(parts.join('\n')))
 }
 

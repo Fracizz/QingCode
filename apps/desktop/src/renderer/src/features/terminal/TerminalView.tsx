@@ -226,11 +226,10 @@ export default function TerminalView({
   useEffect(() => {
     if (!info.agent || !terminalVisible || !focused) return
     return receiveTerminalProjectInput(targetId, cwd, {
-      termId: info.termId,
       preferred: isTerminalDockExpanded,
       fill: (text) => fillAgentInputRef.current(text),
     })
-  }, [info.agent, terminalVisible, focused, targetId, cwd, info.termId])
+  }, [info.agent, terminalVisible, focused, targetId, cwd])
 
   const quoteSelection = (selection = session.current?.selection()) => {
     const selected = selection?.trim()

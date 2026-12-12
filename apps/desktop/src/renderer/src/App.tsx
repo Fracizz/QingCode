@@ -54,10 +54,7 @@ import { useUi } from './store/ui'
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
 import { startConversation } from './features/terminal/agentConversation'
-import { startDelegationSync } from './features/delegation/delegationStore'
-import { DelegationDialogs } from './features/delegation/DelegationDialogs'
 
-const DelegationBoard = lazy(() => import('./features/delegation/DelegationBoard').then(({ DelegationBoard }) => ({ default: DelegationBoard })))
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const SideChat = lazy(() => import('./components/SideChat').then(({ SideChat }) => ({ default: SideChat })))
@@ -212,8 +209,6 @@ export default function App() {
   )
 
   useEffect(() => useRateLimits.getState().init(), [])
-  // 跨目标派发（T55）：任务状态推送与完成后唤醒主控，全局只装一次。
-  useEffect(() => { startDelegationSync() }, [])
   useEffect(() => on('projects.changed', ({ targetId }) => {
     void useProjects.getState().load(targetId)
   }), [])
@@ -577,13 +572,6 @@ export default function App() {
               </Suspense>
             </div>
           )}
-          {view === 'delegations' && (
-            <div className="qn-vt-content flex min-h-0 min-w-0 flex-1">
-              <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
-                <DelegationBoard />
-              </Suspense>
-            </div>
-          )}
           {view === 'files' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
               <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />
@@ -770,7 +758,6 @@ export default function App() {
       <Notice />
       <AppUpdateDialog ready={entered} />
       <TerminalShortcutManagerHost />
-      <DelegationDialogs />
     </div>
     </TooltipProvider>
   )

@@ -1,17 +1,15 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { DELEGATION, PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { logId } from './log'
 import { VERSION } from './version'
-import { runGit } from './workspace/git/run'
 
 type Frame = Record<string, unknown>
 
@@ -293,29 +291,6 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     } finally {
       desktop.close()
       another.close()
-    }
-  })
-
-  it('agents CLI 保留主控会话与 Agent，且只有登记连接可以应答', async () => {
-    const desktop = new Bridge(bundle, stateDir)
-    const other = new Bridge(bundle, stateDir)
-    const exec = promisify(execFile)
-    try {
-      await desktop.hello(token)
-      await other.hello(token)
-      const { argv } = await desktop.req(PROJECT_BRIDGE.open, { delegation: true, agent: 'claude' }) as { argv: string[] }
-      expect(argv[2]).toBe('agents')
-      const call = exec(argv[0]!, [...argv.slice(1), '--thread', 'main-thread', 'list', '--json'], { timeout: 5000 })
-      const { payload } = await desktop.take((frame) => frame.name === PROJECT_BRIDGE.event)
-      expect(payload).toMatchObject({ kind: 'delegation', agent: 'claude', thread: 'main-thread', action: { operation: 'list' } })
-      expect(other.all.some((frame) => frame.name === PROJECT_BRIDGE.event)).toBe(false)
-      const { id } = payload as { id: string }
-      await other.req(PROJECT_BRIDGE.reply, { id, ok: true, data: 'other' })
-      await desktop.req(PROJECT_BRIDGE.reply, { id, ok: true, data: [] })
-      expect(JSON.parse((await call).stdout)).toEqual({ ok: true, data: [] })
-    } finally {
-      desktop.close()
-      other.close()
     }
   })
 
@@ -776,114 +751,6 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       }
       await until(() => !alive(info.pid), 1000).catch(() => undefined)
       if (alive(info.pid)) process.kill(info.pid)
-    }
-  }, 30_000)
-
-  it('daemon 派发 worktree 任务，在普通会话处理审批并经 agents diff 交接', async () => {
-    const workerState = path.join(root, 'delegation-state')
-    const repo = fs.mkdtempSync(path.join(root, 'delegation-repo-'))
-    await runGit(repo, ['init'])
-    fs.writeFileSync(path.join(repo, 'readme.txt'), 'fixture\n')
-    await runGit(repo, ['add', 'readme.txt'])
-    await runGit(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-m', 'fixture'])
-    const base = (await runGit(repo, ['rev-parse', 'HEAD'])).stdout.trim()
-    const windows = process.platform === 'win32'
-    const executable = path.join(root, 'delegated-codex' + (windows ? '.cmd' : ''))
-    const quote = (value: string) => windows ? '"' + value.replace(/%/g, '%%') + '"' : "'" + value.replace(/'/g, "'\\''") + "'"
-    const command = [process.execPath, fakeCodex].map(quote).join(' ')
-    fs.writeFileSync(executable, windows ? '@echo off\r\n' + command + ' %*\r\n' : '#!/bin/sh\nexec ' + command + ' "$@"\n', { mode: 0o700 })
-    const started = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', workerState], {
-      encoding: 'utf8', timeout: 15_000, windowsHide: true,
-    })
-    expect(started.status).toBe(0)
-    const info = JSON.parse(started.stdout) as { pid: number; token: string }
-    const viewer = new Bridge(bundle, workerState)
-    try {
-      await viewer.hello(info.token)
-      expect(await viewer.req(PROJECT_BRIDGE.directory, { path: repo, git: true })).toMatchObject({ git: true })
-      const id = randomUUID()
-      const privatePrompt = 'synthetic private delegation prompt'
-      expect(await viewer.req(DELEGATION.run, {
-        id, agent: 'codex', cwd: repo, prompt: privatePrompt, runtime: { codexPath: executable }, worktree: { base },
-      })).toMatchObject({ status: 'starting', turns: 0 })
-      const waiting = await viewer.take((frame) => frame.name === DELEGATION.update && isRecord(frame.payload) && frame.payload.status === 'waiting')
-      const worktree = path.join(workerState, 'worktrees', id)
-      const branch = `qn/${id}`
-      expect(waiting.payload).toMatchObject({ id, threadId: 'scheduled-thread', turns: 1, worktree: { path: worktree, branch, base } })
-      fs.writeFileSync(path.join(worktree, 'added.txt'), 'synthetic worktree edit\n')
-      await viewer.req('codex.attach', { sinceSeq: 0 })
-      await viewer.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
-      viewer.send({ t: 'codex.send', msg: { id: 'scheduled-approval', result: { decision: 'decline' } } })
-      const completed = await viewer.take((frame) => frame.name === DELEGATION.update && isRecord(frame.payload) && frame.payload.status === 'completed')
-      expect(completed.payload).toMatchObject({ result: '检查完成', changes: 1 })
-      expect(await viewer.req(DELEGATION.read, { id })).toEqual(completed.payload)
-      expect(await viewer.req(DELEGATION.list)).toEqual([completed.payload])
-      const { argv } = await viewer.req(PROJECT_BRIDGE.open, { delegation: true, agent: 'claude' }) as { argv: string[] }
-      const out = path.join(root, 'delegation.patch')
-      const cli = promisify(execFile)(argv[0]!, [...argv.slice(1), 'diff', id, '--out', out], { timeout: 8000 })
-      const { payload } = await viewer.take((frame) => frame.name === PROJECT_BRIDGE.event)
-      expect(payload).toMatchObject({ action: { operation: 'diff', id } })
-      const diff = await viewer.req(DELEGATION.diff, { id })
-      await viewer.req(PROJECT_BRIDGE.reply, { id: (payload as { id: string }).id, ok: true, data: diff })
-      await cli
-      expect(fs.readFileSync(out, 'utf8')).toContain('+synthetic worktree edit\n')
-      fs.unlinkSync(path.join(worktree, 'added.txt'))
-      expect(await viewer.req(DELEGATION.cleanup, { id })).toMatchObject({ worktree: { path: '', branch, base } })
-      expect(fs.existsSync(worktree)).toBe(false)
-      expect((await runGit(repo, ['rev-parse', branch])).stdout.trim()).toBe(base)
-      const log = fs.readFileSync(path.join(workerState, 'run', 'daemon.log'), 'utf8')
-      expect(log).not.toContain(privatePrompt)
-      expect(log).not.toContain('检查完成')
-    } finally {
-      await viewer.req('server.shutdown').catch(() => undefined)
-      viewer.close()
-      await until(() => !alive(info.pid), 1000).catch(() => undefined)
-      if (alive(info.pid)) process.kill(info.pid)
-    }
-  }, 30_000)
-
-  it.skipIf(!hasPythonPty)('交互式终端内的派发工具经过真实 IPC 回传，CLI 退出后授权失效', async () => {
-    const desktop = new Bridge(bundle, stateDir)
-    const termId = 'delegation-terminal'
-    const fixture = path.join(root, 'interactive-codex')
-    // 只模拟终端 CLI 的工具调用。PTY、启动参数、stdio MCP 与 daemon IPC 均走正式入口。
-    fs.writeFileSync(fixture, [
-      '#!/usr/bin/env node',
-      "if (process.argv.includes('--version')) { console.log('codex-cli 0.175.0'); process.exit() }",
-      "if (!process.argv.includes('--no-daemon')) process.exit(1)",
-      "const { spawnSync } = require('node:child_process')",
-      'const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "qingcode_targets" } }',
-      'const reply = spawnSync(process.execPath, ' + JSON.stringify([bundle, 'agents-mcp', '--state-dir', stateDir]) + ', {',
-      '  input: JSON.stringify(request) + "\\n", encoding: "utf8", timeout: 8000',
-      '})',
-      'process.stdout.write(reply.stdout)',
-      'process.stdin.once("data", () => process.exit())',
-      '',
-    ].join('\n'), { mode: 0o700 })
-    try {
-      await desktop.hello(token)
-      expect(await desktop.req(PROJECT_BRIDGE.open, { terminalOwner: 'd'.repeat(64) })).toEqual({ terminalDelegation: true })
-      const opened = await desktop.req('term.open', {
-        termId, cwd: root, backend: 'python', delegation: true, agent: { kind: 'codex', runtime: { codexPath: fixture } },
-      })
-      expect(opened).toMatchObject({ termId, alive: true, delegationReady: true })
-      const { payload } = await desktop.take((frame) => frame.name === PROJECT_BRIDGE.event)
-      expect(payload).toMatchObject({ kind: 'delegation', agent: 'codex', action: { operation: 'targets' },
-        terminal: { id: termId, scope: expect.any(String), cwd: root } })
-      await desktop.req(PROJECT_BRIDGE.reply, { id: (payload as { id: string }).id, ok: true, data: [{ id: 'fixture-worker' }] })
-      await until(() => desktop.all.flatMap((frame) => frame.name === 'term.data' && isRecord(frame.payload) &&
-        frame.payload.termId === termId && typeof frame.payload.data === 'string'
-        ? [Buffer.from(frame.payload.data, 'base64').toString('utf8')] : []).join('').includes('fixture-worker'))
-      expect(await desktop.req(DELEGATION.terminalGuide, { termId })).toMatchObject({ argv: expect.arrayContaining(['--current-terminal']) })
-      await desktop.req('term.write', { termId, data: Buffer.from('exit\n').toString('base64') })
-      await until(async () => {
-        const { terminals } = await desktop.req('term.list')
-        return Array.isArray(terminals) && terminals.some((item) => item.termId === termId && item.alive && item.delegationReady === undefined)
-      })
-      await expect(desktop.req(DELEGATION.terminalGuide, { termId })).rejects.toThrow('请重新打开')
-    } finally {
-      await desktop.req('term.close', { termId }).catch(() => undefined)
-      desktop.close()
     }
   }, 30_000)
 

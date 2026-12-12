@@ -1,7 +1,7 @@
 import { readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
-import { decodeDirectCode, isDelegationTerminalId, isPluginManagementMethod } from '@qn/protocol'
+import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
 import {
   LOCAL_TARGET,
   type SshTarget,
@@ -11,7 +11,6 @@ import {
 } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { receiveAgentProjectRequest } from './agentProjects'
-import { DesktopDelegation, terminalAgentToolGuide } from './delegation'
 import type { BackendDiagnostics } from './diagnostics'
 import { normalizeProjectPath, readProjects } from './projectStore'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
@@ -87,34 +86,16 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
-  const manager: TargetManager = new TargetManager({
+  const manager = new TargetManager({
     ...backendConfig,
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
-    delegationAllowed: (target, agent, thread) => delegation.enabled(target, agent, thread),
-    terminalDelegationOwner: (target) => delegation.terminalOwner(target),
-    delegationApprovals: () => delegation.coordinatorApprovals(),
-    delegationExec: () => delegation.coordinatorExec(),
-    onAgentDelegationRequest: (target, link, payload, connected) => delegation.receive(target, link, payload, connected),
-    onDelegationUpdate: (targetId, payload) => { void delegation.update(targetId, payload).catch(() => undefined) },
     beforeReady: async (targetId, link) => {
       const projects = await readProjects(backendConfig.userData)
       await syncProjectExtraDirs((method, params) => link.request(method, params, 3_000), extraDirsEntries(projects, targetId))
     },
     onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
-  })
-  const delegation = new DesktopDelegation(backendConfig.userData, {
-    ready: (id) => manager.getStateSnapshot(id).state === 'ready',
-    request: (id, method, params, timeoutMs, onDispatchRoute) => manager.requestDelegation(id, method, params, timeoutMs, onDispatchRoute),
-  }, router)
-  delegation.register()
-  router.register('delegation.terminalGuide', async (params) => {
-    if (!isRecord(params) || typeof params.targetId !== 'string' || !isDelegationTerminalId(params.termId)) {
-      throw new RouterError('invalid_params', '请先选择 Agent 终端。')
-    }
-    const tool = await manager.terminalDelegationGuide(params.targetId, params.termId)
-    return terminalAgentToolGuide(tool, await delegation.coordinatorApprovals(), await delegation.coordinatorExec())
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
@@ -134,9 +115,8 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       return { ...target, hasSavedSecret }
     }))
     return entries.map((target) => {
-      const { state, serverUpToDate, dispatchTransport } = manager.getStateSnapshot(target.id)
-      return { ...target, connectionState: state, ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
-        ...(dispatchTransport ? { dispatchTransport } : {}) }
+      const { state, serverUpToDate } = manager.getStateSnapshot(target.id)
+      return { ...target, connectionState: state, ...(serverUpToDate !== undefined ? { serverUpToDate } : {}) }
     })
   })
 
@@ -281,7 +261,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     const listen = optionalString(params.listen, 'listen')?.trim() || DEFAULT_DIRECT_LISTEN
     const dialHost = optionalString(params.host, 'host')?.trim() || target.host
     const enable = ['direct', 'enable', '--listen', listen, ...(params.allowPublic === true ? ['--allow-public'] : [])]
-    const grant = ['direct', 'grant', '--name', grantName(), '--host', dialHost, '--delegation']
+    const grant = ['direct', 'grant', '--name', grantName(), '--host', dialHost]
     const commands: RemoteServerCommand[] = params.reuseListener === true
       ? [['direct', 'status'], (status) => {
         if (status?.enabled === false) return enable
@@ -313,7 +293,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
           throw new RouterError('connect_failed', 'SSH 连接配置已更改，请重新开启直连加速')
         }
         const next = setSshDirect(targets, id, {
-          host: dialHost, port: code.port, fingerprint: code.fingerprint, grantId, delegation: true,
+          host: dialHost, port: code.port, fingerprint: code.fingerprint, grantId,
         })
         if (!next) throw new RouterError('not_found', `目标 ${id} 不存在`)
         const previousToken = await manager.setDirectToken(id, code.token)
@@ -412,7 +392,6 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     }
     const { targetId, method, params: args } = params
     if (method.startsWith('projects.bridge.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
-    if (method.startsWith('delegation.')) throw new RouterError('forbidden', '此接口只供派发工具内部使用。')
     if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }

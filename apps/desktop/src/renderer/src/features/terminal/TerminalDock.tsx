@@ -1,5 +1,5 @@
 import type { TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, Copy, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { AGENT_CAPABILITIES, AGENT_LABELS, getLocale, t, translateMessage } from '@qn/codex-client'
@@ -9,9 +9,8 @@ import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuCo
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
-import { BackendCallError, call } from '../../lib/backend'
+import { BackendCallError } from '../../lib/backend'
 import { openBrowserPreviewLink } from '../../lib/browserPreview'
-import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { MOTION_MEDIUM, playEnter } from '../../lib/motion'
@@ -20,16 +19,13 @@ import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
-import { DispatchButton } from '../delegation/DelegationDialogs'
-import { useDelegation } from '../delegation/delegationStore'
-import { WorkerTray } from '../delegation/WorkerTray'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
-import { moveTerminalTab, restoreTerminalTabs, terminalPathKey, terminalTabNumbers } from './terminalModel'
+import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
 import { useTerminalShortcutBar } from './terminalShortcutBarState'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
@@ -94,7 +90,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const [confirmClose, setConfirmClose] = useState<{ termIds: string[]; label: string } | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
-  const listSucceeded = useRef(false)
   const changes = useRef(0)
   // 聚焦的终端不在列表里时已重读过一次列表的那个请求，避免反复重读。
   const focusRetried = useRef<TerminalFocusRequest | null>(null)
@@ -127,14 +122,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     let current = true
     const version = changes.current
     listing.current = true
-    listSucceeded.current = false
     setLoading(true)
     setWarning(null)
     setUnsupported(false)
     void serverCall(targetId, 'term.list', {}).then(({ terminals }) => {
       // 同一份列表也用于侧栏标出在终端中运行的对话。
       if (!current || version !== changes.current) return
-      listSucceeded.current = true
       useAgentTerminals.getState().setEntries(targetId, agentTerminalEntries(terminals))
       useAgentTerminals.getState().syncTerminals(targetId, terminals)
       const dock = useTerminalDock.getState()
@@ -214,25 +207,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   useEffect(() => {
     if (!open || focusRequest?.scope !== scope || listing.current || loading) return
     if (useTerminalDock.getState().focusRequest !== focusRequest) return
-    const { session, termId } = focusRequest
-    if (session && (busy || newRequest?.scope === scope)) return
-    let found: TermInfo | undefined
-    if (session) {
-      const matches = terminals.filter((info) => {
-        if (info.agent?.kind !== session.agent) return false
-        const windows = info.backend === 'conpty'
-        if (terminalPathKey(info.cwd, windows) !== terminalPathKey(cwd, windows)) return false
-        const id = info.agent.sessionId ?? (info.agent.fork ? undefined : info.agent.from)
-        return id === session.id || (!id && !info.agent.fork && info.termId === termId)
-      })
-      // 原终端退出后，同一会话可能已在别的标签续接。没有可用进程时也能重放目标仍保留的屏幕。
-      found = matches.find((info) => info.alive && info.termId === termId) ?? matches.find((info) => info.alive)
-        ?? matches.find((info) => info.termId === termId) ?? matches.at(-1)
-      // 列表读取失败时无法判断终端已退出，保留请求让用户重试。
-      if (!found && (!ready || !listSucceeded.current)) return
-    } else {
-      found = tabs.find((tab) => tab.termId === termId)
-    }
+    const found = tabs.find((tab) => tab.termId === focusRequest.termId)
     // 面板已开着时列表可能是旧的（如其他客户端刚新建），先重读一次再判断终端是否还在。
     if (!found && ready && focusRetried.current !== focusRequest) {
       focusRetried.current = focusRequest
@@ -259,7 +234,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     }
     if (onMissing) transitionLayout('terminal', finishMissing)
     else finishMissing()
-  }, [open, focusRequest, scope, loading, tabs, ready, busy, newRequest, terminals, cwd])
+  }, [open, focusRequest, scope, loading, tabs, ready])
 
   /** 终端已结束后移除标签；关闭分屏里的一块时，焦点交给同组相邻的块。 */
   const forgetTab = (termId: string) => {
@@ -374,14 +349,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     const error = await continueTerminalInChat(targetId, cwd, info)
     if (error && mounted.current) setWarning({ scope, message: error })
   }
-  const copyDelegationGuide = async (termId: string) => {
-    try {
-      const guide = await call('delegation.terminalGuide', { targetId, termId })
-      useTargets.setState({ notice: await copyText(guide) ? t('已复制派发说明，可粘贴到此终端对话。') : t('复制失败') })
-    } catch (error) {
-      useTargets.setState({ notice: translateMessage(friendlyError(error, t('无法读取此终端的派发说明。'))) })
-    }
-  }
   const activeGroup = splitGroupOf(splits, activeId)
   // 面板展开时当前可见的终端（分屏按整组）：本轮完成的结果记为看过，侧栏与标签不再提示。
   const visibleIds = open && activeId ? (activeGroup?.ids ?? [activeId]) : []
@@ -397,8 +364,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   const mergeFooter = showsAgent && !activeGroup && !shortcutBarCollapsed
   // 终端按目标与工作目录划分，底栏优先显示对应项目的名称，没有登记的目录直接显示路径。
   const registered = useProjects((s) => s.projects.find((item) => item.targetId === targetId && item.path === cwd))
-  const terminalCoordinator = useDelegation(({ settings }) => settings.enabled &&
-    (settings.coordinators.includes(targetId) || (settings.useConnectedTargets && settings.coordinators.length === 0)))
   const footerProject = registered ?? { path: cwd, name: cwd.split(/[\/]/).filter(Boolean).at(-1) ?? cwd, targetId }
   const focusPane = (termId: string) => useTerminalDock.getState().remember(scope, { activeId: termId })
   // 面板已展开时切换标签或分屏组：新出现的终端淡入并上浮 4px，与切换会话的手感一致但更轻。
@@ -548,11 +513,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
             {t('在对话中继续')}
           </ContextMenuItem>
         )}
-        {terminalCoordinator && info.delegationReady && listed.has(info.termId) && (
-          <ContextMenuItem icon={<Copy size={14} />} disabled={disabled} onSelect={() => void copyDelegationGuide(info.termId)}>
-            {t('复制派发说明')}
-          </ContextMenuItem>
-        )}
         <ContextMenuSeparator />
         <ContextMenuItem disabled={disabled} onSelect={() => requestClose([info])}>{t('关闭终端')}</ContextMenuItem>
         <ContextMenuItem disabled={disabled || stripTabs.length < 2}
@@ -592,9 +552,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           </button>
         )}
         <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
-        {activeTab?.agent && listed.has(activeTab.termId) && registered && (
-          <DispatchButton targetId={targetId} cwd={cwd} terminalId={activeTab.termId} disabled={disabled} />
-        )}
         {activeTab?.agent && AGENT_CAPABILITIES[activeTab.agent.kind].chat && (
           <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>
             <MessageSquareShare size={14} />
@@ -694,10 +651,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
         </Modal>
       )}
       <div ref={setPaneBox} className="relative min-h-0 flex-1">
-        {open && activeTab?.agent && (
-          // 悬浮在终端区右上角，不占终端行数。
-          <WorkerTray key={activeTab.termId} targetId={targetId} terminalId={activeTab.termId} />
-        )}
         {pendingLaunch ? (
           // term.open 返回前盖住旧标签与空状态，点击后立即看到正在启动的 Agent。
           <TerminalLaunchOverlay agent={pendingLaunch.agent} startedAt={pendingLaunch.startedAt} phase="connecting" className="z-30" />

@@ -43,7 +43,7 @@ async function grant(args: CliArgs): Promise<GrantOutput> {
   if (!config) throw new Error('直连未开启，请先执行 direct enable --listen <端口>')
   const listen = parseListen(config.listen)
   const cert = await loadOrCreateCert(paths.stateDir)
-  const { grant: created, token } = addGrant(files, args.name ?? 'client', Date.now(), args.delegation === true)
+  const { grant: created, token } = addGrant(files, args.name ?? 'client')
   const hosts = args.hosts ?? candidateHosts(listen.host)
   const code = encodeDirectCode({
     v: 1,

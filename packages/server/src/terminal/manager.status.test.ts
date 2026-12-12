@@ -491,30 +491,6 @@ describe('Claude 状态 Hook', () => {
     expect(manager.list().terminals[0]?.agent?.sessionId).toBe('session-2')
   })
 
-  it('Claude 切换会话会撤销已发出的派发路由，即使随后切回原会话', async () => {
-    const { manager, handlers } = hookManager()
-    manager.setDelegationTools(async (_kind, handle) => ({
-      args: ['--mcp-config', '/tmp/delegation.json'],
-      env: { QINGCODE_TERMINAL_DELEGATION: handle },
-      onExit: { argv: ['/node', 'release'] },
-    }))
-    await manager.open(req({ agent: { kind: 'claude', delegationOwner: 'desktop' } }), makeCtx(1).ctx)
-    const { args, env } = ptys[0]!.options
-    expect(args.join(' ')).toMatch(/--settings.*\/tmp\/hooks\.json.*--mcp-config.*\/tmp\/delegation\.json/)
-    expect(env.QINGCODE_HOOK_TOKEN).toBe('t0')
-    const handle = env.QINGCODE_TERMINAL_DELEGATION!
-    const original = manager.terminalDelegation(handle)!
-    expect(original.thread).toBe('session-1')
-    handlers[0]!({ name: 'SessionEnd', reason: 'clear', sessionId: 'session-1' })
-    expect(original.active()).toBe(false)
-    expect(manager.terminalDelegation(handle)).toBeUndefined()
-    handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-2' })
-    expect(manager.terminalDelegation(handle)?.thread).toBe('session-2')
-    handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-1' })
-    expect(manager.terminalDelegation(handle)?.thread).toBe('session-1')
-    expect(original.active()).toBe(false)
-  })
-
   it('/cd 后 Hook 上报的目录记为 agentCwd 并随事件下发；工具与子 Agent 事件不改，回到启动目录时清除', async () => {
     const { manager, handlers } = hookManager()
     const c = makeCtx(1)
