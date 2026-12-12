@@ -1,5 +1,5 @@
 import { ChatQueue } from './terminalQueue'
-import { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, isTerminalChatSkill, isTerminalLiveText, type TerminalChatSkill } from '../../protocol/src/terminalChat'
+import { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalLiveText, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { t, translateMessage } from '../../protocol/src/i18n'
 import { effortLabel } from './modelText'
 import type { ModelOption } from './modelSelection'
@@ -41,6 +41,7 @@ export type TerminalChatState = {
   fastMode?: boolean
   commandPicker?: boolean
   rewindPicker?: boolean
+  sideQuestion?: boolean
   history?: TerminalHistory
   commandNotice?: string
   picker?: TerminalCommandPicker
@@ -71,14 +72,23 @@ export type TerminalChatState = {
   notice: string | null
 }
 
-export function terminalCommandOptions(state: Pick<TerminalChatState, 'modelIds' | 'effortPicker' | 'commandPicker'> | null) {
+type CommandCapabilities = Pick<TerminalChatState, 'modelIds' | 'effortPicker' | 'commandPicker' | 'sideQuestion'>
+
+export function isTerminalComposerCommand(text: string, state: CommandCapabilities | null) {
+  return isTerminalChatCommand(text, !!state?.modelIds, !!state?.effortPicker) ||
+    (!!state?.sideQuestion && isTerminalSideQuestion(text))
+}
+
+export function terminalCommandOptions(state: CommandCapabilities | null) {
   const descriptions = {
     model: t('切换模型'), permissions: t('管理权限规则'), effort: state?.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度'), compact: t('压缩对话'), context: t('上下文'),
     cost: t('费用'), usage: t('用量'), status: t('状态'), plan: t('计划模式'), help: t('帮助'),
   }
-  return CLAUDE_TERMINAL_COMMANDS
+  const options: { name: string; description: string }[] = CLAUDE_TERMINAL_COMMANDS
     .filter((name) => isTerminalChatCommand('/' + name, !!state?.modelIds, !!state?.effortPicker))
     .map((name) => ({ name, description: descriptions[name] }))
+  if (state?.sideQuestion) options.push({ name: 'btw', description: t('临时提问，不加入主对话。请在命令后输入单行问题。') })
+  return options
 }
 
 /** 聊天只提示命令已提交，用户自行决定何时切换视图。 */
@@ -163,6 +173,7 @@ export type TerminalChatController = {
   setModelOption(model: string, setting: TerminalModelSetting): Promise<boolean>
   pickCommand(choice: string): Promise<boolean>
   setPermissionMode(mode: TerminalPermissionMode): Promise<boolean>
+  closeSideQuestion?(): Promise<void>
   stop(): Promise<void>
   earlier(): Promise<void>
   loadSkills?(): Promise<void>
@@ -219,12 +230,13 @@ export function createTerminalChat(
   let timer: ReturnType<typeof setTimeout> | undefined
   let unsubscribe: (() => void) | undefined
   let subagentCursor: string | undefined
-  let liveCommand: { name: string; expires: number; revision: string; prior?: string } | undefined
+  let liveCommand: { name: string; expires: number; revision: string; sendId: string; prior?: string } | undefined
   let priorReply: string | undefined
   let stoppedAt: string | undefined
   let restoredPromptUntil = 0
   let sampleTimer: ReturnType<typeof setTimeout> | undefined
   let previousFrame: string | undefined
+  let previewUser: string | undefined
   let pollGeneration: number | undefined
   let dirty = false
   let before: string | undefined
@@ -269,7 +281,8 @@ export function createTerminalChat(
       !stoppedAt && !state.sending ? replyFrame(lines, last) : undefined
     // 连续发送相同提问时，旧的完整回复可能仍在屏幕上。
     const frame = candidate !== priorReply ? candidate : undefined
-    const preview = stablePreview(previousFrame, frame)
+    const preview = last?.id === previewUser ? stablePreview(previousFrame, frame) : undefined
+    previewUser = last?.id
     previousFrame = frame
     // SSH 上屏幕可比提交后的首次回读先到。仅等新版本确认，不能按上一版取消命令。
     const command = liveCommand?.revision === latest?.revision ? liveCommand?.name : undefined
@@ -288,13 +301,35 @@ export function createTerminalChat(
     if (sampleTimer || disposed || !visible) return
     sampleTimer = setTimeout(() => {
       sampleTimer = undefined
-      sample(screen())
-    }, 100)
+      // xterm 可能仍在写入当前帧，空读数不能当成 CLI 已撤下正文。下一次重绘或回读再核对。
+      const lines = screen()
+      if (lines) sample(lines)
+    }, state.working ? 50 : 100)
+  }
+
+  async function closeSideQuestion() {
+    const active = liveCommand
+    const panel = state.panel
+    if (disposed || !visible || state.sending || !latest?.writable || panel?.kind !== 'sideQuestion' || !active || active.expires <= Date.now() ||
+        active.revision !== latest?.revision || !latest.sideQuestion ||
+        readTerminalPanel(screen() ?? [], latest.status, active.name)?.text !== panel.text) return
+    update({ sending: true })
+    try {
+      await rpc.input({ ...binding, action: 'cancelPicker', revision: active.revision, sendId: active.sendId })
+      actionError = null
+      clearLive()
+    } catch {
+      // 用户可以直接回原终端处理，不重复发送 Esc。
+      actionError = t('请在终端中关闭临时提问。')
+    } finally {
+      update({ sending: false, error: actionError })
+      if (!disposed && visible) void refresh()
+    }
   }
 
   function clearLive() {
     clearTimeout(sampleTimer)
-    sampleTimer = previousFrame = liveCommand = priorReply = undefined
+    sampleTimer = previousFrame = previewUser = liveCommand = priorReply = undefined
     update({ preview: undefined, panel: undefined })
   }
 
@@ -316,6 +351,12 @@ export function createTerminalChat(
     if (pollGeneration === generation) return
     clearTimeout(timer)
     timer = setTimeout(poll, 50)
+  }
+
+  function readSidePanel(lines: string[] | null, page: TerminalChatReadResult) {
+    if (lines && liveCommand?.name.startsWith('/btw ') && liveCommand.expires > Date.now()) {
+      return readTerminalPanel(lines, page.status, liveCommand.name)
+    }
   }
 
   async function read(earlier = false, includeSkills = false) {
@@ -425,7 +466,7 @@ export function createTerminalChat(
         !state.sending && !actionError && matchesPromptBody(prompt, last.text)
       let notice: string | null = null
       if (restored) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
-      else if (!prompt && !picker && !modelNotice) {
+      else if (!prompt && !picker && !modelNotice && !readSidePanel(lines, page)) {
         if (!blocked && !state.sending && !ready && !actionError) notice = t('请到终端检查提示或未发送的输入。')
         else if (page.unavailable && !waitingForFirstMessage) notice = t('尚未读到会话记录，可在终端查看实时输出。')
       }
@@ -439,6 +480,7 @@ export function createTerminalChat(
           (!working && page.status.state !== 'done'))) pauseQueue()
       update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
+        sideQuestion: !!page.sideQuestion && idle,
         commandNotice: modelNotice?.text, effort, canQueue, items, tokenUsage, subagents, model: page.model,
         canSteer: canLive && !!page.steer, canInsert: canLive && !!page.insert,
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
@@ -630,7 +672,8 @@ export function createTerminalChat(
     if (effort !== undefined && (!state.commandPicker || !state.effortPicker || !terminalEffortLevels.includes(effort))) return false
     if (speed && !state.fastModeCommand) return false
     const skill = !stop && !images.length && isTerminalChatSkill(text, state.skills)
-    const command = skill || !stop && !images.length && isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker)
+    const side = !stop && !images.length && !!state.sideQuestion && isTerminalSideQuestion(text.trim())
+    const command = skill || side || !stop && !images.length && isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker)
     if (command) text = text.trim()
     if (!stop && !command && /^[!/]/u.test(text.trimStart())) {
       actionError = t('请在终端中输入命令。')
@@ -668,7 +711,8 @@ export function createTerminalChat(
         actionError = t('技能已不可用，请重新选择或前往终端。')
         return false
       }
-      if (command && !skill && !isTerminalChatCommand(text, !!start.modelIds, !!start.effortPicker, speed, !!start.rewindPicker && !!state.rewindPicker)) throw new Error()
+      if (side && (!start.sideQuestion || !state.sideQuestion)) throw new Error()
+      if (command && !skill && !side && !isTerminalChatCommand(text, !!start.modelIds, !!start.effortPicker, speed, !!start.rewindPicker && !!state.rewindPicker)) throw new Error()
       const sendId = crypto.getRandomValues(new Uint32Array(4)).join('-')
       let bodyDigest: string | undefined
       let revision = start.revision
@@ -726,7 +770,7 @@ export function createTerminalChat(
         if (start.insertId !== sendId || cancelled()) throw new Error()
       }
       const initial = screen() ?? []
-      const panelCommand = command && /^\/(?:usage|compact|context)(?: |$)/u.test(text) ? text.split(' ', 1)[0] : undefined
+      const panelCommand = side ? text : command && /^\/(?:usage|compact|context)(?: |$)/u.test(text) ? text.split(' ', 1)[0] : undefined
       const prior = panelCommand ? readTerminalPanel(initial, start.status, panelCommand)?.text : undefined
       if (!command) priorReply = replyFrame(initial, { kind: 'user', id: sendId, text, imageCount: images.length })
       let expected = ''
@@ -758,7 +802,7 @@ export function createTerminalChat(
       onAttempt?.()
       await write('submit')
       if (panelCommand && !cancelled()) {
-        liveCommand = { name: panelCommand, expires: Date.now() + 120_000, prior, revision }
+        liveCommand = { name: panelCommand, expires: Date.now() + 120_000, prior, revision, sendId }
         scheduleSample()
       }
       // 写入成功不代表选择或审批已经完成。
@@ -849,6 +893,7 @@ export function createTerminalChat(
       const command = 'effort' in setting ? '/effort' : setting.fastMode ? '/fast on' : '/fast off'
       return submit(command, { setting })
     },
+    closeSideQuestion,
     pickCommand: (choice) => pickCommand(choice),
     setPermissionMode: (mode) => submit('', { permission: mode }),
     async stop() { await submit('', { stop: true }) },

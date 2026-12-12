@@ -8,7 +8,7 @@ import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFi
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { InputHistoryDialog } from './InputHistoryDialog'
 import {
-  isTerminalChatCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, applyMention, createTerminalChat,
+  isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, applyMention, createTerminalChat,
   inputHistory, inputHistoryDirection, stepInputHistory, splitDraftQuotes, type InputHistoryPosition,
   isQueueMessage, joinDraftQuotes, mentionToken, t, terminalChatTimeline, terminalCommandNotice, terminalStatusLabel,
   terminalPermissionModes, terminalPermissionLabel, terminalPermissionHint,
@@ -42,7 +42,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, draft = emptyDraft, setDraft,
-  historyScope, historyEntries, closeHistory, openFind, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
+  historyScope, historyEntries, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -58,6 +58,8 @@ export function TerminalChat({
   readScreen: () => string[] | null
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
+  inline: boolean
+  onInline: () => void
   onTerminal: () => void
   onUnsupported: () => void
   onHistoryReady: (sessionId: string | undefined) => void
@@ -156,7 +158,7 @@ export function TerminalChat({
   const history = useTerminalHistory({
     state, controller, pending: actionPending, enabled: canInput && !uploading,
     scope: JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId]),
-    onSent: jumpToLatest, onTerminal, onError: setActionError,
+    onSent: jumpToLatest, onTerminal: onInline, onError: setActionError,
   })
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
   const sendingMessage = action === 'send' || (state?.sending && !state.permissionTarget)
@@ -166,7 +168,7 @@ export function TerminalChat({
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, desktopId, id, targetId, termId, sessionId, info.agentCwd, readScreen])
-  const command = !draft.images.length && (isTerminalChatCommand(draft.text.trim(), !!state?.modelIds, !!state?.effortPicker) ||
+  const command = !draft.images.length && (isTerminalComposerCommand(draft.text.trim(), state) ||
     isTerminalChatSkill(draft.text, state?.skills))
   const unsupportedCommand = !command && /^[!/]/u.test(draft.text.trimStart())
   const canSend = !unsupportedCommand && !composing && canInput && state?.writable && !action && !working && !state?.sending && !uploading && Boolean(draft.text.trim() || draft.images.length)
@@ -226,7 +228,7 @@ export function TerminalChat({
         })
       if (controller.current !== current) return
       // 支持原生选择的服务会回读面板或命令结果，避免同时提示用户转去终端。
-      const inline = state?.commandPicker && (text.trim() === '/effort' || text.trim().startsWith('/model '))
+      const inline = text.trim().startsWith('/btw ') || state?.commandPicker && (text.trim() === '/effort' || text.trim().startsWith('/model '))
       if (sent && (shortcut || command) && !inline) toast(terminalCommandNotice(text))
       if (sent && !shortcut) {
         if (!command) recordInput()
@@ -314,7 +316,7 @@ export function TerminalChat({
 
   return (
     <div ref={view} data-chat-find-scope="" className="qn-terminal-chat qn-chat-surface"
-      style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible ? undefined : ''}>
+      style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible || inline ? undefined : ''}>
       <ChatFind openRef={openFind} registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={jumpToEntry}>
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -335,6 +337,7 @@ export function TerminalChat({
                     : entry.kind === 'tools' ? <ToolGroup items={entry.items} onQuote={quote} />
                       : <MessageItem item={entry.item} onQuote={quote} agentName={name}
                         onResend={actions?.onEdit} resendNote={actions?.editNote} revisionScope={actions?.revisionScope}
+                        onOpenRewindMenu={actions?.onEdit && history.rewind}
                         continueAction={actions?.continueAction}
                         replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.key}
                         showStreamingDots={entry.item.kind === 'agent' && entry.item.streaming} />}
@@ -344,13 +347,14 @@ export function TerminalChat({
                 <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
               )}
               {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
-              {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}>
+              {ready && lastVisible === timeline.length && <TerminalLive state={state} onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
+                onTerminal={onTerminal}>
                 {progress && <ReplyProgress text={progress} />}
               </TerminalLive>}
               {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
                 <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
               )}
-              {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && !state.picker && (
+              {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && !state.picker && !state.panel && (
                 <p className="py-4 text-center text-sm text-qn-muted">{t('发送消息开始对话。')}</p>
               )}
             </div>
@@ -375,7 +379,8 @@ export function TerminalChat({
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
         {blocked
-          ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal} />
+          ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
+            extraAction={ready && terminalWritable && info.status?.kind !== 'auth' && <button type="button" className="qn-note-action" onClick={onInline}>{t('在此处理')}</button>} />
           : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />}
         {unsupportedCommand && !commands.hasMatches && !composing && !state?.skillsLoading && !blocked && !state?.notice && <Note message={t('请在终端中输入命令。')}
           actionLabel={t('转到终端')} onAction={onTerminal} />}

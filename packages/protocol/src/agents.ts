@@ -81,6 +81,8 @@ export type AgentCapabilities = {
   terminalCommandPicker?: boolean
   /** 仅打开 Claude 的回退菜单，恢复位置和范围由用户在原终端决定。 */
   terminalRewindPicker?: boolean
+  /** 在同一 CLI 临时提问，不开启结构化侧聊。 */
+  terminalSideQuestion?: boolean
   /** 仅在已确认的当前轮次提供终端聊天排队。 */
   terminalChatQueue?: boolean
   terminalSharedQueue?: boolean
@@ -108,7 +110,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
-    terminalRewindPicker: true,
+    terminalRewindPicker: true, terminalSideQuestion: true,
     terminalPermissionCycle: true, terminalEffortPicker: true, terminalFastMode: true, terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalForkNameSince: '2.1.76',
   },

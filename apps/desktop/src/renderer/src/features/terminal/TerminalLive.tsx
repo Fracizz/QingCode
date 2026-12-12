@@ -18,8 +18,9 @@ function WaitingForReply({ onTerminal, children }: { onTerminal: () => void; chi
 }
 
 /** 两端共享的瞬时内容，不写入会话历史，也不参与搜索。 */
-export function TerminalLive({ state, onTerminal, children }: {
+export function TerminalLive({ state, onTerminal, onCloseSide, children }: {
   state: TerminalChatState | null
+  onCloseSide?: () => void
   onTerminal: () => void
   children?: ReactNode
 }) {
@@ -29,12 +30,14 @@ export function TerminalLive({ state, onTerminal, children }: {
   if (panel) {
     const action = panel.kind === 'permission' ? t('在终端审批')
       : panel.kind === 'question' ? t('在终端回答') : t('前往终端')
-    const title = panel.kind === 'mode' ? t('权限设置')
+    const title = panel.kind === 'sideQuestion' ? t('临时提问') : panel.kind === 'mode' ? t('权限设置')
       : panel.kind === 'permission' ? t('等待审批') : panel.kind === 'question' ? t('等待回答')
       : panel.kind === 'usage' ? t('额度用量') : panel.kind === 'context' ? t('上下文占用') : t('对话压缩')
     return <section className="qn-terminal-live qn-terminal-live-panel" aria-label={title}>
       <div className="qn-terminal-live-title">
         <strong>{title}</strong>
+        {panel.kind === 'sideQuestion' && onCloseSide &&
+          <button type="button" disabled={state.sending} onClick={onCloseSide}>{t('关闭临时提问')}</button>}
         <button type="button" onClick={onTerminal}><SquareTerminal size={15} aria-hidden />{action}</button>
       </div>
       <div className="qn-terminal-panel-body">{panel.text}</div>

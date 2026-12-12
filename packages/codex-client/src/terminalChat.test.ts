@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult, TerminalChatInputParams } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalCommandNotice, type TerminalChatState } from './terminalChat'
+import { claudePrompt, createTerminalChat, terminalCommandNotice, terminalCommandOptions, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
 const rule = '─'.repeat(50)
@@ -870,5 +870,34 @@ it('只在空闲且目标支持时打开原终端回退菜单，不代选历史�
   await vi.advanceTimersByTimeAsync(1200)
   expect(await result).toBe(true)
   expect(input.mock.calls.map(([p]) => [p.action, p.text])).toEqual([['command', '/rewind'], ['submit', undefined]])
+  chat.dispose()
+})
+
+it('临时提问只对支持的空闲目标开放，关闭前复核同一面板与发送身份，正文不进主对话', async () => {
+  vi.useFakeTimers()
+  const { chat, page, input, state, show } = fixture()
+  const command = '/btw 结果？'
+  await vi.advanceTimersByTimeAsync(0)
+  expect(terminalCommandOptions(state()).some(({ name }) => name === 'btw')).toBe(false)
+  expect(await chat.send(command)).toBe(false)
+  page.status = { source: 'hook', state: 'done' }
+  page.sideQuestion = true
+  await vi.advanceTimersByTimeAsync(1300)
+  expect(terminalCommandOptions(state()).some(({ name }) => name === 'btw')).toBe(true)
+  const sent = chat.send(command)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(await sent).toBe(true)
+  const panel = [rule, '  ' + command, '    42', '  esc to close']
+  show(panel)
+  await vi.advanceTimersByTimeAsync(1300)
+  expect(state()).toMatchObject({ panel: { kind: 'sideQuestion', text: '结果？\n\n42' }, items: [], notice: null, writable: false })
+  show(lines())
+  await chat.closeSideQuestion!()
+  expect(input).toHaveBeenCalledTimes(2)
+  show(panel)
+  await chat.closeSideQuestion!()
+  expect(input.mock.calls.map(([call]) => call.action)).toEqual(['command', 'submit', 'cancelPicker'])
+  expect(input.mock.calls[2]![0].sendId).toBe(input.mock.calls[0]![0].sendId)
+  expect(state().panel).toBeUndefined()
   chat.dispose()
 })

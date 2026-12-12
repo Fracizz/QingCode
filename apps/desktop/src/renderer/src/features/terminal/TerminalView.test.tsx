@@ -435,6 +435,27 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(button('停止运行').disabled).toBe(true)
     expectChatOnly()
     expect(host.textContent).toContain('终端正在等待审批或回答。')
+    const priorSends = chat.send.mock.calls.length
+    for (const kind of ['permission', 'question'] as const) {
+      await act(() => chat.state?.({ ...state, working: true, blocked: true, panel: { kind, text: '等待选择' } }))
+      expectChatOnly()
+      view.scrollTop = 112
+      await act(() => view.dispatchEvent(new Event('scroll')))
+      await press('在此处理')
+      expect(button('双窗').getAttribute('aria-pressed')).toBe('true')
+      expect(document.activeElement).toBe(raw)
+      expect(raw.closest('[inert]')).toBeNull()
+      expect(input().closest('[inert]')).toBeNull()
+      expect(button('在此处理')).toBeUndefined()
+      view.scrollTop = 246
+      await act(() => chat.state?.(state))
+      await press('收起终端')
+      expectChatOnly()
+      expect(view.scrollTop).toBe(112)
+      expect(input().value).toBe('检查改动')
+      expect(chat.send.mock.calls).toHaveLength(priorSends)
+    }
+    await act(() => chat.state?.({ ...state, working: true, blocked: true }))
     await press('前往终端')
     expect(document.activeElement).toBe(raw)
     expect(button('终端').getAttribute('aria-pressed')).toBe('true')
@@ -886,6 +907,7 @@ it('双窗复用原终端，按焦点接收引用，调整大小和前往终端�
     await press('前往终端')
     expect(document.activeElement).toBe(raw)
     expect(actions.querySelector('[aria-pressed="true"]')?.textContent).toBe('双窗')
+    expect(host.textContent).not.toContain('收起终端')
     await act(() => { addProjectTerminalQuote('host', '/work', '终端引用') })
     expect(session.fillText).toHaveBeenCalledExactlyOnceWith('> 终端引用')
     expect(input.value).not.toContain('终端引用')
@@ -924,6 +946,7 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
   }
   const send = vi.fn().mockResolvedValue(true)
   const onTerminal = vi.fn()
+  const onHandleHere = vi.fn()
   const open = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
   chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
     start: () => receive(state), send, dispose: vi.fn(),
@@ -938,7 +961,7 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
   try {
     await act(() => root.render(<TooltipProvider>
       <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
-        visible focused ready ptyWritable screen={() => []} onShowTerminal={onTerminal} />
+        visible focused ready ptyWritable screen={() => []} onShowTerminal={onTerminal} onHandleHere={onHandleHere} />
     </TooltipProvider>))
     const input = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
     await type(input, '未发送的草稿')
@@ -952,6 +975,12 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
     expect(send).toHaveBeenCalledOnce()
     expect(edit()?.value).toBe('/login')
     await type(edit()!, '修改后')
+    await press('打开回退菜单')
+    expect(send).toHaveBeenLastCalledWith('/rewind')
+    expect(onHandleHere).toHaveBeenCalledOnce()
+    expect(onTerminal).not.toHaveBeenCalled()
+    expect(edit()?.value).toBe('修改后')
+    expect(input.value).toBe('未发送的草稿')
     send.mockResolvedValueOnce(false)
     await press('重新发送')
     expect(send).toHaveBeenLastCalledWith('修改后', undefined, expect.any(Function))
@@ -965,7 +994,7 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
     await press('分支与回退')
     await press('打开回退菜单')
     expect(send).toHaveBeenLastCalledWith('/rewind')
-    expect(onTerminal).toHaveBeenCalledOnce()
+    expect(onHandleHere).toHaveBeenCalledTimes(2)
     expect(input.value).toBe('未发送的草稿')
     await press('分支与回退')
     await press('从当前对话创建分支')

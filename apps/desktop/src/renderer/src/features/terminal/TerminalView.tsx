@@ -121,7 +121,7 @@ export default function TerminalView({
     ? JSON.stringify([targetId, termId, sessionId]) : null
   const settingsLoaded = useSettings((state) => state.loaded)
   const preferredView = useSetting((settings) => agent ? agentPrefs(settings, targetId, agent.kind).terminalView ?? 'terminal' : 'terminal')
-  const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean }>({ key: chatKey })
+  const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean; temporary?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
   const selectedView = !chatKey ? 'terminal' : selection.view ?? (preferredView === 'chat' ? 'chat' : 'terminal')
   const split = selectedView === 'split'
@@ -254,6 +254,12 @@ export default function TerminalView({
     setSearchOpen(false)
     setQuery('')
     session.current?.clearSearch()
+  }
+  const handleInPlace = () => {
+    // 只展开已挂载的原终端。用户自行选择审批、回答或回退范围。
+    if (searchOpen) closeSearch()
+    setTerminalActive(true)
+    setSelection({ key: chatKey, view: 'split', visited: true, temporary: true })
   }
   const copyVisibleOutput = async () => {
     const current = session.current
@@ -409,6 +415,11 @@ export default function TerminalView({
         <div ref={rawPane} inert={!terminalVisible} style={layout.terminalStyle}
           onFocusCapture={() => { if (split) setTerminalActive(true) }}
           className={cn('absolute inset-0 flex min-h-0 flex-col', layout.border, !terminalVisible && 'invisible pointer-events-none')}>
+          {selection.temporary && <div className="flex shrink-0 justify-end border-b border-qn-border px-2 py-1">
+            <button type="button" className="qn-button-subtle inline-flex items-center gap-1 text-ui-sm" onClick={() => showView('chat')}>
+              <X size={14} aria-hidden />{t('收起终端')}
+            </button>
+          </div>}
           {searchOpen && (
             <div className="flex shrink-0 items-center gap-1.5 border-b border-qn-border px-2 pb-1">
               <SearchField
@@ -546,6 +557,7 @@ export default function TerminalView({
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               ready={ready} ptyWritable={status.writable && !status.attaching}
               screen={readChatScreen} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
+              temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />
           </div>
         )}

@@ -84,7 +84,8 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅空闲时直接提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。 |
 | 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 需有主轮 Hook 和 `queueTurn`。支持正文、引用和已上传附件，排除命令和技能。新版目标保存当前终端会话的队列，按版本同步到电脑和手机。领取超时或回车未确认时标记待核对，改动正文前任何一端都不能再发。 |
 | 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。只接受纯文本。引导核对 CLI 入队，插入等待中断后再发。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
-| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，回退只打开原生菜单，由用户决定恢复范围。 |
+| 终端临时提问（`terminalSideQuestion`） | ◐ | — | — | 本项目对 Claude CLI 2.1.331 及以上、`term.chatRead.sideQuestion` 且主会话 Hook 空闲的目标提供 [`/btw 问题`](https://code.claude.com/docs/en/commands)。仅发起端临时显示本次面板，关闭操作只发 Esc。对话历史不加入该问题，不提供 SDK 多轮侧聊。 |
+| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
 | 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、显式选择的 Claude SDK、pi 或结构化消息本身读取。仅在该条消息上报有效模型 ID 时在回复操作菜单中显示，缺省不根据配置猜测。 |
 | 聊天内查找 | ✓ | ✓ | ✓ | 客户端支持查找消息正文和定位引文来源。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
@@ -100,7 +101,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 
 ## 3. 交互请求的映射
 
-结构化对话的提问类请求走以下方法。Claude 终端聊天提示用户手动切换到原终端回答，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
+结构化对话的提问类请求走以下方法。Claude 终端聊天可临时展开原终端，由用户在 CLI 中回答，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
 
 | 来源 | 请求 | 跳过或拒绝时的回复 |
 |---|---|---|

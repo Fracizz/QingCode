@@ -14,7 +14,7 @@ export function isPickerAction(action: unknown): action is TerminalCommandPicker
   return typeof action === 'string' && Object.hasOwn(keys, action)
 }
 
-type Stage = 'effort' | 'effortConfirm' | 'modelConfirm'
+type Stage = 'sideQuestion' | 'effort' | 'effortConfirm' | 'modelConfirm'
 
 // 局部重绘会跳过与原屏相同的字符。只允许少量缺字，不能插入、替换或调换文字。
 function matchesRedraw(text: string, expected: string, maxMissing: number): boolean {
@@ -127,6 +127,11 @@ export class CommandPicker {
       text = text.replace(/^(?:max|[xhig\x08])+(?=─*▲|‹)/u, '').replace(/(?<=[\dl])(?:max|[xhig\x08])+$/u, '')
     }
     const panel = text.split(/▔+|─{8,}(?=Ef|Sw|Ch)/u).at(-1)!
+    // 只接受用户关闭本次临时提问。其他面板、历史选择和分支快捷键均不代发。
+    if (this.stage === 'sideQuestion') {
+      if (action !== 'cancelPicker' || !panel.startsWith('/btw') || !panel.endsWith('esctoclose') || panel.includes('❯')) return
+      return { bytes: Buffer.from(keys.cancelPicker) }
+    }
     if (!this.moved || (!matchesEffortMove(text, this.showsEstimate) && !matchesShiftedEffort(panel, this.expectedNarrow))) {
       if (!matchesPanel(this.stage, panel, this.moved)) return
       this.showsEstimate = false

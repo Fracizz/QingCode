@@ -57,6 +57,7 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
   commandPicker?: boolean
   rewindPicker?: boolean
+  sideQuestion?: boolean
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
@@ -108,7 +109,7 @@ export const CLAUDE_TERMINAL_COMMANDS = ['model', 'permissions', 'effort', 'comp
 // 项目可自行创建同名文件。保留 CLI 内置入口的原始限制，尤其不能靠技能名打开认证或管理面板。
 const reservedCommands = new Set([
   ...CLAUDE_TERMINAL_COMMANDS, 'account', 'auth', 'login', 'logout', 'signin', 'signout', 'setup-token',
-  'cd', 'branch', 'clear', 'config', 'exit', 'fast', 'fork', 'init', 'keybindings', 'mcp', 'memory',
+  'btw', 'cd', 'branch', 'clear', 'config', 'exit', 'fast', 'fork', 'init', 'keybindings', 'mcp', 'memory',
   'plugin', 'plugins', 'privacy-settings', 'quit', 'remote-control', 'reset', 'resume', 'rewind', 'sandbox',
   'settings', 'skills', 'terminal-setup', 'trust', 'upgrade',
 ])
@@ -125,6 +126,12 @@ export function isTerminalChatSkill(text: string, skills: readonly TerminalChatS
   if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '')) return false
   const name = match[1]!
   return isTerminalSkillName(name) && skills.some((skill) => skill.name === name)
+}
+
+/** 临时提问只允许单行正文，禁止控制字符和嵌套指令。 */
+export function isTerminalSideQuestion(text: string): boolean {
+  return text.startsWith('/btw ') && text.length <= 2053 && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text) &&
+    isTerminalLiveText(text.slice(5))
 }
 
 /** 只允许单个模型标识符，包括提供方前缀、版本和长上下文后缀。 */
