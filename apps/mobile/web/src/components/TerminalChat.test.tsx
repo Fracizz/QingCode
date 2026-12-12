@@ -5,6 +5,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseMobileAgents, sessionKey } from '../agents'
+import * as client from '../client'
 import { useMobilePreferences } from '../mobilePreferences'
 import { toModelOptions } from '../models'
 import { projectRpc, suggestFiles } from '../projectApi'
@@ -795,7 +796,7 @@ it('引用斜杠命令时使用聊天引文格式，不调用终端命令', asyn
   }
 })
 
-it('手机终端聊天不保留顶部工具栏，定位引用时才展开查找栏', async () => {
+it('手机终端聊天不保留顶部工具栏，定位引用时展开查找栏', async () => {
   createChat.mockImplementation((_rpc, _screen, push) => ({
     start: () => push({
       ...state, items: [{ kind: 'user', id: 'u', text: '> 原文\n评论' }], rewindPicker: true,
@@ -811,6 +812,32 @@ it('手机终端聊天不保留顶部工具栏，定位引用时才展开查找�
   expect(toolbar()?.querySelector('input')?.value).toBe('原文')
   await act(() => button('关闭对话查找').click())
   expect(toolbar()).toBeNull()
+})
+
+it('从终端操作触屏查找正文，切回终端只提供输出搜索，草稿不变', async () => {
+  const methods = ['showModal', 'close'] as const
+  for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
+    configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
+  })
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {} }))
+    await mount('chat')
+    flushXterm()
+    await act(() => editMessage('保留草稿'))
+    await act(() => button('终端操作').click())
+    expect(button('搜索输出')).toBeUndefined()
+    await act(() => button('查找对话正文').click())
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(document.activeElement).toBe(host.querySelector('[role="search"] input'))
+    await act(() => button('终端').click())
+    await act(() => button('终端操作').click())
+    expect(button('查找对话正文')).toBeUndefined()
+    expect(button('搜索输出')).toBeDefined()
+    expect(chatInput().value).toBe('保留草稿')
+  } finally {
+    await act(() => root.render(null))
+    for (const name of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+  }
 })
 
 it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿', async () => {
@@ -1095,4 +1122,82 @@ it('斜杠菜单按说明过滤，实体键盘和软键盘先补全，选词不�
   })
   expect(chatInput().value).toBe('/demo ')
   expect(send).not.toHaveBeenCalled()
+})
+
+it('终端聊天上翻后可划词引用并一键回到最新，保留已有草稿', async () => {
+  let publish!: (value: TerminalChatState) => void
+  createChat.mockImplementation((_rpc, _screen, push) => {
+    publish = push
+    return { start: () => push(state), dispose() {} }
+  })
+  await mount('chat')
+  await act(() => editMessage('已有草稿'))
+  const scroll = host.querySelector<HTMLElement>('.qn-terminal-chat .qn-scroll')!
+  Object.defineProperties(scroll, { clientHeight: { value: 400 }, scrollHeight: { value: 1200 } })
+  const move = (top: number) => act(() => {
+    scroll.scrollTop = top
+    scroll.dispatchEvent(new Event('scroll'))
+  })
+  await move(610)
+  expect(button('回到最新消息')).toBeUndefined()
+  await move(100)
+  expect(button('回到最新消息')).toBeDefined()
+  expect(scroll.querySelector('.qn-message-enter')).toBeNull()
+  await act(() => publish({ ...state, items: [...state.items,
+    { kind: 'agent', id: 'later', text: '第二条回复', streaming: false },
+  ] }))
+  expect(scroll.querySelector('.qn-message-enter')?.textContent).toContain('第二条回复')
+  const selection = window.getSelection()!
+  await act(() => {
+    const text = scroll.querySelector('strong')!.firstChild!
+    selection.setBaseAndExtent(text, 2, text, 4)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+  await act(() => button('引用选中文字').click())
+  expect(chatInput().value).toBe('> 回复\n\n已有草稿')
+  expect(button('引用选中文字')).toBeUndefined()
+  expect(selection.toString()).toBe('')
+  await act(() => button('回到最新消息').click())
+  expect(scroll.scrollTop).toBe(1200)
+  expect(button('回到最新消息')).toBeUndefined()
+})
+
+it('终端聊天链接与改动查看器跟随终端所在目标和 /cd 目录，不借用后台主聊的目标', async () => {
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, working: true, items: [
+      { kind: 'agent', id: 'a', text: '[入口](src/app.ts:12)', streaming: false },
+      { kind: 'fileChange', id: 'c', status: 'completed', changes: [{ path: 'src/app.ts', kind: 'update', diff: '+hello' }] },
+    ] }),
+    dispose() {},
+  }))
+  const read = vi.spyOn(client, 'serverRpc').mockResolvedValue({ content: 'export {}' })
+  try {
+    useApp.setState({ selectedTargetId: 'other', connections: [
+      { id: 'desktop', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, fp: 'test', createdAt: 0 },
+    ] })
+    await mount('chat')
+    const open = () => act(() => host.querySelector<HTMLElement>('.qn-terminal-chat .qn-path-link')!.click())
+    await open()
+    expect(useApp.getState().viewer).toMatchObject({ path: '/work/src/app.ts', line: 12, targetId: 'local' })
+    await act(() => deliverTerminalEvent('desktop', {
+      name: 'term.activity', targetId: project.targetId, projectId: project.id,
+      payload: { termId: terminal.termId, busy: false, agentCwd: '/work/sub' },
+    }))
+    await open()
+    expect(read).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      targetId: 'local', method: 'fs.read', params: expect.objectContaining({ path: '/work/sub/src/app.ts' }),
+    }))
+    const terminalSource = useApp.getState().viewer?.terminal
+    expect(terminalSource).toEqual({ targetId: 'local', cwd: '/work/sub' })
+    await act(async () => {
+      host.querySelector<HTMLElement>('.qn-terminal-chat summary')!.click()
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    })
+    await act(() => button('查看 app.ts 的差异').click())
+    expect(useApp.getState().viewer).toMatchObject({ mode: 'diff', diff: '+hello', targetId: 'local', cwd: '/work/sub' })
+    expect(useApp.getState().selectedTargetId).toBe('other')
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    read.mockRestore()
+  }
 })

@@ -6,8 +6,8 @@ import { terminalPermissionMode } from './terminalPermissions'
 const rule = '─'.repeat(50)
 const lines = (value = '') => ['❯ old', rule, '❯\u00a0' + value, rule, ' ? for shortcuts']
 
-function fixture(subscribe?: (listener: (name: string, payload: unknown) => void) => () => void) {
-  const page: TerminalChatReadResult = { entries: [], after: 'end', before: 'first', writable: true, revision: '0' }
+function fixture(subscribe?: (listener: (name: string, payload: unknown) => void) => () => void, initial?: TerminalChatReadResult) {
+  const page: TerminalChatReadResult = initial ?? { entries: [], after: 'end', before: 'first', writable: true, revision: '0' }
   let screen: string[] | null = lines()
   let state!: TerminalChatState
   const input = vi.fn(async (params: TerminalChatInputParams) => {
@@ -33,6 +33,23 @@ function fixture(subscribe?: (listener: (name: string, payload: unknown) => void
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不可输入和既有会话提示', async () => {
+  vi.useFakeTimers()
+  const { chat, page, state } = fixture(undefined, {
+    entries: [], writable: true, revision: '0', status: { source: 'hook', state: 'idle' }, unavailable: true, newChat: true,
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state()).toMatchObject({ writable: true, notice: null })
+  page.writable = false
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().notice).toContain('请到终端检查')
+  page.writable = true
+  delete page.newChat
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().notice).toContain('尚未读到会话记录')
+  chat.dispose()
+})
 
 it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', async () => {
   vi.useFakeTimers()
@@ -485,6 +502,26 @@ describe('终端聊天', () => {
     page.model = 'Gateway/Model-V2[1m]'
     await vi.advanceTimersByTimeAsync(1200)
     expect(state().model).toBe(page.model)
+    chat.dispose()
+  })
+  it('运行转空闲后短暂解释原问题回填，不误报其他草稿，也不代替用户清空或重发', async () => {
+    vi.useFakeTimers()
+    const { chat, page, state, show, input } = fixture()
+    page.status = { state: 'working', source: 'hook' }
+    page.entries = [{ kind: 'user', id: 'u', text: '上次提问' }]
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().working).toBe(true)
+    page.entries = []
+    page.status = { state: 'idle', source: 'hook' }
+    show(lines('其他草稿'))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(state().notice).toBeNull()
+    show(lines('上次提问'))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().notice).toContain('终端输入框里保留了上一条消息')
+    await vi.advanceTimersByTimeAsync(6500)
+    expect(state()).toMatchObject({ notice: null, writable: false })
+    expect(input).not.toHaveBeenCalled()
     chat.dispose()
   })
   it('CLI 中断后恢复原文时，不显示常驻提示，不自动清空或重发', async () => {

@@ -183,17 +183,18 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     if (!desktopId) return
     return subscribeTerminalEvents(desktopId, (event) => {
       if (event.name !== 'term.activity' || event.targetId !== project.targetId || event.projectId !== project.id) return
-      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus; agent?: unknown } | null
+      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus; agent?: unknown; agentCwd?: unknown } | null
       if (typeof payload?.termId !== 'string' || typeof payload.busy !== 'boolean') return
       const id = payload.termId
       const running = payload.busy
       const { status } = payload
+      const agentCwd = typeof payload.agentCwd === 'string' ? payload.agentCwd : undefined
       // 终端里换了会话（Claude 的 /clear、/resume，或电脑认领的 Codex 会话）时带上新的 agent，标题随之改关联。
       const agent = isTermAgent(payload.agent) ? payload.agent : undefined
       setList((items) => items?.map((item) => {
         if (item.termId !== id) return item
         const { status: _status, ...rest } = item
-        return { ...rest, busy: running, ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
+        return { ...rest, busy: running, ...(agentCwd ? { agentCwd } : {}), ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
       }) ?? null)
       // 在终端里直接提交也会触发 Hook。首条消息可能还没写入，结束时再核对一次。
       if (!running || status?.source === 'hook') refreshUntitled.current(id, agent)

@@ -4,9 +4,13 @@ import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
 import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
 
+/** 终端可以从工作台直接打开，后台对话选中的目标不一定是当前终端的目标。 */
+type TerminalSource = { targetId: string; cwd: string }
+
 /** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
 export type ViewerState = {
   mode: 'file' | 'diff'
+  terminal?: TerminalSource
   targetId: string
   path: string
   cwd: string
@@ -25,9 +29,9 @@ export type ViewerState = {
 export type DiffRequest = { path: string; diff?: string | null }
 
 export type FileViewerActions = {
-  openFile: (location: FileLocation) => Promise<void>
+  openFile: (location: FileLocation, terminal?: TerminalSource) => Promise<void>
   loadMoreFile: () => Promise<void>
-  openDiff: (request: DiffRequest) => Promise<void>
+  openDiff: (request: DiffRequest, terminal?: TerminalSource) => Promise<void>
   setViewerView: (view: 'preview' | 'source') => void
   closeViewer: () => void
 }
@@ -44,8 +48,8 @@ export function createFileViewer(
   }
 
   const actions: FileViewerActions = {
-    openFile: async (location) => {
-      const targetId = get().selectedTargetId
+    openFile: async (location, terminal) => {
+      const targetId = terminal?.targetId ?? get().selectedTargetId
       if (!targetId || !location.path) return
       const token = ++viewerToken
       set({
@@ -53,7 +57,8 @@ export function createFileViewer(
           mode: 'file',
           targetId,
           path: location.path,
-          cwd: currentCwd(get()),
+          terminal,
+          cwd: terminal?.cwd ?? currentCwd(get()),
           line: location.line ?? null,
           loading: true,
           loadingMore: false,
@@ -99,8 +104,8 @@ export function createFileViewer(
       }
     },
 
-    openDiff: async (request) => {
-      const targetId = get().selectedTargetId
+    openDiff: async (request, terminal) => {
+      const targetId = terminal?.targetId ?? get().selectedTargetId
       if (!targetId || !request.path) return
       // 只显示 Agent 改动卡片自带的 diff，不再读取 Git 工作区。
       const diff = typeof request.diff === 'string' && request.diff.trim() ? request.diff : null
@@ -110,7 +115,8 @@ export function createFileViewer(
           mode: 'diff',
           targetId,
           path: request.path,
-          cwd: currentCwd(get()),
+          terminal,
+          cwd: terminal?.cwd ?? currentCwd(get()),
           line: null,
           loading: false,
           loadingMore: false,

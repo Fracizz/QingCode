@@ -288,6 +288,8 @@ export default {
   '切换电脑': 'Switch computer',
   '归档': 'Archive',
   '归档中…': 'Archiving…',
+  '终端关联已变化，请刷新对话': 'The terminal session changed. Refresh sessions and try again',
+  '归档会关闭终端并中断当前任务。已发送过消息的对话仍会在历史同步后显示。': 'Archiving will close the terminal and interrupt the current task. Sessions with messages will still appear after history syncs.',
   '归档 {title}': 'Archive {title}',
   '归档失败。{message}': 'Failed to archive. {message}',
   '重命名': 'Rename',

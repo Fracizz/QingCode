@@ -222,6 +222,7 @@ export function createTerminalChat(
   let liveCommand: { name: string; expires: number; revision: string; prior?: string } | undefined
   let priorReply: string | undefined
   let stoppedAt: string | undefined
+  let restoredPromptUntil = 0
   let sampleTimer: ReturnType<typeof setTimeout> | undefined
   let previousFrame: string | undefined
   let pollGeneration: number | undefined
@@ -414,9 +415,20 @@ export function createTerminalChat(
       const awaitingHook = unconfirmed?.revision === page.revision && unconfirmed.check.sendId !== page.submitted &&
         !(working && unconfirmed.check.sendId === page.steerId)
       const ready = page.writable && !awaitingHook && !!lines && (working || prompt === '')
-      const notice = prompt || picker || modelNotice ? null : !blocked && !state.sending && !ready && !actionError
-        ? t('请到终端检查提示或未发送的输入。')
-        : page.unavailable ? t('尚未读到会话记录，可在终端查看实时输出。') : null
+      // CLI 通常在首发后才创建会话文件。不能据空列表推断是新对话，续接失败时仍需提示。
+      const waitingForFirstMessage = page.newChat && ready && idle && !entries.length && !after
+      // 快速中断可能只回填原问题，不写中断记录。Hook 和画面到达顺序不定，两端短暂提示，不替用户清空或重发。
+      if (!idle) restoredPromptUntil = 0
+      else if (state.working) restoredPromptUntil = Date.now() + 6000
+      const last = entries.at(-1)
+      const restored = prompt && Date.now() < restoredPromptUntil && last?.kind === 'user' && !last.imageCount &&
+        !state.sending && !actionError && matchesPromptBody(prompt, last.text)
+      let notice: string | null = null
+      if (restored) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
+      else if (!prompt && !picker && !modelNotice) {
+        if (!blocked && !state.sending && !ready && !actionError) notice = t('请到终端检查提示或未发送的输入。')
+        else if (page.unavailable && !waitingForFirstMessage) notice = t('尚未读到会话记录，可在终端查看实时输出。')
+      }
       const permissionMode = terminalPermissionMode(lines)
       const canCyclePermission = !!permissionMode && !!page.permissionCycle && ready && idle
       const canQueue = !!page.queueTurn && working && ready && page.status?.source === 'hook'
