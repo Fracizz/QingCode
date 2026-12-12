@@ -2,7 +2,7 @@
  * skills/list：扫描 Claude Code 的 skills 与斜杠命令，映射成 codex v2 的 SkillMetadata。
  * 纯逻辑（frontmatter、命令名、去重排序）与目录扫描分开，扫描用注入的 home 便于测试。
  */
-import { lstat, readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join, relative, sep } from 'node:path'
 import { isTerminalSkillName, type TerminalChatSkill } from '@qn/protocol'
@@ -152,8 +152,9 @@ async function scanSkillDirs(
     const path = join(root, dirent.name, 'SKILL.md')
     let source: string
     try {
-      // 可链接技能目录，但不沿项目中伪装成 SKILL.md 的链接读取其他文件或设备。
-      if (!(await lstat(path)).isFile()) continue
+      // 都只读普通文件，避免读到设备或管道。用户目录常由 dotfiles 工具逐个链接 SKILL.md，Claude 也照常加载，
+      // 所以跟随链接。项目内容不可信，可链接技能目录，但不沿伪装成 SKILL.md 的链接读取其他文件。
+      if (!(await (scope === 'user' ? stat : lstat)(path)).isFile()) continue
       source = await readFile(path, 'utf8')
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {

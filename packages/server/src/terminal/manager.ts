@@ -437,6 +437,7 @@ export class TerminalManager {
       watching = term.chatWatch.follow(file, children)
     }
     const status = this.status(term)
+    chat.releaseStaleSteer()
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
     return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),

@@ -13,6 +13,8 @@ function invalid(): never {
   throw termError('params', '终端聊天请求无效，请切到终端检查')
 }
 
+const STEER_HOLD_MS = 30_000
+
 export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParams {
   const termId = parseTermId(p.termId, 'term.chatRead')
   const { sessionId, projectRoot, before, after, subagentCursor } = p
@@ -63,6 +65,7 @@ export class ClaudeTerminalChat {
   steerId?: string
   insertId?: string
   private steering = false
+  private steerExpires = 0
   private queueTurn?: string
   private queueFinished = false
   private pending?: string
@@ -141,6 +144,17 @@ export class ClaudeTerminalChat {
     this.revision = randomUUID()
   }
 
+  /**
+   * 引导粘贴后，客户端可能因看不到回显而放弃提交。归属不能一直保留到本轮结束，否则聊天里连停止都发不出。
+   * 超时只释放归属并换版本，原客户端不能再提交，粘贴内容留在 CLI 输入框由用户处理。原轮和排队标识不受影响。
+   */
+  releaseStaleSteer(now = Date.now()): void {
+    if (!this.steering || now < this.steerExpires) return
+    this.steering = false
+    this.owner = undefined
+    this.revision = randomUUID()
+  }
+
   blockPicker(): void {
     if (this.picker || this.command || this.queueTurn || this.insertId || this.steerId) this.invalidate()
   }
@@ -166,6 +180,7 @@ export class ClaudeTerminalChat {
   }
 
   hook(event: ClaudeHookEvent): void {
+    this.releaseStaleSteer()
     // 子任务也可能向用户提问。即使两次客户端轮询之间已处理完，也不能接着代发。
     if (event.name === 'PermissionRequest' || event.name === 'Elicitation' ||
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
@@ -204,6 +219,7 @@ export class ClaudeTerminalChat {
   }
 
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void) {
+    this.releaseStaleSteer()
     const insert = p.action === 'insert'
     const stop = p.action === 'stop' || insert
     const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
@@ -248,6 +264,8 @@ export class ClaudeTerminalChat {
     }
     if (!steer) this.queueTurn = undefined
     this.steering = p.action === 'steer'
+    // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。
+    if (this.steering) this.steerExpires = Date.now() + STEER_HOLD_MS
     this.steerId = steer && p.action === 'submit' ? p.sendId : undefined
     this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()

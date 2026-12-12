@@ -4,7 +4,13 @@ import type { TermAgentStatus } from './workspace'
 type Binding = { termId: string; sessionId: string; projectRoot?: string }
 
 export type TerminalQueueItem = { text: string; images: string[] }
-export type TerminalQueueSnapshot = { version: string; items: TerminalQueueItem[]; busy?: boolean }
+export type TerminalQueueSnapshot = {
+  version: string
+  items: TerminalQueueItem[]
+  busy?: boolean
+  /** 领取方超时未报告结果，内容可能已送达。改动正文前不能再次领取。 */
+  unverified?: true
+}
 export type TerminalQueueParams = Binding & { version: string } & (
   | { action: 'replace'; items: TerminalQueueItem[] }
   | { action: 'claim' | 'release' | 'complete' }
