@@ -10,7 +10,7 @@ import { TerminalManager } from './manager'
 import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
 import type { ClaudeHookChannel } from './claudeHookServer'
-import type { ClaudeHookEvent } from './claudeHookStatus'
+import { parseClaudeHookBody, type ClaudeHookEvent } from './claudeHookStatus'
 import type { PiSessionEvent } from './piSessionExtension'
 
 class FakePty implements PtyProcess {
@@ -483,6 +483,33 @@ describe('Claude 状态 Hook', () => {
       expect(() => manager.chatInput({ ...cycle, revision })).toThrow()
     }
     expect(ptys[0]!.written).toEqual(['\x1b[Z', '\x1b[Z', '\x1b[200~draft\x1b[201~'])
+    manager.shutdown()
+  })
+
+  it('终端聊天跨输入版本保留初始强度，主轮 Hook 更新实际档位，手动接管后失效', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const hook = handlers[0]!
+    hook({ name: 'SessionStart', sessionId, model: 'claude-opus-5-5' })
+    const start = await read()
+    hook({ name: 'UserPromptSubmit', sessionId })
+    const working = await read()
+    expect(working.revision).not.toBe(start.revision)
+    expect(working.effortRevision).toBe(start.effortRevision)
+    hook(parseClaudeHookBody('PreToolUse', JSON.stringify({ session_id: sessionId, effort: { level: 'high' } }), true))
+    expect((await read()).effort).toBe('high')
+    hook({ name: 'PostToolUse', agentId: 'child', sessionId, effort: 'max' })
+    expect((await read()).effort).toBe('high')
+    hook({ name: 'Stop', sessionId, effort: 'medium' })
+    const done = await read()
+    expect(done.effort).toBe('medium')
+    expect(ptys[0]!.written).toEqual([])
+    manager.write(termId, Buffer.from('/'))
+    const manual = await read()
+    expect(manual.effortRevision).not.toBe(done.effortRevision)
+    expect(manual.effort).toBeUndefined()
     manager.shutdown()
   })
 

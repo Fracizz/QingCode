@@ -122,6 +122,7 @@ export type ClaudeHookEvent = {
   /** SessionStart 的来源：startup、resume、clear、compact */
   source?: string
   model?: string
+  effort?: string
   /** 事件所属会话；CLI 里 /clear、/resume 后换成新会话，据此让终端跟随 */
   sessionId?: string
   /** CLI 当前工作目录；CLI 里 /cd 后随之变化，客户端据此解析输出里的相对路径 */
@@ -156,6 +157,12 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         }
         const model = name === 'SessionStart' && stringField(record.model, 256)
         if (model) event.model = model
+        // 只取完整 Hook 的顶层实际档位。工具输入、输出也可能包含同名字段。
+        const effort = record.effort
+        if (record.agent_id == null && effort && typeof effort === 'object' && 'level' in effort) {
+          const level = stringField(effort.level)
+          if (level && /^(?:low|medium|high|xhigh|max)$/u.test(level)) event.effort = level
+        }
         const cwd = stringField(record.cwd, MAX_CWD_LENGTH)
         if (cwd) event.cwd = cwd
       }

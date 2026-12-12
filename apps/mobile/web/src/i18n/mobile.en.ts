@@ -774,7 +774,6 @@ export default {
   '模型': 'Model',
   '选择模型与推理强度': 'Select model and reasoning effort',
   '模型与推理强度': 'Model & reasoning',
-  '待识别': 'Unknown',
   '搜索模型': 'Search models',
   '正在加载模型…': 'Loading models…',
   '没有匹配的模型': 'No matching models',

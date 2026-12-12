@@ -1,4 +1,4 @@
-import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
+import { agentAuthStatusLabel, newTerminalConversation, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mobileChatEnabled, AGENTS, agentLabel, sessionKey } from '../agents'
@@ -124,7 +124,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
     // 电脑把该目标该 Agent 设为终端时改在项目终端里启动官方 CLI；预设只作用于对话。
     if (!preset && !mobileChatEnabled(settings, targetId, agent) && route(agent) !== 'terminal') return
     if (!preset && connected && newConversationRoute(settings, targetId, agent) === 'terminal') {
-      launchTerminal(app.activeId, project, { kind: agent })
+      launchTerminal(app.activeId, project, newTerminalConversation(agent, settings?.agents[targetId]?.[agent]?.terminalView))
       onCreated()
       return
     }

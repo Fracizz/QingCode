@@ -53,6 +53,25 @@ it('只允许支持快速模式的终端发送明确的开关命令，接管后�
 })
 
 describe('Claude 会话级思考强度', () => {
+  it('切模型清空旧档位，新模型的 Hook 优先于延迟到达的历史回执', () => {
+    vi.useFakeTimers()
+    const chat = new ClaudeTerminalChat()
+    const sessionId = 'main'
+    chat.hook({ name: 'SessionStart', sessionId, model: 'opus' })
+    const old = { level: 'high', at: Date.now() }
+    chat.currentEffort(old)
+    const revision = chat.effortRevision
+    chat.currentEffort(old)
+    expect(chat.effortRevision).toBe(revision)
+    vi.advanceTimersByTime(50)
+    chat.currentModel({ id: 'sonnet', at: Date.now() })
+    expect(chat.currentEffort(old)).toBeUndefined()
+    vi.advanceTimersByTime(50)
+    chat.hook({ name: 'Stop', sessionId, effort: 'medium' })
+    chat.currentModel({ id: 'claude-sonnet-5-5', at: Date.now() - 10 })
+    expect(chat.currentEffort(old)).toBe('medium')
+  })
+
   it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {
     vi.useFakeTimers()
     const { chat, sessionId } = setup('/effort')

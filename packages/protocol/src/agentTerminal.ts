@@ -25,6 +25,8 @@ export function agentConversationMode(agent: AgentKind, stored: unknown): AgentC
 /** term.open 的 agent 参数：由 server 解析可执行文件并拼装启动命令，客户端不拼命令行。 */
 export type TermAgentLaunch = {
   kind: AgentKind
+  /** 从「新对话」进入终端聊天，用于首条消息前展示入口。普通终端和续接不设置。 */
+  newChat?: true
   /** 与 codex.open 同形的目标机路径与配置目录 */
   runtime?: ScheduleRuntime
   /** 接续的原会话 id */
@@ -38,6 +40,8 @@ export type TermAgentLaunch = {
 /** 终端信息里的 Agent 元数据，供电脑和手机识别、接管与转回对话。 */
 export type TermAgentInfo = {
   kind: AgentKind
+  /** 从「新对话」进入终端聊天，用于首条消息前展示入口。普通终端和续接不设置。 */
+  newChat?: true
   /** 终端里会话的 id；Codex 新建或分支时官方 CLI 不能预先指定，为空 */
   sessionId?: string
   from?: string

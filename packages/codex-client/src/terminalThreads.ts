@@ -6,6 +6,11 @@ import { isAgentSessionId, normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT, 
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TermAgentStatus, TermInfo, TerminalThreadInfo } from '../../protocol/src/workspace'
 
+/** 只从「新对话」调用。手动启动的终端即使支持聊天，也不提前占用对话行。 */
+export function newTerminalConversation(kind: AgentKind, terminalView?: string): Omit<TermAgentLaunch, 'runtime'> {
+  return AGENT_CAPABILITIES[kind].terminalChat && terminalView === 'chat' ? { kind, newChat: true } : { kind }
+}
+
 export function terminalForkTitle(source: string | undefined): string | undefined {
   const title = normalizeTerminalForkName(source)
   if (!title) return undefined

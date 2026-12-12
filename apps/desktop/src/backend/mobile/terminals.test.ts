@@ -138,6 +138,18 @@ describe('手机终端对话模式', () => {
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
   })
 
+  it('仅新建 Claude 聊天透传入口标记', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget({})
+    for (const agent of [{ kind: 'claude', newChat: true }, { kind: 'claude' }, { kind: 'claude', from: 'old', newChat: true }]) {
+      await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })
+    }
+    expect(calls[0]!.params.agent).toMatchObject({ newChat: true })
+    expect(calls[1]!.params.agent).not.toHaveProperty('newChat')
+    expect(calls[2]!.params.agent).not.toHaveProperty('newChat')
+  })
+
   it('已禁用的 Agent 不能在终端启动', async () => {
     const mobile = new MobileTerminals()
     mobile.setEnabled(true)

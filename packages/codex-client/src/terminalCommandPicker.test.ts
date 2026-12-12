@@ -202,6 +202,45 @@ describe('终端模型菜单', () => {
     f.chat.dispose()
   })
 
+  it('强度随主会话更新，普通输入和工具调用不清空屏幕识别结果，接管后失效', async () => {
+    const f = fixture()
+    f.page.effortRevision = 1
+    f.show(['● high · /effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBe('high')
+    f.show(null)
+    for (const state of ['working', 'done'] as const) {
+      f.page.status = { state, source: 'hook' }
+      f.page.revision = state
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(f.state().effort).toBe('high')
+    }
+    f.page.effortRevision++
+    f.page.effort = 'medium'
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBe('medium')
+    f.page.effort = undefined
+    f.page.effortRevision++
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBeUndefined()
+    f.chat.dispose()
+  })
+
+  it('运行中接入只能从实时档位提示补读，忽略旧横幅', async () => {
+    const f = fixture()
+    f.page.status = { state: 'working', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(0)
+    f.show(['Claude Code v2.1.345', 'Opus 5.5 with high effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().working).toBe(true)
+    expect(f.state().effort).toBeUndefined()
+    f.show(['◐ medium ·', '/effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(600)
+    expect(f.state().effort).toBe('medium')
+    expect(f.input).not.toHaveBeenCalled()
+    f.chat.dispose()
+  })
+
   it('点选档位后仅发送 /effort 和本次会话按键，重读历史仍须手动确认', async () => {
     const f = fixture()
     await vi.advanceTimersByTimeAsync(0)

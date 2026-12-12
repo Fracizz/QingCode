@@ -4,7 +4,7 @@ import { AGENT_CAPABILITIES, t, terminalThreadKey, terminalThreadLinks, type Ter
 import type { TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { isAgentKind } from './agents'
+import { AGENTS, isAgentKind, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
 import { useApp } from './store'
@@ -31,6 +31,8 @@ export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId:
     const agent = info.agent
     if (!info.terminalChat || !info.alive || !agent?.sessionId || !isAgentKind(agent.kind)
       || !AGENT_CAPABILITIES[agent.kind].terminalChat) continue
+    // 同一目标下也能单独启动普通终端。只有明确新建的聊天和分支需要临时行。
+    if (!agent.fork && (!agent.newChat || agent.from)) continue
     // 与点按接管使用相同的选择规则，同一会话只展示最近启动的终端。
     if (links.running[terminalThreadKey(agent.kind, agent.sessionId)]?.termId !== info.termId) continue
     chats.push({
@@ -42,18 +44,27 @@ export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId:
   useAgentTerminals.setState((state) => ({ projects: { ...state.projects, [key]: { ...links, chats } } }))
 }
 
+// terminalChat 只说明终端有聊天能力。只有目标选择了终端聊天，才提前展示未落盘的会话。
+function showPendingChat(settings: MobileAgentSettings, targetId: string, agent: AgentKind): boolean {
+  const prefs = settings.agents[targetId]?.[agent]
+  return prefs?.terminalView === 'chat' && prefs.enabled
+}
+
 /** 没有历史记录的项目没有挂载列表行，无法靠项目轮询发现电脑新建的首个终端。 */
 function useTerminalChatDiscovery(projects: Project[], threads: WorkspaceThread[]): void {
   const desktopId = useApp((s) => s.activeId)
-  const enabled = useApp((s) => s.eventsConnected && s.agentSettings?.agentTerminals && s.agentSettings.terminalChatDiscovery && s.agentSettings.terminalEnabled !== false)
+  const settings = useApp(({ eventsConnected, agentSettings }) => eventsConnected && agentSettings?.agentTerminals
+    && agentSettings.terminalChatDiscovery && agentSettings.terminalEnabled !== false ? agentSettings : null)
   const targets = useApp((s) => s.targetStates)
   // 会话内容更新不重启轮询，只跟踪缺少历史的项目集合。
   const missing = useMemo(() => {
-    if (!enabled || !projects.length) return
+    if (!settings || !projects.length) return
     const known = new Set(threads.map(({ targetId, projectId }) => workspaceProjectKey({ targetId, id: projectId })))
-    const empty = projects.filter((project) => targets[project.targetId]?.state === 'ready' && !known.has(workspaceProjectKey(project)))
+    const empty = projects.filter((project) => targets[project.targetId]?.state === 'ready'
+      && !known.has(workspaceProjectKey(project))
+      && AGENTS.some((agent) => AGENT_CAPABILITIES[agent].terminalChat && showPendingChat(settings, project.targetId, agent)))
     if (empty.length) return JSON.stringify(empty.map(({ targetId, id }) => [targetId, id]))
-  }, [enabled, projects, threads, targets])
+  }, [settings, projects, threads, targets])
   useEffect(() => {
     if (!desktopId || !missing) return
     const connection = projectConnection(desktopId)
@@ -107,7 +118,7 @@ export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects:
       for (const project of projects) {
         if (targets[project.targetId]?.state !== 'ready') continue
         for (const chat of links[projectKey(desktopId, project.targetId, project.id)]?.chats ?? []) {
-          if (settings.agents[project.targetId]?.[chat.agent]?.enabled === false) continue
+          if (!showPendingChat(settings, project.targetId, chat.agent)) continue
           const key = workspaceThreadKey(chat)
           if (!rows.has(key)) rows.set(key, chat)
         }

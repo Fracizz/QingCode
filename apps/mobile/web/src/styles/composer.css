@@ -242,20 +242,16 @@
   flex-shrink: 0;
   border-inline-start: 1px solid var(--color-qn-divider);
   padding-inline-start: 5px;
-}
-
-/* 「待识别」沿用模型名的字号、字重和禁用色，只突出已确认的档位。 */
-.qn-composer-effort:not([data-pending]) {
   color: var(--color-qn-text);
   font-weight: 600;
 }
 
-.qn-composer-model > .qn-button:disabled:has(.qn-composer-effort) {
+.qn-composer-model > .qn-button:disabled {
   opacity: 1;
   color: var(--color-qn-muted);
 }
 
-.qn-composer-model > .qn-button:disabled:has(.qn-composer-effort)::before {
+.qn-composer-model > .qn-button:disabled::before {
   background: var(--color-qn-composer);
 }
 

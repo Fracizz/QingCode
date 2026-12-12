@@ -33,8 +33,10 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
   model?: string
-  /** 本次 CLI 主会话明确回报的会话级思考强度。 */
+  /** 本次 CLI 主会话通过 Hook 或命令回执报告的思考强度。 */
   effort?: string
+  /** 主会话回报或重置档位时更新。普通输入不会使已识别的档位失效。 */
+  effortRevision?: number
   /** 旧服务仅接受四个固定别名。 */
   modelIds?: boolean
   /** 目标支持在空闲的 Claude 输入框中逐次切换权限模式。 */

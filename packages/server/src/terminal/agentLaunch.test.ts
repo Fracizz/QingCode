@@ -29,6 +29,12 @@ describe('agentTerminalArgs', () => {
 })
 
 describe('parseAgentLaunch', () => {
+  it('仅新建终端聊天保留入口标记，续接和其他 Agent 忽略它', () => {
+    expect(parseAgentLaunch({ kind: 'claude', newChat: true }).newChat).toBe(true)
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', newChat: true }).newChat).toBeUndefined()
+    for (const kind of ['codex', 'pi']) expect(parseAgentLaunch({ kind, newChat: true }).newChat).toBeUndefined()
+  })
+
   it('拒绝非法会话 id 与无来源的分支', () => {
     expect(() => parseAgentLaunch({ kind: 'claude', from: 'a; rm -rf /' })).toThrow()
     expect(() => parseAgentLaunch({ kind: 'claude', fork: true })).toThrow()

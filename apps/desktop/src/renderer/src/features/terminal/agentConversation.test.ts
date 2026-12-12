@@ -3,6 +3,7 @@ import { configuredAgentOpen } from '../../../../shared/agentOpenConfig'
 import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
 import { openAgentTerminal, openThreadInTerminal, prefersTerminal, startConversation, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId, threadOpensInTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
+import { useSettings } from '../settings/settingsStore'
 import { useTerminalDock } from './dockState'
 
 describe('终端对话入口', () => {
@@ -51,6 +52,21 @@ describe('终端对话入口', () => {
         ...project, agent: { kind: 'claude', from: 'source', fork: true, forkName: '需求评审（分支）' },
       })
     } finally {
+      openNew.mockRestore()
+    }
+  })
+
+  it('终端聊天模式下仅「新对话」标记创建来源', () => {
+    const previous = useSettings.getState().settings
+    const current = mergeAppSettings(settings, { agents: { ssh1: { claude: { terminalView: 'chat' } } } })
+    const openNew = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
+    try {
+      useSettings.setState({ settings: current })
+      startConversation({ targetId: 'ssh1', cwd: '/project', agent: 'claude' })
+      expect(terminalAgentLaunch(current, 'ssh1', openNew.mock.calls[0]![0].agent!).newChat).toBe(true)
+      expect(terminalAgentLaunch(current, 'ssh1', { kind: 'claude' }).newChat).toBeUndefined()
+    } finally {
+      useSettings.setState({ settings: previous })
       openNew.mockRestore()
     }
   })
