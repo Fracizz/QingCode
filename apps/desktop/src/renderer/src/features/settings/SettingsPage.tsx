@@ -4,7 +4,6 @@ import {
   Bot,
   ChartColumn,
   Info,
-  Workflow,
   Network,
   Palette,
   Plus,
@@ -23,7 +22,6 @@ import { AppearanceSection } from './AppearanceSection'
 import { AboutSection } from './AboutSection'
 import { AgentSection } from './AgentSection'
 import { ConnectionSection } from './ConnectionSection'
-import { DelegationSection } from './DelegationSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
 import { TerminalSection } from './TerminalSection'
@@ -67,8 +65,6 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Puzzle size={15} />
     case 'usage':
       return <ChartColumn size={15} />
-    case 'delegation':
-      return <Workflow size={15} />
     case 'mobile':
       return <Smartphone size={15} />
     case 'about':
@@ -137,8 +133,6 @@ export function SettingsPage({
         return <PluginsSection visible={visible} />
       case 'usage':
         return <UsageReportsSection visible={visible} />
-      case 'delegation':
-        return <DelegationSection visible={visible} />
       case 'mobile':
         return <MobileSettings />
       case 'about':

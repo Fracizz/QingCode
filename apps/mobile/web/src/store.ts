@@ -99,7 +99,6 @@ import {
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
-import { receiveDelegation } from './delegations'
 import {
   parsePrefs,
   putThreadPrefs,
@@ -3140,11 +3139,6 @@ export const useApp = create<AppState>((set, get, api) => {
         case 'mobile.queue':
           sendQueue.applyRelayUpdate(event.payload)
           return
-        case 'delegation.changed': {
-          const desktopId = get().activeId
-          if (desktopId) receiveDelegation(desktopId, event.payload)
-          return
-        }
         case 'mobile.terminal': {
           const desktopId = get().activeId
           if (desktopId) deliverTerminalEvent(desktopId, event.payload)

@@ -3,18 +3,15 @@ import type { JsonRpcResponse } from './jsonrpc'
 
 const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
 export type TargetState = typeof targetStates[number]
-export type DispatchTransport = 'local' | 'direct' | 'ssh' | 'on-dispatch'
 export type TargetStateEvent = {
   id: string
   state: TargetState
   detail?: string
   serverUpToDate?: boolean
-  /** 派发复用的通道。TLS 直连的授权缺派发权限（旧版开启）时，要到派发时才建立 SSH 管理通道。 */
-  dispatchTransport?: DispatchTransport
   /** 自动重连仍在后台进行时，记录本次断线的时间。 */
   reconnectStartedAt?: number
 }
-export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean; dispatchTransport?: DispatchTransport }
+export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
 
 export function isTargetState(value: unknown): value is TargetState {
   return targetStates.some((state) => state === value)
@@ -26,16 +23,15 @@ export function mergeTargetListStates(
   targets: readonly TargetListState[],
 ): Record<string, TargetStateEvent> {
   const updates: Array<[string, TargetStateEvent]> = []
-  for (const { id, connectionState, serverUpToDate, dispatchTransport } of targets) {
+  for (const { id, connectionState, serverUpToDate } of targets) {
     // 列表读取期间实时事件可能已经更新了状态，优先使用实时事件。
     const previous = current[id]
     if (!connectionState || previous !== beforeRequest[id]) continue
-    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate && previous.dispatchTransport === dispatchTransport) continue
+    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate) continue
     const detail = previous?.state === connectionState ? previous.detail : undefined
     updates.push([id, { id, state: connectionState,
       ...(detail !== undefined ? { detail } : {}),
       ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
-      ...(dispatchTransport !== undefined ? { dispatchTransport } : {}),
     }])
   }
   return updates.length ? { ...current, ...Object.fromEntries(updates) } : current
@@ -44,7 +40,6 @@ export function mergeTargetListStates(
 export const MOBILE_TERMINAL_METHODS = [
   'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
   'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
-  'mobile.term.delegationGuide',
   // 把手机选的图片或文件写到项目 .qingcode/terminal-paste 下，返回路径供粘贴进终端。
   'mobile.term.upload',
 ] as const
@@ -65,8 +60,6 @@ export const MOBILE_RPC_METHODS = [
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
   'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
-  // 派发：读任务列表，并答复终端执行方（Claude）的待审批项。
-  'delegation.list', 'delegation.decide',
 ] as const
 
 export type MobileOperationReceipt =

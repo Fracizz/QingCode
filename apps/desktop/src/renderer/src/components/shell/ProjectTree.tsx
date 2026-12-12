@@ -1,13 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, Split, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
-import { ProjectDelegationRows, TerminalDelegationRows, ThreadDelegationRows } from '../../features/delegation/DelegationChildRows'
-import { workerThreadKeys } from '../../features/delegation/delegationModel'
-import { useDelegation } from '../../features/delegation/delegationStore'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
 import { moveId, type ListPlacement } from '../../lib/listOrder'
@@ -192,7 +189,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
   const terminalThread = useTerminalThreadKey(targetId, cwd, active)
-  // 打开派发执行方等不属于已登记项目的会话时，上下文目录不是本项目，选中记录虽保留也不再标为当前。
+  // 打开不属于已登记项目的会话（独立工作区等）时，上下文目录不是本项目，选中记录虽保留也不再标为当前。
   const showingProject = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd)
   const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
     && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalThread !== null
@@ -257,7 +254,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
 
   const activateProject = () => {
     if (activeTarget !== targetId || !isTargetActive(targetState)) onSelectTarget(targetId)
-    // 打开派发执行方、发起对话或定时任务记录后，上下文目录可能停在别处（独立工作区等）而项目仍是选中状态：
+    // 打开定时任务记录等会话后，上下文目录可能停在别处（独立工作区等）而项目仍是选中状态：
     // 此时也要切回本项目，否则会话在错误目录下打开，侧栏不标当前行，看起来点了没反应。
     if (!active || !showingProject) void select(project)
   }
@@ -511,11 +508,6 @@ function ProjectRow({
             <MenuItem icon={<GitBranch size={14} />} disabled={targetState !== 'ready' || !project.trusted} onSelect={onWorktrees}>
               {t('独立工作区')}
             </MenuItem>
-            <MenuItem icon={<Split size={14} />} disabled={targetState !== 'ready'}
-              data-qn-tip={t('把任务交给其他连接或本机的另一个 Agent')}
-              onSelect={() => useDelegation.getState().openDispatch({ targetId: project.targetId, cwd: project.path })}>
-              {t('派发任务…')}
-            </MenuItem>
             <MenuItem icon={pinned ? <PinOff size={14} /> : <Pin size={14} />} hint="P" onSelect={() => togglePin(project.id)}>
               {pinned ? t('取消置顶') : t('置顶')}
             </MenuItem>
@@ -649,7 +641,7 @@ function useTerminalThreadKey(targetId: string, cwd: string, active: boolean): s
     : null)
 }
 
-function ThreadList({ project, active, list, threads: listed, prefs, reveal, onActivate: activate, onNewDraft }: {
+function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
   list: ReturnType<typeof threadListFor>
@@ -660,13 +652,6 @@ function ThreadList({ project, active, list, threads: listed, prefs, reveal, onA
   onNewDraft: () => void
 }) {
   const { targetId, path: cwd } = project
-  // 派出的执行方会话已作为子行挂在发起对话下，不在执行方项目里重复列出。
-  const workerKeys = useDelegation(useShallow((state) => workerThreadKeys(Object.values(state.tasks), targetId)))
-  const threads = useMemo(() => {
-    if (!workerKeys.length) return listed
-    const hidden = new Set(workerKeys)
-    return listed.filter((thread) => !hidden.has(threadKey(thread.agent, thread.id)))
-  }, [listed, workerKeys])
   // 传给 memo 行的回调保持同一引用，列表刷新时内容未变的行不重绘。
   const latestActivate = useRef(activate)
   latestActivate.current = activate
@@ -686,7 +671,7 @@ function ThreadList({ project, active, list, threads: listed, prefs, reveal, onA
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
   // 列表按原始会话比对：被偏好隐藏的会话也算已在列表中，不再占位。
-  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? listed)
+  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
   const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [showAll, setShowAll] = useState(false)
@@ -747,14 +732,10 @@ function ThreadList({ project, active, list, threads: listed, prefs, reveal, onA
 
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
-      <ProjectDelegationRows targetId={targetId} cwd={cwd} />
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
       {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
       {pendingTerminals.map((entry) => (
-        <div key={`term:${entry.termId}`}>
-          <TerminalPendingThreadRow entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
-          <TerminalDelegationRows targetId={targetId} terminalId={entry.termId} />
-        </div>
+        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
       ))}
 
       {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && !launches.length && (
@@ -778,7 +759,6 @@ function ThreadList({ project, active, list, threads: listed, prefs, reveal, onA
         return (
           <div key={key} className="relative" data-sort-row={key}>
             <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
-            <ThreadDelegationRows targetId={targetId} threadId={thread.id} agent={thread.agent} />
           </div>
         )
       })}

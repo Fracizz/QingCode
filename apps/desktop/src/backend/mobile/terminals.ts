@@ -189,19 +189,6 @@ export class MobileTerminals {
       }
       case 'mobile.term.upload':
         return this.upload(req, project, project.params)
-      case 'mobile.term.delegationGuide': {
-        if (typeof termId !== 'string') throw new RouterError('forbidden', '终端不属于当前设备或项目')
-        // 派发说明只给当前项目里仍获授权的 Agent 终端，按最新列表核对而不使用接管缓存。
-        const terminals = await listTerminals()
-        if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
-        if (!terminals.some((terminal) => sharedAgentTerminal(terminal, project.root) && terminal.termId === termId &&
-          terminal.alive === true && terminal.delegationReady === true)) {
-          throw new RouterError('forbidden', '此项目的终端当前不可派发')
-        }
-        const guide = await invoke('delegation.terminalGuide', { targetId: project.targetId, termId })
-        if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
-        return guide
-      }
     }
 
     if (typeof termId !== 'string') throw new RouterError('forbidden', '终端不属于当前设备或项目')

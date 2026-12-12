@@ -167,7 +167,7 @@ export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, P
 
 export {
   PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, PROJECT_TOOL_GUIDE_START, PROJECT_TOOL_GUIDE_END,
-  parseProjectBridgeAction, withoutProjectToolGuide,
+  parseProjectBridgeAction, withoutAgentToolGuide, withoutProjectToolGuide,
 } from './projectBridge'
 export type { ProjectBridgeAction } from './projectBridge'
 export {
@@ -175,9 +175,3 @@ export {
 } from './projectDirs'
 export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirsSetResult } from './projectDirs'
 
-export {
-  AGENT_TOOL_GUIDE_START, AGENT_TOOL_GUIDE_END, DELEGATION, DELEGATION_ACTIVITY_MAX, DELEGATION_APPROVAL_SUMMARY_MAX, DELEGATION_BUNDLE_MAX_BYTES,
-  DELEGATION_EXEC_COMMAND_MAX, DELEGATION_MODEL_LIMIT, defaultDelegationAccess, delegationAccessModes, DELEGATION_REPO_MAX_SHAS, isDelegationTerminalId, isGitObjectId, isTerminalDelegationStatus,
-  DELEGATION_VERIFICATION_INSTRUCTION, isDelegationOperationId, parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, withoutAgentToolGuide,
-} from './delegation'
-export type { DelegationBridgeAction, DelegationCompletion, DelegationDiff, DelegationExecOutput, DelegationApprovalKind, DelegationApproveDecision, DelegationMethods, DelegationPendingApproval, DelegationRepoInfo, DelegationRunParams, DelegationSendParams, DelegationStage, DelegationStatus, DelegationTask, DelegationVerification } from './delegation'

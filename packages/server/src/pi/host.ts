@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, AGENT_TOOL_GUIDE_START, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -32,7 +32,7 @@ import { HistoryPageCache } from '../historyPages'
 import type { ProjectExtraDirs } from '../projectDirs'
 import { piExtraDirsLaunchArgs } from './extraDirs'
 import { logId, redact } from '../log'
-import { assertTemporarySessionCanClose, DELEGATION_RELEASE_METHOD, setThreadArchived } from '../adapterSessions'
+import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
 import { nativeAgentCwd } from '../workspace/paths'
@@ -269,14 +269,6 @@ export class PiHost extends JsonRpcAgentHost {
     switch (method) {
       case 'initialize':
         return { userAgent: `pi-rpc/${this.pi?.version ?? 'unknown'}` }
-      case DELEGATION_RELEASE_METHOD: {
-        // 同 Claude：派发清理前结束空闲会话的 pi 进程，会话记录保留。
-        const session = this.sessions.get(scalarText(params.threadId))
-        if (!session) return { status: 'notLoaded' }
-        if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
-        this.closeRpc(session)
-        return { status: 'released' }
-      }
       case 'thread/unsubscribe': {
         const threadId = scalarText(params.threadId)
         const session = this.sessions.get(threadId)
@@ -543,10 +535,7 @@ export class PiHost extends JsonRpcAgentHost {
   private piTurnInput(threadId: string, input: unknown): unknown {
     if (!AGENT_CAPABILITIES.pi.ephemeralNoTools || !this.metas.get(threadId)?.ephemeral || !Array.isArray(input)) return input
     // 临时 pi 对话通过官方 --no-tools 运行，工具说明只提供给能执行的会话。
-    return input.filter((item) => {
-      const text = scalarText(asRecord(item)?.text)
-      return !text.startsWith(PROJECT_TOOL_GUIDE_START + '\n') && !text.startsWith(AGENT_TOOL_GUIDE_START + '\n')
-    })
+    return input.filter((item) => !scalarText(asRecord(item)?.text).startsWith(PROJECT_TOOL_GUIDE_START + '\n'))
   }
 
   private async turnStart(params: Json): Promise<Json> {

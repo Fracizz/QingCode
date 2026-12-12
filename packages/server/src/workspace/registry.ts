@@ -15,7 +15,6 @@ export class WorkspaceError extends Error {
 export interface WorkspaceContext {
   clientId: number
   resolveRg?(): Promise<string[]>
-  terminalDelegationOwner?(): string | undefined
   /** 只发给本连接的 evt（fs.searchResult、fs.changed） */
   emit(name: string, payload: unknown): void
   onClose(cleanup: () => void): void

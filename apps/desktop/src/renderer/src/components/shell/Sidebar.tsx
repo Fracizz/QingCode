@@ -1,10 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquareKanban, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
-import { boardAttention } from '../../features/delegation/delegationModel'
-import { openDelegationBoard, useDelegation } from '../../features/delegation/delegationStore'
 import { HelpMenu } from '../../features/help/HelpMenu'
 import { attentionCount } from '../../features/schedule/scheduleApi'
 import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
@@ -189,12 +187,7 @@ export function Sidebar({
   const terminalExpanded = useTerminalDockExpanded()
   const dockView = useDock((s) => s.view)
   const schedulesView = dockView === 'schedules' && !terminalExpanded
-  const boardView = dockView === 'delegations'
-  // 派发看板：开启派发或已有任务时才显示入口，徽标是需要你处理的任务数。
-  const showBoard = useDelegation((s) => s.settings.enabled || Object.keys(s.tasks).length > 0)
-  const boardAttentionCount = useDelegation((s) => boardAttention(Object.values(s.tasks)))
-  const isDraft = useCodex((s) => s.currentThreadId === null)
-    && dockView !== 'schedules' && dockView !== 'delegations' && !terminalExpanded
+  const isDraft = useCodex((s) => s.currentThreadId === null) && dockView !== 'schedules' && !terminalExpanded
   const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
   const [version, setVersion] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -348,28 +341,6 @@ export function Sidebar({
             </span>
           )}
         </button>
-        {showBoard && (
-          <button
-            type="button"
-            aria-current={boardView ? 'page' : undefined}
-            className={`flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
-              boardView ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text hover:bg-qn-hover'
-            }`}
-            onClick={openDelegationBoard}
-          >
-            <SquareKanban size={16} className={boardView ? 'text-qn-brand' : 'text-qn-muted'} aria-hidden="true" />
-            <span className="flex-1">{t('派发看板')}</span>
-            {boardAttentionCount > 0 && (
-              <span
-                className="min-w-5 rounded-full bg-qn-warn/15 px-1.5 text-center font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] font-medium leading-5 text-qn-warn tabular-nums"
-                data-qn-tip={t('{count} 个派发任务需要你处理', { count: boardAttentionCount })}
-              >
-                <span aria-hidden="true">{boardAttentionCount > 99 ? '99+' : boardAttentionCount}</span>
-                <span className="sr-only">{t('{count} 个派发任务需要你处理', { count: boardAttentionCount })}</span>
-              </span>
-            )}
-          </button>
-        )}
       </div>
 
       <div className="pb-0.5 pl-4 pr-2 pt-3">
