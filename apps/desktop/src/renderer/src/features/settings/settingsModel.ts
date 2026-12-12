@@ -394,7 +394,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'delegation' | 'mobile' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'about'
 
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -413,7 +413,6 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
-  { id: 'delegation', label: t('跨目标派发'), description: t('让一个连接中的 Agent 把任务派给另一个连接中的 Agent'), keywords: ['派发', '编排', '协同', 'delegation', 'orchestration'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('手机连接'), description: t('手机网关、配对与证书'), keywords: ['手机连接', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
@@ -433,48 +432,6 @@ export type SettingItem = {
 
 // 数组顺序即同一分区内的搜索结果顺序。
 export const SETTING_ITEMS: readonly SettingItem[] = [
-  {
-    id: 'delegationEnabled',
-    section: 'delegation',
-    title: t('允许 Agent 自主派发'),
-    description: t('手动派发随时可用。开启后，Agent 也能自行选目标和受信任项目派发任务。'),
-    keywords: ['派发', '编排', 'delegation', 'orchestration'], // i18n-ignore: 搜索关键词
-  },
-  {
-    id: 'delegationCoordinators',
-    section: 'delegation',
-    title: t('可以派发任务的连接'),
-    description: t('启用已连接目标后，留空允许本机和所有 SSH 连接上的 Agent 派发。勾选后仅允许所选连接。'),
-    keywords: ['主控', 'coordinator'], // i18n-ignore: 搜索关键词
-  },
-  {
-    id: 'delegationCoordinatorApprovals',
-    section: 'delegation',
-    title: t('允许主控代批执行方审批'),
-    description: t('打开后，Agent 派出的任务遇到命令或改文件审批时，主控 Agent 可以替你批准或拒绝，你也仍可在执行方对话里自己处理。提问仍由你回答。默认关闭。'),
-    keywords: ['审批', '代批', 'approval', 'coordinator'], // i18n-ignore: 搜索关键词
-  },
-  {
-    id: 'delegationRemoteExec',
-    section: 'delegation',
-    title: t('允许主控 Agent 在执行机运行命令'),
-    description: t('打开后，主控 Agent 可以在其他连接上已信任的项目里直接运行单条命令，用于编译、测试或查看日志，不另起执行方 Agent。命令出现在执行机的运行列表里，可随时停止。不能在主控自己的连接上运行。默认关闭。'),
-    keywords: ['远程执行', '命令', 'exec', 'remote', 'coordinator'], // i18n-ignore: 搜索关键词
-  },
-  {
-    id: 'delegationWorkers',
-    section: 'delegation',
-    title: t('执行方权限覆盖'),
-    description: t('可为特定连接限制 Agent 或自定义默认访问档位。任务仍只在已登记且受信任的项目中运行。'),
-    keywords: ['执行方', 'worker', '访问档位', 'access'], // i18n-ignore: 搜索关键词
-  },
-  {
-    id: 'delegationMaxRunning',
-    section: 'delegation',
-    title: t('同时运行的派发任务上限'),
-    description: t('超过上限时新的派发会被拒绝，主控可稍后重试。'),
-    keywords: ['并发', 'concurrency'], // i18n-ignore: 搜索关键词
-  },
   {
     id: 'language',
     section: 'general',

@@ -315,12 +315,12 @@ describe('registerTargetMethods', () => {
       expect(direct).not.toHaveBeenCalled()
       const updated = await router.invoke('target.enableDirect', { id: target.id, reuseListener: true })
       expect(sshClose).not.toHaveBeenCalled()
-      expect(updated).toMatchObject({ direct: { host: target.host, port, fingerprint, grantId: 'grant', delegation: true } })
+      expect(updated).toMatchObject({ direct: { host: target.host, port, fingerprint, grantId: 'grant' } })
       expect(remote).toHaveBeenCalledOnce()
       expect(executed).toEqual([
         ['direct', 'status'],
         ...(!enabled ? [['direct', 'enable', '--listen', '47390']] : []),
-        ['direct', 'grant', '--name', expect.any(String), '--host', target.host, '--delegation'],
+        ['direct', 'grant', '--name', expect.any(String), '--host', target.host],
       ])
       expect(await readTargets(userData)).toContainEqual(updated)
       expect(saved).toEqual({ password: 'saved-password', directToken: token })

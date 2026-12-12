@@ -30,13 +30,6 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['connect'])).toThrowError(CliError)
   })
 
-  it('direct grant 支持 --delegation，其他命令拒绝', () => {
-    expect(parseArgs(['direct', 'grant', '--name', 'pc', '--delegation'])).toMatchObject({ action: 'grant', name: 'pc', delegation: true })
-    expect(parseArgs(['direct', 'grant'])).not.toHaveProperty('delegation')
-    expect(() => parseArgs(['direct', 'enable', '--listen', '1', '--delegation'])).toThrowError(CliError)
-    expect(() => parseArgs(['serve', '--listen', '1', '--delegation'])).toThrowError(CliError)
-  })
-
   it('拒绝未知命令、未知参数与错位的开关', () => {
     expect(() => parseArgs([])).toThrowError(CliError)
     expect(() => parseArgs(['nope'])).toThrowError(CliError)

@@ -47,12 +47,8 @@ export function setTerminalManagerForTest(next: TerminalManager | null): void {
 }
 
 export const terminalHandlers: WorkspaceHandlers = {
-  'term.open': async (p, ctx) => terminalManager().open(
-    parseOpenParams(p, undefined, p.delegation === true ? ctx.terminalDelegationOwner?.() : undefined), ctx,
-  ),
-  'term.prewarm': async (p, ctx) => terminalManager().prewarm(
-    parsePrewarmParams(p, undefined, p.delegation === true ? ctx.terminalDelegationOwner?.() : undefined),
-  ),
+  'term.open': async (p, ctx) => terminalManager().open(parseOpenParams(p), ctx),
+  'term.prewarm': async (p) => terminalManager().prewarm(parsePrewarmParams(p)),
   'term.chatRead': async (p) => terminalManager().chatRead(parseChatRead(p)),
   'term.chatInput': async (p) => terminalManager().chatInput(parseChatInput(p)),
   'term.write': async (p) => {

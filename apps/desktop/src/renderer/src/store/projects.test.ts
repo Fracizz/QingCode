@@ -336,7 +336,7 @@ it('切目标前已按会话目录打开对话时，不恢复上次项目覆盖�
   localStorage.setItem('qn.projects.tree.remote', JSON.stringify({ projectId: last.id, collapsedIds: [] }))
   const previous = useCodex.getState()
   try {
-    // 派发执行方在独立工作区：不是任何项目，保持会话上下文，不选项目。
+    // 会话在独立工作区：不是任何项目，保持会话上下文，不选项目。
     useCodex.setState({ currentTargetId: 'remote', currentCwd: '/worktrees/task' })
     save.mockResolvedValueOnce([last, mirror])
     useProjects.getState().setActiveTarget('remote')

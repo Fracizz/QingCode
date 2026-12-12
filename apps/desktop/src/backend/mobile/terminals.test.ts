@@ -5,38 +5,6 @@ const projects = [{ id: 'project', targetId: 'local', path: '/work/demo' }]
 const request = { targetId: 'local', projectId: 'project' }
 
 describe('手机终端授权', () => {
-  it('派发说明只返回给当前项目里仍获授权的 Agent 终端', async () => {
-    const mobile = new MobileTerminals()
-    const agent = { termId: 'agent', cwd: '/work/demo', agent: { kind: 'claude' }, alive: true, delegationReady: true }
-    const terminals = [
-      agent,
-      { ...agent, termId: 'another-project', cwd: '/other' },
-      { ...agent, termId: 'no-delegation', delegationReady: undefined },
-      { ...agent, termId: 'exited', alive: false },
-      { ...agent, termId: 'shell', agent: undefined },
-    ]
-    const invoke = vi.fn(async (method: string) => {
-      if (method === 'projects.list') return projects
-      if (method === 'delegation.terminalGuide') return 'Use the terminal delegation helper.'
-      return { terminals }
-    })
-    const guide = (termId: string) => mobile.run(invoke, 'a', 'mobile.term.delegationGuide', { ...request, termId })
-
-    await expect(guide('agent')).rejects.toMatchObject({ code: 'terminal_disabled' })
-    expect(invoke).not.toHaveBeenCalled()
-    mobile.setEnabled(true)
-    for (const termId of ['another-project', 'no-delegation', 'exited', 'shell']) {
-      await expect(guide(termId)).rejects.toMatchObject({ code: 'forbidden' })
-    }
-    expect(invoke.mock.calls.filter(([method]) => method === 'delegation.terminalGuide')).toHaveLength(0)
-
-    await expect(guide('agent')).resolves.toBe('Use the terminal delegation helper.')
-    expect(invoke).toHaveBeenCalledWith('delegation.terminalGuide', { targetId: 'local', termId: 'agent' })
-    terminals[0] = { ...agent, cwd: '/other' }
-    await expect(guide('agent')).rejects.toMatchObject({ code: 'forbidden' })
-    expect(invoke.mock.calls.filter(([method]) => method === 'delegation.terminalGuide')).toHaveLength(1)
-  })
-
   it('按设备与项目授权并只转发已接回的终端', async () => {
     const mobile = new MobileTerminals()
     const opened: Record<string, unknown>[] = []

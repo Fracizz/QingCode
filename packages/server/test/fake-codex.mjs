@@ -69,10 +69,6 @@ function handle(msg) {
     } })
     return
   }
-  if (msg.method === 'thread/name/set') {
-    write({ id: msg.id, result: {} })
-    return
-  }
   if (msg.method === 'turn/start' && ['scheduled-thread', 'existing-thread'].includes(msg.params?.threadId)) {
     if (msg.params.sandboxPolicy?.type !== 'readOnly' || msg.params.sandboxPolicy?.networkAccess !== false ||
       msg.params.approvalPolicy !== 'on-request' || msg.params.approvalsReviewer !== 'user' || 'qingcodeScheduledContinuation' in msg.params) {
@@ -89,10 +85,6 @@ function handle(msg) {
     return
   }
   if (msg.id === 'scheduled-approval' && msg.result?.decision === 'decline') {
-    write({ method: 'item/completed', params: {
-      threadId: scheduledThreadId, turnId: 'scheduled-turn',
-      item: { id: 'scheduled-message', type: 'agentMessage', text: '检查完成' },
-    } })
     write({ method: 'turn/completed', params: {
       threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'completed' },
     } })

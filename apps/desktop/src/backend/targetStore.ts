@@ -65,7 +65,7 @@ function parseSshDirect(x: unknown): SshDirect | null {
   if (typeof x.port !== 'number' || !Number.isInteger(x.port) || x.port < 1 || x.port > 65535) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
   if (typeof x.grantId !== 'string' || x.grantId === '') return null
-  return { host: x.host, port: x.port, fingerprint: x.fingerprint, grantId: x.grantId, ...(x.delegation === true ? { delegation: true as const } : {}) }
+  return { host: x.host, port: x.port, fingerprint: x.fingerprint, grantId: x.grantId }
 }
 
 /** 设置或清除 SSH 目标的直连配置；目标不存在或不是 SSH 时返回 null。 */

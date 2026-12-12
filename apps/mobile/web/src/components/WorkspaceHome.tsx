@@ -33,7 +33,6 @@ import {
   toggleProjectCollapse,
 } from '../workspace'
 import { Button, Dialog, Empty, Loading, Note } from './ui'
-import { DelegationCards } from './DelegationCards'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
 import { PullToRefresh } from './PullToRefresh'
@@ -400,7 +399,6 @@ export function WorkspaceHome() {
                 <div className="qn-list-label"><span>{t('{count} 个项目', { count: projectCount })}</span></div>
               </>
             )}
-            {isSessions && !searching && <DelegationCards projects={projects} />}
             {isSessions ? (
               groups.length ? (
                 // 长按项目标题拖动整个分组；拖动期间收起会话，方便跨多个项目移动。

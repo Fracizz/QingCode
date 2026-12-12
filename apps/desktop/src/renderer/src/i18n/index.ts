@@ -7,6 +7,5 @@ import schedule from './schedule.en'
 import plugins from './plugins.en'
 import agentPlugins from './agentPlugins.en'
 import browserPreview from '../features/browserPreview/browserPreview.en'
-import delegation from '../features/delegation/delegation.en'
 
-initLocale([core, components, features, schedule, plugins, agentPlugins, browserPreview, delegation])
+initLocale([core, components, features, schedule, plugins, agentPlugins, browserPreview])

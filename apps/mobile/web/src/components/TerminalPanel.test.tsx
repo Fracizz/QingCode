@@ -159,54 +159,6 @@ it.each(['运行中', '已退出', '续接回包丢失'])('按最新终端列表
   }
 })
 
-it('手机终端把派发说明填入草稿，由用户确认发送', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const dialog = HTMLDialogElement.prototype
-  const dialogMethods = ['showModal', 'close'] as const
-  const descriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
-  for (const method of dialogMethods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
-  const initial = useApp.getState()
-  const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
-  const terminal: TermInfo = {
-    termId: 'agent', cwd: project.path, shell: '/bin/sh', args: [], pid: 1,
-    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
-    agent: { kind: 'claude' }, delegationReady: true,
-  }
-  const guide = 'Use the terminal delegation helper.'
-  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method) => {
-    if (method === 'mobile.term.list') return { terminals: [terminal] }
-    if (method === 'mobile.term.attach') return { ...terminal, mode: 'replay', chunks: [] }
-    if (method === 'mobile.term.delegationGuide') return guide
-    return {}
-  })
-  const host = document.createElement('div')
-  const root = createRoot(host)
-
-  try {
-    await act(() => {
-      useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} onClose={() => {}} />)
-    })
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="终端操作"]')!.click())
-    const button = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === '把派发说明加入草稿')!
-    await act(() => button.click())
-    expect(request).toHaveBeenCalledWith(project, 'mobile.term.delegationGuide', { termId: 'agent' }, 'desktop')
-    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="终端草稿"]')?.value).toBe(guide)
-    expect(request.mock.calls.some(([, method]) => method === 'mobile.term.write')).toBe(false)
-  } finally {
-    await act(() => root.unmount())
-    useApp.setState(initial, true)
-    request.mockReset()
-    vi.unstubAllGlobals()
-    dialogMethods.forEach((method, index) => {
-      const descriptor = descriptors[index]
-      if (descriptor) Object.defineProperty(dialog, method, descriptor)
-      else Reflect.deleteProperty(dialog, method)
-    })
-  }
-})
-
 it.each([undefined, { kind: 'claude', from: 'source', fork: true }] as const)('新建失败后按原参数重试（%j）', async (launch) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useApp.getState()

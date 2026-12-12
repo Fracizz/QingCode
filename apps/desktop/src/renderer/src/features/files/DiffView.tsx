@@ -28,11 +28,6 @@ type Props = {
   referencePath?: string
   annotationScopeKey?: string
   beginAnnotation?: (quote: string) => ((comment: string) => boolean) | null
-  /** 批注提交按钮的文字与失败提示，默认面向对话草稿；派发审阅用来改成「加入批注清单」。 */
-  annotationSubmitLabel?: string
-  annotationErrorText?: string
-  /** text 模式默认不在引用里带行号；内容来自完整 git diff 时可以打开。 */
-  annotationLineNumbers?: boolean
   className?: string
 }
 
@@ -81,11 +76,8 @@ function UnifiedDiffBody({
   onOpenFile,
   referencePath,
   beginAnnotation,
-  annotationSubmitLabel,
-  annotationErrorText,
   numbered,
-}: Pick<Props, 'diff' | 'status' | 'path' | 'error' | 'errorCode' | 'onRetry' | 'onOpenFile' | 'referencePath' | 'beginAnnotation'
-  | 'annotationSubmitLabel' | 'annotationErrorText'> & { numbered: boolean }) {
+}: Pick<Props, 'diff' | 'status' | 'path' | 'error' | 'errorCode' | 'onRetry' | 'onOpenFile' | 'referencePath' | 'beginAnnotation'> & { numbered: boolean }) {
   const rows = useMemo(() => parseUnifiedDiff(diff), [diff])
   const [menuQuote, setMenuQuote] = useState('')
   const [annotation, setAnnotation] = useState<{ quote: string; submit: (comment: string) => boolean } | null>(null)
@@ -96,7 +88,7 @@ function UnifiedDiffBody({
   const canAnnotate = !!beginAnnotation && !!referencePath
   const startAnnotation = (quote: string) => {
     const submit = beginAnnotation?.(quote)
-    if (!submit) return setAnnotationError(annotationErrorText ?? t('请先打开当前项目的对话'))
+    if (!submit) return setAnnotationError(t('请先打开当前项目的对话'))
     setAnnotationError('')
     setComment('')
     setAnnotation({ quote, submit })
@@ -175,7 +167,7 @@ function UnifiedDiffBody({
       <form onSubmit={(event) => {
         event.preventDefault()
         if (!comment.trim()) return
-        if (!annotation.submit(comment.trim())) return setAnnotationError(annotationErrorText ?? t('对话已切换，请返回原对话后添加批注'))
+        if (!annotation.submit(comment.trim())) return setAnnotationError(t('对话已切换，请返回原对话后添加批注'))
         setAnnotation(null)
       }}>
         <pre className="qn-scroll max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-code p-2 text-ui-sm">{annotation.quote}</pre>
@@ -184,7 +176,7 @@ function UnifiedDiffBody({
         {annotationError && <p role="alert" className="mt-2 text-ui-sm text-qn-warn">{annotationError}</p>}
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" className="qn-button-subtle" onClick={() => setAnnotation(null)}>{t('取消')}</button>
-          <button type="submit" className="qn-button" disabled={!comment.trim()}>{annotationSubmitLabel ?? t('添加到对话草稿')}</button>
+          <button type="submit" className="qn-button" disabled={!comment.trim()}>{t('添加到对话草稿')}</button>
         </div>
       </form>
     </Modal>}
@@ -267,9 +259,6 @@ export function DiffView({
   onOpenFile,
   referencePath,
   beginAnnotation,
-  annotationSubmitLabel,
-  annotationErrorText,
-  annotationLineNumbers,
   annotationScopeKey,
   className,
 }: Props) {
@@ -345,9 +334,7 @@ export function DiffView({
           onOpenFile={onOpenFile}
           referencePath={referencePath}
           beginAnnotation={beginAnnotation}
-          annotationSubmitLabel={annotationSubmitLabel}
-          annotationErrorText={annotationErrorText}
-          numbered={annotationLineNumbers ?? (mode !== 'text' && errorCode !== 'not_repo' && errorCode !== 'git_missing')}
+          numbered={mode !== 'text' && errorCode !== 'not_repo' && errorCode !== 'git_missing'}
         />
       )}
     </div>

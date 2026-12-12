@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import tls from 'node:tls'
 import { fileURLToPath } from 'node:url'
-import { DELEGATION, decodeDirectCode, encodeFrame, FrameDecoder, PROTOCOL_VERSION } from '@qn/protocol'
+import { decodeDirectCode, encodeFrame, FrameDecoder, PROTOCOL_VERSION } from '@qn/protocol'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { IpcClient } from '../client'
@@ -171,10 +171,7 @@ describe('daemon 直连', () => {
     good.send({ t: 'req', id: 3, method: 'plugins.rgStatus' })
     expect(await good.wait((f) => f.t === 'res' && f.id === 3)).toMatchObject({ ok: true, result: { source: expect.any(String) } })
     for (const [id, method] of [[4, 'plugins.rgInstall'], [5, 'plugins.rgRemove'], [6, 'agent.restart'], [7, 'codex.mcpReload'],
-      [8, 'plugins.ccusageInstall'], [9, 'plugins.ccusageRemove'], [10, 'projects.bridge.installSkill'],
-      [11, DELEGATION.run], [12, DELEGATION.send], [13, DELEGATION.stop], [14, DELEGATION.read], [15, DELEGATION.list],
-      [16, DELEGATION.diff], [17, DELEGATION.cleanup], [18, DELEGATION.repo], [19, DELEGATION.bundle],
-      [20, DELEGATION.importBundle], [21, DELEGATION.applyPatch]] as const) {
+      [8, 'plugins.ccusageInstall'], [9, 'plugins.ccusageRemove'], [10, 'projects.bridge.installSkill']] as const) {
       good.send({ t: 'req', id, method, ...(method === 'agent.restart' ? { params: { agent: 'codex' } } : {}) })
       expect(await good.wait((f) => f.t === 'res' && f.id === id)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
     }
@@ -186,28 +183,6 @@ describe('daemon 直连', () => {
     const after = await good.wait((f) => f.t === 'error' && f.code === 'auth', 5000)
     expect(after === 'closed' || (typeof after === 'object' && after.code === 'auth')).toBe(true)
     good.close()
-  }, 60_000)
-
-  it('带 delegation 的授权可经直连调用派发方法，管理方法仍禁止', async () => {
-    const granted = runJson<{ grantId: string; code: string }>('direct', 'grant', '--name', 'dispatcher', '--delegation')
-    const listed = runJson<{ grants: Array<{ id: string; delegation?: true }> }>('direct', 'status')
-    expect(listed.grants).toContainEqual(expect.objectContaining({ id: granted.grantId, delegation: true }))
-    const client = await TlsClient.open()
-    try {
-      client.hello(decodeDirectCode(granted.code)?.token ?? '')
-      expect(await client.wait((f) => f.t === 'welcome')).toMatchObject({ t: 'welcome' })
-      client.send({ t: 'req', id: 1, method: DELEGATION.list })
-      expect(await client.wait((f) => f.t === 'res' && f.id === 1)).toMatchObject({ ok: true, result: expect.any(Array) })
-      client.send({ t: 'req', id: 2, method: DELEGATION.read, params: { id: 'missing' } })
-      expect(await client.wait((f) => f.t === 'res' && f.id === 2)).not.toMatchObject({ error: { code: 'forbidden' } })
-      for (const [id, method] of [[3, 'server.shutdown'], [4, 'codex.mcpReload'], [5, 'projects.bridge.installSkill']] as const) {
-        client.send({ t: 'req', id, method })
-        expect(await client.wait((f) => f.t === 'res' && f.id === id)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
-      }
-    } finally {
-      client.close()
-      runJson('direct', 'revoke', '--id', granted.grantId)
-    }
   }, 60_000)
 
   it('直连只转发对话与用途明确的账户请求，保留回放和审批', async () => {

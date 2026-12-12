@@ -9,8 +9,6 @@ import { BUILT_AT, VERSION } from './version'
 import { runClaudeHistoryWorker } from './claude/sessionReader'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
 import { runProjectCli } from './projectBridge'
-import { runDelegationCli } from './delegation/cli'
-import { runTerminalDelegationMcp, runTerminalDelegationRelease } from './terminal/delegationTools'
 
 const USAGE = [
   // i18n-ignore: 命令行用法说明，只在终端打印
@@ -19,11 +17,10 @@ const USAGE = [
   '  | daemon [--state-dir D]',
   '  | connect --stdio [--state-dir D]',
   '  | projects --help',
-  '  | agents --help',
   // i18n-ignore: 命令行用法说明，只在终端打印
   '  | claude-statusline [--state-dir D]（从 stdin 接收 Claude CLI 状态栏数据）',
   '  | direct enable --listen [host:]port [--allow-public] | direct disable',
-  '  | direct grant [--name N] [--host H]... [--delegation] | direct revoke --id ID | direct status',
+  '  | direct grant [--name N] [--host H]... | direct revoke --id ID | direct status',
   '  | serve --listen [host:]port [--allow-public] [--name N] [--host H]...（= enable + grant）',
 ].join('\n')
 
@@ -53,12 +50,6 @@ async function main(): Promise<void> {
   if (await runClaudeHistoryWorker()) return
   if (process.argv[2] === 'qn') return mainQn(process.argv.slice(3))
   if (process.argv[2] === 'projects') return runProjectCli(process.argv.slice(3))
-  if (process.argv[2] === 'agents-mcp') return runTerminalDelegationMcp(process.argv.slice(3))
-  if (process.argv[2] === 'agents-release') return runTerminalDelegationRelease(process.argv.slice(3))
-  if (process.argv[2] === 'agents') {
-    process.exitCode = await runDelegationCli(process.argv.slice(3))
-    return
-  }
   const args = parseArgs(process.argv.slice(2))
   switch (args.command) {
     case 'version':

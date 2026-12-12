@@ -51,8 +51,6 @@ import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
-import { DispatchButton } from '../features/delegation/DelegationDialogs'
-import { WorkerTray } from '../features/delegation/WorkerTray'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
 const noItems: ItemView[] = []
@@ -408,12 +406,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
           : renderDeliveryCard())}
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
-        {currentTargetId && currentThreadId && (
-          <div className={`pointer-events-none absolute inset-x-6 top-0 mx-auto ${contentWidthClassName} ${pinned ? 'bottom-0' : 'bottom-10'}`}
-            inert={confirmingCurrentThread}>
-            <WorkerTray key={chatKey} targetId={currentTargetId} threadId={currentThreadId} />
-          </div>
-        )}
       </div>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
@@ -494,14 +486,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
             onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
           />
         )}
-        trailing={currentTargetId && <>
-          {currentCwd && !editing && (
-            <DispatchButton targetId={currentTargetId} cwd={currentCwd} threadId={currentThreadId} agent={currentAgent} draft={draft}
-              disabled={targetState !== 'ready'} />
-          )}
-          <ChatContextUsage commands={commands} currentAgent={currentAgent}
-            currentThreadId={currentThreadId} compacting={compacting} view={view} />
-        </>}
+        trailing={currentTargetId && <ChatContextUsage commands={commands} currentAgent={currentAgent}
+          currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
             <TargetStatusItems targetId={currentTargetId} project={project} active={visible} cliUpdates />
