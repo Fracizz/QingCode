@@ -298,7 +298,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，会话已保存。')} />
         : status.exit && <Note message={`${t('终端已退出')}${status.exit.signal ? ` · ${status.exit.signal}`
         : status.exit.code !== null ? ` · ${t('退出码 {code}', { code: status.exit.code })}` : ''}`} />}
-      {status.historyLost && <p className="text-xs text-qn-warn">{t('部分历史超出目标的输出缓冲，已显示剩余记录。')}</p>}
+      {!chatVisible && status.historyLost && <p className="text-xs text-qn-warn">{t('部分历史超出目标的输出缓冲，已显示剩余记录。')}</p>}
       {status.error && <Note message={status.error} tone="error" actionLabel={ready ? t('重试接回') : undefined}
         onAction={() => controls.current?.attach()} />}
 

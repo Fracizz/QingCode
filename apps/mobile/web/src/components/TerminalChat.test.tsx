@@ -46,6 +46,7 @@ vi.mock('@xterm/xterm', () => ({
       host.appendChild(document.createElement('textarea'))
       openXterm(host)
     }
+    reset() {}
     write(_chunk: unknown, onParsed: () => void) { parsedWrites.push(onParsed) }
     dispose() {}
     onData() { return { dispose() {} } }
@@ -268,6 +269,21 @@ it('终端聊天使用普通对话字号，回复模型只在消息操作中显�
   }
 })
 
+it('运行中的 Opus 5.5 收到主轮强度前只显示模型，收到后显示实际档位', async () => {
+  let publish!: (value: TerminalChatState) => void
+  const busy = { ...state, model: 'Opus 5.5', effortPicker: true, working: true }
+  createChat.mockImplementation((_rpc, _screen, push) => {
+    publish = push
+    return { start: () => push(busy), dispose() {} }
+  })
+  await mount('chat')
+  flushXterm()
+  expect(button('切换模型').disabled).toBe(true)
+  expect(button('切换模型').textContent).toBe('Opus 5.5')
+  await act(() => publish({ ...busy, effort: 'xhigh' }))
+  expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('超高')
+})
+
 it('模型弹层按目标展示已确认模型，只向当前终端发送合法模型和思考强度命令', async () => {
   const send = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
@@ -288,7 +304,9 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
     }))
     await act(() => editMessage('保留草稿'))
     expect(button('切换模型').firstElementChild?.textContent).toBe('工作模型')
-    expect(button('切换模型').querySelector('.qn-composer-effort[data-pending]')?.textContent).toBe('待识别')
+    expect(button('切换模型').textContent).toBe('工作模型')
+    expect(button('切换模型').querySelector('.qn-composer-effort')).toBeNull()
+    expect(button('切换模型').getAttribute('aria-description')).not.toContain('推理强度')
     await act(() => button('切换模型').click())
     const options = host.querySelectorAll<HTMLElement>('[role="option"]')
     expect(options).toHaveLength(1)
@@ -338,7 +356,7 @@ it('在聊天内调整会话强度并确认或取消模型切换，保留草稿�
     await act(() => button('中').click())
     expect(pickCommand).toHaveBeenLastCalledWith('medium')
     await act(() => publish({ ...ready, effort: 'medium' }))
-    expect(button('切换模型').querySelector('.qn-composer-effort:not([data-pending])')?.textContent).toBe('中')
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('中')
     const confirm = { ...ready, writable: false,
       picker: { kind: 'confirm', setting: 'model', target: 'opus' },
     } satisfies TerminalChatState
@@ -582,6 +600,32 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   await act(() => button('发送').click())
   expect(send).toHaveBeenCalledWith('@"/work/pasted files/a.txt"', ['/work/pasted files/a.png'], expect.any(Function))
   expect(button('移除图片 a.png')).toBeUndefined()
+})
+
+it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历史', async () => {
+  request.mockImplementation(async (_project, method) => {
+    if (method === 'mobile.term.list') return { terminals: [terminal] }
+    if (method === 'mobile.term.attach') return {
+      ...terminal, mode: 'resync', lastSeq: 20, chunks: [{ seq: 20, data: btoa('abc') }],
+    }
+    return {}
+  })
+  const earlier = vi.fn().mockResolvedValue(undefined)
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push(state), earlier, setVisible: vi.fn(), dispose: vi.fn(),
+  }))
+
+  await mount('chat')
+  await act(() => flushXterm())
+  const warning = '部分历史超出目标的输出缓冲'
+  expect(host.textContent).not.toContain(warning)
+  await act(() => button('查看更早消息').click())
+  expect(earlier).toHaveBeenCalledOnce()
+  await act(() => button('终端').click())
+  expect(host.textContent).toContain(warning)
+  await act(() => button('聊天').click())
+  expect(host.textContent).not.toContain(warning)
+  expect(host.querySelector('.qn-terminal-chat strong')?.textContent).toBe('一条回复')
 })
 
 it('PTY 退出后仍可读取和翻阅聊天历史', async () => {

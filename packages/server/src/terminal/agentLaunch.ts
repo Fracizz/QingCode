@@ -70,6 +70,7 @@ export function parseAgentLaunch(value: unknown, platform: NodeJS.Platform = pro
     const name = normalizeTerminalForkName(raw.forkName)
     if (name) launch.forkName = name
   }
+  if (raw.newChat === true && !launch.from && AGENT_CAPABILITIES[kind].terminalChat) launch.newChat = true
   return launch
 }
 

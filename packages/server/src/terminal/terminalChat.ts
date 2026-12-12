@@ -69,6 +69,7 @@ export class ClaudeTerminalChat {
   confirmed?: string
   private fastMode: { enabled?: boolean; at: number } = { at: Date.now() }
   private effort: { level?: string; at: number } = { at: Date.now() }
+  effortRevision = 0
   private model?: { id: string; at: number }
   ended = false
   private tail = ''
@@ -92,13 +93,23 @@ export class ClaudeTerminalChat {
 
   // 恢复旧会话时，历史回复不能盖过 SessionStart。翻页和另一端滞后的增量也不能回退模型。
   currentModel(reported?: { id: string; at: number }): string | undefined {
-    if (reported && (!this.model || reported.at >= this.model.at)) this.model = reported
+    if (reported && (!this.model || reported.at >= this.model.at)) {
+      if (this.model && reported.id !== this.model.id && reported.at > this.effort.at) this.setEffort(undefined, reported.at)
+      this.model = reported
+    }
     return this.model?.id
+  }
+
+  private setEffort(level?: string, at = Date.now()): void {
+    // 同一条命令回执可能被多个客户端重复读到。接管则始终要让旧屏幕读数失效。
+    if (level && level === this.effort.level && at === this.effort.at) return
+    this.effort = { level, at }
+    this.effortRevision++
   }
 
   // 会话级设置不能由历史页或上次启动的回执恢复。手动接管后等下一条明确回执。
   currentEffort(reported?: { level: string; at: number }): string | undefined {
-    if (reported && reported.at >= this.effort.at) this.effort = reported
+    if (reported && reported.at >= this.effort.at) this.setEffort(reported.level, reported.at)
     return this.effort.level
   }
 
@@ -109,7 +120,7 @@ export class ClaudeTerminalChat {
 
   takeOver(): void {
     this.fastMode = { at: Date.now() }
-    this.effort = { at: Date.now() }
+    this.setEffort()
     this.invalidate()
   }
 
@@ -160,6 +171,9 @@ export class ClaudeTerminalChat {
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
         event.notificationType === 'elicitation_dialog') this.invalidate()
     if (this.ended || event.agentId) return
+    // 引导和插入时也会收到当前轮实际使用的档位，先于输入状态的提前返回处理。
+    if (event.effort && event.sessionId && event.sessionId === this.confirmed &&
+        event.name !== 'SessionStart' && event.name !== 'SessionEnd') this.setEffort(event.effort)
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
        event.name === 'Notification' || event.name === 'Stop')
@@ -171,7 +185,7 @@ export class ClaudeTerminalChat {
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.fastMode = { at: Date.now() }
-      this.effort = { at: Date.now() }
+      this.setEffort()
     }
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }

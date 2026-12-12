@@ -1,6 +1,6 @@
 // 终端对话模式的桌面入口：按“目标 × Agent”的默认对话方式决定新建对话走草稿还是终端，
 // 以及对话与终端之间的分支接续。终端里的输入全部由用户发起，这里只负责按官方参数启动 CLI。
-import { agentLabel, chatUnavailableMessage, t, terminalForkTitle } from '@qn/codex-client'
+import { agentLabel, chatUnavailableMessage, newTerminalConversation, t, terminalForkTitle } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, agentChatEnabled, agentConversationMode, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
@@ -57,6 +57,7 @@ export function terminalAgentLaunch(settings: AppSettings, targetId: string, req
   const runtime = configuredAgentRuntime(request.kind, agentPrefs(settings, targetId, request.kind))
   return {
     kind: request.kind,
+    ...(request.newChat ? { newChat: true } : {}),
     ...(Object.keys(runtime).length ? { runtime } : {}),
     ...(request.from ? { from: request.from } : {}),
     ...(request.fork ? { fork: true } : {}),
@@ -91,13 +92,14 @@ export function startConversation(options: { agent?: AgentKind; targetId?: strin
   const targetId = options.targetId ?? codex.currentTargetId
   const cwd = options.cwd ?? codex.currentCwd
   const agent = options.agent ?? (targetId ? codex.defaultAgentFor(targetId) : codex.currentAgent)
-  if (targetId && cwd && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
-    openAgentTerminal(targetId, cwd, { kind: agent })
+  const { settings } = useSettings.getState()
+  if (targetId && cwd && prefersTerminal(settings, targetId, agent)) {
+    openAgentTerminal(targetId, cwd, newTerminalConversation(agent, agentPrefs(settings, targetId, agent).terminalView))
     return 'terminal'
   }
   // 只在终端运行的 Agent 没有草稿：还没选项目时先进可对话 Agent 的草稿，并提示到项目里打开终端。
   codex.startDraft(options.agent)
-  if (threadOpensInTerminal(agent, targetId ? useSettings.getState().settings.agents[targetId]?.[agent] : undefined)) useCodex.setState({ notice: t('请先选择项目，{agent} 会在项目终端中运行', { agent: agentLabel(agent) }) })
+  if (threadOpensInTerminal(agent, targetId ? settings.agents[targetId]?.[agent] : undefined)) useCodex.setState({ notice: t('请先选择项目，{agent} 会在项目终端中运行', { agent: agentLabel(agent) }) })
   return 'draft'
 }
 

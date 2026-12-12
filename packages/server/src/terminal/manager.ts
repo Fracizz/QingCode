@@ -440,7 +440,7 @@ export class TerminalManager {
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
     return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),
-      model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
+      model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
@@ -665,7 +665,7 @@ export class TerminalManager {
     if (startup) this.onClaudeHook(term, startup)
     term.statusKey = statusKey(this.status(term))
     // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
-    if (!term.hidden) this.register(term)
+    if (!term.hidden) this.register(term, req.agent)
     proc.onData((chunk) => this.onData(term, chunk))
     proc.onExit((exit) => this.onExit(term, exit))
     return term
@@ -947,7 +947,9 @@ export class TerminalManager {
   }
 
   /** 终端对外可见：进入列表，空闲计时从此刻开始。 */
-  private register(term: Terminal): void {
+  private register(term: Terminal, launch: OpenRequest['agent']): void {
+    // 预热时还不知道用户从哪里打开，领取后与冷启动统一标记。切换会话时随 agent 一起清掉。
+    if (launch?.newChat && !launch.from && term.agent) term.agent.newChat = true
     term.lastActiveAt = this.now()
     this.terminals.set(term.id, term)
     if (term.agent) this.ensureHibernateTimer()
@@ -1388,7 +1390,7 @@ export class TerminalManager {
       // Codex 终端转对话按启动时间匹配会话；领取时刻才是用户可见的启动时间。
       term.startedAt = this.now()
       term.prewarmed = true
-      this.register(term)
+      this.register(term, req.agent)
       // 声明仍有效时立即异步补一个同规格条目。
       if (this.hasValidDeclaration(key)) {
         this.startPrewarm(this.createPrewarmEntry(key, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
@@ -1521,7 +1523,7 @@ export class TerminalManager {
       term.rows = req.rows
       term.startedAt = this.now()
       term.prewarmed = true
-      this.register(term)
+      this.register(term, req.agent)
       return term
     }
     if (term.proc) {

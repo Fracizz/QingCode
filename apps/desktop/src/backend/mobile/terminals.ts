@@ -64,6 +64,7 @@ function parseAgent(value: unknown): Omit<TermAgentLaunch, 'runtime'> | undefine
       if (name) launch.forkName = name
     }
   }
+  if (value.newChat === true && !launch.from && AGENT_CAPABILITIES[launch.kind].terminalChat) launch.newChat = true
   return launch
 }
 
