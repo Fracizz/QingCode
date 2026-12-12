@@ -25,6 +25,7 @@ import {
   isCodexHistoryMissing,
   isOversizeHistoryResponse,
   isMessageDeliveryUnconfirmed,
+  isMissingPiExecutable,
   isThreadListTimeout,
   listBackgroundTasks,
   listModels,
@@ -404,7 +405,7 @@ export const unavailableAgents = (
 
 // 兼容旧目标服务的文案。Codex 返回 internal，Claude 和 pi 的错误码也用于其他启动故障。
 function isMissingAgentExecutable(message: string | null | undefined): boolean {
-  return /^未找到 (?:codex 命令：|(?:claude|pi)(?: \(|；))/.test(message ?? '')
+  return isMissingPiExecutable(message) || /^未找到 (?:codex 命令：|claude(?: \(|；))/.test(message ?? '')
 }
 
 export const defaultAgentFor = (

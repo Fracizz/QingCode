@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { itemViewFromRaw } from './conversationItems'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 describe('Claude 终端聊天条目', () => {
+  it('终端与结构化回复保留真实模型，未知来源不猜测', () => {
+    const items = terminalTranscriptItems([
+      { kind: 'assistant', id: 'a', text: '一', model: 'model-1' },
+      { kind: 'assistant', id: 'b', text: '二' },
+      { kind: 'assistant', id: 'c', text: '三', model: 'gateway/model-2' },
+    ])
+    expect(items[0]).toMatchObject({ model: 'model-1' })
+    expect(items[1]).not.toHaveProperty('model')
+    expect(items[2]).toMatchObject({ model: 'gateway/model-2' })
+    const item = { type: 'agentMessage', id: 'assistant', text: '答复' }
+    expect(itemViewFromRaw({ ...item, model: 'actual' }, 0, false)).toMatchObject({ model: 'actual' })
+    expect(itemViewFromRaw({ ...item, model: '<synthetic>' }, 0, false)).not.toHaveProperty('model')
+  })
   it('拼接重叠页后按内容块和工具 ID 去重，并把晚到的结果更新到原位置', () => {
     const user: TerminalTranscriptEntry = { id: 'user', kind: 'user', text: '看看', imageCount: 2, sentAt: 123 }
     const thought: TerminalTranscriptEntry = { id: 'think', kind: 'thinking', messageId: 'm', text: '先看看' }

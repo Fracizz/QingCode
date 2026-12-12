@@ -3,6 +3,7 @@ import { CircleAlert, Download } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { cn } from '../lib/cn'
+import { FeedbackClose, useNoticeDismissal } from './FeedbackRow'
 import { CopySshNodeInstallCommand } from './CopySshNodeInstallCommand'
 
 export function SshNodeInstallNotice({ message, onInstall, onRetry, className }: {
@@ -11,7 +12,8 @@ export function SshNodeInstallNotice({ message, onInstall, onRetry, className }:
   onRetry?: () => void
   className?: string
 }) {
-  if (!sshNodeInstallCommand(message)) return null
+  const { hidden, dismiss } = useNoticeDismissal(message)
+  if (hidden || !sshNodeInstallCommand(message)) return null
 
   return (
     <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-qn-warn/10 px-3 py-2.5', className)}>
@@ -31,6 +33,7 @@ export function SshNodeInstallNotice({ message, onInstall, onRetry, className }:
           <Download size={14} aria-hidden />
           {t('通过 SSH 安装')}
         </button>
+        <FeedbackClose onClose={dismiss} />
       </div>
     </div>
   )

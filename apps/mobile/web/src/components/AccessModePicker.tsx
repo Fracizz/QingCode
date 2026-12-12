@@ -1,13 +1,53 @@
-import { accessOptions, planAccessOption, type AccessMode, type SessionAccessMode, type SessionAccessSelection, t } from '@qn/codex-client'
-import { Check, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
+import { accessOptions, planAccessOption, type AccessMode, type SessionAccessMode, type SessionAccessSelection, type TerminalPermissionMode, t } from '@qn/codex-client'
+import { Check, FilePenLine, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentKind } from '../types'
 import { Button, Dialog } from './ui'
 
 // 三档各用一个盾牌图标：输入框里只放图标省出宽度，文字只在切换弹窗中显示。
 // 完全访问用「盾牌划掉」，与电脑端一致。
-export const MODE_ICONS: Record<SessionAccessMode, LucideIcon> = {
-  default: Shield, auto: ShieldCheck, fullAccess: ShieldOff, plan: ListTodo,
+type IconMode = SessionAccessMode | TerminalPermissionMode
+export const MODE_ICONS: Record<IconMode, LucideIcon> = {
+  default: Shield, acceptEdits: FilePenLine, auto: ShieldCheck, fullAccess: ShieldOff, plan: ListTodo,
+}
+
+function accessTone(mode: IconMode) {
+  if (mode === 'fullAccess') return 'danger'
+  if (mode === 'auto' || mode === 'acceptEdits') return 'warn'
+  if (mode === 'plan') return 'accent'
+}
+
+export function AccessTrigger({ mode = 'default', label, description, open, disabled, onClick }: {
+  mode?: IconMode; label: string; description?: string; open: boolean; disabled: boolean; onClick: () => void
+}) {
+  const Icon = MODE_ICONS[mode]
+  return (
+    <Button variant="ghost" className="qn-access-chip" data-tone={accessTone(mode)}
+      aria-label={label} aria-description={description} aria-haspopup="dialog" aria-expanded={open}
+      disabled={disabled} onClick={onClick}>
+      <Icon size={20} strokeWidth={1.75} absoluteStrokeWidth className="shrink-0" aria-hidden />
+    </Button>
+  )
+}
+
+export function AccessOptionRow({ mode, label, hint, selected, disabled, onClick }: {
+  mode: IconMode; label: string; hint: string; selected: boolean; disabled?: boolean; onClick: () => void
+}) {
+  const Icon = MODE_ICONS[mode]
+  const tone = accessTone(mode)
+  const color = tone === 'danger' ? 'text-qn-danger' : tone === 'warn' ? 'text-qn-warn'
+    : tone === 'accent' ? 'text-qn-accent' : 'text-qn-muted'
+  return (
+    <button type="button" aria-pressed={selected} aria-label={label} aria-description={hint}
+      className="qn-row qn-surface gap-3 px-3 py-2 disabled:opacity-50" disabled={disabled} onClick={onClick}>
+      <Icon size={18} strokeWidth={1.75} aria-hidden className={`shrink-0 ${color}`} />
+      <span className="min-w-0 flex-1 wrap-anywhere">
+        <span className={`block text-sm font-medium${tone === 'danger' ? ' text-qn-danger' : ''}`}>{label}</span>
+        <span className="block text-xs text-qn-muted">{hint}</span>
+      </span>
+      <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
+    </button>
+  )
 }
 
 export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, supported, disabled: locked, untrusted = false, deferred = false, onChange }: {
@@ -29,7 +69,6 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
   const current = effectiveMode === 'plan' ? planAccessOption : available.find((option) => option.mode === effectiveMode)
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
-  const Icon = MODE_ICONS[current.mode]
   const label = untrusted ? t('项目未信任') : mode === 'inherit' ? t('{label}（跟随总控）', { label: current.label }) : current.label
   const close = () => {
     setOpen(false)
@@ -42,12 +81,8 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
 
   return (
     <>
-      <Button variant="ghost" className="qn-access-chip"
-        data-tone={current.warning ? 'danger' : effectiveMode === 'plan' ? 'accent' : effectiveMode !== 'default' ? 'warn' : undefined}
-        aria-label={t('访问模式：{label}', { label })} aria-haspopup="dialog" aria-expanded={open}
-        title={label} disabled={disabled} onClick={() => setOpen(true)}>
-        <Icon size={20} strokeWidth={1.75} absoluteStrokeWidth className="shrink-0" aria-hidden />
-      </Button>
+      <AccessTrigger mode={current.mode} label={t('访问模式：{label}', { label })} open={open}
+        disabled={disabled} onClick={() => setOpen(true)} />
       {open && (
         <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : t('访问模式')} onClose={close}>
           {pending ? (
@@ -71,25 +106,15 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
                 {available.map((option) => {
                   // 选中与总控相同的档位即恢复跟随总控；总控未知时保持显式选择。
                   const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
-                  const OptionIcon = MODE_ICONS[option.mode]
-                  const selected = option.mode === effectiveMode
                   return (
-                    <button key={option.mode} type="button" aria-pressed={selected}
-                      className="qn-row qn-surface gap-3 px-3 py-2 disabled:opacity-50"
+                    <AccessOptionRow key={option.mode} mode={option.mode} label={option.label} hint={option.hint}
+                      selected={option.mode === effectiveMode}
                       disabled={disabled || (!supported && option.mode !== 'default')}
                       onClick={() => {
                         if (next === mode) close()
                         else if (next !== 'inherit' && option.warning) setConfirm(option.mode)
                         else select(next)
-                      }}>
-                      <OptionIcon size={18} strokeWidth={1.75} aria-hidden
-                        className={`shrink-0 ${option.warning ? 'text-qn-danger' : option.mode === 'auto' ? 'text-qn-warn' : 'text-qn-muted'}`} />
-                      <span className="min-w-0 flex-1 wrap-anywhere">
-                        <span className={`block text-sm font-medium${option.warning ? ' text-qn-danger' : ''}`}>{option.label}</span>
-                        <span className="block text-xs text-qn-muted">{option.hint}</span>
-                      </span>
-                      <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
-                    </button>
+                      }} />
                   )
                 })}
               </div>

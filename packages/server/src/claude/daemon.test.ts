@@ -1,4 +1,4 @@
-/** 验证 Claude 只读元数据与禁用的结构化对话经过真实 daemon 的路由。 */
+/** 验证 Claude 会话元数据与禁用的结构化对话经过真实 daemon 的路由。 */
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -142,6 +142,27 @@ describe('Claude daemon 的元数据与结构化对话边界', () => {
       await done
     }
     if (root) fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('终端模式可在目标机归档和恢复，仍禁止删除 Claude 会话', async () => {
+    const client = new Client(endpoint)
+    const params = { threadId: 'terminal-session' }
+    const records = () => JSON.parse(fs.readFileSync(path.join(stateDir, 'archives', 'claude.json'), 'utf8'))
+    try {
+      await client.hello(token)
+      const opened = await client.req('codex.open', { agent: 'claude', claudePath: '/missing/claude', claudeConfigDir: root })
+      expect(opened.capabilities).toMatchObject({ chat: false, archive: true })
+      await client.req('codex.attach', { agent: 'claude', sinceSeq: opened.lastSeq })
+      expect(await client.rpc('thread/archive', params)).toMatchObject({ result: {} })
+      expect(records()).toEqual({ [params.threadId]: expect.any(Number) })
+      expect(await client.rpc('thread/unarchive', params)).toMatchObject({ result: {} })
+      expect(records()).toEqual({})
+      expect(client.all).toEqual(expect.arrayContaining(['thread/archived', 'thread/unarchived'].map((method) =>
+        expect.objectContaining({ agent: 'claude', msg: { method, params } }))))
+      expect(await client.rpc('thread/delete', params)).toMatchObject({ error: { data: 'chat_unavailable' } })
+    } finally {
+      client.close()
+    }
   })
 
   it('握手返回 chat:false，模型、状态栏额度和拒绝对话均无需启动 Claude', async () => {

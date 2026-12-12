@@ -9,7 +9,7 @@ import type { AgentKind } from '../types'
 import { ApprovalCard } from './ApprovalCard'
 import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
 import { UserInputCard } from './UserInputCard'
-import { ThinkingIndicator } from './ui'
+import { NoteClose, ThinkingIndicator, useNoticeDismissal } from './ui'
 
 type TimelineEntry = ReturnType<typeof chatTimeline>[number]
 
@@ -69,7 +69,7 @@ export function ChatTranscript({
         if (entry.kind === 'work') return <div key={entry.key} data-chat-entry={entry.key}><WorkGroup work={entry} onQuote={onQuote} /></div>
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
           current={entry.key === currentStopKey} />
-        if (entry.kind === 'turnError') return <div key={entry.key} data-chat-entry={entry.key}>
+        if (entry.kind === 'turnError') return <div key={entry.key} data-chat-entry={entry.key} className="empty:hidden">
           <TurnErrorCard message={entry.error} interrupted={entry.interrupted} />
         </div>
         const { block, trail, finalReply } = entry
@@ -113,7 +113,7 @@ export function ChatTranscript({
     )}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
-    {(turnError || retry) && <TurnErrorCard message={turnError} retrying={view?.status === 'running'} retry={retry} />}
+    {(turnError || retry) && <TurnErrorCard key={`error:${chatKey}`} message={turnError} retrying={view?.status === 'running'} retry={retry} />}
     {approvals.length > 0 && (
       <div data-pending-card="" className="space-y-3">
         {approvals.map((approval) => approval.questions?.length ? (
@@ -149,6 +149,8 @@ function TurnErrorCard({ message, retrying, retry, interrupted }: {
   const title = retrying ? turnRetryLabel(retry) : interrupted ? t('中断前的错误') : formatTurnError(message ?? '').title
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
+  const { hidden, dismiss } = useNoticeDismissal((retrying ? 'retry:' : 'error:') + (message ?? ''))
+  if (hidden) return null
   const preview = message ? turnErrorPreview(message) : undefined
   const expanded = expandedError === message
   const collapsed = preview !== undefined && !expanded
@@ -164,6 +166,7 @@ function TurnErrorCard({ message, retrying, retry, interrupted }: {
             </button>
           )}
           {message && <button type="button" className="qn-note-action" onClick={() => void copyWithFeedback(message)}>{t('复制错误')}</button>}
+          <NoteClose onClose={dismiss} />
         </div>
       </div>
       {message && <pre id={contentId} aria-label={t('原始错误')}

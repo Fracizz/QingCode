@@ -42,7 +42,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
-| 归档 / 恢复 | ◐ | ✓ | ✓ | pi 由 daemon 记录。 |
+| 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
 | 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
@@ -69,15 +69,19 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | MCP 单服务操作 | ◐ | — | — |  |
 | MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
-| 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |
+| 访问模式 | ✓ | ✓ | — | 结构化对话支持请求批准、替我批准、完全访问。Claude 终端聊天用 [Shift+Tab](https://code.claude.com/docs/en/permission-modes#switch-permission-modes) 切换请求批准、自动接受编辑、计划模式和替我批准（CLI auto），以 CLI 底栏为准。仅支持 `terminalPermissionCycle` 和 `term.chatRead.permissionCycle` 的会话提供切换。 |
 | plan 模式 | ◐ | ✗ | — | Claude 使用 CLI 或 SDK 的计划模式。Codex 对应接口是实验性的。 |
-| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。完整选项和推理强度见 CLI [模型选择器](https://code.claude.com/docs/en/model-config)。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
+| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面和手机复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。支持 `terminalEffortPicker` 和 `term.chatRead.effortPicker` 时，可用 `/effort` 打开 [CLI 思考强度面板](https://code.claude.com/docs/en/model-config)，不代填会改变默认设置的档位参数。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
 | 图片、@ 文件 | ◐ | ✓ | ◐ | pi 不接收 http 图片 |
 | 技能 | ◐ | ✓ | ✓ | Claude 终端使用原生命令，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
 | 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
 | 原生斜杠命令列表 | ◐ | ◐ | ✓ | Claude 终端聊天内置常用命令，SDK 从活动会话读取命令，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
 | 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。此视图不启动 SDK。 |
+| 终端聊天排队（`terminalChatQueue`） | ◐ | — | — | 目标回报 `term.chatRead.queueTurn` 时才支持，绑定官方提交与正常结束事件。仅普通正文可排队，明确选择后合并为下一轮。与结构化聊天的队列独立。 |
+| 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、显式选择的 Claude SDK、pi 或结构化消息本身读取。仅在该条消息上报有效模型 ID 时显示，缺省不根据配置猜测。 |
+| 聊天内查找、项目记忆与文本产物 | ✓ | ✓ | ✓ | 由客户端处理。项目资料仅经用户手动保存与引用，不写入 Agent 配置，不在目标间同步。 |
+| 语音输入与本地朗读 | ◐ | ◐ | ◐ | 依赖客户端系统和浏览器语音服务，不依赖 Agent 的语音接口。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天显示 Agent 工具调用和主回复。后台启动回执只说明已派出，独立子任务的进度和结果仍在原终端查看。 |
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |

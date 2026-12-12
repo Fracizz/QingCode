@@ -94,7 +94,7 @@ export type ItemView =
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
       pendingSteer?: boolean
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string }
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }

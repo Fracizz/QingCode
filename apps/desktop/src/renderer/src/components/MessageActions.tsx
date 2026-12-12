@@ -1,5 +1,6 @@
+import { useReadAloud } from '../features/composer/useVoice'
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, MoreHorizontal, Split } from 'lucide-react'
+import { Check, Copy, MoreHorizontal, Split, Square, Volume2 } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { copyText } from '../lib/clipboard'
 import { markdownToPlainText } from '../lib/markdown'
@@ -16,6 +17,7 @@ export function MessageActions({
 }) {
   const [feedback, setFeedback] = useState<{ ok: boolean; label: string } | null>(null)
   const latestCopy = useRef(0)
+  const speech = useReadAloud(markdown)
 
   const copy = async (value: string, label: string) => {
     const request = ++latestCopy.current
@@ -30,11 +32,15 @@ export function MessageActions({
   }, [feedback])
 
   return (
-    <div data-feedback={Boolean(feedback)}
+    <div data-feedback={Boolean(feedback || speech?.reading || speech?.error)}
       className="mt-1 flex h-7 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100 data-[feedback=true]:opacity-100">
       <IconButton label={t('复制 Markdown 原文')} className="h-7 w-7" onClick={() => void copy(markdown, t('已复制'))}>
         {feedback?.ok ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
       </IconButton>
+      {speech && <IconButton label={speech.reading ? t('停止朗读') : t('朗读回复')} className="h-7 w-7"
+        onClick={() => speech.toggle(markdownToPlainText(markdown))}>
+        {speech.reading ? <Square size={12} fill="currentColor" /> : <Volume2 size={15} />}
+      </IconButton>}
       <Menu>
         <MenuTrigger asChild>
           <IconButton label={t('更多操作')} className="h-7 w-7">
@@ -52,7 +58,7 @@ export function MessageActions({
           )}
         </MenuContent>
       </Menu>
-      <span role="status" className={feedback?.ok ? 'ml-1 text-qn-ok' : 'ml-1 text-qn-danger'}>{feedback?.label}</span>
+      <span role="status" className={feedback?.ok ? 'ml-1 text-qn-ok' : 'ml-1 text-qn-danger'}>{feedback?.label ?? speech?.error}</span>
     </div>
   )
 }

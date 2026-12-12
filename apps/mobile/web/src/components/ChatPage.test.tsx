@@ -402,6 +402,12 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
       sessions: { [session.key]: { ...sessions[session.key]!, openError: '连接失败' } },
     })))
     expect(host.querySelector('.qn-body')?.textContent).toContain('连接失败')
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-body .qn-note-close')!.click())
+    expect(host.querySelector('.qn-body')?.textContent).not.toContain('连接失败')
+    expect(useApp.getState().sessions[session.key]?.openError).toBe('连接失败')
+    const next = agent === 'pi' ? '未找到 pi；请先由用户本人在目标机安装并登录 pi' : '打开对话超时'
+    await act(() => useApp.setState({ sessions: { [session.key]: { ...session, openError: next } } }))
+    expect(host.querySelector('.qn-body')?.textContent?.includes(next)).toBe(agent !== 'pi')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -1058,8 +1064,13 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       { id: 'next', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: [] },
     ] }))
     expect(host.querySelector('[data-chat-entry="error-turn"] [aria-label="原始错误"]')).not.toBeNull()
-    await act(() => host.querySelector<HTMLButtonElement>('[data-chat-entry="error-turn"] button:last-child')?.click())
+    const historyError = '[data-chat-entry="error-turn"]'
+    const copyHistory = [...host.querySelectorAll<HTMLButtonElement>(historyError + ' button')].find((button) => button.textContent === '复制错误')
+    await act(() => copyHistory!.click())
+    expect(copyError).toHaveBeenCalledTimes(2)
     expect(copyError).toHaveBeenLastCalledWith(longError)
+    await act(() => host.querySelector<HTMLButtonElement>(historyError + ' .qn-note-close')!.click())
+    expect(host.querySelector('.qn-turn-error')).toBeNull()
     await act(() => setTurn(thread))
     expect(stopButton('停止运行').disabled).toBe(false)
     await act(() => setTurn({ ...thread, activity: 'input' }))

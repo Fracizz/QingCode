@@ -1,13 +1,15 @@
+import { appendDictation } from '@qn/codex-client/browser/voice'
+import { DictationButton } from './DictationButton'
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
   insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
-  takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type UserInput,
+  takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, CornerDownLeft, FileText, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, CornerDownLeft, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -15,7 +17,7 @@ import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
-import { suggestFiles, type ProjectFile } from '../projectApi'
+import { useFileSuggestions } from './useFileSuggestions'
 import { friendlyError, type Annotation } from '../state'
 import type { SendMode } from '../store'
 import { matchingSkills, type SkillItem } from '../skills'
@@ -124,10 +126,6 @@ export function Composer({
   const [imeActive, setImeActive] = useState(false)
   const [activeCommand, setActiveCommand] = useState(0)
   const commandList = useRef<HTMLDivElement>(null)
-  const fileList = useRef<HTMLDivElement>(null)
-  const [files, setFiles] = useState<ProjectFile[]>([])
-  const [activeFile, setActiveFile] = useState(0)
-  const [fileStatus, setFileStatus] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
   const imagePick = useRef<AbortController | null>(null)
@@ -153,7 +151,7 @@ export function Composer({
   const mounted = useRef(true)
   const suggestionsEnabled = !disabled && !imeActive && dismissedHistoryText !== text
   const mention = project && suggestionsEnabled && caret !== null ? mentionAt(text, caret) : null
-  const query = mention?.query
+  const suggestions = useFileSuggestions(project, mention?.query, selectFile, () => setCaret(null))
   const slashOpen = suggestionsEnabled && caret === text.length
   const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
   const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
@@ -229,23 +227,6 @@ export function Composer({
       if (frame !== null) cancelAnimationFrame(frame)
     }
   }, [syncMirror])
-  useEffect(() => {
-    if (!project || query === undefined) return
-    const request = new AbortController()
-    setFiles([])
-    setActiveFile(0)
-    setFileStatus(t('正在查找文件…'))
-    const timer = setTimeout(() => {
-      void suggestFiles(project, query, request.signal).then((entries) => {
-        if (request.signal.aborted) return
-        setFiles(entries)
-        setFileStatus(entries.length === 0 ? t('没有匹配的文件') : '')
-      }, (error: unknown) => {
-        if (!request.signal.aborted) setFileStatus(friendlyError(error, t('查找文件失败')))
-      })
-    }, 180)
-    return () => { request.abort(); clearTimeout(timer) }
-  }, [project, query])
 
   function updateSkills(next: SkillItem[]) {
     rememberSkills(draftKey, next)
@@ -376,10 +357,6 @@ export function Composer({
     if (id !== 'plan') commands.run(id)
   }
 
-  useEffect(() => {
-    fileList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeFile])
-
   function fillFromHistory(next: string) {
     pendingCaret.current = next.length
     setCaret(next.length)
@@ -397,19 +374,7 @@ export function Composer({
       }
       return
     }
-    if (mention && files.length) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        const delta = event.key === 'ArrowDown' ? 1 : -1
-        setActiveFile((index) => (index + delta + files.length) % files.length)
-        return
-      }
-      if (!event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) {
-        event.preventDefault()
-        if (!event.repeat) selectFile((files[activeFile] ?? files[0]!).path)
-        return
-      }
-    }
+    if (suggestions.onKeyDown(event)) return
     if (slashQuery !== undefined) {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -427,11 +392,6 @@ export function Composer({
         if (!event.repeat) chooseSlash(commandMatches[activeCommand] ?? commandMatches[0]!)
         return
       }
-    }
-    if (event.key === 'Escape' && mention) {
-      event.preventDefault()
-      setCaret(null)
-      return
     }
     if (suggestedText && event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault()
@@ -532,18 +492,7 @@ export function Composer({
           )}
         </div>
       )}
-      {mention && (
-        <div ref={fileList} className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-48 overflow-y-auto">
-          {fileStatus && <div className="px-3 py-2 text-xs text-qn-muted" role="status">{translateMessage(fileStatus)}</div>}
-          {files.map((file, index) => (
-            <button key={file.path} type="button" aria-current={index === activeFile}
-              className={`qn-row qn-popover-row text-sm${index === activeFile ? ' bg-qn-accent/10' : ''}`}
-              onPointerDown={(event) => event.preventDefault()} onClick={() => selectFile(file.path)}>
-              <FileText size={15} className="shrink-0 text-qn-muted" aria-hidden /><span className="min-w-0 truncate" title={file.path}>{file.path}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {suggestions.menu && <div className="absolute inset-x-3 bottom-full z-10">{suggestions.menu}</div>}
       {commandMatches.length > 0 && (
         <div ref={commandList} role="group" aria-label={t('对话命令')}
           className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-72 overflow-y-auto">
@@ -692,6 +641,8 @@ export function Composer({
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
+            {!disabled && !sending && !picking && !imeActive && <DictationButton key={draftKey}
+              onInsert={(value) => onChangeText(appendDictation(text, value))} />}
             {trailing}
             {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
               onChange={(event) => {

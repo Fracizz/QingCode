@@ -1,4 +1,6 @@
-import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Split } from 'lucide-react'
+import { useReadAloud } from '../../../../desktop/src/renderer/src/features/composer/useVoice'
+import { toast } from '../toast'
+import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Split, Square, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { t } from '@qn/codex-client'
@@ -29,6 +31,8 @@ export function MessageActions({ text, onQuote, getPlainText, onEdit, onFork, op
   text: string; onQuote?: (text: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
   open?: boolean; onOpenChange?: (open: boolean) => void; hideTrigger?: boolean
 }) {
+  const speech = useReadAloud(text)
+  useEffect(() => { if (speech?.error) toast(speech.error, { tone: 'error' }) }, [speech?.error])
   const [ownOpen, setOwnOpen] = useState(false)
   const open = controlledOpen ?? ownOpen
   const setOpen = (value: boolean) => { if (onOpenChange) onOpenChange(value); else setOwnOpen(value) }
@@ -46,6 +50,10 @@ export function MessageActions({ text, onQuote, getPlainText, onEdit, onFork, op
     <div className="qn-message-actions" data-reply={getPlainText ? true : undefined}>
       {!hideTrigger && <>
         {hasText && getPlainText && <MessageCopyButton text={text} label={t('复制 Markdown 源文')} className="qn-reply-action" />}
+        {hasText && getPlainText && speech && <Button variant="ghost" className="qn-icon-button qn-reply-action"
+          aria-label={speech.reading ? t('停止朗读') : t('朗读回复')} onClick={() => speech.toggle(getPlainText())}>
+          {speech.reading ? <Square size={13} fill="currentColor" /> : <Volume2 size={16} />}
+        </Button>}
         <Button variant="ghost" className={`qn-icon-button ${getPlainText ? 'qn-reply-action' : 'qn-message-more'}`} aria-label={t('消息操作')}
           aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Ellipsis size={16} aria-hidden /></Button>
       </>}

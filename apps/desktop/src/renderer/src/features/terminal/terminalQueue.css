@@ -1,0 +1,34 @@
+.qn-terminal-queue {
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  max-height: min(9rem, 24vh);
+  overflow-y: auto;
+}
+
+.qn-terminal-queue > div, .qn-terminal-queue button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qn-terminal-queue span {
+  flex: 1;
+  min-width: 0;
+}
+
+.qn-terminal-queue button {
+  justify-content: center;
+  flex: none;
+  cursor: default;
+  color: var(--color-qn-text);
+  min-width: 32px;
+  min-height: 32px;
+  padding-inline: 6px;
+  border-radius: 6px;
+}
+
+.qn-terminal-queue button:disabled { opacity: .48; }
+.qn-terminal-queue button:enabled:hover { background: var(--color-qn-hover); }
+@media (pointer: coarse) {
+  .qn-terminal-queue button { min-height: 40px; min-width: 40px; }
+}

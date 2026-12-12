@@ -1,10 +1,15 @@
 import { attachmentTextPattern, composeAttachmentText, isImagePath } from '@qn/codex-client'
+import type { Annotation } from '../../lib/annotations'
 import { imagePlaceholder, stripAttachmentPlaceholders, type Attachment } from '../../lib/attachments'
 import { formatMention } from '../composer/mentions'
 
 export type TerminalChatAttachment = Attachment & { targetPath: string | null }
 
-export type TerminalChatDraft = { text: string; attachments: TerminalChatAttachment[] }
+export type TerminalChatDraft = {
+  text: string
+  attachments: TerminalChatAttachment[]
+  annotations?: (Annotation & { range: Range })[]
+}
 
 /** 等待上传或发送期间可能删除后重新添加同名文件，只清理本次涉及的标签。 */
 export function removeChatAttachments(current: TerminalChatDraft, removed: readonly TerminalChatAttachment[]): TerminalChatDraft {
@@ -12,6 +17,7 @@ export function removeChatAttachments(current: TerminalChatDraft, removed: reado
   const present = current.attachments.filter((item) => ids.has(item.id))
   if (!present.length) return current
   return {
+    ...current,
     text: stripAttachmentPlaceholders(current.text, present),
     attachments: current.attachments.filter((item) => !ids.has(item.id)),
   }

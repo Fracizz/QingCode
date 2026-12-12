@@ -14,3 +14,8 @@ export function agentLabel(agent: AgentKind): string {
 export function agentPlaceholder(agent: AgentKind): string {
   return t('和 {agent} 一起工作', { agent: agentLabel(agent) })
 }
+
+// agent_unavailable 也用于 piPath 格式错误和进程退出，只识别找不到程序的提示。
+export function isMissingPiExecutable(message: string | null | undefined): boolean {
+  return /^(?:未找到 pi(?: \(|；|$)|pi not found(?: \(|\.|$))/i.test(message?.trim() ?? '')
+}

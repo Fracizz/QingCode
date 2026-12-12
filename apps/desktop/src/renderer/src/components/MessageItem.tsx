@@ -26,8 +26,8 @@ function ReplyTime({ completedAtMs, className }: { completedAtMs: number; classN
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
-function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, onFork }: {
-  id: string; text: string; streaming: boolean; completedAtMs?: number; showStreamingDots?: boolean
+function AgentMessage({ id, text, model, streaming, completedAtMs, showStreamingDots, onFork }: {
+  id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number; showStreamingDots?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
   return (
@@ -36,6 +36,7 @@ function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, o
       <div className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
+      {!streaming && model && <div className="mt-1 break-all text-ui-xs text-qn-muted" dir="ltr">{model}</div>}
       {!streaming && <MessageActions markdown={text} onContinue={onFork?.(id)} />}
     </div>
   )
@@ -48,6 +49,7 @@ export function TurnProgress({ activity, backgroundLabel, waitDeadline }: { acti
   return (
     <FeedbackRow
       message={message}
+      dismissible={false}
       icon={<ThinkingIndicator paused={activity === 'input' || activity === 'pending'} />}
       className="qn-message-activity text-ui leading-6 text-qn-muted"
     />
@@ -97,7 +99,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
         onRewind={item.pending ? undefined : onRewind} />
     case 'agent':
       return item.text.trim()
-        ? <AgentMessage id={item.id} text={item.text} streaming={item.streaming === true}
+        ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
           completedAtMs={replyTimeInSummary ? undefined : item.completedAtMs} showStreamingDots={showStreamingDots} onFork={onFork} />
         : null
     case 'reasoning':

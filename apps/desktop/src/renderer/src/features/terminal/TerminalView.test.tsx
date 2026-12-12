@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from '@codemirror/view'
 import type { TermInfo } from '@qn/protocol'
 import type { TerminalChatState } from '@qn/codex-client'
 import { act } from 'react'
@@ -15,6 +16,7 @@ import { useSettings } from '../settings/settingsStore'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { currentTerminalScope, useTerminalDock } from './dockState'
 import { useAgentTerminals } from './agentTerminals'
+import { TerminalChatPane } from './TerminalChatPane'
 import TerminalView from './TerminalView'
 
 const mounted = vi.hoisted(() => ({ previewFile: null as null | ((location: { path: string }) => void) }))
@@ -42,7 +44,8 @@ const chat = vi.hoisted(() => ({
   setVisible: vi.fn(),
   dispose: vi.fn(),
   earlier: vi.fn(async () => {}),
-  send: vi.fn(async (_text: string, _images?: string[]) => true),
+  send: vi.fn(async (_text: string, _images?: string[], _confirm?: () => void) => true),
+  setPermissionMode: vi.fn(async () => true),
   stop: vi.fn(async () => {}),
   upload: vi.fn(),
   state: null as ((state: TerminalChatState) => void) | null,
@@ -271,7 +274,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     chat.state = receive
     return {
       start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose, stop: chat.stop,
-      send: chat.send, earlier: chat.earlier,
+      send: chat.send, earlier: chat.earlier, setPermissionMode: chat.setPermissionMode,
     }
   })
   chat.upload.mockResolvedValue({ paths: ['/work/image.png', '/work/notes.txt'], skipped: [], pasted: [false, false], sourceIndices: [0, 1] })
@@ -321,7 +324,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(document.activeElement).toBe(input())
     await act(() => chat.state?.(state))
     expect(host.querySelector('strong')?.textContent).toBe('Markdown')
-    await press('加载更早的消息')
+    await press('查看更早消息')
     expect(chat.earlier).toHaveBeenCalledOnce()
 
     const view = host.querySelector<HTMLDivElement>('[aria-label="聊天记录"]')!
@@ -360,12 +363,14 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
 
     await render(false)
     expect(screen()).toBeNull()
+    expect(chat.setVisible).toHaveBeenLastCalledWith(false)
     expect(button('发送').disabled).toBe(true)
     expect(input().value).toBe('保留我的草稿')
     await render(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
     expect(button('发送').disabled).toBe(false)
 
-    expect(input().placeholder).toContain('Claude')
+    expect(input().placeholder).toBe('和 Claude 一起工作，输入 / 使用命令，@ 引用文件')
     expect(host.querySelector('.qn-composer-surface')).toBeTruthy()
     const files = host.querySelector<HTMLInputElement>('input[type="file"]')!
     Object.defineProperty(files, 'files', { configurable: true, value: [new File(['p'], 'image.png', { type: 'image/png' }), new File(['n'], 'notes.txt')] })
@@ -377,7 +382,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.send).not.toHaveBeenCalled()
     chat.send.mockResolvedValueOnce(false)
     await press('发送')
-    expect(chat.send).toHaveBeenLastCalledWith(expect.stringContaining('保留我的草稿 [image.png] @/work/notes.txt'), ['/work/image.png'])
+    expect(chat.send).toHaveBeenLastCalledWith(expect.stringContaining('保留我的草稿 [image.png] @/work/notes.txt'), ['/work/image.png'], expect.any(Function))
     expect(input().value).toBe('保留我的草稿 [image.png] [notes.txt]')
     await press('发送')
     expect(input().value).toBe('')
@@ -387,7 +392,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     chat.upload.mockResolvedValueOnce({ paths: ['/work/my notes.txt'], skipped: [], pasted: [false], sourceIndices: [0] })
     await act(() => files.dispatchEvent(new Event('change', { bubbles: true })))
     await press('发送')
-    expect(chat.send).toHaveBeenLastCalledWith('@"/work/my notes.txt"', undefined)
+    expect(chat.send).toHaveBeenLastCalledWith('@"/work/my notes.txt"', undefined, expect.any(Function))
 
     await act(() => chat.state?.({ ...state, working: true }))
     await act(() => useComposerShortcuts.setState({ shortcuts: [
@@ -412,8 +417,11 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await act(() => chat.state?.(state))
     await press('聊天')
     await press('发送')
-    expect(chat.send).toHaveBeenLastCalledWith('检查改动', undefined)
+    expect(chat.send).toHaveBeenLastCalledWith('检查改动', undefined, expect.any(Function))
+    chat.send.mockResolvedValueOnce(false)
     await press('检查 · 发送')
+    expect(input().value).toBe('检查改动')
+    await act(() => chat.send.mock.calls.at(-1)![2]!())
     expect(input().value).toBe('')
     await press('压缩对话 · 填入文字')
     expect(input().value).toBe('/compact')
@@ -433,22 +441,62 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       chat.state?.({ ...state, model: 'claude-custom-v2', modelIds: true })
     })
     expect(button('切换模型').textContent).toBe('工作模型')
-    const openModels = () => act(() => button('切换模型').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+    const openModels = () => press('切换模型')
     const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    const modelOptions = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="模型"] [role="option"]')]
+    const modelAction = (name: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === name)!
     await openModels()
-    expect(menuItems().map((item) => item.textContent)).toEqual(['Sonnet', '工作模型', '在终端中选择模型'])
-    await act(() => menuItems()[1]!.click())
+    expect(modelOptions().map((item) => item.textContent)).toEqual(['Sonnet', '工作模型'])
+    expect(modelOptions()[1]?.getAttribute('aria-selected')).toBe('true')
+    expect(modelAction('在终端中选择模型')).toBeTruthy()
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索模型"]')!
+    expect(search).toBeTruthy()
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'custom-v2')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(modelOptions().map((item) => item.textContent)).toEqual(['工作模型'])
+    await act(() => modelOptions()[0]!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/model Gateway/Model-V2[1m]')
     await press('收起终端')
     await act(() => chat.state?.(state))
     expect(button('切换模型').textContent).toBe('模型')
-    await act(() => button('切换模型').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
-    expect(menuItems().map((item) => item.textContent)).toEqual(['Sonnet', '在终端中选择模型'])
-    const model = menuItems()[0]
+    await openModels()
+    expect(modelOptions().map((item) => item.textContent)).toEqual(['Sonnet'])
+    const model = modelOptions()[0]
     await act(() => model!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
     await press('收起终端')
-    await press('权限设置')
+    await act(() => chat.state?.({ ...state, effortPicker: true }))
+    await openModels()
+    await act(() => modelAction('在终端中调整思考强度').click())
+    expect(chat.send).toHaveBeenLastCalledWith('/effort')
+    await press('收起终端')
+    await act(() => chat.state?.({ ...state, permissionMode: 'auto', canCyclePermission: true }))
+    const openPermissions = () => act(() => button('权限设置').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+    await openPermissions()
+    expect(menuItems().map((item) => item.textContent)).toEqual(['请求批准', '自动接受编辑', '计划模式', '替我批准', '管理权限规则'])
+    expect(menuItems().every((item) => item.querySelector('svg'))).toBe(true)
+    const selected = menuItems().find((item) => item.getAttribute('aria-current'))
+    expect(selected?.textContent).toBe('替我批准')
+    expect(selected?.querySelector('.text-qn-accent')).toBeTruthy()
+    expect(selected?.querySelector('.text-qn-warn')).toBeTruthy()
+    expect(button('权限设置').dataset.tone).toBe('warn')
+    await act(() => menuItems().find((item) => item.textContent === '计划模式')!.click())
+    expect(chat.setPermissionMode).toHaveBeenCalledExactlyOnceWith('plan')
+    expect(host.textContent).not.toContain('终端命令')
+    await act(() => chat.state?.({ ...state, sending: true, permissionTarget: 'plan' }))
+    expect(host.textContent).toContain('正在切换到「计划模式」')
+    expect(button('权限设置').disabled).toBe(true)
+    await act(() => chat.state?.({ ...state, permissionMode: 'plan', canCyclePermission: true }))
+    expect(button('权限设置').getAttribute('aria-description')).toContain('计划模式')
+    expect(button('权限设置').dataset.tone).toBe('accent')
+    chat.send.mockResolvedValueOnce(false)
+    await openPermissions()
+    await act(() => menuItems().find((item) => item.textContent === '管理权限规则')!.click())
+    expect(host.textContent).not.toContain('终端命令')
+    await openPermissions()
+    await act(() => menuItems().find((item) => item.textContent === '管理权限规则')!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/permissions')
     await press('收起终端')
     const previousState = chat.state
@@ -469,6 +517,104 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     useComposerShortcuts.setState({ shortcuts })
     host.remove()
     actions.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息发送，迟到回执不覆盖新草稿', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(40, 100, 140, 20)] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'history', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [{ kind: 'agent', id: 'reply', text: '**原文**', streaming: false }],
+    loading: false, hasEarlier: true, sending: false, working: false, blocked: false, writable: true,
+    error: null, notice: null,
+  }
+  const send = vi.fn(async (_text: string, _images?: string[], _confirm?: () => void) => false)
+  const earlier = vi.fn<() => Promise<void>>()
+  chat.create.mockImplementationOnce((_rpc, _screen, receive: (next: TerminalChatState) => void) => {
+    chat.state = receive
+    return { start: () => receive(state), send, earlier, dispose: vi.fn() }
+  })
+  const button = (label: string) => [...host.querySelectorAll('button')]
+    .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)!
+  const press = (label: string) => act(() => button(label).click())
+  try {
+    await act(() => root.render(
+      <TooltipProvider>
+        <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+          visible focused ready ptyWritable screen={() => []} onShowTerminal={vi.fn()} inline={false}
+          onCommand={vi.fn()} onBlocked={vi.fn()} />
+      </TooltipProvider>,
+    ))
+    const field = host.querySelector<HTMLElement>('.cm-content')!
+    const editor = EditorView.findFromDOM(field)!
+    const type = (insert: string) => act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert } }))
+    const scroll = host.querySelector<HTMLElement>('[aria-label="聊天记录"]')!
+    const row = host.querySelector<HTMLElement>('[data-chat-entry="reply"]')!
+    Object.defineProperties(scroll, { clientWidth: { value: 480 }, clientHeight: { value: 300 }, scrollHeight: { value: 820 } })
+    let top = 52
+    row.getBoundingClientRect = () => new DOMRect(0, top, 320, 100)
+    let finish!: () => void
+    earlier.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve }))
+    await press('查看更早消息')
+    expect(button('正在加载更早消息…').disabled).toBe(true)
+    await act(() => {
+      top += 350
+      chat.state?.({ ...state, hasEarlier: false, items: [{ kind: 'user', text: '上一页', id: 'older' }, ...state.items] })
+      finish()
+    })
+    expect(scroll.scrollTop).toBe(350)
+    expect(button('回到底部')).toBeDefined()
+    const source = row.querySelector('strong')!
+    for (let element: HTMLElement | null = source; element && element !== scroll; element = element.parentElement) {
+      element.style.overflowX = element.style.overflowY = 'visible'
+    }
+    const selection = document.createRange()
+    selection.selectNodeContents(source)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(selection)
+    await act(() => source.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+    expect(button('在侧边聊天中提问')).toBeUndefined()
+    await press('添加到对话')
+    const comment = host.querySelector<HTMLInputElement>('[data-qn-selection] input')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(comment, '请解释')
+      comment.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => comment.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(document.activeElement).toBe(field)
+    expect(button('发送').disabled).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    await type('具体原因')
+    await press('发送')
+    expect(send).toHaveBeenCalledExactlyOnceWith('> 原文\n请解释\n\n具体原因', undefined, expect.any(Function))
+    expect(host.textContent).toContain('1 条注释')
+    await type('新草稿')
+    await act(() => send.mock.calls[0]![2]!())
+    expect(editor.state.doc.toString()).toBe('新草稿')
+    expect(host.textContent).toContain('1 条注释')
+    await type('')
+    await press('发送')
+    expect(send).toHaveBeenLastCalledWith('> 原文\n请解释', undefined, expect.any(Function))
+    await act(() => send.mock.calls[1]![2]!())
+    expect(host.textContent).not.toContain('1 条注释')
+    expect(scroll.scrollTop).toBe(350)
+    expect(send).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    document.getSelection()?.removeAllRanges()
+    if (originalRects) Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
     vi.unstubAllGlobals()
   }
 })

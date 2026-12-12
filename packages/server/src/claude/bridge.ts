@@ -103,6 +103,8 @@ export const CLAUDE_CHAT_UNAVAILABLE = 'Claude 只能在终端中使用。'
 export const UNAVAILABLE = { code: -32021, data: 'chat_unavailable', message: CLAUDE_CHAT_UNAVAILABLE }
 
 export function metadataMethod(method: string, params: Json): boolean {
+  // 归档只更新目标机上的 QingCode 标记，不改写 Claude 会话，也无需启用 SDK 对话。
+  if (method === 'thread/archive' || method === 'thread/unarchive') return true
   return method === 'model/list' || method === 'thread/list' || method === 'account/read' ||
     method === 'account/rateLimits/read' || method === 'qingcode/claude/quota/read' ||
     (method === 'thread/read' && params.includeTurns === false && params.qingcodeStoragePathOnly === true)

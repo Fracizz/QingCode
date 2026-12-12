@@ -316,6 +316,7 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   }
   if (row.type !== 'assistant' || row.isMeta === true || row.isSynthetic === true || message?.model === '<synthetic>') return []
   const messageId = identifier(message?.id)
+  const model = string(message?.model)
   return content.flatMap((block, index): TerminalTranscriptEntry[] => {
     const blockId = `${id}:block:${index}`
     if (block.type === 'tool_use') {
@@ -326,6 +327,7 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     const visible = text ? clip(visibleText(text)) : ''
     if (!visible.trim()) return []
     return [{ id: blockId, kind: block.type === 'thinking' ? 'thinking' : 'assistant', text: visible,
+      ...(block.type === 'text' && model && isTerminalModelId(model) ? { model } : {}),
       ...(messageId ? { messageId } : {}) }]
   })
 }

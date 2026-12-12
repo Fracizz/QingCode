@@ -65,7 +65,7 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
           seenBlocks.add(key)
         }
         items.push(entry.kind === 'assistant'
-          ? { kind: 'agent', id: entry.id, text: entry.text, streaming: false }
+          ? { kind: 'agent', id: entry.id, text: entry.text, streaming: false, ...(entry.model ? { model: entry.model } : {}) }
           : { kind: 'reasoning', id: entry.id, summary: entry.text, streaming: false })
         break
       }

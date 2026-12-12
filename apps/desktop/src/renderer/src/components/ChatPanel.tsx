@@ -1,8 +1,11 @@
+import { ChatLibrary } from '../features/composer/ChatLibrary'
+import { appendLibraryQuote } from '@qn/codex-client'
+import { ChatFind } from './ChatFind'
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
-  currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t, translateMessage,
+  currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t,
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
@@ -33,6 +36,7 @@ import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
+import { FeedbackRow } from './FeedbackRow'
 import { MissingThreadNote } from './MissingThreadNote'
 import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
@@ -325,7 +329,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return <>
-    <main
+    <main data-chat-find-scope=""
       className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
     >
@@ -338,6 +342,10 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         </div>
       )}
 
+      <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
+        tools={<ChatLibrary key={draftKey} targetId={currentTargetId} cwd={currentCwd} items={items}
+          onInsert={terminalLock || editing || confirmingCurrentThread ? undefined : (quote) => setDraft(appendLibraryQuote(draft, quote))} />}
+        cursor={view?.historyCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
       <div ref={messageArea} className="relative flex min-h-12 flex-1">
         <SelectionLayer
           containerRef={scrollRef}
@@ -353,18 +361,18 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           }}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {currentTargetId && showTargetNote && <ChatTargetNote targetId={currentTargetId} onConnect={onConnect} />}
-            {targetState === 'ready' && openError && (
-              <div className="mb-3">
-                <ErrorNote
-                  message={openError}
-                  onRetry={() => {
-                    if (currentTargetId) {
-                      void ensureOpen(currentTargetId, currentAgent).then(() => void refreshThreads())
-                    }
-                  }}
-                />
-              </div>
+            {currentTargetId && showTargetNote && <ChatTargetNote key={currentTargetId} targetId={currentTargetId} onConnect={onConnect} />}
+            {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
+              <ErrorNote
+                key={sessionId}
+                className="mb-3"
+                message={openError}
+                onRetry={() => {
+                  if (currentTargetId) {
+                    void ensureOpen(currentTargetId, currentAgent).then(() => void refreshThreads())
+                  }
+                }}
+              />
             )}
             <MissingThreadNote />
             {isDraft && empty ? (
@@ -382,7 +390,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
                     {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
                   </ChatHistoryButton>
                 )}
-                {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
+                {historyError && <ErrorNote key={chatKey} message={historyError} variant="compact" />}
                 <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
                   replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
@@ -396,9 +404,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
               </div>
             )}
             {showCurrentError && (
-              <div className="mt-4" data-chat-attention="turn-error" tabIndex={-1}>
-                <TurnErrorNote error={turnError} retrying={running} retry={view?.retry} />
-              </div>
+              <TurnErrorNote key={chatKey} attention error={turnError} retrying={running} retry={view?.retry} />
             )}
           </div>
         </SelectionLayer>
@@ -410,6 +416,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           : renderDeliveryCard())}
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
+      </ChatFind>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
       <div className="qn-scroll min-h-0 overflow-y-auto" inert={confirmingCurrentThread}>
@@ -432,7 +439,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
       </div>
       {commandMessage && !activeCommand && (
-        <div role="status" className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`}>{commandMessage}</div>
+        <FeedbackRow key={`command:${draftKey}`} message={commandMessage} className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`} />
       )}
       {terminalLock && currentTargetId && currentCwd && currentThreadId && (
         <div className={`mx-auto w-full ${contentWidthClassName} px-4`}>

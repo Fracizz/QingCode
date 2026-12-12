@@ -42,8 +42,8 @@ export async function projectRpc<T>(project: Pick<Project, 'id' | 'targetId'>, m
   }
 }
 
-export async function suggestFiles(project: Project, query: string, signal?: AbortSignal): Promise<ProjectFile[]> {
-  return (await projectRpc<ProjectFiles>(project, 'mobile.files.search', { query, limit: 8 }, undefined, signal)).entries
+export async function suggestFiles(project: Project, query: string, signal?: AbortSignal, desktopId?: string): Promise<ProjectFile[]> {
+  return (await projectRpc<ProjectFiles>(project, 'mobile.files.search', { query, limit: 8 }, desktopId, signal)).entries
 }
 
 export function sandboxDownloadLocation(targetId: string, filePath: string): { project: Project; path: string } | null {

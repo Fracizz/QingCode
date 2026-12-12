@@ -3,6 +3,8 @@
  * vendor/codex-protocol 是只读生成物，这里按它的字段名构造最小可用对象，
  * 额外的 itemId 等字段是给 @qn/codex-client reducer 定位用的，客户端会忽略未知字段。
  */
+import { isTerminalModelId } from '@qn/protocol'
+
 export type Json = Record<string, unknown>
 export type V2Item = Json
 
@@ -111,9 +113,10 @@ export function userMessageContentItem(id: string, content: Json[], clientId: st
   return { type: 'userMessage', id, clientId, content }
 }
 
-export function agentMessageItem(id: string, value: string): V2Item {
+export function agentMessageItem(id: string, value: string, model?: unknown): V2Item {
   return {
     type: 'agentMessage',
+    ...(typeof model === 'string' && isTerminalModelId(model) ? { model } : {}),
     id,
     text: value,
     phase: null,

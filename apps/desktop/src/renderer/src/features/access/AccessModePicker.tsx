@@ -1,10 +1,8 @@
 import { useRef, useState } from 'react'
-import { Check } from 'lucide-react'
-import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from '../../components/primitives'
 import { Modal } from '../../components/ui'
 import type { AgentKind } from '../../../../shared/backendApi'
 import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccessSelection } from '@qn/codex-client'
-import { ACCESS_MODE_ICONS } from './accessIcons'
+import { AccessMenu, AccessMenuItem } from './AccessMenu'
 
 export function AccessModePicker({
   agent, mode, inheritedMode, supported, disabled, deferred = false, lockedReason, onChange,
@@ -29,8 +27,6 @@ export function AccessModePicker({
   const current = effectiveMode === 'plan' ? planAccessOption : available.find((option) => option.mode === effectiveMode)
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
-  // 完全访问用划掉的盾牌和警示色提示没有沙箱限制。
-  const Icon = ACCESS_MODE_ICONS[current.mode]
   const label = lockedReason
     ? t('{mode}（{reason}）', { mode: current.label, reason: lockedReason })
     : mode === 'inherit' ? t('{mode}（跟随总控）', { mode: current.label }) : current.label
@@ -40,59 +36,30 @@ export function AccessModePicker({
 
   return (
     <>
-      <Menu>
-        {/* 仅显示图标节省输入区空间，完整模式名放在悬停提示和无障碍标签里。 */}
-        <Tip label={tip} align="start">
-          <MenuTrigger asChild>
-            <button
-              ref={trigger}
-              type="button"
-              aria-label={tip}
-              disabled={disabled || Boolean(lockedReason)}
-              data-tone={current.warning ? 'danger' : effectiveMode === 'plan' ? 'accent' : effectiveMode !== 'default' ? 'warn' : 'muted'}
-              className="qn-composer-control inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
-            >
-              <Icon size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-            </button>
-          </MenuTrigger>
-        </Tip>
-        <MenuContent
-          side="top"
-          align="start"
-          className="qn-chat-float qn-scroll max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto overscroll-contain"
-          aria-label={t('访问模式')}
-          onCloseAutoFocus={(event) => {
-            if (!openingConfirmation.current) return
-            // 焦点交给确认框，避免菜单关闭时把它抢回去。
-            event.preventDefault()
-            openingConfirmation.current = false
-          }}
-        >
-          {available.map((option) => {
-            // 选中与总控相同的档位即恢复跟随总控，菜单只保留三档。
-            const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
-            const OptionIcon = ACCESS_MODE_ICONS[option.mode]
-            const selected = effectiveMode === option.mode
-            return (
-              <MenuItem
-                key={option.mode}
-                icon={<OptionIcon size={16} aria-hidden className={option.mode === 'auto' ? 'text-qn-warn' : undefined} />}
-                hint={selected && <Check size={14} aria-hidden className="text-qn-accent" />}
-                aria-current={selected || undefined}
-                danger={Boolean(option.warning)}
-                disabled={!supported && option.mode !== 'default'}
-                onSelect={() => {
-                  if (next === mode) return
-                  if (next !== 'inherit' && option.warning) {
-                    openingConfirmation.current = true
-                    setConfirm(option.mode)
-                  } else onChange(next)
-                }}
-              >{option.label}</MenuItem>
-            )
-          })}
-        </MenuContent>
-      </Menu>
+      <AccessMenu mode={current.mode} tip={tip} trigger={trigger} disabled={disabled || Boolean(lockedReason)}
+        onCloseAutoFocus={(event) => {
+          if (!openingConfirmation.current) return
+          // 焦点交给确认框，避免菜单关闭时把它抢回去。
+          event.preventDefault()
+          openingConfirmation.current = false
+        }}>
+        {available.map((option) => {
+          // 选中与总控相同的档位即恢复跟随总控，菜单只保留三档。
+          const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
+          return (
+            <AccessMenuItem key={option.mode} mode={option.mode} selected={effectiveMode === option.mode}
+              disabled={!supported && option.mode !== 'default'}
+              onSelect={() => {
+                if (next === mode) return
+                if (next !== 'inherit' && option.warning) {
+                  openingConfirmation.current = true
+                  setConfirm(option.mode)
+                } else onChange(next)
+              }}
+            >{option.label}</AccessMenuItem>
+          )
+        })}
+      </AccessMenu>
       {pending?.warning && (
         <Modal
           title={t('启用{mode}？', { mode: pending.label })}

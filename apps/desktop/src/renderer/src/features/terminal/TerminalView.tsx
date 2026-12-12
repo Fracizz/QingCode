@@ -1,6 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, ScanText, Search, SquarePen, X } from 'lucide-react'
+import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, MessagesSquare, ScanText, Search, SquarePen, SquareTerminal, Workflow, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -318,7 +318,9 @@ export default function TerminalView({
           <ContextMenuContent aria-label={t('Claude 对话模式')} collisionPadding={8} onCloseAutoFocus={(event) => event.preventDefault()}>
             {(['terminal', 'chat', 'sdk'] as const).map((view) => (
               <ContextMenuItem key={view} disabled={!settingsLoaded || view === preferredView}
-                icon={view === preferredView ? <Check size={14} /> : undefined}
+                icon={view === 'terminal' ? <SquareTerminal size={16} /> : view === 'chat' ? <MessagesSquare size={16} /> : <Workflow size={16} />}
+                aria-current={view === preferredView || undefined}
+                hint={view === preferredView && <Check size={14} aria-hidden className="text-qn-accent" />}
                 onSelect={() => void useSettings.getState().update({ agents: { [targetId]: { [agent.kind]: { terminalView: view } } } })}>
                 {view === 'sdk' ? t('默认使用 SDK 对话') : view === 'chat' ? t('默认打开聊天视图') : t('默认打开终端视图')}
               </ContextMenuItem>

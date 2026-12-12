@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { formatMention, t } from '@qn/codex-client'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
@@ -163,7 +163,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       if (destination && (paths.length || images.length)) {
         destination.setDraft((current) => ({
           // 文件引用可以作为首行，避免 POSIX 绝对路径被当成斜杠命令。
-          text: [current.text, ...paths.map((path) => `@${path}`)].filter(Boolean).join('\n'),
+          text: [current.text, ...paths.map(formatMention)].filter(Boolean).join('\n'),
           images: [...current.images, ...images],
         }))
       } else if (paths.length) {

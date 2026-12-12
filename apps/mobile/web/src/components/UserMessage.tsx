@@ -1,3 +1,4 @@
+import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
@@ -127,7 +128,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
                   <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">
