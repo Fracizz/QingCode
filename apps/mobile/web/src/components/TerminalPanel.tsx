@@ -162,7 +162,7 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const chatSessionId = selected?.terminalChat && selectedAgent?.sessionId
     && isAgentKind(selectedAgent.kind) && AGENT_CAPABILITIES[selectedAgent.kind].terminalChat ? selectedAgent.sessionId : undefined
   const chatKey = chatSessionId && selected ? JSON.stringify([selected.termId, chatSessionId]) : undefined
-  const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView) ?? 'terminal' : 'terminal'
+  const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'
   const chooseView = (view: TerminalView | 'unsupported') => {
     if (chatKey) setChatViews((current) => ({ ...current, [chatKey]: view }))

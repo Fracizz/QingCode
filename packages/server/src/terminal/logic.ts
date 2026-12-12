@@ -1,6 +1,7 @@
 // 纯逻辑：term.* 参数校验、环境变量组装、后端选择、控制通道编解码。不碰任何 IO。
 import path from 'node:path'
 import type { TermAgentLaunch, WorkspaceErrorCode } from '@qn/protocol'
+import type { TermPrewarmParams } from '@qn/protocol/src/workspace'
 import type { TermBackend, TermBackendPreference, TermErrorCode } from './types'
 import { WorkspaceError } from '../workspace/registry'
 import { fromWindowsSftpPath } from '../workspace/paths'
@@ -167,11 +168,7 @@ export function parseOpenParams(
   }
 }
 
-export interface PrewarmRequest {
-  cwd: string
-  shell: boolean
-  agents: TermAgentLaunch[]
-}
+export type PrewarmRequest = Extract<TermPrewarmParams, { cwd: string }>
 
 const MAX_PREWARM_AGENTS = 8
 
@@ -179,8 +176,7 @@ const MAX_PREWARM_AGENTS = 8
 export function parsePrewarmParams(
   p: Record<string, unknown>,
   platform: NodeJS.Platform = process.platform,
-): PrewarmRequest {
-  const cwd = parseCwd(p, platform, 'term.prewarm 需要绝对路径 cwd')
+): TermPrewarmParams {
   if (typeof p.shell !== 'boolean') throw paramsError('term.prewarm 的 shell 必须是布尔值')
   if (!Array.isArray(p.agents) || p.agents.length > MAX_PREWARM_AGENTS) {
     throw paramsError('term.prewarm 的 agents 必须是最多 8 项的数组')
@@ -193,6 +189,13 @@ export function parsePrewarmParams(
     }
     return launch
   })
+  if (p.scope === 'connection') {
+    if (p.cwd !== undefined || p.shell || agents.length > 1 || agents.some((agent) => agent.kind !== 'claude')) {
+      throw paramsError('连接预热只允许一个 Claude，不能指定项目或 Shell')
+    }
+    return { scope: 'connection', shell: false, agents }
+  }
+  const cwd = parseCwd(p, platform, 'term.prewarm 需要绝对路径 cwd')
   return { cwd, shell: p.shell, agents }
 }
 

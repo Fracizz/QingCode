@@ -3,7 +3,7 @@
 import { AGENT_CAPABILITIES, terminalForkTitle } from '@qn/codex-client'
 import type { TermAgentLaunch } from '@qn/protocol'
 import { create } from 'zustand'
-import { agentConversationMode, type MobileAgentSettings } from './agents'
+import { mobileChatEnabled, agentConversationMode, type MobileAgentSettings } from './agents'
 import type { AgentKind, Project } from './types'
 
 export type MobileTerminalLaunch = Omit<TermAgentLaunch, 'runtime'>
@@ -36,7 +36,7 @@ export function closeTerminalLaunch(): void {
  * unavailable 表示 Agent 只在终端运行（如 Claude），但电脑版本过旧或未开启手机终端，无法新建。
  */
 export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' | 'fallback' | 'unavailable' {
-  const chat = AGENT_CAPABILITIES[agent].chat
+  const chat = mobileChatEnabled(settings, targetId, agent)
   if (agentConversationMode(settings, targetId, agent) !== 'terminal') return chat ? 'chat' : 'unavailable'
   if (settings?.terminalEnabled === false) return chat ? 'fallback' : 'unavailable'
   return 'terminal'

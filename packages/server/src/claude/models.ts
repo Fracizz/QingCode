@@ -1,10 +1,38 @@
-import { scalarText, type Json } from '../agentV2'
+/**
+ * Claude 模型/推理强度 → Codex v2 model/list 与 turn/start 覆盖项的纯映射。
+ * 模型 id 一律原样交给 Claude 自身解析（别名或 SDK 的 ModelInfo.value）；这里不读取账号/
+ * 环境配置、不为了列模型启动会话，也不声明 Claude 没有的 serviceTier「快速」能力。
+ */
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number]
 
 /** 别名：交给 Claude 自己解析为账号当前默认模型。 */
 export const DEFAULT_MODEL = 'default'
+
+export interface ClaudeSettings {
+  /** null = 不覆盖，沿用 Claude 自身配置。 */
+  model: string | null
+  effort: ClaudeEffort | null
+}
+
+export const NO_OVERRIDES: ClaudeSettings = { model: null, effort: null }
+
+export interface SettingsDiff {
+  model?: string | null
+  effort?: ClaudeEffort | null
+}
+
+export interface QueryOverrides {
+  model?: string
+  effort?: ClaudeEffort
+}
+
+export interface ThreadModelConfig {
+  model: string | null
+  reasoningEffort: string | null
+}
 
 const ALIAS_NOTE = '别名，由 Claude 自身配置解析'
 
@@ -38,6 +66,7 @@ function defaultEffort(options: Json[]): string | null {
 /** 按 vendor/codex-protocol/ts/v2/Model.ts 补齐必填字段；缺能力一律为空/ null。 */
 function v2Model(fields: {
   id: string
+  resolvedModel?: string | null
   displayName: string
   description: string
   isDefault: boolean
@@ -46,6 +75,7 @@ function v2Model(fields: {
   return {
     id: fields.id,
     model: fields.id,
+    ...(fields.resolvedModel !== undefined ? { resolvedModel: fields.resolvedModel } : {}),
     upgrade: null,
     upgradeInfo: null,
     availabilityNux: null,
@@ -81,4 +111,75 @@ export function staticModelList(): Json {
     ),
     nextCursor: null,
   }
+}
+
+/** Query.supportedModels() 的结果 → v2 model/list；没有有效条目时返回 null 让调用方回退别名。 */
+export function supportedModelList(infos: unknown): Json | null {
+  const entries = Array.isArray(infos) ? infos : []
+  const hasDefault = entries.some((entry) => scalarText(asRecord(entry)?.value) === DEFAULT_MODEL)
+  const data: Json[] = []
+  let assignedDefault = hasDefault
+  for (const raw of entries) {
+    const info = asRecord(raw)
+    const id = scalarText(info?.value)
+    if (!info || !id) continue
+    const levels = Array.isArray(info.supportedEffortLevels)
+      ? info.supportedEffortLevels
+      : info.supportsEffort === true
+        ? [...CLAUDE_EFFORTS]
+        : []
+    const isDefault = hasDefault ? id === DEFAULT_MODEL : !assignedDefault
+    if (isDefault) assignedDefault = true
+    // SDK 的显示名用于列表，解析后的完整 ID 单独用于搜索。
+    data.push(
+      v2Model({
+        id,
+        resolvedModel: scalarText(info.resolvedModel) || null,
+        displayName: scalarText(info.displayName) || id,
+        description: scalarText(info.description),
+        isDefault,
+        efforts: effortOptions(levels),
+      }),
+    )
+  }
+  return data.length > 0 ? { data, nextCursor: null } : null
+}
+
+/**
+ * turn/start 的覆盖项是「本次及之后生效」，未给的字段沿用会话当前设置。
+ * serviceTier 是 Codex 的「快速」，Claude 不支持，显式忽略而不伪造权限/档位。
+ */
+export function parseOverrides(params: Json, current: ClaudeSettings = NO_OVERRIDES): ClaudeSettings {
+  let model = current.model
+  if (typeof params.model === 'string' && params.model.trim()) {
+    const value = params.model.trim()
+    model = value === DEFAULT_MODEL ? null : value
+  } else if (params.model === null) {
+    model = null
+  }
+  return {
+    model,
+    effort: isEffort(params.effort) ? params.effort : current.effort,
+  }
+}
+
+/** 已生效设置 → 需要 setModel / applyFlagSettings 补发的差异；null 表示无变化。 */
+export function settingsDiff(current: ClaudeSettings, next: ClaudeSettings): SettingsDiff | null {
+  const diff: SettingsDiff = {}
+  if (next.model !== current.model) diff.model = next.model
+  if (next.effort !== current.effort) diff.effort = next.effort
+  return Object.keys(diff).length > 0 ? diff : null
+}
+
+/** 新 query 的 options.model / options.effort；null 表示不传，由 Claude 自身配置决定。 */
+export function queryOverrides(settings: ClaudeSettings): QueryOverrides {
+  return {
+    ...(settings.model ? { model: settings.model } : {}),
+    ...(settings.effort ? { effort: settings.effort } : {}),
+  }
+}
+
+/** Thread / thread/start / turn/started 等 v2 形状里的当前配置字段。 */
+export function threadModelConfig(settings: ClaudeSettings): ThreadModelConfig {
+  return { model: settings.model, reasoningEffort: settings.effort }
 }

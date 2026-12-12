@@ -173,6 +173,9 @@ describe('手机项目终端预热', () => {
   it('按连接开关声明 Shell 与默认走终端的 Agent，runtime 与手机 term.open 一致', async () => {
     const { mobilePrewarmDeclaration } = await import('./terminals')
     expect(mobilePrewarmDeclaration({}, 't1', '/work')).toBeNull()
+    expect(mobilePrewarmDeclaration({
+      terminalPrewarm: { t1: true }, agents: { t1: { claude: { terminalView: 'sdk' } } },
+    }, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [] })
     expect(mobilePrewarmDeclaration({ terminalPrewarm: { t2: true } }, 't1', '/work')).toBeNull()
     expect(mobilePrewarmDeclaration({ terminalPrewarm: { t1: true } }, 't1', '/work'))
       .toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'claude' }] })

@@ -33,12 +33,11 @@ import { createCodexTurns } from './codexTurns'
 import { createCodexRevision } from './codexRevisions'
 
 export function createCodexSending({ get, set }: CodexStore, {
-  sessions, threads, sides, changingParentThreads, submitting,
+  sessions, threads, sides, submitting,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'flushDeltas' | 'patchSession' | 'sessionFor'>
   threads: Pick<ReturnType<typeof createCodexThreads>, 'checkingCachedHistory' | 'refreshThreadListsFor' | 'rememberLocalThread' | 'threadNavigationToken'>
   sides: Pick<ReturnType<typeof createCodexSideChats>, 'dropSide' | 'patchSide' | 'sideHasWork'>
-  changingParentThreads: Set<string>
   submitting: Set<string>
 }) {
   const { configDirFor, ensureOpen, flushDeltas, patchSession, sessionFor } = sessions
@@ -145,8 +144,8 @@ export function createCodexSending({ get, set }: CodexStore, {
 
   async function flushPending(chat: ChatAddress, retry = false): Promise<void> {
     const key = pendingSendKey(chat)
-    if (changingParentThreads.has(key)) return
     const state = get()
+    if (state.threadChanges.has(key)) return
     if (isOpeningChat(state, chat) || checkingCachedHistory(chat)) return
     if (Object.values(state.sideChats).some((side) => !side.forked && side.expired && side.targetId === chat.targetId &&
       side.agent === chat.agent && side.threadId === chat.threadId)) return
@@ -215,7 +214,7 @@ export function createCodexSending({ get, set }: CodexStore, {
   const actions: Pick<CodexState, 'send' | 'sendRevision' | 'removePendingSend' | 'retryPendingSend' | 'holdPendingSend' |
     'editPendingSend' | 'steerPendingSend' | 'interruptPendingSend' | 'sendPendingInNewThread' | 'compactConversation'> = {
     sendRevision: createCodexRevision({ get, set }, {
-      sessions, threads, turns, patchSide, changingParentThreads, submitting, updatePending, nextQueueId: () => ++nextPendingId, flushPending,
+      sessions, threads, turns, patchSide, submitting, updatePending, nextQueueId: () => ++nextPendingId, flushPending,
     }),
     send: async (text, options) => {
       const trimmed = text.trim()
@@ -223,7 +222,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const context = get()
       if (userInput.length === 0 || context.sending) return false
       const side = options?.sideKey ? context.sideChats[options.sideKey] : undefined
-      if (options?.sideKey && (!side || side.expired || side.ending || changingParentThreads.has(pendingSendKey(parentAddress(side))))) return false
+      if (options?.sideKey && (!side || side.expired || side.ending || context.threadChanges.has(pendingSendKey(parentAddress(side))))) return false
       const targetId = options?.targetId ?? context.currentTargetId
       if (!targetId) {
         set({ error: t('请先选择目标') })
@@ -271,7 +270,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         report(sizeProblem)
         return false
       }
-      if (chatKey && changingParentThreads.has(chatKey)) {
+      if (chatKey && context.threadChanges.has(chatKey)) {
         report(t('正在更新该对话，请稍后重试'))
         return false
       }
@@ -585,7 +584,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const view = session?.state.threads[chat.threadId]
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
       if (!session?.opened || view?.status !== 'running' || !item || item.compact || item.sending || state.compacting[key] ||
-        submitting.has(key) || holdingPending.has(id) || changingParentThreads.has(key)) return false
+        submitting.has(key) || holdingPending.has(id) || state.threadChanges.has(key)) return false
       if (session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) return false
       const turnId = view.activeTurnId
       if (!turnId) {
@@ -633,7 +632,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
       const branching = isPendingBranch(mode)
       if ((branching && !canContinueQueued(chat.agent)) || !item || item.compact || item.sending ||
-        submitting.has(key) || holdingPending.has(id) || changingParentThreads.has(key)) return false
+        submitting.has(key) || holdingPending.has(id) || state.threadChanges.has(key)) return false
       if (!session?.opened) {
         updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, error: t('连接未就绪，请重新连接后再试') } : entry))
         return false
@@ -785,7 +784,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         report(t('当前目标服务不支持填写压缩重点'))
         return false
       }
-      if (changingParentThreads.has(chatKey) || (side && changingParentThreads.has(pendingSendKey(parentAddress(side))))) {
+      if (initial.threadChanges.has(chatKey) || (side && initial.threadChanges.has(pendingSendKey(parentAddress(side))))) {
         report(t('正在更新该对话，请稍后重试'))
         return false
       }

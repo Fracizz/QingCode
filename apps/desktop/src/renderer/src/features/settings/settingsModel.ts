@@ -97,6 +97,7 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
   if (AGENT_CAPABILITIES[agent].terminalChat && record.terminalView === 'chat') prefs.terminalView = 'chat'
+  if (AGENT_CAPABILITIES[agent].sdkChat && record.terminalView === 'sdk') prefs.terminalView = 'sdk'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -216,7 +217,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
       if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
-      if (item.terminalView === 'chat' || item.terminalView === 'terminal') prefs.terminalView = item.terminalView
+      if (item.terminalView === 'sdk' || item.terminalView === 'chat' || item.terminalView === 'terminal') prefs.terminalView = item.terminalView
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -573,10 +574,17 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['终端聊天', 'terminal chat', '终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
+    id: 'terminalView',
+    section: 'terminal',
+    title: t('Claude 对话模式'),
+    description: t('默认使用终端。终端聊天沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
+  },
+  {
     id: 'terminalPrewarm',
     section: 'terminal',
     title: t('终端预热'),
-    description: t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。'),
+    description: t('后台为当前项目准备终端和勾选的 Agent。Windows 目标连接就绪后，Claude 就会在专用目录预热，打开时自动切到当前项目。'),
     keywords: ['预热', '启动', '加速', 'prewarm', 'warm up', 'startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {

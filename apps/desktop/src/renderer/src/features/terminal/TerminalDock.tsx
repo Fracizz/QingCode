@@ -1,8 +1,8 @@
-import type { TermInfo } from '@qn/protocol'
+import { agentChatEnabled, type TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
-import { AGENT_CAPABILITIES, AGENT_LABELS, getLocale, t, translateMessage } from '@qn/codex-client'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
+import { AGENT_LABELS, getLocale, t, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
@@ -26,7 +26,6 @@ import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgent
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
-import { useTerminalShortcutBar } from './terminalShortcutBarState'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
   addSplitPane,
@@ -47,11 +46,7 @@ import {
 const TerminalView = lazy(() => import('./TerminalView'))
 const DRAG_TYPE = 'application/x-qingcode-terminal-tab'
 
-function TerminalTab({ visible, ...props }: {
-  visible: boolean; focused: boolean; onFocusPane: () => void
-  ready: boolean; targetId: string; cwd: string; info: TermInfo; actionsHost: HTMLDivElement | null
-  status?: ReactNode
-}) {
+function TerminalTab({ visible, ...props }: ComponentProps<typeof TerminalView>) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => {
     if (visible) setVisited(true)
@@ -359,12 +354,22 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   }, [targetId, visibleKey, visibleDone])
   // 当前可见的块里有 Agent 终端时显示资源底栏；分屏按整组判断，避免切换焦点时底栏忽隐忽现。
   const showsAgent = (activeGroup?.ids ?? [activeId]).some((id) => tabs.some((tab) => tab.termId === id && tab.agent))
-  // 单块显示且快捷键栏展开时，目标状态并入快捷键栏右侧，少占一行；分屏或收起快捷键栏时仍单独成行，避免随焦点在各块间跳动。
-  const shortcutBarCollapsed = useTerminalShortcutBar().collapsed
-  const mergeFooter = showsAgent && !activeGroup && !shortcutBarCollapsed
   // 终端按目标与工作目录划分，底栏优先显示对应项目的名称，没有登记的目录直接显示路径。
   const registered = useProjects((s) => s.projects.find((item) => item.targetId === targetId && item.path === cwd))
   const footerProject = registered ?? { path: cwd, name: cwd.split(/[\/]/).filter(Boolean).at(-1) ?? cwd, targetId }
+  // 分屏共用一条底栏。单块由当前视图决定放置位置，聊天底栏始终跟随输入框。
+  const renderStatus = (placement: 'chat' | 'shortcut' | 'bar') => {
+    const items = <TargetStatusItems targetId={targetId} project={footerProject} active={open}
+      compact={placement === 'shortcut'} cliUpdates={expanded} />
+    if (placement !== 'bar') return items
+    return (
+      <div className="@container shrink-0 border-t border-qn-border">
+        <div className="flex min-h-6 items-baseline gap-x-2 px-3 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
+          {items}
+        </div>
+      </div>
+    )
+  }
   const focusPane = (termId: string) => useTerminalDock.getState().remember(scope, { activeId: termId })
   // 面板已展开时切换标签或分屏组：新出现的终端淡入并上浮 4px，与切换会话的手感一致但更轻。
   // 展开面板、跨项目打开终端由布局转场负责，这里跳过，避免两段动画叠加；同组内移焦点不播。
@@ -508,7 +513,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
             {t('在侧栏定位')}
           </ContextMenuItem>
         )}
-        {info.agent && AGENT_CAPABILITIES[info.agent.kind].chat && (
+        {info.agent && agentChatEnabled(info.agent.kind, settings.agents[targetId]?.[info.agent.kind]) && (
           <ContextMenuItem icon={<MessageSquareShare size={14} />} disabled={disabled} onSelect={() => void continueInChat(info)}>
             {t('在对话中继续')}
           </ContextMenuItem>
@@ -552,7 +557,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           </button>
         )}
         <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
-        {activeTab?.agent && AGENT_CAPABILITIES[activeTab.agent.kind].chat && (
+        {activeTab?.agent && agentChatEnabled(activeTab.agent.kind, settings.agents[targetId]?.[activeTab.agent.kind]) && (
           <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>
             <MessageSquareShare size={14} />
           </IconButton>
@@ -672,9 +677,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
                 visible={visible} focused={focused}
                 onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost}
-                status={mergeFooter && focused && open
-                  ? <TargetStatusItems targetId={targetId} project={footerProject} active={open} compact cliUpdates={expanded} />
-                  : undefined} />
+                status={showsAgent && !activeGroup && focused && open ? renderStatus : undefined} />
             </div>
           )
         })}
@@ -700,14 +703,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
           })
         })()}
       </div>
-      {open && showsAgent && !mergeFooter && (
-        // 终端对话底栏照搬主聊底栏：CLI 自带的快捷键提示留在终端内，这里补目标、项目、分支和资源占用。
-        <div className="@container shrink-0 border-t border-qn-border">
-          <div className="flex min-h-6 items-baseline gap-x-2 px-3 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
-            <TargetStatusItems targetId={targetId} project={footerProject} active={open} cliUpdates={expanded} />
-          </div>
-        </div>
-      )}
+      {open && showsAgent && activeGroup && renderStatus('bar')}
     </>
   )
 }

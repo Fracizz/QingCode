@@ -1,3 +1,4 @@
+import { isTerminalChatCommand } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
 import type {
   TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult,
@@ -129,7 +130,9 @@ export function createTerminalChat(
   async function submit(text: string, images: string[], stop: boolean) {
     if (disposed || !visible || state.sending || !state.writable || state.working !== stop) return false
     if (!stop && !text.trim() && !images.length) return false
-    if (!stop && /^[!/]/u.test(text.trimStart())) {
+    const command = !stop && !images.length && isTerminalChatCommand(text.trim())
+    if (command) text = text.trim()
+    if (!stop && !command && /^[!/]/u.test(text.trimStart())) {
       actionError = t('请在终端中输入命令。')
       update({ error: actionError })
       return false
@@ -158,14 +161,14 @@ export function createTerminalChat(
       let expected = ''
       const paste = async (body: string, image: boolean) => {
         if (claudePrompt(screen()) !== expected) throw new Error()
-        await write(image ? 'image' : 'paste', body)
+        await write(command ? 'command' : image ? 'image' : 'paste', body)
         // PTY 写入成功只代表排队。确认 xterm 已画出本次粘贴，再单独发回车。
         const deadline = Date.now() + 5000 + Math.min(20000, body.length / 32)
         do {
           await delay(80)
           if (cancelled()) throw new Error()
           const next = claudePrompt(screen())
-          if (next !== null && echoed(expected, next, body, image)) {
+          if (next !== null && (command ? next === body : echoed(expected, next, body, image))) {
             expected = next
             return
           }
@@ -177,6 +180,8 @@ export function createTerminalChat(
       await delay(100)
       if (cancelled() || claudePrompt(screen()) !== expected) throw new Error()
       await write('submit')
+      // CLI 命令结果在原终端展示，写入成功不代表选择或审批已经完成。
+      if (command) return true
       // 只接受官方提交事件作为确认。回执丢失时保留草稿，禁止自动重发。
       for (let i = 0; i < 12 && !disposed; i++) {
         await delay(250)

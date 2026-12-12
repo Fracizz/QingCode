@@ -24,7 +24,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
+  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -196,7 +196,8 @@ export function currentSideApprovals(state: CodexState): readonly ApprovalView[]
 type ThreadListScope = { targetId: string; cwd: string | null }
 type ThreadListState = ThreadListScope & { threads: ThreadSummary[]; loading: boolean; error: string | null }
 export type ThreadRemovalFailure = { message: string; notice?: true }
-export type ThreadRemovalOptions = { targetId: string; allowRunning: boolean }
+export type ThreadRemovalOptions = { targetId: string; allowRunning: boolean; closeTerminal?: () => Promise<void> }
+export type ThreadChange = 'archive' | 'delete' | 'restore'
 
 export const threadListKey = ({ targetId, cwd }: ThreadListScope) => JSON.stringify([targetId, cwd])
 export const noThreads: ThreadSummary[] = []
@@ -243,6 +244,8 @@ export type CodexState = {
   currentAgent: AgentKind
   draftAgentExplicit: boolean
   threadLists: Record<string, ThreadListState>
+  /** 主聊变更按 pendingSendKey 互斥，侧栏与发送、侧聊共用同一份状态。 */
+  threadChanges: ReadonlyMap<string, ThreadChange>
   sending: boolean
   /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
   sendingMessage: { key: string; preview?: PendingUser; draft?: PendingDraftThread } | null

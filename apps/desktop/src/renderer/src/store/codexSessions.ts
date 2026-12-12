@@ -2,7 +2,7 @@ import {
   applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads,
   interruptTurn, interruptTurnIdOf, isStreamDelta, t, type ServerNotification, type ServerRequest,
 } from '@qn/codex-client'
-import type { ServerResult } from '@qn/protocol'
+import { agentChatEnabled, type ServerResult } from '@qn/protocol'
 import type { AgentKind } from '../../../shared/backendApi'
 import { call, on, onBackendRestart } from '../lib/backend'
 import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/codexTransport'
@@ -105,6 +105,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       get().agents[targetId],
       settings.defaultAgents[targetId],
       AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
+      settings.agents[targetId],
     )
   }
 
@@ -177,7 +178,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     const directory = params.codexHome ?? params.claudeConfigDir
     const busy = opening.get(key)
     if (busy) return (await busy) && ensureOpen(targetId, agent, autoConnect)
-    if (current?.opened && current.openedConfig?.directory === directory) return true
+    if (current?.opened && current.openedConfig?.directory === directory && current.openedConfig?.claudeSdk === params.claudeSdk) return true
 
     const session = sessionFor(targetId, agent)
     const restartEpoch = restartEpochs.get(key)
@@ -201,6 +202,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
             ? ((opened as { agentVersion: string }).agentVersion)
             : null
         const capabilities = (opened as ServerResult<'codex.open'> | null)?.capabilities
+        if (params.claudeSdk && capabilities?.chat !== true) throw new Error(t('当前目标不支持 Claude SDK 对话，请升级目标服务'))
         if (directory && capabilities?.agentConfigDir !== true) {
           throw new Error(t('目标服务暂不支持 Agent 配置目录，请升级目标服务后重试'))
         }
@@ -252,7 +254,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         patchSession(key, (value) => ({
           ...value,
           opened: true,
-          openedConfig: { directory, accessModes: capabilities?.accessModes === true,
+          openedConfig: { directory, claudeSdk: params.claudeSdk, accessModes: capabilities?.accessModes === true,
             ephemeralFork: capabilities?.ephemeralFork,
             mcpStatus: capabilities?.mcpStatus === true,
             mcpReload: capabilities?.mcpReload === true,
@@ -316,7 +318,8 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
     const task = (async () => {
       const session = get().sessions[key]
-      if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent)) {
+      if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent) &&
+        session.openedConfig?.claudeSdk === openParams(targetId, agent).claudeSdk) {
         if (force) void useModels.getState().load(targetId, agent, session.rpc, true)
         prefetchSkills(session, force)
         patchAgent(targetId, agent, {
@@ -384,7 +387,8 @@ export function createCodexSessions({ get, set }: CodexStore, {
         if (state.currentAgent === nextAgent) return state
         const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
         if (state.sending && !unavailable) return state
-        if (state.draftAgentExplicit && !unavailable && agentPrefs(useSettings.getState().settings, targetId, state.currentAgent).enabled) return state
+        const prefs = agentPrefs(useSettings.getState().settings, targetId, state.currentAgent)
+        if (state.draftAgentExplicit && !unavailable && prefs.enabled && agentChatEnabled(state.currentAgent, prefs)) return state
         // 探测切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
         return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
       })

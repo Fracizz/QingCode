@@ -238,6 +238,8 @@ describe('filterSettings', () => {
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
     expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
     expect(filterSettings('终端预热').sections).toEqual([{ id: 'terminal', itemIds: ['terminalPrewarm'] }])
+    expect(filterSettings('默认聊天').itemIds).toEqual(['terminalView'])
+    expect(filterSettings('终端对话默认视图').itemIds).toEqual(['terminalView'])
     expect(filterSettings('在终端中打开').sections).toEqual([{ id: 'terminal', itemIds: ['terminalMode'] }])
   })
 

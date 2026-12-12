@@ -1,5 +1,6 @@
 // 跨项目 CLI 预热：纯逻辑（提示识别、切换确认）与 manager 层的领取、回退、宽限关闭。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TermPrewarmParams } from '@qn/protocol/src/workspace'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
 import type { ClaudeHookChannel } from './claudeHookServer'
@@ -73,7 +74,7 @@ describe('跨项目预热的纯逻辑', () => {
 })
 
 class FakePty implements PtyProcess {
-  readonly backend = 'python' as const
+  readonly backend: 'python' | 'conpty'
   readonly supportsResize = true
   readonly pid = 4242
   written: string[] = []
@@ -83,7 +84,9 @@ class FakePty implements PtyProcess {
   /** 收到回车时的应答：模拟 CLI 对 /cd 的回显 */
   onSubmit: ((typed: string) => string | null) | null = null
 
-  constructor(readonly options: PtySpawnOptions) {}
+  constructor(readonly options: PtySpawnOptions, windows: boolean) {
+    this.backend = windows ? 'conpty' : 'python'
+  }
 
   onData(listener: (chunk: Buffer) => void): void {
     this.dataListener = listener
@@ -147,12 +150,12 @@ function fakeHooks(sessionStart: boolean): { channel: ClaudeHookChannel; handler
   }
 }
 
-function makeManager(hooks?: ClaudeHookChannel, ensureRoamingDir: (dir: string) => Promise<void> = async () => {}): TerminalManager {
+function makeManager(hooks?: ClaudeHookChannel, ensureRoamingDir: (dir: string) => Promise<void> = async () => {}, windows = false): TerminalManager {
   const backend: PtyBackendImpl = {
-    name: 'python',
+    name: windows ? 'conpty' : 'python',
     supportsResize: true,
     async spawn(options) {
-      const pty = new FakePty(options)
+      const pty = new FakePty(options, windows)
       ptys.push(pty)
       return pty
     },
@@ -164,7 +167,7 @@ function makeManager(hooks?: ClaudeHookChannel, ensureRoamingDir: (dir: string) 
     checkCwd: async () => {},
     flushDelayMs: 5,
     now: () => clock,
-    agentLaunch: { newSessionId: () => `session-${ids}`, resolveExecutable: () => null },
+    agentLaunch: { platform: windows ? 'win32' : 'linux', newSessionId: () => `session-${ids}`, resolveExecutable: () => null },
     roamingDir: DIR,
     ensureRoamingDir,
     ...(hooks ? { claudeHooks: hooks, claudeVersion: async () => '2.1.340' } : {}),
@@ -195,6 +198,60 @@ afterEach(() => {
 })
 
 describe('TerminalManager 跨项目预热', () => {
+  it('Windows 连接先预热，首次选项目复用同一进程，状态栏刷新不延长已确认的输入等待', async () => {
+    const { channel, handlers } = fakeHooks(true)
+    const m = makeManager(channel, undefined, true)
+    m.prewarm({ scope: 'connection', shell: false, agents: [{ kind: 'claude' }] })
+    await advance(0)
+    expect(ptys.map((pty) => pty.options.cwd)).toEqual([DIR])
+    const warm = ptys[0]!
+    const sessionId = warm.options.args.join(' ').match(/session-\d+/)![0]
+    await advance(ROAMING_MIN_AGE_MS)
+    handlers[0]!({ name: 'SessionStart', source: 'startup', sessionId })
+    warm.emitData('Claude Code\r\n❯ ')
+    await advance(ROAMING_PROMPT_QUIET_MS)
+    warm.emitData('\x1b[?25h')
+    m.prewarm({ scope: 'connection', shell: false, agents: [] })
+    m.prewarm(declare())
+    await advance(0)
+    expect(ptys).toHaveLength(1)
+    warm.onSubmit = () => MOVED_A
+    const opened = m.open(req({ cwd: '/a' }), makeCtx())
+    expect(warm.written).toEqual(['/cd /a'])
+    await advance(ROAMING_SUBMIT_DELAY_MS)
+    expect(await opened).toMatchObject({ prewarmed: true, agent: { sessionId } })
+  })
+
+  it('ConPTY 未收到会话确认时仍等待输出静止，不向刷新中的界面发送命令', async () => {
+    const m = makeManager(undefined, undefined, true)
+    m.prewarm(declare())
+    await advance(0)
+    const warm = ptys[0]!
+    await warmUp(warm)
+    warm.onSubmit = () => MOVED_A
+    warm.emitData('\x1b[?25h')
+    const opened = m.open(req({ cwd: '/a' }), makeCtx())
+    expect(warm.written).toEqual([])
+    await advance(ROAMING_PROMPT_QUIET_MS + ROAMING_WAIT_POLL_MS)
+    await advance(ROAMING_SUBMIT_DELAY_MS)
+    expect(await opened).toMatchObject({ prewarmed: true })
+  })
+
+  it('非 Windows 忽略连接声明，Windows 撤销连接声明不影响已准备的项目 Shell', async () => {
+    const connection: TermPrewarmParams = { scope: 'connection', shell: false, agents: [{ kind: 'claude' }] }
+    makeManager().prewarm(connection)
+    await advance(0)
+    expect(ptys).toHaveLength(0)
+    const m = makeManager(undefined, undefined, true)
+    m.prewarm(declare({ shell: true, agents: [] }))
+    m.prewarm(connection)
+    await advance(0)
+    m.prewarm({ ...connection, agents: [] })
+    await advance(ROAMING_GRACE_MS)
+    expect(ptys.find((pty) => pty.options.cwd === DIR)?.killed).toBe(1)
+    expect(ptys.find((pty) => pty.options.cwd === '/work')?.killed).toBe(0)
+  })
+
   it('首次声明时立即打开也会等待预热，输入提示符出现后无需等满通用静止时间', async () => {
     const m = makeManager()
     m.prewarm(declare())

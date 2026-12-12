@@ -1,9 +1,9 @@
 import {
-  agentLabel, createTerminalChat, t, terminalStatusLabel,
+  CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, agentLabel, createTerminalChat, t, terminalStatusLabel,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDown, ArrowUp, ImagePlus, Paperclip, Square, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ImagePlus, Paperclip, Shield, Square, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { groupChatItems } from '../chatGroups'
 import { basename } from '../fileLinks'
@@ -115,14 +115,19 @@ export function TerminalChat({
   const canInput = visible && ready && terminalWritable && !blocked
   const canSend = canInput && state?.writable && !action && !working && !state?.sending && !uploading && Boolean(draft.text.trim() || draft.images.length)
 
-  async function submit() {
+  async function submit(shortcut?: string) {
     const current = controller.current
-    if (!current || !canSend || document.hidden || actionPending.current) return
+    if (!current || document.hidden || actionPending.current) return
+    if (shortcut ? !canInput || !state?.writable || working || uploading : !canSend) return
     actionPending.current = true
     setAction('send')
     setActionError(null)
     try {
-      if (await current.send(draft.text, draft.images.length ? draft.images : undefined)) {
+      const text = shortcut ?? draft.text
+      const sent = await current.send(text, !shortcut && draft.images.length ? draft.images : undefined)
+      if (controller.current !== current) return
+      if (isTerminalChatCommand(text.trim()) && (shortcut || !draft.images.length)) onTerminal()
+      if (sent && !shortcut) {
         setDraft((latest) => ({
           text: latest.text === draft.text ? '' : latest.text,
           images: latest.images.filter((path) => !draft.images.includes(path)),
@@ -205,12 +210,23 @@ export function TerminalChat({
             <span className="truncate">{basename(path)}</span><X size={14} aria-hidden />
           </Button>)}
         </div>}
+        {draft.text.startsWith('/') && !draft.images.length && <div className="flex gap-1 overflow-x-auto">
+          {CLAUDE_TERMINAL_COMMANDS.filter((name) => ('/' + name).startsWith(draft.text)).map((name) =>
+            <Button key={name} variant="ghost" onClick={() => {
+              setDraft((current) => ({ ...current, text: '/' + name + ' ' }))
+              input.current?.focus()
+            }}>/{name}</Button>)}
+        </div>}
         <div className="qn-composer qn-terminal-composer">
           <textarea ref={input} className="qn-textarea" rows={1} aria-label={t('消息')} placeholder={t('输入消息')}
             value={draft.text} enterKeyHint={enterSends ? 'send' : 'enter'}
             onChange={(event) => { const text = event.target.value; setDraft((current) => ({ ...current, text })) }}
             onKeyDown={onKeyDown} />
           <div className="qn-composer-actions">
+            <Button variant="ghost" aria-label={t('切换模型')} disabled={!canInput || !state?.writable || working || uploading || !!action}
+              onClick={() => void submit('/model')}>{t('模型')}</Button>
+            <Button variant="ghost" className="qn-icon-button" aria-label={t('权限设置')} disabled={!canInput || !state?.writable || working || uploading || !!action}
+              onClick={() => void submit('/permissions')}><Shield size={18} aria-hidden /></Button>
             {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>
               <Paperclip size={18} aria-hidden />
             </Button>}

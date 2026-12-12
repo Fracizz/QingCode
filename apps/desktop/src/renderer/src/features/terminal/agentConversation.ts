@@ -1,7 +1,7 @@
 // 终端对话模式的桌面入口：按“目标 × Agent”的默认对话方式决定新建对话走草稿还是终端，
 // 以及对话与终端之间的分支接续。终端里的输入全部由用户发起，这里只负责按官方参数启动 CLI。
 import { agentLabel, chatUnavailableMessage, t, terminalForkTitle } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, agentConversationMode, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentChatEnabled, agentConversationMode, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
 import { useCodex } from '../../store/codex'
@@ -18,16 +18,17 @@ export type TerminalAgentRequest = Omit<TermAgentLaunch, 'runtime'>
 
 const AGENTS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 
-/** 新建与接续走终端：Agent 不提供对话（如 Claude）时一律走终端，存量的「对话」设置不再生效。 */
+/** 新建与接续走终端：Claude 只由三选一设置决定，不继承旧的对话偏好。 */
 export function prefersTerminal(settings: AppSettings, targetId: string, agent: AgentKind): boolean {
   const capabilities = AGENT_CAPABILITIES[agent]
+  if (capabilities.sdkChat) return !agentChatEnabled(agent, agentPrefs(settings, targetId, agent))
   return capabilities.terminalMode
     && (!capabilities.chat || agentConversationMode(agent, agentPrefs(settings, targetId, agent).conversationMode) === 'terminal')
 }
 
 /** 会话的打开方式：不提供对话的 Agent 的会话（新建、列表、历史）一律在终端里打开。 */
-export function threadOpensInTerminal(agent: AgentKind): boolean {
-  return !AGENT_CAPABILITIES[agent].chat && AGENT_CAPABILITIES[agent].terminalMode
+export function threadOpensInTerminal(agent: AgentKind, prefs?: { terminalView?: string }): boolean {
+  return !agentChatEnabled(agent, prefs) && AGENT_CAPABILITIES[agent].terminalMode
 }
 
 /**
@@ -96,7 +97,7 @@ export function startConversation(options: { agent?: AgentKind; targetId?: strin
   }
   // 只在终端运行的 Agent 没有草稿：还没选项目时先进可对话 Agent 的草稿，并提示到项目里打开终端。
   codex.startDraft(options.agent)
-  if (!AGENT_CAPABILITIES[agent].chat) useCodex.setState({ notice: t('请先选择项目，{agent} 会在项目终端中运行', { agent: agentLabel(agent) }) })
+  if (threadOpensInTerminal(agent, targetId ? useSettings.getState().settings.agents[targetId]?.[agent] : undefined)) useCodex.setState({ notice: t('请先选择项目，{agent} 会在项目终端中运行', { agent: agentLabel(agent) }) })
   return 'draft'
 }
 
@@ -120,7 +121,7 @@ export function terminalSessionId(
 export async function continueTerminalInChat(targetId: string, cwd: string, info: TermInfo): Promise<string | null> {
   const agent = info.agent
   if (!agent) return t('这个终端没有运行 Agent')
-  if (!AGENT_CAPABILITIES[agent.kind].chat) return chatUnavailableMessage()
+  if (!agentChatEnabled(agent.kind, useSettings.getState().settings.agents[targetId]?.[agent.kind])) return chatUnavailableMessage()
   if (!AGENT_CAPABILITIES[agent.kind].fork) return t('当前 Agent 不支持从终端会话分出对话')
   const codex = useCodex.getState()
   if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) return t('请先切换到终端所在的项目')

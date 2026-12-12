@@ -1,7 +1,7 @@
 // 终端预热：按「连接」开关，向目标 daemon 声明当前项目希望保持的预热终端（一个 Shell，加上默认方式为终端的 Agent 各一个）。
 // daemon 负责准备、补位与过期；这里只在项目、设置或连接变化时重新声明，并每 5 分钟续期。
 import { useEffect } from 'react'
-import type { TermAgentLaunch } from '@qn/protocol'
+import type { TermAgentLaunch, WorkspaceMethods } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
@@ -28,7 +28,24 @@ export function prewarmDeclaration(
   return { cwd, shell: true, agents }
 }
 
-function declare(targetId: string, declaration: PrewarmDeclaration): void {
+/** 尚未选中项目时就让 Windows 目标准备 Claude。当前项目仍发完整声明，兼容旧 daemon。 */
+export function connectionPrewarmPlan(
+  settings: AppSettings,
+  states: Record<string, { state: string }>,
+  availability: Record<string, Parameters<typeof terminalAgents>[2]>,
+  projectTarget: string | null,
+): [string, TermAgentLaunch][] {
+  const plan: [string, TermAgentLaunch][] = []
+  for (const [id, enabled] of Object.entries(settings.terminalPrewarm ?? {})) {
+    if (!enabled || id === projectTarget || states[id]?.state !== 'ready') continue
+    if (prefersTerminal(settings, id, 'claude') && terminalAgents(settings, id, availability[id]).includes('claude')) {
+      plan.push([id, terminalAgentLaunch(settings, id, { kind: 'claude' })])
+    }
+  }
+  return plan
+}
+
+function declare(targetId: string, declaration: WorkspaceMethods['term.prewarm']['params']): void {
   // 旧版 Server 不支持预热时静默忽略，不影响正常打开终端。
   void serverCall(targetId, 'term.prewarm', declaration).catch(() => {})
 }
@@ -36,11 +53,27 @@ function declare(targetId: string, declaration: PrewarmDeclaration): void {
 export function useTerminalPrewarm(): void {
   const targetId = useCodex((state) => state.currentTargetId)
   const cwd = useCodex((state) => state.currentCwd)
-  const ready = useTargets((state) => targetId ? state.states[targetId]?.state === 'ready' : false)
+  const states = useTargets((state) => state.states)
+  const ready = targetId && states[targetId]?.state === 'ready'
   const settings = useSettings((state) => state.settings)
-  const availability = useCodex((state) => targetId ? state.agents[targetId] : undefined)
+  const availability = useCodex((state) => state.agents)
   const enabled = !!targetId && settings.terminalPrewarm?.[targetId] === true
-  const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability)) : null
+  const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability[targetId])) : null
+  const connections = JSON.stringify(connectionPrewarmPlan(settings, states, availability, cwd ? targetId : null))
+
+  useEffect(() => {
+    const plan = JSON.parse(connections) as ReturnType<typeof connectionPrewarmPlan>
+    if (!plan.length) return
+    const renew = () => {
+      for (const [id, agent] of plan) declare(id, { scope: 'connection', shell: false, agents: [agent] })
+    }
+    renew()
+    const timer = setInterval(renew, RENEW_MS)
+    return () => {
+      clearInterval(timer)
+      for (const [id] of plan) declare(id, { scope: 'connection', shell: false, agents: [] })
+    }
+  }, [connections])
 
   useEffect(() => {
     if (!targetId || !cwd || !key || !enabled) return

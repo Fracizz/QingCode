@@ -86,6 +86,7 @@ export function mobilePrewarmDeclaration(settings: unknown, targetId: string, cw
     const prefs = Object.hasOwn(all, kind) && isRecord(all[kind]) ? all[kind] : {}
     const capabilities = AGENT_CAPABILITIES[kind]
     if (prefs.enabled === false || !capabilities.terminalMode) return []
+    if (capabilities.sdkChat && prefs.terminalView === 'sdk') return []
     if (capabilities.chat && agentConversationMode(kind, prefs.conversationMode) !== 'terminal') return []
     const runtime = configuredAgentRuntime(kind, {
       path: typeof prefs.path === 'string' ? prefs.path : undefined,

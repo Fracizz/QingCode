@@ -14,6 +14,21 @@ import {
 import { configuredAgentOpen } from '../../shared/agentOpenConfig'
 import { injectAgentPath } from '../mobile/gatewayPolicy'
 
+it('Claude 的三种模式按目标存储，旧偏好、其他 Agent 和无效值不能开启 SDK', () => {
+  const initial = sanitizeAppSettings({ agents: { local: {
+    claude: { conversationMode: 'chat' }, codex: { terminalView: 'sdk' },
+  } } })
+  expect(initial.agents.local?.claude?.terminalView).toBeUndefined()
+  expect(initial.agents.local?.codex?.terminalView).toBeUndefined()
+  let settings = initial
+  for (const terminalView of ['chat', 'sdk', 'terminal'] as const) {
+    const patch = sanitizeSettingsPatch({ agents: { local: { claude: { terminalView } } } })
+    settings = sanitizeAppSettings(mergeAppSettings(settings, patch))
+    expect(settings.agents.local?.claude?.terminalView ?? 'terminal').toBe(terminalView)
+  }
+  expect(sanitizeAgentPrefs('claude', { terminalView: 'unknown' }).terminalView).toBeUndefined()
+})
+
 it('Codex 建议默认关闭，按目标保存并由电脑向手机网关注入', () => {
   const defaults = defaultAppSettings()
   const updated = mergeAppSettings(defaults, { agents: { local: {

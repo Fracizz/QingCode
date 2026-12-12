@@ -289,6 +289,9 @@ export function createAgentSessions({
       && state.selectedTargetId === session.targetId && state.selectedAgent === session.agent
   }
 
+  const sdkSelected = (targetId: string, agent: AgentKind) =>
+    agent === 'claude' && get().agentSettings?.agents[targetId]?.claude?.terminalView === 'sdk'
+
   const actions: AgentSessionActions = {
     ensureOpen: async (targetId, agent = DEFAULT_AGENT, { waitFor } = {}) => {
       const epoch = connection().desktopEpoch
@@ -322,7 +325,8 @@ export function createAgentSessions({
       }
       if (epoch !== connection().desktopEpoch) return false
       const existing = get().sessions[key]
-      if (existing?.opened && existing.accessSupported !== undefined) return true
+      const claudeSdk = sdkSelected(targetId, agent)
+      if (existing?.opened && existing.accessSupported !== undefined && !!existing.claudeSdk === claudeSdk) return true
       const busy = opening.get(key)
       if (busy) return busy
       const conn = activeConnection(get())
@@ -342,6 +346,9 @@ export function createAgentSessions({
             params: { agent },
           }))
           if (!isCurrent()) return false
+          if (claudeSdk && (!isRecord(opened) || !isRecord(opened.capabilities) || opened.capabilities.chat !== true)) {
+            throw new Error(t('当前目标不支持 Claude SDK 对话，请升级目标服务'))
+          }
           const hostSeq = openSeq(opened)
           const seen = session.transport.getLastSeq()
           const reset = seen !== null && hostSeq !== null && hostSeq < seen
@@ -369,7 +376,7 @@ export function createAgentSessions({
           patchSession(key, (value) => ({
             ...value,
             opened: true,
-            accessSupported,
+            claudeSdk, accessSupported,
             backgroundTasksSupported: backgroundTaskCapability(opened),
             opening: false,
             openError: null,
@@ -501,9 +508,10 @@ export function createAgentSessions({
       let cursor = session.transport.getLastSeq()
       let accessSupported = session.accessSupported
       let backgroundTasksSupported = session.backgroundTasksSupported
+      const claudeSdk = sdkSelected(session.targetId, session.agent)
       const openAgent = () => serverRpc(conn, { targetId: session.targetId, method: 'codex.open', params: { agent: session.agent } })
       const attach = async () => {
-        if (!session.opened) {
+        if (!session.opened || claudeSdk || session.claudeSdk) {
           const opened = await openAgent()
           if (!isCurrent()) return undefined
           // 从缓存恢复且没有事件游标时，会读取所选对话的历史。按 Agent 当前游标接入，
@@ -550,7 +558,7 @@ export function createAgentSessions({
       patchSession(session.key, (value) => ({
         ...value,
         opened: true,
-        accessSupported: supportsMobileAccess(attached) || accessSupported,
+        claudeSdk, accessSupported: supportsMobileAccess(attached) || accessSupported,
         backgroundTasksSupported,
         openError: null,
         openErrorCode: undefined,

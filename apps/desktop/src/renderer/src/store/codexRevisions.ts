@@ -19,13 +19,12 @@ import type { createCodexThreads } from './codexThreads'
 import type { createCodexTurns } from './codexTurns'
 
 export function createCodexRevision({ get, set }: CodexStore, {
-  sessions, threads, turns, patchSide, changingParentThreads, submitting, updatePending, nextQueueId, flushPending,
+  sessions, threads, turns, patchSide, submitting, updatePending, nextQueueId, flushPending,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'patchSession'>
   threads: Pick<ReturnType<typeof createCodexThreads>, 'refreshThreadListsFor' | 'threadNavigationToken'>
   turns: Pick<ReturnType<typeof createCodexTurns>, 'removePendingUser' | 'startTurn'>
   patchSide: ReturnType<typeof createCodexSideChats>['patchSide']
-  changingParentThreads: Set<string>
   submitting: Set<string>
   updatePending: (chat: ChatAddress, update: (list: PendingSend[]) => PendingSend[]) => void
   nextQueueId: () => number
@@ -54,7 +53,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
         active.draftId === side?.draftId && sideKey === currentChatKey(current) && !isOpeningChat(current, parentAddress(active))
     }
     if (!isCurrent() || side?.busy || !input.length || state.sending || submitting.has(key) ||
-      changingParentThreads.has(key) || (side && changingParentThreads.has(pendingSendKey(parentAddress(side))))) return false
+      state.threadChanges.has(key) || (side && state.threadChanges.has(pendingSendKey(parentAddress(side))))) return false
     const report = (error: string | null) => {
       if (!isCurrent()) return
       if (sideKey) patchSide(sideKey, { error })

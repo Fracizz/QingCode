@@ -366,6 +366,12 @@ export type TermPrewarmParams = {
   shell: boolean
   /** 预热这些 Agent 的终端（只允许 kind 与 runtime，不允许 from/fork） */
   agents: TermAgentLaunch[]
+} | {
+  /** Windows 连接就绪时仅预热专用目录里的 Claude。省略 cwd，旧 daemon 会拒绝并沿用项目声明。 */
+  scope: 'connection'
+  cwd?: never
+  shell: false
+  agents: TermAgentLaunch[]
 }
 
 export type TermPrewarmResult = { ready: number; preparing: number }

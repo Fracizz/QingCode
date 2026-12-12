@@ -1,6 +1,7 @@
+import { agentChatEnabled } from '@qn/protocol'
 import { useRef, useState } from 'react'
 import { Check, ChevronDown, Pin, PinOff, RotateCw } from 'lucide-react'
-import { AGENT_CAPABILITIES, agentAuthStatusLabel, agentPresetModelAvailable, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
+import { agentAuthStatusLabel, agentPresetModelAvailable, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
 import type { AgentKind, TargetStateEvent } from '../../../shared/backendApi'
 import { AGENTS, agentLabel, availabilityReason, sessionKey } from '../lib/agents'
 import { queryAgentAuth } from '../lib/agentAuth'
@@ -166,13 +167,13 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
               disabled={status?.state === 'unavailable'}
               icon={<AgentIcon agent={item} size={16} />}
               hint={item === agent ? <Check size={14} className="text-qn-text" /> : undefined}
-              // 不提供对话的 Agent（如 Claude）没有草稿，选择后直接在项目终端里新建会话。
-              onSelect={() => AGENT_CAPABILITIES[item].chat ? setDraftAgent(item) : void startConversation({ agent: item })}
+              // 当前目标仅启用终端时，选择后直接在项目终端里新建会话。
+              onSelect={() => agentChatEnabled(item, targetId ? settings.agents[targetId]?.[item] : undefined) ? setDraftAgent(item) : void startConversation({ agent: item })}
             >
               <span className="flex items-center gap-1.5">
                 {agentLabel(item)}
                 {item === defaultAgent && <Badge>{t('默认')}</Badge>}
-                {!AGENT_CAPABILITIES[item].chat && <Badge>{t('在终端中运行')}</Badge>}
+                {!agentChatEnabled(item, targetId ? settings.agents[targetId]?.[item] : undefined) && <Badge>{t('在终端中运行')}</Badge>}
               </span>
               <span className="block truncate text-ui-sm text-qn-dim">{translateMessage(availabilityReason(item, status))}</span>
               {authentication && status?.state !== 'unavailable' && (
@@ -187,7 +188,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
           <MenuSeparator />
           <MenuLabel>{t('对话预设')}</MenuLabel>
           {presets.map((preset) => <MenuItem key={preset.id} icon={<AgentIcon agent={preset.agent} size={16} />}
-            disabled={!targetId || !AGENT_CAPABILITIES[preset.agent].chat || !agentPrefs(settings, targetId, preset.agent).enabled || statuses?.[preset.agent]?.state === 'unavailable'}
+            disabled={!targetId || !agentChatEnabled(preset.agent, targetId ? settings.agents[targetId]?.[preset.agent] : undefined) || !agentPrefs(settings, targetId, preset.agent).enabled || statuses?.[preset.agent]?.state === 'unavailable'}
             onSelect={() => {
               const option = sessionAccessOptions(preset.agent).find((item) => item.mode === preset.accessMode)
               if (option?.warning) {

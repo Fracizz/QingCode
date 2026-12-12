@@ -11,6 +11,7 @@ function fixture() {
   let state!: TerminalChatState
   const input = vi.fn(async (params: TerminalChatInputParams) => {
     expect(params.revision).toBe(page.revision)
+    if (params.action === 'command') screen = lines(params.text)
     if (params.action === 'image') screen = lines('[Image #1]')
     if (params.action === 'paste') screen = lines((claudePrompt(screen) ?? '') + (params.text!.length > 100 ? '[Pasted text #2 +3 lines]' : params.text!))
     if (params.action === 'submit') {
@@ -47,7 +48,24 @@ describe('终端聊天', () => {
     expect(new Set(input.mock.calls.map(([p]) => p.sendId)).size).toBe(1)
     chat.dispose()
   })
-  it('审批、命令和未发送的终端内容不允许写入', async () => {
+  it('用户主动发送的 CLI 命令核对回显后提交，回显不一致不写回车', async () => {
+    vi.useFakeTimers()
+    const { chat, input, show } = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = chat.send('/model sonnet ')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['command', 'submit'])
+    expect(await chat.send('/permissions', ['/tmp/a.png'])).toBe(false)
+    const changed = chat.send('/permissions')
+    await vi.advanceTimersByTimeAsync(90)
+    show(['❯ 1. Yes', 'Enter to confirm'])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await changed).toBe(false)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['command', 'submit', 'command'])
+    chat.dispose()
+  })
+  it('审批、认证命令和未发送的终端内容不允许写入', async () => {
     vi.useFakeTimers()
     const { chat, input, page, show } = fixture()
     await vi.advanceTimersByTimeAsync(0)

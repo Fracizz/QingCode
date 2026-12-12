@@ -192,7 +192,7 @@ function ownRecord(value: unknown, key: string): JsonRecord | null {
 }
 
 /** 手机可见的单个 Agent 偏好；conversationMode 只在电脑保存过时下发，缺省按 conversationDefaults。 */
-export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: AgentConversationMode; terminalView?: 'chat' | 'terminal' }
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: AgentConversationMode; terminalView?: 'chat' | 'terminal' | 'sdk' }
 
 export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
@@ -227,11 +227,13 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
         path: typeof item.path === 'string' ? item.path : undefined,
         configDir: typeof item.configDir === 'string' ? item.configDir : undefined,
       })
-      const runtimeId = Object.keys(runtime).length ? createHash('sha256').update(JSON.stringify(runtime)).digest('hex') : undefined
+      const sdk = agent === 'claude' && item.terminalView === 'sdk'
+      const runtimeId = sdk ? createHash('sha256').update(JSON.stringify({ ...runtime, claudeSdk: true })).digest('hex')
+        : Object.keys(runtime).length ? createHash('sha256').update(JSON.stringify(runtime)).digest('hex') : undefined
       picked[agent] = {
         enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
         // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
-        ...(agent === 'claude' && item.terminalView === 'chat' ? { terminalView: 'chat' as const } : {}),
+        ...(agent === 'claude' && (item.terminalView === 'chat' || item.terminalView === 'sdk') ? { terminalView: item.terminalView } : {}),
         ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
       }
     }
@@ -262,7 +264,7 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
   const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
   if (serverReqParams.method === 'agent.authStatus' && raw.force === true) inner.force = true
-  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions', 'codexBackgroundTasks']) delete inner[key]
+  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions', 'codexBackgroundTasks', 'claudeSdk']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
   const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''
   const prefs = targetId ? ownRecord(ownRecord(ownRecord(settings, 'agents'), targetId), agent) : null
@@ -270,11 +272,13 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   const configDir = typeof prefs?.configDir === 'string' ? prefs.configDir : undefined
   const runtime = configuredAgentRuntime(agent, { path, configDir })
   const preferences = configuredAgentOpen(agent, {
+    terminalView: prefs?.terminalView === 'sdk' ? 'sdk' : undefined,
     promptSuggestions: prefs?.promptSuggestions === true,
     backgroundTasks: prefs?.backgroundTasks === true,
   })
   return { ...serverReqParams, params: {
     ...inner, ...runtime,
+    ...(serverReqParams.method === 'codex.open' && preferences.claudeSdk ? { claudeSdk: true } : {}),
     ...(serverReqParams.method === 'codex.open' && preferences.codexPromptSuggestions ? { codexPromptSuggestions: true } : {}),
     ...(serverReqParams.method === 'codex.open' && preferences.codexBackgroundTasks ? { codexBackgroundTasks: true } : {}),
   } }

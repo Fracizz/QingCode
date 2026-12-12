@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
+import { useComposerShortcuts } from '../composer/shortcuts'
 import { receiveProjectMentions } from '../composer/projectMention'
 import { useSettings } from '../settings/settingsStore'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
@@ -52,6 +53,10 @@ vi.mock('@qn/codex-client', async (importOriginal) => {
     createTerminalChat: chat.create,
   }
 })
+
+vi.mock('../../lib/attachmentIo', () => ({
+  readImage: async () => ({ dataUrl: 'data:image/png;base64,cA==', size: 1 }),
+}))
 
 vi.mock('./terminalAttachmentUpload', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalAttachmentUpload')>(),
@@ -249,6 +254,9 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
   const root = createRoot(host)
   const settings = useSettings.getState().settings
   const entries = useAgentTerminals.getState().entries
+  const { shortcuts } = useComposerShortcuts.getState()
+  const { loaded, update } = useSettings.getState()
+  const save = vi.fn(async () => {})
   const info: TermInfo = {
     termId: 'agent-chat', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
     backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
@@ -263,7 +271,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       send: chat.send, earlier: chat.earlier,
     }
   })
-  chat.upload.mockResolvedValue({ paths: ['/work/image.png', '/work/notes.txt'], skipped: [], pasted: [false, false] })
+  chat.upload.mockResolvedValue({ paths: ['/work/image.png', '/work/notes.txt'], skipped: [], pasted: [false, false], sourceIndices: [0, 1] })
   const state: TerminalChatState = {
     items: [{ kind: 'agent', id: 'answer', text: '**Markdown**', streaming: false }],
     loading: false, hasEarlier: true, sending: false, working: false, blocked: false, writable: true,
@@ -280,9 +288,9 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       </div>
     </TooltipProvider>,
   ))
-  const input = () => host.querySelector<HTMLTextAreaElement>('[aria-label="聊天输入"]')!
+  const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
   const button = (label: string) => [...host.querySelectorAll('button'), ...actions.querySelectorAll('button')]
-    .find((element) => element.getAttribute('aria-label') === label || element.textContent === label)!
+    .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)!
   const press = (label: string) => act(() => button(label).click())
   try {
     await render(true)
@@ -290,6 +298,13 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(button('终端').getAttribute('aria-pressed')).toBe('true')
     expect(chat.create).not.toHaveBeenCalled()
 
+    await act(() => useSettings.setState({ loaded: true, update: save }))
+    await act(() => button('聊天').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+    const defaults = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(defaults.some((item) => item.textContent === '默认使用 SDK 对话')).toBe(true)
+    expect(defaults.find((item) => item.textContent === '默认打开终端视图')?.getAttribute('aria-disabled')).toBe('true')
+    await act(() => defaults.find((item) => item.textContent === '默认打开聊天视图')!.click())
+    expect(save).toHaveBeenCalledExactlyOnceWith({ agents: { host: { claude: { terminalView: 'chat' } } } })
     await act(() => useSettings.setState({ settings: { ...settings, agents: { host: { claude: { enabled: true, terminalView: 'chat' } } } } }))
     expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
     expect(chat.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(Function), expect.any(Function), {
@@ -309,7 +324,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     const view = host.querySelector<HTMLDivElement>('[aria-label="聊天记录"]')!
     const rawLayer = raw.closest('[inert]')
     const toolbar = rawLayer?.querySelector('[role="toolbar"]')
-    expect(rawLayer?.parentElement).toBe(view.parentElement?.parentElement)
+    expect(rawLayer?.nextElementSibling?.contains(view)).toBe(true)
     expect(toolbar).not.toBeNull()
     Object.defineProperty(view, 'scrollHeight', { value: 600 })
     view.scrollTop = 137
@@ -331,6 +346,8 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.setVisible).toHaveBeenLastCalledWith(true)
     expect(input().value).toBe('保留我的草稿')
     expect(view.scrollTop).toBe(137)
+    await press('回到底部')
+    expect(view.scrollTop).toBe(600)
     expect(chat.dispose).not.toHaveBeenCalled()
     await render(true, false)
     expect(button('聊天')).toBeUndefined()
@@ -345,34 +362,70 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await render(true)
     expect(button('发送').disabled).toBe(false)
 
+    expect(input().placeholder).toContain('Claude')
+    expect(host.querySelector('.qn-composer-surface')).toBeTruthy()
     const files = host.querySelector<HTMLInputElement>('input[type="file"]')!
-    Object.defineProperty(files, 'files', { value: [new File(['p'], 'image.png'), new File(['n'], 'notes.txt')] })
+    Object.defineProperty(files, 'files', { configurable: true, value: [new File(['p'], 'image.png', { type: 'image/png' }), new File(['n'], 'notes.txt')] })
     await act(() => files.dispatchEvent(new Event('change', { bubbles: true })))
     expect(chat.upload).toHaveBeenCalledOnce()
+    expect(button('查看图片 image.png')).toBeTruthy()
+    expect(host.querySelectorAll('.qn-composer-attachment-reference')).toHaveLength(2)
     await act(() => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })))
     expect(chat.send).not.toHaveBeenCalled()
     chat.send.mockResolvedValueOnce(false)
     await press('发送')
-    expect(chat.send).toHaveBeenLastCalledWith('保留我的草稿\n@/work/notes.txt', ['/work/image.png'])
-    expect(input().value).toBe('保留我的草稿')
+    expect(chat.send).toHaveBeenLastCalledWith(expect.stringContaining('保留我的草稿 [image.png] @/work/notes.txt'), ['/work/image.png'])
+    expect(input().value).toBe('保留我的草稿 [image.png] [notes.txt]')
     await press('发送')
     expect(input().value).toBe('')
-    expect(button('移除附件 image.png')).toBeUndefined()
+    expect(button('移除 image.png')).toBeUndefined()
 
-    chat.upload.mockResolvedValueOnce({ paths: ['/work/my notes.txt'], skipped: [], pasted: [false] })
+    Object.defineProperty(files, 'files', { value: [new File(['n'], 'my notes.txt')] })
+    chat.upload.mockResolvedValueOnce({ paths: ['/work/my notes.txt'], skipped: [], pasted: [false], sourceIndices: [0] })
     await act(() => files.dispatchEvent(new Event('change', { bubbles: true })))
     await press('发送')
     expect(chat.send).toHaveBeenLastCalledWith('@"/work/my notes.txt"', undefined)
 
     await act(() => chat.state?.({ ...state, working: true }))
-    await press('停止')
+    await act(() => useComposerShortcuts.setState({ shortcuts: [
+      { id: 'go', name: '检查', text: '检查改动', send: true },
+      { id: 'compact', name: '压缩对话', text: '/compact', send: true },
+    ] }))
+    await press('检查 · 填入文字')
+    expect(input().value).toBe('检查改动')
+    expect(button('排队')).toBeUndefined()
+    await press('停止运行')
     expect(chat.stop).toHaveBeenCalledOnce()
     await act(() => chat.state?.({ ...state, working: true, blocked: true }))
-    expect(button('停止').disabled).toBe(true)
+    expect(button('停止运行').disabled).toBe(true)
+    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+    expect(raw.closest('[inert]')).toBeNull()
+    expect(document.activeElement).not.toBe(raw)
+    expect(host.textContent).toContain('审批与提问')
     await press('前往终端')
     expect(document.activeElement).toBe(raw)
     expect(button('终端').getAttribute('aria-pressed')).toBe('true')
 
+    await act(() => chat.state?.(state))
+    await press('聊天')
+    await press('发送')
+    expect(chat.send).toHaveBeenLastCalledWith('检查改动', undefined)
+    await press('检查 · 发送')
+    expect(input().value).toBe('')
+    await press('压缩对话 · 填入文字')
+    expect(input().value).toBe('/compact')
+    await press('发送')
+    expect(chat.send).toHaveBeenLastCalledWith('/compact')
+    expect(host.textContent).toContain('终端命令')
+    await press('收起终端')
+    await act(() => button('切换模型').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+    const model = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Sonnet')
+    await act(() => model!.click())
+    expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
+    await press('收起终端')
+    await press('权限设置')
+    expect(chat.send).toHaveBeenLastCalledWith('/permissions')
+    await press('收起终端')
     const previousState = chat.state
     await act(() => useAgentTerminals.setState({ entries: { host: [{
       termId: info.termId, cwd: info.cwd, windows: false, kind: 'claude', sessionId: 'two', startedAt: info.startedAt,
@@ -385,8 +438,9 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(host.querySelector('[data-pane="primary"] textarea')).toBe(raw)
   } finally {
     await act(() => root.unmount())
-    useSettings.setState({ settings })
+    useSettings.setState({ settings, loaded, update })
     useAgentTerminals.setState({ entries })
+    useComposerShortcuts.setState({ shortcuts })
     host.remove()
     actions.remove()
     vi.unstubAllGlobals()

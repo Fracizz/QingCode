@@ -1,7 +1,7 @@
-import { AGENT_CAPABILITIES, agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
+import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AGENTS, agentLabel, sessionKey } from '../agents'
+import { mobileChatEnabled, AGENTS, agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
 import { launchTerminal, newConversationRoute } from '../terminalLaunch'
@@ -116,13 +116,13 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
 
   // 离线时只能建本机对话草稿；只在终端运行的 Agent（如 Claude）此时不可新建。
   const route = (agent: AgentKind) => connected ? newConversationRoute(settings, targetId, agent)
-    : AGENT_CAPABILITIES[agent].chat ? 'chat' as const : 'unavailable' as const
+    : mobileChatEnabled(settings, targetId, agent) ? 'chat' as const : 'unavailable' as const
 
   async function create(agent: AgentKind, preset?: AgentPreset) {
     const app = useApp.getState()
     if (creation.current || !app.activeId) return
     // 电脑把该目标该 Agent 设为终端时改在项目终端里启动官方 CLI；预设只作用于对话。
-    if (!preset && !AGENT_CAPABILITIES[agent].chat && route(agent) !== 'terminal') return
+    if (!preset && !mobileChatEnabled(settings, targetId, agent) && route(agent) !== 'terminal') return
     if (!preset && connected && newConversationRoute(settings, targetId, agent) === 'terminal') {
       launchTerminal(app.activeId, project, { kind: agent })
       onCreated()
@@ -217,7 +217,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         <div className="qn-list-group">
           {presets.map((preset) => {
             const locked = preset.accessMode !== 'default' && project.trusted !== true
-            const unavailable = !agents.includes(preset.agent) || !AGENT_CAPABILITIES[preset.agent].chat
+            const unavailable = !agents.includes(preset.agent) || !mobileChatEnabled(settings, targetId, preset.agent)
             return <button key={preset.id} type="button" className="qn-row qn-list-row w-full text-left"
               disabled={locked || unavailable || creating} onClick={() => {
                 if (sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.warning) setPendingPreset(preset)
