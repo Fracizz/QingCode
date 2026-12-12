@@ -7,6 +7,8 @@ import { parseMobileAgents } from '../agents'
 import { startBrowserViewport } from '../browserViewport'
 import { readChatFont, saveChatFont } from '../chatFont'
 import * as clipboard from '../clipboard'
+import * as client from '../client'
+import * as projectApi from '../projectApi'
 import { useMobilePreferences } from '../mobilePreferences'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { skillsKey, useSkills } from '../skills'
@@ -914,6 +916,67 @@ it('最终回复所在分页保留工作用时和回复时间，展开后显示�
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial)
+    rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Android 点安装包链接先显示文件名和大小，取消不下载，确认后仅下载所选文件', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const conn = { id: 'desktop', fp: 'test', name: '电脑', desktopName: '电脑', host: 'localhost', port: 38500, createdAt: 0 }
+  const thread: ThreadView = {
+    id: 'files', status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'agent', id: 'reply', streaming: false,
+      text: '[Windows 安装包](sandbox:/mnt/data/app.exe) · [Android APK](sandbox:/mnt/data/app.apk)' }],
+  }
+  const session: AgentSession = {
+    key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
+    opened: true, opening: false, openError: null, lastSeq: null,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { files: thread } },
+  }
+  const read = vi.spyOn(projectApi, 'projectRpc').mockResolvedValue({ size: 2 * 1024 * 1024 })
+  const device = vi.spyOn(client, 'callDevice').mockResolvedValue(null)
+  const dialog = () => host.querySelector('dialog[open]')
+  const action = (label: string) => [...dialog()!.querySelectorAll('button')].find((button) => button.textContent === label)!
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', connections: [conn], activeId: conn.id, selectedTargetId: 'local',
+        selectedAgent: 'codex', selectedThreadId: thread.id, sessions: { [session.key]: session } })
+      root.render(<ChatPage />)
+    })
+    const [exe, apk] = host.querySelectorAll<HTMLElement>('[role="link"]')
+    await act(() => exe!.click())
+    expect(device).not.toHaveBeenCalledWith('download.start', expect.anything(), expect.anything())
+    expect(dialog()?.textContent).toContain('app.exe')
+    expect(dialog()?.textContent).toContain('2 MiB')
+    await act(() => action('取消').click())
+    expect(dialog()).toBeNull()
+    // 先点的 EXE 回包较晚时，不能替换已经选中的 APK。
+    let finish!: () => void
+    read.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ size: 200 * 1024 * 1024 }) }))
+    await act(() => { exe!.click(); apk!.click() })
+    await act(() => finish())
+    expect(dialog()?.textContent).toContain('app.apk')
+    expect(device).not.toHaveBeenCalledWith('download.start', expect.anything(), expect.anything())
+    await act(() => action('下载').click())
+    expect(dialog()).toBeNull()
+    expect(device.mock.calls.filter(([method]) => method === 'download.start')).toEqual([
+      ['download.start', expect.objectContaining({ targetId: 'local', projectId: 'qn-sandbox-download', path: 'app.apk', name: 'app.apk' }), 300_000],
+    ])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    read.mockRestore()
+    device.mockRestore()
+    restoreDialogs()
+    useApp.setState(initial, true)
     rpc.dispose()
     vi.unstubAllGlobals()
   }
