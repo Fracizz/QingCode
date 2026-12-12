@@ -140,10 +140,31 @@ describe('Claude 终端投递核对', () => {
     expect(state().delivery).toBe('verified')
     chat.dispose()
   })
-  it.each(['正文', '图片', '多条', '重置', '旧记录', '半行'])('%s 不匹配或无法归属，保留草稿且不补发', async (reason) => {
+  it('发送前的增量页停在分页上限时先追读到末尾，回执与新记录都到达后算发送成功', async () => {
+    const { chat, page, state, read } = await setup()
+    read.mockImplementationOnce(async () => ({ ...page, entries: [{ ...user, id: 'older', text: '旧' }], after: 'p1', incompleteTail: true }))
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [user]
+    page.after = 'next'
+    await vi.advanceTimersByTimeAsync(600)
+    expect(await result).toBe(true)
+    expect(state()).toMatchObject({ delivery: 'verified', error: null })
+    chat.dispose()
+  })
+  it('CLI 正在写半行而无法界定新记录时，只凭本次 Hook 回执确认提交，不报失败', async () => {
+    const { chat, page, state, input } = await setup()
+    page.incompleteTail = true
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await result).toBe(true)
+    expect(state()).toMatchObject({ delivery: 'accepted', error: null })
+    expect(input.mock.calls.filter(([p]) => p.action === 'submit')).toHaveLength(1)
+    chat.dispose()
+  })
+  it.each(['正文', '图片', '多条', '重置', '旧记录'])('%s 不匹配或无法归属，保留草稿且不补发', async (reason) => {
     const { chat, page, state, input } = await setup()
     if (reason === '旧记录') page.entries = [user]
-    if (reason === '半行') page.incompleteTail = true
     const clear = vi.fn()
     const result = chat.send(user.text, reason === '图片' ? ['/tmp/one.png'] : [], clear)
     await vi.advanceTimersByTimeAsync(300)

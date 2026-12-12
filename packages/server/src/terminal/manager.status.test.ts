@@ -611,6 +611,32 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('引导粘贴后客户端放弃提交，归属超时释放，聊天仍能停止本轮', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    const params = { termId, sessionId, sendId: 'a' }
+    const { revision } = manager.chatInput({ ...params, revision: (await manager.chatRead(params)).revision, action: 'steer', text: '引导' })
+    const held = await manager.chatRead(params)
+    expect(held.writable).toBe(false)
+    expect(() => manager.chatInput({ ...params, sendId: 'stop', revision, action: 'stop' })).toThrow()
+    vi.advanceTimersByTime(29_000)
+    emit('PreToolUse')
+    expect((await manager.chatRead(params)).writable).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    const released = await manager.chatRead(params)
+    expect(released.writable).toBe(true)
+    expect(released.revision).not.toBe(revision)
+    expect(released.queueTurn).toBe(held.queueTurn)
+    expect(() => manager.chatInput({ ...params, revision, action: 'submit' })).toThrow()
+    manager.chatInput({ ...params, sendId: 'stop', revision: released.revision, action: 'stop' })
+    expect(ptys[0]!.written).toEqual(['\x1b[200~引导\x1b[201~', '\x1b'])
+    manager.shutdown()
+  })
+
   it('仅支持共享队列的客户端读取变化的快照，另一端不能用旧版本领取或跨项目写入', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

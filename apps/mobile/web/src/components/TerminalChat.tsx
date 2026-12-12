@@ -174,6 +174,12 @@ export function TerminalChat({
   const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queuePaused &&
     !state.sending && !action && !uploading && !composing && isQueueMessage(draft.text, imagePaths))
 
+  const hasDraft = Boolean(draft.text.trim() || draft.images.length)
+  // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
+  const queueBlockedHint = !hasDraft ? undefined : /^[\s\p{Cf}]*[!/]/u.test(draft.text)
+    ? t('命令需等本轮结束后发送。')
+    : !state?.canQueue ? t('当前终端无法排队，请等本轮结束后发送。') : undefined
+
   function recordInput() {
     // 终端聊天把引用和上传的文件路径写在正文里，提取历史时只保留可再次输入的文字。
     const { body } = splitDraftQuotes(draft.text, [])
@@ -355,6 +361,8 @@ export function TerminalChat({
             input.current?.focus()
           }} />
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
+        {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queuePaused &&
+          <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
         {blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal} />
@@ -422,7 +430,10 @@ export function TerminalChat({
                 model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
                 effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
                 fastMode: state?.fastMode, fastModeCommand: state?.fastModeCommand,
-                disabled: !canCommand, send: submit,
+                // 运行中仍可打开弹层查看当前设置，说明本轮结束后才能切换，避免按钮无反应。
+                disabled: !canCommand && !(working && canInput && state?.writable),
+                lockedReason: !canCommand && working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined,
+                send: submit,
                 setOption: async (setting) => {
                   const current = controller.current
                   if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
@@ -441,14 +452,15 @@ export function TerminalChat({
                 aria-busy={uploading} disabled={!canInput || uploading} onClick={pickImages}>
                 {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} aria-hidden />}
               </Button>}
-              {working && !blocked
-                ? <Button variant="ghost" className="qn-stop-button" aria-label={t('停止运行')} disabled={!canInput || !!action} onClick={() => void stop()}>
-                  {action === 'stop' ? <LoadingIcon size={16} /> : <Square size={16} fill="currentColor" aria-hidden />}
-                </Button>
-                : <Button variant="primary" className="qn-send-button" aria-label={sendingMessage ? t('发送中') : t('发送')}
-                  aria-busy={sendingMessage} disabled={!canSend} onClick={() => void submit()}>
-                  {sendingMessage ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
-                </Button>}
+              {working && !blocked && <Button variant="ghost" className="qn-stop-button" aria-label={t('停止运行')} disabled={!canInput || !!action} onClick={() => void stop()}>
+                {action === 'stop' ? <LoadingIcon size={16} /> : <Square size={16} fill="currentColor" aria-hidden />}
+              </Button>}
+              {/* 运行中有草稿时与停止键并列，点按排到本轮结束后发送，与普通对话的输入框一致。 */}
+              {(!working || blocked || hasDraft) && <Button variant="primary" className="qn-send-button"
+                aria-label={sendingMessage ? t('发送中') : working && !blocked ? t('排队') : t('发送')}
+                aria-busy={sendingMessage} disabled={working && !blocked ? !canQueue : !canSend} onClick={() => void submit()}>
+                {sendingMessage ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
+              </Button>}
             </div>
           </div>
         </div>

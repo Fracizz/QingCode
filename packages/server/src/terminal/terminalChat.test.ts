@@ -137,6 +137,21 @@ describe('Claude 命令面板输入保护', () => {
     expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[D', '\x1b[D'])
   })
 
+  it('2.1.345 宽屏 ConPTY 跳过费用说明里的相同字母，仍可连续切到 xhigh', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(effort)
+    send('effortRight')
+    // 实测 medium → high：说明里与上一帧相同的 e、a 被移列代替。
+    chat.output('\x1b[37m\x1b[2m\x1b[34;30H─\x1b[m\x1b[1m\x1b[9C▲\x1b[37m\x1b[22m\x1b[2m\x1b[35;28Hmedium\x1b[94m\x1b[22m\x1b[1m\x1b[5Chigh' +
+      '\x1b[37m\x1b[22m\x1b[2m\x1b[37;27H~1.5x the \x1b[1Cstim\x1b[1Cted\x1b[1Ccost of medium (the default)\x1b[m')
+    send('effortRight')
+    // high → xhigh 只重绘倍率数字，随后是档位名的闪烁动画。
+    chat.output('\x1b[37m\x1b[2m\x1b[34;40H─\x1b[m\x1b[1m\x1b[9C▲\x1b[37m\x1b[22m\x1b[2m\x1b[35;39Hhigh\x1b[95m\x1b[22m\x1b[1m\x1b[5Cxhigh' +
+      '\x1b[37m\x1b[22m\x1b[2m\x1b[37;28H2\x1b[m\x1b[38;2;208;180;255m\x1b[1m\x1b[35;48Hx\x1b[m\x1b[95m\x1b[1m\bx\x1b[38;2;208;180;255mh\x1b[m')
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[C', 's'])
+  })
+
   it.each(['─▲1.9', '─▲~1.9x the estimated cost of medium (the default)❯', '─▲Allow access?'])(
     '无费用说明的面板不接受夹杂数字或其他提示的局部重绘 %s', (redraw) => {
       const { chat, send, written } = setup('/effort')

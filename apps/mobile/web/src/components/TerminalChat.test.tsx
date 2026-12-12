@@ -887,6 +887,24 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
   expect(chatInput().value).toBe('')
 })
 
+it('手机上排队消息可能已送达时提示核对，不提供直接发送', async () => {
+  const sendQueue = vi.fn().mockResolvedValue(true)
+  const idle = { ...state, queueItems: [{ text: 'A', images: [] }], queued: ['A'], queueVersion: 'v1', queuePaused: true }
+  let publish!: (value: TerminalChatState) => void
+  createChat.mockImplementation((_rpc, _screen, push) => {
+    publish = push
+    return { start: () => push(idle), sendQueue, dispose() {} }
+  })
+  await mount('chat')
+  flushXterm()
+  expect(button('立即发送')).toBeDefined()
+  await act(() => publish({ ...idle, queueUnverified: true }))
+  expect(button('立即发送')).toBeUndefined()
+  expect(host.textContent).toContain('上次排队消息可能已送达')
+  expect(button('移除排队消息').disabled).toBe(false)
+  expect(sendQueue).not.toHaveBeenCalled()
+})
+
 async function attachPictures(...names: string[]) {
   await act(async () => {
     button('上传文件').click()

@@ -26,6 +26,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     fastModeCommand?: boolean
     setOption: (setting: TerminalModelSetting) => Promise<void>
     disabled: boolean
+    /** 运行中暂不能切换：仍可打开弹层查看当前设置，并说明原因。 */
+    lockedReason?: string
     send: (command: string) => Promise<void>
   }
   targetId: string; agent: AgentKind; open?: boolean; onOpenChange?: (open: boolean) => void
@@ -105,6 +107,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }, [open, opened])
 
   const models = list?.models ?? []
+  const locked = !!terminal?.lockedReason
   const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, hidden, terminal)
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const selectedModel = choices ? choices.selected : selection.model?.model
@@ -122,7 +125,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
   useEffect(() => { setPendingSpeed(undefined) }, [open, terminal?.model, terminal?.fastMode, speeds.length])
   function apply(setting: TerminalModelSetting) {
-    if (!terminal || terminal.disabled) return
+    if (!terminal || terminal.disabled || locked) return
     close()
     void terminal.setOption(setting)
   }
@@ -138,7 +141,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }
 
   function runTerminal(command: string) {
-    if (!terminal || terminal.disabled) return
+    if (!terminal || terminal.disabled || locked) return
     close()
     void terminal.send(command)
   }
@@ -170,6 +173,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
           <div ref={scrollRef} className="qn-model-sheet-body" role="region" aria-label={t('模型与推理强度')} tabIndex={0}
             onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
             <div ref={contentRef}>
+              {terminal?.lockedReason && <Note message={terminal.lockedReason} />}
               {choices?.tooltip && !choices.selected && (
                 <p className="mb-2 break-words text-sm text-qn-muted">{t('当前终端模型为 {model}。', { model: choices.tooltip })}</p>
               )}
@@ -187,6 +191,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          disabled={locked}
                           onClick={() => {
                             if (!terminal) setPrefs(targetId, agent, { ...prefs, effort: effort.value })
                             else if (!active) apply({ effort: effort.value })
@@ -223,6 +228,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         type="button"
                         role="option"
                         aria-selected={selected}
+                        disabled={locked}
                         className="qn-row px-3 py-2 active:bg-qn-raised focus-visible:outline-offset-[-2px]"
                         onClick={() => terminal ? runTerminal('/model ' + model.model)
                           : setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
@@ -240,7 +246,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                   <div className="qn-label">{t('速度')}</div>
                   <div className="qn-segment" role="radiogroup" aria-label={t('速度')}>
                     {speeds.map((speed) => (
-                      <button key={speed.id ?? ''} type="button" role="radio" aria-checked={speedId === speed.id}
+                      <button key={speed.id ?? ''} type="button" role="radio" aria-checked={speedId === speed.id} disabled={locked}
                         onClick={() => {
                           if (!terminal) setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })
                           else setPendingSpeed(speedId === speed.id ? undefined : speed.id === 'fast')
@@ -253,7 +259,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                     <p role="status" className="qn-hint text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
                     <div className="mt-2 flex justify-end gap-2">
                       <Button variant="ghost" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</Button>
-                      <Button variant="primary" onClick={() => apply({ fastMode: pendingSpeed })}>{t('确认切换')}</Button>
+                      <Button variant="primary" disabled={locked} onClick={() => apply({ fastMode: pendingSpeed })}>{t('确认切换')}</Button>
                     </div>
                   </>}
                   {!terminal && selectedSpeed?.description && <p className="qn-hint text-qn-muted">{selectedSpeed.description}</p>}
@@ -261,8 +267,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               )}
               {terminal && (
                 <div className="qn-sheet-options">
-                  <SheetAction icon={SquareTerminal} onClick={() => runTerminal('/model')}>{t('在终端中选择模型')}</SheetAction>
-                  {terminal.effortPicker && !efforts.length && <SheetAction icon={SlidersHorizontal}
+                  <SheetAction icon={SquareTerminal} disabled={locked} onClick={() => runTerminal('/model')}>{t('在终端中选择模型')}</SheetAction>
+                  {terminal.effortPicker && !efforts.length && <SheetAction icon={SlidersHorizontal} disabled={locked}
                     onClick={() => runTerminal('/effort')}>{terminal.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度')}</SheetAction>}
                 </div>
               )}

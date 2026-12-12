@@ -32,33 +32,49 @@ export function parseQueue(p: Record<string, unknown>): TerminalQueueParams {
   return { ...binding, action, items: rows }
 }
 
+const sameItems = (a: TerminalQueueItem[], b: TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
+
 // 每个终端独立保存待发消息，重连只读回草稿。客户端领取后才可投递，服务端绝不后台发键。
 export class TerminalChatQueue {
   private session?: string
   private snapshot: TerminalQueueSnapshot = { version: randomUUID(), items: [] }
   private deadline = 0
+  /** 已过期的领取版本。原领取方迟到的完成回执仍可清除未被改动的内容。 */
+  private lapsed?: string
 
   read(sessionId: string, now: number) {
     if (sessionId !== this.session) {
       this.session = sessionId
+      this.lapsed = undefined
       this.snapshot = { version: randomUUID(), items: [] }
     }
+    // 领取方可能已提交后断线。到期只解锁编辑，保留待核对标记，不能让任何一端直接重发。
     if (this.snapshot.busy && now >= this.deadline) {
-      this.snapshot = { version: randomUUID(), items: this.snapshot.items }
+      this.lapsed = this.snapshot.version
+      this.snapshot = { version: randomUUID(), items: this.snapshot.items, unverified: true }
     }
     return this.snapshot
   }
 
   change(params: TerminalQueueParams, now: number) {
     const current = this.read(params.sessionId, now)
+    if (params.action === 'complete' && current.unverified && params.version === this.lapsed) {
+      this.lapsed = undefined
+      this.snapshot = { version: randomUUID(), items: [] }
+      return this.snapshot
+    }
     const finishing = params.action === 'complete' || params.action === 'release'
     if (params.version !== current.version || !!current.busy !== finishing ||
-        (params.action === 'claim' && !current.items.length)) {
+        (params.action === 'claim' && (!current.items.length || current.unverified))) {
       throw termError('params', '排队消息已变化，请刷新后重试。')
     }
     const items = params.action === 'complete' ? [] : params.action === 'replace' ? params.items : current.items
+    // 打开编辑或取消等原样保存不算核对。正文有改动才视为用户已处理可能送达的内容。
+    const keep = params.action === 'replace' && current.unverified && items.length > 0 && sameItems(items, current.items)
+    if (!keep) this.lapsed = undefined
     if (params.action === 'claim') this.deadline = now + 120_000
-    this.snapshot = { version: randomUUID(), items, ...(params.action === 'claim' ? { busy: true } : {}) }
+    this.snapshot = { version: randomUUID(), items, ...(params.action === 'claim' ? { busy: true } : {}),
+      ...(keep ? { unverified: true as const } : {}) }
     return this.snapshot
   }
 }

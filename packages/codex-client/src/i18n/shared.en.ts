@@ -3,6 +3,7 @@ export default {
   '已进入 Claude 队列': 'Queued in Claude',
   '正在同步队列…': 'Syncing queue…',
   '本端未安排发送，请核对终端。': 'Not scheduled on this device. Check the terminal.',
+  '上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。': 'The last queued messages may already have been sent. Check the terminal, then remove or edit them before sending.',
   '继续排队': 'Resume queue',
   '队列已变化，请保留修改并重新打开编辑。': 'Queue changed. Copy your edits and reopen the editor.',
   '上移排队消息': 'Move queued message up',
