@@ -577,7 +577,7 @@ export default function App() {
               <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />
             </div>
           )}
-          <TerminalDock />
+          <TerminalDock welcome={{ onConnect: requestConnect, onAddTarget: openWelcomeTarget }} />
         </div>
         {view === 'chat' && <WorkspaceDock />}
       </div>

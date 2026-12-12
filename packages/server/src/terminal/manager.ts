@@ -29,10 +29,13 @@ import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
-import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
+import { TranscriptWatch } from './transcriptWatch'
+import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
 import { readTerminalTranscript } from '../claude/terminalTranscript'
+import { terminalSkills } from '../claude/skills'
+import type { TerminalQueueParams } from '@qn/protocol'
+import { TerminalChatQueue } from './chatQueue'
 import { ClaudeTerminalChat } from './terminalChat'
-import { isPickerAction } from './commandPicker'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -214,6 +217,8 @@ interface Terminal {
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
   chat?: ClaudeTerminalChat
+  queue?: TerminalChatQueue
+  chatWatch?: TranscriptWatch
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
   /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
@@ -396,26 +401,59 @@ export class TerminalManager {
     return { term, chat: term.chat, writable }
   }
 
+  chatQueue(params: TerminalQueueParams) {
+    const { term } = this.chatTarget(params)
+    if (!AGENT_CAPABILITIES.claude.terminalSharedQueue || !term.queue) throw termError('params', '终端会话已变化，请重新连接')
+    const queue = term.queue.change(params, this.now())
+    this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
+    return queue
+  }
+
   async chatRead(params: TerminalChatReadParams): Promise<TerminalChatReadResult> {
     const { term, chat } = this.chatTarget(params)
-    const { reportedModel, reportedEffort, reportedFastMode, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
+    const cwd = term.agentCwd ?? term.cwd
+    const skills = params.includeSkills && AGENT_CAPABILITIES.claude.terminalChatSkills
+      ? await terminalSkills(cwd, chat.configDir) : undefined
+    let file: string | undefined
+    let children: string | undefined
+    const { reportedModel, reportedEffort, reportedFastMode, ...page } = await readTerminalTranscript(
+      params.sessionId, chat.configDir, params, (main, dir) => { file = main; children = dir },
+    )
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
+    if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0
+    if (skills) chat.bindSkills(skills)
+    let watching = false
+    if (page.unavailable) term.chatWatch?.close()
+    if (file && AGENT_CAPABILITIES.claude.terminalChatEvents && term.proc && term.subscribers.size && !term.closing && !term.sessionStale) {
+      const sessionId = params.sessionId
+      term.chatWatch ??= new TranscriptWatch(() => {
+        if (term.agent?.sessionId === sessionId) this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId })
+      })
+      watching = term.chatWatch.follow(file, children)
+    }
     const status = this.status(term)
-    return { ...page, model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
-      permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle,
+    const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
+      ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
+    return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),
+      model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
+      permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
+      rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker,
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
+      ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),
+      ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId } : {}),
+      queue: queue?.version === params.queueVersion ? undefined : queue,
       queueTurn: AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined }
   }
 
   chatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
-    if ((params.action === 'cyclePermission' || isPickerAction(params.action)) && term.program.root?.state === 'blocked') {
+    if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
     return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))
@@ -479,7 +517,8 @@ export class TerminalManager {
   }
 
   detach(termId: string, ctx: WorkspaceContext): Record<string, never> {
-    this.terminals.get(termId)?.subscribers.delete(ctx)
+    const term = this.terminals.get(termId)
+    if (term?.subscribers.delete(ctx) && !term.subscribers.size) term.chatWatch?.close()
     return {}
   }
 
@@ -518,6 +557,7 @@ export class TerminalManager {
     for (const term of this.terminals.values()) {
       if (term.flushTimer) clearTimeout(term.flushTimer)
       if (term.retentionTimer) clearTimeout(term.retentionTimer)
+      term.chatWatch?.close()
       term.subscribers.clear()
       term.proc?.kill()
     }
@@ -609,6 +649,8 @@ export class TerminalManager {
       ...(agent?.kind === 'claude' ? { chat: new ClaudeTerminalChat(
         plan?.env.CLAUDE_CONFIG_DIR ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR,
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
+        // 运行中发送采用具备原生队列操作的 CLI 版本，版本未知只提供本地排队。
+        claudeVersionReaches(version, '2.1.275') === true,
       ) } : {}),
       hookLease,
       statusKey: '',
@@ -735,6 +777,8 @@ export class TerminalManager {
   private followAgentSession(term: Terminal, kind: AgentKind, id: string | undefined, startup = false): boolean {
     if (term.agent?.kind !== kind || !isAgentSessionId(id) || id === term.agent.sessionId) return false
     const forkName = startup && !term.agent.sessionId ? term.agent.forkName : undefined
+    term.chatWatch?.close()
+    term.chatWatch = undefined
     term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
@@ -792,6 +836,7 @@ export class TerminalManager {
 
   private onExit(term: Terminal, exit: PtyExit): void {
     this.flush(term)
+    term.chatWatch?.close()
     term.proc = null
     // 进程已退出：自报状态与忙闲都作废
     term.program.reset()
@@ -829,6 +874,7 @@ export class TerminalManager {
   }
 
   private dispose(term: Terminal): void {
+    term.chatWatch?.close()
     term.hookLease?.release()
     term.hookLease = null
     if (term.flushTimer) clearTimeout(term.flushTimer)
@@ -947,11 +993,13 @@ export class TerminalManager {
     this.watchedContexts.add(ctx)
     // 连接断开只取消订阅，终端继续运行等待接回。
     ctx.onClose(() => {
-      for (const t of this.terminals.values()) t.subscribers.delete(ctx)
+      for (const t of this.terminals.values()) {
+        if (t.subscribers.delete(ctx) && !t.subscribers.size) t.chatWatch?.close()
+      }
     })
   }
 
-  private broadcast(term: Terminal, name: string, payload: TermDataEvt | TermExitEvt | TermResizedEvt | TermErrorEvt): void {
+  private broadcast(term: Terminal, name: string, payload: TermDataEvt | TermExitEvt | TermResizedEvt | TermErrorEvt | TerminalChatChangedEvt): void {
     for (const ctx of term.subscribers) {
       try {
         ctx.emit(name, payload)

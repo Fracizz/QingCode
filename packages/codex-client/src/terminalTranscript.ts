@@ -1,5 +1,6 @@
 import { t } from '../../protocol/src/i18n'
-import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { withoutTerminalImageMarkers, type TerminalSubagent, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { terminalTaskCards } from './terminalTaskTree'
 import { effortLabel } from './modelText'
 import { stripUserAttachmentNotes } from './userText'
 import type { ItemView } from './conversationState'
@@ -33,7 +34,8 @@ function toolItem(tool: Tool, result: ToolResult | undefined): ToolItem {
 }
 
 /** 将按文件顺序拼接的分页映射到现有的聊天条目。 */
-export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntry[]): ItemView[] {
+export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntry[], subagents: readonly TerminalSubagent[] = []): ItemView[] {
+  const cards = terminalTaskCards(subagents)
   const results = new Map<string, ToolResult>()
   const seenResults = new Set<string>()
   for (const entry of entries) {
@@ -53,12 +55,16 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
     switch (entry.kind) {
       case 'user': {
         pending.length = 0
-        const images = entry.imageCount ? t('图片附件（{count}）', { count: entry.imageCount }) : ''
-        // CLI 给图片添加编号，QingCode 另附文件名说明。仅在有真实图片时去掉这两层标记。
-        const body = entry.imageCount
-          ? stripUserAttachmentNotes(entry.text.replace(/^(?:\[Image #\d+\]\s*)+/u, ''))
-          : entry.text
-        const text = [body, images].filter(Boolean).join('\n\n')
+        const count = entry.imageCount ?? 0
+        const body = withoutTerminalImageMarkers(entry.text, count)
+        // 保留附图说明供两端 UserMessage 还原文件名、缩略图与行内预览入口。
+        if (count && entry.images?.length === count) {
+          items.push({ kind: 'user', id: entry.id, text: body, images: entry.images, sentAt: entry.sentAt })
+          break
+        }
+        const text = count
+          ? [stripUserAttachmentNotes(body), t('图片附件（{count}）', { count })].filter(Boolean).join('\n\n')
+          : body
         if (text) items.push({ kind: 'user', id: entry.id, text, sentAt: entry.sentAt })
         break
       }
@@ -71,14 +77,36 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
           seenBlocks.add(key)
         }
         items.push(entry.kind === 'assistant'
-          ? { kind: 'agent', id: entry.id, text: entry.text, streaming: false, ...(entry.model ? { model: entry.model } : {}) }
+          ? { kind: 'agent', id: entry.id, text: entry.text, streaming: false, completedAtMs: entry.completedAtMs, ...(entry.model ? { model: entry.model } : {}) }
           : { kind: 'reasoning', id: entry.id, summary: entry.text, streaming: false })
         break
       }
       case 'tool': {
         if (seenTools.has(entry.toolId)) break
         seenTools.add(entry.toolId)
-        const item = toolItem(entry, results.get(entry.toolId))
+        const result = results.get(entry.toolId)
+        // 按真实工具回执显示已答问题，模型总结可能只复述格式，不能据此推断用户选择。
+        if (entry.name === 'AskUserQuestion' && result?.answers?.length && !result.failed && !result.interrupted) {
+          const answeredQuestions = result.answers.map((pair, index) => ({ ...pair, questionItemId: entry.toolId + ':' + index }))
+          const text = result.answers.map(({ question, answer }) => question + '\n' + answer).join('\n\n')
+          items.push({ kind: 'user', id: entry.id, text, answeredQuestions })
+          break
+        }
+        const isAgent = entry.name === 'Agent' || entry.name === 'Task'
+        const card = isAgent && cards.get(entry.toolId)
+        if (card) {
+          items.push({ id: entry.id, ...card })
+          break
+        }
+        // 后台启动回执先于子会话文件写入，不能将回执当作子任务已完成。
+        if (isAgent && result?.background && !result.failed && !result.interrupted) {
+          items.push({
+            kind: 'subagent', id: entry.id, title: t('委派给子代理'), toolCall: true,
+            status: t('状态未知'), detail: t('子代理已派出，请在终端查看进度。'),
+          })
+          break
+        }
+        const item = toolItem(entry, result)
         items.push(item)
         if (item.status === 'inProgress') pending.push(item)
         break

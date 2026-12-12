@@ -23,7 +23,9 @@ import { useThreadChangeLabel } from './useThreadChangeLabel'
  */
 const RECENT_LIMIT = 3
 
-export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string) => void; onAddTarget: () => void }) {
+export type WelcomeActions = { onConnect: (id: string) => void; onAddTarget: () => void }
+
+export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: WelcomeActions & { excludeThreadKey?: string }) {
   const targets = useTargets((s) => s.targets)
   const selectedId = useTargets((s) => s.selectedId)
   const state = useTargets((s) => s.states[s.selectedId]?.state ?? 'idle')
@@ -33,7 +35,13 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const threads = useCodex(currentThreads)
   const prefs = useThreadPrefs((s) => s.byTarget[selectedId])
-  const recent = useMemo(() => recentThreads(threads, prefs, RECENT_LIMIT), [threads, prefs])
+  const recent = useMemo(() => {
+    // 终端新对话可能在首条消息前就已进入列表，先排除自身再取最近三条。
+    const candidates = excludeThreadKey
+      ? threads.filter((thread) => threadKey(thread.agent, thread.id) !== excludeThreadKey)
+      : threads
+    return recentThreads(candidates, prefs, RECENT_LIMIT)
+  }, [threads, prefs, excludeThreadKey])
   const mixedAgents = new Set(recent.map((thread) => thread.agent)).size > 1
 
   const target = targets.find((item) => item.id === selectedId)
@@ -43,14 +51,14 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
 
   return (
     // flex-1 而不是 h-full：父级是 min-h-full 的弹性列，百分比高度解析不出来，内容会贴顶。
-    <div className="flex flex-1 flex-col items-center justify-center px-4 pb-6 text-center">
+    <div className="qn-welcome flex flex-1 flex-col items-center justify-center px-4 pb-6 text-center">
       <div className="relative isolate">
         <div
           aria-hidden="true"
           className="qn-draft-glow pointer-events-none absolute -inset-20 -z-10"
           data-connection={!active || undefined}
         />
-        <Logo size={56} />
+        <Logo size={56} className="qn-welcome-logo" />
       </div>
       <h1 className="mt-6 text-4xl font-semibold tracking-tight text-qn-text">{t('开始构建')}</h1>
 

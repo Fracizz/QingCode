@@ -1,9 +1,19 @@
 type TranscriptChange = { path: string; kind: 'add' | 'update'; diff?: string; authoritativeDiff?: true }
 
+/** CLI 有时把实际图片的编号也写进正文；最多剥离与真实图片数相符的一组前缀。 */
+export function withoutTerminalImageMarkers(body: string, images: number): string {
+  if (!images) return body
+  const marker = /\s*\[Image #\d+\]\s*/uy
+  for (let index = 0; index < images; index++) {
+    if (!marker.test(body)) return body
+  }
+  return body.slice(marker.lastIndex)
+}
+
 /** Claude 终端聊天视图所需的数据。每条 id 在同一份记录中稳定，工具结果以 toolId 配对。 */
 export type TerminalTranscriptEntry = { id: string } & (
-  | { kind: 'user'; text: string; imageCount?: number; sentAt?: number }
-  | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string }
+  | { kind: 'user'; text: string; imageCount?: number; images?: string[]; sentAt?: number; bodyDigest?: string }
+  | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string; completedAtMs?: number }
   | { kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange }
   | {
       kind: 'toolResult'
@@ -11,6 +21,9 @@ export type TerminalTranscriptEntry = { id: string } & (
       text: string
       failed?: true
       interrupted?: true
+      background?: true
+      /** 只读展示 CLI 已收到的回答，不作为新一轮提交的依据。 */
+      answers?: { question: string; answer: string }[]
       exitCode?: number
       change?: TranscriptChange
     }
@@ -19,7 +32,33 @@ export type TerminalTranscriptEntry = { id: string } & (
   | { kind: 'compaction' | 'interruption' }
 )
 
+/** 父子关系仅来自已绑定的 Claude 会话。工具发起记录和后台完成记录可以分批到达。 */
+export type TerminalSubagent = {
+  id: string
+  parentId?: string
+  toolId?: string
+  name: string
+  description: string
+  status: 'working' | 'completed' | 'failed' | 'unknown'
+  startedAt?: number
+  updatedAt?: number
+  result?: string
+  activity: {
+    id: string
+    tool: string
+    summary?: string
+    status: 'working' | 'completed' | 'failed'
+  }[]
+}
+
 export type TerminalTranscriptPage = {
+  /** 增量页中的唯一入队正文摘要。多条或无法识别时为 null，不进入聊天记录。 */
+  enqueueDigest?: string | null
+  /** after 尚未读到文件尾，或末尾有未完成的行，不能作为投递核对起点。 */
+  incompleteTail?: true
+  /** 子任务独立于主会话向前推进。版本相同时省略快照，变化时整组替换。 */
+  subagentCursor?: string
+  subagents?: TerminalSubagent[]
   entries: TerminalTranscriptEntry[]
   /** 向前翻页的游标。 */
   before?: string

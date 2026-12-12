@@ -109,6 +109,17 @@
   color: var(--color-qn-text);
 }
 
+/* 视图切换与终端操作并排时优先显示会话名，保留原有触摸高度。 */
+@media (max-width: 375px) {
+  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+
+  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker > svg:first-child { display: none; }
+  .qn-terminal-views .qn-button { padding-inline: 5px; min-width: 40px; }
+}
+
 .qn-terminal-panel > .qn-terminal-stage {
   position: relative;
   display: flex;
@@ -146,7 +157,6 @@
 .qn-terminal-chat-composer .qn-composer-toolbar { flex-wrap: wrap; }
 .qn-terminal-chat-composer .qn-composer-tools { flex-basis: 144px; }
 .qn-terminal-raw > * { flex-shrink: 0; }
-.qn-terminal-chat-attachment.qn-button { max-width: 100%; min-height: 36px; }
 
 .qn-terminal-surface {
   position: relative;
@@ -405,6 +415,11 @@
 }
 
 @media (max-height: 420px) {
+  .qn-terminal-chat-composer .qn-textarea { min-height: 40px; padding-top: 8px; }
+  .qn-terminal-chat-composer .qn-composer-toolbar { padding-inline: 8px; gap: 2px; }
+  .qn-terminal-chat-composer .qn-composer-tools { flex-basis: 124px; }
+  .qn-terminal-chat-composer .qn-composer-actions { gap: 0; }
+
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
     padding-block-start: var(--qn-top);
     padding-block-end: max(8px, env(safe-area-inset-bottom), var(--qn-corner-clearance));

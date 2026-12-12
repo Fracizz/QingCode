@@ -1,12 +1,16 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue } from './TerminalQueue'
-import { ChatLibrary } from '../../features/composer/ChatLibrary'
-import { appendLibraryQuote } from '@qn/codex-client'
+import { TerminalTaskTree } from './TerminalTaskTree'
+import { TerminalHistoryActions, useTerminalHistory } from './TerminalHistoryActions'
+import { openAgentTerminal } from './agentConversation'
+import { threadListFor } from '../../store/codexState'
+import { DesktopTaskLinks } from './DesktopTaskLinks'
 import { ChatFind } from '../../components/ChatFind'
-import type { AgentKind, TermInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, createTerminalChat, isImagePath, retainDraftAttachments,
-  effortLabel, t, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
+  isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  terminalCommandOptions, isTerminalChatCommand, isTerminalChatSkill, createTerminalChat, isImagePath, retainDraftAttachments,
+  effortLabel, t, terminalChatTimeline, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
   type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
@@ -15,24 +19,27 @@ import { AgentIcon } from '../../components/AgentIcon'
 import { AnnotationBar } from '../../components/AnnotationBar'
 import { SelectionLayer } from '../../components/SelectionLayer'
 import { Composer } from '../../components/Composer'
-import { ChatHistoryButton, ChatJumpToBottom } from '../../components/ChatTranscript'
-import { MessageItem, TurnProgress } from '../../components/MessageItem'
+import { ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from '../../components/ChatTranscript'
+import { TurnProgress } from '../../components/MessageItem'
 import { ModelPickerPopover, ModelSettings, modelTriggerClass } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
+import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
-import { call } from '../../lib/backend'
+import { call, on } from '../../lib/backend'
+import { TerminalDeliveryStatus, TerminalLive } from './TerminalLive'
 import { cn } from '../../lib/cn'
 import { isAtBottom } from '../../lib/diff'
 import { friendlyError } from '../../lib/errors'
 import { agentLabel, sessionKey } from '../../lib/agents'
+import { threadKey } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useModels } from '../../store/models'
 import { AccessMenu, AccessMenuItem } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { buildAnnotatedMessage } from '../../lib/annotations'
 import { readImage } from '../../lib/attachmentIo'
-import { attachmentsBlocking, uniqueImageName, type FileAttachment } from '../../lib/attachments'
+import { attachmentsBlocking, filterSlashItems, uniqueImageName, type FileAttachment, type SlashItem } from '../../lib/attachments'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../../lib/layout'
 import { useUi } from '../../store/ui'
 import { useComposerShortcuts } from '../composer/shortcuts'
@@ -56,17 +63,41 @@ type Props = {
   screen: () => string[] | null
   onShowTerminal: () => void
   status?: ReactNode
+  welcome?: WelcomeActions
 }
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status, welcome,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
   const [state, setState] = useState<TerminalChatState | null>(null)
   // 快捷标签可能在同一事件内先填入再发送，迟到回执必须核对填入后的那份草稿。
-  const draftRef = useRef<TerminalChatDraft>({ text: '', attachments: [] })
-  const [draft, renderDraft] = useState(draftRef.current)
+  const draftKey = JSON.stringify([targetId, termId, sessionId, info.startedAt])
+  const [draft, renderDraft] = useState<TerminalChatDraft>(() => {
+    const saved = loadTerminalDraft(draftKey)
+    return {
+      text: saved?.text ?? '',
+      attachments: saved?.files.map(({ path, name }, i) => ({
+        id: 'saved-' + i, name, kind: 'file', localPath: '', targetPath: path, status: 'ready', size: 0,
+      })) ?? [],
+    }
+  })
+  const draftRef = useRef(draft)
+  useEffect(() => {
+    const persist = () => {
+      const { text, annotations, attachments } = draftRef.current
+      saveTerminalDraft(draftKey, {
+        text: annotations?.length ? buildAnnotatedMessage(annotations, text) : text,
+        files: attachments.flatMap(({ name, targetPath }) => targetPath ? [{ name, path: targetPath }] : []),
+      })
+    }
+    window.addEventListener('pagehide', persist)
+    return () => {
+      window.removeEventListener('pagehide', persist)
+      persist()
+    }
+  }, [draftKey])
   const setDraft = (change: (previous: TerminalChatDraft) => TerminalChatDraft) => {
     draftRef.current = change(draftRef.current)
     renderDraft(draftRef.current)
@@ -94,11 +125,22 @@ export function TerminalChatPane({
   }
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const width = useUi((s) => CHAT_CONTENT_WIDTH_CLASS[s.chatWidth])
+  const showWelcome = welcome && ready && !info.agent?.from && state && !state.loading && !state.error
+    && !state.items.length && !state.hasEarlier && !state.working && !state.blocked && !state.sending && !state.panel
+  const timeline = useMemo(() => terminalChatTimeline(state?.items ?? [], !!(state?.working || state?.blocked)),
+    [state?.items, state?.working, state?.blocked])
   const context = useMemo(() => ({ targetId, cwd }), [targetId, cwd])
 
   useEffect(() => {
     // 与终端一样向当前目标转发，参数里的终端与会话身份由控制器绑定。
     const rpc: TerminalChatRpc = {
+      subscribe: (receive) => on('server.evt', (event) => {
+        if (event.targetId === targetId && event.name.startsWith('term.')) receive(event.name, event.payload)
+      }),
+      queue: (params) => call('server.req', { targetId, method: 'term.chatQueue', params }) as Promise<TerminalQueueSnapshot>,
+      queueDelivered: (images) => {
+        useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, termId, sessionId), images.map((path) => ({ path })))
+      },
       read: (params) => call('server.req', { targetId, method: 'term.chatRead', params }) as ReturnType<TerminalChatRpc['read']>,
       input: (params) => call('server.req', { targetId, method: 'term.chatInput', params }) as ReturnType<TerminalChatRpc['input']>,
     }
@@ -143,6 +185,11 @@ export function TerminalChatPane({
     const box = scroll.current
     const body = content.current
     if (!box || !body) return
+    // 欢迎页在矮窗口里从顶部阅读，等首条消息到达后再跟随记录滚动。
+    if (showWelcome) {
+      box.scrollTop = 0
+      return
+    }
     const follow = () => { if (pinned.current) box.scrollTop = box.scrollHeight }
     follow()
     if (typeof ResizeObserver === 'undefined') return
@@ -150,7 +197,7 @@ export function TerminalChatPane({
     observer.observe(box)
     observer.observe(body)
     return () => observer.disconnect()
-  }, [visible])
+  }, [visible, showWelcome])
 
   // 前插历史记录后，保留原首条消息相对视口的位置。浏览器在顶部不会自动锚定。
   useLayoutEffect(() => {
@@ -177,14 +224,36 @@ export function TerminalChatPane({
   }, [visible])
 
   const writable = !!(visible && ready && ptyWritable && state?.writable && !state.blocked && !state.sending)
+  const history = useTerminalHistory({
+    state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
+    scope: JSON.stringify(['terminal', targetId, termId, sessionId]),
+    onSent: scrollToBottom, onTerminal: onShowTerminal, onError: setActionError,
+  })
+  const fork = ready && AGENT_CAPABILITIES[agent].fork ? () => {
+    const title = threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
+      .find((thread) => thread.id === sessionId && thread.agent === agent)?.title
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, title)
+  } : undefined
   const pending = attachmentsBlocking(attachments)
-  const supportsCommand = (text: string) => isTerminalChatCommand(text.trim(), !!state?.modelIds, !!state?.effortPicker)
+  const slashDraft = text.trimStart().startsWith('/') && !attachments.length && !annotations.length
+  const loadSkills = visible && ready && slashDraft && !state?.sending
+  useEffect(() => {
+    if (loadSkills) void controller.current?.loadSkills?.()
+  }, [loadSkills, targetId, termId, sessionId, cwd, screen])
+  const knownSkills = useMemo(() => slashDraft
+    ? state?.skills?.map(({ name }) => ({ name, path: '' })) ?? [] : [], [slashDraft, state?.skills])
+  const supportsCommand = (text: string) => isTerminalChatCommand(text.trim(), !!state?.modelIds, !!state?.effortPicker) ||
+    (!annotations.length && isTerminalChatSkill(text, state?.skills))
   const unsupported = /^[!/]/u.test(text.trimStart()) && (attachments.length > 0 || !supportsCommand(text))
   const canCommand = writable && !state?.working
-  const descriptions = {
-    model: t('切换模型'), permissions: t('管理权限规则'), effort: state?.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度'), compact: t('压缩对话'), context: t('上下文'),
-    cost: t('费用'), usage: t('用量'), status: t('状态'), plan: t('计划模式'), help: t('帮助'),
+  const slashItems: SlashItem[] = terminalCommandOptions(state)
+    .map((item) => ({ ...item, id: item.name, kind: 'native' }))
+  const choosingSkill = slashDraft && !/\s/u.test(text.trimStart())
+  if (choosingSkill) {
+    for (const item of state?.skills ?? []) slashItems.push({ ...item, id: 'skill:' + item.name, kind: 'skill' })
   }
+  const showUnsupported = unsupported && !(choosingSkill &&
+    (state?.skillsLoading || filterSlashItems(slashItems, text.trimStart().slice(1)).length))
 
   const upload = async (files: File[], batch: FileAttachment[]) => {
     const chat = controller.current
@@ -192,10 +261,8 @@ export function TerminalChatPane({
     try {
       const result = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
       if (controller.current !== chat) return
-      const added = result.paths.map((path, index) => ({ path, pasted: result.pasted[index] === true }))
-      useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, termId), added)
       const resolved = new Map<FileAttachment, TerminalChatAttachment>()
-      await Promise.all(added.map(async ({ path }, index) => {
+      await Promise.all(result.paths.map(async (path, index) => {
         const source = result.sourceIndices[index]!
         const item = batch[source]!
         // 预览读取失败仍能按原路径发送，终端使用未压缩的原图。
@@ -282,8 +349,35 @@ export function TerminalChatPane({
     }
   }
 
+  const canQueue = !!(writable && state?.canQueue && !state.queuePaused && !state.queueBusy &&
+    !pending && !/^[\s\p{Cf}]*[!/]/u.test(text) && (text.trim() || attachments.length || annotations.length))
+
+  const sendDuringTurn = async (value: string, mode: 'queue' | 'steer' | 'insert' = 'queue') => {
+    const chat = controller.current
+    if (!chat || !writable || !state?.working || pending || submitting.current || document.hidden) return false
+    const original = draftRef.current
+    const message = terminalChatMessage(value, attachments, mode === 'queue')
+    if (!message) return false
+    const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
+    if (!isQueueMessage(body, message.images)) return false
+    const clear = () => {
+      if (controller.current === chat) setDraft((latest) => latest === original ? { text: '', attachments: [] } : latest)
+    }
+    submitting.current = true
+    try {
+      if (mode !== 'queue' && (attachments.length || annotations.length)) return false
+      const accepted = mode === 'queue' ? canQueue && await chat.enqueue?.(body, message.images)
+        : await chat[mode]?.(body, clear)
+      if (accepted) clear()
+      return !!accepted
+    } finally {
+      submitting.current = false
+    }
+  }
+
   const send = async (value: string) => {
-    if (!writable || state?.working || pending || submitting.current) return false
+    if (state?.working) return sendDuringTurn(value)
+    if (!writable || pending || submitting.current) return false
     if (!attachments.length && supportsCommand(value)) {
       if (!await sendCommand(value)) return false
       setDraft((current) => current.text === value ? { ...current, text: '' } : current)
@@ -298,12 +392,19 @@ export function TerminalChatPane({
       await run(async (chat) => {
         // 先展开草稿里的附件，再拼引用，避免把引文中的同名标签也展开成路径。
         const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
+        // 草稿图片上传后可能被移除，只有原会话确认提交后才加入终端附件列表。
+        const recordAttachments = () => {
+          const files = attachments.flatMap(({ targetPath }) => targetPath ? [{ path: targetPath }] : [])
+          useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, termId, sessionId), files)
+        }
         const onLateConfirmation = () => {
           if (controller.current !== chat) return
+          recordAttachments()
           setDraft((current) => current === sentDraft ? { text: '', attachments: [] } : current)
         }
         if (!await chat.send(body, message.images.length ? message.images : undefined, onLateConfirmation) || controller.current !== chat) return
         sent = true
+        recordAttachments()
         scrollToBottom()
         setDraft((current) => {
           const remaining = removeChatAttachments(current, attachments)
@@ -323,9 +424,13 @@ export function TerminalChatPane({
   return (
     <div ref={pane} data-chat-find-scope="" inert={!visible}
       className={cn('qn-scroll absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-y-auto bg-qn-bg [container-type:size]', !visible && 'invisible pointer-events-none')}>
-      <ChatFind chatKey={sessionId} visible={visible} items={state?.items} scrollRef={scroll}
-        tools={<ChatLibrary key={sessionId} targetId={targetId} cwd={projectCwd || cwd} items={state?.items ?? []}
-          onInsert={(quote) => setDraft((current) => ({ ...current, text: appendLibraryQuote(current.text, quote) }))} />}
+      <ChatFind chatKey={sessionId} visible={visible} items={state?.items} entries={timeline} scrollRef={scroll}
+        tools={visible && <>
+          {state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
+          <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
+            <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
+          </TerminalTaskTree>
+        </>}
         cursor={state?.historyBefore} loadEarlier={loadEarlier} onJump={(key) => {
           const box = scroll.current
           const row = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
@@ -346,23 +451,22 @@ export function TerminalChatPane({
             textarea.current?.focus()
           }}
           onScroll={(event) => {
-            if (!visible) return
+            if (!visible || showWelcome) return
             const box = event.currentTarget
             earlierAnchor.current = null
             pinned.current = isAtBottom(box.scrollTop, box.scrollHeight, box.clientHeight)
             setShowJump(!pinned.current)
           }}>
-          <div ref={content} className={cn('mx-auto min-w-0 space-y-4 pt-4', width)}>
+          <div ref={content} className={cn('mx-auto min-w-0', width, showWelcome ? 'flex min-h-full flex-col' : 'space-y-4 pt-4')}>
+            {showWelcome && <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} />}
             {state?.hasEarlier && <ChatHistoryButton disabled={!ready || state.loading || loadingEarlier} onClick={loadEarlier}>
               {loadingEarlier ? t('正在加载更早消息…') : t('查看更早消息')}
             </ChatHistoryButton>}
             <MessageFileContext.Provider value={context}>
-              {state?.items.map((item) => <div key={item.id} data-chat-entry={item.id} className="min-w-0">
-                <MessageItem item={item} attachmentContext={context} />
-              </div>)}
+              {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} messageOptions={history.message} />}
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
-            {state?.working && !state.blocked && <TurnProgress />}
+            {ready && <TerminalLive state={state} onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
           </div>
         </SelectionLayer>
         {showJump && <ChatJumpToBottom onClick={scrollToBottom} />}
@@ -371,6 +475,7 @@ export function TerminalChatPane({
       <div ref={bottom} className="shrink-0">
         <div className="qn-scroll max-h-24 overflow-y-auto px-6">
           <div className={cn('mx-auto space-y-1', width)}>
+            <TerminalDeliveryStatus state={state} />
             {state?.error && <ErrorNote message={state.error} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
             {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
@@ -379,7 +484,7 @@ export function TerminalChatPane({
               {!state.writable && !state.blocked && !unsupported &&
                 <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>}
             </div>}
-            {(state?.blocked || unsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
+            {(state?.blocked || showUnsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
               <span>{state?.blocked ? t('终端正在等待审批或回答。') : t('请在终端中输入命令。')}</span>
               <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
             </div>}
@@ -387,15 +492,19 @@ export function TerminalChatPane({
         </div>
         <div className={cn('mx-auto px-6', width)}>
           <TerminalCommandPanel state={state} controller={controller} disabled={!visible || !ready || !ptyWritable} />
-          <TerminalQueue state={state} controller={controller} draft={text}
-            disabled={!visible || !ready || !ptyWritable || !!attachments.length || !!annotations.length}
-            setDraft={(value) => { setDraft((current) => ({ ...current, text: value })); textarea.current?.focus() }} />
+          <TerminalQueue state={state} controller={controller} draft={text} canAdd={canQueue}
+            onSend={(mode) => void sendDuringTurn(text, mode)} hasAttachments={!!attachments.length || !!annotations.length}
+            disabled={!visible || !ready || !ptyWritable}
+            setDraft={(value) => {
+              setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
+              textarea.current?.focus()
+            }} />
         </div>
         <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={(id) => {
           setDraft((current) => ({ ...current, annotations: current.annotations?.filter((item) => item.id !== id) }))
         }} />
         <Composer
-          agent={agent} terminalScope={{ targetId, cwd, canStop: writable, inputRef: textarea }}
+          agent={agent} terminalScope={{ targetId, cwd, canStop: writable, canQueue, inputRef: textarea }}
           contentWidthClassName={width} suggestionBoundaryRef={scroll}
           value={text} annotationCount={annotations.length} onChange={(text) => setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
@@ -404,9 +513,9 @@ export function TerminalChatPane({
           error={actionError} onClearError={() => setActionError(null)}
           onSend={send} onInterrupt={() => run((chat) => chat.stop(), t('停止失败'))}
           slash={{
-            items: CLAUDE_TERMINAL_COMMANDS.filter((name) => supportsCommand('/' + name))
-              .map((name) => ({ id: name, kind: 'native', name, description: descriptions[name] })),
-            skills: [], knownSkills: [], onSkillsChange: () => {}, onCommand: () => {},
+            items: slashItems,
+            loading: state?.skillsLoading,
+            skills: [], knownSkills, onSkillsChange: () => {}, onCommand: () => {},
           }}
           shortcuts={{ entries: shortcuts, sendBlocked: !writable, queued: false }}
           attach={{

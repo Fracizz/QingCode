@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, isTerminalRunning, t, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkTitle, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -162,6 +162,16 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const chatSessionId = selected?.terminalChat && selectedAgent?.sessionId
     && isAgentKind(selectedAgent.kind) && AGENT_CAPABILITIES[selectedAgent.kind].terminalChat ? selectedAgent.sessionId : undefined
   const chatKey = chatSessionId && selected ? JSON.stringify([selected.termId, chatSessionId]) : undefined
+  const scope = chatKey && preferenceKey + ':' + selected?.startedAt + ':' + chatKey
+  const restored = useMemo(() => {
+    const saved = scope && loadTerminalDraft(scope)
+    return saved ? { text: saved.text, images: saved.files.map(({ path }) => ({ path })) } : undefined
+  }, [scope])
+  const activeDraft = chatKey ? chatDrafts[chatKey] ?? restored : undefined
+  useEffect(() => {
+    if (!scope || !activeDraft) return
+    saveTerminalDraft(scope, { text: activeDraft.text, files: activeDraft.images.map(({ path }) => ({ name: '', path })) })
+  }, [scope, activeDraft])
   const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'
   const chooseView = (view: TerminalView | 'unsupported') => {
@@ -411,8 +421,12 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
         onRename={() => { setName(label(selected, selectedIndex)); setSheet('rename') }} onExit={onExit} draft={drafts[selected.termId] ?? ''}
         setDraft={(update) => setDrafts((current) => ({ ...current, [selected.termId]: typeof update === 'function' ? update(current[selected.termId] ?? '') : update }))}
         chat={chatKey && chatSessionId && chatView !== 'unsupported' ? {
-          sessionId: chatSessionId, visible: showChat, draft: chatDrafts[chatKey],
-          setDraft: (update) => setChatDrafts((current) => ({ ...current, [chatKey]: update(current[chatKey] ?? { text: '', images: [] }) })),
+          sessionId: chatSessionId, visible: showChat, draft: activeDraft,
+          onFork: canOpen && selectedAgent && launchable.includes(selectedAgent.kind) && AGENT_CAPABILITIES[selectedAgent.kind].fork
+            ? () => void open({ kind: selectedAgent.kind, from: chatSessionId, fork: true,
+              forkName: terminalForkTitle(label(selected, selectedIndex)) })
+            : undefined,
+          setDraft: (update) => setChatDrafts((current) => ({ ...current, [chatKey]: update(current[chatKey] ?? restored ?? { text: '', images: [] }) })),
           onTerminal: () => chooseView('terminal'), onUnsupported: () => chooseView('unsupported'),
         } : undefined} />}
     </section>

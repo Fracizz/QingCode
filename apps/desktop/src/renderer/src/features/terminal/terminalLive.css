@@ -1,0 +1,41 @@
+.qn-terminal-live {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-qn-text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.qn-terminal-live-panel {
+  padding: 8px 12px 12px;
+  border-radius: 12px;
+  background: var(--color-qn-card);
+}
+
+.qn-terminal-live-title, .qn-terminal-live-title button, .qn-terminal-delivery {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--color-qn-muted);
+}
+
+.qn-terminal-live-title {
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.qn-terminal-live-title button {
+  padding-inline: 8px;
+  min-height: 32px;
+  cursor: default;
+  border-radius: 8px;
+  color: var(--color-qn-text);
+}
+
+.qn-terminal-live-title button:hover { background: var(--color-qn-hover); }
+.qn-terminal-live-title button:focus-visible { outline: 2px solid var(--color-qn-outline-hover); }
+.qn-terminal-panel-body { font-family: var(--font-mono); }
+@media (pointer: coarse) {
+  .qn-terminal-live-title button { min-height: 40px; }
+}

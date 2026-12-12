@@ -8,6 +8,7 @@ import { AGENT_CAPABILITIES, t, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
+import type { WelcomeActions } from '../../components/shell/WelcomePane'
 import { showChat, showWorkspaceDock } from '../../components/shell/rightPanelActions'
 import { ErrorNote, IconButton, Modal } from '../../components/ui'
 import { cn } from '../../lib/cn'
@@ -87,6 +88,7 @@ export default function TerminalView({
   onFocusPane,
   actionsHost,
   status: statusSlot,
+  welcome,
 }: {
   targetId: string
   cwd: string
@@ -98,6 +100,7 @@ export default function TerminalView({
   /** 用户点进这一块时通知面板切换当前块 */
   onFocusPane?: () => void
   actionsHost: HTMLDivElement | null
+  welcome?: WelcomeActions
   /** 单块显示时只在当前视图挂载一份目标状态，避免重复采样。 */
   status?: (placement: 'chat' | 'shortcut' | 'bar') => ReactNode
 }) {
@@ -108,7 +111,7 @@ export default function TerminalView({
   infoRef.current = info
   const { agent, termId } = info
   // /clear 和 /resume 的会话更新通过 term.activity 到达，早于下一次刷新终端列表。
-  const liveAgent = useAgentTerminals((state) => info.terminalChat && agent
+  const liveAgent = useAgentTerminals((state) => agent
     ? state.entries[targetId]?.find((entry) => entry.termId === termId && entry.startedAt === info.startedAt && entry.kind === agent.kind)
     : undefined)
   const sessionId = liveAgent ? liveAgent.sessionId : agent?.sessionId
@@ -150,7 +153,7 @@ export default function TerminalView({
   const searchInput = useRef<HTMLInputElement>(null)
   const keepActionFocus = useRef(false)
   const [composerOpen, setComposerOpen] = useState(false)
-  const [composerSeed, setComposerSeed] = useState<ComposerSeed | null>(null)
+  const [composerSeed, setComposerSeed] = useState<(ComposerSeed & { scope: string }) | null>(null)
   const [dropActive, setDropActive] = useState(false)
   const [largePaste, setLargePaste] = useState<{ lines: number; size: string; resolve: (choice: LargePasteChoice) => void } | null>(null)
   const shortcutBarCollapsed = useTerminalShortcutBar().collapsed
@@ -163,7 +166,7 @@ export default function TerminalView({
   }
 
   const fileLink = useFileLinkHover()
-  const attachmentKey = terminalAttachmentKey(targetId, info.termId)
+  const attachmentKey = terminalAttachmentKey(targetId, termId, sessionId)
   /**
    * 在文件查看面板打开目标机上的文件；附件预览与 Ctrl+单击终端链接共用。
    * 终端最大化（终端对话）时文件在终端旁的文件区打开，不还原终端，避免露出主聊页抢占窗口、误触发对话。
@@ -191,7 +194,7 @@ export default function TerminalView({
     const initial = infoRef.current
     setStatus(initialTerminalStatus(initial))
     const mounted = mountTerminalSession(host.current, targetId, initial, setStatus, openSearch, setHasSelection, previewFile, {
-      onAttachmentsPasted: (items) => useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, termId), items),
+      onAttachmentsPasted: (items, id) => useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, termId, id), items),
       confirmLargePaste: (text) => new Promise<LargePasteChoice>((resolve) => {
         const bytes = new TextEncoder().encode(text).length
         setLargePaste({
@@ -371,7 +374,7 @@ export default function TerminalView({
           </ContextMenuContent>
         </ContextMenu.Root>}
         {terminalVisible && <>
-          <TerminalAttachmentsButton targetId={targetId} termKey={attachmentKey} canPaste={status.writable}
+          <TerminalAttachmentsButton key={attachmentKey} targetId={targetId} termKey={attachmentKey} canPaste={status.writable}
             onPreview={(path) => previewFile({ path })}
             onPaste={(path) => session.current?.pastePaths([path]) ?? false} />
           <IconButton size="sm" label={t('将选中的终端输出添加到对话')} disabled={!hasSelection}
@@ -487,7 +490,7 @@ export default function TerminalView({
                 <ContextMenuItem icon={<SquarePen size={14} />} onSelect={() => {
                   keepActionFocus.current = true
                   // 有选中文字时一并带进长文本草稿，方便引用终端输出后补充说明。
-                  if (menu?.selection.trim()) setComposerSeed({ id: Date.now(), text: menu.selection })
+                  if (menu?.selection.trim()) setComposerSeed({ id: Date.now(), text: menu.selection, scope: attachmentKey })
                   setComposerOpen(true)
                 }}>{t('编辑长文本')}</ContextMenuItem>
                 <ContextMenuSeparator />
@@ -510,8 +513,9 @@ export default function TerminalView({
             {shortcutBarCollapsed && <TerminalShortcutBarExpand />}
             {composerOpen && terminalVisible && focused && (
               <TerminalComposer
-                termId={info.termId}
-                seed={composerSeed}
+                key={attachmentKey}
+                draftKey={attachmentKey}
+                seed={composerSeed?.scope === attachmentKey ? composerSeed : null}
                 onClose={() => {
                   setComposerOpen(false)
                   session.current?.focus()
@@ -532,7 +536,7 @@ export default function TerminalView({
           <div className={cn('absolute inset-0', !chatVisible && 'invisible pointer-events-none')} style={layout.chatStyle}
             onFocusCapture={() => { if (split) setTerminalActive(false) }}>
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
-              visible={chatVisible} focused={chatFocused}
+              visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               ready={ready} ptyWritable={status.writable && !status.attaching}
               screen={readChatScreen} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />

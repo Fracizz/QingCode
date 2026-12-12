@@ -1,6 +1,5 @@
-import { ChatLibrary } from '../features/composer/ChatLibrary'
-import { appendLibraryQuote } from '@qn/codex-client'
 import { ChatFind } from './ChatFind'
+import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { ChevronDown, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
@@ -251,6 +250,53 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     : running || sending || !!queueLength || !!approvals.length || compacting || side.busy || side.ending
       ? t('请先等待当前操作结束') : null
 
+  const header = (
+    <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
+      <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
+      <div className="min-w-0 flex-1 leading-4">
+        <h2 className="truncate text-ui-md font-medium text-qn-text" data-qn-tip={chatTitle || undefined} data-qn-tip-align="start">
+          {chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))}
+        </h2>
+        <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
+          <span className="shrink-0">{agentLabel(agent)}</span>
+          <span aria-hidden>·</span>
+          {temporaryBranch && <span className="shrink-0">{t('临时分支')}</span>}
+          {temporaryBranch && status && <span aria-hidden>·</span>}
+          <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
+            {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
+          </span>
+        </div>
+      </div>
+      <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+        <ChatFindButton />
+        {rpc && sideThreadId && !side.expired && (capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
+          <Menu>
+            <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
+            <MenuContent align="end">
+              {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
+                onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
+              {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}
+                onSelect={() => setThreadAction('review')}>{t('Codex 代码评审')}</MenuItem>}
+            </MenuContent>
+          </Menu>
+        )}
+        {side.forked && sideThreadId && (
+          <IconButton label={t('在主区打开分支')} tooltip={false} data-qn-tip={promotionBlock ?? t('在主区打开分支')}
+            aria-disabled={!!promotionBlock} className="aria-disabled:opacity-40"
+            onClick={() => { if (!promotionBlock) void useCodex.getState().promoteSideChat() }}>
+            <Maximize2 size={15} />
+          </IconButton>
+        )}
+        <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
+          <PanelRightClose size={16} />
+        </IconButton>
+        <IconButton label={side.forked ? t('关闭分支对话') : t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
+          <X size={16} />
+        </IconButton>
+      </div>
+    </header>
+  )
+
   return (
     <aside data-chat-find-scope=""
       ref={panelRef}
@@ -271,57 +317,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           className="absolute inset-y-0 -left-[5px]"
         />
       )}
-      <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
-        <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-        <div className="min-w-0 flex-1 leading-4">
-          <h2 className="truncate text-ui-md font-medium text-qn-text" data-qn-tip={chatTitle || undefined} data-qn-tip-align="start">
-            {chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))}
-          </h2>
-          <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
-            <span className="shrink-0">{agentLabel(agent)}</span>
-            <span aria-hidden>·</span>
-            {temporaryBranch && <span className="shrink-0">{t('临时分支')}</span>}
-            {temporaryBranch && status && <span aria-hidden>·</span>}
-            <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
-              {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
-            </span>
-          </div>
-        </div>
-        <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
-          {rpc && sideThreadId && !side.expired && (capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
-            <Menu>
-              <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
-              <MenuContent align="end">
-                {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
-                  onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
-                {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}
-                  onSelect={() => setThreadAction('review')}>{t('Codex 代码评审')}</MenuItem>}
-              </MenuContent>
-            </Menu>
-          )}
-          {side.forked && sideThreadId && (
-            <IconButton label={t('在主区打开分支')} tooltip={false} data-qn-tip={promotionBlock ?? t('在主区打开分支')}
-              aria-disabled={!!promotionBlock} className="aria-disabled:opacity-40"
-              onClick={() => { if (!promotionBlock) void useCodex.getState().promoteSideChat() }}>
-              <Maximize2 size={15} />
-            </IconButton>
-          )}
-          <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
-            <PanelRightClose size={16} />
-          </IconButton>
-          <IconButton label={side.forked ? t('关闭分支对话') : t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
-            <X size={16} />
-          </IconButton>
-        </div>
-      </header>
+      <ChatFind chatKey={chatKey ?? ownerKey} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
+        header={header} cursor={historyCursor} loadEarlier={() => loadSideHistory(() => {})} onJump={jumpToEntry}>
       {threadAction && rpc && sideThreadId && !side.expired && (
         <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
           offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
       )}
-      <ChatFind chatKey={chatKey ?? ownerKey} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
-        tools={<ChatLibrary key={ownerKey} targetId={sideTargetId} cwd={side.cwd} items={items}
-          onInsert={editing || side.expired || side.busy ? undefined : (quote) => setDraft(appendLibraryQuote(draft, quote))} />}
-        cursor={historyCursor} loadEarlier={() => loadSideHistory(() => {})} onJump={jumpToEntry}>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <SelectionLayer
           layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}

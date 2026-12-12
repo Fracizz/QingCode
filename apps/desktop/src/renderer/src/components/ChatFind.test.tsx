@@ -74,6 +74,11 @@ it('Ctrl+F 限于当前聊天，关闭时不再继续翻页，游标不变时不
         <div ref={scrollRef}><FindQuote before="third" text="内容" /></div>
       </ChatFind>
     </div>))
+    const inline = host.querySelector<HTMLButtonElement>('.qn-chat-find button[aria-label="查找对话正文"]')!
+    await act(() => inline.click())
+    expect(document.activeElement).toBe(host.querySelector('.qn-chat-find input'))
+    await key(host.querySelector('input')!, 'Escape')
+    expect(document.activeElement).toBe(host.querySelector('.qn-chat-find button[aria-label="查找对话正文"]'))
     await key(document.body, 'f')
     expect(host.querySelector('input')).toBeNull()
     await key(host.firstElementChild as HTMLElement, 'f')

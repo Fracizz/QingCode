@@ -36,7 +36,15 @@ export function FindQuote({ before, text }: { before: string; text: string }) {
     onClick={() => open(before, text)}><CornerLeftUp size={14} aria-hidden /></button>
 }
 
+export const ChatFindTrigger = createContext<{
+  ref: RefObject<HTMLButtonElement | null>
+  'aria-expanded': boolean
+  onClick: () => void
+} | null>(null)
+
 type Props = {
+  /** 桌面主聊和侧聊将查找按钮放入顶栏，手机和终端聊天沿用内置按钮。 */
+  header?: ReactNode
   children: ReactNode
   registerBackHandler?: (close: () => void) => () => void
   tools?: ReactNode
@@ -54,7 +62,7 @@ type Request = { query: string; before?: string }
 const noItems: ItemView[] = []
 
 /** 查找栏放在滚动区外。按消息 ID 定位，虚拟列表先挂载目标所在的窗口。 */
-export function ChatFind({ children, tools, registerBackHandler, chatKey, visible = true, items = noItems, entries, scrollRef, cursor, loadEarlier, onJump }: Props) {
+export function ChatFind({ children, header, tools, registerBackHandler, chatKey, visible = true, items = noItems, entries, scrollRef, cursor, loadEarlier, onJump }: Props) {
   const [request, setRequest] = useState<Request | null>(null)
   const [selection, setSelection] = useState<string>()
   const [pause, setPause] = useState<'retry' | 'more'>()
@@ -162,8 +170,12 @@ export function ChatFind({ children, tools, registerBackHandler, chatKey, visibl
     : page && query ? t('正在查找更早消息…') : query && !matches.length ? t('未找到匹配消息')
       : request?.before ? t('查找引用原文') : t('查找对话正文')
 
+  const canFind = items.length > 0 || !!cursor || opened
   return <QuoteSearch.Provider value={open}>
-    {(items.length > 0 || tools || request || cursor) && <div className="qn-chat-find" role="search">
+    {header && <ChatFindTrigger.Provider value={canFind ? {
+      ref: opener, 'aria-expanded': opened, onClick: () => opened ? close() : open(),
+    } : null}>{header}</ChatFindTrigger.Provider>}
+    {(opened || tools || (!header && canFind)) && <div className="qn-chat-find" role="search">
       {request ? <>
         <input ref={input} value={request.query} aria-label={t('查找对话正文')} placeholder={t('查找对话正文')}
           onChange={(event) => open(undefined, event.target.value)} onKeyDown={(event) => {
@@ -184,9 +196,9 @@ export function ChatFind({ children, tools, registerBackHandler, chatKey, visibl
         <button type="button" aria-label={t('关闭对话查找')} onClick={close}><X size={16} aria-hidden /></button>
       </> : <>
         {tools}
-        <button type="button" ref={opener} aria-label={t('查找对话正文')} data-qn-tip={t('查找对话正文')} onClick={() => open()}>
+        {!header && <button type="button" ref={opener} aria-label={t('查找对话正文')} data-qn-tip={t('查找对话正文')} onClick={() => open()}>
           <Search size={15} aria-hidden />
-        </button>
+        </button>}
       </>}
     </div>}
     {children}

@@ -2,11 +2,23 @@ import { splitDraftQuotes } from '@qn/codex-client'
 import { useState } from 'react'
 import { create } from 'zustand'
 
-type RevisionDraft = ReturnType<typeof splitDraftQuotes> & { saving?: boolean; failed?: boolean }
+type RevisionDraft = ReturnType<typeof splitDraftQuotes> & { saving?: boolean; failed?: boolean; attempt?: symbol }
 type UpdateDraft = (draft: RevisionDraft | null) => RevisionDraft | null
 
 // 消息历史会在切换对话和分页时卸载。草稿在当前窗口内按消息保留。
 const useRevisionDrafts = create<ReadonlyMap<string, RevisionDraft>>(() => new Map())
+
+// 终端的发送确认可能晚于编辑器超时。只撤下本次仍未被改动的编辑稿。
+export function lateRevisionConfirmation(scope: string, itemId: string) {
+  const key = JSON.stringify([scope, itemId])
+  const attempt = useRevisionDrafts.getState().get(key)?.attempt
+  return () => useRevisionDrafts.setState((drafts) => {
+    if (!attempt || drafts.get(key)?.attempt !== attempt) return drafts
+    const updated = new Map(drafts)
+    updated.delete(key)
+    return updated
+  }, true)
+}
 
 export function useMessageRevision(scope: string | undefined, itemId: string) {
   const key = scope === undefined ? null : JSON.stringify([scope, itemId])
@@ -34,13 +46,13 @@ export function useMessageRevision(scope: string | undefined, itemId: string) {
     draft,
     begin: (text: string, skills: readonly string[]) => update((current) => current ?? splitDraftQuotes(text, skills)),
     cancel: () => update((current) => current?.saving ? current : null),
-    setBody: (body: string) => update((current) => current && { ...current, body }),
+    setBody: (body: string) => update((current) => current && { ...current, body, attempt: undefined }),
     setQuotes: (change: (quotes: RevisionDraft['quotes']) => RevisionDraft['quotes']) =>
-      update((current) => current && { ...current, quotes: change(current.quotes) }),
+      update((current) => current && { ...current, quotes: change(current.quotes), attempt: undefined }),
     async submit(send: () => Promise<boolean>) {
       const current = key === null ? draft : useRevisionDrafts.getState().get(key)
       if (!current || current.saving) return
-      update(() => ({ ...current, saving: true, failed: false }))
+      update(() => ({ ...current, saving: true, failed: false, attempt: Symbol() }))
       let sent = false
       try {
         sent = await send()

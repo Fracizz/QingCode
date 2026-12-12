@@ -38,7 +38,7 @@ export type TerminalSessionHooks = {
   /** 终端内快捷键命中的自定义键；返回非空时由会话发送并吞掉这次按键。 */
   customKey?: (event: KeyboardEvent) => TerminalKeyInput | null
   /** 附件路径成功粘贴进终端后通知界面记入附件列表。 */
-  onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>) => void
+  onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>, sessionId: string | undefined) => void
   /**
    * 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。
    * 单击链接时带 pinned，卡片立即出现并保持到点击别处、按 Esc 或滚动。
@@ -297,6 +297,7 @@ export function mountTerminalSession(
   let visible = false
   let interactive = true
   let visibilityVersion = 0
+  let pasteSessionId = info.agent?.sessionId
   let ready = false
   let disposed = false
   let activeConnection = 0
@@ -507,6 +508,7 @@ export function mountTerminalSession(
     let pending: TermOutputChunk[] | null = []
     let exitDuringAttach: TermExitInfo | undefined
     let resizeDuringAttach: TermResizedEvt | undefined
+    let agentDuringAttach: TermActivityEvt['agent']
     let drawingSnapshot = false
 
     const writeOutput = (chunk: TermOutputChunk) => {
@@ -547,14 +549,22 @@ export function mountTerminalSession(
         if (!pending && !drawingSnapshot) resize(dimensions.cols, dimensions.rows)
       }),
       onTerminalEvent<TermErrorEvt>('term.error', ({ message }) => update({ error: translateMessage(message) })),
-      onTerminalEvent<TermActivityEvt>('term.activity', ({ agentCwd }) => {
+      onTerminalEvent<TermActivityEvt>('term.activity', ({ agentCwd, agent }) => {
         if (agentCwd) linkCwd = agentCwd
+        // 同一 PTY 可以直接切换会话。即使很快切回，也要取消原先未完成的粘贴。
+        if (pending && agent) agentDuringAttach = agent
+        if (agent && agent.sessionId !== pasteSessionId) {
+          pasteSessionId = agent.sessionId
+          visibilityVersion += 1
+        }
       }),
     ]
     void serverCall(targetId, 'term.attach', { termId, sinceSeq }).then((result) => {
       if (!current()) return
       // 断线期间可能又 /cd 过：以接回时的目录为准。
       linkCwd = result.agentCwd ?? result.cwd
+      // 接回期间收到的会话切换优先于早先生成的终端快照。
+      pasteSessionId = (agentDuringAttach ?? result.agent)?.sessionId
       const applyReplay = () => {
         if (!current()) return
         try {
@@ -648,7 +658,7 @@ export function mountTerminalSession(
         return false
       }
       terminal.paste(text)
-      hooks.onAttachmentsPasted?.(paths.map((path, index) => ({ path, pasted: pasted[index] === true })))
+      hooks.onAttachmentsPasted?.(paths.map((path, index) => ({ path, pasted: pasted[index] === true })), pasteSessionId)
       return true
     } catch (err) {
       if (current()) {
@@ -674,14 +684,22 @@ export function mountTerminalSession(
     if (!visible || !interactive || !status.writable) return
     const current = pasteGuard()
     terminal.focus()
+    const readSucceeded = () => {
+      if (!current()) return false
+      // 重试只撤销剪贴板的旧提示，保留连接或终端本身的错误。
+      if (status.error === t('无法读取系统剪贴板') || status.error === t('剪贴板图片过大，无法作为终端附件')) {
+        update({ error: null })
+      }
+      return true
+    }
     try {
       if (!window.qn.readTerminalClipboardPayload) {
         const text = await window.qn.readTerminalClipboard()
-        if (text && current()) terminal.paste(text)
+        if (readSucceeded() && text) terminal.paste(text)
         return
       }
       const payload = await window.qn.readTerminalClipboardPayload()
-      if (!current()) return
+      if (!readSucceeded()) return
       if (payload.kind === 'files') await pasteAttachments(payload.paths.map((path) => ({ kind: 'path', path })), current)
       else if (payload.kind === 'image') await pasteAttachments([{ kind: 'bytes', name: payload.name, data: payload.data }], current)
       else if (payload.kind === 'tooLarge') update({ error: t('剪贴板图片过大，无法作为终端附件') })

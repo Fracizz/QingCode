@@ -15,6 +15,7 @@ import {
 } from './logic'
 import { ClaudeHookServer } from './claudeHookServer'
 import { parseChatInput, parseChatRead } from './terminalChat'
+import { parseQueue } from './chatQueue'
 import { TerminalManager } from './manager'
 import { normalizeHibernateMs } from './hibernate'
 import { termError } from './logic'
@@ -49,6 +50,7 @@ export function setTerminalManagerForTest(next: TerminalManager | null): void {
 export const terminalHandlers: WorkspaceHandlers = {
   'term.open': async (p, ctx) => terminalManager().open(parseOpenParams(p), ctx),
   'term.prewarm': async (p) => terminalManager().prewarm(parsePrewarmParams(p)),
+  'term.chatQueue': async (p) => terminalManager().chatQueue(parseQueue(p)),
   'term.chatRead': async (p) => terminalManager().chatRead(parseChatRead(p)),
   'term.chatInput': async (p) => terminalManager().chatInput(parseChatInput(p)),
   'term.write': async (p) => {

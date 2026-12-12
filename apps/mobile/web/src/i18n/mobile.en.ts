@@ -501,6 +501,8 @@ export default {
   '已复制最近一条回复': 'Copied the latest reply',
   '对话操作失败': 'Session action failed',
   '对话命令': 'Chat commands',
+  '状态': 'Status',
+  '用量': 'Usage',
   '{agent} 额度': '{agent} quota',
   '对话访问权限': 'Session access mode',
   'Pi 不经审批直接执行工具': 'Pi runs tools without approval',

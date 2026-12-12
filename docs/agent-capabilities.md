@@ -73,18 +73,23 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 访问模式 | ✓ | ✓ | — | 结构化对话支持请求批准、替我批准、完全访问。Claude 终端聊天用 [Shift+Tab](https://code.claude.com/docs/en/permission-modes#switch-permission-modes) 切换请求批准、自动接受编辑、计划模式和替我批准（CLI auto），以 CLI 底栏为准。仅支持 `terminalPermissionCycle` 和 `term.chatRead.permissionCycle` 的会话提供切换。 |
 | plan 模式 | ◐ | ✗ | — | Claude 使用 CLI 或 SDK 的计划模式。Codex 对应接口是实验性的。 |
 | 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面和手机复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。支持 `terminalEffortPicker` 和 `term.chatRead.effortPicker` 时，可用 `/effort` 打开 [CLI 思考强度面板](https://code.claude.com/docs/en/model-config)，不代填会改变默认设置的档位参数。支持 `terminalCommandPicker` 且 `term.chatRead.commandPicker` 为真时，两端可在模型菜单按模型提供的档位选择本次会话的思考强度、确认或取消重读历史，档位取主会话回报的 `effort`。终端聊天用主会话的本地命令成功回执显示模型与强度切换记录。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
-| 图片、@ 文件 | ◐ | ✓ | ◐ | pi 不接收 http 图片 |
-| 技能 | ◐ | ✓ | ✓ | Claude 终端使用原生命令，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
+| 图片、@ 文件 | ◐ | ✓ | ◐ | Claude 终端聊天通过 `terminalChatImages` 按需读取已发送图片，按本页实际返回的内嵌图片提供预览。旧目标只显示数量。pi 不接收 http 图片 |
+| 技能 | ◐ | ✓ | ✓ | Claude 终端聊天支持项目和用户技能选择与单行参数，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
 | 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
 | 原生斜杠命令列表 | ◐ | ◐ | ✓ | Claude 终端聊天内置常用命令，SDK 从活动会话读取命令，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
 | 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。此视图不启动 SDK。 |
-| 终端聊天排队（`terminalChatQueue`） | ◐ | — | — | 目标回报 `term.chatRead.queueTurn` 时才支持，绑定官方提交与正常结束事件。仅普通正文可排队，明确选择后合并为下一轮。与结构化聊天的队列独立。 |
+| 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。客户端可从同一 PTY 展示短暂回复预览和用户主动打开的命令面板，历史始终取自会话文件。 |
+| 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。旧目标或首条消息前尚无记录时只确认提交。 |
+| 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅空闲时直接提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。 |
+| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 需有主轮 Hook 和 `queueTurn`。支持正文、引用和已上传附件，排除命令和技能。新版目标保存当前终端会话的队列，按版本同步到电脑和手机。 |
+| 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。只接受纯文本。引导核对 CLI 入队，插入等待中断后再发。 |
+| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，回退只打开原生菜单，由用户决定恢复范围。 |
 | 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、显式选择的 Claude SDK、pi 或结构化消息本身读取。仅在该条消息上报有效模型 ID 时显示，缺省不根据配置猜测。 |
-| 聊天内查找、项目记忆与文本产物 | ✓ | ✓ | ✓ | 由客户端处理。项目资料仅经用户手动保存与引用，不写入 Agent 配置，不在目标间同步。 |
+| 聊天内查找 | ✓ | ✓ | ✓ | 客户端支持查找消息正文和定位引文来源。 |
 | 语音输入与本地朗读 | ◐ | ◐ | ◐ | 依赖客户端系统和浏览器语音服务，不依赖 Agent 的语音接口。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
-| 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天显示 Agent 工具调用和主回复。后台启动回执只说明已派出，独立子任务的进度和结果仍在原终端查看。 |
+| 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天在支持 `terminalSubagents` 的目标上按 `subagentCursor` 跟踪当前会话的子任务、活动和结果。后台启动回执只说明已派出。使用 SubagentHandback 的子任务收到同一调用的成功回执后才显示完成及报告。缺少明确关联时保留原工具卡片。 |
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`。pi 可填写保留重点。 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
@@ -96,7 +101,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 
 ## 3. 交互请求的映射
 
-结构化对话的提问类请求走以下方法。Claude 终端聊天提示用户手动切换到原终端回答，SDK 在对话中回答。
+结构化对话的提问类请求走以下方法。Claude 终端聊天提示用户手动切换到原终端回答，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
 
 | 来源 | 请求 | 跳过或拒绝时的回复 |
 |---|---|---|

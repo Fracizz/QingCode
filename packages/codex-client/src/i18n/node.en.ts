@@ -2,6 +2,8 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '排队消息已变化，请刷新后重试。': 'The queue has changed. Refresh and try again.',
+  '子代理记录已变化': 'The subagent transcript has changed.',
   '终端会话已变化，请重新连接': 'Terminal session changed. Reconnect to continue.',
   '终端暂时无法输入，请切到终端检查': 'Input is unavailable. Check the terminal.',
   '终端聊天请求无效，请切到终端检查': 'Invalid terminal chat request. Check the terminal.',

@@ -1,5 +1,3 @@
-import { ChatLibrary } from '../../../../desktop/src/renderer/src/features/composer/ChatLibrary'
-import { appendLibraryQuote } from '@qn/codex-client'
 import { registerBackHandler } from '../workspace'
 import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
@@ -32,6 +30,7 @@ import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { CodexThreadActions } from './CodexThreadActions'
+import { mobileHistoryScope } from './InputHistoryDialog'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
@@ -174,7 +173,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId, localDraft?.id])
   const historyScope = activeId && selectedTargetId
-    ? JSON.stringify([activeId, fingerprint ?? null, selectedTargetId, selectedProjectId]) : null
+    ? mobileHistoryScope(activeId, fingerprint, selectedTargetId, selectedProjectId) : null
   const hasInputHistory = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope).length > 0)
   const [historyDialogKey, setHistoryDialogKey] = useState<string | null>(null)
   useEffect(() => { setHistoryDialogKey(null) }, [chatKey])
@@ -689,9 +688,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       )}
       <div className="qn-chat-surface" data-chat-find-scope="" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
         <ChatFind registerBackHandler={registerBackHandler} chatKey={chatKey} items={items} entries={timeline} scrollRef={scrollRef}
-          tools={<ChatLibrary key={chatKey} desktopId={activeId} targetId={selectedTargetId} cwd={project?.path} items={items}
-            registerBackHandler={registerBackHandler} onCopy={(value, from) => copyWithFeedback(value, { from })}
-            onInsert={terminalLink || localDraft?.pending || needsRepair ? undefined : (quote) => setDraftText(appendLibraryQuote(useApp.getState().draftText, quote))} />}
           cursor={liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>

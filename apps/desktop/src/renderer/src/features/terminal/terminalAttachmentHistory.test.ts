@@ -24,6 +24,18 @@ describe('mergeTerminalAttachments', () => {
 })
 
 describe('useTerminalAttachments', () => {
+  it('同一终端的不同会话分别管理图片，清空一边不影响另一边', () => {
+    const one = terminalAttachmentKey('host', 'term', 'one')
+    const two = terminalAttachmentKey('host', 'term', 'two')
+    const store = useTerminalAttachments.getState()
+    store.record(one, [{ path: '/one/image.png' }])
+    store.record(two, [{ path: '/two/image.png' }])
+    expect(useTerminalAttachments.getState().byTerminal[two]?.map((item) => item.path)).toEqual(['/two/image.png'])
+    store.clear(two)
+    expect(useTerminalAttachments.getState().byTerminal[one]?.map((item) => item.path)).toEqual(['/one/image.png'])
+    store.clear(one)
+  })
+
   it('按目标与终端分开记录，可移除与清空', () => {
     const one = terminalAttachmentKey('local', 't1')
     const two = terminalAttachmentKey('ssh-1', 't1')

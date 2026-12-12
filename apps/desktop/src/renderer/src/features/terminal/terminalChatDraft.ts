@@ -24,7 +24,7 @@ export function removeChatAttachments(current: TerminalChatDraft, removed: reado
 }
 
 /** CLI 单独粘贴图片，普通文件按正文中的引用位置展开为目标机路径。 */
-export function terminalChatMessage(value: string, attachments: readonly TerminalChatAttachment[]) {
+export function terminalChatMessage(value: string, attachments: readonly TerminalChatAttachment[], queued = false) {
   const images: { name: string; path: string }[] = []
   const files = new Map<string, string>()
   for (const { name, targetPath } of attachments) {
@@ -34,5 +34,5 @@ export function terminalChatMessage(value: string, attachments: readonly Termina
   }
   const pattern = attachmentTextPattern(files.keys())
   const text = pattern ? value.replace(new RegExp(pattern, 'g'), (token) => files.get(token)!) : value
-  return { text: composeAttachmentText(text, images), images: images.map(({ path }) => path) }
+  return { text: composeAttachmentText(text, images, queued ? [] : images), images: images.map(({ path }) => path) }
 }

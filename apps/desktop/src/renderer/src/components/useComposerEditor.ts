@@ -26,6 +26,7 @@ export type TerminalScope = {
   targetId: string
   cwd: string
   canStop: boolean
+  canQueue?: boolean
   inputRef: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -256,7 +257,7 @@ export function useComposerEditor({
   const queuedSaveShortcut = ctrlEnterNewline ? otherShortcut : 'Ctrl+Enter'
   const queuedSaveAriaKeys = ctrlEnterNewline ? 'Enter Control+Shift+Enter Meta+Shift+Enter' : 'Enter Control+Enter Meta+Enter'
   const runningSend = useRunningSend((state) => state.preference)
-  const defaultMode = runningSendMode(runningSend)
+  const defaultMode = terminalScope ? 'queue' : runningSendMode(runningSend)
   const otherMode = alternateSendMode(runningSend)
   const busy = running || compacting
   const commandDraft = useMemo(() => {
@@ -280,7 +281,7 @@ export function useComposerEditor({
       ` · ${t('换行（{newline}）', { newline: newlineShortcut })}`
     : t('发送（{shortcut}）· 换行（{newline}）', { shortcut, newline: newlineShortcut })
   const hasDraft = value.trim() !== '' || hasAttachments || annotationCount > 0
-  const canSend = !(terminalScope && running) && !disabled && !sending && !blocked && hasDraft
+  const canSend = !(terminalScope && running && !terminalScope.canQueue) && !disabled && !sending && !blocked && hasDraft
   const stopInPrimarySlot = running && (!!terminalScope || (!hasDraft && !blocked))
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !value && !busy && !sending && !disabled &&
     !imeActive && !blocked && !hasAttachments && annotationCount === 0 && !inPlanMode ? promptSuggestion : undefined
@@ -318,7 +319,7 @@ export function useComposerEditor({
   }
 
   const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
-    // 终端没有排队接口，快捷命令先填入，由用户确认发送。
+    // 终端运行中点击快捷标签只填入文字，用户按发送键或点排队后才加入队列。
     if (terminalScope && (running || /^[!/]/u.test(shortcut.text.trimStart()))) return 'fill'
     if (!shortcut.send || value || hasDraft || slash?.skills.length || sending || blocked || shortcuts?.sendBlocked ||
       pendingShortcutId || composerCommand(shortcut.text)) return 'fill'
@@ -517,7 +518,7 @@ export function useComposerEditor({
     if (enterShortcut === shortcut) {
       event.preventDefault()
       if (!terminalScope || !event.repeat) submit()
-    } else if (running && enterShortcut === otherShortcut) {
+    } else if (!terminalScope && running && enterShortcut === otherShortcut) {
       // 运行中用另一组组合键临时换一种发送方式。
       event.preventDefault()
       submit(otherMode)

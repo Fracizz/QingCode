@@ -7,6 +7,7 @@ import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
+import type { WelcomeActions } from '../../components/shell/WelcomePane'
 import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
@@ -59,7 +60,8 @@ function TerminalTab({ visible, ...props }: ComponentProps<typeof TerminalView>)
   )
 }
 
-function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
+function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
+  welcome?: WelcomeActions
   targetId: string; cwd: string; scope: string; open: boolean; expanded: boolean
 }) {
   const projectScope = terminalScope(targetId, cwd)
@@ -699,6 +701,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
               {pane && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-qn-accent" />}
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
                 visible={visible} focused={focused}
+                welcome={expanded && !activeGroup && focused ? welcome : undefined}
                 onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost}
                 status={showsAgent && !activeGroup && focused && open ? renderStatus : undefined} />
             </div>
@@ -731,7 +734,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   )
 }
 
-export function TerminalDock() {
+export function TerminalDock({ welcome }: { welcome?: WelcomeActions }) {
   useAgentTerminalSync()
   const targetId = useCodex((state) => state.currentTargetId)
   const cwd = useCodex((state) => state.currentCwd)
@@ -777,7 +780,7 @@ export function TerminalDock() {
         className="absolute inset-x-0 -top-1 z-10"
       />}
       {targetId && cwd ? (
-        <TerminalPanel key={projectScope} targetId={targetId} cwd={cwd} scope={scope} open={open} expanded={expanded} />
+        <TerminalPanel key={projectScope} targetId={targetId} cwd={cwd} scope={scope} open={open} expanded={expanded} welcome={welcome} />
       ) : (
         <>
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-qn-border px-3 text-ui-sm text-qn-muted">

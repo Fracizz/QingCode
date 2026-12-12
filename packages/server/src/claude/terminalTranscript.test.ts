@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readTerminalTranscript } from './terminalTranscript'
+import { promptDigest } from './terminalPromptDigest'
+import { ClaudeTerminalChat } from '../terminal/terminalChat'
 
 const SESSION = '136d557b-9838-4ac4-87ae-3487e8c118db'
 const OTHER = '4cb4fa44-ea77-46aa-ac88-b38ee338aac6'
@@ -28,6 +30,33 @@ describe('Claude 终端历史', () => {
     await rm(config, { recursive: true, force: true })
   })
 
+  it('仅提取与问题逐一匹配的结构化回答，不把选项、注释和无关字段带入聊天', async () => {
+    const row = (id: string, answers: Record<string, string>) => ({
+      ...user(id, [{ type: 'tool_result', tool_use_id: id, content: '已回答' }]),
+      toolUseResult: { questions: [{ question: '颜色？' }, { question: '数量？' }], answers, annotations: { text: 'private' } },
+    })
+    await writeFile(file, jsonl(row('one', { '数量？': '二', '颜色？': '绿色', unrelated: 'private' }),
+      row('two', { '颜色？': '绿色' }), row('three', { '颜色？': 'x'.repeat(17_000), '数量？': '二' })))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.entries[0]).toMatchObject({ answers: [{ question: '颜色？', answer: '绿色' }, { question: '数量？', answer: '二' }] })
+    expect(page.entries[1]).not.toHaveProperty('answers')
+    expect(page.entries[2]).not.toHaveProperty('answers')
+    expect(JSON.stringify(page.entries)).not.toContain('private')
+  })
+
+  it('仅增量页提供当前主会话的唯一入队摘要，不生成重复用户气泡', async () => {
+    const row = { type: 'queue-operation', operation: 'enqueue', sessionId: SESSION, content: '再检查一次' }
+    await writeFile(file, jsonl(row))
+    const start = await readTerminalTranscript(SESSION, config)
+    expect(start.enqueueDigest).toBeUndefined()
+    await appendFile(file, jsonl({ ...row, operation: 'dequeue' }, { ...row, sessionId: OTHER },
+      { ...row, agentId: 'task' }, { ...row, isSidechain: true }, { ...row, isMeta: true }, row))
+    const next = await readTerminalTranscript(SESSION, config, { after: start.after })
+    expect(next).toEqual({ entries: [], after: expect.any(String), enqueueDigest: promptDigest(row.content) })
+    await appendFile(file, jsonl(row, row))
+    expect((await readTerminalTranscript(SESSION, config, { after: next.after })).enqueueDigest).toBeNull()
+  })
+
   it('从文件尾读取，向前分页按原顺序返回，并可用原增量游标补读', async () => {
     const rows = Array.from({ length: 215 }, (_, i) => user(`u${i}`, `正文 👋 ${i}`))
     await writeFile(file, jsonl(...rows))
@@ -47,6 +76,16 @@ describe('Claude 终端历史', () => {
     const next = await readTerminalTranscript(SESSION, config, { after: latest.after })
     expect(next).toEqual({ entries: [{ id: 'next', kind: 'user', text: '追加' }], after: expect.any(String) })
     expect(await readTerminalTranscript(SESSION, config, { after: next.after })).toEqual({ entries: [], after: next.after })
+  })
+
+  it('还原技能名称和参数，过滤展开提示与本地命令', async () => {
+    const command = (name: string) => '<command-message>' + name + '</command-message>\n<command-name>/' + name +
+      '</command-name>\n<command-args>all</command-args>'
+    await writeFile(file, jsonl(user('shown', command('qn-package')), user('hidden', command('login')),
+      user('setting', command('model')), { ...user('meta', 'skill body'), isMeta: true }))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([
+      { kind: 'user', id: 'shown', text: '/qn-package all' },
+    ])
   })
 
   it('快照和增量只取主会话最后确认的模型，翻旧页不回退', async () => {
@@ -116,6 +155,46 @@ describe('Claude 终端历史', () => {
     expect(next.entries).toEqual([{ id: 'done', kind: 'modelSwitch', model: 'Opus 5.5' }])
   })
 
+  it('只按需返回主会话用户的内嵌图片，图片来源不安全或不完整时整组保留数量', async () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
+    const url = { type: 'image', source: { type: 'url', url: 'https://example.org/a.png' } }
+    const timestamp = '2026-12-11T10:00:00.000Z'
+    await writeFile(file, jsonl(user('u', [image, { type: 'text', text: '正文' }]),
+      { ...user('other', [image]), sessionId: OTHER }, { ...user('meta', [image]), isMeta: true },
+      user('mixed', [url, image]), user('svg', [{ ...image, source: { ...image.source, media_type: 'image/svg+xml' } }]),
+      user('bad', [{ ...image, source: { ...image.source, data: '???=' } }]),
+      { ...assistant('answer', '回复'), timestamp }))
+    expect((await readTerminalTranscript(SESSION, config)).entries[0]).not.toHaveProperty('images')
+    const page = await readTerminalTranscript(SESSION, config, { includeImages: true })
+    expect(page.entries).toEqual([
+      { id: 'u', kind: 'user', text: '正文', imageCount: 1, images: ['data:image/png;base64,iVBORw0KGgo='] },
+      { id: 'mixed', kind: 'user', text: '', imageCount: 2 },
+      { id: 'svg', kind: 'user', text: '', imageCount: 1 },
+      { id: 'bad', kind: 'user', text: '', imageCount: 1 },
+      { id: 'answer:block:0', kind: 'assistant', messageId: 'msg-a', text: '回复', completedAtMs: Date.parse(timestamp) },
+    ])
+  })
+
+  it('图片单独分页且超限单行不会卡住前后游标', async () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(2 * 1024 * 1024) } }
+    const read = (position = {}) => readTerminalTranscript(SESSION, config, { ...position, includeImages: true })
+    await writeFile(file, '')
+    const start = await read()
+    await appendFile(file, jsonl(user('1', [image]), user('2', [image])))
+    const first = await read({ after: start.after })
+    expect(first.entries.map((entry) => entry.id)).toEqual(['1'])
+    expect(first.entries[0]).toHaveProperty('images')
+    const second = await read({ after: first.after })
+    expect(second.entries.map((entry) => entry.id)).toEqual(['2'])
+    const latest = await read()
+    expect(latest.entries.map((entry) => entry.id)).toEqual(['2'])
+    expect((await read({ before: latest.before })).entries.map((entry) => entry.id)).toEqual(['1'])
+    await appendFile(file, jsonl(user('large', [image, image]), user('end', '继续')))
+    const fallback = await read({ after: second.after })
+    expect(fallback.entries).toEqual([{ id: 'large', kind: 'user', imageCount: 2, text: '' }])
+    expect((await read({ after: fallback.after })).entries[0]?.id).toBe('end')
+  })
+
   it('在 UTF-8 多字节和读取块边界上保留半行，跳过坏行并继续分页', async () => {
     const oversized = user('large', [
       { type: 'text', text: '含图' },
@@ -143,9 +222,34 @@ describe('Claude 终端历史', () => {
     await appendFile(file, JSON.stringify(user('one', '稍后完成')))
     const partial = await readTerminalTranscript(SESSION, config, { after: empty.after })
     expect(partial.entries).toEqual([])
+    expect(partial.incompleteTail).toBe(true)
+    expect((await readTerminalTranscript(SESSION, config, { after: partial.after })).incompleteTail).toBe(true)
     await appendFile(file, '\n')
-    expect((await readTerminalTranscript(SESSION, config, { after: partial.after })).entries)
-      .toEqual([{ id: 'one', kind: 'user', text: '稍后完成' }])
+    const complete = await readTerminalTranscript(SESSION, config, { after: partial.after })
+    expect(complete.incompleteTail).toBeUndefined()
+    expect(complete.entries).toEqual([{ id: 'one', kind: 'user', text: '稍后完成' }])
+  })
+
+  it('长粘贴在去除 CLI 包装后与发送摘要核对，能识别显示范围外的截断', async () => {
+    const body = '中英文 123\r\n'.repeat(3000) + '结尾'
+    const chat = new ClaudeTerminalChat(config)
+    chat.hook({ name: 'SessionStart', sessionId: SESSION })
+    const sent = chat.input({ termId: 'term', sessionId: SESSION, revision: chat.revision, sendId: 'send',
+      action: 'paste', text: body }, { source: 'hook', state: 'idle' }, () => {})
+    expect(sent).toMatchObject({ bodyDigest: expect.stringMatching(/^[\w-]{43}$/) })
+    const text = body.replaceAll('\r\n', '\n')
+    await writeFile(file, jsonl(user('ok', [
+      { type: 'image', source: { type: 'base64', data: '不能包含图片原文' } },
+      { type: 'text', text: '<system-reminder>不能包含注入说明</system-reminder>' },
+      { type: 'text', text: '[Image #42]' },
+      { type: 'text', text: `<pasted_content id="1">\n${text}\n</pasted_content id="1">\n<qingcode-project-tool>\n不能包含项目说明\n</qingcode-project-tool>` },
+    ]),
+      user('cut', text.slice(0, -1))))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.entries[0]).toMatchObject({ id: 'ok', bodyDigest: sent.bodyDigest })
+    expect(page.entries[1]).toMatchObject({ id: 'cut', bodyDigest: expect.not.stringMatching(sent.bodyDigest!) })
+    expect(page.entries[0]).toMatchObject({ imageCount: 1, text: ('[Image #42]\n' + text).slice(0, 16_383) + '…' })
+    expect(JSON.stringify(page)).not.toContain('不能包含')
   })
 
   it('伪造、串用、截断和替换后的游标回到最新快照', async () => {
@@ -263,6 +367,17 @@ describe('Claude 终端历史', () => {
     await rename(projects, movedProjects)
     await symlink(movedProjects, projects)
     expect(await readTerminalTranscript(SESSION, config)).toEqual(unavailable)
+  })
+
+  it('仅将可唯一配对的后台启动回执标记为异步', async () => {
+    const result = (id: string) => ({ type: 'tool_result', tool_use_id: id, content: 'launched' })
+    const toolUseResult = { status: 'async_launched' }
+    await writeFile(file, jsonl(
+      { ...user('single', [result('one')]), toolUseResult },
+      { ...user('multi', [result('two'), result('three')]), toolUseResult },
+    ))
+    const { entries } = await readTerminalTranscript(SESSION, config)
+    expect(entries.map((entry) => entry.kind === 'toolResult' && entry.background)).toEqual([true, undefined, undefined])
   })
 
   it('只投影聊天字段，保留混合记录中的真实文本、工具结果和可用补丁', async () => {

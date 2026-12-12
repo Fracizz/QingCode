@@ -64,14 +64,26 @@ export type AgentCapabilities = {
   terminalMode: boolean
   /** 同一个交互式终端可切换为聊天视图。 */
   terminalChat?: boolean
+  /** 实际可用性由本次 chatRead 回报，旧目标继续使用轮询与提交回执。 */
+  terminalChatEvents?: boolean
+  /** 已绑定会话可按需返回用户发出的内嵌图片。 */
+  terminalChatImages?: boolean
+  terminalChatSkills?: boolean
+  terminalDeliveryCheck?: boolean
+  terminalSubagents?: boolean
   terminalPermissionCycle?: boolean
   terminalEffortPicker?: boolean
   /** Claude 交互式 CLI 的 /fast on|off，与结构化对话的 serviceTiers 无关。 */
   terminalFastMode?: boolean
   /** 仅跟进聊天发起的 Claude 模型确认和思考强度选择。 */
   terminalCommandPicker?: boolean
+  /** 仅打开 Claude 的回退菜单，恢复位置和范围由用户在原终端决定。 */
+  terminalRewindPicker?: boolean
   /** 仅在已确认的当前轮次提供终端聊天排队。 */
   terminalChatQueue?: boolean
+  terminalSharedQueue?: boolean
+  terminalChatSteer?: boolean
+  terminalChatInsert?: boolean
   /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
   terminalForkNameSince?: string
 }
@@ -93,7 +105,10 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
-    terminalPermissionCycle: true, terminalEffortPicker: true, terminalFastMode: true, terminalCommandPicker: true, terminalChatQueue: true, terminalForkNameSince: '2.1.76',
+    terminalChatEvents: true, terminalChatImages: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
+    terminalRewindPicker: true,
+    terminalPermissionCycle: true, terminalEffortPicker: true, terminalFastMode: true, terminalCommandPicker: true, terminalChatQueue: true,
+    terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalForkNameSince: '2.1.76',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,

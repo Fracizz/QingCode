@@ -14,11 +14,12 @@ function effortLevel(body: string[]): string | undefined {
   if (line === '‹ max') return 'max'
   const narrow = /^‹ (medium|high|xhigh) ›$/u.exec(line ?? '')
   if (narrow) return narrow[1]
-  const bar = body[2]
-  const labels = body[3]
+  // ConPTY 有时用空格擦除行尾，左侧缩进仍用于计算实际档位。
+  const bar = body[2]?.trimEnd()
+  const labels = body[3]?.trimEnd()
   if (!line || !/^Faster\s+Smarter$/u.test(line) || !bar || !labels ||
       !/^\s*─+▲─+(?:\s+Ultracode\s+off)?$/u.test(bar) ||
-      !/^\s*low\s+medium\s+high\s+xhigh\s+max(?:\s+tab to toggle)?$/u.test(labels)) return
+      !/^\s*low\s+medium\s+high\s+xhigh\s+max(?:\s+[Tt]ab to toggle)?$/u.test(labels)) return
   const marker = bar.indexOf('▲')
   for (const item of labels.matchAll(/\b(low|medium|high|xhigh|max)\b/gu)) {
     if (marker >= item.index && marker < item.index + item[0].length) return item[0]
@@ -36,19 +37,37 @@ export function terminalCommandPicker(lines: string[] | null, command: string, e
     const selected = effortLevel(body)
     if (!selected) return
     const hints = compact(body.slice(body[1]?.trim().startsWith('Faster') ? 4 : 2))
-      .replace('Ultracode off tab to toggle ', '')
-      .replace('May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks. ', '')
+      .replace(/Ultracode off [Tt]ab to toggle /u, '')
+      .replace(/\b(?:Enter|Esc)\b/gu, (key) => key.toLowerCase())
+      // 2.1.345 默认档、普通档和最高档各有不同的说明，保留完整的按键提示核验。
+      .replace(/^The default effort for this model /u, '')
+      .replace(/^~\d+(?:\.\d+)?[x×] the estimated cost of (?:low|medium|high|xhigh|max) \(the default\) /u, '')
+      .replace(/^May use excessive tokens resulting in long response times or overthinking\. Use sparingly for the hardest tasks\.(?: \(~\d+(?:\.\d+)?[x×]\))? /u, '')
     if (hints !== '←/→ to adjust · s to use this session only · enter to save · esc to cancel' &&
         !(selected === 'max' && hints === '←/→ to adjust · enter to use this session only · esc to cancel')) return
     return { kind: 'effort', levels: terminalEffortLevels, selected }
   }
   if (effort ? !effortTarget : !command.startsWith('/model ')) return
   const setting = effort ? 'effort' : 'model'
-  const text = compact(body)
+  const text = compact(body).replace(/[Ee]nter to confirm · [Ee]sc to cancel$/u, 'enter to confirm · esc to cancel')
   const target = /❯ 1\. Yes, switch to (.{1,256}?) 2\. No, go back/u.exec(text)?.[1]
   if (!target || !isTerminalModelLabel(target) || (effort && target !== effortTarget)) return
   if (text !== claudeSwitchPrompt(setting, target)) return
   return { kind: 'confirm', setting, target }
+}
+
+// 只读 CLI 输入框上方的档位提示和启动横幅。不能拿 /effort 面板里尚未保存的光标当成当前强度。
+export function terminalScreenEffort(lines: string[], purpose: 'display' | 'confirmation' = 'display'): string | undefined {
+  const bottom = lines.findLastIndex((line) => /^─{8,}$/u.test(line.trim()))
+  const top = lines.findLastIndex((line, i) => i < bottom && /^─{8,}$/u.test(line.trim()))
+  if (top < 1 || !lines[top + 1]?.trim().startsWith('❯')) return
+  const badge = /^[○◐●◉◈] (low|medium|high|xhigh|max) · \/effort$/u.exec(lines[top - 1]!.trim())
+  if (badge) return badge[1]
+  // 横幅只说明启动时的设置，不能确认新的选择或覆盖之后手动切换的值。
+  if (purpose === 'confirmation' || lines.slice(0, top).some((line) => /^\s*❯\s*\/(?:effort|model)\b/u.test(line))) return
+  const title = lines.findIndex((line) => /^[\s\u2580-\u259f]*Claude Code v\d+\.\d+\.\d+\s*$/u.test(line))
+  if (title < 0 || title > 3) return
+  return /^[\s\u2580-\u259f]*(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)? with (low|medium|high|xhigh|max) effort(?:\s+·|\s*$)/u.exec(lines[title + 1] ?? '')?.[1]
 }
 
 /** 只用最后一次命令紧接的回显，不能用别名或选择动作推断实际生效值。 */

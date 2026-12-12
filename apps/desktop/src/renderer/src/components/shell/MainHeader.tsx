@@ -11,6 +11,7 @@ import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
+import { ChatFindButton } from '../ChatFindButton'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
@@ -192,6 +193,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
             <SquareTerminal size={15} aria-hidden />
           </IconButton>
         )}
+        <ChatFindButton />
         <Menu>
           <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
             <MenuTrigger asChild>

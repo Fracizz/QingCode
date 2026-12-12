@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatInputParams, TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { toModelOptions } from './modelSelection'
 import { createTerminalChat, terminalModelChoices, type TerminalChatState } from './terminalChat'
-import { terminalCommandPicker, terminalCommandResult } from './terminalCommandPicker'
+import { terminalCommandPicker, terminalCommandResult, terminalScreenEffort } from './terminalCommandPicker'
 
 const border = '▔'.repeat(46)
 const rule = '─'.repeat(46)
@@ -20,6 +20,15 @@ const slider = (at = 2) => {
     at === 4 ? maxKeys : keys,
   ]
 }
+// 2.1.345 的宽屏面板把费用说明画在滑块与按键提示之间。
+const estimatedSlider = (at = 2) => {
+  const rows = slider(at)
+  const hint = at === 1 ? 'The default effort for this model'
+    : at === 4 ? 'May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks. (~10.2x)'
+    : '~' + [0.9, 1, 1.9, 3.5][at] + 'x the estimated cost of medium (the default)'
+  return [rule, rows[1]!, rows[2]!, rows[3] + '      Ultracode  off', rows[4] + '      tab to toggle',
+    '', hint, '', rows.at(-1)!]
+}
 const confirmation = (model: boolean, name: string) => [
   border, model ? '  Switch model?' : '  Change effort level?',
   '  Your next response will be slower and use', '  more tokens',
@@ -36,17 +45,50 @@ const effortPrompt = (level: string) => [
 const model = 'deepseek-v4-flash[1m]'
 const modelPrompt = ['❯ /model opus', '  ⎿  Set model to ' + model + ' and saved as your default for new sessions', ...prompt()]
 
-describe('Claude CLI 2.1.341 原生选择区', () => {
+describe('Claude CLI 原生选择区', () => {
   it.each(levels)('按光标实际位置读取 %s，兼容宽屏与手机窄屏', (level) => {
     const at = levels.indexOf(level)
     const expected = { kind: 'effort', selected: level, levels }
     const rows = slider(at)
     expect(terminalCommandPicker(rows, '/effort')).toEqual(expected)
+    expect(terminalCommandPicker(estimatedSlider(at), '/effort')).toEqual(expected)
     const wide = [rule, rows[1]!, rows[2]!, rows[3] + '      Ultracode  off', rows[4] + '      tab to toggle', rows.at(-1)!]
     expect(terminalCommandPicker(wide, '/effort')).toEqual(expected)
     const narrow = [border, '  Effort', (at ? '‹ ' : '') + level + (at === 4 ? '' : ' ›'),
       '  Ultracode  off', '  tab to toggle', ...(at === 4 ? [maxKeys] : ['←/→ to adjust · s to use this', 'session only · enter to save · esc', 'to cancel'])]
     expect(terminalCommandPicker(narrow, '/effort')).toEqual(expected)
+  })
+
+  it('Windows 2.1.340 保留滑块缩进，接受行尾擦除空格和首字母大写的按键名', () => {
+    const rows = slider()
+    const wide = [border, rows[1]!, rows[2]!, rows[3] + '      Ultracode  off              ',
+      rows[4] + '      Tab to toggle', keys.replace('enter', 'Enter').replace('esc', 'Esc')]
+    expect(terminalCommandPicker(wide, '/effort')?.kind).toBe('effort')
+    const confirm = confirmation(false, 'medium')
+    confirm[confirm.length - 1] = 'Enter to confirm · Esc to cancel'
+    expect(terminalCommandPicker(confirm, '/effort', 'medium')).toMatchObject({ kind: 'confirm', target: 'medium' })
+  })
+
+  it('识别含费用说明的滑块和换行的窄屏面板，仍需完整的本次会话操作提示', () => {
+    const wide = estimatedSlider()
+    expect(terminalCommandPicker(wide, '/effort')).toMatchObject({ kind: 'effort', selected: 'high' })
+    const narrow = [border, 'Effort', '‹ high ›', '~1.9x the estimated cost of', 'medium (the default)', keys]
+    expect(terminalCommandPicker(narrow, '/effort')?.kind).toBe('effort')
+    expect(terminalCommandPicker([...wide.slice(0, -1), 'enter to save · esc to cancel'], '/effort')).toBeUndefined()
+    expect(terminalCommandPicker([...wide.slice(0, -1), 'Allow access?', keys], '/effort')).toBeUndefined()
+    expect(terminalCommandPicker([...wide, '❯ 1. Yes'], '/effort')).toBeUndefined()
+  })
+
+  it('从启动横幅或输入区档位标记读取强度，不使用历史、未确认的光标或自定义状态行', () => {
+    const banner = [' ▐▛███▛█   Claude Code v2.1.345', '▝▜██████▀  Sonnet 5.5 with high effort · Claude Max']
+    expect(terminalScreenEffort([...banner, ...prompt()])).toBe('high')
+    expect(terminalScreenEffort([...banner, ...prompt()], 'confirmation')).toBeUndefined()
+    expect(terminalScreenEffort([...banner, ...effortPrompt('low')])).toBeUndefined()
+    for (const [i, symbol] of ['○', '◐', '●', '◉', '◈'].entries()) {
+      expect(terminalScreenEffort([...banner, '  ' + symbol + ' ' + levels[i] + ' · /effort  ', ...prompt()])).toBe(levels[i])
+    }
+    expect(terminalScreenEffort(['● high · /effort', '历史正文', ...prompt(), 'Sonnet 5.5 high'])).toBeUndefined()
+    expect(terminalScreenEffort([...banner, ...estimatedSlider(1)])).toBeUndefined()
   })
 
   it('只读输入区尾部，不接受历史回显、工具审批、目标不一致或持久化菜单', () => {
@@ -84,7 +126,7 @@ describe('Claude CLI 2.1.341 原生选择区', () => {
   })
 })
 
-function fixture(command = '/effort', supported = true) {
+function fixture(command = '/effort', supported = true, renderSlider = slider) {
   vi.useFakeTimers()
   const page: TerminalChatReadResult = { revision: '0', writable: true, entries: [], effortPicker: true, modelIds: true,
     commandPicker: supported, status: { state: 'done', source: 'hook' }, model: 'reported' }
@@ -94,12 +136,12 @@ function fixture(command = '/effort', supported = true) {
   const input = vi.fn(async (params: TerminalChatInputParams) => {
     expect(page.revision).toBe(params.revision)
     if (params.action === 'command') rows = prompt(params.text)
-    if (params.action === 'submit') rows = command === '/effort' ? slider(index) : confirmation(true, model)
-    if (params.action === 'effortLeft') rows = slider(--index)
-    if (params.action === 'effortRight') rows = slider(++index)
+    if (params.action === 'submit') rows = command === '/effort' ? renderSlider(index) : confirmation(true, model)
+    if (params.action === 'effortLeft') rows = renderSlider(--index)
+    if (params.action === 'effortRight') rows = renderSlider(++index)
     if (params.action === 'effortSession') rows = confirmation(false, levels[index]!)
     if (params.action === 'confirmSwitch') rows = command === '/effort' ? effortPrompt(levels[index]!) : modelPrompt
-    if (params.action === 'cancelPicker') rows = rows?.some((line) => line.includes('Change effort')) ? slider(index) : prompt()
+    if (params.action === 'cancelPicker') rows = rows?.some((line) => line.includes('Change effort')) ? renderSlider(index) : prompt()
     return { revision: page.revision += '1' }
   })
   const read = vi.fn(async () => ({ ...page }))
@@ -160,6 +202,56 @@ describe('终端模型菜单', () => {
     await vi.advanceTimersByTimeAsync(1200)
     expect(f.state().commandNotice).toBeUndefined()
     expect(f.state().items).toEqual([{ id: 'level', kind: 'notice', text: '思考强度已切换为低' }])
+    f.chat.dispose()
+  })
+
+  it('2.1.345 费用估算随档位变化时从高切到中，等用户确认后才显示实际回执', async () => {
+    const f = fixture('/effort', true, estimatedSlider)
+    await vi.advanceTimersByTimeAsync(0)
+    const selected = f.chat.setModelOption('reported', { effort: 'medium' })
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await selected).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit', 'effortLeft', 'effortSession'])
+    expect(f.state()).toMatchObject({ error: null, picker: { kind: 'confirm', target: 'medium' } })
+    expect(f.state().effort).toBeUndefined()
+    expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
+    expect(f.state().effort).toBe('medium')
+    f.chat.dispose()
+  })
+
+  it('首次显示真实强度，切换后慢一拍的会话记录不覆盖本次回执', async () => {
+    const f = fixture('/effort', true, estimatedSlider)
+    f.show(['● high · /effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state().effort).toBe('high')
+    f.page.effort = 'high'
+    await f.open()
+    expect(await f.run(f.chat.pickCommand('medium'))).toBe(true)
+    expect(f.state().effort).toBe('high')
+    expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBe('medium')
+    f.page.effort = 'medium'
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBe('medium')
+    f.chat.dispose()
+  })
+
+  it('动画暂时未画完时等待读屏，切换回执档位错误时不报成功也不重发', async () => {
+    const f = fixture('/effort', true, estimatedSlider)
+    await f.open()
+    f.show(null)
+    const choice = f.chat.pickCommand('max')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    f.show(estimatedSlider())
+    expect(await f.run(choice)).toBe(true)
+    const confirm = f.chat.pickCommand('confirm')
+    await vi.advanceTimersByTimeAsync(20)
+    f.show(effortPrompt('high'))
+    expect(await f.run(confirm)).toBe(false)
+    expect(f.state().effort).not.toBe('max')
+    expect(f.actions()).toEqual(['command', 'submit', 'effortRight', 'effortRight', 'effortSession', 'confirmSwitch'])
     f.chat.dispose()
   })
 
