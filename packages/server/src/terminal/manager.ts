@@ -449,6 +449,7 @@ export class TerminalManager {
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker,
+      ...(term.agent?.newChat ? { newChat: true as const } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),

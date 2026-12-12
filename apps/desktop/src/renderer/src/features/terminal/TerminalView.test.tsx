@@ -586,6 +586,12 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await act(() => menuItems().find((item) => item.textContent === '计划模式')!.click())
     expect(chat.setPermissionMode).toHaveBeenCalledExactlyOnceWith('plan')
     expectChatOnly()
+    await act(() => chat.state?.({ ...state, sending: true, delivery: 'sending' }))
+    expect(host.textContent?.match(/正在发送…/g)).toHaveLength(1)
+    expect(host.querySelector('.qn-composer-surface')?.textContent).toContain('正在发送…')
+    await act(() => chat.state?.({ ...state, sending: true, delivery: 'submitted' }))
+    expect(host.textContent).toContain('已提交，正在核对内容')
+    expect(host.textContent).not.toContain('正在发送…')
     await act(() => chat.state?.({ ...state, sending: true, permissionTarget: 'plan' }))
     expect(host.textContent).toContain('正在切换到「计划模式」')
     expect(button('权限设置').disabled).toBe(true)
@@ -680,7 +686,12 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     expect(button('正在加载更早消息…').disabled).toBe(true)
     await act(() => {
       top += 350
-      chat.state?.({ ...state, hasEarlier: false, items: [{ kind: 'user', text: '上一页', id: 'older' }, ...state.items] })
+      chat.state?.({ ...state, hasEarlier: false, items: [
+        { kind: 'user', text: '上一页', id: 'older' },
+        { kind: 'agent', text: '已完成', id: 'first-reply', streaming: false },
+        { kind: 'user', text: '下一轮', id: 'next' },
+        ...state.items,
+      ] })
       finish()
     })
     expect(scroll.scrollTop).toBe(350)
@@ -719,6 +730,13 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     await act(() => send.mock.calls[1]![2]!())
     expect(host.textContent).not.toContain('1 条注释')
     expect(scroll.scrollTop).toBe(350)
+    expect(host.querySelectorAll('[data-turn-position]')).toHaveLength(2)
+    const first = host.querySelector<HTMLElement>('[data-turn-anchor="older"]')!
+    first.getBoundingClientRect = () => new DOMRect(0, -300, 320, 100)
+    await press('跳转到第 1 轮，上一页')
+    expect(scroll.scrollTop).toBe(38)
+    await press('回到底部')
+    expect(scroll.scrollTop).toBe(520)
     expect(send).toHaveBeenCalledTimes(2)
   } finally {
     await act(() => root.unmount())

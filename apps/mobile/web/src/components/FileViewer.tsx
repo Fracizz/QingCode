@@ -18,7 +18,7 @@ import type { Project } from '../types'
 import { diffRows, formatBytes, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
-import { Badge, Button, Header, Loading, LoadingIcon, Note } from './ui'
+import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
 import { ZoomableImage } from './ZoomableImage'
 
 const DIFF_CLASS: Record<DiffRow['kind'], string> = {
@@ -121,13 +121,14 @@ export function FileViewer() {
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
   const setView = useApp((s) => s.setViewerView)
+  const terminal = viewer?.terminal
   const markdownRef = useRef<HTMLDivElement>(null)
   const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
   const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
     cwd: parentDir(viewer.path),
-    openFile: (location) => void openFile(location),
-    openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
-  } : null, [viewer?.mode, viewer?.path, openFile, openDiff])
+    openFile: (location) => void openFile(location, terminal),
+    openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }, terminal),
+  } : null, [viewer?.mode, viewer?.path, openFile, openDiff, terminal])
 
   const file = viewer?.file
   const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
@@ -145,9 +146,10 @@ export function FileViewer() {
   const preview = (markdown || html || mermaid) && (viewer.view ? viewer.view === 'preview' : markdown || !viewer.line)
   const htmlPreview = preview && html
 
-  return (
+  const label = t('查看 {name}', { name: title })
+  const content = (
     <div className="qn-viewer" data-image={imageRequested || undefined}
-      role="dialog" aria-modal="true" aria-label={t('查看 {name}', { name: title })}>
+      role={terminal ? undefined : 'dialog'} aria-modal={terminal ? undefined : true} aria-label={terminal ? undefined : label}>
       <Header
         title={viewer.mode === 'diff' ? t('差异 · {name}', { name: title }) : title}
         subtitle={viewer.path}
@@ -176,7 +178,7 @@ export function FileViewer() {
             message={viewer.error}
             tone="error"
             actionLabel={t('重试')}
-            onAction={() => void (file ? loadMore() : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }))}
+            onAction={() => void (file ? loadMore() : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }, terminal))}
           />
         ))}
         {viewer.loading && <Loading text={imageRequested ? t('正在读取图片…') : t('正在读取文件…')} />}
@@ -188,7 +190,7 @@ export function FileViewer() {
               <Button
                 variant="ghost"
                 className="ml-auto px-3 py-1 text-xs"
-                onClick={() => void openFile({ path: viewer.path })}
+                onClick={() => void openFile({ path: viewer.path }, terminal)}
               >
                 {t('查看文件')}
               </Button>
@@ -242,4 +244,8 @@ export function FileViewer() {
       </div>
     </div>
   )
+  // 原生全屏终端位于浏览器顶层，普通页面的固定定位查看器会被它遮住。
+  return terminal
+    ? <Dialog title={label} placement="full" hideHeader onClose={close}>{content}</Dialog>
+    : content
 }

@@ -9,6 +9,7 @@ import { setGateway, type Gateway } from '../client'
 import { useApp } from '../store'
 import { deliverTerminalEvent } from '../terminalEvents'
 import { closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
+import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
 import { clearToasts, useToasts } from '../toast'
 import type { Project } from '../types'
 import { openWorkspaceThread, useWorkspace, type WorkspaceThread } from '../workspace'
@@ -196,7 +197,8 @@ it.each(['terminal', 'chat'] as const)('%s 模式首条消息前各列表直接�
     await act(() => publishProjectTerminals(desktopId, project, [terminal, { ...terminal, termId: 'old', startedAt: 10 }]))
     expect(rows()).toHaveLength(3)
     expect(rows().every((row) => row.textContent?.includes('新对话'))).toBe(true)
-    expect(host.querySelector('.qn-thread-archive')).toBeNull()
+    expect(host.querySelectorAll('.qn-thread-archive')).toHaveLength(3)
+    expect(host.querySelector('.qn-thread-row .qn-list-action')).toBeNull()
     expect(useWorkspace.getState().threads).toEqual({})
     for (const row of rows()) {
       await act(() => row.click())
@@ -288,6 +290,111 @@ it.each(['terminal', 'chat'] as const)('%s 模式工作台冷启动发现空项�
     setGateway(null)
     useApp.setState(previous, true)
     useWorkspace.setState(workspace, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['idle', 'working', 'blocked', 'rebound', 'retry'] as const)('左滑归档新对话只关闭原终端（%s）', async (scenario) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useApp.getState()
+  const conn = { id: 'desktop', host: 'localhost', port: 38500, token: '', fp: 'test', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  const terminal = {
+    termId: 'new', cwd: project.path, startedAt: 20, alive: true, terminalChat: true,
+    agent: { kind: 'claude', sessionId: thread.id },
+  } as const
+  const archiveConversation = vi.fn()
+  let closeFailed = false
+  let sessionId: string = thread.id
+  const rpc = vi.fn(async (_conn, method, params) => {
+    if (method === 'mobile.term.list') return { terminals: [{
+      ...terminal, agent: { ...terminal.agent, sessionId },
+      status: scenario === 'blocked' ? { state: 'blocked', kind: 'permission' } : undefined,
+    }] }
+    if (method === 'mobile.term.close' && scenario === 'retry' && !closeFailed) {
+      closeFailed = true
+      throw new Error('关闭失败')
+    }
+    return {}
+  })
+  const closed = () => rpc.mock.calls.filter(([, method]) => method === 'mobile.term.close').map(([, , params]) => params)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialog = HTMLDialogElement.prototype
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  setGateway({ rpc } as unknown as Gateway)
+  try {
+    useApp.setState({
+      activeId: conn.id, connections: [conn], eventsConnected: true, archiveConversation,
+      agentSettings: { defaultAgent: 'claude', agents: {}, agentTerminals: true, terminalEnabled: true },
+      targetStates: { remote: { id: 'remote', state: 'ready' } }, projects: [project],
+      selectedTargetId: project.targetId, selectedProjectId: project.id, threads: [], refreshThreads: vi.fn(),
+    })
+    await act(() => root.render(<ThreadsPage />))
+    const row = host.querySelector<HTMLButtonElement>('.qn-thread-content')!
+    const archive = host.querySelector<HTMLButtonElement>('.qn-thread-archive')!
+    const swipe = (x: number, y: number) => act(() => {
+      for (const [type, clientX, clientY] of [['pointerdown', 170, 30], ['pointermove', x, y], ['pointerup', x, y]] as const) {
+        row.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', isPrimary: true, clientX, clientY }))
+      }
+    })
+    await swipe(150, 100)
+    expect(row.style.transform).toBe('')
+    await swipe(60, 32)
+    expect(row.style.transform).toBe(`translateX(-${ARCHIVE_ACTION_WIDTH}px)`)
+    expect(closed()).toEqual([])
+    if (scenario === 'rebound') sessionId = 'other'
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => archive })
+    await act(() => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        archive.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true }))
+      }
+      // 在列表请求发出后收到工作状态，旧的空闲快照不能跳过确认。
+      if (scenario === 'working') deliverTerminalEvent(conn.id, {
+        targetId: project.targetId, projectId: project.id, name: 'term.activity',
+        payload: { termId: terminal.termId, busy: true },
+      })
+    })
+    expect(archiveConversation).not.toHaveBeenCalled()
+    expect(useTerminalLaunch.getState().request).toBeNull()
+    if (scenario === 'rebound') {
+      expect(closed()).toEqual([])
+      expect(host.querySelector('.qn-thread-content')).not.toBe(row)
+      return
+    }
+    if (scenario === 'working' || scenario === 'blocked') {
+      // 网关回包很快时，Chromium 会把原本的归档点击补发给刚弹出的确认框。
+      const dialog = host.querySelector('dialog')!
+      await act(() => { dialog.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+      expect(host.querySelector('dialog')).toBe(dialog)
+      const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === label)!
+      await act(() => button('取消').click())
+      expect(closed()).toEqual([])
+      await act(() => archive.click())
+      expect(closed()).toEqual([])
+      await act(() => button('归档').click())
+    }
+    if (scenario === 'retry') {
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('关闭失败')
+      expect(host.querySelector('.qn-thread-content')).toBe(row)
+      await act(() => archive.click())
+    }
+    expect(closed()).toEqual(Array(scenario === 'retry' ? 2 : 1).fill({ targetId: project.targetId, projectId: project.id, termId: terminal.termId }))
+    expect(host.querySelector('.qn-thread-content')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+    useApp.setState(previous, true)
+    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest)
+    else Reflect.deleteProperty(document, 'elementFromPoint')
+    methods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
     vi.unstubAllGlobals()
   }
 })

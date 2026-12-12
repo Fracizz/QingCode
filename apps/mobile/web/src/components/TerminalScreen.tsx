@@ -81,6 +81,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false, program: null, canJump: false })
   const [historyNoticeClosed, setHistoryNoticeClosed] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const openChatFind = useRef<(() => void) | null>(null)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
   const [selectableText, setSelectableText] = useState<string | null>(null)
@@ -309,6 +310,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {menu && <Dialog title={t('终端操作')} onClose={onCloseMenu}>
         <div className="qn-sheet-actions">
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
+          {chatVisible && <SheetAction icon={Search} onClick={() => { onCloseMenu(); openChatFind.current?.() }}>{t('查找对话正文')}</SheetAction>}
           {onFork && (!chatVisible || forkableSession === chat.sessionId) && <SheetAction icon={GitBranch} disabled={uploading || writing}
             onClick={() => { onCloseMenu(); onFork() }}>{t('创建分支对话')}</SheetAction>}
           {chatVisible && historyEntries.length > 0 && <SheetAction icon={History} disabled={uploading}
@@ -469,7 +471,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         </div>
         {chat && (chatVisible || lastChat === chat.sessionId) && <TerminalChat key={chat.sessionId} desktopId={desktopId}
           project={project} info={info} sessionId={chat.sessionId} visible={chatVisible} ready={ready}
-          historyScope={historyScope} historyEntries={historyEntries}
+          historyScope={historyScope} historyEntries={historyEntries} openFind={openChatFind}
           closeHistory={chatVisible && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}

@@ -15,19 +15,21 @@ import {
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDown, ArrowUp, ImagePlus, Paperclip, Settings2, SquareTerminal, Square, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { ArrowUp, ImagePlus, Paperclip, Settings2, SquareTerminal, Square, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { AccessOptionRow, AccessTrigger } from './AccessModePicker'
+import { ChatFloatActions } from './ChatFloatActions'
 import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
+import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { MessageItem, ToolGroup, WorkGroup } from './MessageItem'
+import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
 import { Button, Dialog, Loading, LoadingIcon, Note, ReplyProgress, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 import { useFileSuggestions } from './useFileSuggestions'
@@ -40,8 +42,9 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, draft = emptyDraft, setDraft,
-  historyScope, historyEntries, closeHistory, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
+  historyScope, historyEntries, closeHistory, openFind, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
 }: {
+  openFind: RefObject<(() => void) | null>
   historyScope: string
   historyEntries: readonly string[]
   closeHistory?: () => void
@@ -138,7 +141,7 @@ export function TerminalChat({
   const progress = ready && working && !blocked && !state.error && !state.loading && !state.panel && !state.preview && name
     ? terminalReplyProgress(name, items, hasEarlier) : null
   const {
-    scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError,
+    scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
     updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry,
   } = useChatScroll({
     chatKey: sessionId, timeline, historyCursor, approvalCount: blocked ? 1 : 0,
@@ -289,55 +292,72 @@ export function TerminalChat({
     requestAnimationFrame(() => input.current?.setSelectionRange(next.caret, next.caret))
   }
 
-  function quote(text: string) {
+  const quote = useCallback((text: string) => {
     // 引文本身可能就是 /model 等命令，逐行标注，避免误当作本地命令提交。
     const block = joinDraftQuotes([{ quote: text, comment: '' }], '', [])
     setDraft((current) => ({ ...current, text: [block, current.text].filter(Boolean).join('\n\n') }))
     input.current?.focus()
-  }
+  }, [setDraft])
+  const cwd = info.agentCwd ?? info.cwd
+  const fileActions = useMemo<FileActions>(() => {
+    const terminal = { targetId, cwd }
+    return {
+      cwd,
+      openFile: (location) => void useApp.getState().openFile(location, terminal),
+      openDiff: (path, diff) => void useApp.getState().openDiff({ path, diff }, terminal),
+      annotateDiff: quote,
+    }
+  }, [targetId, cwd, quote])
+
   const terminalMessage = terminalStatusLabel(info.status)
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
 
   return (
     <div ref={view} data-chat-find-scope="" className="qn-terminal-chat qn-chat-surface"
       style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible ? undefined : ''}>
-      <ChatFind hideInlineButton registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
+      <ChatFind openRef={openFind} registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={jumpToEntry}>
-      <div ref={scrollRef} className="qn-body qn-scroll" aria-label={t('终端聊天')} onScroll={updateScroll}>
-        <div ref={contentRef} className="space-y-4">
-          {(firstVisible > 0 || hasEarlier) && <Button variant="ghost" className="mx-auto flex"
-            disabled={historyLoading || (!ready && firstVisible === 0)} onClick={() => void showEarlier()}>
-            {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-          </Button>}
-          {historyError && <Note message={historyError} tone="error" />}
-          {timeline.slice(firstVisible, lastVisible).map((entry, index) => {
-            const previous = timeline[firstVisible + index - 1]
-            const actions = entry.kind === 'item' ? history.message(entry.item) : undefined
-            return <div key={entry.key} data-chat-entry={entry.key}>
-              {entry.kind === 'work' ? <WorkGroup work={entry} onQuote={quote} />
-                : entry.kind === 'tools' ? <ToolGroup items={entry.items} onQuote={quote} />
-                  : <MessageItem item={entry.item} onQuote={quote} agentName={name}
-                    onResend={actions?.onEdit} resendNote={actions?.editNote} revisionScope={actions?.revisionScope}
-                    continueAction={actions?.continueAction}
-                    replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.key}
-                    showStreamingDots={entry.item.kind === 'agent' && entry.item.streaming} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scrollRef} className="qn-body qn-scroll" aria-label={t('终端聊天')} onScroll={updateScroll}>
+          <FileActionsContext.Provider value={fileActions}>
+            <div ref={contentRef} className="space-y-4">
+              {(firstVisible > 0 || hasEarlier) && <Button variant="ghost" className="mx-auto flex"
+                disabled={historyLoading || (!ready && firstVisible === 0)} onClick={() => void showEarlier()}>
+                {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
+              </Button>}
+              {historyError && <Note message={historyError} tone="error" />}
+              {timeline.slice(firstVisible, lastVisible).map((entry, index) => {
+                const previous = timeline[firstVisible + index - 1]
+                const actions = entry.kind === 'item' ? history.message(entry.item) : undefined
+                return <div key={entry.key} data-chat-entry={entry.key}
+                  className={entry.kind === 'item' && entry.item.kind !== 'user' && firstVisible + index >= enterFrom ? 'qn-message-enter' : undefined}>
+                  {entry.kind === 'work' ? <WorkGroup work={entry} onQuote={quote} />
+                    : entry.kind === 'tools' ? <ToolGroup items={entry.items} onQuote={quote} />
+                      : <MessageItem item={entry.item} onQuote={quote} agentName={name}
+                        onResend={actions?.onEdit} resendNote={actions?.editNote} revisionScope={actions?.revisionScope}
+                        continueAction={actions?.continueAction}
+                        replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.key}
+                        showStreamingDots={entry.item.kind === 'agent' && entry.item.streaming} />}
+                </div>
+              })}
+              {lastVisible < timeline.length && (
+                <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
+              )}
+              {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
+              {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}>
+                {progress && <ReplyProgress text={progress} />}
+              </TerminalLive>}
+              {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
+                <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
+              )}
+              {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && !state.picker && (
+                <p className="py-4 text-center text-sm text-qn-muted">{t('发送消息开始对话。')}</p>
+              )}
             </div>
-          })}
-          {lastVisible < timeline.length && <div className="flex justify-center gap-2">
-            <Button variant="ghost" onClick={showNewer}>{t('查看较新消息')}</Button>
-            <Button variant="ghost" aria-label={t('回到最新消息')} onClick={jumpToLatest}><ArrowDown size={18} aria-hidden /></Button>
-          </div>}
-          {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
-          {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}>
-            {progress && <ReplyProgress text={progress} />}
-          </TerminalLive>}
-          {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
-            <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
-          )}
-          {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && !state.picker && (
-            <p className="py-4 text-center text-sm text-qn-muted">{t('发送消息开始对话。')}</p>
-          )}
+          </FileActionsContext.Provider>
         </div>
+        {visible && <ChatFloatActions key={sessionId} scrollRef={scrollRef} awayFromBottom={awayFromBottom}
+          jumpToLatest={jumpToLatest} onQuote={quote} />}
       </div>
       </ChatFind>
       <footer>

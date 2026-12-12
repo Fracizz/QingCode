@@ -1,6 +1,6 @@
 import { findChatMessages, t, type ItemView, type ThreadHistoryCursor } from '@qn/codex-client'
 import { ArrowDown, ArrowUp, CornerLeftUp, RotateCw, Search, X } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react'
 import './chatFind.css'
 
@@ -45,8 +45,8 @@ export const ChatFindTrigger = createContext<{
 type Props = {
   /** 桌面主聊和侧聊将查找按钮放入顶栏。 */
   header?: ReactNode
-  /** 手机终端聊天仅在定位引文或按快捷键时展开查找栏。 */
-  hideInlineButton?: boolean
+  /** 手机终端聊天从操作菜单展开查找栏，不常驻按钮。 */
+  openRef?: RefObject<(() => void) | null>
   children: ReactNode
   registerBackHandler?: (close: () => void) => () => void
   tools?: ReactNode
@@ -64,7 +64,7 @@ type Request = { query: string; before?: string }
 const noItems: ItemView[] = []
 
 /** 查找栏放在滚动区外。按消息 ID 定位，虚拟列表先挂载目标所在的窗口。 */
-export function ChatFind({ children, header, hideInlineButton, tools, registerBackHandler, chatKey, visible = true, items = noItems, entries, scrollRef, cursor, loadEarlier, onJump }: Props) {
+export function ChatFind({ children, header, openRef, tools, registerBackHandler, chatKey, visible = true, items = noItems, entries, scrollRef, cursor, loadEarlier, onJump }: Props) {
   const [request, setRequest] = useState<Request | null>(null)
   const [selection, setSelection] = useState<string>()
   const [pause, setPause] = useState<'retry' | 'more'>()
@@ -108,6 +108,11 @@ export function ChatFind({ children, header, hideInlineButton, tools, registerBa
     restoreFocus.current = false
   }, [opened])
 
+  const focusSearch = useCallback(() => {
+    if (!input.current) open()
+    else { input.current.focus(); input.current.select() }
+  }, [open])
+  useImperativeHandle(openRef, () => focusSearch, [focusSearch])
   useEffect(() => {
     if (!visible) return
     const handle = (event: KeyboardEvent) => {
@@ -116,12 +121,11 @@ export function ChatFind({ children, header, hideInlineButton, tools, registerBa
       const scope = scrollRef.current?.closest('[data-chat-find-scope]')
       if (!scope || event.target.closest('[data-chat-find-scope]') !== scope) return
       event.preventDefault()
-      if (!input.current) open()
-      else { input.current.focus(); input.current.select() }
+      focusSearch()
     }
     document.addEventListener('keydown', handle)
     return () => document.removeEventListener('keydown', handle)
-  }, [visible, scrollRef, open])
+  }, [visible, scrollRef, focusSearch])
 
   // 每次只追读一页，关闭、换会话和改变查询均会取消后续读取。游标无进展时允许手工重试。
   useEffect(() => {
@@ -173,7 +177,7 @@ export function ChatFind({ children, header, hideInlineButton, tools, registerBa
       : request?.before ? t('查找引用原文') : t('查找对话正文')
 
   const canFind = items.length > 0 || !!cursor || opened
-  const showInlineButton = !header && !hideInlineButton
+  const showInlineButton = !header && !openRef
   return <QuoteSearch.Provider value={open}>
     {header && <ChatFindTrigger.Provider value={canFind ? {
       ref: opener, 'aria-expanded': opened, onClick: () => opened ? close() : open(),

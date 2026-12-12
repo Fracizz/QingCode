@@ -47,11 +47,16 @@ function positionOf(flow: readonly TurnEntry[], start: WindowStart): number {
   return (current < 0 ? index : current) + offset
 }
 
-function bottomOf(scroll: HTMLElement): number {
+export function bottomOf(scroll: HTMLElement): number {
   return Math.max(0, scroll.scrollHeight - scroll.clientHeight)
 }
 
-function editingMessage(scroll: HTMLElement): boolean {
+export function chatAnchorTop(scroll: HTMLElement, anchor: HTMLElement): number {
+  const offset = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
+  return Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
+}
+
+export function editingMessage(scroll: HTMLElement): boolean {
   const editor = scroll.ownerDocument.activeElement?.closest('[data-chat-revision]')
   return !!editor && scroll.contains(editor)
 }
@@ -170,8 +175,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
         .find((node) => node.dataset[jump.anchor] === jump.id)
       if (anchor) {
         if (jump.anchor !== 'turnAnchor') anchor.focus({ preventScroll: true })
-        const offset = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
-        const destination = Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
+        const destination = chatAnchorTop(scroll, anchor)
         stopScrollAnimation()
         scrollAnimation.current = smoothScroll(scroll, () => destination, {
           onDone: () => {

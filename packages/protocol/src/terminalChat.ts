@@ -32,6 +32,8 @@ export type TerminalChatSkill = { name: string; description: string; scope: 'use
 export type TerminalChatChangedEvt = { termId: string; sessionId: string }
 
 export type TerminalChatReadResult = TerminalTranscriptPage & {
+  /** 由「新对话」启动且尚未提交首条消息，此时 CLI 可能还没有创建会话文件。 */
+  newChat?: true
   skills?: TerminalChatSkill[]
   /** 支持在提交后比对主转录的新增用户消息和粘贴正文摘要。 */
   deliveryCheck?: boolean

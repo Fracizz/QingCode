@@ -367,7 +367,9 @@ describe('Claude 状态 Hook', () => {
     hook({ name: 'SessionStart', source: 'startup', sessionId })
     hook({ name: 'UserPromptSubmit', agentId: 'child', sessionId })
     expect(manager.list().terminals[0]?.agent?.newChat).toBe(true)
+    expect((await manager.chatRead({ termId, sessionId })).newChat).toBe(true)
     hook({ name: 'UserPromptSubmit', sessionId })
+    expect((await manager.chatRead({ termId, sessionId })).newChat).toBeUndefined()
     const agent = { kind: 'claude', sessionId }
     expect(client.activity().at(-1)?.agent).toEqual(agent)
     hook({ name: 'Stop', sessionId })

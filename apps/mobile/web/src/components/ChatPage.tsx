@@ -1,10 +1,10 @@
 import { registerBackHandler } from '../workspace'
 import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
-import { ArrowDown, Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
+import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
 import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
 import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserViewport'
@@ -27,6 +27,7 @@ import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
+import { ChatFloatActions } from './ChatFloatActions'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { CodexThreadActions } from './CodexThreadActions'
@@ -192,7 +193,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const activeCommand = commandDialog?.key === chatKey ? commandDialog.id : null
   const commandMessage = commandFeedback?.key === chatKey ? commandFeedback.message : null
   const [chatFont] = useState(readChatFont)
-  const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
   const previewKey = activeId && selectedTargetId
     ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, localDraft ? `draft:${localDraft.id}` : selectedThreadId, fingerprint ?? null)
     : null
@@ -325,18 +325,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     onClick: () => scrollToPendingCard(scrollRef.current, jumpToLatest),
   } : null
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
-
-  useLayoutEffect(() => {
-    const capture = () => {
-      const range = window.getSelection()
-      const transcript = scrollRef.current
-      const text = range && transcript?.contains(range.anchorNode) && transcript.contains(range.focusNode)
-        ? range.toString().trim().slice(0, 4000) : ''
-      setSelection(text ? { key: chatKey, text } : null)
-    }
-    document.addEventListener('selectionchange', capture)
-    return () => document.removeEventListener('selectionchange', capture)
-  }, [chatKey])
 
   const project = projects.find((item) => item.id === selectedProjectId)
   // 会话仍在 Agent 终端里运行时对话只读，输入转到终端；终端因空闲休眠结束时「在终端中继续」按原会话续接。
@@ -747,22 +735,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               rpc={eventsConnected && session?.opened ? session.rpc : null} attention={attention}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
           </FileActionsContext.Provider>
-          {(selection?.key === chatKey || awayFromBottom) && (
-            <div className="qn-chat-float-actions">
-              {selection?.key === chatKey && (
-                <Button className="qn-quote-selection"
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => { setQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(null) }}>
-                  {t('引用选中文字')}
-                </Button>
-              )}
-              {awayFromBottom && (
-                <Button variant="ghost" className="qn-jump-latest" aria-label={t('回到最新消息')} onClick={jumpToLatest}>
-                  <ArrowDown size={18} strokeWidth={1.9} aria-hidden />
-                </Button>
-              )}
-            </div>
-          )}
+          <ChatFloatActions key={chatKey} scrollRef={scrollRef} awayFromBottom={awayFromBottom} jumpToLatest={jumpToLatest}
+            onQuote={(text) => setQuote({ key: chatKey, text })} />
         </div>
         </ChatFind>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />

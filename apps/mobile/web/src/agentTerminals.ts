@@ -1,6 +1,6 @@
 // 手机对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，但点开时转到终端，
 // 对话页只读，避免手机在对话里续用同一会话、与仍在运行的 CLI 同写。与电脑侧栏同一规则。
-import { AGENT_CAPABILITIES, t, terminalThreadKey, terminalThreadLinks, type TerminalThreadLink } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isTerminalRunning, t, terminalThreadKey, terminalThreadLinks, type TerminalThreadLink } from '@qn/codex-client'
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -142,6 +142,37 @@ export function terminalLinkOf(state: AgentTerminalsState, desktopId: string | n
   projectId: string | undefined, agent: AgentKind, threadId: string | null | undefined): TerminalThreadLink | undefined {
   return desktopId && targetId && projectId && threadId
     ? state.projects[projectKey(desktopId, targetId, projectId)]?.running[terminalThreadKey(agent, threadId)] : undefined
+}
+
+/** 与电脑侧栏一致，归档尚无历史的占位行只关闭对应终端。 */
+export async function archivePendingTerminal(desktopId: string, thread: WorkspaceThread, confirmed: boolean): Promise<'closed' | 'confirm'> {
+  const { targetId, projectId, agent, id, terminalOnlyId: termId } = thread
+  const project = { targetId, id: projectId }
+  const key = projectKey(desktopId, targetId, projectId)
+  const previous = useAgentTerminals.getState().projects[key]
+  // 两次轮询之间，电脑可能已在同一终端中用 /resume 切换了会话。
+  const { terminals } = await projectRpc<{ terminals: TermInfo[] }>(project, 'mobile.term.list', {}, desktopId)
+  const current = useAgentTerminals.getState().projects[key]
+  const session = terminalThreadKey(agent, id)
+  const link = terminalThreadLinks(terminals).running[session]
+  const cached = current?.running[session]
+  // 换绑事件先移除占位行，running 要等下一次列表同步才会刷新。
+  if (!termId || link?.termId !== termId || cached?.termId !== termId
+    || !current?.chats.some((row) => row.thread.terminalOnlyId === termId)) {
+    if (current === previous) publishProjectTerminals(desktopId, project, terminals)
+    throw new Error(t('终端关联已变化，请刷新对话'))
+  }
+  if (!confirmed && [link, cached].some(({ status, busy }) => status?.state === 'blocked' || isTerminalRunning(status, busy))) return 'confirm'
+  await projectRpc(project, 'mobile.term.close', { termId }, desktopId)
+  // 只移除已关闭的终端，保留等待回包时其他终端的新状态，并使在途轮询失效。
+  useAgentTerminals.setState((state) => {
+    const links = state.projects[key]
+    if (!links) return state
+    const running = Object.fromEntries(Object.entries(links.running).filter(([, item]) => item.termId !== termId))
+    const chats = links.chats.filter((row) => row.thread.terminalOnlyId !== termId)
+    return { projects: { ...state.projects, [key]: { ...links, running, chats } } }
+  })
+  return 'closed'
 }
 
 /** 会话所在、仍在运行的 Agent 终端。 */

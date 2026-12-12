@@ -22,6 +22,8 @@ import { ContextUsagePopover } from '../../components/ContextUsageDetails'
 import { Composer } from '../../components/Composer'
 import { ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from '../../components/ChatTranscript'
 import { TurnProgress } from '../../components/MessageItem'
+import { TurnNavigation } from '../../components/TurnNavigation'
+import { bottomOf, chatAnchorTop, editingMessage } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings, modelTriggerClass } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
 import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
@@ -31,6 +33,7 @@ import { call, on } from '../../lib/backend'
 import { TerminalDeliveryStatus, TerminalLive } from './TerminalLive'
 import { cn } from '../../lib/cn'
 import { isAtBottom } from '../../lib/diff'
+import { smoothScroll } from '../../lib/motion'
 import { friendlyError } from '../../lib/errors'
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { threadKey } from '../../lib/threads'
@@ -118,11 +121,29 @@ export function TerminalChatPane({
   const earlierAnchor = useRef<{ row: HTMLElement; offset: number } | null>(null)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [showJump, setShowJump] = useState(false)
-  const scrollToBottom = () => {
+  const stopScroll = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => () => stopScroll.current?.(), [visible, sessionId])
+
+  const scrollToEntry = (row?: HTMLElement) => {
+    const box = scroll.current
+    if (!box) return
+    stopScroll.current?.()
     earlierAnchor.current = null
-    pinned.current = true
-    setShowJump(false)
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+    // 查找和轮次跳转固定目标，回到底部则跟随新到的消息。
+    const target = row && chatAnchorTop(box, row)
+    const onDone = () => {
+      pinned.current = isAtBottom(box.scrollTop, box.scrollHeight, box.clientHeight, 1)
+      setShowJump(!pinned.current)
+    }
+    if ((target ?? bottomOf(box)) === box.scrollTop) return onDone()
+    pinned.current = false
+    stopScroll.current = smoothScroll(box, () => target ?? bottomOf(box), { onDone })
+  }
+  const scrollToBottom = () => scrollToEntry()
+  const jumpToEntry = (key: string) => {
+    const row = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
+      .find((entry) => entry.dataset.chatEntry === key)
+    if (row) scrollToEntry(row)
   }
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const width = useUi((s) => CHAT_CONTENT_WIDTH_CLASS[s.chatWidth])
@@ -191,7 +212,7 @@ export function TerminalChatPane({
       box.scrollTop = 0
       return
     }
-    const follow = () => { if (pinned.current) box.scrollTop = box.scrollHeight }
+    const follow = () => { if (pinned.current && !editingMessage(box)) box.scrollTop = box.scrollHeight }
     follow()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(follow)
@@ -321,6 +342,7 @@ export function TerminalChatPane({
   }
 
   const loadEarlier = async () => {
+    stopScroll.current?.()
     const box = scroll.current
     const row = content.current?.querySelector<HTMLElement>('[data-chat-entry]')
     if (box && row) {
@@ -432,15 +454,7 @@ export function TerminalChatPane({
             <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
           </TerminalTaskTree>
         </>}
-        cursor={state?.historyBefore} loadEarlier={loadEarlier} onJump={(key) => {
-          const box = scroll.current
-          const row = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
-            .find((entry) => entry.dataset.chatEntry === key)
-          if (!box || !row) return
-          earlierAnchor.current = null
-          pinned.current = false
-          box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - 12
-        }}>
+        cursor={state?.historyBefore} loadEarlier={loadEarlier} onJump={jumpToEntry}>
       <div className="relative min-h-12 flex-1">
         <SelectionLayer containerRef={scroll} label={t('聊天记录')} layoutKey={visible ? width : undefined}
           className={cn('qn-scroll h-full overflow-y-auto px-6 pb-6 pt-2 [container-type:size] [scrollbar-gutter:stable_both-edges]',
@@ -464,19 +478,21 @@ export function TerminalChatPane({
               {loadingEarlier ? t('正在加载更早消息…') : t('查看更早消息')}
             </ChatHistoryButton>}
             <MessageFileContext.Provider value={context}>
-              {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} messageOptions={history.message} />}
+              {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} anchoredUsers messageOptions={history.message} />}
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
             {ready && <TerminalLive state={state} onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
           </div>
         </SelectionLayer>
+        <TurnNavigation chatKey={sessionId} flow={timeline} firstVisible={0} hasNewer={false}
+          scrollRef={scroll} contentRef={content} onJump={jumpToEntry} />
         {showJump && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
       </ChatFind>
       <div ref={bottom} className="shrink-0">
         <div className="qn-scroll max-h-24 overflow-y-auto px-6">
           <div className={cn('mx-auto space-y-1', width)}>
-            <TerminalDeliveryStatus state={state} />
+            {state?.delivery !== 'sending' && <TerminalDeliveryStatus state={state} />}
             {state?.error && <ErrorNote message={state.error} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
             {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
@@ -563,7 +579,8 @@ export function TerminalChatPane({
               }, t('终端输入发送失败'))
             }} /></>}
           trailing={<>
-            {state?.sending && !state.permissionTarget && <Spinner label={t('正在发送…')} />}
+            {state?.sending && !state.permissionTarget && (!state.delivery || state.delivery === 'sending') &&
+              <Spinner label={t('正在发送…')} />}
             {visible && state?.tokenUsage !== undefined && <ContextUsagePopover agent={agent} terminal={state} />}
           </>}
           footer={status}

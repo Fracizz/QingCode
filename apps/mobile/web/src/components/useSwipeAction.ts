@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent } from 'react'
 import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
 
-// 操作回包可能早于浏览器合成的 click。原按钮移除后，这次点击会落到补位的下一行。
-function guardTouchClick(button: HTMLButtonElement) {
+// 抬手已处理操作，补发的 click 可能落到补位的下一行或刚打开的确认框上。
+function guardTouchClick() {
   const clear = () => {
     document.removeEventListener('click', guard, true)
     document.removeEventListener('pointerdown', clear, true)
@@ -10,7 +10,7 @@ function guardTouchClick(button: HTMLButtonElement) {
   }
   const guard = (event: globalThis.MouseEvent) => {
     clear()
-    if (button.isConnected || !event.detail) return
+    if (!event.detail) return
     event.preventDefault()
     event.stopPropagation()
   }
@@ -127,7 +127,7 @@ export function useSwipeAction(scope: string | null, onOpen: () => void, onActio
     if (!touch || touch.id !== event.pointerId || touch.cancelled) return
     touch.cancelled = true
     if (revealed && event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      guardTouchClick(event.currentTarget)
+      guardTouchClick()
       onAction()
     }
   }
