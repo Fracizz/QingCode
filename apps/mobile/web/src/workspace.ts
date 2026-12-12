@@ -1,7 +1,7 @@
-import { AGENT_CAPABILITIES, isActiveThread, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
+import { isActiveThread, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
-import { hasListedTitle, sessionKey } from './agents'
+import { mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
@@ -685,7 +685,7 @@ export async function openWorkspaceThread(thread: WorkspaceThread, project: Proj
   const app = useApp.getState()
   if (!app.activeId) return false
   if (!thread.localDraftId) {
-    if (!AGENT_CAPABILITIES[thread.agent].chat) {
+    if (!mobileChatEnabled(app.agentSettings, project.targetId, thread.agent)) {
       if (!canContinueInTerminal(app.agentSettings, thread.agent, false)) {
         toast(t('这个 Agent 只在终端中运行，请在电脑上开启手机终端后再打开。'), { tone: 'warn' })
         return false

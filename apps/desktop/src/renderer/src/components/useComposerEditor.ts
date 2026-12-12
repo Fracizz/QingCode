@@ -22,6 +22,13 @@ import type { ComposerShortcut } from '../features/composer/shortcuts'
 import type { SendMode } from '../store/codex'
 import { useDock } from '../store/dock'
 
+export type TerminalScope = {
+  targetId: string
+  cwd: string
+  canStop: boolean
+  inputRef: RefObject<HTMLTextAreaElement | null>
+}
+
 export type AttachmentProps = {
   attachments: Attachment[]
   imageSupport: ImageSupport
@@ -54,7 +61,7 @@ export type QueuedEditActions = { id: number; canSave: boolean; save: () => void
 
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-  targetId, root, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+  targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
   attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
 }: {
   value: string
@@ -70,6 +77,7 @@ export function useComposerEditor({
   compact: boolean
   targetId: string | null
   root: string | null
+  terminalScope?: TerminalScope
   inPlanMode: boolean
   annotationCount: number
   onProjectQuote?: (quote: string, comment?: string) => void
@@ -86,7 +94,8 @@ export function useComposerEditor({
 }) {
   const sendKey = useSetting((settings) => settings.general.sendKey)
   const composing = useRef<ComposerComposition | null>(null)
-  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const localArea = useRef<HTMLTextAreaElement>(null)
+  const areaRef = terminalScope?.inputRef ?? localArea
   const historyPosition = useRef<InputHistoryPosition | null>(null)
   const historyScope = targetId ? JSON.stringify([targetId, root]) : null
   const hasFocusedArea = useRef(false)
@@ -139,7 +148,7 @@ export function useComposerEditor({
   }, [queuedEditId])
 
   useLayoutEffect(() => {
-    if (compact || disabled || !targetId || !root) return
+    if (terminalScope || compact || disabled || !targetId || !root) return
     const append = (next: string) => {
       pendingCaret.current = next.length
       setCaret(next.length)
@@ -164,7 +173,7 @@ export function useComposerEditor({
         }
       },
     })
-  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote, projectQuoteKey, onQueuedEditFileReference])
+  }, [terminalScope, compact, disabled, targetId, root, value, onChange, onProjectQuote, projectQuoteKey, onQueuedEditFileReference])
 
   useLayoutEffect(() => {
     const area = areaRef.current
@@ -234,11 +243,12 @@ export function useComposerEditor({
 
   const attachments = attach?.attachments ?? []
   const imageSupport = attach?.imageSupport ?? { allowed: true, reason: null }
-  const imageBlock = useMemo(() => imageSendBlock(
+  // 终端发送的是已上传的路径，缩略图不会进入 turn/start 帧。
+  const imageBlock = useMemo(() => terminalScope ? null : imageSendBlock(
     attach?.attachments.flatMap((item) => item.kind === 'image' ? [item.dataUrl] : []) ?? [],
     imageSupport.allowed,
     imageSupport.reason ?? undefined,
-  ), [attach?.attachments, imageSupport.allowed, imageSupport.reason])
+  ), [terminalScope, attach?.attachments, imageSupport.allowed, imageSupport.reason])
   const hasAttachments = attachments.length > 0
   const blocked = attach?.blockedReason ?? imageBlock
   const { send: shortcut, newline: newlineShortcut, alternate: otherShortcut } = SEND_KEY_BINDINGS[sendKey]
@@ -270,8 +280,8 @@ export function useComposerEditor({
       ` · ${t('换行（{newline}）', { newline: newlineShortcut })}`
     : t('发送（{shortcut}）· 换行（{newline}）', { shortcut, newline: newlineShortcut })
   const hasDraft = value.trim() !== '' || hasAttachments || annotationCount > 0
-  const canSend = !disabled && !sending && !blocked && hasDraft
-  const stopInPrimarySlot = running && !hasDraft && !blocked
+  const canSend = !(terminalScope && running) && !disabled && !sending && !blocked && hasDraft
+  const stopInPrimarySlot = running && (!!terminalScope || (!hasDraft && !blocked))
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !value && !busy && !sending && !disabled &&
     !imeActive && !blocked && !hasAttachments && annotationCount === 0 && !inPlanMode ? promptSuggestion : undefined
 
@@ -284,7 +294,7 @@ export function useComposerEditor({
   }
 
   const composerCommand = (text: string) => {
-    const command = slash && exactChatCommand(text, agent)
+    const command = !terminalScope && slash && exactChatCommand(text, agent)
     return command && (!compact || slash?.items.some((item) => item.kind === 'command' && item.id === command.name))
       ? command : undefined
   }
@@ -308,6 +318,8 @@ export function useComposerEditor({
   }
 
   const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
+    // 终端没有排队接口，快捷命令先填入，由用户确认发送。
+    if (terminalScope && (running || /^[!/]/u.test(shortcut.text.trimStart()))) return 'fill'
     if (!shortcut.send || value || hasDraft || slash?.skills.length || sending || blocked || shortcuts?.sendBlocked ||
       pendingShortcutId || composerCommand(shortcut.text)) return 'fill'
     return busy || shortcuts?.queued ? 'queue' : 'send'
@@ -504,7 +516,7 @@ export function useComposerEditor({
     }
     if (enterShortcut === shortcut) {
       event.preventDefault()
-      submit()
+      if (!terminalScope || !event.repeat) submit()
     } else if (running && enterShortcut === otherShortcut) {
       // 运行中用另一组组合键临时换一种发送方式。
       event.preventDefault()

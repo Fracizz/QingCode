@@ -93,6 +93,7 @@ describe('草稿只用可对话的 Agent', () => {
   it('默认 Agent 只在终端运行（Claude）时，草稿退回可对话的 Agent', async () => {
     const { chatAgents, preferredChatAgent } = await import('./agents')
     expect(chatAgents()).toEqual(['codex', 'pi'])
+    expect(preferredChatAgent(undefined, 'claude', undefined, { claude: { terminalView: 'sdk' } })).toBe('claude')
     expect(preferredChatAgent(undefined, 'claude')).toBe('codex')
     expect(preferredChatAgent(undefined, 'pi')).toBe('pi')
     expect(preferredChatAgent({ codex: { state: 'unavailable' } }, 'claude', ['codex', 'claude', 'pi'])).toBe('pi')

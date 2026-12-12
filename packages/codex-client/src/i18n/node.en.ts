@@ -806,6 +806,7 @@ export default {
   'term.hibernate 的 idleMs 必须是非负毫秒数': 'idleMs of term.hibernate must be a non-negative number of milliseconds',
   'term.prewarm 的 agents 必须是最多 8 项的数组': 'agents of term.prewarm must be an array of at most 8 items',
   'term.prewarm 的 agent 不支持 from/fork': 'term.prewarm agents do not support from/fork',
+  '连接预热只允许一个 Claude，不能指定项目或 Shell': 'Connection prewarm accepts at most one Claude instance and no project or shell',
   // 桌面可靠性：崩溃自愈与唤醒重连
   '界面进程反复崩溃': 'The UI process keeps crashing',
   '界面进程在短时间内连续崩溃，已停止自动重载。后台会话不受影响，可重新加载界面再试。': 'The UI process crashed several times in a short period, so automatic reloading has stopped. Background sessions are not affected. Reload the UI to try again.',

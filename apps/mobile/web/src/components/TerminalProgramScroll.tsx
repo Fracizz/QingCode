@@ -4,6 +4,9 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { programScrollRate, type ProgramScrollMode } from './terminalScrollInput'
 import { Button } from './ui'
 
+// 大滑块的可见行程较短，仍让手指拖满 24px 才达到最高速度。
+const FULL_SPEED_DISTANCE = 24
+
 export function TerminalProgramScroll({ mode, scroll, page }: {
   mode: ProgramScrollMode
   scroll: (lines: number) => void
@@ -42,9 +45,9 @@ export function TerminalProgramScroll({ mode, scroll, page }: {
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current
     if (current?.id !== event.pointerId) return
-    const distance = Math.max(-current.travel, Math.min(current.travel, event.clientY - current.y))
-    current.ratio = distance / current.travel
-    setOffset(distance)
+    const distance = event.clientY - current.y
+    current.ratio = Math.max(-1, Math.min(1, distance / FULL_SPEED_DISTANCE))
+    setOffset(current.ratio * current.travel)
   }
   const stop = (event: PointerEvent<HTMLDivElement>) => {
     if (drag.current?.id !== event.pointerId) return

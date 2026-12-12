@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { isTerminalChatCommand } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -24,7 +25,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   const binding = parseChatRead(p)
   const { action, revision, sendId, text } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'stop' && action !== 'paste' && action !== 'submit' && action !== 'image') ||
+      (action !== 'stop' && action !== 'command' && action !== 'paste' && action !== 'submit' && action !== 'image') ||
       (text !== undefined && typeof text !== 'string')) invalid()
   return { ...binding, action, revision, sendId, text }
 }
@@ -34,7 +35,7 @@ function inputBytes({ action, text }: TerminalChatInputParams): Buffer {
   if (action === 'submit') return Buffer.from('\r')
   const body = text?.replace(/\r\n?/g, '\n')
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body) ||
-    (action === 'image' ? !path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body) : /^[!/]/u.test(body.trimStart()))) invalid()
+    (action === 'command' ? !isTerminalChatCommand(body) : action === 'image' ? !path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body) : /^[!/]/u.test(body.trimStart()))) invalid()
   const bytes = Buffer.from('\x1b[200~' + body + '\x1b[201~')
   if (bytes.length > MAX_WRITE_BYTES) invalid()
   return bytes
@@ -49,12 +50,14 @@ export class ClaudeTerminalChat {
   ended = false
   private tail = ''
   private owner?: string
+  private command = false
 
   constructor(readonly configDir?: string) {}
 
   invalidate(): void {
     this.pending = undefined
     this.owner = undefined
+    this.command = false
     this.revision = randomUUID()
   }
 
@@ -89,11 +92,14 @@ export class ClaudeTerminalChat {
     const stop = p.action === 'stop'
     if (this.pending || this.confirmed !== p.sessionId || this.revision !== p.revision || !status || status.state === 'blocked' ||
       stop !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
+      (this.owner && (p.action === 'command' || (this.command && p.action !== 'submit'))) ||
       (p.action === 'submit' && this.owner !== p.sendId)) invalid()
     const bytes = inputBytes(p)
     this.revision = randomUUID()
     this.owner = stop || p.action === 'submit' ? undefined : p.sendId
-    if (p.action === 'submit') this.pending = p.sendId
+    // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
+    if (p.action === 'submit' && !this.command) this.pending = p.sendId
+    this.command = p.action === 'command'
     const revision = this.revision
     try {
       write(bytes)

@@ -1,3 +1,5 @@
+import { useSettings } from '../features/settings/settingsStore'
+import { agentChatEnabled } from '@qn/protocol'
 import {
   AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
@@ -17,7 +19,7 @@ import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
   currentChatKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadCwd, threadListKey, type ChatAddress, type CodexState,
-  type CodexStore, type TargetSession,
+  type CodexStore, type TargetSession, type ThreadChange,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 // 旧版 server 会丢弃超长回包，请求永远等不到响应；超时后释放“打开中”并允许重试。
@@ -25,11 +27,10 @@ const OPEN_THREAD_TIMEOUT_MS = 30_000
 const HOUR_MS = 60 * 60 * 1000
 
 export function createCodexThreads({ get, set }: CodexStore, {
-  sessions, changingParentThreads, clearAllDrafts, threadHasWork, pausePending, flushPending,
+  sessions, clearAllDrafts, threadHasWork, pausePending, flushPending,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'patchSession' | 'probeAgent' | 'probeAgents' |
     'requireThreadSession' | 'statusFor'>
-  changingParentThreads: Set<string>
   clearAllDrafts: () => void
   threadHasWork: (chat: ChatAddress) => boolean
   pausePending: (chat: ChatAddress, error: string) => void
@@ -111,12 +112,21 @@ export function createCodexThreads({ get, set }: CodexStore, {
     refreshThreadListsFor(targetId, agent, threadId, batch?.cwd, batch?.paths)
   }
 
+  function setThreadChange(key: string, action: ThreadChange | null) {
+    set((state) => {
+      const threadChanges = new Map(state.threadChanges)
+      if (action) threadChanges.set(key, action)
+      else threadChanges.delete(key)
+      return { threadChanges }
+    })
+  }
+
   async function restoreThread(
     targetId: string, { agent, id: threadId, cwd }: ThreadSummary, batch?: { cwd: string; paths: Set<string | null> },
   ) {
     const key = pendingSendKey({ targetId, agent, threadId })
-    if (changingParentThreads.has(key)) throw new Error(t('正在更新该对话，请稍后重试'))
-    changingParentThreads.add(key)
+    if (get().threadChanges.has(key)) throw new Error(t('正在更新该对话，请稍后重试'))
+    setThreadChange(key, 'restore')
     if (batch) pendingRestoreRefreshes.set(key, batch)
     try {
       const session = await requireThreadSession(targetId, agent)
@@ -126,7 +136,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       batch?.paths.add(batch.cwd)
       refreshThreadListsFor(targetId, agent, threadId, cwd, batch?.paths)
     } finally {
-      changingParentThreads.delete(key)
+      setThreadChange(key, null)
       pendingRestoreRefreshes.delete(key)
     }
   }
@@ -244,10 +254,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
           const key = pendingSendKey(chat)
           const state = get()
           const prefs = useThreadPrefs.getState()
-          if (!isInactiveForArchive(thread, prefs.byTarget[targetId], cutoff) || changingParentThreads.has(key) ||
+          if (!isInactiveForArchive(thread, prefs.byTarget[targetId], cutoff) || state.threadChanges.has(key) ||
             isMainChat(state, chat) || (state.openingThread && pendingSendKey(state.openingThread) === key) ||
             threadHasWork(chat) || Object.values(state.sideChats).some((side) => pendingSendKey(parentAddress(side)) === key)) continue
-          changingParentThreads.add(key)
+          setThreadChange(key, 'archive')
           try {
             await archiveThread(session.rpc, thread.id)
             changedDirectories.add(thread.cwd)
@@ -256,7 +266,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           } catch {
             // 单个会话归档失败时，下一轮检查会重新读取它的状态。
           } finally {
-            changingParentThreads.delete(key)
+            setThreadChange(key, null)
           }
         }
       } catch {
@@ -427,7 +437,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       }
       const picked = agent ?? currentAgent
       // 不提供对话的 Agent（如 Claude）的会话一律在终端打开；各处入口（列表、搜索、历史、派发）都经这里。
-      if (!AGENT_CAPABILITIES[picked].chat) {
+      if (!agentChatEnabled(picked, useSettings.getState().settings.agents[targetId]?.[picked])) {
         const cwd = state.currentCwd ?? threadCwd(state, targetId, picked, threadId)
         if (!cwd) {
           set({ error: t('请先选择项目') })
@@ -441,7 +451,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       const chat = { targetId, agent: picked, threadId }
       if (isOpeningChat(state, chat)) return
       const chatKey = pendingSendKey(chat)
-      if (changingParentThreads.has(chatKey)) {
+      if (state.threadChanges.has(chatKey)) {
         set({ error: t('正在更新该对话，请稍后重试') })
         return
       }
@@ -607,7 +617,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
   }
 
   return {
-    actions, rememberLocalThread, refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads, onThreadUnarchived,
+    actions, setThreadChange, rememberLocalThread, refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads, onThreadUnarchived,
     checkingCachedHistory: (chat: ChatAddress) => checkingCachedHistories.has(pendingSendKey(chat)),
     threadNavigationToken: () => openThreadToken,
     invalidateThreadNavigation: () => {

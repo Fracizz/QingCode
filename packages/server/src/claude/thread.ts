@@ -1,5 +1,5 @@
-import { buildThread, type Json, type SessionMeta } from '../agentV2'
+import { buildThread, type Json, type SessionMeta, type ThreadConfig } from '../agentV2'
 
-export function buildClaudeThread(meta: SessionMeta): Json {
-  return buildThread(meta, { modelProvider: 'anthropic', cliVersion: 'claude' })
+export function buildClaudeThread(meta: SessionMeta, turns: Json[] = [], config: ThreadConfig = {}): Json {
+  return buildThread(meta, { modelProvider: 'anthropic', cliVersion: 'claude-agent-sdk' }, turns, config)
 }

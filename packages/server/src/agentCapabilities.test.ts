@@ -4,6 +4,7 @@
  */
 import { AGENT_CAPABILITIES, type AgentCapabilities, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
+import { ClaudeBridge } from './claude/bridge'
 import type { AgentHost, AgentHostHub } from './agentHost'
 import { createPiHost } from './pi/host'
 
@@ -43,19 +44,29 @@ async function errorCodes(create: (hub: AgentHostHub) => AgentHost): Promise<Map
   return replies
 }
 
-const pi = (hub: AgentHostHub) => createPiHost(hub, {
-  resolve: () => ({ command: 'pi', args: [], shell: false, path: 'pi', version: '0' }),
-  listSessions: async () => [],
-  createRpc: () => { throw new Error('不应启动进程') },
-})
+const hosts = {
+  claude: (hub: AgentHostHub) => new ClaudeBridge(hub, {
+    resolve: () => ({ path: '/fake/claude', version: '0' }),
+    deps: {
+      query: () => { throw new Error('不应启动对话') },
+      listSessions: async () => [],
+      getSessionMessages: async () => [],
+    },
+  }),
+  pi: (hub: AgentHostHub) => createPiHost(hub, {
+    resolve: () => ({ command: 'pi', args: [], shell: false, path: 'pi', version: '0' }),
+    listSessions: async () => [],
+    createRpc: () => { throw new Error('不应启动进程') },
+  }),
+} as const
 
-describe('pi 能力声明', () => {
+describe.each(['claude', 'pi'] as const)('%s 能力声明', (agent) => {
   it('与桥实际处理的方法一致', async () => {
-    const codes = await errorCodes(pi)
+    const codes = await errorCodes(hosts[agent])
     const implemented = Object.fromEntries(Object.entries(METHODS).map(([capability, method]) =>
       [capability, codes.get(method) !== -32601]))
     const declared = Object.fromEntries(Object.keys(METHODS).map((capability) =>
-      [capability, AGENT_CAPABILITIES.pi[capability as keyof AgentCapabilities]]))
+      [capability, AGENT_CAPABILITIES[agent][capability as keyof AgentCapabilities]]))
     expect(implemented).toEqual(declared)
   })
 })

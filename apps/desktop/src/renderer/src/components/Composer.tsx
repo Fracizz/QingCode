@@ -25,7 +25,7 @@ import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
 import type { ContinueAction } from './UserMessage'
-import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
+import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps, type TerminalScope } from './useComposerEditor'
 
 const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-(--qn-composer-padding-inline) pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
@@ -58,6 +58,7 @@ export function Composer({
   onQueuedEditFileReference,
   compact = false,
   sideScope,
+  terminalScope,
   compacting = false,
   compactionStarting = false,
   steerBlocked = false,
@@ -102,6 +103,8 @@ export function Composer({
   projectQuoteKey?: string
   onQueuedEditFileReference?: (reference: string) => void
   compact?: boolean
+  /** 终端只复用编辑器，目标、停止操作和附件由当前 PTY 提供。 */
+  terminalScope?: TerminalScope
   sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
   context?: ReactNode
@@ -122,13 +125,13 @@ export function Composer({
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
   const fontFamily = useSetting((settings) => settings.general.composerFontFamily)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
-  const targetId = useCodex((s) => sideScope?.targetId ?? s.currentTargetId)
+  const targetId = useCodex((s) => terminalScope?.targetId ?? sideScope?.targetId ?? s.currentTargetId)
   const fileAction = (item: Attachment) => {
     const path = item.kind === 'file' && item.status === 'ready' ? item.targetPath : null
     return targetId && path ? () => openFile({ targetId, path }) : undefined
   }
-  const root = useCodex((s) => sideScope ? sideScope.cwd : s.currentCwd)
-  const threadId = useCodex((s) => sideScope ? sideScope.threadId : s.currentThreadId)
+  const root = useCodex((s) => terminalScope?.cwd ?? (sideScope ? sideScope.cwd : s.currentCwd))
+  const threadId = useCodex((s) => terminalScope ? null : sideScope ? sideScope.threadId : s.currentThreadId)
   const turnId = useCodex((s) => targetId && threadId
     ? interruptTurnIdOf(s.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]) : null)
   const stopKey = JSON.stringify([targetId, agent, threadId, turnId])
@@ -147,7 +150,7 @@ export function Composer({
   }
 
   const draftRevision = useCodex((s) => s.access.draftRevision)
-  const accessAddress: AccessAddress | null = !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
+  const accessAddress: AccessAddress | null = !terminalScope && !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
   const accessMode = useCodex((s) => !accessAddress ? 'inherit' : sideScope && threadId === null
     ? sideScope.draftAccess ?? 'inherit' : getAccessSelection(s.access, accessAddress))
   const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
@@ -194,7 +197,7 @@ export function Composer({
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, terminalScope, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
@@ -208,7 +211,7 @@ export function Composer({
   }, [acceptsFileDrop])
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
-  const showNoApprovals = noApprovals && (!compact || !!sideScope)
+  const showNoApprovals = !terminalScope && noApprovals && (!compact || !!sideScope)
   const hasSendMenu = running && canSend && !compactionStarting
   const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
     const button = event.currentTarget.getBoundingClientRect()
@@ -487,7 +490,7 @@ export function Composer({
               {attach?.onAddFiles && (
                 <>
                   <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
-                    <IconButton label={t('添加附件')} tooltip={false} disabled={disabled} onClick={() => fileRef.current?.click()}>
+                    <IconButton label={t('添加附件')} tooltip={false} disabled={disabled || (terminalScope && sending)} onClick={() => fileRef.current?.click()}>
                       <Paperclip size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
                     </IconButton>
                   </Tip>
@@ -514,7 +517,7 @@ export function Composer({
                     'focus-visible:ring-offset-2 focus-visible:ring-offset-qn-composer',
                   )}
                   aria-busy={interrupting}
-                  disabled={interrupting}
+                  disabled={interrupting || (terminalScope && !terminalScope.canStop)}
                   onClick={() => void stopTurn()}
                 >
                   {interrupting ? <LoadingIcon size={14} className="text-current" /> :

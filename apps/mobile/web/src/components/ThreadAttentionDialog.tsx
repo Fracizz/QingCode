@@ -1,6 +1,6 @@
-import { AGENT_CAPABILITIES, t } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
 import { useState } from 'react'
-import { agentLabel } from '../agents'
+import { mobileChatEnabled, agentLabel } from '../agents'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { openWorkspaceThread, useWorkspace } from '../workspace'
@@ -27,7 +27,7 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
             const thread = threads?.find((item) => item.targetId === target.id && item.agent === agent && item.id === threadId)
             const project = thread && projects?.find((item) => item.id === thread.projectId && item.targetId === target.id)
             const open = async () => {
-              if ((!thread || !project) && !AGENT_CAPABILITIES[agent].chat) {
+              if ((!thread || !project) && !mobileChatEnabled(useApp.getState().agentSettings, target.id, agent)) {
                 setError(t('请在项目的对话列表中打开此会话。'))
                 return
               }

@@ -6,9 +6,9 @@
 
 ## Agent 与客户端适配
 
-- **Codex、Claude、pi**：用户在目标机上安装所选 Agent，并在开始对话前在官方程序中完成登录或提供方配置。QingCode 通过厂商官方公开且适用于当前场景的能力驱动 Agent，允许只读访问目标机上的非鉴权数据，包括直接读取和解析会话文件。先读 [Agent 适配规范](docs/agent-adapters.md)和[能力矩阵](docs/agent-capabilities.md)，合规条款优先。daemon 初始化并中继 Codex，Claude 只在终端运行官方交互式 CLI，pi 由桥接层转换为共用协议。审批由用户决定，日志禁止输出 token、密码或私钥。
+- **Codex、Claude、pi**：用户在目标机上安装所选 Agent，并在开始对话前在官方程序中完成登录或提供方配置。QingCode 通过厂商官方公开且适用于当前场景的能力驱动 Agent，允许只读访问目标机上的非鉴权数据，包括直接读取和解析会话文件。先读 [Agent 适配规范](docs/agent-adapters.md)和[能力矩阵](docs/agent-capabilities.md)，合规条款优先。daemon 初始化并中继 Codex，Claude 默认运行官方交互式 CLI，用户可按目标显式选用官方 Agent SDK，pi 由桥接层转换为共用协议。审批由用户决定，日志禁止输出 token、密码或私钥。
 - **按能力适配**：变更对话功能时核对三种 Agent，按 `AGENT_CAPABILITIES` 和目标实际能力决定入口与降级。能力变化同步声明和矩阵，共用逻辑放在 `packages/codex-client`。
-- **Claude 集成与认证边界**：会话由官方交互式 CLI 在 PTY 中运行。QingCode 可以通过只读 SDK 接口、CLI 的公开事件或直接读取会话文件来展示对话，见 [Agent 适配规范](docs/agent-adapters.md#21-claude-只使用官方交互式-cli)。QingCode 可以通过官方接口只读查询必要的认证状态。登录、登出和鉴权配置由用户在目标机的官方程序中处理，QingCode 禁止读取鉴权配置和凭据，也禁止代办任何认证变更。
+- **Claude 集成与认证边界**：终端和终端聊天共用官方 CLI 的 PTY。仅在用户选择 SDK 时允许通过官方 Agent SDK 驱动结构化对话。QingCode 可以通过只读 SDK 接口、CLI 的公开事件或直接读取会话文件来展示对话，见 [Agent 适配规范](docs/agent-adapters.md#21-claude-对话模式)。QingCode 可以通过官方接口只读查询必要的认证状态。登录、登出和鉴权配置由用户在目标机的官方程序中处理，QingCode 禁止读取鉴权配置和凭据，也禁止代办任何认证变更。
 - **电脑与手机**：共享行为变更时核对桌面主聊、侧聊和手机适用入口，验证受影响的 Agent 与客户端组合。交互按鼠标、键盘或触屏调整，变更记入[双端能力对齐](docs/client-capabilities.md)并注明平台差异。新增手机 RPC 时核对网关白名单。
 
 ## 改动从哪里入手

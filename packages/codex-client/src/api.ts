@@ -116,7 +116,7 @@ export function isChatUnavailableError(err: unknown): boolean {
 }
 
 export function chatUnavailableMessage(): string {
-  return t('这个 Agent 只在终端中运行官方 CLI，QingCode 不提供它的对话。请在终端中新建或续接会话。')
+  return t('当前模式仅支持终端。请在终端中新建或续接会话，或在电脑的终端设置中选择 SDK。')
 }
 
 export function describeThreadError(message: string): string {

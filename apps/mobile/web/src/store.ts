@@ -86,6 +86,7 @@ import {
   enabledAgents,
   exitedAgent,
   mergeThreadSummaries,
+  mobileChatEnabled,
   parseMobileAgents,
   pickDefaultAgent,
   recvAgent,
@@ -227,6 +228,7 @@ export type AgentSession = {
   linkInterrupted?: boolean
   recoveryError?: string
   restartEpoch?: number
+  claudeSdk?: boolean
   accessSupported?: boolean
   backgroundTasksSupported?: boolean
   activeTurnAccess?: Record<string, { turnId: string; mode: SessionAccessMode }>
@@ -2329,7 +2331,7 @@ export const useApp = create<AppState>((set, get, api) => {
       set({ error: null })
       if (preset && preset.agent !== picked) return false
       // 只在终端运行的 Agent（如 Claude）没有对话草稿，由新建入口改开终端。
-      if (!AGENT_CAPABILITIES[picked].chat) {
+      if (!mobileChatEnabled(source.agentSettings, targetId, picked)) {
         set({ error: chatUnavailableMessage() })
         return false
       }
@@ -2463,7 +2465,7 @@ export const useApp = create<AppState>((set, get, api) => {
         showLocalDraft(selected, { project: selected.project, projects: [selected.project], threads: [] })
         return true
       }
-      if (!chat || !AGENT_CAPABILITIES[chat.agent].chat) return false
+      if (!chat || !mobileChatEnabled(source.agentSettings, chat.targetId, chat.agent)) return false
       const address = { desktopId: conn.id, targetId: chat.targetId, agent: chat.agent, threadId: chat.threadId }
       const navigation = navigationEpoch
       const valid = () => navigation === navigationEpoch && get().page === 'workspace' && activeConnection(get()) === conn &&
@@ -2489,7 +2491,7 @@ export const useApp = create<AppState>((set, get, api) => {
       if (!conn || !targetId || source.needsRepair[conn.id]) return false
       const picked = agent ?? source.threads.find((item) => item.id === id)?.agent ?? DEFAULT_AGENT
       // 仅终端会话由工作台分流；恢复上次对话时静默跳过旧记录。
-      if (!AGENT_CAPABILITIES[picked].chat) {
+      if (!mobileChatEnabled(source.agentSettings, targetId, picked)) {
         if (!restoring) set({ error: chatUnavailableMessage() })
         return false
       }

@@ -7,11 +7,15 @@ import * as backend from '../../lib/backend'
 import { backendTransportIo } from '../../lib/codexTransport'
 import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
+import { threadListKey } from '../../store/codexState'
+import { useProjects } from '../../store/projects'
+import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import piLogo from '../pi-logo.svg'
 import { TooltipProvider, tooltipDelay } from '../primitives'
 import { useAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { useTerminalDock } from '../../features/terminal/dockState'
+import { WelcomePane } from './WelcomePane'
 import { TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
 it.each([
@@ -293,6 +297,114 @@ it.each([
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({ archiveThread: before.archiveThread })
+    vi.unstubAllGlobals()
+  }
+})
+
+it('归档期间侧栏和最近对话同步显示进度，连点只提交一次，失败后可用右键重试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const before = useCodex.getState()
+  const projects = useProjects.getState()
+  const targets = useTargets.getState()
+  const prefs = useThreadPrefs.getState()
+  const targetId = 'archive-host'
+  const cwd = '/project'
+  const thread: ThreadSummary = { id: 'slow', title: '等待归档', preview: '', cwd, updatedAt: Date.now(), agent: 'codex' }
+  const key = sessionKey(targetId, thread.agent)
+  const onActivate = vi.fn()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  vi.spyOn(backend, 'call').mockResolvedValue({ initialize: null, lastSeq: 0, truncated: false })
+  vi.spyOn(backendTransportIo, 'onRecv').mockReturnValue(() => {})
+  useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useProjects.setState({ selectedId: 'p', projects: [{ id: 'p', name: '项目', path: cwd, targetId, trusted: true, lastOpenedAt: 0 }] })
+  useCodex.setState({
+    currentTargetId: targetId, currentCwd: cwd, currentThreadId: null, notice: null,
+    threadLists: { [threadListKey({ targetId, cwd })]: { targetId, cwd, threads: [thread], loading: false, error: null } },
+    refreshThreads: async () => {},
+  })
+  try {
+    expect(await before.ensureOpen(targetId, thread.agent)).toBe(true)
+    let fail!: () => void
+    const request = vi.spyOn(useCodex.getState().sessions[key]!.rpc, 'request')
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('目标机拒绝归档')) }))
+      .mockResolvedValue({})
+    await act(() => root.render(<TooltipProvider>
+      <section><ThreadRow thread={thread} targetId={targetId} current={false} onActivate={onActivate} /></section>
+      <aside><ThreadRow thread={thread} targetId="another" current={false} onActivate={onActivate} /></aside>
+      <WelcomePane onConnect={() => {}} onAddTarget={() => {}} />
+    </TooltipProvider>))
+    const archive = () => host.querySelector<HTMLButtonElement>('section [aria-label="归档"]')
+    const recent = () => host.querySelector<HTMLButtonElement>('nav[aria-label="最近对话"] button')
+    await act(() => useCodex.setState({ openingThread: { targetId, agent: thread.agent, threadId: thread.id } }))
+    expect(archive()?.disabled).toBe(true)
+    await act(() => useCodex.setState({ openingThread: null }))
+    const button = archive()!
+    await act(() => {
+      button.click()
+      button.click()
+    })
+    expect(request).toHaveBeenCalledExactlyOnceWith('thread/archive', { threadId: thread.id })
+    expect(useCodex.getState().notice).toBeNull()
+    expect(archive()).toBeNull()
+    expect(host.querySelector('section [role="status"]')?.textContent).toContain('正在归档…')
+    expect(host.querySelector('aside [aria-label="归档"]')).toBeTruthy()
+    expect(recent()?.disabled).toBe(true)
+    expect(recent()?.textContent).toContain('正在归档…')
+    expect(onActivate).not.toHaveBeenCalled()
+
+    await act(() => fail())
+    expect(useCodex.getState().notice).toContain('目标机拒绝归档')
+    expect(recent()?.disabled).toBe(false)
+    expect(archive()?.disabled).toBe(false)
+    await act(() => host.querySelector('section button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await act(() => document.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })))
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(recent()).toBeNull()
+    expect(useCodex.getState().threadChanges.size).toBe(0)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.getState().sessions[key]?.transport.dispose()
+    useCodex.setState(before)
+    useProjects.setState(projects)
+    useTargets.setState(targets)
+    useThreadPrefs.setState(prefs)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('归档已关联终端的对话时，关闭终端期间也防止重复操作，关闭失败保留会话', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const before = useCodex.getState()
+  const terminals = useAgentTerminals.getState()
+  const thread: ThreadSummary = { id: 'linked', title: '终端对话', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  useAgentTerminals.setState({ links: { local: { 'claude:linked': { termId: 'term', cwd: thread.cwd } } } })
+  let fail!: () => void
+  const call = vi.spyOn(backend, 'call').mockImplementation(() => new Promise((_, reject) => {
+    fail = () => reject(new Error('终端关闭失败'))
+  }))
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    const archive = () => host.querySelector<HTMLButtonElement>('[aria-label="归档"]')
+    await act(() => archive()!.click())
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('正在归档…')
+    expect(archive()).toBeNull()
+    await act(() => fail())
+    expect(call).toHaveBeenCalledExactlyOnceWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 'term' } })
+    expect(useCodex.getState().notice).toContain('终端关闭失败')
+    expect(archive()?.disabled).toBe(false)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(before)
+    useAgentTerminals.setState(terminals)
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
 })

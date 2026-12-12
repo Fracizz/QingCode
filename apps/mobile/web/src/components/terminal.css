@@ -224,77 +224,83 @@
   box-shadow: 0 4px 16px var(--qn-composer-shadow);
 }
 
-/* 程序内滚动：上下翻页按钮与拖动条收进一枚细长胶囊，贴右侧居中，少遮挡终端内容。 */
+/* 程序内滚动：沿用对话页的状态胶囊底色，贴近 xterm 右侧的留白。 */
 .qn-terminal-program-scroll {
   position: absolute;
   z-index: 6;
-  inset-inline-end: 4px;
+  inset-inline-end: 2px;
   inset-block-start: 50%;
   transform: translateY(-50%);
   display: grid;
+  grid-template-columns: 100%;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  justify-items: center;
-  width: 34px;
-  height: min(176px, 100%);
-  padding: 2px 0;
-  border: 1px solid var(--color-qn-outline);
-  border-radius: 17px;
-  background: color-mix(in srgb, var(--color-qn-composer) 88%, transparent);
-  box-shadow: 0 2px 10px var(--qn-composer-shadow);
+  width: 28px;
+  height: min(144px, 100%);
+  border-radius: 999px;
+  background: var(--color-qn-status-dock);
+  box-shadow: 0 2px 8px var(--qn-composer-shadow);
+  user-select: none;
+  container: program-scroll / size;
 }
 
 .qn-terminal-program-scroll[data-mode="page"] {
-  height: auto;
-  grid-template-rows: auto auto;
-  gap: 2px;
+  height: min(72px, 100%);
+  grid-template-rows: 1fr 1fr;
 }
 
 .qn-terminal-program-scroll .qn-button {
-  min-width: 30px;
-  min-height: 30px;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 36px;
   padding: 0;
-  border: 0;
-  border-radius: 50%;
+  border-radius: 999px;
   background: transparent;
-  box-shadow: none;
-  color: var(--color-qn-text);
+  color: var(--color-qn-accent);
 }
 
 .qn-terminal-program-scroll .qn-button:active {
-  background: var(--color-qn-control-active);
+  background: var(--color-qn-accent);
+  color: var(--color-qn-primary-text);
+}
+
+/* 可见宽度 28px，翻页与拖动的实际触摸区向两侧扩到 40px。 */
+.qn-terminal-program-scroll .qn-button::after,
+.qn-terminal-program-track::after {
+  position: absolute;
+  inset: 0 -2px 0 -10px;
+  content: '';
 }
 
 .qn-terminal-program-track {
   position: relative;
   display: grid;
+  grid-template-rows: 100%;
   place-items: center;
-  width: 100%;
-  margin-block: 2px;
-  overflow: hidden;
+  min-height: 0;
   touch-action: none;
 }
 
-.qn-terminal-program-track::before {
-  position: absolute;
-  inset-block: 4px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--color-qn-outline);
-  content: '';
-}
-
+/* 整颗胶囊就是滑块，短屏也给上下各留 8px 行程。 */
 .qn-terminal-program-thumb {
-  position: relative;
-  width: 6px;
-  height: min(32px, 100%);
-  border-radius: 3px;
-  background: var(--color-qn-muted);
-  transition: width 120ms ease, background-color 120ms ease;
+  width: 18px;
+  height: calc(100% - 16px);
+  border-radius: 999px;
+  background: var(--color-qn-accent);
+  transition: width var(--qn-motion-short) ease, transform var(--qn-motion-medium) var(--qn-ease-emphasized);
 }
 
+/* 拖动时跟手，松手时才播放回中动画。 */
 .qn-terminal-program-track[data-dragging] .qn-terminal-program-thumb {
-  width: 8px;
-  background: var(--color-qn-accent);
+  width: 22px;
+  transition-property: width;
+}
+
+/* 软键盘压缩输出区域后，轨道没有足够行程时让上下按钮平分胶囊。 */
+@container program-scroll (height < 112px) {
+  .qn-terminal-program-track { display: none; }
+  .qn-terminal-program-scroll .qn-button { height: 50cqh; }
+  .qn-terminal-program-scroll .qn-button:last-child { grid-row: -2; }
 }
 
 .qn-terminal-readable {

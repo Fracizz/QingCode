@@ -4,8 +4,10 @@ import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
+import * as backend from '../../lib/backend'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
+import { useSettings } from '../settings/settingsStore'
 import { openAgentTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
@@ -15,7 +17,7 @@ const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params
 vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: () => () => undefined }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
-  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setInteractive() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
+  mountTerminalSession: () => ({ chatScreen: () => null, setReady() {}, setVisible() {}, setInteractive() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
 }))
 vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../components/ui', () => ({
@@ -399,6 +401,77 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
     expect(tabLabels()).toEqual(['sh 1'])
   } finally {
     await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agentTerminals, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起快捷键栏不挪动或重复采样', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const agentTerminals = useAgentTerminals.getState()
+  const { settings } = useSettings.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const info: TermInfo = {
+    termId: 'chat', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'session' }, terminalChat: true,
+  }
+  const call = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
+    if (params && 'method' in params && params.method === 'system.metrics') {
+      return { cpuThreads: 8, cpuUsage: 96.7, memoryUsed: Math.round(19.4 * 1024 ** 3), memoryTotal: Math.round(46.3 * 1024 ** 3) }
+    }
+    return { entries: [], writable: false, revision: '1' }
+  })
+  request.mockImplementation(async (_targetId, method) => method === 'term.list' ? { terminals: [info] } : {})
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const configure = (collapsed: boolean, showResourceMetrics = true) => useSettings.setState({ settings: {
+    ...settings, agents: { host: { claude: { enabled: true, terminalView: 'chat' } } },
+    general: { ...settings.general, showResourceMetrics },
+    terminalShortcuts: { keys: [], hidden: [], collapsed },
+  } })
+  configure(true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const metrics = () => host.querySelectorAll('[aria-label="查看资源占用"]')
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.focus({ ...project, termId: info.termId }))
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(call).toHaveBeenCalledWith('server.req', { targetId: 'host', method: 'system.metrics' })
+    expect(metrics()).toHaveLength(1)
+    const badge = metrics()[0]!
+    expect(badge.closest('.qn-vt-composer')?.textContent).toContain('/work')
+    expect(badge.querySelector('.text-qn-danger')?.textContent).toBe('96.7%')
+    expect(badge.textContent).toContain('内存 19.4/46.3 GiB')
+    await act(() => configure(false))
+    expect(metrics()).toHaveLength(1)
+    expect(metrics()[0]).toBe(badge)
+    await act(() => configure(true, false))
+    expect(metrics()).toHaveLength(0)
+    await act(() => configure(true))
+    const switchTo = (label: string) => act(() => [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
+      .find((button) => button.textContent === label)!.click())
+    await switchTo('终端')
+    expect(metrics()).toHaveLength(1)
+    expect(metrics()[0]?.closest('.qn-vt-composer')).toBeNull()
+    await switchTo('聊天')
+    expect(metrics()).toHaveLength(1)
+    expect(metrics()[0]?.closest('.qn-vt-composer')).toBeTruthy()
+    await act(() => dock.close())
+    expect(metrics()).toHaveLength(0)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    call.mockRestore()
+    useSettings.setState({ settings })
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)

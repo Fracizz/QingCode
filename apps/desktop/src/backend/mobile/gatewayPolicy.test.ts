@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { checkRpcWhitelist, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
+import { checkRpcWhitelist, injectAgentPath, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
+
+it('手机不能自行启用 SDK，只按电脑为目标保存的模式开启', () => {
+  const request = { method: 'codex.open', targetId: 'a', params: { agent: 'claude', claudeSdk: true } }
+  const settings = { agents: { a: { claude: { terminalView: 'sdk' } } } }
+  expect(injectAgentPath(request, {})).toEqual({ ...request, params: { agent: 'claude' } })
+  expect(injectAgentPath({ ...request, params: { agent: 'claude' } }, settings)).toEqual(request)
+  expect(mobileAgentsFromSettings(settings).agents.a?.claude).toMatchObject({ terminalView: 'sdk', runtimeId: expect.any(String) })
+})
 
 it('向手机同步远程目标启用状态，切换状态由电脑处理', () => {
   const payload = { id: 'remote', enabled: false }

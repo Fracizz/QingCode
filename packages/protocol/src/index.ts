@@ -61,7 +61,7 @@ export type {
   ThreadAttentionEvent,
 } from './messages'
 
-export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
+export { AGENT_CAPABILITIES, agentChatEnabled, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities, PiExtensionUi } from './agents'
 export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId, normalizeTerminalForkName } from './agentTerminal'
 export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'
@@ -176,4 +176,5 @@ export {
 export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirsSetResult } from './projectDirs'
 
 export type * from './terminalChat'
+export { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand } from './terminalChat'
 export type * from './terminalTranscript'

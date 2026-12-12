@@ -32,7 +32,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
   }
 
   const gpu = resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration)
-  const showTargetRows = visible('terminalMode') || visible('terminalPrewarm') || visible('terminalHibernate')
+  const showTargetRows = visible('terminalMode') || visible('terminalView') || visible('terminalPrewarm') || visible('terminalHibernate')
 
   return (
     <div className="space-y-3">
@@ -76,16 +76,17 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
               </div>
             </SettingRow>
           )}
-          {visible('terminalMode') && AGENT_CAPABILITIES.claude.terminalChat && (
-            <SettingRow title={t('Claude 默认视图')} description={t('两种视图共用同一个 Claude 终端。审批和提问在终端中处理。')} controlClassName="sm:w-auto">
+          {visible('terminalView') && AGENT_CAPABILITIES.claude.terminalChat && (
+            <SettingRow {...settingText('terminalView')} controlClassName="sm:w-auto">
               <Segmented
-                ariaLabel={t('Claude 默认视图')}
+                ariaLabel={settingText('terminalView').title}
                 value={agentPrefs(settings, target.id, 'claude').terminalView ?? 'terminal'}
                 options={[
                   { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
                   { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
+                  { value: 'sdk', label: 'SDK', disabled: !settingsLoaded || !AGENT_CAPABILITIES.claude.sdkChat },
                 ]}
-                onChange={(value) => patchAgent(target.id, 'claude', { terminalView: value === 'chat' ? 'chat' : 'terminal' })}
+                onChange={(value) => patchAgent(target.id, 'claude', { terminalView: value === 'sdk' || value === 'chat' ? value : 'terminal' })}
               />
             </SettingRow>
           )}

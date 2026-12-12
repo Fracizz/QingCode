@@ -243,6 +243,18 @@ describe('控制通道', () => {
 })
 
 describe('term.prewarm 参数校验', () => {
+  it('连接声明只接受一个 Claude 或撤销，不允许在项目里启动其他进程', () => {
+    const agent = { kind: 'claude' }
+    const p = { scope: 'connection', shell: false, agents: [agent] }
+    expect(parsePrewarmParams(p, 'win32')).toEqual(p)
+    expect(parsePrewarmParams({ ...p, agents: [] }, 'win32').agents).toEqual([])
+    for (const extra of [{ cwd: 'D:/repo' }, { shell: true }, { agents: [agent, agent] },
+      { agents: [{ kind: 'codex' }] }, { agents: [{ ...agent, from: 'old' }] }]) {
+      expect(codeOf(() => parsePrewarmParams({ ...p, ...extra }, 'win32'))).toBe('params')
+    }
+    expect(codeOf(() => parsePrewarmParams({ shell: false, agents: [agent] }, 'win32'))).toBe('params')
+  })
+
   it('cwd 与 term.open 同一套平台规整，shell 必须是布尔值', () => {
     expect(parsePrewarmParams({ cwd: '/work/./a/../a', shell: true, agents: [] }, 'linux'))
       .toEqual({ cwd: '/work/a', shell: true, agents: [] })

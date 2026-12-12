@@ -29,7 +29,7 @@ import { friendlyError } from '../../lib/errors'
 import { formatTime, threadKey, threadPreviewText, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
-import { currentSideChat, isMainChat, sideChatRunning, useCodex } from '../../store/codex'
+import { currentSideChat, isMainChat, pendingSendKey, sideChatRunning, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
@@ -41,6 +41,7 @@ import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
+import { useThreadChangeLabel } from './useThreadChangeLabel'
 import type { SidebarSortProps } from './useSidebarSort'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, floatSurface, menuItemClass, MenuItemContent, Tip } from '../primitives'
 import { IconButton, Modal } from '../ui'
@@ -312,6 +313,7 @@ export const ThreadRow = memo(function ThreadRow({
   /** 项目内混用多种 Agent 时才逐行标出，单一 Agent 时图标只是重复信息。 */
   showAgent?: boolean
 }) {
+  const changeLabel = useThreadChangeLabel(targetId, thread)
   const openThread = useCodex((s) => s.openThread)
   const opening = useCodex(({ openingThread }) => openingThread?.targetId === targetId
     && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
@@ -390,6 +392,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   // 右键「在终端中继续」：默认对话方式为终端、且未在对话中查看或运行时续接原会话，否则分出新会话。
   const terminalMode = useSettings((s) => prefersTerminal(s.settings, targetId, thread.agent))
+  const chatEnabled = capabilities.chat || (capabilities.sdkChat && !terminalMode)
   const inChat = current || running
   const resumeInTerminal = (): void => {
     // 来自终端、CLI 已退出的会话在对话页只读，没有进程在写，直接续接原会话。
@@ -401,7 +404,7 @@ export const ThreadRow = memo(function ThreadRow({
   // 终端对话（终端仍在运行，或会话由终端里的 CLI 写出）的分支也开在新终端里，
   // 由 CLI 自己分出会话，与原终端各写各的；普通对话仍在对话中分支。
   // 不提供对话的 Agent（如 Claude）的会话只在终端里打开和分支。
-  const terminalConversation = Boolean(terminalLink) || ranInTerminal || !capabilities.chat
+  const terminalConversation = Boolean(terminalLink) || ranInTerminal || !chatEnabled
   const branchInTerminal = terminalConversation && capabilities.terminalMode
   const branch = (): void => {
     onActivate()
@@ -416,7 +419,7 @@ export const ThreadRow = memo(function ThreadRow({
     // 其余对话（含启用终端模式之前的历史对话）一律在对话中打开；默认对话方式只决定新建入口，
     // 要在终端里接续由用户从右键「在终端中继续」或对话顶栏主动选择。
     // 不提供对话的 Agent（如 Claude）没有对话页，直接在终端里续接原会话。
-    else if (!capabilities.chat) openThreadInTerminal(targetId, projectCwd ?? thread.cwd, thread.agent, thread.id, thread.title)
+    else if (!chatEnabled) openThreadInTerminal(targetId, projectCwd ?? thread.cwd, thread.agent, thread.id, thread.title)
     else void openThread(thread.id, thread.agent)
   }
 
@@ -447,23 +450,20 @@ export const ThreadRow = memo(function ThreadRow({
   }
 
   // 会话仍在终端里运行时，归档先关闭终端，避免 CLI 继续写入已归档的会话。
-  const archiveNow = async (allowRunning: boolean): Promise<void> => {
-    if (terminalLink) {
-      try {
-        await endAgentTerminal(targetId, terminalLink.termId)
-      } catch (error) {
-        useTargets.setState({ notice: friendlyError(error, t('关闭终端失败')) })
-        return
-      }
-    }
-    await archiveThread(thread.id, thread.agent, { targetId, allowRunning })
+  const archiveNow = (allowRunning: boolean): void => {
+    // 同一轮事件里可能连续点击两次，渲染前也要核对最新状态。
+    if (useCodex.getState().threadChanges.has(pendingSendKey({ targetId, agent: thread.agent, threadId: thread.id }))) return
+    void archiveThread(thread.id, thread.agent, {
+      targetId, allowRunning,
+      ...(terminalLink ? { closeTerminal: () => endAgentTerminal(targetId, terminalLink.termId) } : {}),
+    })
   }
   const archive = (): void => {
     if (running) {
       setConfirmArchive(true)
       return
     }
-    void archiveNow(false)
+    archiveNow(false)
   }
 
   const remove = async (): Promise<void> => {
@@ -500,6 +500,21 @@ export const ThreadRow = memo(function ThreadRow({
   }
 
   const resumeCommand = agentResumeCommand(thread.agent, thread.id)
+
+  if (changeLabel && !deleting) {
+    return (
+      <div
+        role="status"
+        className={cn('flex min-h-(--qn-tree-row-height) w-full items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 text-qn-muted',
+          current && 'bg-qn-nav-selected')}
+      >
+        <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center"><LoadingIcon /></span>
+        <span className="min-w-0 flex-1 truncate font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)]">{thread.title}</span>
+        <span className="shrink-0 text-ui-sm">{changeLabel}</span>
+        {showAgent && <AgentIcon agent={thread.agent} size={12} />}
+      </div>
+    )
+  }
 
   if (editing) {
     return (
@@ -583,7 +598,7 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {pinned ? <PinOff size={13} /> : <Pin size={13} />}
               </IconButton>
-              <IconButton label={t('归档')} size="sm" className="hover:bg-qn-archive-active hover:text-qn-archive-text" onClick={archive}>
+              <IconButton label={t('归档')} disabled={opening} size="sm" className="enabled:hover:bg-qn-archive-active enabled:hover:text-qn-archive-text" onClick={archive}>
                 <Archive size={13} />
               </IconButton>
             </span>
@@ -611,7 +626,7 @@ export const ThreadRow = memo(function ThreadRow({
               // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
               <span role="img" className={cn('flex shrink-0 text-qn-muted', HIDE_ON_ROW_ACTIONS)}
                 aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
-                data-qn-tip={!capabilities.chat ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
+                data-qn-tip={!chatEnabled ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
                 <SquareTerminal size={12} aria-hidden />
               </span>
             )}
@@ -698,7 +713,7 @@ export const ThreadRow = memo(function ThreadRow({
             </ContextMenu.Portal>
           </ContextMenu.Sub>
           <ContextMenuSeparator />
-          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-menu-item" onSelect={archive}>
+          <ShortcutItem icon={<Archive size={14} />} hint="A" disabled={opening} className="qn-archive-menu-item" onSelect={archive}>
             {t('归档')}
           </ShortcutItem>
           <ShortcutItem
@@ -719,7 +734,7 @@ export const ThreadRow = memo(function ThreadRow({
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmArchive(false)}>{t('取消')}</button>
               <button type="button" className="qn-button qn-archive-action" onClick={() => {
                 setConfirmArchive(false)
-                void archiveNow(true)
+                archiveNow(true)
               }}>{t('归档')}</button>
             </div>
           )}>

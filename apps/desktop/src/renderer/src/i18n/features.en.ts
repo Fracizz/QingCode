@@ -887,7 +887,7 @@ export default {
   '勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。': 'New conversations with the checked agents run the official program in a project terminal. You type and approve everything there.',
   '{target}在终端中打开的 Agent': 'Agents that open in the terminal on {target}',
   '终端预热': 'Terminal prewarm',
-  '在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。': 'Prepare a terminal for the current project in the background, and start the agents checked above ahead of time so they open faster. Claude is prewarmed in a dedicated folder and switches to the current project when opened, so it stays ready after you switch projects.',
+  '后台为当前项目准备终端和勾选的 Agent。Windows 目标连接就绪后，Claude 就会在专用目录预热，打开时自动切到当前项目。': 'Prepare a terminal and the selected agents for the current project in the background. On Windows targets, Claude starts in a dedicated folder as soon as the connection is ready and switches to the current project when opened.',
   '开启': 'On',
   '快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠': 'Shortcut bar, plus the agents that open in the terminal, terminal prewarm and idle hibernation for each target',
   '空闲终端自动休眠': 'Hibernate idle terminals',

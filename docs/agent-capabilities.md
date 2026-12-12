@@ -13,11 +13,11 @@
 | 桥的公共部分（seq、回放、未决请求、轮次计数） | `packages/server/src/codexHost.ts` 的 `JsonRpcAgentHost` |
 | 对话状态、审批与提问、MCP elicitation | `packages/codex-client/src` |
 
-客户端与桥之间统一使用 codex app-server v2 的 JSON-RPC 形状。Codex 由 daemon 原样转发，pi 由桥翻译。Claude 仅保留会话元数据与额度在此协议中读取，交互走终端。
+客户端与桥之间统一使用 codex app-server v2 的 JSON-RPC 形状。Codex 由 daemon 原样转发，pi 由桥翻译。Claude 默认经此协议读取会话元数据与额度，选择 SDK 后通过桥接层收发结构化对话。
 
-Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 CLI，pi 使用官方 RPC。界面显示目标机上检测到的实际 Agent 版本。见 [客户端身份](agent-adapters.md#31-客户端身份)。
+Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 CLI 或 Agent SDK，pi 使用官方 RPC。界面显示目标机上检测到的实际 Agent 版本。见 [客户端身份](agent-adapters.md#31-客户端身份)。
 
-结构化能力字段在 `chat: true` 时应用于对话入口。终端及只读元数据按各自能力决定。
+Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并经目标握手确认 `chat: true` 后启用以下结构化能力。表中 Claude 列包含可选 SDK 能力。终端及只读元数据按各自能力决定。
 
 ### 新增或修改能力
 
@@ -35,66 +35,68 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
-| 结构化对话（`chat`） | ✗ | ✓ | ✓ | Claude 主聊、侧聊和对话页统一由此能力关闭。 |
-| 新建、恢复、列表、历史分页 | ◐ | ✓ | ✓ | Claude 在终端新建和恢复，保留只读会话列表。|
+| 结构化对话（`chat`） | ◐ | ✓ | ✓ | Claude 按目标选择终端、终端聊天或 SDK，旧的聊天偏好不会启用 SDK。 |
+| 新建、恢复、列表、历史分页 | ◐ | ✓ | ✓ | Claude 可在终端续接或在 SDK 对话页恢复、翻阅历史。|
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
-| 归档 / 恢复 | ✗ | ✓ | ✓ | pi 由 daemon 记录。 |
-| 永久删除（仅桌面） | ✗ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
-| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，结构化 `thread/name/set` 不可用。pi 使用 `set_session_name`。 |
+| 归档 / 恢复 | ◐ | ✓ | ✓ | pi 由 daemon 记录。 |
+| 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
+| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
 | 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 写入分支记录前，继承的历史可能仅在终端可见。pi 通过公开会话头识别分支来源，并向两端同步。 |
-| 电脑版侧聊 | ✗ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
-| 编辑重发 | ✗ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。 |
-| 文件 checkpoint 回滚（仅桌面） | ✗ | ✗ | ✗ |  |
-| 流式正文、思考 | ✗ | ✓ | ✓ | |
+| 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
+| 编辑重发 | ◐ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。 |
+| 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ |  |
+| 流式正文、思考 | ◐ | ✓ | ✓ | |
 | 工具卡片 | ◐ | ◐ | ◐ | Claude 终端聊天按会话记录显示命令、文件变更和通用工具卡片。其他 Agent 的命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
-| 文件 diff | ✗ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
-| 计划 / TODO | ✗ | ✓ | — | Claude 计划显示在 CLI 内。 |
+| 文件 diff | ◐ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
+| 计划 / TODO | ◐ | ✓ | — | Claude 终端使用 CLI，SDK 映射计划工具。 |
 | 中断 | ◐ | ✓ | ✓ | Claude 终端聊天以 Esc 中断，CLI 可能把原提示词放回输入框，pi 先清队列。 |
 | 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 在 CLI 内展示。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
-| 引导（steer） | ✗ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
+| 引导（steer） | ◐ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ✗ | ✓ | ✓ | pi 扩展触发或队列续跑显示为独立轮次。 |
-| 审批 | ◐ | ✓ | — | Claude 在终端使用原生审批。pi 扩展可把命令确认为提问。 |
+| 审批 | ◐ | ✓ | — | Claude 在终端使用原生审批，SDK 使用审批卡片。pi 扩展可把命令确认为提问。 |
 | pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
-| Agent 提问 | ◐ | ✓ | ✓ | Claude 在终端回答，pi 使用扩展对话框。 |
+| Agent 提问 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 提问卡片回答，pi 使用扩展对话框。 |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
 | QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
-| MCP elicitation | ◐ | ✓ | — | Claude 在终端回答。 |
-| MCP 状态 | ✗ | ✓ | ◐ | Codex 用 `mcpServerStatus/list`。pi 借用已就绪的空闲会话读取原生 `/mcp`。 |
-| MCP 单服务操作 | ✗ | — | — |  |
+| MCP elicitation | ◐ | ✓ | — | Claude 在终端或 SDK 提问卡片回答。 |
+| MCP 状态 | ◐ | ✓ | ◐ | Codex 用 `mcpServerStatus/list`。pi 借用已就绪的空闲会话读取原生 `/mcp`。 |
+| MCP 单服务操作 | ◐ | — | — |  |
 | MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |
-| plan 模式 | ◐ | ✗ | — | Claude 在终端使用 CLI 的计划模式。Codex 对应接口是实验性的。 |
+| plan 模式 | ◐ | ✗ | — | Claude 使用 CLI 或 SDK 的计划模式。Codex 对应接口是实验性的。 |
 | 模型、推理强度 | ✓ | ✓ | ✓ | pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
 | 图片、@ 文件 | ◐ | ✓ | ◐ | pi 不接收 http 图片 |
-| 技能 | ◐ | ✓ | ✓ | Claude 在终端使用原生命令。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
-| 项目附加目录 | ✗ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
-| 原生斜杠命令列表 | ✗ | ◐ | ✓ | Claude 由 CLI 提供，pi 从运行中会话读取，Codex 使用本地命令表。 |
-| 下一条提示词建议 | ✗ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
-| 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。Claude 的结构化 `chat` 仍为 false。 |
+| 技能 | ◐ | ✓ | ✓ | Claude 终端使用原生命令，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
+| 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
+| 原生斜杠命令列表 | ◐ | ◐ | ✓ | Claude 终端聊天内置常用命令，SDK 从活动会话读取命令，pi 从运行中会话读取，Codex 使用本地命令表。 |
+| 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
+| 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。此视图不启动 SDK。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天显示 Agent 工具调用和主回复。后台启动回执只说明已派出，独立子任务的进度和结果仍在原终端查看。 |
-| 后台任务 | ✗ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
-| 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端使用 `/compact`。pi 可填写保留重点。 |
-| 会话累计用量 | ✗ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
-| 上下文占用 | ✗ | ✓ | ✓ | Claude 为估算；pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
-| 账号额度 | ◐ | ✓ | — | Claude 只接收官方 CLI 状态栏，Codex 用 app-server，pi 提供会话用量。 |
+| 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
+| 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`。pi 可填写保留重点。 |
+| 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
+| 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算；pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
+| 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |
 
 表中结论来自代码与单测，没有逐项实机验证。
 
 ## 3. 交互请求的映射
 
-结构化对话的提问类请求走以下方法。Claude 的提问在终端回答。
+结构化对话的提问类请求走以下方法。Claude 终端聊天展开原终端，SDK 在对话中回答。
 
 | 来源 | 请求 | 跳过或拒绝时的回复 |
 |---|---|---|
+| Claude SDK 的 AskUserQuestion | `item/tool/requestUserInput` | 返回用户未提供回答 |
+| Claude SDK 的 MCP elicitation | `mcpServer/elicitation/request` | 拒绝或取消 |
 | Codex 提问 | `item/tool/requestUserInput` | 空 `answers` |
 | pi 扩展对话框 | 同上 | `extension_ui_response {cancelled: true}` |
 | Codex 的 MCP elicitation | `mcpServer/elicitation/request` | `{action: 'decline'}`（手机“拒绝并中断”为 `cancel`） |

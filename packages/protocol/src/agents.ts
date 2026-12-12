@@ -56,8 +56,10 @@ export type AgentCapabilities = {
   mcpReload: boolean
   /** 发布版可能在请求失败后静默等待首轮重试。 */
   silentFirstRetry: boolean
-  /** 可用结构化对话（主聊、侧聊、对话页）。false 时只在终端运行官方交互式 CLI。 */
+  /** 默认支持结构化对话（主聊、侧聊、对话页）。 */
   chat: boolean
+  /** 用户可以为目标显式启用 SDK 结构化对话。 */
+  sdkChat?: boolean
   /** 可在终端里运行官方交互式 CLI（终端对话模式），并与对话互相分支接续。 */
   terminalMode: boolean
   /** 同一个交互式终端可切换为聊天视图。 */
@@ -82,7 +84,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, terminalMode: true, terminalChat: true, terminalForkNameSince: '2.1.76',
+    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true, terminalForkNameSince: '2.1.76',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
@@ -99,4 +101,10 @@ export function agentResumeCommand(agent: AgentKind, threadId: string): string {
     case 'claude': return `claude --resume ${threadId}`
     case 'pi': return `pi --session ${threadId}`
   }
+}
+
+/** 旧的 conversationMode 和 CLI 聊天视图都不授权启动 SDK。 */
+export function agentChatEnabled(agent: AgentKind, prefs?: { terminalView?: string }): boolean {
+  const capabilities = AGENT_CAPABILITIES[agent]
+  return capabilities.chat || (capabilities.sdkChat === true && prefs?.terminalView === 'sdk')
 }

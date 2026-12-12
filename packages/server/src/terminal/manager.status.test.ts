@@ -369,6 +369,24 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('CLI 命令校验与正文隔离，本地命令无需等 UserPromptSubmit 就能继续聊天', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    const { revision } = await manager.chatRead({ termId, sessionId })
+    const command = { termId, sessionId, sendId: 'a', revision, action: 'command', text: '/model' } as const
+    for (const text of ['/login', '/logout', '/model\n/login', '/model\r', '!whoami', '/compact x\x1b']) {
+      expect(() => manager.chatInput({ ...command, text })).toThrow()
+    }
+    const ack = manager.chatInput(command)
+    expect(() => manager.chatInput({ ...command, ...ack, action: 'paste', text: 'hello' })).toThrow()
+    const submitted = manager.chatInput({ ...command, ...ack, action: 'submit' })
+    manager.chatInput({ ...command, ...submitted, sendId: 'b', action: 'paste', text: 'hello' })
+    expect(ptys[0]!.written).toEqual(['\x1b[200~/model\x1b[201~', '\r', '\x1b[200~hello\x1b[201~'])
+    manager.shutdown()
+  })
+
   it('发送回执只确认对应的聊天提交，CLI 异常返回 Shell 后停止接受输入', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

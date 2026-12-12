@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { configuredAgentOpen } from '../../../../shared/agentOpenConfig'
 import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
 import { openAgentTerminal, openThreadInTerminal, prefersTerminal, startConversation, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId, threadOpensInTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
@@ -7,6 +8,18 @@ import { useTerminalDock } from './dockState'
 describe('终端对话入口', () => {
   const settings = mergeAppSettings(defaultAppSettings(), {
     agents: { ssh1: { claude: { conversationMode: 'terminal', path: '/opt/claude', configDir: '/home/u/.claude-work' }, pi: { enabled: false } } },
+  })
+
+  it('SDK 只对明确选择的目标启用，切回两种终端视图都会撤销', () => {
+    for (const terminalView of ['sdk', 'chat', 'terminal'] as const) {
+      const current = mergeAppSettings(settings, { agents: { ssh1: { claude: { terminalView } } } })
+      const prefs = current.agents.ssh1!.claude!
+      expect(prefersTerminal(current, 'ssh1', 'claude')).toBe(terminalView !== 'sdk')
+      expect(threadOpensInTerminal('claude', prefs)).toBe(terminalView !== 'sdk')
+      expect(configuredAgentOpen('claude', prefs).claudeSdk).toBe(terminalView === 'sdk' ? true : undefined)
+      expect(prefersTerminal(current, 'local', 'claude')).toBe(true)
+      expect(terminalAgentLaunch(current, 'ssh1', { kind: 'claude' }).runtime).not.toHaveProperty('claudeSdk')
+    }
   })
 
   it('默认对话方式按目标 × Agent 区分', () => {

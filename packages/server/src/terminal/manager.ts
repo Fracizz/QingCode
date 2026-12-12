@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
-import type { TermPrewarmResult } from '@qn/protocol/src/workspace'
+import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
   TermAgentInfo,
@@ -43,7 +43,6 @@ import {
   generateTermId,
   termError,
   type OpenRequest,
-  type PrewarmRequest,
 } from './logic'
 import {
   PREWARM_TTL_MS,
@@ -138,6 +137,7 @@ interface PrewarmEntry {
   retryTimer: ReturnType<typeof setTimeout> | null
   /** 跨项目条目：最近一次输出时刻、是否已确认专用目录的信任提示、是否卡在需要用户处理的提示 */
   lastOutputAt?: number
+  promptAt?: number
   trustAnswered?: boolean
   blocked?: boolean
   /** 最近输出的纯文本尾部，用于识别提示 */
@@ -982,11 +982,17 @@ export class TerminalManager {
   }
 
   /** 声明式预热：对该 cwd 算差集，立即结束不再需要的条目，异步补齐缺少的条目。 */
-  prewarm(req: PrewarmRequest): TermPrewarmResult {
+  prewarm(req: TermPrewarmParams): TermPrewarmResult {
     if (this.stopped) return { ready: 0, preparing: 0 }
-    const key = prewarmPathKey(req.cwd)
     const at = this.now()
     const all = this.prewarmTargets(req)
+    if (req.cwd === undefined) {
+      // 连接预热不占项目名额，也不能撤掉手机或桌面已声明的项目终端。
+      if ((this.agentLaunch.platform ?? process.platform) !== 'win32' || !this.roamingDir) return { ready: 0, preparing: 0 }
+      this.declareRoaming(ROAMING_KEY, all, at)
+      return all.length ? this.prewarmCounts(ROAMING_KEY) : { ready: 0, preparing: 0 }
+    }
+    const key = prewarmPathKey(req.cwd)
     // 可切换目录的 CLI 交给跨项目条目，其余仍按项目预热。
     const roamingTargets = this.roamingDir ? all.filter((target) => isRoamingAgent(target.agent)) : []
     const targets = this.roamingDir ? all.filter((target) => !isRoamingAgent(target.agent)) : all
@@ -1096,7 +1102,7 @@ export class TerminalManager {
     this.roaming.graceTimer.unref?.()
   }
 
-  private prewarmTargets(req: PrewarmRequest): PrewarmTarget[] {
+  private prewarmTargets(req: TermPrewarmParams): PrewarmTarget[] {
     const launches = new Map(req.agents.map((agent) => [agentSpec(agent), agent]))
     return desiredSpecs(req.shell, req.agents).map((spec) => {
       const agent = launches.get(spec)
@@ -1143,6 +1149,10 @@ export class TerminalManager {
   private startPrewarm(entry: PrewarmEntry): void {
     if (this.stopped || !this.isPrewarmEntryCurrent(entry) || entry.spawning || entry.term?.proc) return
     entry.spawning = true
+    // 重试时不能沿用上一进程的输入提示符。
+    entry.tail = ''
+    entry.promptAt = undefined
+    entry.lastOutputAt = undefined
     // 只用官方公开参数启动 CLI；预热全程不向 PTY 写入任何输入。
     const req: OpenRequest = {
       cwd: this.prewarmDeclarations.get(entry.key)?.cwd ?? entry.cwd,
@@ -1340,6 +1350,7 @@ export class TerminalManager {
       return
     }
     if (needsUser(entry.tail)) entry.blocked = true
+    if (entry.promptAt === undefined && hasRoamingInputPrompt(entry.tail)) entry.promptAt = entry.lastOutputAt
   }
 
   /** 可用于本次打开的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
@@ -1401,8 +1412,12 @@ export class TerminalManager {
     const now = this.now()
     // 启动初期只有控制序列、界面未渲染时也会短暂静止，此时输入的 /cd 会丢失，必须等到有可见文字。
     const tail = entry.tail ?? ''
-    const quietMs = hasRoamingInputPrompt(tail) ? ROAMING_PROMPT_QUIET_MS : ROAMING_QUIET_MS
-    if (entry.lastOutputAt === undefined || now - entry.lastOutputAt < quietMs || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
+    const prompt = hasRoamingInputPrompt(tail)
+    // ConPTY 的状态栏重绘会打断静止计时。会话和输入框都确认后，从首个提示符算起。
+    const confirmed = term.backend === 'conpty' && term.chat?.confirmed && term.chat.confirmed === term.agent?.sessionId
+    const since = prompt && confirmed ? entry.promptAt : entry.lastOutputAt
+    const quietMs = prompt ? ROAMING_PROMPT_QUIET_MS : ROAMING_QUIET_MS
+    if (since === undefined || now - since < quietMs || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
     if (!hasVisibleText(tail)) return null
     entries.delete(spec)
     if (entries.size === 0) this.prewarmEntries.delete(ROAMING_KEY)

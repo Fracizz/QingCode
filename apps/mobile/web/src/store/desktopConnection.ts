@@ -1,7 +1,7 @@
 import { clearAgentAuthCache } from '../agentAuthCache'
-import { AGENT_CAPABILITIES, QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
+import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
-import { DEFAULT_AGENT } from '../agents'
+import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
 import { draftFromInfo, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
@@ -216,7 +216,7 @@ export function createDesktopConnection({
     clearTimeout(restoreRetry)
     restoreRetry = undefined
     const chat = pendingRestore
-    if (!AGENT_CAPABILITIES[chat.agent].chat) {
+    if (!mobileChatEnabled(get().agentSettings, chat.targetId, chat.agent)) {
       pendingRestore = null
       return
     }

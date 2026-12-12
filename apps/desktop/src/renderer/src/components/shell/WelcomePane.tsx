@@ -1,9 +1,10 @@
 import { Check, ChevronDown, Folder, FolderPlus, PlugZap, ServerCog } from 'lucide-react'
 import { getLocale, isTargetDisabled, t } from '@qn/codex-client'
 import { useMemo } from 'react'
+import { cn } from '../../lib/cn'
 import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
 import { recentThreads } from '../../lib/threadPrefs'
-import { threadKey } from '../../lib/threads'
+import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
 import { currentThreads, useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
@@ -14,6 +15,7 @@ import { AgentIcon } from '../AgentIcon'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { Logo } from './Logo'
+import { useThreadChangeLabel } from './useThreadChangeLabel'
 
 /**
  * 新会话草稿页（参考 Codex 的 "Let's build"）：大标题 + 项目切换，输入框在下方，直接打字即可开始。
@@ -30,7 +32,6 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
   const selectProject = useProjects((s) => s.select)
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const threads = useCodex(currentThreads)
-  const openThread = useCodex((s) => s.openThread)
   const prefs = useThreadPrefs((s) => s.byTarget[selectedId])
   const recent = useMemo(() => recentThreads(threads, prefs, RECENT_LIMIT), [threads, prefs])
   const mixedAgents = new Set(recent.map((thread) => thread.agent)).size > 1
@@ -93,17 +94,7 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
           <h2 className="px-3 pb-1 text-ui-sm text-qn-dim">{t('最近对话')}</h2>
           <ul className="flex flex-col gap-0.5">
             {recent.map((thread) => (
-              <li key={threadKey(thread.agent, thread.id)}>
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-ui-lg text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-                  onClick={() => void openThread(thread.id, thread.agent)}
-                >
-                  {mixedAgents && <AgentIcon agent={thread.agent} size={13} />}
-                  <span className="min-w-0 flex-1 truncate">{thread.title || t('未命名对话')}</span>
-                  <span className="shrink-0 text-ui-sm text-qn-dim">{formatRelative(thread.updatedAt)}</span>
-                </button>
-              </li>
+              <RecentThread key={threadKey(thread.agent, thread.id)} targetId={selectedId} thread={thread} showAgent={mixedAgents} />
             ))}
           </ul>
         </nav>
@@ -148,5 +139,25 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
         <ServerCog size={16} className="shrink-0" /> {t('添加 SSH 连接，在远端主机上使用 Agent')}
       </button>
     </div>
+  )
+}
+
+function RecentThread({ targetId, thread, showAgent }: { targetId: string; thread: ThreadSummary; showAgent: boolean }) {
+  const openThread = useCodex((s) => s.openThread)
+  const changeLabel = useThreadChangeLabel(targetId, thread)
+  return (
+    <li>
+      <button
+        type="button"
+        disabled={!!changeLabel}
+        aria-busy={!!changeLabel}
+        className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-ui-lg text-qn-muted outline-none enabled:hover:bg-qn-hover enabled:hover:text-qn-text disabled:opacity-100! disabled:cursor-default! focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+        onClick={() => void openThread(thread.id, thread.agent)}
+      >
+        {showAgent && <AgentIcon agent={thread.agent} size={13} />}
+        <span className="min-w-0 flex-1 truncate">{thread.title || t('未命名对话')}</span>
+        <span className={cn('shrink-0 text-ui-sm', !changeLabel && 'text-qn-dim')}>{changeLabel ?? formatRelative(thread.updatedAt)}</span>
+      </button>
+    </li>
   )
 }
