@@ -28,6 +28,9 @@ import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
 import type { ClaudeHookChannel, ClaudeHookHandler, ClaudeHookLease } from './claudeHookServer'
+import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
+import { readTerminalTranscript } from '../claude/terminalTranscript'
+import { ClaudeTerminalChat } from './terminalChat'
 import { ClaudeWorkerScreen } from './claudeWorkerInput'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
@@ -261,6 +264,7 @@ interface Terminal {
   hooks: ClaudeHookTracker
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
+  chat?: ClaudeTerminalChat
   claudeWorker?: ClaudeWorkerState
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
@@ -300,6 +304,7 @@ function statusKey(status: TermAgentStatus | undefined): string {
 
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>()
+  private readonly resuming = new Map<string, Promise<Terminal>>()
   private readonly opening = new Map<string, Promise<Terminal>>()
   private readonly delegationLeases = new Map<string, TerminalDelegationLease>()
   private readonly prewarmDeclarations = new Map<string, PrewarmDeclaration>()
@@ -408,6 +413,7 @@ export class TerminalManager {
     const lease = this.delegationLeases.get(handle)
     this.delegationLeases.delete(handle)
     const term = lease?.term
+    term?.chat?.exit()
     // 预热期间 CLI 退出后只剩 Shell，不能把这个条目当作 Agent 领取。
     if (term?.hidden && term.proc && !term.closing) {
       term.closing = true
@@ -434,6 +440,22 @@ export class TerminalManager {
         return { ...this.info(existing), created: false }
       }
     }
+    // 桌面与手机可能都刚查到空列表。按项目、配置目录和续接 id 合并并发请求。
+    const from = req.agent?.kind === 'claude' && !req.agent.fork ? req.agent.from : undefined
+    const configDir = req.agent?.runtime?.claudeConfigDir ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR
+    const resumeKey = from && JSON.stringify([prewarmPathKey(req.cwd), configDir, from])
+    if (resumeKey) {
+      const inFlight = this.resuming.get(resumeKey)
+      const existing = inFlight ? await inFlight : [...this.terminals.values()].find((term) =>
+        term.chat && !term.chat.ended && term.chat.configDir === configDir && term.agent?.sessionId === from &&
+        term.proc && !term.closing && !term.sessionStale && prewarmPathKey(term.cwd) === prewarmPathKey(req.cwd))
+      if (existing) {
+        if (!existing.proc || existing.closing || existing.agent?.sessionId !== from ||
+          this.terminals.get(existing.id) !== existing) throw termError('term_not_found', '终端会话已变化，请重新连接')
+        this.subscribe(existing, ctx)
+        return { ...this.info(existing), created: false }
+      }
+    }
     // 先领取同 cwd 同规格的隐藏终端；任何失败都回退为正常 spawn，不让打开终端因预热失败而失败。
     const claimed = this.claimPrewarmed(req, ctx)
     if (claimed) return { ...claimed, created: true }
@@ -445,11 +467,13 @@ export class TerminalManager {
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
     const pending = this.openRoamingOrSpawn(id, req)
     this.opening.set(id, pending)
+    if (resumeKey) this.resuming.set(resumeKey, pending)
     let term: Terminal
     try {
       term = await pending
     } finally {
       this.opening.delete(id)
+      if (resumeKey) this.resuming.delete(resumeKey)
       this.onWorkEnded?.()
     }
     this.subscribe(term, ctx)
@@ -502,6 +526,31 @@ export class TerminalManager {
     return this.writeInput(this.require(termId), data, true)
   }
 
+  private chatTarget(params: TerminalChatReadParams) {
+    const term = this.require(params.termId)
+    if (!term.chat || term.agent?.kind !== 'claude' || term.agent.sessionId !== params.sessionId ||
+      (params.projectRoot !== undefined && prewarmPathKey(params.projectRoot) !== prewarmPathKey(term.cwd))) {
+      throw termError('term_not_found', '终端会话已变化，请重新连接')
+    }
+    const writable = !!term.proc && !term.closing && !term.sessionStale &&
+      term.chat.confirmed === params.sessionId && !term.claudeWorker?.launch.inUse()
+    return { term, chat: term.chat, writable }
+  }
+
+  async chatRead(params: TerminalChatReadParams): Promise<TerminalChatReadResult> {
+    const { term, chat } = this.chatTarget(params)
+    const page = await readTerminalTranscript(params.sessionId, chat.configDir, params)
+    const current = this.chatTarget(params)
+    if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
+    return { ...page, status: this.status(term), writable: current.writable, revision: chat.revision, submitted: chat.submitted }
+  }
+
+  chatInput(params: TerminalChatInputParams) {
+    const { term, chat, writable } = this.chatTarget(params)
+    if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
+    return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))
+  }
+
   private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
     if (!term.proc || term.closing) throw termError('term_exited', '终端已退出')
     if (data.byteLength === 0) return { acceptedBytes: 0 }
@@ -512,6 +561,7 @@ export class TerminalManager {
     term.lastActiveAt = this.now()
     const text = data.toString('utf8')
     const worker = term.claudeWorker
+    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-H~]/u.test(text))) term.chat.invalidate()
     if (user && worker && !isTerminalReply(text)) {
       worker.inputRevision++
       if (worker.screen.acceptsInput && /[^\x00-\x1f\x7f]/u.test(text)) {
@@ -632,14 +682,18 @@ export class TerminalManager {
       ? await prepareDelegation(agent.kind, handle, version).catch(() => undefined) : undefined
     const delegation: TerminalDelegationLease | undefined = tools?.onExit && handle && agent?.delegationOwner
       ? { owner: agent.delegationOwner, handle, scope: randomUUID() } : undefined
-    // Claude 的 Hook 事件先于终端对象到达也无妨：只有启动时的 SessionStart，会话 id 与启动时一致，丢弃即可。
+    // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
+    let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
     const hookLease = req.agent?.kind === 'claude' && this.claudeHooks
       ? await this.leaseClaudeHooks(version, (event, permission) => {
         if (hookTarget?.proc) {
           this.onClaudeHook(hookTarget, event)
           claudeWorker?.onHook(id, event, permission)
-        } else permission?.reply()
+        } else {
+          if (!hookTarget && event.name === 'SessionStart') startup = event
+          permission?.reply()
+        }
       }, Boolean(claudeWorker))
       : req.agent?.kind === 'pi' && this.claudeHooks?.leasePi
         ? await this.claudeHooks.leasePi((event) => {
@@ -654,6 +708,7 @@ export class TerminalManager {
         env: { ...hookLease?.env, ...tools.env },
         onExit: tools.onExit,
       } : hookLease ? { ...hookLease, claudeWorker } : undefined
+      if (extras && hookLease && agent?.kind === 'claude' && !claudeWorker) extras.markClaudeExit = true
       plan = agent ? planAgentLaunch(agent, {
         ...launchDeps, resolveExecutable: () => executable,
         ...(claudeWorker ? { newSessionId: () => claudeWorker.sessionId } : {}),
@@ -716,6 +771,9 @@ export class TerminalManager {
       inference: new AgentStatusInference(),
       program: new ProgramStatusTracker(),
       hooks: new ClaudeHookTracker(),
+      ...(agent?.kind === 'claude' ? { chat: new ClaudeTerminalChat(
+        plan?.env.CLAUDE_CONFIG_DIR ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR,
+      ) } : {}),
       hookLease,
       statusKey: '',
       lastActiveAt: this.now(),
@@ -727,6 +785,7 @@ export class TerminalManager {
       term.claudeWorker = { launch: claudeWorker, screen: new ClaudeWorkerScreen(), inputRevision: 0, userDraft: false, exited, resolveExit }
     }
     hookTarget = term
+    if (startup) this.onClaudeHook(term, startup)
     term.statusKey = statusKey(this.status(term))
     // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
     if (!term.hidden) this.register(term)
@@ -760,6 +819,7 @@ export class TerminalManager {
   /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
   private observeOutput(term: Terminal, chunk: Buffer): void {
     const text = chunk.toString('utf8')
+    term.chat?.output(text)
     term.claudeWorker?.screen.feed(text, this.now())
     const seen = term.program.feed(text)
     if (seen.query) this.answerProgramQuery(term)
@@ -828,12 +888,13 @@ export class TerminalManager {
     if (term.claudeWorker && !event.agentId && (event.name === 'UserPromptSubmit' || event.name === 'SessionStart')) {
       term.claudeWorker.userDraft = false
     }
+    term.chat?.hook(event)
     this.followAgentCwd(term, event)
     const changed = term.hooks.event(event)
     const id = event.sessionId
     // /clear、/resume 结束了当前会话：新 id 由随后的 SessionStart（或旧版 CLI 的下一次提交）带来。
     if (event.name === 'SessionEnd' && (event.reason === 'clear' || event.reason === 'resume') && id === term.agent?.sessionId) term.sessionStale = true
-    if (event.name !== 'SessionEnd' && this.followAgentSession(term, 'claude', id)) return
+    if (!event.agentId && event.name !== 'SessionEnd' && this.followAgentSession(term, 'claude', id)) return
     if (changed) this.refreshStatus(term)
   }
 
@@ -1102,6 +1163,7 @@ export class TerminalManager {
       backend: term.backend,
       supportsResize: term.supportsResize,
       alive: term.proc !== null,
+      ...(term.chat ? { terminalChat: true } : {}),
       ...(term.exit ? { exit: { ...term.exit } } : {}),
       lastSeq: term.buffer.lastSeq,
       cols: term.cols,

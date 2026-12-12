@@ -5,5 +5,8 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "scripts": { "typecheck": "tsc -p tsconfig.json" }
+  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": {
+    "mermaid": "^11.17.2"
+  }
 }

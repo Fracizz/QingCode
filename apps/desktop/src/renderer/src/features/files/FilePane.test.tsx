@@ -94,7 +94,16 @@ it.each([
   expect(useFiles.getState().tabs).toHaveLength(1)
 })
 
-it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只交给显式运行入口', async () => {
+it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只交给显式运行入口', async ({ onTestFinished }) => {
+  const rects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  const bounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+  onTestFinished(() => {
+    if (!rects) Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    if (!bounds) Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+  })
+  // jsdom 不做排版，CodeMirror 在下一帧测量源码文字时需要 Range 的几何接口。
+  Range.prototype.getClientRects ??= () => document.body.getClientRects()
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
   const path = 'D:\\code\\qingcode-next\\tmp\\thinking-preview\\index.html'
   const content = '<style>@keyframes spin { to { rotate: 1turn } } circle { animation: spin 1s infinite }</style>\n' +
     '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg><script>void 0</script>'
@@ -271,4 +280,47 @@ it('只读源码按右键所在行生成引用，没有对话时仍可复制，�
   await openEditorMenu(editor.contentDOM, 20 + rowHeight)
   expect(menuItem('添加到对话').getAttribute('aria-disabled')).toBe('true')
   expect(menuItem('复制引用').getAttribute('aria-disabled')).toBe('true')
+})
+
+it.each(['main-target', 'side-target'])('沙箱报告在 %s 右侧打开并渲染 Markdown', async (targetId) => {
+  const content = '# Test report'
+  vi.mocked(serverCall).mockResolvedValue({
+    path: '/mnt/data/test.md', content, size: content.length, mtimeMs: 1, offset: 0,
+    length: content.length, encoding: 'utf8', truncated: false, binary: false,
+  })
+  useCodex.setState({ currentTargetId: 'main-target', currentCwd: '/workspace' })
+  useDock.getState().setView('chat')
+  const context = targetId === 'main-target' ? undefined : { targetId, cwd: '/side' }
+  await act(() => root.render(<TooltipProvider>
+    <MessageFileContext.Provider value={context}>
+      <ReplyMarkdown text="[查看实测报告](sandbox:/mnt/data/test.md)" streaming={false} />
+    </MessageFileContext.Provider>
+    <FilePane />
+  </TooltipProvider>))
+  await act(() => host.querySelector<HTMLButtonElement>('[data-qn-tip="预览 /mnt/data/test.md"]')!.click())
+  expect(serverCall).toHaveBeenCalledWith(targetId, 'fs.project.preview', { root: '/mnt/data', path: 'test.md' })
+  expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('Test report')
+  expect(useDock.getState().view).toBe('chat')
+})
+
+it.each(['mmd', 'mermaid', 'md'])('文件预览会解析 %s 中的 Mermaid，带行号时仍定位源码', async (extension) => {
+  const path = '/repo/diagram.' + extension
+  const request = { kind: 'file' as const, targetId: 'local', path }
+  const code = 'graph LR\n A-->B'
+  const content = extension === 'md' ? '```mermaid\n' + code + '\n```' : code
+  const tab = { ...createTab(request, 'diagram'), content, status: 'ready' as const }
+  const preview = await import('@qn/codex-client/browser/mermaidPreview')
+  const draw = vi.spyOn(preview, 'observeMermaid').mockImplementation((_element, _code, update) => {
+    update('data:image/svg+xml,test')
+    return () => {}
+  })
+  try {
+    expect(createTab({ ...request, line: 2 }, 'source').view).toBe('source')
+    useFiles.setState({ tabs: [tab], activeId: tab.id, open: true })
+    await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+    expect(draw.mock.calls[0]?.[1].trim()).toBe(code)
+    expect(host.querySelector('img[alt="Mermaid"]')).not.toBeNull()
+  } finally {
+    draw.mockRestore()
+  }
 })

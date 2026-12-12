@@ -1,4 +1,4 @@
-import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
+import { isPdfPath, isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
@@ -65,8 +65,8 @@ export function createFileViewer(
       })
       try {
         // HTML 预览需要完整内容，首次读取覆盖预览上限。普通文本继续按块读。
-        const params = isImagePath(location.path)
-          ? { path: location.path, encoding: 'base64' as const }
+        const params = isImagePath(location.path) || isPdfPath(location.path)
+          ? { path: location.path, encoding: 'base64' as const, ...(isPdfPath(location.path) ? { length: 5 * 1024 * 1024 } : {}) }
           : { path: location.path, length: isHtmlPath(location.path) ? MAX_HTML_PREVIEW_BYTES : READ_CHUNK_BYTES }
         const result = parseFsRead(await serverReq(targetId, { method: 'fs.read', params }), location.path)
         if (!result) throw new Error(t('电脑返回的文件内容格式不正确'))

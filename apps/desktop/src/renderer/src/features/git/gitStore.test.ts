@@ -210,7 +210,7 @@ describe('历史分页与提交文件', () => {
     const full = Array.from({ length: 30 }, (_, index) => ({ ...commit, hash: `h${index}` }))
     hook = (method, params) =>
       method === 'git.log'
-        ? Promise.resolve({ commits: params.skip ? [{ ...commit, hash: 'last' }] : full })
+        ? Promise.resolve({ commits: params.skip ? [full[29]!, { ...commit, hash: 'last' }] : full })
         : null
     await useGit.getState().refresh('local', '/repo')
     const key = repoKey('local', '/repo')
@@ -219,7 +219,63 @@ describe('历史分页与提交文件', () => {
     expect(useGit.getState().repos[key]?.commits).toHaveLength(31)
     expect(useGit.getState().repos[key]?.hasMore).toBe(false)
     await useGit.getState().loadMore('local', '/repo')
-    expect(calls().filter(([, method, params]) => method === 'git.log' && params.skip === 30)).toHaveLength(1)
+    expect(calls().filter(([, method, params]) => method === 'git.log' && params.skip !== 0)).toEqual([
+      ['local', 'git.log', { cwd: '/repo', skip: 29, limit: 31 }],
+    ])
+  })
+
+  it('分页边界变化时重读首页，避免不同 HEAD 的提交混合', async () => {
+    const full = Array.from({ length: 30 }, (_, index) => ({ ...commit, hash: `h${index}` }))
+    hook = (method) => method === 'git.log' ? Promise.resolve({ commits: full }) : null
+    await useGit.getState().refresh('local', '/repo')
+
+    hook = (method, params) => method === 'git.log'
+      ? Promise.resolve({ commits: params.skip ? [full[28]!, full[29]!] : [commit, ...full.slice(0, 29)] })
+      : null
+    await useGit.getState().loadMore('local', '/repo')
+    expect(useGit.getState().repos[repoKey('local', '/repo')]).toMatchObject({
+      commits: [commit, ...full.slice(0, 29)], hasMore: true, logLoading: false,
+    })
+  })
+
+  it('已加载的分页边界变化时丢弃旧页，即使首页保持相同', async () => {
+    const oldHistory = Array.from({ length: 60 }, (_, index) => ({ ...commit, hash: `h${index}` }))
+    const first = oldHistory.slice(0, 30)
+    const newTail = { ...commit, hash: 'new-tail' }
+    hook = (method, params) => method === 'git.log'
+      ? Promise.resolve({ commits: params.skip ? oldHistory.slice(29) : first })
+      : null
+    await useGit.getState().refresh('local', '/repo')
+    await useGit.getState().loadMore('local', '/repo')
+
+    hook = (method, params) => method === 'git.log'
+      ? Promise.resolve({ commits: params.skip === 59 ? [] : params.skip === 29 ? [first[29]!, newTail] : first })
+      : null
+    await useGit.getState().loadMore('local', '/repo')
+    expect(useGit.getState().repos[repoKey('local', '/repo')]?.commits).toEqual(first)
+    await useGit.getState().loadMore('local', '/repo')
+    expect(useGit.getState().repos[repoKey('local', '/repo')]).toMatchObject({
+      commits: [...first, newTail], hasMore: false, logLoading: false,
+    })
+  })
+
+  it('在途分页不能追加到刷新替换过的历史', async () => {
+    const full = Array.from({ length: 30 }, (_, index) => ({ ...commit, hash: `h${index}` }))
+    hook = (method) => method === 'git.log' ? Promise.resolve({ commits: full }) : null
+    await useGit.getState().refresh('local', '/repo')
+
+    let resolveOlderPage!: (result: { commits: typeof full }) => void
+    const olderPage = new Promise<{ commits: typeof full }>((resolve) => { resolveOlderPage = resolve })
+    hook = (method, params) => method === 'git.log'
+      ? (params.skip ? olderPage : Promise.resolve({ commits: [commit] }))
+      : null
+    const load = useGit.getState().loadMore('local', '/repo')
+    await useGit.getState().refresh('local', '/repo')
+    resolveOlderPage({ commits: [full[29]!, { ...commit, hash: 'old' }] })
+    await load
+    expect(useGit.getState().repos[repoKey('local', '/repo')]).toMatchObject({
+      commits: [commit], hasMore: false, logLoading: false,
+    })
   })
 
   it('提交文件按 hash 缓存，不重复请求', async () => {

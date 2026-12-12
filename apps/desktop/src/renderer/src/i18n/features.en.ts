@@ -298,6 +298,9 @@ export default {
   // Git
   '读取提交文件失败': 'Failed to load the commit files',
   '提交历史': 'Commit history',
+  '提交图显示前 {count} 条轨道': 'The graph shows the first {count} lanes',
+  '父提交 {hashes}': 'Parent commits {hashes}',
+  '虚线表示父提交连线尚未完整显示': 'Dashed lines mark incomplete connections to parent commits',
   '刷新历史': 'Refresh history',
   '加载提交历史…': 'Loading history…',
   '暂无提交。初始化仓库并提交后可在此查看历史。': 'No commits yet. History appears here after you initialize the repository and commit.',

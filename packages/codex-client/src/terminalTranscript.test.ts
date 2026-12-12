@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { terminalTranscriptItems } from './terminalTranscript'
+
+describe('Claude 终端聊天条目', () => {
+  it('拼接重叠页后按内容块和工具 ID 去重，并把晚到的结果更新到原位置', () => {
+    const user: TerminalTranscriptEntry = { id: 'user', kind: 'user', text: '看看', imageCount: 2, sentAt: 123 }
+    const thought: TerminalTranscriptEntry = { id: 'think', kind: 'thinking', messageId: 'm', text: '先看看' }
+    const text: TerminalTranscriptEntry = { id: 'text', kind: 'assistant', messageId: 'm', text: '第一段' }
+    const call: TerminalTranscriptEntry = { id: 'shell', kind: 'tool', toolId: 'sh', name: 'Bash', command: 'echo a', cwd: '/work' }
+    const result: TerminalTranscriptEntry = { id: 'result', kind: 'toolResult', toolId: 'sh', text: 'a', exitCode: 0 }
+    const older = [user, thought, text, call]
+    const recent: TerminalTranscriptEntry[] = [
+      call, { ...text, id: 'replayed' }, { ...call, id: 'repeated-call' },
+      { ...text, id: 'continuation', text: '第二段' }, result, result,
+      { ...result, id: 'orphan', toolId: 'missing' },
+      { ...text, id: 'independent', messageId: 'm2' },
+      { ...user, id: 'another-user', text: '', imageCount: 1 },
+    ]
+    expect(terminalTranscriptItems(older).at(-1)).toMatchObject({ kind: 'command', status: 'inProgress' })
+    expect(terminalTranscriptItems([...older, ...recent])).toMatchObject([
+      { kind: 'user', id: 'user', text: '看看\n\n图片附件（2）', sentAt: 123 },
+      { kind: 'reasoning', id: 'think', summary: '先看看', streaming: false },
+      { kind: 'agent', id: 'text', text: '第一段', streaming: false },
+      { kind: 'command', id: 'shell', command: 'echo a', cwd: '/work', output: 'a', exitCode: 0, status: 'completed' },
+      { kind: 'agent', id: 'continuation', text: '第二段' },
+      { kind: 'agent', id: 'independent', text: '第一段' },
+      { kind: 'user', id: 'another-user', text: '图片附件（1）' },
+    ])
+  })
+
+  it('优先展示原始补丁，并保留工具失败结果、压缩和中断的时序', () => {
+    const entries: TerminalTranscriptEntry[] = [
+      { id: 'file', kind: 'tool', toolId: 'edit', name: 'Edit', change: { path: 'before', kind: 'update', diff: 'preview' } },
+      { id: 'generic', kind: 'tool', toolId: 'generic', name: 'Read' },
+      { id: 'result', kind: 'toolResult', toolId: 'edit', text: 'done',
+        change: { path: 'after', kind: 'update', diff: 'real', authoritativeDiff: true } },
+      { id: 'generic-result', kind: 'toolResult', toolId: 'generic', text: 'file missing', failed: true },
+      { id: 'compact', kind: 'compaction' },
+      { id: 'pending', kind: 'tool', toolId: 'pending', name: 'Bash', command: 'sleep 2' },
+      { id: 'marker', kind: 'interruption' },
+    ]
+    expect(terminalTranscriptItems(entries)).toMatchObject([
+      { kind: 'fileChange', id: 'file', status: 'completed',
+        changes: [{ path: 'after', kind: 'update', diff: 'real', authoritativeDiff: true }] },
+      { kind: 'other', id: 'generic', status: 'failed', toolDetails: { name: 'Read', result: 'file missing' } },
+      { kind: 'other', id: 'compact', type: 'contextCompaction', status: 'completed' },
+      { kind: 'command', id: 'pending', status: 'interrupted' },
+      { kind: 'notice', id: 'marker', text: '本轮已中断', persistent: true },
+    ])
+  })
+})

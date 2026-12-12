@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   accountReadErrorText,
+  accountUsageChart,
   accountUsageMetrics,
   formatCachedQuotaTime,
   formatTokens,
@@ -9,15 +10,24 @@ import {
   importedUsageSummary,
   localUsageDate,
   recentUsageDays,
+  revealSelectedUsageBar,
   t,
   todayAccountUsageMetric,
   USAGE_REPORT_RANGES,
+  usageChartDayText,
+  usageChartLegend,
+  usageChartSelectedDay,
+  usageChartStackText,
+  usageChartWeekdays,
+  type UsageChart,
+  type UsageChartDay,
   usageReportSource,
   usageReportTime,
   type AccountUsageDay,
   type UsageReport,
   type UsageReportRange,
 } from '@qn/codex-client'
+import '../../../../../../packages/codex-client/src/usageCharts.css'
 import { Segmented } from '../features/settings/fields'
 import type { RateLimitEntry } from '../lib/rateLimitsEntry'
 
@@ -60,6 +70,76 @@ export function DailyUsageChart({ days, now = Date.now() }: { days: AccountUsage
   )
 }
 
+function UsageCharts({ chart, stacked = false }: { chart: UsageChart; stacked?: boolean }) {
+  const [selected, setSelected] = useState<string | null>(null)
+  const stack = useRef<HTMLDivElement>(null)
+  const selectedBar = useRef<HTMLButtonElement>(null)
+  const shown = usageChartSelectedDay(chart, selected)
+  useLayoutEffect(() => revealSelectedUsageBar(stack.current, selectedBar.current), [shown?.date, chart.days.length])
+  if (!shown) return null
+  const legend = stacked ? usageChartLegend(chart) : []
+  const selectDay = (day: UsageChartDay) => ({
+    'aria-pressed': day.date === shown.date,
+    onClick: () => setSelected(day.date),
+  })
+  return (
+    <>
+      <figure className="qn-usage-visual" aria-label={t('用量日历')}>
+        <figcaption><strong>{t('用量日历')}</strong><span>{usageChartDayText(shown)}</span></figcaption>
+        <div className="qn-usage-calendar">
+          {usageChartWeekdays().map((weekday, index) => <span key={index} aria-hidden>{weekday}</span>)}
+          {chart.days.map((day, index) => (
+            <button key={day.date} type="button" aria-label={usageChartDayText(day)} {...selectDay(day)}
+              style={index === 0 ? { gridColumnStart: chart.firstColumn } : undefined}>
+              <span className="qn-usage-key-swatch" data-level={day.level} aria-hidden />
+              <span aria-hidden>{day.date.endsWith('-01') ? formatUsageDay(day.date) : Number(day.date.slice(-2))}</span>
+            </button>
+          ))}
+        </div>
+        <ul className="qn-usage-visual-key">
+          <li><span className="qn-usage-key-swatch" data-level="missing" aria-hidden />{t('暂无记录')}</li>
+          <li><span className="qn-usage-key-swatch" data-level="zero" aria-hidden />{t('零用量')}</li>
+          <li>
+            {t('用量低')}
+            {[1, 2, 3, 4].map((level) => <span key={level} className="qn-usage-key-swatch" data-level={level} aria-hidden />)}
+            {t('用量高')}
+          </li>
+        </ul>
+      </figure>
+      {stacked && <figure className="qn-usage-visual" aria-label={t('每日分类用量')}>
+        <figcaption><strong>{t('每日分类用量')}</strong><span>{usageChartDayText(shown)}</span></figcaption>
+        <div className="qn-usage-stack" ref={stack}>
+          {chart.days.map((day) => (
+            <button key={day.date} type="button" ref={day.date === shown.date ? selectedBar : undefined}
+              aria-label={usageChartStackText(day, legend)} {...selectDay(day)}>
+              <span className="qn-usage-stack-slot" aria-hidden>
+                {day.tokens && day.breakdown ? (
+                  <span className="qn-usage-stack-col" style={{ height: `max(3px, ${day.tokens / chart.max * 100}%)` }}>
+                    {legend.map(({ category }) => {
+                      const tokens = day.breakdown?.[category] ?? 0
+                      return tokens > 0 && <span key={category} data-category={category}
+                        style={{ flex: tokens }} />
+                    })}
+                  </span>
+                ) : <span className="qn-usage-stack-col h-1" data-level={day.level} />}
+              </span>
+              <span aria-hidden>{formatUsageDay(day.date)}</span>
+            </button>
+          ))}
+        </div>
+        <ul className="qn-usage-visual-key">
+          {legend.map(({ category, label }) => (
+            <li key={category}>
+              <span className="qn-usage-key-swatch" data-category={category} aria-hidden />{label}
+              {shown.breakdown && <strong className="tabular-nums text-qn-text">{formatTokens(shown.breakdown[category])}</strong>}
+            </li>
+          ))}
+        </ul>
+      </figure>}
+    </>
+  )
+}
+
 export function TargetUsageSummary({ report, now = Date.now() }: { report: UsageReport; now?: number }) {
   const [range, setRange] = useState<UsageReportRange>(7)
   const summary = importedUsageSummary(report, new Date(now), range)
@@ -87,8 +167,9 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
             </div>
           ))}
         </dl>
+        {summary.daily.length > 0 && <DailyUsageChart days={summary.daily} now={now} />}
+        <UsageCharts chart={summary.chart} stacked />
         {summary.daily.length > 0 ? <>
-          <DailyUsageChart days={summary.daily} now={now} />
           <h4 className="text-ui-sm text-qn-muted">{breakdownTitle}</h4>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm">
             {breakdown.map(({ label, value }) => <div key={label} className="flex flex-wrap justify-between gap-x-1">
@@ -110,6 +191,7 @@ export function AccountUsageSummary({ entry, opened, now, report }: {
 }) {
   const usage = entry?.usage
   const days = recentUsageDays(usage, 7)
+  const chart = usage && accountUsageChart(usage.daily, new Date(now))
   const today = todayAccountUsageMetric(usage, report, new Date(now))
   const metrics = usage ? accountUsageMetrics(usage, days) : []
   return (
@@ -142,6 +224,7 @@ export function AccountUsageSummary({ entry, opened, now, report }: {
             ))}
           </dl>
           {days.length > 0 && <DailyUsageChart days={days} now={now} />}
+          {chart?.latest && <UsageCharts chart={chart} />}
         </>
       )}
       {entry?.usageError && <p role="status" className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm text-qn-danger">

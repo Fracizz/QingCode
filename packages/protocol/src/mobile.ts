@@ -43,6 +43,7 @@ export function mergeTargetListStates(
 
 export const MOBILE_TERMINAL_METHODS = [
   'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
+  'mobile.term.chatRead', 'mobile.term.chatInput',
   'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
   'mobile.term.delegationGuide',
   // 把手机选的图片或文件写到项目 .qingcode/terminal-paste 下，返回路径供粘贴进终端。

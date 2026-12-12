@@ -881,6 +881,7 @@ export default {
   '在应用内打开': 'Open in app',
   '图片操作': 'Image actions',
   '查看大图': 'View larger',
+  '另存为 PNG…': 'Save as PNG…',
   '图片另存为…': 'Save image as…',
   '更新项目组': 'Update project group',
   '添加项目组？': 'Add as a project group?',

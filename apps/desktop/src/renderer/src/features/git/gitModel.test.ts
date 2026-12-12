@@ -287,9 +287,12 @@ describe('轮询比对', () => {
   it('mergeLogFirstPage 首页一致时保留已分页列表', () => {
     const c = (hash: string) => ({ hash, parents: [], author: 'a', email: 'e', date: 0, subject: 's' })
     const prev = [c('1'), c('2'), c('3')]
-    expect(mergeLogFirstPage(prev, [c('1'), c('2')])).toBeNull()
-    expect(mergeLogFirstPage(prev, [c('0'), c('1')])).toEqual([c('0'), c('1')])
-    expect(mergeLogFirstPage([], [])).toBeNull()
-    expect(mergeLogFirstPage([c('1')], [c('1'), c('2')])).toHaveLength(2)
+    expect(mergeLogFirstPage(prev, [c('1'), c('2')], true)).toBeNull()
+    expect(mergeLogFirstPage(prev, [c('0'), c('1')], true)).toEqual([c('0'), c('1')])
+    expect(mergeLogFirstPage([], [], false)).toBeNull()
+    expect(mergeLogFirstPage([c('1')], [c('1'), c('2')], true)).toHaveLength(2)
+    expect(mergeLogFirstPage(prev, [c('1'), c('2')], false)).toEqual([c('1'), c('2')])
+    const withParent = { ...c('1'), parents: ['2'] }
+    expect(mergeLogFirstPage(prev, [withParent, c('2')], true)).toEqual([withParent, c('2')])
   })
 })

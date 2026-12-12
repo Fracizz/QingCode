@@ -60,9 +60,9 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
                 role="group"
                 aria-label={t('{target}在终端中打开的 Agent', { target: targetDisplayName(target) })}
               >
-                {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode).map((info) => {
+                {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode && !AGENT_CAPABILITIES[info.id].terminalChat).map((info) => {
                   const prefs = agentPrefs(settings, target.id, info.id)
-                  // 不提供对话的 Agent（如 Claude）只能在终端运行：固定勾选且不可改，存量的「对话」设置按终端处理。
+                  // 没有结构化对话的 Agent 固定在终端运行。
                   const terminalOnly = !AGENT_CAPABILITIES[info.id].chat
                   return (
                     <Checkbox key={info.id} checked={terminalOnly || agentConversationMode(info.id, prefs.conversationMode) === 'terminal'}
@@ -74,6 +74,19 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
                   )
                 })}
               </div>
+            </SettingRow>
+          )}
+          {visible('terminalMode') && AGENT_CAPABILITIES.claude.terminalChat && (
+            <SettingRow title={t('Claude 默认视图')} description={t('两种视图共用同一个 Claude 终端。审批和提问在终端中处理。')} controlClassName="sm:w-auto">
+              <Segmented
+                ariaLabel={t('Claude 默认视图')}
+                value={agentPrefs(settings, target.id, 'claude').terminalView ?? 'terminal'}
+                options={[
+                  { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
+                  { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
+                ]}
+                onChange={(value) => patchAgent(target.id, 'claude', { terminalView: value === 'chat' ? 'chat' : 'terminal' })}
+              />
             </SettingRow>
           )}
           {visible('terminalPrewarm') && (

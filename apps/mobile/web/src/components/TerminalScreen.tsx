@@ -1,12 +1,13 @@
 import { t } from '@qn/codex-client'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, Split, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
 import { isDraftImage } from '../composerLogic'
+import { isAbsolutePath } from '../fileLinks'
 import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
@@ -17,9 +18,11 @@ import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTermina
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
 import { SearchField } from './SearchField'
+import { TerminalChat, type TerminalChatDraft } from './TerminalChat'
 import { TerminalProgramScroll } from './TerminalProgramScroll'
 import { mountTerminal, type TerminalControls, type TerminalScrollState, type TerminalStatus } from './terminalSession'
 import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
+import { useTerminalDraftInput } from './useTerminalDraftInput'
 import { toast } from '../toast'
 
 const quickKeys = () => [
@@ -35,7 +38,16 @@ const extraKeys = [
 /** 一次从相册上传的图片数；压缩后合计不超过网关单个上传上限，保证每张都能通过。 */
 const TERMINAL_MAX_IMAGES = 4
 
-export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onExit, busy, draft, setDraft }: {
+type ChatView = {
+  sessionId: string
+  visible: boolean
+  draft?: TerminalChatDraft
+  setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
+  onTerminal: () => void
+  onUnsupported: () => void
+}
+
+export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onExit, busy, draft, setDraft, chat }: {
   desktopId: string
   project: Project
   info: TermInfo
@@ -47,8 +59,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   busy: boolean
   draft: string
   setDraft: Dispatch<SetStateAction<string>>
+  chat?: ChatView
 }) {
   const host = useRef<HTMLDivElement>(null)
+  const rawView = useRef<HTMLDivElement>(null)
   const projectRef = useRef(project)
   const infoRef = useRef(info)
   const controls = useRef<TerminalControls | null>(null)
@@ -67,15 +81,13 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [selectableText, setSelectableText] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const uploadDestination = useRef<ChatView | undefined>(undefined)
   const [loadingDelegationGuide, setLoadingDelegationGuide] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const enterSends = useMobilePreferences((state) => state.terminalSendKey) === 'send'
   const updatePreferences = useMobilePreferences((state) => state.update)
-  /** 本次回车由 keydown 判定为换行（Shift/Alt+Enter 或回车换行模式），beforeinput 不再当作发送。 */
-  const lineBreakKey = useRef(false)
-  const draftInput = useRef<HTMLTextAreaElement>(null)
   const [composerPreferred, setComposerPreferred] = useState(readTerminalComposer)
   // 有未发送草稿（含刚上传的附件路径）时始终展开，避免内容被藏起来。
   const composerOpen = composerPreferred || draft !== ''
@@ -83,28 +95,39 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const focusAfterUpload = useRef(false)
   const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
   const desktopKeys = useApp((s) => s.agentSettings?.terminalKeys) ?? []
+  const chatVisible = chat?.visible === true
+  const [lastChat, setLastChat] = useState<string>()
 
   useEffect(() => {
     if (!host.current) return
     const mounted = mountTerminal(host.current, desktopId, projectRef.current, infoRef.current, setStatus, setScroll)
     controls.current = mounted.api
+    mounted.api.setInteractive(!rawView.current?.hasAttribute('inert'))
     return () => { controls.current = null; mounted.dispose() }
   }, [desktopId])
   useEffect(() => controls.current?.online(ready), [ready])
   useEffect(() => {
+    if (chatVisible) setLastChat(chat?.sessionId)
+  }, [chatVisible, chat?.sessionId])
+  useLayoutEffect(() => {
+    controls.current?.setInteractive(!chatVisible)
+    const focused = document.activeElement
+    if (chatVisible && focused instanceof HTMLElement && rawView.current?.contains(focused)) focused.blur()
+  }, [chatVisible])
+  useEffect(() => {
     if (status.exit) onExit(info.termId, status.exit)
   }, [info.termId, onExit, status.exit])
   useEffect(() => {
-    if (!searchOpen) return
+    if (!searchOpen || chatVisible) return
     return registerBackHandler(() => {
       controls.current?.search('')
       setQuery('')
       setSearchOpen(false)
     })
-  }, [searchOpen])
+  }, [searchOpen, chatVisible])
 
   const submit = async () => {
-    if (writing || !status.writable) return
+    if (chatVisible || writing || !status.writable) return
     setWriting(true)
     const text = draft
     const accepted = await controls.current?.write(text + '\r')
@@ -115,46 +138,58 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
    * 上传到项目 .qingcode/terminal-paste/ 后把路径追加到草稿，由用户确认后再发送。
    * 每项在需要时才读取内容，图片先在手机上压缩，避免超过网关单个 700 KB 的上限。
    */
-  const uploadAll = async (read: () => Promise<{ name: string; data: string }[]>) => {
+  const uploadAll = async (read: () => Promise<{ name: string; data: string; image: boolean }[]>, destination?: ChatView) => {
     if (uploading) return
     setUploading(true)
     // 上传完成后展开草稿框，让用户看到填入的路径。
-    setComposerPreferred(true)
+    if (!destination) setComposerPreferred(true)
+    const paths: string[] = []
+    const images: string[] = []
     try {
-      const parts: string[] = []
-      for (const { name, data } of await read()) {
+      for (const { name, data, image } of await read()) {
         const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
-        // Agent 终端的工作目录固定，用相对路径省掉项目前缀，手机上草稿与回显都更短。
-        const text = terminalPastePath(info.agent ? terminalRelativePath(path, info.cwd) : path, info.backend)
-        if (text) parts.push(text)
-        else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
-      }
-      if (parts.length) {
-        setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${parts.join(' ')}`)
-        focusAfterUpload.current = true
+        if (destination) {
+          // 图片交给共用控制器处理，保留上传返回的绝对路径与原始分隔符。
+          if (typeof path === 'string' && isAbsolutePath(path) && !/[\x00-\x1f\x7f]/.test(path)) (image ? images : paths).push(path)
+          else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
+        } else {
+          const text = terminalPastePath(info.agent ? terminalRelativePath(path, info.cwd) : path, info.backend)
+          if (text) paths.push(text)
+          else toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
+        }
       }
     } catch (error) {
       toast(friendlyError(error, t('附件上传失败')), { tone: 'error' })
     } finally {
+      if (destination && (paths.length || images.length)) {
+        destination.setDraft((current) => ({
+          // 文件引用可以作为首行，避免 POSIX 绝对路径被当成斜杠命令。
+          text: [current.text, ...paths.map((path) => `@${path}`)].filter(Boolean).join('\n'),
+          images: [...current.images, ...images],
+        }))
+      } else if (paths.length) {
+        setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.join(' ')}`)
+        focusAfterUpload.current = true
+      }
       setUploading(false)
     }
   }
-  const upload = (files: File[]) => {
+  const upload = (files: File[], destination?: ChatView) => {
     if (!files.length) return
     void uploadAll(async () => {
-      const items: { name: string; data: string }[] = []
+      const items: { name: string; data: string; image: boolean }[] = []
       for (const file of files) {
         if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
           toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
           continue
         }
-        items.push({ name: file.name, data: await readBase64(file) })
+        items.push({ name: file.name, data: await readBase64(file), image: file.type.startsWith('image/') })
       }
       return items
-    })
+    }, destination)
   }
   /** 图片与对话输入框同一套选图与压缩：浏览器用系统选图，App 用原生相册（WebView 不支持文件选择框）。 */
-  const uploadImages = (files?: File[]) => {
+  const uploadImages = (files?: File[], destination?: ChatView) => {
     if (files && !files.length) return
     void uploadAll(async () => {
       const options = { maxCount: TERMINAL_MAX_IMAGES, maxBytes: MOBILE_TERMINAL_UPLOAD_BYTES, compression: imageCompression }
@@ -165,13 +200,19 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       if (result?.overLimit) toast(t('一次最多上传 {max} 张图片，已忽略多出的 {count} 张', { max: TERMINAL_MAX_IMAGES, count: result.overLimit }), { tone: 'warn' })
       if (result?.heifUnsupported) toast(t('有 {count} 张 HEIF 照片无法添加，请选择 JPEG 或 PNG', { count: result.heifUnsupported }), { tone: 'warn' })
       if (result?.skipped) toast(t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: result.skipped }), { tone: 'warn' })
-      return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, '') }))
-    })
+      return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true }))
+    }, destination)
   }
-  const pickImages = () => {
+  const pickImages = (destination?: ChatView) => {
     // Safari 要求系统选图在用户点击产生的激活期间打开。
-    if (browserBuild) imagePicker.current?.click()
-    else uploadImages()
+    if (browserBuild) {
+      uploadDestination.current = destination
+      imagePicker.current?.click()
+    } else uploadImages(undefined, destination)
+  }
+  const pickFiles = (destination?: ChatView) => {
+    uploadDestination.current = destination
+    picker.current?.click()
   }
   const paste = () => {
     void controls.current?.paste().catch((error: unknown) => toast(friendlyError(error, t('无法粘贴剪贴板')), { tone: 'error' }))
@@ -199,33 +240,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       if (controls.current === current) setLoadingDelegationGuide(false)
     }
   }
-  const sendWithKeyboard = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // 默认回车换行、Ctrl/⌘+Enter 发送；设置为「回车发送」后 Shift+Enter 换行。
-    lineBreakKey.current = false
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-    if (event.shiftKey || event.altKey || (!event.ctrlKey && !event.metaKey && !enterSends)) {
-      lineBreakKey.current = true
-      return
-    }
-    event.preventDefault()
-    void submit()
-  }
-  const submitRef = useRef(submit)
-  submitRef.current = submit
-  // 部分安卓输入法的回车 keydown 只报 229（Unidentified），只能从 beforeinput 的换行识别为回车。
-  useEffect(() => {
-    const input = draftInput.current
-    if (!input || !enterSends) return
-    const onBeforeInput = (event: InputEvent) => {
-      const allowBreak = lineBreakKey.current
-      lineBreakKey.current = false
-      if (event.inputType !== 'insertLineBreak' || event.isComposing || allowBreak) return
-      event.preventDefault()
-      void submitRef.current()
-    }
-    input.addEventListener('beforeinput', onBeforeInput)
-    return () => input.removeEventListener('beforeinput', onBeforeInput)
-  }, [composerOpen, enterSends])
+  const { input: draftInput, onKeyDown: sendWithKeyboard } = useTerminalDraftInput(draft, composerOpen, enterSends, submit)
   const toggleComposer = () => {
     const next = !composerOpen
     // 收起时草稿仍在，需先清空草稿才会真正隐藏；这里只记偏好，避免误删用户输入。
@@ -234,30 +249,22 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     focusDraft.current = next
     if (!next) controls.current?.focus()
   }
-  // 旧 WebView 用 scrollHeight 补齐按内容伸缩，行数上限仍由样式控制。
   useLayoutEffect(() => {
-    const input = draftInput.current
-    if (!input || globalThis.CSS?.supports('field-sizing', 'content')) return
-    const scrollTop = input.scrollTop
-    input.style.height = 'auto'
-    input.style.height = `${input.scrollHeight}px`
-    input.scrollTop = scrollTop
-  }, [draft, composerOpen])
-  useLayoutEffect(() => {
-    if (!composerOpen || !focusDraft.current) return
+    if (chatVisible || !composerOpen || !focusDraft.current) return
     focusDraft.current = false
     draftInput.current?.focus()
-  }, [composerOpen])
+  }, [chatVisible, composerOpen])
   // 上传完成、路径填进草稿后把光标放到末尾并弹出输入法，方便接着写说明。
   useEffect(() => {
     const input = draftInput.current
     if (!focusAfterUpload.current || !input || uploading) return
     focusAfterUpload.current = false
+    if (chatVisible) return
     input.focus()
     input.setSelectionRange(input.value.length, input.value.length)
     // 上传结束时已没有用户手势，App 里需由原生层弹出键盘；旧版 App 不支持时忽略。
     if (!browserBuild) void callDevice('keyboard.show').catch(() => undefined)
-  }, [draft, uploading, composerOpen])
+  }, [chatVisible, draft, uploading, composerOpen])
   const find = (value: string, backwards = false) => setFound(controls.current?.search(value, backwards) ?? false)
   const changeFont = (size: number) => {
     setFont(size)
@@ -279,6 +286,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const desktopKeyLabel = (key: MobileTerminalKey) => key.name || key.text
   const scrollProgram = useCallback((lines: number) => controls.current?.scrollProgram(lines), [])
   const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
+  const readScreen = useCallback(() => controls.current?.readScreen() ?? null, [])
 
   return (
     <>
@@ -298,21 +306,23 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {menu && <Dialog title={t('终端操作')} onClose={onCloseMenu}>
         <div className="qn-sheet-actions">
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
-          <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>
-          <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>
-          {info.agent && info.alive && info.delegationReady && (
+          {!chatVisible && <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>}
+          {!chatVisible && <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>}
+          {!chatVisible && info.agent && info.alive && info.delegationReady && (
             <SheetAction icon={Split} disabled={!status.writable || loadingDelegationGuide} onClick={() => void appendDelegationGuide()}>
               {t('把派发说明加入草稿')}
             </SheetAction>
           )}
           {canUpload && <SheetAction icon={ImagePlus} disabled={!status.writable || uploading}
-            onClick={() => { onCloseMenu(); pickImages() }}>{uploading ? t('正在上传附件…') : t('上传图片')}</SheetAction>}
+            onClick={() => { onCloseMenu(); pickImages(chatVisible ? chat : undefined) }}>{uploading ? t('正在上传附件…') : t('上传图片')}</SheetAction>}
           {canUpload && browserBuild && <SheetAction icon={Paperclip} disabled={!status.writable || uploading}
-            onClick={() => { onCloseMenu(); picker.current?.click() }}>{t('上传文件')}</SheetAction>}
-          <SheetAction icon={Search} onClick={() => { onCloseMenu(); setSearchOpen(true) }}>{t('搜索输出')}</SheetAction>
-          <SheetAction icon={BookOpen} onClick={() => { onCloseMenu(); setSelectableText(controls.current?.readText() ?? '') }}>{t('阅读输出')}</SheetAction>
-          <SheetAction icon={Type} onClick={() => { onCloseMenu(); setExtra('font') }}>{t('终端字号')}</SheetAction>
-          <SheetAction icon={Keyboard} onClick={() => { onCloseMenu(); setExtra('keySettings') }}>{t('设置常用快捷键')}</SheetAction>
+            onClick={() => { onCloseMenu(); pickFiles(chatVisible ? chat : undefined) }}>{t('上传文件')}</SheetAction>}
+          {!chatVisible && <>
+            <SheetAction icon={Search} onClick={() => { onCloseMenu(); setSearchOpen(true) }}>{t('搜索输出')}</SheetAction>
+            <SheetAction icon={BookOpen} onClick={() => { onCloseMenu(); setSelectableText(controls.current?.readText() ?? '') }}>{t('阅读输出')}</SheetAction>
+            <SheetAction icon={Type} onClick={() => { onCloseMenu(); setExtra('font') }}>{t('终端字号')}</SheetAction>
+            <SheetAction icon={Keyboard} onClick={() => { onCloseMenu(); setExtra('keySettings') }}>{t('设置常用快捷键')}</SheetAction>
+          </>}
           <SheetAction icon={CornerDownLeft} onClick={() => {
             onCloseMenu()
             const next = enterSends ? 'newline' : 'send'
@@ -322,128 +332,138 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           <SheetAction icon={X} danger disabled={!connected || busy} onClick={onCloseTerminal}>{t('关闭终端')}</SheetAction>
         </div>
       </Dialog>}
-      {searchOpen && (
-        <div>
-          <div className="flex items-center gap-1">
-            <SearchField className="min-w-0 flex-1" label={t('搜索终端输出')} query={query}
-              onChange={(value) => { setQuery(value); find(value) }} />
-            <div className="qn-header-island">
-              <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('上一个匹配')} disabled={!query} onClick={() => find(query, true)}><ChevronUp size={18} aria-hidden /></Button>
-              <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('下一个匹配')} disabled={!query} onClick={() => find(query)}><ChevronDown size={18} aria-hidden /></Button>
-              <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('关闭')} onClick={() => { setQuery(''); find(''); setSearchOpen(false) }}><X size={18} aria-hidden /></Button>
+      <input ref={picker} type="file" multiple hidden onChange={(event) => {
+        const files = Array.from(event.target.files ?? [])
+        event.target.value = ''
+        upload(files, uploadDestination.current)
+      }} />
+      {browserBuild && <input ref={imagePicker} type="file" accept="image/*,.heic,.heif" multiple hidden onChange={(event) => {
+        const files = Array.from(event.target.files ?? [])
+        event.target.value = ''
+        uploadImages(files, uploadDestination.current)
+      }} />}
+      <div className="qn-terminal-stage">
+        <div ref={rawView} className="qn-terminal-raw" inert={chatVisible} data-covered={chatVisible ? '' : undefined}>
+          {searchOpen && (
+            <div>
+              <div className="flex items-center gap-1">
+                <SearchField className="min-w-0 flex-1" label={t('搜索终端输出')} query={query}
+                  onChange={(value) => { setQuery(value); find(value) }} />
+                <div className="qn-header-island">
+                  <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('上一个匹配')} disabled={!query} onClick={() => find(query, true)}><ChevronUp size={18} aria-hidden /></Button>
+                  <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('下一个匹配')} disabled={!query} onClick={() => find(query)}><ChevronDown size={18} aria-hidden /></Button>
+                  <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('关闭')} onClick={() => { setQuery(''); find(''); setSearchOpen(false) }}><X size={18} aria-hidden /></Button>
+                </div>
+              </div>
+              {query && !found && <p role="status" className="mt-1 text-xs text-qn-muted">{t('无匹配')}</p>}
             </div>
+          )}
+          <div className="qn-terminal-surface">
+            <div ref={host} className="qn-terminal-host" aria-label={t('终端输出')} />
+            {scroll.program && <TerminalProgramScroll key={scroll.program} mode={scroll.program} scroll={scrollProgram} page={pageProgram} />}
+            {(scroll.reading || scroll.revealed) && <div className="qn-terminal-jump" role="group" aria-label={t('滚动终端输出')}>
+              <Button className="size-[40px]" aria-label={t('滚动到最早输出')} disabled={scroll.atTop}
+                onClick={() => controls.current?.scrollToTop()}><ArrowUpToLine size={18} aria-hidden /></Button>
+              <Button className="size-[40px]" aria-label={t('回到最新输出')} disabled={!scroll.reading}
+                onClick={() => controls.current?.scrollToBottom()}><ArrowDownToLine size={18} aria-hidden /></Button>
+            </div>}
           </div>
-          {query && !found && <p role="status" className="mt-1 text-xs text-qn-muted">{t('无匹配')}</p>}
+          {!chatVisible && selectableText !== null && <Dialog title={t('阅读终端输出')} placement="full" className="qn-terminal-page" onClose={() => setSelectableText(null)}>
+            <pre className="qn-terminal-readable" tabIndex={0}>{selectableText || t('暂无终端输出')}</pre>
+          </Dialog>}
+          <footer className="qn-terminal-footer">
+            <div className="qn-terminal-keys" role="group" aria-label={t('终端快捷键')}>
+              <Button className="qn-terminal-key-icon" aria-label={t('终端键盘')} disabled={!status.writable}
+                onMouseDown={(event) => event.preventDefault()} onClick={() => controls.current?.focus()}>
+                <Keyboard size={18} strokeWidth={1.75} aria-hidden />
+              </Button>
+              <div className="qn-terminal-quick-keys">
+                {keys.filter(([name]) => preferredKeys.includes(name)).map(([name, value, label = name]) => (
+                  <Button key={name} aria-label={t('发送 {key}', { key: label })} onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => controls.current?.sendKey(value)} disabled={!status.writable}>{name}</Button>
+                ))}
+                {desktopKeys.map((key, index) => (
+                  <Button key={`desktop-${index}`} className="max-w-40 truncate"
+                    aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })}
+                    onMouseDown={(event) => event.preventDefault()} onClick={() => sendDesktopKey(key)}
+                    disabled={!status.writable}>{desktopKeyLabel(key)}</Button>
+                ))}
+              </div>
+              <Button className="qn-terminal-key-icon" aria-label={t('草稿输入框')} aria-pressed={composerOpen}
+                disabled={!status.writable && !composerOpen} onClick={toggleComposer}>
+                <TextCursorInput size={18} strokeWidth={1.75} aria-hidden />
+              </Button>
+              <Button className="qn-terminal-key-icon" aria-label={t('更多终端快捷键')} aria-haspopup="dialog" disabled={!status.writable}
+                onClick={() => setExtra('keys')}><Ellipsis size={18} aria-hidden /></Button>
+            </div>
+            {/* 单行起步，按钮与书写区同排，草稿增高时按钮留在右下角。 */}
+            {composerOpen && <div className="qn-composer qn-terminal-composer">
+              <textarea ref={draftInput} className="qn-textarea" rows={1} aria-label={t('终端草稿')} value={draft} enterKeyHint={enterSends ? 'send' : 'enter'}
+                onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
+              <div className="qn-composer-actions">
+                {canUpload && <Button variant="ghost" className="qn-icon-button" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
+                  aria-busy={uploading} disabled={!status.writable || uploading} onClick={() => pickImages()}>
+                  {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
+                </Button>}
+                <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
+                  onClick={() => void submit()} disabled={!status.writable || writing}>
+                  {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
+                </Button>
+              </div>
+            </div>}
+          </footer>
+          {!chatVisible && extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>
+            <div className="qn-terminal-extra-keys">
+              {keys.map(([name, value, label = name]) => (
+                <Button key={name} aria-label={t('发送 {key}', { key: label })} disabled={!status.writable}
+                  onClick={() => { controls.current?.sendKey(value); setExtra(null) }}>{name}</Button>
+              ))}
+            </div>
+            {desktopKeys.length > 0 && <>
+              <p className="mt-3 mb-1 text-xs text-qn-muted">{t('电脑终端快捷键')}</p>
+              <div className="qn-terminal-extra-keys">
+                {desktopKeys.map((key, index) => (
+                  <Button key={`desktop-${index}`} className="truncate"
+                    aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })} disabled={!status.writable}
+                    onClick={() => { sendDesktopKey(key); setExtra(null) }}>{desktopKeyLabel(key)}</Button>
+                ))}
+              </div>
+            </>}
+          </Dialog>}
+          {!chatVisible && extra === 'font' && <Dialog title={t('终端字号')} onClose={() => setExtra(null)}>
+            <div className="flex items-center justify-center gap-4">
+              <Button className="size-[44px]" aria-label={t('缩小终端字号')} disabled={font <= MIN_TERMINAL_FONT} onClick={() => changeFont(font - 1)}>
+                <Minus size={18} aria-hidden />
+              </Button>
+              <output className="min-w-16 text-center tabular-nums" aria-label={t('终端字号')}>{font} px</output>
+              <Button className="size-[44px]" aria-label={t('放大终端字号')} disabled={font >= MAX_TERMINAL_FONT} onClick={() => changeFont(font + 1)}>
+                <Plus size={18} aria-hidden />
+              </Button>
+            </div>
+          </Dialog>}
+          {!chatVisible && extra === 'keySettings' && <Dialog title={t('设置常用快捷键')} onClose={() => setExtra(null)}>
+            <div className="qn-sheet-options grid-cols-2 gap-1">
+              {keys.map(([name, , label = name]) => (
+                <label key={name} className="flex min-h-[44px] items-center gap-2 px-2 text-sm">
+                  <input className="size-4 accent-qn-accent" type="checkbox" checked={preferredKeys.includes(name)}
+                    aria-label={label} onChange={(event) => changeKeys(event.target.checked
+                      ? [...preferredKeys, name] : preferredKeys.filter((key) => key !== name))} />
+                  {name}
+                </label>
+              ))}
+            </div>
+            <div className="mt-2 flex justify-end">
+              <Button onClick={() => changeKeys(quickKeys().map(([name]) => name))}>{t('恢复默认快捷键')}</Button>
+            </div>
+          </Dialog>}
         </div>
-      )}
-      <div className="qn-terminal-surface">
-        <div ref={host} className="qn-terminal-host" aria-label={t('终端输出')} />
-        {scroll.program && <TerminalProgramScroll key={scroll.program} mode={scroll.program} scroll={scrollProgram} page={pageProgram} />}
-        {(scroll.reading || scroll.revealed) && <div className="qn-terminal-jump" role="group" aria-label={t('滚动终端输出')}>
-          <Button className="size-[40px]" aria-label={t('滚动到最早输出')} disabled={scroll.atTop}
-            onClick={() => controls.current?.scrollToTop()}><ArrowUpToLine size={18} aria-hidden /></Button>
-          <Button className="size-[40px]" aria-label={t('回到最新输出')} disabled={!scroll.reading}
-            onClick={() => controls.current?.scrollToBottom()}><ArrowDownToLine size={18} aria-hidden /></Button>
-        </div>}
+        {chat && (chatVisible || lastChat === chat.sessionId) && <TerminalChat key={chat.sessionId} desktopId={desktopId}
+          project={project} info={info} sessionId={chat.sessionId} visible={chatVisible} ready={ready}
+          terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
+          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} uploading={uploading}
+          pickImages={canUpload ? () => pickImages(chat) : undefined}
+          pickFiles={canUpload && browserBuild ? () => pickFiles(chat) : undefined} enterSends={enterSends} />}
       </div>
-      {selectableText !== null && <Dialog title={t('阅读终端输出')} placement="full" className="qn-terminal-page" onClose={() => setSelectableText(null)}>
-        <pre className="qn-terminal-readable" tabIndex={0}>{selectableText || t('暂无终端输出')}</pre>
-      </Dialog>}
-      <footer className="qn-terminal-footer">
-        <div className="qn-terminal-keys" role="group" aria-label={t('终端快捷键')}>
-          <Button className="qn-terminal-key-icon" aria-label={t('终端键盘')} disabled={!status.writable}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => controls.current?.focus()}>
-            <Keyboard size={18} strokeWidth={1.75} aria-hidden />
-          </Button>
-          <div className="qn-terminal-quick-keys">
-            {keys.filter(([name]) => preferredKeys.includes(name)).map(([name, value, label = name]) => (
-              <Button key={name} aria-label={t('发送 {key}', { key: label })} onMouseDown={(event) => event.preventDefault()}
-                onClick={() => controls.current?.sendKey(value)} disabled={!status.writable}>{name}</Button>
-            ))}
-            {desktopKeys.map((key, index) => (
-              <Button key={`desktop-${index}`} className="max-w-40 truncate"
-                aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })}
-                onMouseDown={(event) => event.preventDefault()} onClick={() => sendDesktopKey(key)}
-                disabled={!status.writable}>{desktopKeyLabel(key)}</Button>
-            ))}
-          </div>
-          <Button className="qn-terminal-key-icon" aria-label={t('草稿输入框')} aria-pressed={composerOpen}
-            disabled={!status.writable && !composerOpen} onClick={toggleComposer}>
-            <TextCursorInput size={18} strokeWidth={1.75} aria-hidden />
-          </Button>
-          <Button className="qn-terminal-key-icon" aria-label={t('更多终端快捷键')} aria-haspopup="dialog" disabled={!status.writable}
-            onClick={() => setExtra('keys')}><Ellipsis size={18} aria-hidden /></Button>
-        </div>
-        <input ref={picker} type="file" multiple hidden onChange={(event) => {
-          const files = Array.from(event.target.files ?? [])
-          event.target.value = ''
-          upload(files)
-        }} />
-        {browserBuild && <input ref={imagePicker} type="file" accept="image/*,.heic,.heif" multiple hidden onChange={(event) => {
-          const files = Array.from(event.target.files ?? [])
-          event.target.value = ''
-          uploadImages(files)
-        }} />}
-        {/* 单行起步，按钮与书写区同排，草稿增高时按钮留在右下角。 */}
-        {composerOpen && <div className="qn-composer qn-terminal-composer">
-          <textarea ref={draftInput} className="qn-textarea" rows={1} aria-label={t('终端草稿')} value={draft} enterKeyHint={enterSends ? 'send' : 'enter'}
-            onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
-          <div className="qn-composer-actions">
-            {canUpload && <Button variant="ghost" className="qn-icon-button" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
-              aria-busy={uploading} disabled={!status.writable || uploading} onClick={pickImages}>
-              {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
-            </Button>}
-            <Button variant="primary" className="qn-send-button" aria-label={writing ? t('发送中') : t('发送命令')} aria-busy={writing}
-              onClick={() => void submit()} disabled={!status.writable || writing}>
-              {writing ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
-            </Button>
-          </div>
-        </div>}
-      </footer>
-      {extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>
-        <div className="qn-terminal-extra-keys">
-          {keys.map(([name, value, label = name]) => (
-            <Button key={name} aria-label={t('发送 {key}', { key: label })} disabled={!status.writable}
-              onClick={() => { controls.current?.sendKey(value); setExtra(null) }}>{name}</Button>
-          ))}
-        </div>
-        {desktopKeys.length > 0 && <>
-          <p className="mt-3 mb-1 text-xs text-qn-muted">{t('电脑终端快捷键')}</p>
-          <div className="qn-terminal-extra-keys">
-            {desktopKeys.map((key, index) => (
-              <Button key={`desktop-${index}`} className="truncate"
-                aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })} disabled={!status.writable}
-                onClick={() => { sendDesktopKey(key); setExtra(null) }}>{desktopKeyLabel(key)}</Button>
-            ))}
-          </div>
-        </>}
-      </Dialog>}
-      {extra === 'font' && <Dialog title={t('终端字号')} onClose={() => setExtra(null)}>
-        <div className="flex items-center justify-center gap-4">
-          <Button className="size-[44px]" aria-label={t('缩小终端字号')} disabled={font <= MIN_TERMINAL_FONT} onClick={() => changeFont(font - 1)}>
-            <Minus size={18} aria-hidden />
-          </Button>
-          <output className="min-w-16 text-center tabular-nums" aria-label={t('终端字号')}>{font} px</output>
-          <Button className="size-[44px]" aria-label={t('放大终端字号')} disabled={font >= MAX_TERMINAL_FONT} onClick={() => changeFont(font + 1)}>
-            <Plus size={18} aria-hidden />
-          </Button>
-        </div>
-      </Dialog>}
-      {extra === 'keySettings' && <Dialog title={t('设置常用快捷键')} onClose={() => setExtra(null)}>
-        <div className="qn-sheet-options grid-cols-2 gap-1">
-          {keys.map(([name, , label = name]) => (
-            <label key={name} className="flex min-h-[44px] items-center gap-2 px-2 text-sm">
-              <input className="size-4 accent-qn-accent" type="checkbox" checked={preferredKeys.includes(name)}
-                aria-label={label} onChange={(event) => changeKeys(event.target.checked
-                  ? [...preferredKeys, name] : preferredKeys.filter((key) => key !== name))} />
-              {name}
-            </label>
-          ))}
-        </div>
-        <div className="mt-2 flex justify-end">
-          <Button onClick={() => changeKeys(quickKeys().map(([name]) => name))}>{t('恢复默认快捷键')}</Button>
-        </div>
-      </Dialog>}
     </>
   )
 }

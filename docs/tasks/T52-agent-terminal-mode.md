@@ -5,11 +5,18 @@
 ## 实现范围
 
 - **协议与 server**：`term.open` 可带 `agent`（类型、设置里的路径与配置目录、`from` 续接、`fork` 分支），`TermInfo.agent` 回报 Agent 类型和预设会话 id。官方参数集中在 `packages/protocol/src/agentTerminal.ts`，启动计划在 `packages/server/src/terminal/agentLaunch.ts`。POSIX 在登录 Shell 里运行，Windows 用 PowerShell `-NoExit` 的 `&` 调用，CLI 退出后留在 Shell。所有终端剔除继承的 Agent 会话环境变量。
-- **设置**：「设置 → 终端」按目标机两行。「在终端中打开」勾选 Agent（`AgentPrefs.conversationMode`，只存与默认不同的值；默认 Claude 为终端、Codex 与 pi 为对话，见 `DEFAULT_AGENT_CONVERSATION_MODES`）；「终端预热」开关（`AppSettings.terminalPrewarm[targetId]`，只存开启）。
-- **电脑入口**：`features/terminal/agentConversation.ts` 的 `startConversation` 统一分流 Ctrl+N、侧栏、顶栏菜单、项目「新对话」和命令面板。终端面板「＋」旁下拉菜单启动任一已启用 Agent，标签显示 Agent。侧栏对话菜单「在终端中继续」以 `from` + `fork` 打开终端；Agent 终端标签栏「在对话中继续」调用官方 `thread/fork`，Codex 按终端启动后更新的最新同类会话匹配。
+- **设置**：「设置 → 终端」按目标机保存。「在终端中打开」勾选 Agent（`AgentPrefs.conversationMode`，只存与默认不同的值；默认 Claude 为终端、Codex 与 pi 为对话，见 `DEFAULT_AGENT_CONVERSATION_MODES`）；「终端预热」开关（`AppSettings.terminalPrewarm[targetId]`，只存开启）。
+- **电脑入口**：`features/terminal/agentConversation.ts` 的 `startConversation` 统一分流 Ctrl+N、侧栏、顶栏菜单、项目「新对话」和命令面板。终端面板「＋」旁下拉菜单启动任一已启用 Agent，标签显示 Agent。侧栏对话菜单「在终端中继续」以 `from` + `fork` 打开终端；支持结构化对话的 Agent 终端标签栏「在对话中继续」调用官方 `thread/fork`，Codex 按终端启动后更新的最新同类会话匹配。
 - **电脑终端增强**：粘贴剪贴板文件或截图、拖入文件（远程目标上传到 `.qingcode/terminal-paste/<批次>/`，本机直接用原路径），大段粘贴询问，长文本面板，导出纯文本，Agent 终端 `Shift+Enter` 换行（Claude、Codex 发 `Esc+CR`，pi 发 CSI-u）。
 - **终端预热**：桌面 `useTerminalPrewarm` 在当前项目、设置或连接变化时调用 `term.prewarm` 声明一个 Shell 加勾选的 Agent，每 5 分钟续期，离开项目或关闭时撤销。daemon（`packages/server/src/terminal/prewarm.ts`、`manager.ts`）维护隐藏终端：不出现在 `term.list`、不可按 id 操作；`term.open` 规格一致时直接领取（沿用调用方指定的 `termId`，按请求尺寸 resize，`startedAt` 取领取时刻，保留 Claude 预设会话 id），随后补位；最多 2 个项目，10 分钟未续期过期，异常退出按 30 秒、2 分钟、5 分钟重试。任何领取失败都回退为正常启动。Claude 改为跨项目预热：daemon 在 `~/.qingcode/cli-prewarm` 启动（专用目录首次信任提示自动确认一次，登录类提示不代答），启动满 2 秒且输出静止后可领取。识别到 Claude 的输入提示符时静止 300 毫秒即可，其他可见输出仍等待 1 秒。首次声明后立即打开时也会等待专用目录和预热进程就绪。任一项目的 Claude 终端领取时先输入 `/cd <目录>` 再回车，见到「Moved to <目录>」才交给用户，5 秒未确认就结束该进程在目标目录正常启动。目录含空白或引号时不走跨项目领取。所有项目撤销声明 15 秒后才结束，切换项目不重启。Codex、pi 仍按项目预热。
 - **手机**：网关 `mobile.term.open` 可带 `agent`，`mobile.term.list` 与后续操作可接管同项目 Agent 终端，`mobile.term.upload` 写入同一粘贴目录（单文件 700 KB）。新建对话按默认方式分流，根部 `TerminalLauncher` 打开全屏终端页；对话操作「在终端中继续」；终端「＋」可选 Agent；终端操作「上传图片或文件」把路径追加到草稿。
+
+### Claude 终端聊天
+
+- 目标机在 `TermInfo` 声明 `terminalChat`，客户端按目标、终端和 Claude 会话 ID 绑定。默认视图由电脑的 `AgentPrefs.terminalView` 保存，缺省为 `terminal`。手机读取同一偏好。手动切换仅改变当前视图，保留 xterm 解析、草稿与滚动位置。旧目标仍使用原终端。
+- `term.chatRead` 只从已绑定的会话和配置目录读取分页历史，按游标追读新增内容。工具结果合并到工具卡片。聊天更新以 CLI 写入记录为准，实时字符输出仍可在终端中看。手机的 `mobile.term.chatRead` 和 `mobile.term.chatInput` 沿用项目终端授权。
+- 发送前检查会话 Hook 和空输入框。按图片、正文的顺序分次粘贴，看到回显后才发回车。收到提交事件后清草稿。输入被另一端接管、界面无法识别或提交未确认时不自动重试。运行中可发 Esc。命令、审批、登录、项目信任与提问由用户在终端处理。没有 Hook 时聊天仅可阅读。
+- 验收时在电脑和手机交替接管同一 Claude 会话，核对终端 ID、历史、长文本和图片。检查审批期间聊天不可提交，终端手动输入不被覆盖，断线和切会话后不重复提交。验证其他 Agent、普通 Shell 和旧目标没有新增入口。
 
 ## 已知限制与假设
 
@@ -50,7 +57,7 @@
    - Claude、pi 用上述支持版本分别从电脑和手机启动分支。侧栏刷新、退出并重新打开后，原会话仍显示原标题，新会话显示「原标题（分支）」。在 CLI 中手动为新会话改名后，两端刷新应跟随新名称。
    - 在手机的项目对话列表中，从正在终端里运行的会话的「⋯」菜单选「在终端中创建分支」。确认打开同一项目下的新终端、可见已保存的上下文，并能切回原终端。再对已退出的终端会话验证一次，关闭电脑的手机项目终端开关后确认菜单隐藏该操作。
 4. **终端 → 对话**
-   - 在 Claude 终端里对话两轮，点标签栏「在对话中继续」，确认打开一个新对话，内容截至分支时刻，可以继续发送。
+   - 在 Claude 终端里对话两轮，点击「聊天」，确认仍在同一终端、上下文完整且可继续发送，再切回「终端」查看新消息。
    - Codex：终端里发一条消息后再点，确认匹配到的是这个终端的会话；在终端里尚未发消息时点击，提示先发送一条消息。
    - pi 同样验证一次。
 5. **电脑与手机互相接管**
@@ -75,10 +82,10 @@
 8. **终端预热**
    - 在 SSH 连接上开启「终端预热」并勾选 Claude 在终端中打开，切到项目后等待几秒，新建普通终端和 Claude 终端，确认几乎立即可输入，Claude 界面已就绪；随后在目标机 `ps` 中能看到补位的新进程。
    - Claude 预热进程还在启动时，从电脑和手机同时打开同一配置的 Claude 终端。一个请求等待预热，其余请求直接在项目目录启动，避免逐个等待预热补位。
-   - 预热的 Claude 终端里发第一条消息后，「在对话中继续」能找到对应会话。
+   - 预热的 Claude 终端里发第一条消息后，切换到「聊天」能找到对应会话。
    - 手机在该项目新建 Claude 终端，同样立即可用，电脑在项目草稿页的终端列表能看到并接管。
    - 切换到其他项目或关闭开关后，目标机上原项目的预热进程在几秒内结束；只开桌面不操作 10 分钟后也结束。
-   - 切换到另一个项目后立即新建 Claude 终端，右键终端标签确认菜单顶部显示「预热成功」，标题栏目录为新项目。`/cd` 之后发第一条消息，「在对话中继续」能在新项目下找到该会话。正常启动或领取失败后回退的终端没有该标记。
+   - 切换到另一个项目后立即新建 Claude 终端，右键终端标签确认菜单顶部显示「预热成功」，标题栏目录为新项目。`/cd` 之后发第一条消息，切换到「聊天」能在新项目下找到该会话。正常启动或领取失败后回退的终端没有该标记。
    - 预热进程除专用目录的信任确认和领取时的 `/cd` 外不收到任何输入，领取后输入框为空，没有提交提示词。
    - 旧版目标 Server 上开启预热不报错，终端照常打开。
 9. **合规核对**

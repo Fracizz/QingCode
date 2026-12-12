@@ -295,6 +295,7 @@ export function mountTerminalSession(
   let snapshotUnsupported = false
   let starting = info.created === true
   let visible = false
+  let interactive = true
   let visibilityVersion = 0
   let ready = false
   let disposed = false
@@ -482,7 +483,7 @@ export function mountTerminalSession(
   /** 快捷键栏发送：按键盘输入写入（不走粘贴），回车单独延迟发送并按顺序排队，避免 TUI 把它当作同一次粘贴。 */
   const keySender = createTerminalKeySender({
     write: (text) => write(encoder.encode(text)),
-    canWrite: () => !disposed && status.writable,
+    canWrite: () => !disposed && interactive && status.writable,
     enterDelayMs: TERMINAL_KEY_ENTER_DELAY_MS,
   })
   const sendKey = (input: TerminalKeyInput) => keySender.send(input)
@@ -630,12 +631,12 @@ export function mountTerminalSession(
   const pasteGuard = () => {
     const connection = activeConnection
     const version = visibilityVersion
-    return () => !disposed && connection === activeConnection && version === visibilityVersion && status.writable
+    return () => !disposed && interactive && connection === activeConnection && version === visibilityVersion && status.writable
   }
 
   /** 把附件换成目标机路径后按终端类型转义，经 bracketed paste 填入；不会附带回车。 */
   const pasteAttachments = async (sources: TerminalAttachmentSource[], current = pasteGuard()) => {
-    if (!sources.length || !status.writable) return false
+    if (!sources.length || !interactive || !status.writable) return false
     try {
       const { paths, skipped, pasted } = await prepareTerminalAttachments(targetId, info, sources)
       if (!current()) return false
@@ -670,7 +671,7 @@ export function mountTerminalSession(
   }
 
   const paste = async () => {
-    if (!visible || !status.writable) return
+    if (!visible || !interactive || !status.writable) return
     const current = pasteGuard()
     terminal.focus()
     try {
@@ -693,9 +694,10 @@ export function mountTerminalSession(
     }
   }
 
+  const focus = () => { if (interactive && visible) terminal.focus() }
   /** 长文本面板填入：只在终端开着 bracketed paste 或文本只有一行时直接填入，避免多行在 Shell 里被逐行执行。 */
   const fillText = (text: string) => {
-    if (!status.writable || !text) return false
+    if (!interactive || !status.writable || !text) return false
     if (!terminal.modes.bracketedPasteMode && /[\r\n]/.test(text)) return false
     terminal.focus()
     terminal.paste(text)
@@ -714,9 +716,10 @@ export function mountTerminalSession(
     title,
   })
   const insertNewline = () => {
-    if (status.writable) write(encoder.encode(terminalNewlineSequence(info.agent)))
+    if (interactive && status.writable) write(encoder.encode(terminalNewlineSequence(info.agent)))
   }
   terminal.attachCustomKeyEventHandler((event) => {
+    if (!interactive) return false
     // 按键（复制快捷键除外）多半会让程序取消选区或改写屏幕，程序内选区随之作废。
     if (event.type === 'keydown' && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key) &&
       !(event.key.toLowerCase() === 'c' && (event.ctrlKey || event.metaKey))) clearAppSelection()
@@ -777,8 +780,24 @@ export function mountTerminalSession(
         publishSnapshot()
       }
       visible = next
-      if (visible && focus) terminal.focus()
+      if (visible && focus && interactive) terminal.focus()
       scheduleFit()
+    },
+    setInteractive(next: boolean) {
+      if (interactive === next) return
+      interactive = next
+      if (!interactive) {
+        // 保留解析与应答终端查询，取消来自隐藏界面的输入和还在等待的粘贴。
+        visibilityVersion += 1
+        keySender.cancel()
+        terminal.textarea?.blur()
+      }
+    },
+    chatScreen(): string[] | null {
+      if (disposed || !ready || !status.writable || status.attaching || renderedSeq !== lastSeq) return null
+      const buffer = terminal.buffer.active
+      return Array.from({ length: terminal.rows }, (_, row) =>
+        buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
     },
     copy,
     async copyVisibleOutput() {
@@ -789,7 +808,7 @@ export function mountTerminalSession(
     pasteAttachments: (sources: TerminalAttachmentSource[]) => pasteAttachments(sources),
     /** 把目标机上已有的路径按终端类型转义后粘贴，不附带回车。 */
     pastePaths(paths: string[]) {
-      if (!status.writable || !paths.length) return false
+      if (!interactive || !status.writable || !paths.length) return false
       const text = formatTerminalPaths(paths, terminalShell(info))
       if (text === null) {
         update({ error: t('附件路径包含无法安全粘贴的字符') })
@@ -802,7 +821,7 @@ export function mountTerminalSession(
     fillText,
     canFillMultiline: () => terminal.modes.bracketedPasteMode,
     exportText: () => terminalBufferText(terminal),
-    focus: () => terminal.focus(),
+    focus,
     selection: currentSelection,
     selectAll: () => terminal.selectAll(),
     scrollToBottom: () => terminal.scrollToBottom(),
@@ -821,7 +840,7 @@ export function mountTerminalSession(
     },
     clearSearch() {
       search.clearDecorations()
-      terminal.focus()
+      focus()
     },
     attach,
     openFileLocation,

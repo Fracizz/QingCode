@@ -43,6 +43,8 @@ export type TerminalControls = {
   paste: () => Promise<void>
   search: (query: string, backwards?: boolean) => boolean
   readText: () => string
+  readScreen: () => string[] | null
+  setInteractive: (interactive: boolean) => void
   write: (text: string) => Promise<boolean>
   sendKey: (value: string) => void
   setFont: (size: number) => void
@@ -138,8 +140,10 @@ export function mountTerminal(
   let dimensions = { cols: info.cols, rows: info.rows }
   let pendingDimensions: typeof dimensions | undefined
   let drawingSnapshot = false
+  let screenWrites = 0
   /** 接回时回放的历史里可能有旧的 OSC 52，回放解析完之前不写剪贴板 */
   let replaying = false
+  let interactive = true
   // OSC 52：CLI 请求写剪贴板；xterm 默认不处理，查询不应答。
   terminal.parser.registerOscHandler(52, (body) => {
     const text = replaying ? null : parseOsc52(body)
@@ -201,8 +205,18 @@ export function mountTerminal(
         if (hasCurrentGeneration(current)) update({ error: friendlyError(error, t('调整终端尺寸失败')) })
       })
   }
+  const writeScreen = (data: string, done?: () => void) => {
+    const decoded = decodeTerminalOutput(data)
+    screenWrites++
+    try {
+      terminal.write(decoded, () => { screenWrites--; done?.() })
+    } catch (error) {
+      screenWrites--
+      throw error
+    }
+  }
   const output = (chunk: TermOutputChunk) => {
-    terminal.write(decodeTerminalOutput(chunk.data))
+    writeScreen(chunk.data)
     lastSeq = chunk.seq
   }
   const write = (bytes: Uint8Array): Promise<boolean> => {
@@ -241,10 +255,11 @@ export function mountTerminal(
       lastSeq = replay.baseSeq
       if (replay.reset) terminal.reset()
       dimensions = pendingDimensions ?? { cols: result.cols, rows: result.rows }
+      replaying = Boolean(replay.snapshot || replay.chunks.length)
       if (replay.snapshot) {
         drawingSnapshot = true
         applyDimensions(replay.snapshot)
-        terminal.write(decodeTerminalOutput(replay.snapshot.data), () => {
+        writeScreen(replay.snapshot.data, () => {
           if (hasCurrentGeneration(current)) {
             drawingSnapshot = false
             applyDimensions(dimensions)
@@ -254,10 +269,12 @@ export function mountTerminal(
         applyDimensions(dimensions)
       }
       if (replay.chunks.length) {
-        replaying = true
         for (const chunk of replay.chunks) output(chunk)
-        terminal.write('', () => { replaying = false })
       }
+      // 快照和历史输出都经 xterm 的异步解析队列，最后一个回调前不可据屏幕判断输入状态。
+      if (replaying) terminal.write('', () => {
+        if (hasCurrentGeneration(current)) replaying = false
+      })
       const missing = overflow || replay.gap
       const exit = status.exit ?? result.exit
       update({
@@ -411,12 +428,18 @@ export function mountTerminal(
   observer.observe(host)
 
   const api: TerminalControls = {
-    focus: () => terminal.focus(),
+    focus: () => { if (interactive) terminal.focus() },
+    setInteractive: (next) => {
+      interactive = next
+      // 保留 onData（终端仍需应答 CLI 的协议查询），只隔离原视图的人机输入。
+      const focused = document.activeElement
+      if (!next && focused instanceof HTMLElement && host.contains(focused)) focused.blur()
+    },
     selectedText: () => terminal.getSelection() || window.getSelection()?.toString() || '',
     paste: async () => {
-      if (!status.writable) return
+      if (!status.writable || !interactive) return
       const text = await getGateway().readClipboard()
-      if (!disposed) terminal.paste(text)
+      if (!disposed && interactive && status.writable) terminal.paste(text)
     },
     search: (query, backwards = false) => {
       if (!query) { search.clearDecorations(); return true }
@@ -429,8 +452,14 @@ export function mountTerminal(
       for (let index = start; index < buffer.length; index++) lines.push(buffer.getLine(index)?.translateToString(true) ?? '')
       return lines.join('\n').trimEnd()
     },
+    readScreen: () => {
+      if (disposed || !online || !status.writable || replaying || screenWrites) return null
+      const buffer = terminal.buffer.active
+      return Array.from({ length: terminal.rows }, (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
+    },
     write: (text) => write(encoder.encode(text)),
     sendKey: (value) => {
+      if (!interactive) return
       // 全屏程序可切到应用光标模式，快捷键与实体键盘发送相同序列。
       const data = terminal.modes.applicationCursorKeysMode && /^\x1b\[[A-DFH]$/.test(value)
         ? `\x1bO${value.at(-1)}` : value

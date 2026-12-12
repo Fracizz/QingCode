@@ -1,18 +1,20 @@
 import { Image } from 'lucide-react'
-import { Children, createContext, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, previewSandboxFile, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageLink } from './MessageLink'
+import { MermaidBlock } from './MermaidBlock'
 import { MessageTable } from './MessageTable'
 import { Badge, Button } from './ui'
 
 /** 消息里的路径按会话 cwd 解析，点击后在只读查看页打开；没有提供时路径只是普通文本。 */
 export type FileActions = {
   cwd: string
+  downloadSandbox?: (path: string) => void
   skillPath?: (name: string) => string | undefined
   openFile: (location: FileLocation) => void
   openDiff: (path: string, diff?: string) => void
@@ -47,6 +49,8 @@ function SandboxMarkdownImage({ url, alt, children, fallback }: {
 }) {
   const streaming = useContext(MarkdownPreviewContext)
   const load = useContext(SandboxImageLoaderContext)
+  const actions = useContext(FileActionsContext)
+  const linked = useContext(LinkedContentContext)
   const valid = sandboxImagePath(url) !== null
   const [result, setResult] = useState<{ load: SandboxImageLoader; src: string | null }>()
   useEffect(() => {
@@ -63,7 +67,11 @@ function SandboxMarkdownImage({ url, alt, children, fallback }: {
   const src = result?.load === load ? result?.src : undefined
   if (!valid || src === null) return <span className="text-qn-muted">{children ?? alt} · {t('无法加载图片')}</span>
   if (streaming || !src) return <span>{children ?? alt}</span>
-  if (children != null) return <ImageThumbnail src={src} alt={alt}>{children}</ImageThumbnail>
+  const location = !linked && valid && actions?.downloadSandbox ? parseFileHref(url, actions.cwd) : null
+  const sandbox = location ? { path: location.path, download: () => actions?.downloadSandbox?.(location.path) } : undefined
+  if (children != null) return <ImageThumbnail src={src} alt={alt} sandbox={sandbox}>{children}</ImageThumbnail>
+  if (sandbox) return <ImageThumbnail src={src} alt={alt} sandbox={sandbox} className={MESSAGE_IMAGE_CLASS} loading="lazy"
+    onImageError={() => setResult({ load, src: null })} />
   return <MessageImage src={src} alt={alt} onImageError={() => setResult({ load, src: null })} />
 }
 
@@ -122,6 +130,16 @@ function InlineCodeText({ text, actions }: { text: string; actions: FileActions 
   return preview || linked ? text : <PathText text={text} actions={actions} />
 }
 
+function MarkdownPre({ children }: { children?: ReactNode }) {
+  const preview = useContext(MarkdownPreviewContext)
+  const child = Children.toArray(children)[0]
+  if (!preview && isValidElement<{ className?: string; children?: ReactNode }>(child) &&
+    child.props.className?.toLowerCase() === 'language-mermaid' && typeof child.props.children === 'string') {
+    return <MermaidBlock code={child.props.children} />
+  }
+  return <pre className="qn-pre">{children}</pre>
+}
+
 function markdownComponents(actions: FileActions | null, interactiveTables: boolean): Components {
   return {
     // 空 href 会让 WebView 重新加载对话，因此只有能处理的地址才保留点击动作。
@@ -135,8 +153,11 @@ function markdownComponents(actions: FileActions | null, interactiveTables: bool
       }
       if (href.startsWith('#')) return <a href={href} className="text-qn-accent underline">{linked}</a>
       const location = actions ? parseFileHref(href, actions.cwd) : null
+      const download = actions?.downloadSandbox && location && SANDBOX_SCHEME.test(href)
+        ? () => actions.downloadSandbox?.(location.path) : undefined
       const fileLink = actions && location
         ? <MessageLink link={{ kind: 'file', path: location.path, reference: location.line ? href : undefined,
+          download, downloadOnly: !!download && !previewSandboxFile(location.path, navigator.pdfViewerEnabled),
           open: () => actions.openFile(location) }}>{linked}</MessageLink>
         : children
       const imagePath = sandboxImagePath(href)
@@ -150,7 +171,7 @@ function markdownComponents(actions: FileActions | null, interactiveTables: bool
     img: ({ src, alt }) => src && SANDBOX_SCHEME.test(src)
       ? <SandboxMarkdownImage key={src} url={src} alt={alt || t('图片')} />
       : <MessageImage src={src ?? ''} alt={alt || t('图片')} />,
-    pre: ({ children }) => <pre className="qn-pre">{children}</pre>,
+    pre: MarkdownPre,
     code: ({ className, children }) => (
       <code className={`qn-inline-code ${className ?? ''}`}>
         {/* 流式输出时文本还在变，等完成后再识别路径，避免链接闪动。 */}

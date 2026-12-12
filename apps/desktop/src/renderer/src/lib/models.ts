@@ -1,4 +1,4 @@
-import { getLocale, localizeModelDescription, translateMessage, type ModelOption, type ResolvedSelection } from '@qn/codex-client'
+import { effortLabel, localizeModelDescription, translateMessage, type ModelOption, type ResolvedSelection } from '@qn/codex-client'
 
 export {
   EMPTY_MODEL_PREFS as EMPTY_PREFS, modelTurnOverrides as turnOverrides,
@@ -16,27 +16,7 @@ export function filterModels(models: ModelOption[], query: string): ModelOption[
   )
 }
 
-// 档位名按语言分两张表而不走词典：“关闭”“高”等单词在别处是另一种英文说法。
-const EFFORT_LABELS: Record<string, string> = getLocale() === 'en'
-  ? { none: 'Off', off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
-  : {
-      none: '关闭', // i18n-ignore: 中文档位名
-      off: '关闭', // i18n-ignore: 中文档位名
-      minimal: '最低', // i18n-ignore: 中文档位名
-      low: '低', // i18n-ignore: 中文档位名
-      medium: '中', // i18n-ignore: 中文档位名
-      high: '高', // i18n-ignore: 中文档位名
-      xhigh: '超高', // i18n-ignore: 中文档位名
-      max: '极高', // i18n-ignore: 中文档位名
-      ultra: '极致', // i18n-ignore: 中文档位名
-    }
-
-export function effortLabel(effort: string | null | undefined): string {
-  if (!effort) return ''
-  return EFFORT_LABELS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
-}
-
-export { effortHint, localizeModelDescription } from '@qn/codex-client'
+export { effortHint, effortLabel, localizeModelDescription } from '@qn/codex-client'
 
 export function triggerLabel(selection: ResolvedSelection): string {
   if (!selection.model) return ''

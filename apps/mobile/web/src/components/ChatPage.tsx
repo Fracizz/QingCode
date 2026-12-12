@@ -9,6 +9,11 @@ import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserVie
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
+import { browserBuild } from '../browserGateway'
+import { startProjectDownload } from '../downloads'
+import { sandboxDownloadLocation, projectRpc } from '../projectApi'
+import { basename } from '../fileLinks'
+import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { getGateway } from '../client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -395,14 +400,32 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }, [commandThreadId, skillRpc, commandPhase, eventsConnected])
   const imageUnavailable = resolveSelection(models ?? [], modelPrefs).model?.imageInput === false
     ? t('当前模型不支持图片') : undefined
+  const [download, setDownload] = useState<ComponentProps<typeof BrowserDownloadDialog> | null>(null)
+  const downloadSandbox = useCallback(async (path: string) => {
+    if (!activeId || !selectedTargetId) return
+    const location = sandboxDownloadLocation(selectedTargetId, path)
+    if (!location) return
+    try {
+      const { size } = await projectRpc<{ size: number }>(location.project, 'mobile.files.read',
+        { path: location.path, offset: 0, length: 1 }, activeId)
+      const state = useApp.getState()
+      if (state.activeId !== activeId || state.selectedTargetId !== selectedTargetId) return
+      const file = { path: location.path, name: basename(path), size }
+      if (browserBuild) setDownload({ desktopId: activeId, project: location.project, file, onClose: () => setDownload(null) })
+      else await startProjectDownload(activeId, location.project, file)
+    } catch (error) {
+      toast(friendlyError(error, t('下载失败')), { tone: 'error' })
+    }
+  }, [activeId, selectedTargetId])
   const fileActions = useMemo<FileActions>(() => ({
+    downloadSandbox,
     cwd,
     skillPath: (name) => skills?.find((skill) => skill.name === name)?.path,
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
     annotateDiff: selectedThreadId && previewKey ? (text) => setQuote({ key: chatKey, text }) : undefined,
     diffHasSourceLines: selectedAgent === 'codex',
-  }), [cwd, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
+  }), [cwd, downloadSandbox, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
   const loadSandboxImage = useMemo(() => connection && selectedTargetId
     ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
     : null, [connection, selectedTargetId])
@@ -602,6 +625,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   return (
     <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
+      {download && download.desktopId === activeId && download.project.targetId === selectedTargetId &&
+        <BrowserDownloadDialog {...download} />}
       <Header
         className="qn-chat-header"
         title={threadTitle || project?.name || t('对话')}

@@ -46,7 +46,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     ensureOpen: vi.fn().mockResolvedValue(false),
     rateLimits: { [target.id]: {
       snapshot: null, account: null, loading: false, error: null, updatedAt: null,
-      usage: pickAccountUsage({ summary: { currentStreakDays: 19, longestStreakDays: 19 } }),
+      usage: pickAccountUsage({
+        summary: { currentStreakDays: 19, longestStreakDays: 19 },
+        dailyUsageBuckets: [{ startDate: '2026-11-30', tokens: 7 }],
+      }),
     } },
   })
   const host = document.body.appendChild(document.createElement('div'))
@@ -63,6 +66,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
       .find((tile) => tile.querySelector('dt')?.textContent === '连续使用')
     expect(streak?.querySelector('strong')?.textContent).toBe('19')
     expect(streak?.querySelector('dd span')?.textContent).toBe('天')
+    const heading = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] h2')].find((item) => item.textContent === '总用量')
+    const account = heading?.closest('section')
+    expect(account?.querySelector('figure[aria-label="用量日历"] button[aria-label="11/30 · 7 tokens"]')).toBeTruthy()
+    expect(account?.querySelector('figure[aria-label="每日分类用量"]')).toBeNull()
     const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
     const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
     await act(() => range.click())
@@ -70,6 +77,14 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     expect(codex.textContent).toContain('近 30 天合计62tokens')
     expect(codex.textContent).toContain('输入 token32')
     expect(codex.querySelector('button[aria-label="11/15 35 tokens"]')).not.toBeNull()
+    const calendar = codex.querySelector('figure[aria-label="用量日历"]')!
+    const stack = codex.querySelector('figure[aria-label="每日分类用量"]')!
+    expect(calendar.querySelectorAll('button')).toHaveLength(30)
+    expect(stack.querySelectorAll('button')).toHaveLength(30)
+    const bar = stack.querySelector<HTMLButtonElement>('button[aria-label^="11/15 · 35 tokens"]')!
+    await act(() => bar.click())
+    expect(calendar.querySelector('button[aria-pressed="true"]')?.getAttribute('aria-label')).toBe('11/15 · 35 tokens')
+    expect(bar.getAttribute('aria-label')).toContain('未缓存输入 20')
     expect(rpc.mock.calls.filter(([, method]) => method === 'usageReports.list')).toHaveLength(1)
     for (const agent of ['Codex', 'Claude', 'Pi']) {
       const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)

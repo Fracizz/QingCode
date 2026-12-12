@@ -202,3 +202,49 @@ it('下载入口只匹配同一目标上的项目目录', async () => {
     await act(() => root.unmount())
   }
 })
+
+it('完整 PDF 交给内置查看器，截断时释放地址并保留下载', async () => {
+  vi.stubGlobal('navigator', Object.create(navigator, { pdfViewerEnabled: { value: true } }))
+  vi.stubGlobal('QnNative', { postMessage: vi.fn() })
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL = vi.fn(() => 'blob:https://localhost/report')
+    static override revokeObjectURL = vi.fn()
+  })
+  useApp.setState({ activeId: 'pc', projects: [] })
+  const state = viewer('/mnt/data/test.pdf')
+  const file = { ...state.file!, content: btoa('%PDF-1.5'), encoding: 'base64' as const }
+  const { host, root } = await mount({ ...state, file })
+  try {
+    expect(host.querySelector('iframe')?.src).toBe('blob:https://localhost/report')
+    await act(() => useApp.setState({ viewer: { ...state, file: { ...file, truncated: true } } }))
+    expect(host.querySelector('iframe')).toBeNull()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:https://localhost/report')
+    expect(host.textContent).toContain('下载')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('手机独立 Mermaid 文件可在预览和只读源码间切换，截断文件不送入渲染器', async () => {
+  const preview = await import('@qn/codex-client/browser/mermaidPreview')
+  const draw = vi.spyOn(preview, 'observeMermaid').mockImplementation((_element, _code, update) => {
+    update('data:image/svg+xml,test')
+    return () => {}
+  })
+  const state = viewer('/repo/test.mmd')
+  const file = { ...state.file!, content: 'flowchart TD\n A-->B' }
+  const { host, root } = await mount({ ...state, file })
+  try {
+    expect(host.querySelector('img[alt="Mermaid"]')).not.toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看源码"]')!.click())
+    expect(host.querySelector('.qn-code')?.textContent).toContain('flowchart TD')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Mermaid 预览"]')!.click())
+    expect(host.querySelector('img[alt="Mermaid"]')).not.toBeNull()
+    draw.mockClear()
+    await act(() => useApp.setState({ viewer: { ...state, file: { ...file, truncated: true } } }))
+    expect(host.querySelector('.qn-code')).not.toBeNull()
+    expect(draw).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+  }
+})

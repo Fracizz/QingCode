@@ -21,11 +21,11 @@ async function call<T>(method: WorkspaceMethod, params: Record<string, unknown>)
   return (await handler(params, ctx)) as T
 }
 
-function git(cwd: string, args: string[]): string {
+function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' },
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C', ...env },
   })
 }
 
@@ -53,9 +53,9 @@ function read(dir: string, name: string): string {
   return fs.readFileSync(path.join(dir, name), 'utf8')
 }
 
-function commitAll(dir: string, message: string): string {
+function commitAll(dir: string, message: string, date?: string): string {
   git(dir, ['add', '.'])
-  git(dir, ['commit', '-qm', message])
+  git(dir, ['commit', '-qm', message], date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : undefined)
   return git(dir, ['rev-parse', 'HEAD']).trim()
 }
 
@@ -263,6 +263,29 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
       commits: [],
     })
   }, 30_000)
+
+  it('git.log 在时间戳乱序的合并中仍把父提交排在子提交之后', async () => {
+    const cwd = makeRepo()
+    const date = (day: number) => `2020-01-0${day}T00:00:00Z`
+    write(cwd, 'base.txt', 'base')
+    const base = commitAll(cwd, 'base', date(5))
+    git(cwd, ['switch', '-qc', 'side'])
+    write(cwd, 'side.txt', 'side')
+    const side = commitAll(cwd, 'side', date(6))
+    git(cwd, ['switch', '-q', 'main'])
+    write(cwd, 'main.txt', 'main')
+    const main = commitAll(cwd, 'main', date(1))
+    git(cwd, ['merge', '-q', '--no-ff', '-m', 'merge', 'side'], { GIT_COMMITTER_DATE: date(7) })
+    const head = git(cwd, ['rev-parse', 'HEAD']).trim()
+
+    type Result = WorkspaceMethods['git.log']['result']
+    const { commits } = await call<Result>('git.log', { cwd, limit: 3 })
+    expect(commits[0]).toMatchObject({ hash: head, parents: [main, side] })
+    expect(commits.slice(1).map(({ hash }) => hash)).toEqual(expect.arrayContaining([main, side]))
+    expect(await call<Result>('git.log', { cwd, skip: 2, limit: 2 })).toMatchObject({
+      commits: [{ hash: commits[2]!.hash }, { hash: base }],
+    })
+  })
 
   it('git.diff：工作区、暂存、commit、未跟踪文件', async () => {
     const dir = makeRepo()

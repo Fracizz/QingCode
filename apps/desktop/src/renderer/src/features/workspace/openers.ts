@@ -8,7 +8,7 @@ export type OpenFileRequest = {
   /** 1 起始 */
   line?: number
   column?: number
-  /** 从预览入口打开 HTML 时显示对应文件标签，有行号则定位到源码。 */
+  /** 从预览入口打开文件时显示对应标签，有行号则定位到源码。 */
   preview?: boolean
 }
 

@@ -1,6 +1,7 @@
 import {
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
+  accountUsageChart,
   claudeQuotaReportedAt,
   claudeQuotaResetAt,
   claudeQuotaSource,
@@ -40,7 +41,7 @@ import { cachedQuotaReading, displayedQuota } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
 import type { AgentKind } from '../types'
 import { useCcusageInstallHint } from './ccusageInstall'
-import { UsageHistorySection, type UsageInstallHint } from './UsageHistorySection'
+import { UsageCharts, UsageHistorySection, type UsageInstallHint } from './UsageHistorySection'
 import { Badge, Button, Dialog } from './ui'
 
 function useUsageReport(targetId: string, agent: AgentKind, available: boolean, enabled = true) {
@@ -485,7 +486,7 @@ function AccountUsageSummary({ targetId, available, now, report }: {
       </div>
       {error && <p className="text-xs text-qn-danger">{accountReadErrorText(error)}</p>}
       {(usage || today.source) && (
-        <div className="qn-surface qn-quota-card"><UsageStats usage={usage} today={today} /></div>
+        <div className="qn-surface qn-quota-card"><UsageStats usage={usage} today={today} now={now} /></div>
       )}
       {!usage && !loading && !error && (
         <p className="qn-quota-sub px-1">{ready ? t('暂无用量数据') : t('打开 Codex 后可查看')}</p>
@@ -494,10 +495,11 @@ function AccountUsageSummary({ targetId, available, now, report }: {
   )
 }
 
-function UsageStats({ usage, today }: {
-  usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>
+function UsageStats({ usage, today, now }: {
+  usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>; now: number
 }) {
   const days = recentUsageDays(usage, USAGE_DAYS)
+  const chart = usage && accountUsageChart(usage.daily, new Date(now))
   const max = Math.max(1, ...days.map((day) => day.tokens))
   const rows: Array<[string, string]> = []
   if (usage?.lifetimeTokens != null) rows.push([t('累计'), `${formatTokens(usage.lifetimeTokens)} tokens`])
@@ -536,6 +538,7 @@ function UsageStats({ usage, today }: {
           ))}
         </div>
       )}
+      {chart?.latest && <UsageCharts chart={chart} />}
     </>
   )
 }

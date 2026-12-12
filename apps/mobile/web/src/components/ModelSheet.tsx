@@ -165,7 +165,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               {selection.model && selection.model.efforts.length > 0 && (
                 <div className="mb-3">
                   <div className="qn-label">{t('推理强度')}</div>
-                  <div className="qn-segment" role="radiogroup" aria-label={t('推理强度')}>
+                  <div className={selection.model.efforts.length > 6 ? 'qn-segment qn-efforts' : 'qn-segment'}
+                    role="radiogroup" aria-label={t('推理强度')}>
                     {selection.model.efforts.map((effort) => {
                       const active = effort.value === selection.effort
                       return (

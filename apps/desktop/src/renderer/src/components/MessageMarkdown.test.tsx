@@ -231,7 +231,8 @@ it('文字链接遇到文件缺失时给出反馈，目录外路径不发起读�
   expect(host.querySelector('a, button')).toBeNull()
 })
 
-it('沙箱里的 PDF、ZIP 链接可点击下载，HTML 在应用内预览，右键提供下载与复制路径', async () => {
+it('沙箱报告默认预览，图标和压缩包直接下载，右键可复制路径', async () => {
+  vi.stubGlobal('navigator', Object.create(navigator, { pdfViewerEnabled: { value: true } }))
   const downloadFile = vi.fn(async () => true)
   vi.stubGlobal('qn', { downloadFile })
   const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
@@ -239,15 +240,21 @@ it('沙箱里的 PDF、ZIP 链接可点击下载，HTML 在应用内预览，右
   const unsubscribe = subscribeOpen(openFile)
   try {
     await act(() => root.render(<TooltipProvider><ReplyMarkdown streaming={false} text={
-      '[下载 PDF](sandbox:/mnt/data/mbm/MBM-inspection.pdf) · [源稿](sandbox:/mnt/data/mbm/MBM.html) · [越界](sandbox:/mnt/data/%2e%2e/x.zip)'
+      '[报告](sandbox:/mnt/data/mbm/MBM-inspection.pdf) · [源稿](sandbox:/mnt/data/mbm/MBM.html) · [实测](sandbox:/mnt/data/mbm/test%20report.md) · [归档](sandbox:/mnt/data/a.zip) · [越界](sandbox:/mnt/data/%2e%2e/x.zip)'
     } /></TooltipProvider>))
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('button')]
-    expect(buttons.map((button) => button.textContent)).toEqual(['下载 PDF', '源稿'])
+    expect(buttons.map((button) => button.textContent)).toEqual(['报告', '', '源稿', '', '实测', '', '归档', ''])
     expect(host.textContent).toContain('越界')
-    await act(() => buttons[0]!.click())
-    expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', 'mbm/MBM-inspection.pdf', false, undefined)
-    await act(() => buttons[1]!.click())
-    expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'ssh-target', path: '/mnt/data/mbm/MBM.html', preview: true }))
+    for (const index of [0, 2, 4]) await act(() => buttons[index]!.click())
+    expect(openFile.mock.calls.map(([request]) => request.path)).toEqual([
+      '/mnt/data/mbm/MBM-inspection.pdf', '/mnt/data/mbm/MBM.html', '/mnt/data/mbm/test report.md',
+    ])
+    expect(downloadFile).not.toHaveBeenCalled()
+    await act(() => buttons[5]!.click())
+    expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', 'mbm/test report.md', false, undefined)
+    await act(() => buttons[6]!.click())
+    expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', 'a.zip', false, undefined)
+    expect(openFile).toHaveBeenCalledTimes(3)
     await act(() => {
       buttons[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
     })
@@ -273,4 +280,20 @@ it('对话图片右键可查看大图、复制和另存为，沙箱图片另存�
   expect(items.map((item) => item.textContent)).toEqual(['查看大图', '复制图片', '图片另存为…', '复制路径'])
   await act(() => items[2]!.click())
   expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', '报告/侧栏 预览.png', false, undefined)
+})
+
+it('Mermaid 在流式阶段保留代码，完成后渲染，仍能切回原文', async () => {
+  const text = '```mermaid\nflowchart LR\n A-->B\n```'
+  const observe = await import('@qn/codex-client/browser/mermaidPreview')
+  const draw = vi.spyOn(observe, 'observeMermaid').mockImplementation((_element, _code, update) => {
+    update('data:image/svg+xml,test')
+    return () => {}
+  })
+  await act(() => root.render(<TooltipProvider><ReplyMarkdown streaming text={text} /></TooltipProvider>))
+  expect(draw).not.toHaveBeenCalled()
+  expect(host.querySelector('pre')?.textContent).toContain('A-->B')
+  await act(() => root.render(<TooltipProvider><ReplyMarkdown streaming={false} text={text} /></TooltipProvider>))
+  expect(host.querySelector('img[alt="Mermaid"]')).not.toBeNull()
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看源码"]')!.click())
+  expect(host.querySelector('pre')?.textContent).toContain('A-->B')
 })

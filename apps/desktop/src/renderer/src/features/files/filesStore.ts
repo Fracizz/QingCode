@@ -3,7 +3,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams } from '@qn/protocol'
-import { isHtmlPath, t } from '@qn/codex-client'
+import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { dirname, fileKind } from './fileLinks'
@@ -122,28 +122,28 @@ export const useFiles = create<FilesState>((set, get) => ({
   loadMore: (id) => {
     const tab = get().tabs.find((item) => item.id === id)
     // 图片的 base64 分片不能简单拼接，交给"文件过大"提示处理。
-    if (!tab || tab.kind !== 'file' || !tab.truncated || fileKind(tab.path) === 'image') return
+    if (!tab || tab.kind !== 'file' || !tab.truncated || (fileKind(tab.path) === 'image' || isPdfPath(tab.path))) return
     startRead(id, true)
   },
 
   handleOpen: (req) => {
     const incoming = createTab(req, `tab-${nextTabId++}`)
-    const previewHtml = req.kind === 'file' && req.preview === true && isHtmlPath(req.path)
+    const previewFile = req.kind === 'file' && req.preview === true
     const openTab = () => {
-      const result = upsertTab(get().tabs, incoming, previewHtml)
+      const result = upsertTab(get().tabs, incoming, previewFile)
       const { view, setView } = useDock.getState()
       set({ tabs: result.tabs, activeId: result.id, open: get().open || view !== 'files' })
       // 收起工作视图后，仍可通过快速打开直接看到文件。
       if (view === null) setView('chat')
-      // 浏览器和文件面板共用右侧空间，打开 HTML 预览时切回文件面板。
-      if (view === 'preview' && previewHtml) closeBrowserPreview()
+      // 浏览器和文件面板共用右侧空间，打开文件预览时切回文件面板。
+      if (view === 'preview' && previewFile) closeBrowserPreview()
       const tab = result.tabs.find((item) => item.id === result.id)
       if (!tab || !(result.created || result.retry)) return
       if (tab.kind === 'file') startRead(tab.id, false)
       else if (tab.status === 'loading') startDiff(tab.id)
     }
     const { view } = useDock.getState()
-    if (view === null || (view === 'preview' && previewHtml)) transitionLayout('view', openTab)
+    if (view === null || (view === 'preview' && previewFile)) transitionLayout('view', openTab)
     else updateFileDock(!get().open, openTab)
   },
 
@@ -194,15 +194,18 @@ function startRead(id: string, append: boolean): void {
   if (!tab || tab.kind !== 'file' || tab.busy) return
   const revision = tab.revision + 1
   const status: TabStatus = tab.content ? 'ready' : 'loading'
-  const image = fileKind(tab.path) === 'image'
+  const base64 = fileKind(tab.path) === 'image' || isPdfPath(tab.path)
   const params: FsReadParams = { path: tab.path }
   if (append) params.offset = tab.loadedBytes
-  if (image) params.encoding = 'base64'
+  if (base64) params.encoding = 'base64'
   patchTab(id, { revision, busy: true, status, error: undefined, errorCode: undefined })
 
   void (async () => {
     try {
-      const result = await serverCall(tab.targetId, 'fs.read', params)
+      const relative = sandboxRelativePath(tab.path)
+      const result = relative
+        ? await serverCall(tab.targetId, 'fs.project.preview', { ...params, root: SANDBOX_IMAGE_ROOT, path: relative })
+        : await serverCall(tab.targetId, 'fs.read', params)
       const current = useFiles.getState().tabs.find((item) => item.id === id)
       if (!current || current.revision !== revision) return
       useFiles.setState({

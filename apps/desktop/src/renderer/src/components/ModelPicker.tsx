@@ -117,6 +117,8 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   }, [rpc, failedEmpty, models.length, load, targetId, agent])
 
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
+  // 七档时收紧间距，英文名称较长，让分段控件独占一行并按按钮换行。
+  const compactEfforts = (selection.model?.efforts.length ?? 0) > 6
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
@@ -300,9 +302,14 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
         {selection.model && (selection.model.efforts.length > 0 || speeds.length > 0) && (
           <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
             {selection.model.efforts.length > 0 && (
-              <div className="flex items-center justify-between gap-3">
+              <div className={cn('flex items-center justify-between gap-x-3 gap-y-1', compactEfforts && 'flex-wrap')}>
                 <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
-                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('推理强度')}>
+                <div
+                  className={cn('qn-segment flex flex-wrap justify-end',
+                    compactEfforts ? 'grow basis-72 gap-0.5 [&:lang(en)]:basis-full' : 'gap-1')}
+                  role="radiogroup"
+                  aria-label={t('推理强度')}
+                >
                   {selection.model.efforts.map((effort) => {
                     const active = effort.value === selection.effort
                     const button = (
@@ -311,7 +318,8 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui-sm"
+                        className={cn('h-8 flex-1 whitespace-nowrap text-ui-sm',
+                          compactEfforts ? 'px-1 [&:lang(en)]:basis-1/5' : 'px-2.5')}
                         onClick={() => pickPrefs({ effort: effort.value })}
                       >
                         {effortLabel(effort.value)}

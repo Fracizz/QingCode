@@ -1,3 +1,4 @@
+import { SANDBOX_DOWNLOAD_ID } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { checkRpcWhitelist } from './gatewayPolicy'
 import { RouterError } from '../router'
@@ -105,4 +106,26 @@ it('文件变化和新版服务拒绝访问时不换文件读取', async () => {
   await expect(mobileProjectPreview(modern, { targetId: 'local', params }))
     .rejects.toMatchObject({ code: 'permission' })
   expect(modern).toHaveBeenCalledTimes(2)
+})
+
+it('沙箱预览和下载限定在固定根目录，禁止越界、列目录和搜索', async () => {
+  const invoke = vi.fn().mockResolvedValue({ content: 'abc' })
+  const targetId = 'local'
+  const request = { targetId, projectId: SANDBOX_DOWNLOAD_ID, root: '/other', path: 'sub/test.md' }
+  await mobileProjectPreview(invoke, { targetId, params: { path: '/mnt/data/sub/test.md', length: 100 } })
+  expect(invoke).toHaveBeenCalledWith('server.req', {
+    targetId, method: 'fs.project.preview', params: { root: '/mnt/data', path: request.path, length: 100 },
+  })
+  await mobileProjectFiles(invoke, 'mobile.files.read', { ...request, offset: 5, length: 4, version: '1' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', {
+    targetId, method: 'fs.project.read', params: { root: '/mnt/data', path: request.path, offset: 5, length: 4, version: '1' },
+  })
+  for (const method of ['mobile.files.list', 'mobile.files.search'] as const) {
+    await expect(mobileProjectFiles(invoke, method, request)).rejects.toMatchObject({ code: 'forbidden' })
+  }
+  for (const path of ['../out', '/etc/test', 'sub/../out', 'sub\\out']) {
+    await expect(mobileProjectFiles(invoke, 'mobile.files.read', { ...request, path })).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path: '/mnt/data/' + path } })).rejects.toMatchObject({ code: 'forbidden' })
+  }
+  expect(invoke).toHaveBeenCalledTimes(2)
 })

@@ -96,6 +96,7 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
   // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
+  if (AGENT_CAPABILITIES[agent].terminalChat && record.terminalView === 'chat') prefs.terminalView = 'chat'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -215,6 +216,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
       if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
+      if (item.terminalView === 'chat' || item.terminalView === 'terminal') prefs.terminalView = item.terminalView
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -611,7 +613,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'terminal',
     title: t('在终端中打开'),
     description: t('勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。'),
-    keywords: ['终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['终端聊天', 'terminal chat', '终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'terminalPrewarm',

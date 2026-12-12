@@ -1,8 +1,9 @@
 import { t } from '@qn/codex-client'
 import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { Button, Dialog } from './ui'
+import { MessageLink } from './MessageLink'
 import { ZoomableImage } from './ZoomableImage'
 
 type PreviewImage = {
@@ -48,20 +49,28 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
   )
 }
 
-export function ImageThumbnail({ src, alt, className, loading, externalHref, buttonRef, onImageError, children }: PreviewImage & {
+export function ImageThumbnail({ src, alt, className, loading, externalHref, buttonRef, onImageError, children, sandbox }: PreviewImage & {
   className?: string
   loading?: 'lazy'
   buttonRef?: (button: HTMLButtonElement | null) => void
   onImageError?: () => void
   children?: ReactNode
+  sandbox?: { path: string; download: () => void }
 }) {
+  const button = useRef<HTMLButtonElement | null>(null)
   const group = useContext(PreviewGroup)
   if (!group) throw new Error('ImageThumbnail requires an ImagePreviewGroup')
-  return (
-    <button type="button" className={children == null ? 'qn-image-thumbnail' : 'qn-path-link qn-message-link'}
-      aria-label={children == null ? t('查看图片：{alt}', { alt }) : undefined} aria-haspopup="dialog"
-      ref={group.register({ src, alt, externalHref }, buttonRef)} onClick={(event) => group.open(event.currentTarget)}>
-      {children ?? <img src={src} alt={alt} className={className} loading={loading} decoding="async" onError={onImageError} />}
-    </button>
-  )
+  const ref = group.register({ src, alt, externalHref }, (node) => {
+    button.current = node
+    buttonRef?.(node)
+  })
+  const style = children == null ? 'qn-image-thumbnail' : 'qn-path-link qn-message-link'
+  const label = children == null ? t('查看图片：{alt}', { alt }) : undefined
+  const content = children ?? <img src={src} alt={alt} className={className} loading={loading} decoding="async" onError={onImageError} />
+  const open = () => { if (button.current) group.open(button.current) }
+  if (sandbox) return <MessageLink link={{ kind: 'file', ...sandbox, open }}
+    imageButton={{ ref, className: style, label }}>{content}</MessageLink>
+  return <button type="button" className={style} aria-label={label} aria-haspopup="dialog" ref={ref} onClick={open}>
+    {content}
+  </button>
 }

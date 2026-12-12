@@ -60,6 +60,8 @@ export type AgentCapabilities = {
   chat: boolean
   /** 可在终端里运行官方交互式 CLI（终端对话模式），并与对话互相分支接续。 */
   terminalMode: boolean
+  /** 同一个交互式终端可切换为聊天视图。 */
+  terminalChat?: boolean
   /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
   terminalForkNameSince?: string
   /** 在本次交互式 CLI 中加载派发工具的官方接入方式。 */
@@ -83,7 +85,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, terminalMode: true, terminalForkNameSince: '2.1.76',
+    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, terminalMode: true, terminalChat: true, terminalForkNameSince: '2.1.76',
     terminalDelegationTools: { via: 'mcp' },
   },
   pi: {

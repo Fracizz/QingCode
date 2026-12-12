@@ -1,4 +1,4 @@
-import { t, type MobileFileMethod, type MobileTerminalMethod } from '@qn/codex-client'
+import { SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT, sandboxRelativePath, t, type MobileFileMethod, type MobileTerminalMethod } from '@qn/codex-client'
 import { getGateway } from './client'
 import { isAbsolutePath, pathStyle } from './fileLinks'
 import { makeId } from './state'
@@ -46,9 +46,19 @@ export async function suggestFiles(project: Project, query: string, signal?: Abo
   return (await projectRpc<ProjectFiles>(project, 'mobile.files.search', { query, limit: 8 }, undefined, signal)).entries
 }
 
+export function sandboxDownloadLocation(targetId: string, filePath: string): { project: Project; path: string } | null {
+  const path = sandboxRelativePath(filePath)
+  return path ? {
+    project: { id: SANDBOX_DOWNLOAD_ID, targetId, path: SANDBOX_IMAGE_ROOT, name: SANDBOX_IMAGE_ROOT, lastOpenedAt: 0 },
+    path,
+  } : null
+}
+
 /** 把预览的绝对路径映射到同一目标上最具体的项目，实际路径由目标服务核对。 */
 export function projectFileLocation(projects: readonly Project[], targetId: string, filePath: string): { project: Project; path: string } | null {
   if (!isAbsolutePath(filePath)) return null
+  const sandbox = sandboxDownloadLocation(targetId, filePath)
+  if (sandbox) return sandbox
   let match: { project: Project; path: string } | null = null
   for (const project of projects) {
     if (project.targetId !== targetId || !isAbsolutePath(project.path)) continue

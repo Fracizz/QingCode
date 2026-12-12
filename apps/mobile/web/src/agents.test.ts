@@ -63,6 +63,20 @@ describe('启用状态与默认 Agent', () => {
     expect(parseMobileAgents({ defaultAgent: 'claude', hiddenModels: { claude: ['default', 2] } })?.hiddenModels).toEqual({ claude: ['default'] })
   })
 
+  it('独立解析每个目标和 Agent 的终端视图偏好，忽略旧网关的缺省值与未知值', () => {
+    expect(parseMobileAgents({
+      agents: {
+        local: { claude: { enabled: true, conversationMode: 'terminal', terminalView: 'chat' } },
+        remote: { claude: { enabled: true, terminalView: 'terminal' }, pi: { enabled: true, terminalView: 'unknown' } },
+        legacy: { claude: { enabled: true } },
+      },
+    })?.agents).toEqual({
+      local: { claude: { enabled: true, conversationMode: 'terminal', terminalView: 'chat' } },
+      remote: { claude: { enabled: true, terminalView: 'terminal' }, pi: { enabled: true } },
+      legacy: { claude: { enabled: true } },
+    })
+  })
+
   it('取不到设置时只显示 Codex；未配置的 Agent 默认启用', () => {
     expect(enabledAgents(null, 'local')).toEqual(['codex'])
     expect(enabledAgents(settings, 'local')).toEqual(['codex', 'claude'])

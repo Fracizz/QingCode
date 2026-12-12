@@ -86,7 +86,8 @@ export function parseTerminalKeys(value: unknown): MobileTerminalKey[] {
   return keys
 }
 
-export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode }
+export type TerminalView = 'terminal' | 'chat'
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode; terminalView?: TerminalView }
 type ConversationMode = 'chat' | 'terminal'
 
 export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
@@ -102,6 +103,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
         prefs[agent] = {
           enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}),
           ...(item.conversationMode === 'terminal' || item.conversationMode === 'chat' ? { conversationMode: item.conversationMode } : {}),
+          ...(item.terminalView === 'terminal' || item.terminalView === 'chat' ? { terminalView: item.terminalView } : {}),
         }
       }
     }

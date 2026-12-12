@@ -355,6 +355,74 @@ describe('Claude 状态 Hook', () => {
     return { manager, handlers, released, versions, piHandlers }
   }
 
+  it('电脑和手机同时续接同一 Claude 会话只领取一个进程，分支独立', async () => {
+    const { manager } = hookManager()
+    const from = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const open = (id: number, fork = false) => manager.open(req({
+      termId: 'term-' + id, agent: { kind: 'claude', from, fork },
+    }), makeCtx(id).ctx)
+    const [a, b] = await Promise.all([open(1), open(2)])
+    expect(b).toMatchObject({ termId: a.termId, created: false })
+    expect((await open(3)).termId).toBe(a.termId)
+    expect((await open(4, true)).termId).not.toBe(a.termId)
+    expect(ptys).toHaveLength(2)
+    manager.shutdown()
+  })
+
+  it('发送回执只确认对应的聊天提交，CLI 异常返回 Shell 后停止接受输入', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const binding = { termId, sessionId }
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    const { revision } = await manager.chatRead(binding)
+    const first = { ...binding, sendId: 'first', revision, action: 'paste', text: 'hello' } as const
+    expect(() => manager.chatInput({ ...first, action: 'image', text: '/login' })).toThrow()
+    const ack = manager.chatInput(first)
+    const submitted = manager.chatInput({ ...first, ...ack, action: 'submit' })
+    expect(() => manager.chatInput({ ...first, ...submitted })).toThrow()
+    handlers[0]!({ name: 'UserPromptSubmit', sessionId })
+    const working = await manager.chatRead(binding)
+    expect(working.submitted).toBe('first')
+    manager.chatInput({ ...first, revision: working.revision, action: 'stop' })
+    expect(ptys[0]!.written).toEqual(['\x1b[200~hello\x1b[201~', '\r', '\x1b'])
+    ptys[0]!.emitData('\x1b]777;qn-clau')
+    ptys[0]!.emitData('de-exit\x07')
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    expect((await manager.chatRead(binding)).writable).toBe(false)
+    manager.shutdown()
+  })
+
+  it('聊天绑定同一 PTY，拒绝过期输入、跨项目读取与审批回车', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const info = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    expect(info.terminalChat).toBe(true)
+    const binding = { sessionId, termId: info.termId }
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    const read = await manager.chatRead(binding)
+    expect(read.writable).toBe(true)
+    await expect(manager.chatRead({ ...binding, projectRoot: '/other' })).rejects.toThrow()
+    const paste = { ...binding, sendId: 'first', revision: read.revision, action: 'paste', text: 'hello\nworld' } as const
+    expect(() => manager.chatInput({ ...paste, text: '/login' })).toThrow()
+    expect(() => manager.chatInput({ ...paste, text: 'a\x1b[201~' })).toThrow()
+    const ack = manager.chatInput(paste)
+    expect(() => manager.chatInput(paste)).toThrow()
+    const enter = { ...paste, ...ack, action: 'submit' } as const
+    expect(() => manager.chatInput({ ...enter, sendId: 'second' })).toThrow()
+    manager.write(info.termId, Buffer.from('x'))
+    expect(() => manager.chatInput(enter)).toThrow()
+    handlers[0]!({ name: 'PermissionRequest', sessionId })
+    const blocked = await manager.chatRead(binding)
+    expect(() => manager.chatInput({ ...paste, revision: blocked.revision })).toThrow()
+    expect(ptys[0]!.written).toEqual(['\x1b[200~hello\nworld\x1b[201~', 'x'])
+    handlers[0]!({ name: 'SessionEnd', sessionId })
+    expect((await manager.chatRead(binding)).writable).toBe(false)
+    handlers[0]!({ name: 'SessionStart', sessionId: 'session-2' })
+    await expect(manager.chatRead(binding)).rejects.toThrow()
+    manager.shutdown()
+  })
+
   it('Claude 启动参数带 --settings，令牌进环境；Hook 事件立即发出状态，退出后注销', async () => {
     const { manager, handlers, released } = hookManager()
     const c = makeCtx(1)

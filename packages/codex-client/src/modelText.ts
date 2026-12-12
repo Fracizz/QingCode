@@ -42,6 +42,26 @@ export function modelDisplayFields(model: string, entry: Record<string, unknown>
   return { displayName, ...(resolvedModel ? { resolvedModel } : {}) }
 }
 
+const EFFORT_LABELS: Record<string, string> = {
+  // i18n-ignore: 同一原文在关闭按钮上译作 Close，这里按语言单独取值
+  none: getLocale() === 'en' ? 'Off' : '关闭',
+  // i18n-ignore: 同上
+  off: getLocale() === 'en' ? 'Off' : '关闭',
+  minimal: t('最低'),
+  low: t('低'),
+  medium: t('中'),
+  high: t('高'),
+  xhigh: t('超高'),
+  max: t('极高'),
+  ultra: t('极致'),
+  persistent: t('持续'),
+}
+
+export function effortLabel(effort: string | null | undefined): string {
+  if (!effort) return ''
+  return EFFORT_LABELS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
+}
+
 /** 中文界面统一用自己的说明，未知档位才回落到服务端原文；英文界面优先显示服务端英文原文。 */
 const EFFORT_HINTS: Record<string, string> = {
   none: t('不做额外推理，响应最快'),
@@ -53,6 +73,7 @@ const EFFORT_HINTS: Record<string, string> = {
   xhigh: t('推理非常深入，耗时更长'),
   max: t('尽可能深入推理，耗时与额度消耗明显增加'),
   ultra: t('最深推理，最慢、最耗额度'),
+  persistent: t('持续处理耗时较长的任务'),
 }
 
 export function effortHint(effort: string, fallback = ''): string {

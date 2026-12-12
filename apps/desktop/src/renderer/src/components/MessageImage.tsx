@@ -2,13 +2,13 @@ import { t } from '@qn/codex-client'
 import { Copy, Download, ImageIcon, Maximize2 } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useRef, type MouseEvent, type ReactElement, type ReactNode } from 'react'
-import { copyImage } from '../features/composer/imageClipboard'
+import { copyImage, toPng } from '../features/composer/imageClipboard'
 import { copyText } from '../lib/clipboard'
 import { useTargets } from '../store/targets'
 import { useImagePreview } from './ImagePreview'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from './primitives'
 
-const IMAGE_EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+const IMAGE_EXTENSIONS: Record<string, string> = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
 
 /** 默认文件名取图片说明，去掉 Windows 文件名不允许的字符，并按 data URL 的类型补扩展名。 */
 export function imageFileName(label: string, src: string): string {
@@ -25,6 +25,21 @@ function saveImageUrl(src: string, label: string): void {
   anchor.download = imageFileName(label, src)
   anchor.rel = 'noopener'
   anchor.click()
+}
+
+async function saveDiagramPng(src: string): Promise<void> {
+  const image = new Image()
+  image.src = src
+  try {
+    const url = URL.createObjectURL(await toPng(image))
+    try {
+      saveImageUrl(url, 'Mermaid.png')
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  } catch {
+    useTargets.setState({ notice: t('保存失败') })
+  }
 }
 
 async function copyImageSource(src: string): Promise<void> {
@@ -49,6 +64,8 @@ function ImageMenu({ src, label, onPreview, onSave, path, children }: {
         <ContextMenuItem icon={<Maximize2 size={14} />} onSelect={onPreview}>{t('查看大图')}</ContextMenuItem>
         <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyImageSource(src)}>{t('复制图片')}</ContextMenuItem>
         <ContextMenuItem icon={<Download size={14} />} onSelect={onSave ?? (() => saveImageUrl(src, label))}>{t('图片另存为…')}</ContextMenuItem>
+        {src.startsWith('data:image/svg+xml;') && !onSave &&
+          <ContextMenuItem icon={<Download size={14} />} onSelect={() => void saveDiagramPng(src)}>{t('另存为 PNG…')}</ContextMenuItem>}
         {path && <>
           <ContextMenuSeparator />
           <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyText(path).then((ok) =>

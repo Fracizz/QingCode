@@ -44,17 +44,17 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
 | 归档 / 恢复 | ✗ | ✓ | ✓ | pi 由 daemon 记录。 |
 | 永久删除（仅桌面） | ✗ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
-| 重命名 | ✗ | ✓ | ✓ | pi 使用 `set_session_name`。 |
+| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，结构化 `thread/name/set` 不可用。pi 使用 `set_session_name`。 |
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
-| 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。pi 通过公开会话头识别分支来源，并向两端同步。 |
+| 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 写入分支记录前，继承的历史可能仅在终端可见。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ✗ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
 | 编辑重发 | ✗ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。 |
 | 文件 checkpoint 回滚（仅桌面） | ✗ | ✗ | ✗ |  |
 | 流式正文、思考 | ✗ | ✓ | ✓ | |
-| 工具卡片 | ✗ | ◐ | ◐ | 命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
+| 工具卡片 | ◐ | ◐ | ◐ | Claude 终端聊天按会话记录显示命令、文件变更和通用工具卡片。其他 Agent 的命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
 | 文件 diff | ✗ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
 | 计划 / TODO | ✗ | ✓ | — | Claude 计划显示在 CLI 内。 |
-| 中断 | ◐ | ✓ | ✓ | Claude 派发以 Esc 中断，pi 先清队列。 |
+| 中断 | ◐ | ✓ | ✓ | Claude 终端聊天和派发以 Esc 中断，CLI 可能把原提示词放回输入框，pi 先清队列。 |
 | 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 在 CLI 内展示，派发通过 `StopFailure` 结算。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
 | 引导（steer） | ✗ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ✗ | ✓ | ✓ | pi 扩展触发或队列续跑显示为独立轮次。 |
@@ -77,9 +77,10 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 | 项目附加目录 | ✗ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
 | 原生斜杠命令列表 | ✗ | ◐ | ✓ | Claude 由 CLI 提供，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ✗ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
+| 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。Claude 的结构化 `chat` 仍为 false。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 终端对话跨目标派发 | ✓ | ◐ | ✓ | Claude 主控使用本次启动的 MCP 配置，执行方运行在交互式终端。Codex 从 0.172.0 起使用进程级 MCP 配置，pi 使用本次启动的扩展。执行详情见 [T55](tasks/T55-cross-target-delegation.md#1211-claude-执行方改为终端运行)。 |
-| 子代理 | ✗ | ✓ | ✗ | Claude 的原生活动在 CLI 内展示。 |
+| 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天显示 Agent 工具调用和主回复。后台启动回执只说明已派出，独立子任务的进度和结果仍在原终端查看。 |
 | 派发操作回执与交付验证 | ✓ | ✓ | ✓ | QingCode 共用派发协议，按主控会话或终端找回原任务。验证由 Worker 回报，worktree 补丁由执行端检查。见 [T55 §12.13](tasks/T55-cross-target-delegation.md#1213-派发回执与交付验证)。 |
 | 后台任务 | ✗ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端使用 `/compact`。pi 可填写保留重点。 |

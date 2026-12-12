@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
-import { openThreadInTerminal, prefersTerminal, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId, threadOpensInTerminal } from './agentConversation'
+import { openAgentTerminal, openThreadInTerminal, prefersTerminal, startConversation, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId, threadOpensInTerminal } from './agentConversation'
 import { useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
 
@@ -25,6 +25,21 @@ describe('终端对话入口', () => {
     expect(threadOpensInTerminal('claude')).toBe(true)
     expect(threadOpensInTerminal('codex')).toBe(false)
     expect(threadOpensInTerminal('pi')).toBe(false)
+  })
+
+  it('新建 Claude 对话不带旧会话，显式分支才传来源和新名称', () => {
+    const openNew = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
+    try {
+      const project = { targetId: 'local', cwd: '/selected' }
+      expect(startConversation({ ...project, agent: 'claude' })).toBe('terminal')
+      expect(openNew).toHaveBeenNthCalledWith(1, { ...project, agent: { kind: 'claude' } })
+      openAgentTerminal(project.targetId, project.cwd, { kind: 'claude', from: 'source', fork: true }, '需求评审')
+      expect(openNew).toHaveBeenNthCalledWith(2, {
+        ...project, agent: { kind: 'claude', from: 'source', fork: true, forkName: '需求评审（分支）' },
+      })
+    } finally {
+      openNew.mockRestore()
+    }
   })
 
   it('已有会话：终端在跑时切过去，否则按原 id 续接', () => {

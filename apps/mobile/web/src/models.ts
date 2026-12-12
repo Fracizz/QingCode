@@ -1,5 +1,6 @@
 import {
-  EMPTY_MODEL_PREFS, getLocale, historyModelPrefs, localizeModelDescription, reconcileThreadPrefs, t, translateMessage,
+  EMPTY_MODEL_PREFS, effortLabel as sharedEffortLabel, getLocale, historyModelPrefs, localizeModelDescription,
+  reconcileThreadPrefs, translateMessage,
   type ModelOption, type ResolvedSelection, type SavedThreadConfig, type ThreadModelPrefs as ModelPrefs,
 } from '@qn/codex-client'
 import type { AgentKind } from './types'
@@ -24,25 +25,14 @@ export function visibleModels(models: readonly ModelOption[], selected?: string 
   )
 }
 
-const EFFORT_LABELS: Record<string, string> = {
-  // i18n-ignore: 同一原文在关闭按钮上译作 Close，这里按语言单独取值
-  none: getLocale() === 'en' ? 'Off' : '关闭',
-  // i18n-ignore: 同上
-  off: getLocale() === 'en' ? 'Off' : '关闭',
-  minimal: t('最低'),
-  low: t('低'),
-  medium: t('中'),
-  high: t('高'),
-  xhigh: t('超高'),
-  max: t('极高'),
-  ultra: t('极致'),
-}
-
 export { effortHint } from '@qn/codex-client'
 
+// 手机分段按钮沿用英文缩写，其余档位与桌面共用。
+const SHORT_LABELS: Record<string, string> = { minimal: 'Min', medium: 'Med', xhigh: 'X-High' }
+
 export function effortLabel(effort: string | null | undefined): string {
-  if (!effort) return ''
-  return EFFORT_LABELS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
+  if (getLocale() === 'en' && effort && SHORT_LABELS[effort]) return SHORT_LABELS[effort]
+  return sharedEffortLabel(effort)
 }
 
 export function triggerLabel(selection: ResolvedSelection): string {

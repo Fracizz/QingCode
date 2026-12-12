@@ -1,9 +1,9 @@
-import { isTerminalRunning, t, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isTerminalRunning, t, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals } from '../agentTerminals'
-import { agentLabel, enabledAgents } from '../agents'
+import { agentLabel, enabledAgents, isAgentKind, type TerminalView } from '../agents'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
@@ -12,6 +12,7 @@ import { subscribeTerminalEvents } from '../terminalEvents'
 import { terminalTitles, useProjectThreadTitles } from '../terminalTitles'
 import { readTerminalPreferences, saveTerminalPreferences } from '../terminalPreferences'
 import type { Project } from '../types'
+import type { TerminalChatDraft } from './TerminalChat'
 import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
@@ -42,6 +43,9 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const [termId, setTermId] = useState<string | null>(focus ?? preferences.selectedId ?? null)
   const [names, setNames] = useState(preferences.names)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+  // 手动选择与草稿跟随终端里的会话，/clear 或 /resume 后不能沿用上个会话的输入。
+  const [chatViews, setChatViews] = useState<Record<string, TerminalView | 'unsupported'>>({})
+  const [chatDrafts, setChatDrafts] = useState<Record<string, TerminalChatDraft>>({})
   const [loadingList, setLoadingList] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<TerminalError | null>(null)
@@ -154,6 +158,15 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
 
   const selectedIndex = list?.findIndex((item) => item.termId === termId) ?? -1
   const selected = list?.[selectedIndex]
+  const selectedAgent = selected?.agent
+  const chatSessionId = selected?.terminalChat && selectedAgent?.sessionId
+    && isAgentKind(selectedAgent.kind) && AGENT_CAPABILITIES[selectedAgent.kind].terminalChat ? selectedAgent.sessionId : undefined
+  const chatKey = chatSessionId && selected ? JSON.stringify([selected.termId, chatSessionId]) : undefined
+  const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView) ?? 'terminal' : 'terminal'
+  const showChat = chatView === 'chat'
+  const chooseView = (view: TerminalView | 'unsupported') => {
+    if (chatKey) setChatViews((current) => ({ ...current, [chatKey]: view }))
+  }
   // 默认名称与电脑终端标签一致（会话标题或「Shell 名 序号」）；手机上的重命名仍然优先。
   const threadTitles = useProjectThreadTitles(project)
   const titles = useMemo(() => terminalTitles(list ?? [], threadTitles), [list, threadTitles])
@@ -196,6 +209,9 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
       if (termId && closed.has(termId)) setTermId(remaining.find((item) => item.alive)?.termId ?? remaining[0]?.termId ?? null)
       setNames((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !closed.has(id))))
       setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !closed.has(id))))
+      const keepChat = ([key]: [string, unknown]) => !closed.has(JSON.parse(key)[0])
+      setChatDrafts((current) => Object.fromEntries(Object.entries(current).filter(keepChat)))
+      setChatViews((current) => Object.fromEntries(Object.entries(current).filter(keepChat)))
       setPicked((current) => current.filter((id) => !closed.has(id)))
       if (failed.length) {
         const reason = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')?.reason
@@ -281,6 +297,10 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
             <ChevronDown size={14} aria-hidden />
           </Button>
           : <h2 className="qn-title min-w-0 flex-1 truncate">{t('终端 · {name}', { name: project.name })}</h2>}
+        {chatKey && chatView !== 'unsupported' && <div className="qn-terminal-views" role="group" aria-label={t('终端视图')}>
+          <Button variant="ghost" aria-pressed={showChat} onClick={() => chooseView('chat')}>{t('聊天')}</Button>
+          <Button variant="ghost" aria-pressed={!showChat} onClick={() => chooseView('terminal')}>{t('终端')}</Button>
+        </div>}
         <div className="qn-terminal-actions">
           <Button variant="ghost" className="qn-header-icon" aria-label={t('新建终端')} disabled={!canOpen}
             onClick={() => launchable.length ? setSheet('new') : void open()}><Plus size={20} aria-hidden /></Button>
@@ -389,7 +409,12 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
       {desktopId && selected && <TerminalScreen key={`${desktopId}:${selected.termId}`} desktopId={desktopId} project={project} info={selected}
         menu={sheet === 'actions'} busy={busy} onCloseMenu={() => setSheet(null)} onCloseTerminal={() => requestClose([selected.termId], false)}
         onRename={() => { setName(label(selected, selectedIndex)); setSheet('rename') }} onExit={onExit} draft={drafts[selected.termId] ?? ''}
-        setDraft={(update) => setDrafts((current) => ({ ...current, [selected.termId]: typeof update === 'function' ? update(current[selected.termId] ?? '') : update }))} />}
+        setDraft={(update) => setDrafts((current) => ({ ...current, [selected.termId]: typeof update === 'function' ? update(current[selected.termId] ?? '') : update }))}
+        chat={chatKey && chatSessionId && chatView !== 'unsupported' ? {
+          sessionId: chatSessionId, visible: showChat, draft: chatDrafts[chatKey],
+          setDraft: (update) => setChatDrafts((current) => ({ ...current, [chatKey]: update(current[chatKey] ?? { text: '', images: [] }) })),
+          onTerminal: () => chooseView('terminal'), onUnsupported: () => chooseView('unsupported'),
+        } : undefined} />}
     </section>
   )
 }
