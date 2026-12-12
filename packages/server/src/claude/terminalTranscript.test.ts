@@ -57,7 +57,12 @@ describe('Claude 终端历史', () => {
       { ...reply('other'), sessionId: OTHER }, { ...reply('side'), isSidechain: true }))
     const latest = await readTerminalTranscript(SESSION, config)
     expect(latest.reportedModel).toEqual({ id: 'Gateway/v2', at: Date.parse(timestamp) })
-    expect((await readTerminalTranscript(SESSION, config, { before: latest.before })).reportedModel).toBeUndefined()
+    expect(latest.entries.filter((entry) => entry.kind === 'assistant')).toMatchObject([
+      { model: 'first' }, { model: 'Gateway/v2' },
+    ])
+    const earlier = await readTerminalTranscript(SESSION, config, { before: latest.before })
+    expect(earlier.reportedModel).toBeUndefined()
+    expect(earlier.entries[0]).toMatchObject({ kind: 'assistant', model: 'old' })
     await appendFile(file, jsonl(reply('next'), user('out', '<local-command-stdout>Set model to \x1b[1mopus\x1b[22m</local-command-stdout>'),
       user('request', '<command-name>/model</command-name><command-args>haiku</command-args>')))
     expect((await readTerminalTranscript(SESSION, config, { after: latest.after })).reportedModel?.id).toBe('opus')

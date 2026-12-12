@@ -1,7 +1,7 @@
 import type { UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, parseAsyncQuestionReply, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, parseAsyncQuestionReply, splitUserText, t, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -12,6 +12,7 @@ import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress, PendingSend } from '../store/codexState'
 import { usesPersistentSideFork } from '../store/codexSideChats'
 import { canContinueQueued, isPendingBranch, type PendingThreadMode } from '../store/pendingQueue'
+import { FeedbackRow } from './FeedbackRow'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageImage } from './MessageImage'
@@ -270,7 +271,7 @@ export function SendQueue({
                     )}
                   </div>
                 </div>
-                {item.error && <div role="status" className="wrap-anywhere pb-1 text-ui-xs text-qn-warn">{translateMessage(item.error)}</div>}
+                {item.error && <FeedbackRow message={item.error} className="pb-1 text-ui-xs text-qn-warn" />}
               </li>
             )
           })}

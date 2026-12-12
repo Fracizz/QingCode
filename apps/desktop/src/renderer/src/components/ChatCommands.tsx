@@ -24,7 +24,7 @@ import { CodexThreadActions } from './CodexThreadActions'
 import { ContextRing } from './ModelPicker'
 import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { RateLimitDetails } from './RateLimitBadge'
-import { EmptyState, IconButton, Modal } from './ui'
+import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
 
 export function useChatCommands({
   draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId,
@@ -328,7 +328,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
               ? <input className="qn-input w-full" aria-label={t('对话名称')} value={commandName} onChange={(event) => setCommandName(event.target.value)} />
               : <p className="text-qn-muted">{activeCommand === 'archive' ? t('可在已归档对话中恢复。')
                 : t('从当前对话复制上下文并打开新分支。')}</p>}
-            {commandMessage && <p role="alert" className="mt-2 text-qn-danger">{commandMessage}</p>}
+            {commandMessage && <ErrorNote message={commandMessage} variant="compact" className="mt-2" />}
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" onClick={closeCommand}>{t('取消')}</button>
               <button type="submit" className={activeCommand === 'archive' ? 'qn-button qn-archive-action' : 'qn-button'}

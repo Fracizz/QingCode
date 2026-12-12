@@ -54,6 +54,7 @@ interface TaskNotificationState {
 export interface MapState {
   nextItem: number
   messageId: string | null
+  messageModel?: string
   blockIds: Record<string, string>
   blockText: Record<string, string>
   blockKinds: Record<string, string>
@@ -121,6 +122,7 @@ function cloneState(state: MapState): MapState {
   return {
     nextItem: state.nextItem,
     messageId: state.messageId,
+    messageModel: state.messageModel,
     blockIds: { ...state.blockIds },
     blockText: { ...state.blockText },
     blockKinds: { ...state.blockKinds },
@@ -295,6 +297,7 @@ function mapStreamEvent(message: Json, ctx: MapContext, state: MapState, out: V2
   switch (event.type) {
     case 'message_start': {
       state.messageId = scalarText(asRecord(event.message)?.id) || null
+      state.messageModel = scalarText(asRecord(event.message)?.model) || undefined
       return
     }
     case 'content_block_start': {
@@ -334,7 +337,7 @@ function mapStreamEvent(message: Json, ctx: MapContext, state: MapState, out: V2
       if (!id || state.blockPhase?.[id] === 'done') return
       const text = state.blockText[id] ?? ''
       const item =
-        state.blockKinds[id] === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text)
+        state.blockKinds[id] === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text, state.messageModel)
       recordItem(state, item)
       state.blockPhase = { ...(state.blockPhase ?? {}), [id]: 'done' }
       out.push(itemCompleted(ctx, item))
@@ -355,7 +358,7 @@ function emitFinalBlock(
   out: V2Notification[],
 ): void {
   const phase = state.blockPhase?.[id]
-  const unchanged = phase === 'done' && state.blockText[id] === text
+  const unchanged = phase === 'done' && state.blockText[id] === text && (!item.model || item.model === state.items[id]?.model)
   state.blockText[id] = text
   recordItem(state, item)
   const phases = state.blockPhase ??= {}
@@ -437,7 +440,7 @@ function mapAssistant(message: Json, ctx: MapContext, state: MapState, out: V2No
     const type = scalarText(block.type)
     if (type === 'text') {
       const id = assistantBlockId(ctx, state, messageId, index, 'text', scalarText(block.text))
-      const item = agentMessageItem(id, scalarText(block.text))
+      const item = agentMessageItem(id, scalarText(block.text), payload.model ?? (state.messageId === messageId ? state.messageModel : undefined))
       emitFinalBlock(ctx, state, id, item, scalarText(block.text), out)
     } else if (type === 'thinking') {
       const id = assistantBlockId(ctx, state, messageId, index, 'thinking', scalarText(block.thinking))

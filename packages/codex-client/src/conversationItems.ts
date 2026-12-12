@@ -1,3 +1,4 @@
+import { isTerminalModelId } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import type { UserInput } from './codex-types'
@@ -229,6 +230,8 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
       const completedAtMs = positive(item.completedAtMs) ?? completionTime
       const questions = Array.isArray(item.questions) ? parseAsyncQuestions(id, item.questions) : []
       return { kind: 'agent', id, text: scalarText(item.text), streaming: streaming && !completedAtMs,
+        // 只接受本条回复的实际来源。历史记录不能用当前选中的模型补齐。
+        ...(typeof item.model === 'string' && isTerminalModelId(item.model) ? { model: item.model } : {}),
         ...(questions.length ? { asyncQuestions: questions } : {}),
         ...(completedAtMs ? { completedAtMs } : {}) }
     }

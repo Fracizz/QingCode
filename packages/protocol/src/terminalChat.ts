@@ -10,30 +10,37 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   model?: string
   /** 旧服务仅接受四个固定别名。 */
   modelIds?: boolean
+  /** 目标支持在空闲的 Claude 输入框中逐次切换权限模式。 */
+  permissionCycle?: boolean
+  /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
+  effortPicker?: boolean
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
   submitted?: string
+  /** 仅关联当前已确认的提问与正常结束事件。接管、审批、中断和切会话时失效。 */
+  queueTurn?: string
 }
 
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */
 export type TerminalChatInputParams = Binding & {
   revision: string
-  action: 'command' | 'paste' | 'image' | 'submit' | 'stop'
+  action: 'command' | 'paste' | 'image' | 'submit' | 'stop' | 'cyclePermission'
   text?: string
   sendId: string
 }
 export type TerminalChatInputResult = { revision: string }
 
 /** 只允许用户显式发起的单行 CLI 命令。认证、Shell 和任意按键不能走这个入口。 */
-export const CLAUDE_TERMINAL_COMMANDS = ['model', 'permissions', 'compact', 'context', 'cost', 'usage', 'status', 'plan', 'help'] as const
+export const CLAUDE_TERMINAL_COMMANDS = ['model', 'permissions', 'effort', 'compact', 'context', 'cost', 'usage', 'status', 'plan', 'help'] as const
 
 /** 只允许单个模型标识符，包括提供方前缀、版本和长上下文后缀。 */
 export function isTerminalModelId(value: string): boolean {
   return value.length <= 256 && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*(?:\[1[mM]\])?$/u.test(value)
 }
 
-export function isTerminalChatCommand(text: string, modelIds = true): boolean {
+export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true): boolean {
+  if (text === '/effort') return effortPicker
   if (text.startsWith('/model ')) {
     const id = text.slice('/model '.length)
     return modelIds ? isTerminalModelId(id) : /^(?:sonnet|opus|haiku|default)$/u.test(id)

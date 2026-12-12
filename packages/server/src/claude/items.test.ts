@@ -25,7 +25,7 @@ function streamEvent(type: string, extra: Json): Json {
 describe('SDK 流式事件 → v2 item', () => {
   it('message_start 固定 messageId，文本增量映射为 agentMessage/delta 并复用同一 itemId', () => {
     let state = emptyMapState()
-    let result = mapSdkMessage(streamEvent('message_start', { message: { id: 'msg-1' } }), ctx, state)
+    let result = mapSdkMessage(streamEvent('message_start', { message: { id: 'msg-1', model: 'actual-v1' } }), ctx, state)
     state = result.state
     result = mapSdkMessage(
       streamEvent('content_block_start', {
@@ -54,7 +54,7 @@ describe('SDK 流式事件 → v2 item', () => {
     state = result.state
     result = mapSdkMessage(streamEvent('content_block_stop', { index: 0 }), ctx, state)
     expect(methods(result.notifications)).toEqual(['item/completed'])
-    expect((result.notifications[0]?.params.item as Json).text).toBe('你好')
+    expect(result.notifications[0]?.params.item).toMatchObject({ text: '你好', model: 'actual-v1' })
     expect((result.notifications[0]?.params.item as Json).id).toBe(itemId)
   })
 

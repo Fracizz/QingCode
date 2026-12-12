@@ -29,6 +29,7 @@ const inToolbar = (target: EventTarget | null): boolean =>
 
 export function SelectionLayer({
   children,
+  label,
   onAdd,
   onSide,
   highlights = emptyHighlights,
@@ -39,6 +40,7 @@ export function SelectionLayer({
   layoutKey,
 }: {
   children: ReactNode
+  label?: string
   onAdd: (quote: string, comment: string, range: Range) => void
   onSide?: (quote: string, itemId?: string) => void
   highlights?: readonly Range[]
@@ -180,6 +182,8 @@ export function SelectionLayer({
         rootRef.current = node
         if (containerRef) containerRef.current = node
       }}
+      aria-label={label}
+      tabIndex={label ? 0 : undefined}
       className={`qn-chat-selection relative ${className}`}
       onMouseUp={onMouseUp}
       onScroll={onScroll}

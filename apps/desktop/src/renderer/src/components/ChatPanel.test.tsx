@@ -230,6 +230,65 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
   }
 })
 
+it.each(['主聊', '侧聊'])('%s 隐藏 pi 缺失提示，其他启动错误可关闭且不改变连接状态', async (panel) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targets = useTargets.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const targetId = 'local'
+  const agent = 'pi'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn(), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const ensureOpen = vi.fn().mockResolvedValue(false)
+  const showError = (openError: string | null) => useCodex.setState({ sessions: { [key]: {
+    key, agent, targetId, transport, rpc, opened: false, openedConfig: null, opening: false, openError,
+    openFailure: null, agentVersion: null, lastSeq: null, state: emptyState(), threadsAwaitingResume: new Set(),
+  } } })
+  try {
+    await act(() => {
+      useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: targetId, state: 'ready' } } })
+      useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: 'parent', currentCwd: '/work',
+        ensureOpen, refreshThreads: vi.fn(), sideChats: {} })
+      if (panel === '侧聊') useCodex.getState().openSideChat()
+      showError('未找到 pi；请先由用户本人在目标机安装并登录 pi')
+      root.render(<TooltipProvider>{panel === '侧聊' ? <SideChat /> : <ChatPanel onConnect={vi.fn()} onAddTarget={vi.fn()} />}</TooltipProvider>)
+    })
+    expect(host.textContent).not.toContain('未找到 pi')
+    expect(host.querySelector('[aria-label="重试"]')).toBeNull()
+    await act(() => showError('pi not found (/custom/pi). Install and sign in to pi on the target yourself'))
+    expect(host.textContent).not.toContain('pi not found')
+    const error = 'piPath 数组不是合法 JSON'
+    await act(() => showError(error))
+    const alert = () => host.querySelector('[role="alert"]')
+    expect(alert()?.textContent).toBe(error)
+    ensureOpen.mockClear()
+    await act(() => alert()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    expect(alert()).toBeNull()
+    expect(useCodex.getState().sessions[key]?.openError).toBe(error)
+    expect(ensureOpen).not.toHaveBeenCalled()
+    await act(() => showError(error))
+    expect(alert()).toBeNull()
+    await act(() => showError(null))
+    await act(() => showError(error))
+    expect(alert()?.textContent).toBe(error)
+    if (panel === '主聊') {
+      await act(() => host.querySelector<HTMLButtonElement>('[aria-label="重试"]')!.click())
+      expect(ensureOpen).toHaveBeenCalledWith(targetId, agent)
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(targets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('主聊按主机名称显示连接进度和失败原因，重新连接按钮操作原主机', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class {
@@ -1116,6 +1175,10 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(rawError()).toBe(longError)
     await act(() => expandError()?.click())
     expect(rawError()).not.toContain('req-456')
+    await act(() => retry!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    expect(host.querySelector('[data-chat-attention="turn-error"] [role="status"]')).toBeNull()
+    await act(() => host.querySelector<HTMLElement>('[data-chat-attention="turn-error"]')!.focus())
+    expect(host.querySelector('[data-chat-attention="turn-error"] [role="status"]')).not.toBeNull()
     // 续跑的"继续"消息不占气泡。
     await act(() => setView({ ...view, status: 'idle', activity: 'idle',
       items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }, { kind: 'agent', id: 'reply', text: '接着做完了', streaming: false }],

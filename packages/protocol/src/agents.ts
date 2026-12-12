@@ -64,6 +64,10 @@ export type AgentCapabilities = {
   terminalMode: boolean
   /** 同一个交互式终端可切换为聊天视图。 */
   terminalChat?: boolean
+  terminalPermissionCycle?: boolean
+  terminalEffortPicker?: boolean
+  /** 仅在已确认的当前轮次提供终端聊天排队。 */
+  terminalChatQueue?: boolean
   /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
   terminalForkNameSince?: string
 }
@@ -84,7 +88,8 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true, terminalForkNameSince: '2.1.76',
+    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
+    terminalPermissionCycle: true, terminalEffortPicker: true, terminalChatQueue: true, terminalForkNameSince: '2.1.76',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,

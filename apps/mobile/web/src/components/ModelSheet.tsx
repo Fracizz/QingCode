@@ -1,11 +1,11 @@
-import { Check, ChevronDown, Zap } from 'lucide-react'
-import { modelPickerLabels, modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { Check, ChevronDown, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
+import { modelPickerLabels, modelSpeedOptions, terminalModelChoices, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, visibleModels, type ModelPrefs } from '../models'
 import { useApp } from '../store'
 import type { AgentKind } from '../types'
-import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
+import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { SearchField } from './SearchField'
 
 /** 可见模型超过这个数才显示搜索框。 */
@@ -15,7 +15,14 @@ const SEARCH_THRESHOLD = 8
  * 输入区的"模型 · 推理强度"入口 + 底部弹层。
  * 数据来自当前会话 Agent 的 model/list，快速档只对 Codex 显示。
  */
-export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChange }: {
+export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChange, terminal }: {
+  terminal?: {
+    model?: string
+    modelIds: boolean
+    effortPicker: boolean
+    disabled: boolean
+    send: (command: string) => Promise<void>
+  }
   targetId: string; agent: AgentKind; open?: boolean; onOpenChange?: (open: boolean) => void
 }) {
   const key = sessionKey(targetId, agent)
@@ -41,7 +48,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const setModelPrefs = useApp((s) => s.setModelPrefs)
   const setPrefs = (target: string, kind: AgentKind, next: ModelPrefs) => setModelPrefs(target, kind, next, threadId)
   const [ownOpen, setOwnOpen] = useState(false)
-  const open = controlledOpen ?? ownOpen
+  const open = !terminal?.disabled && (controlledOpen ?? ownOpen)
   const setOpen = onOpenChange ?? setOwnOpen
   const [query, setQuery] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -51,7 +58,14 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const hidden = useApp((s) => s.agentSettings?.hiddenModels?.[agent])
 
   useEffect(() => {
-    if (!eventsConnected) return
+    if (!open) setQuery('')
+    if (terminal?.disabled) setOwnOpen(false)
+  }, [open, terminal?.disabled])
+
+  // 终端聊天只在用户打开选择器时取模型元数据。切换仍交给原 PTY。
+  const terminalPicker = !!terminal
+  useEffect(() => {
+    if (!eventsConnected || (terminalPicker && !open)) return
     if (opened) {
       const cached = useApp.getState().models[key]
       // 打开选择器时重新读取空缓存，进行中的预取仍可以共用。
@@ -61,7 +75,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
         void load(targetId, agent)
       }
     } else if (open) void ensureOpen(targetId, agent, { waitFor: 'agent' })
-  }, [opened, open, eventsConnected, load, ensureOpen, key, targetId, agent])
+  }, [opened, open, eventsConnected, load, ensureOpen, key, targetId, agent, terminalPicker])
 
   function retryModels() {
     if (opened) void load(targetId, agent, true)
@@ -86,28 +100,35 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }, [open, opened])
 
   const models = list?.models ?? []
+  const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, hidden)
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const options = useMemo(
-    () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden),
-    [models, selection.model?.model, query, hidden],
-  )
-  // 模型不多时不显示搜索框，省出一行。
-  const searchable = withoutHiddenModels(models, hidden).length > SEARCH_THRESHOLD || query !== ''
+  const selectedModel = choices ? choices.selected : selection.model?.model
+  const offered = choices?.options ?? models
+  const options = withoutHiddenModels(visibleModels(offered, selectedModel, query), hidden)
+  const searchable = withoutHiddenModels(offered, hidden).length > SEARCH_THRESHOLD || query !== ''
 
   const error = opened ? list?.error : openError
   const loading = eventsConnected && (opening || list?.loading || (open && !error && (!opened || !list)))
-  const speeds = modelSpeedOptions(agent, selection.model)
+  const speeds = terminal ? [] : modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
-  const { name, effort, tooltip } = modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
+  const { name, effort, tooltip } = choices
+    ? { name: choices.label, effort: '', tooltip: choices.tooltip }
+    : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
   const close = () => {
     setOpen(false)
     setQuery('')
   }
 
+  function runTerminal(command: string) {
+    if (!terminal || terminal.disabled) return
+    close()
+    void terminal.send(command)
+  }
+
   return (
     <div className="qn-composer-model">
       <Button variant="ghost" onClick={() => setOpen(true)}
-        aria-label={t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={tooltip}>
+        disabled={terminal?.disabled} aria-label={terminal ? t('切换模型') : t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={tooltip}>
         {loading && models.length === 0 && <LoadingIcon size={13} />}
         {selectedSpeed && selectedSpeed.boltCount > 0 && (
           <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
@@ -144,7 +165,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               {options.length > 0 && (
                 <div className="mb-3 qn-surface divide-y divide-qn-divider overflow-hidden" role="listbox" aria-label={t('模型')}>
                   {options.map((model) => {
-                    const selected = model.model === selection.model?.model
+                    const selected = model.model === selectedModel
                     return (
                       <button
                         key={model.id}
@@ -152,7 +173,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         role="option"
                         aria-selected={selected}
                         className="qn-row px-3 py-2 active:bg-qn-raised focus-visible:outline-offset-[-2px]"
-                        onClick={() => setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
+                        onClick={() => terminal ? runTerminal('/model ' + model.model)
+                          : setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
                       >
                         <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
                         <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
@@ -162,7 +184,14 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                 </div>
               )}
 
-              {selection.model && selection.model.efforts.length > 0 && (
+              {terminal && (
+                <div className="qn-sheet-options">
+                  <SheetAction icon={SquareTerminal} onClick={() => runTerminal('/model')}>{t('在终端中选择模型')}</SheetAction>
+                  {terminal.effortPicker && <SheetAction icon={SlidersHorizontal}
+                    onClick={() => runTerminal('/effort')}>{t('在终端中调整思考强度')}</SheetAction>}
+                </div>
+              )}
+              {!terminal && selection.model && selection.model.efforts.length > 0 && (
                 <div className="mb-3">
                   <div className="qn-label">{t('推理强度')}</div>
                   <div className={selection.model.efforts.length > 6 ? 'qn-segment qn-efforts' : 'qn-segment'}

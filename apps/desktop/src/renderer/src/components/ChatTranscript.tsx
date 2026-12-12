@@ -83,11 +83,8 @@ export function ChatTranscript({
       case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} entries={entry.entries}
         replyCompletedAtMs={entry.reply?.completedAtMs} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
-      case 'turnError': return <div key={groupKey} data-chat-entry={entry.key}
-        data-chat-attention={entry.key === attentionErrorKey ? 'turn-error' : undefined}
-        tabIndex={entry.key === attentionErrorKey ? -1 : undefined}>
-        <TurnErrorNote error={entry.error} interrupted={entry.interrupted} />
-      </div>
+      case 'turnError': return <TurnErrorNote key={messageKeyPrefix + entry.key} entryKey={entry.key}
+        attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />
       case 'item': {
         const key = messageKeyPrefix + entry.key
         if (chat && answerState && entry.item.kind === 'agent') {

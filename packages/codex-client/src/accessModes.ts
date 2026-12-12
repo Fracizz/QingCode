@@ -22,7 +22,11 @@ type AccessOption<Mode extends SessionAccessMode = AccessMode> = {
   warning?: string
 }
 
-const askMode: AccessOption = { mode: 'default', label: t('请求批准'), hint: t('按 Agent 自身配置，需要时询问你') }
+export const askMode: AccessOption<'default'> = { mode: 'default', label: t('请求批准'), hint: t('按 Agent 自身配置，需要时询问你') }
+
+export const claudeAutoMode: AccessOption<'auto'> = {
+  mode: 'auto', label: t('替我批准'), hint: t('分类器自动审批，无法判断时询问'),
+}
 
 export const accessOptions: Record<AgentKind, readonly AccessOption[]> = {
   codex: [
@@ -37,7 +41,7 @@ export const accessOptions: Record<AgentKind, readonly AccessOption[]> = {
   claude: [
     askMode,
     // Claude SDK 原生的 auto 模式：分类器逐次判断，无法判断时仍走 canUseTool 由用户审批。
-    { mode: 'auto', label: t('替我批准'), hint: t('分类器自动审批，无法判断时询问') },
+    claudeAutoMode,
     {
       mode: 'fullAccess', label: t('完全访问'), hint: t('跳过审批，工具直接执行'),
       warning: t('Agent 的工具将按 Claude 的跳过审批模式运行，无需逐次确认。'),

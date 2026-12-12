@@ -400,13 +400,21 @@ export class TerminalManager {
     const { reportedModel, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
+    const status = this.status(term)
     return { ...page, model: chat.currentModel(reportedModel), modelIds: true,
-      status: this.status(term), writable: current.writable, revision: chat.revision, submitted: chat.submitted }
+      permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle,
+      effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
+      status, writable: current.writable && chat.acceptsNewInput,
+      revision: chat.revision, submitted: chat.submitted,
+      queueTurn: AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined }
   }
 
   chatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
+    if (params.action === 'cyclePermission' && term.program.root?.state === 'blocked') {
+      throw termError('params', '终端暂时无法输入，请切到终端检查')
+    }
     return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))
   }
 
@@ -419,7 +427,7 @@ export class TerminalManager {
     term.activity.input(this.now())
     term.lastActiveAt = this.now()
     const text = data.toString('utf8')
-    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-H~]/u.test(text))) term.chat.invalidate()
+    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) term.chat.invalidate()
     term.inference.input(text)
     term.hooks.input(text)
     term.proc.write(data)

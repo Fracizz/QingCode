@@ -369,17 +369,43 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('权限切换只写一次 Shift+Tab，拒绝附加文本、手动接管、未提交输入及审批期间的切换', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    const read = () => manager.chatRead({ termId, sessionId })
+    const page = await read()
+    expect(page.permissionCycle).toBe(true)
+    const cycle = { termId, sessionId, sendId: 'mode', action: 'cyclePermission', revision: page.revision } as const
+    expect(() => manager.chatInput({ ...cycle, text: 'x' })).toThrow()
+    const ack = manager.chatInput(cycle)
+    expect(() => manager.chatInput(cycle)).toThrow()
+    manager.write(termId, Buffer.from('\x1b[Z'))
+    expect(() => manager.chatInput({ ...cycle, ...ack })).toThrow()
+    const paste = manager.chatInput({ ...cycle, revision: (await read()).revision, action: 'paste', text: 'draft' })
+    expect(() => manager.chatInput({ ...cycle, ...paste })).toThrow()
+    for (const name of ['UserPromptSubmit', 'PermissionRequest'] as const) {
+      handlers[0]!({ name, sessionId })
+      const { revision } = await read()
+      expect(() => manager.chatInput({ ...cycle, revision })).toThrow()
+    }
+    expect(ptys[0]!.written).toEqual(['\x1b[Z', '\x1b[Z', '\x1b[200~draft\x1b[201~'])
+    manager.shutdown()
+  })
+
   it('CLI 命令校验与正文隔离，本地命令无需等 UserPromptSubmit 就能继续聊天', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
     const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
     handlers[0]!({ name: 'SessionStart', sessionId, model: 'Gateway/Model-V2' })
     handlers[0]!({ name: 'SessionStart', sessionId, agentId: 'child', model: 'child' })
-    const { revision, model, modelIds } = await manager.chatRead({ termId, sessionId })
+    const { revision, model, modelIds, effortPicker } = await manager.chatRead({ termId, sessionId })
     expect(model).toBe('Gateway/Model-V2')
     expect(modelIds).toBe(true)
+    expect(effortPicker).toBe(true)
     const command = { termId, sessionId, sendId: 'a', revision, action: 'command', text: '/model' } as const
-    for (const text of ['/login', '/logout', '/model a /login', '/model --help', '/model a;whoami', '/model a\n/login', '/model\n/login', '/model\r', '!whoami', '/compact x\x1b']) {
+    for (const text of ['/effort high', '/login', '/logout', '/model a /login', '/model --help', '/model a;whoami', '/model a\n/login', '/model\n/login', '/model\r', '!whoami', '/compact x\x1b']) {
       expect(() => manager.chatInput({ ...command, text })).toThrow()
     }
     const ack = manager.chatInput({ ...command, text: '/model Gateway/Model-V2[1m]' })
@@ -387,6 +413,37 @@ describe('Claude 状态 Hook', () => {
     const submitted = manager.chatInput({ ...command, ...ack, action: 'submit' })
     manager.chatInput({ ...command, ...submitted, sendId: 'b', action: 'paste', text: 'hello' })
     expect(ptys[0]!.written).toEqual(['\x1b[200~/model Gateway/Model-V2[1m]\x1b[201~', '\r', '\x1b[200~hello\x1b[201~'])
+    manager.shutdown()
+  })
+
+  it('排队只跟随同一主轮，手动输入、子任务审批和中断都会让排队标识失效', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    expect((await read()).queueTurn).toBeUndefined()
+    emit('UserPromptSubmit')
+    const first = (await read()).queueTurn
+    expect(first).toBeTruthy()
+    emit('PreToolUse')
+    emit('PostToolUse')
+    emit('Stop')
+    expect((await read()).queueTurn).toBe(first)
+    emit('UserPromptSubmit')
+    expect((await read()).queueTurn).not.toBe(first)
+    handlers[0]!({ name: 'PermissionRequest', sessionId, agentId: 'child' })
+    emit('PostToolUse')
+    emit('Stop')
+    expect((await read()).queueTurn).toBeUndefined()
+    emit('UserPromptSubmit')
+    manager.write(termId, Buffer.from('draft'))
+    emit('Stop')
+    expect((await read()).queueTurn).toBeUndefined()
+    emit('UserPromptSubmit')
+    emit('StopFailure')
+    expect((await read()).queueTurn).toBeUndefined()
     manager.shutdown()
   })
 
@@ -400,10 +457,13 @@ describe('Claude 状态 Hook', () => {
     const first = { ...binding, sendId: 'first', revision, action: 'paste', text: 'hello' } as const
     expect(() => manager.chatInput({ ...first, action: 'image', text: '/login' })).toThrow()
     const ack = manager.chatInput(first)
+    expect((await manager.chatRead(binding)).writable).toBe(false)
     const submitted = manager.chatInput({ ...first, ...ack, action: 'submit' })
+    expect((await manager.chatRead(binding)).writable).toBe(false)
     expect(() => manager.chatInput({ ...first, ...submitted })).toThrow()
     handlers[0]!({ name: 'UserPromptSubmit', sessionId })
     const working = await manager.chatRead(binding)
+    expect(working.writable).toBe(true)
     expect(working.submitted).toBe('first')
     manager.chatInput({ ...first, revision: working.revision, action: 'stop' })
     expect(ptys[0]!.written).toEqual(['\x1b[200~hello\x1b[201~', '\r', '\x1b'])

@@ -153,13 +153,15 @@ function completeBlock(
   kind: 'text' | 'thinking',
   text: string,
   out: V2Notification[],
+  model?: unknown,
 ): void {
   const id = startBlock(ctx, state, key, kind, out)
   const block = state.blocks[key]
-  if (!block || (block.done && block.text === text)) return
+  if (!block) return
+  const item: V2Item = kind === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text, model)
+  if (block.done && block.text === text && (!item.model || item.model === state.items[id]?.model)) return
   block.text = text
   block.done = true
-  const item: V2Item = kind === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text)
   recordItem(state, item)
   out.push(itemCompleted(ctx, item))
 }
@@ -452,7 +454,7 @@ function mapMessageUpdate(
       return
     }
     case 'text_end':
-      completeBlock(ctx, state, key, 'text', scalarText(event.content), out)
+      completeBlock(ctx, state, key, 'text', scalarText(event.content), out, asRecord(msg.message)?.model)
       return
     case 'thinking_start':
       startBlock(ctx, state, key, 'thinking', out)
@@ -532,7 +534,7 @@ function mapMessageEnd(msg: Json, ctx: MapContext, state: MapState, out: V2Notif
       const type = scalarText(block.type)
       if (type === 'text' || type === 'thinking') {
         const kind = type === 'thinking' ? 'thinking' : 'text'
-        completeBlock(ctx, state, key, kind, scalarText(block[type]), out)
+        completeBlock(ctx, state, key, kind, scalarText(block[type]), out, message.model)
       } else if (type === 'toolCall') {
         const toolCallId = scalarText(block.id) || `${key}-tool`
         ensureToolItem(ctx, state, toolCallId, scalarText(block.name) || 'tool', block.arguments ?? {}, out)

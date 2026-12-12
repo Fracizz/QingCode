@@ -373,7 +373,7 @@ it('外接键盘用方向键选择项目文件，Enter 或 Tab 只插入路径',
         input.dispatchEvent(new Event('input', { bubbles: true }))
       })
       await act(() => vi.advanceTimersByTimeAsync(200))
-      expect(suggest).toHaveBeenCalledWith(project, '', expect.any(AbortSignal))
+      expect(suggest).toHaveBeenCalledWith(project, '', expect.any(AbortSignal), undefined)
       await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
       expect(host.querySelector('[aria-current="true"]')?.textContent).toBe('b.md')
       await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))

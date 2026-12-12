@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
 import { registerToastHost } from '../toast'
@@ -100,6 +100,21 @@ export function Field({
   )
 }
 
+// 仅收起当前提示，保留底层错误状态。内容变化或清空后允许再次显示。
+export function useNoticeDismissal(message: string | null) {
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  if (dismissed !== null && dismissed !== message) setDismissed(null)
+  return { hidden: dismissed !== null && dismissed === message, dismiss: () => setDismissed(message) }
+}
+
+export function NoteClose({ onClose }: { onClose: () => void }) {
+  return (
+    <button type="button" className="qn-note-close" aria-label={t('关闭提示')} onClick={onClose}>
+      <X size={15} aria-hidden />
+    </button>
+  )
+}
+
 export function Note({
   message,
   tone = 'muted',
@@ -113,6 +128,8 @@ export function Note({
   actionLabel?: string
   onAction?: () => void
 }) {
+  const { hidden, dismiss } = useNoticeDismissal(message)
+  if (hidden) return null
   const cls = tone === 'error' ? 'qn-note-error' : tone === 'warn' ? 'qn-note-warn' : ''
   return (
     <div className={`qn-note ${cls} mb-3 flex items-center gap-2`}>
@@ -123,11 +140,7 @@ export function Note({
           {actionLabel}
         </button>
       )}
-      {onClose && (
-        <button type="button" className="qn-note-close" aria-label={t('关闭提示')} onClick={onClose}>
-          <X size={15} />
-        </button>
-      )}
+      <NoteClose onClose={onClose ?? dismiss} />
     </div>
   )
 }

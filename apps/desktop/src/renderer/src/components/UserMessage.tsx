@@ -1,3 +1,4 @@
+import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
@@ -283,7 +284,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
                   <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">

@@ -1,8 +1,11 @@
+import { ChatLibrary } from '../features/composer/ChatLibrary'
+import { appendLibraryQuote } from '@qn/codex-client'
+import { ChatFind } from './ChatFind'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { ChevronDown, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -130,7 +133,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const loadSideHistory = useCallback((beforeApply: () => void) => loadEarlierHistory(beforeApply, ownerKey), [loadEarlierHistory, ownerKey])
   const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
-    showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
+    jumpToEntry, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
     flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, historyCursor, loadEarlierHistory: loadSideHistory,
   })
   const streamingId = running ? streamingReplyId(view) : undefined
@@ -249,7 +252,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       ? t('请先等待当前操作结束') : null
 
   return (
-    <aside
+    <aside data-chat-find-scope=""
       ref={panelRef}
       aria-label={t('侧边对话')}
       className={`${visible ? 'flex' : 'hidden'} ${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
@@ -315,6 +318,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
           offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
       )}
+      <ChatFind chatKey={chatKey ?? ownerKey} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
+        tools={<ChatLibrary key={ownerKey} targetId={sideTargetId} cwd={side.cwd} items={items}
+          onInsert={editing || side.expired || side.busy ? undefined : (quote) => setDraft(appendLibraryQuote(draft, quote))} />}
+        cursor={historyCursor} loadEarlier={() => loadSideHistory(() => {})} onJump={jumpToEntry}>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <SelectionLayer
           layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
@@ -326,8 +333,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           onAdd={addSideAnnotation}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {!side.expired && targetState !== 'ready' && <ChatTargetNote targetId={sideTargetId} onConnect={onConnect} />}
-            {targetState === 'ready' && openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
+            {!side.expired && targetState !== 'ready' && <ChatTargetNote key={sideTargetId} targetId={sideTargetId} onConnect={onConnect} />}
+            {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
+              <ErrorNote key={sessionId} className="mb-3" message={openError} />
+            )}
             {showWelcome ? (
               <div className="flex flex-1 items-center justify-center">
                 <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
@@ -340,7 +349,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                     {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
                   </ChatHistoryButton>
                 )}
-                {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
+                {historyError && <ErrorNote key={`history:${chatKey}`} message={historyError} variant="compact" />}
                 <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
                   <SubagentAvatarsContext.Provider value={avatars}>
                     <MessageFileContext.Provider value={attachmentContext}>
@@ -359,11 +368,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                   respondApproval={respondApproval} respondUserInput={respondUserInput} />}
               </div>
             )}
-            {showCurrentError && <div className="mt-4"><TurnErrorNote error={turnError} retrying={running} retry={view?.retry} /></div>}
+            {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
           </div>
         </SelectionLayer>
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
+      </ChatFind>
       <div className="shrink-0">
         {backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />

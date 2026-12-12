@@ -42,7 +42,7 @@ export function useChatScroll({
   chatKey, timeline, historyCursor, approvalCount, progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
   readingPosition, saveReadingPosition,
 }: ChatScrollOptions) {
-  const [historyStart, setHistoryStart] = useState<{ key: string; index: number } | null>(null)
+  const [historyStart, setHistoryStart] = useState<{ key: string; index: number; entry?: string } | null>(null)
   const [historyLoad, setHistoryLoad] = useState<{ key: string; error?: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const historyScroll = useRef<{ key: string; anchor?: ReadingPosition['anchor'] } | null>(null)
@@ -84,7 +84,10 @@ export function useChatScroll({
   const savedFirst = saved ? timeline.findIndex((entry) => entry.key === saved.firstKey) : -1
   const savedAnchor = saved?.anchor ? timeline.findIndex((entry) => entry.key === saved.anchor?.key) : -1
   const savedStart = savedFirst >= 0 ? savedFirst : savedAnchor >= 0 ? Math.max(0, savedAnchor - HISTORY_BATCH_SIZE / 2) : -1
-  const revealedStart = historyStart?.key === chatKey ? historyStart.index : defaultStart
+  // 搜索会继续向前载入历史，用起始消息 ID 保持结果所在的窗口。
+  const startEntry = historyStart?.key === chatKey ? historyStart.entry : undefined
+  const anchoredStart = startEntry ? timeline.findIndex((entry) => entry.key === startEntry) : -1
+  const revealedStart = anchoredStart >= 0 ? anchoredStart : historyStart?.key === chatKey ? historyStart.index : defaultStart
   const requestedStart = Math.min(defaultStart, revealedStart, savedStart < 0 ? defaultStart : savedStart)
   // 翻阅过旧页再回到末尾后，实时增长的时间线仍必须把最新消息留在挂载范围里。
   const followingTail = following.current && previousChat.current === chatKey && savedStart < 0
@@ -136,7 +139,7 @@ export function useChatScroll({
     if (scroll && previous?.key === chatKey) {
       if (!alignPosition(scroll, previous.anchor)) scroll.scrollTop = 0
     }
-  }, [chatKey, firstVisible, historyCursor])
+  }, [chatKey, firstVisible, historyCursor, historyStart])
 
   useLayoutEffect(() => {
     const node = scrollRef.current
@@ -222,6 +225,17 @@ export function useChatScroll({
     setHistoryStart({ key: chatKey, index: Math.min(defaultStart, firstVisible + HISTORY_BATCH_SIZE) })
   }
 
+  function jumpToEntry(key: string) {
+    const index = timeline.findIndex((entry) => entry.key === key)
+    if (index < 0 || previousChat.current !== chatKey) return
+    following.current = false
+    readingPositions.current.delete(chatKey)
+    positionedChats.current.add(chatKey)
+    historyScroll.current = { key: chatKey, anchor: { key, offset: 12 } }
+    const start = Math.max(0, index - HISTORY_BATCH_SIZE / 2)
+    setHistoryStart({ key: chatKey, index: start, entry: timeline[start]?.key })
+  }
+
   function jumpToLatest() {
     const node = scrollRef.current
     if (!node || previousChat.current !== chatKey) return
@@ -237,6 +251,6 @@ export function useChatScroll({
   return {
     scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom,
     enterFrom: baseline.current.key === chatKey ? baseline.current.count : Infinity,
-    updateScroll, showEarlier, showNewer, jumpToLatest,
+    updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry,
   }
 }

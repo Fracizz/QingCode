@@ -232,7 +232,7 @@ export function messagesToThread(
         const type = scalarText(block.type)
         const id = `${current.id}-item-${++state.nextItem}`
         let item: V2Item | null = null
-        if (type === 'text') item = agentMessageItem(id, scalarText(block.text))
+        if (type === 'text') item = agentMessageItem(id, scalarText(block.text), message.model)
         else if (type === 'thinking') item = reasoningItem(id, scalarText(block.thinking))
         else if (type === 'toolCall') {
           const toolCallId = scalarText(block.id) || `${current.id}-tool-${blockIndex}`

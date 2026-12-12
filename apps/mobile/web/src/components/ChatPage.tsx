@@ -1,7 +1,11 @@
+import { ChatLibrary } from '../../../../desktop/src/renderer/src/features/composer/ChatLibrary'
+import { appendLibraryQuote } from '@qn/codex-client'
+import { registerBackHandler } from '../workspace'
+import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -305,7 +309,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
   const liveHistoryCursor = eventsConnected && !cached ? view?.historyCursor : null
   const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
-    updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
+    updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry } = useChatScroll({
     chatKey, timeline, historyCursor: liveHistoryCursor, approvalCount: approvals.length,
     progress, interrupted, turnError: currentError, pendingSteerCount, loadEarlierHistory,
     readingPosition: cached?.position,
@@ -668,7 +672,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
       {needsRepair && activeId && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2">
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden">
           <Note
             tone="warn"
             message={t('电脑连接需要重新配对')}
@@ -677,17 +681,22 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           />
         </div>
       )}
-      {eventsConnected && syncError && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2" role="status">
-          <Note message={syncError} tone="warn" actionLabel={t('重试')}
+      {eventsConnected && syncError && !isMissingPiExecutable(syncError) && (
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden" role="status">
+          <Note key={chatKey} message={syncError} tone="warn" actionLabel={t('重试')}
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
-      <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
+      <div className="qn-chat-surface" data-chat-find-scope="" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
+        <ChatFind registerBackHandler={registerBackHandler} chatKey={chatKey} items={items} entries={timeline} scrollRef={scrollRef}
+          tools={<ChatLibrary key={chatKey} desktopId={activeId} targetId={selectedTargetId} cwd={project?.path} items={items}
+            registerBackHandler={registerBackHandler} onCopy={(value, from) => copyWithFeedback(value, { from })}
+            onInsert={terminalLink || localDraft?.pending || needsRepair ? undefined : (quote) => setDraftText(appendLibraryQuote(useApp.getState().draftText, quote))} />}
+          cursor={liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
-            {!versionIncompatible && !syncing && session?.openError && (
-              <Note message={session.openError} tone="error" actionLabel={t('重试')}
+            {!versionIncompatible && !syncing && session?.openError && !isMissingPiExecutable(session.openError) && (
+              <Note key={chatKey} message={session.openError} tone="error" actionLabel={t('重试')}
                 onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
             )}
             {!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
@@ -697,7 +706,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                   {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
                 </Button>
               )}
-              {historyError && <Note message={historyError} tone="error" />}
+              {historyError && <Note key={chatKey} message={historyError} tone="error" />}
               <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
                 currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
@@ -737,18 +746,19 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             </div>
           )}
         </div>
+        </ChatFind>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
-          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
-            <Note tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
+          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
+            <Note key={chatKey} tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
               actionLabel={pendingDraftAction}
               onAction={() => void (canOpenOriginal
                 ? useApp.getState().continueLocalDraftConversation() : cancelLocalDraftSend())} />
           </div>
         )}
         {terminalLink && project && activeId && (
-          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
-            <Note message={t('该对话正在终端中运行，请在终端里继续输入。')} actionLabel={t('转到终端')}
+          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
+            <Note key={chatKey} message={t('该对话正在终端中运行，请在终端里继续输入。')} actionLabel={t('转到终端')}
               onAction={() => focusTerminal(activeId, project, terminalLink.termId)} />
           </div>
         )}

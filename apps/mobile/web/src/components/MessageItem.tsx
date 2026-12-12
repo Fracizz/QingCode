@@ -109,6 +109,7 @@ export function MessageItem({
           <div ref={markdownRef} className={`qn-markdown break-words text-sm${item.streaming && showStreamingDots ? ' qn-streaming' : ''}`}>
             <Markdown text={item.text} streaming={item.streaming === true} />
           </div>
+          {!item.streaming && item.model && <div className="mt-1 break-all text-xs text-qn-muted" dir="ltr">{item.model}</div>}
           {showActions && !item.streaming && (
             <MessageActions text={item.text} onQuote={onQuote} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
           )}

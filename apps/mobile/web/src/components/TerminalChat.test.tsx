@@ -4,8 +4,9 @@ import type { TermInfo } from '@qn/protocol'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { parseMobileAgents } from '../agents'
-import { projectRpc } from '../projectApi'
+import { parseMobileAgents, sessionKey } from '../agents'
+import { toModelOptions } from '../models'
+import { projectRpc, suggestFiles } from '../projectApi'
 import { useApp } from '../store'
 import { deliverTerminalEvent } from '../terminalEvents'
 import type { MobileTerminalLaunch } from '../terminalLaunch'
@@ -23,7 +24,7 @@ vi.mock('@qn/codex-client', async (importOriginal) => {
     createTerminalChat: createChat,
   }
 })
-vi.mock('../projectApi', () => ({ projectRpc: vi.fn() }))
+vi.mock('../projectApi', () => ({ projectRpc: vi.fn(), suggestFiles: vi.fn() }))
 vi.mock('../browserGateway', async (importOriginal) => ({
   ...await importOriginal<typeof import('../browserGateway')>(), browserBuild: true,
 }))
@@ -97,6 +98,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   createChat.mockReset()
   request.mockReset()
+  vi.mocked(suggestFiles).mockReset()
 })
 
 async function mount(preferred?: 'chat', launch?: MobileTerminalLaunch) {
@@ -120,6 +122,92 @@ const editMessage = (text: string) => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text)
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
+
+it('权限弹层直接切换当前会话的模式，保留草稿和聊天视图', async () => {
+  const setPermissionMode = vi.fn(async () => true)
+  const send = vi.fn()
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => ({
+      start: () => push({ ...state, permissionMode: 'auto', canCyclePermission: true }),
+      setPermissionMode, send, dispose() {},
+    }))
+    await mount('chat')
+    flushXterm()
+    await act(() => editMessage('草稿'))
+    await act(() => button('权限设置').click())
+    expect(button('替我批准').getAttribute('aria-pressed')).toBe('true')
+    expect(button('替我批准').querySelector('.text-qn-warn')).toBeTruthy()
+    expect(button('替我批准').querySelector('.text-qn-accent')).toBeTruthy()
+    expect(button('计划模式').getAttribute('aria-pressed')).toBe('false')
+    await act(() => button('计划模式').click())
+    expect(setPermissionMode).toHaveBeenCalledExactlyOnceWith('plan')
+    expect(send).not.toHaveBeenCalled()
+    expect(chatInput().value).toBe('草稿')
+    expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(false)
+  } finally {
+    for (const method of methods) Reflect.deleteProperty(dialog, method)
+  }
+})
+
+it('模型弹层按目标展示已确认模型，只向当前终端发送合法模型和思考强度命令', async () => {
+  const send = vi.fn().mockResolvedValue(false)
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: vi.fn() })
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => ({
+      start: () => push({ ...state, model: 'custom-v2', modelIds: true, effortPicker: true }),
+      send, dispose() {},
+    }))
+    await mount('chat')
+    flushXterm()
+    await act(() => useApp.setState({
+      ensureOpen: vi.fn(async () => true),
+      models: { [sessionKey('local', 'claude')]: { loading: false, error: null, models: toModelOptions([
+        { model: 'vendor/V2', displayName: '工作模型', resolvedModel: 'custom-v2' },
+        { model: 'bad /logout' }, { model: 'hidden', hidden: true },
+      ], 'claude') } },
+    }))
+    await act(() => editMessage('保留草稿'))
+    expect(button('切换模型').textContent).toBe('工作模型')
+    await act(() => button('切换模型').click())
+    const options = host.querySelectorAll<HTMLElement>('[role="option"]')
+    expect(options).toHaveLength(1)
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true')
+    await act(() => options[0]!.click())
+    expect(send).toHaveBeenLastCalledWith('/model vendor/V2', undefined)
+    await act(() => button('切换模型').click())
+    await act(() => button('在终端中调整思考强度').click())
+    expect(send).toHaveBeenLastCalledWith('/effort', undefined)
+    expect(chatInput().value).toBe('保留草稿')
+  } finally {
+    for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
+  }
+})
+
+it('权限切换显示目标并锁定发送，思考强度按服务能力展示，命令失败留在聊天', async () => {
+  let publish!: (value: TerminalChatState) => void
+  const send = vi.fn().mockResolvedValue(false)
+  createChat.mockImplementation((_rpc, _screen, push) => {
+    publish = push
+    return { start: () => publish(state), send, dispose() {} }
+  })
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('/ef'))
+  expect(button('/effort')).toBeUndefined()
+  await act(() => publish({ ...state, sending: true, permissionTarget: 'plan' }))
+  expect(host.textContent).toContain('正在切换到「计划模式」')
+  expect(button('发送').disabled).toBe(true)
+  await act(() => publish({ ...state, effortPicker: true }))
+  await act(() => button('/effort').click())
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledOnce()
+  expect(chatInput().value.trim()).toBe('/effort')
+  expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(false)
+})
 
 it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回放结束才读屏', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
@@ -183,7 +271,7 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   await act(() => button('发送').click())
   expect(chatInput().value).toBe('原会话草稿')
   await act(() => button('发送').click())
-  expect(send).toHaveBeenLastCalledWith('原会话草稿', undefined)
+  expect(send).toHaveBeenLastCalledWith('原会话草稿', undefined, expect.any(Function))
   expect(chatInput().value).toBe('')
 
   await act(() => publish({ ...state, working: true, writable: false }))
@@ -239,10 +327,10 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
     input.dispatchEvent(new Event('change', { bubbles: true }))
     await vi.waitFor(() => expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.upload')).toHaveLength(2))
   })
-  expect(chatInput().value).toBe('@/work/pasted files/a.txt')
+  expect(chatInput().value).toBe('@"/work/pasted files/a.txt"')
   expect(button('移除图片 a.png')).toBeDefined()
   await act(() => button('发送').click())
-  expect(send).toHaveBeenCalledWith('@/work/pasted files/a.txt', ['/work/pasted files/a.png'])
+  expect(send).toHaveBeenCalledWith('@"/work/pasted files/a.txt"', ['/work/pasted files/a.png'], expect.any(Function))
   expect(button('移除图片 a.png')).toBeUndefined()
 })
 
@@ -313,4 +401,102 @@ it.each([
   expect(createChat.mock.calls.at(-1)?.[3]).toEqual({ termId: 'new-pty', sessionId: 'new-id' })
   expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
   expect(chatInput().value).toBe('')
+})
+
+it('手机聊天复用项目文件搜索，触摸与键盘选中后按 CLI 规则引用，不直接提交', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  const file = { name: 'a b.ts', path: 'src/a b.ts', kind: 'file', mtimeMs: 1, size: 20 } as const
+  vi.mocked(suggestFiles).mockResolvedValue([file, { ...file, path: 'test/a.ts' }])
+  await mount('chat')
+  flushXterm()
+  expect(chatInput().placeholder).toBe('和 Claude 一起工作')
+  await act(() => {
+    chatInput().focus()
+    editMessage('分析 @a')
+  })
+  await act(() => chatInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })))
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => vi.waitFor(() => expect(suggestFiles).toHaveBeenCalledOnce()))
+  expect(suggestFiles).toHaveBeenCalledWith(project, 'a', expect.any(AbortSignal), 'desktop')
+  await act(() => button(file.path).click())
+  expect(chatInput().value).toBe('分析 @"src/a b.ts" ')
+  expect(button(file.path)).toBeUndefined()
+  await act(() => editMessage('再看 @test'))
+  await act(async () => vi.waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(2)))
+  const key = (name: string, isComposing = false) => {
+    chatInput().dispatchEvent(new KeyboardEvent('keydown', { key: name, isComposing, bubbles: true, cancelable: true }))
+  }
+  await act(() => key('Enter', true))
+  expect(chatInput().value).toBe('再看 @test')
+  await act(() => key('ArrowDown'))
+  await act(() => key('Enter'))
+  expect(chatInput().value).toBe('再看 @test/a.ts ')
+  expect(send).not.toHaveBeenCalled()
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledWith('再看 @test/a.ts ', undefined, expect.any(Function))
+})
+
+it('退到终端时取消文件查找，未支持的命令保留草稿并提供终端入口', async () => {
+  const send = vi.fn()
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  vi.mocked(suggestFiles).mockResolvedValue([])
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('@tmp'))
+  await act(async () => vi.waitFor(() => expect(suggestFiles).toHaveBeenCalledOnce()))
+  expect(host.textContent).toContain('没有匹配的文件')
+  const signal = vi.mocked(suggestFiles).mock.calls[0]![2]
+  await act(() => button('终端').click())
+  expect(signal?.aborted).toBe(true)
+  await act(() => button('聊天').click())
+  await act(() => editMessage('/unknown'))
+  expect(button('发送').disabled).toBe(true)
+  expect(host.textContent).toContain('请在终端中输入命令。')
+  await act(() => button('转到终端').click())
+  expect(chatInput().value).toBe('/unknown')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('迟到的回执只清除原草稿，不影响重新输入的相同内容', async () => {
+  const send = vi.fn().mockResolvedValue(false)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('旧草稿'))
+  await act(() => button('发送').click())
+  expect(chatInput().value).toBe('旧草稿')
+  await act(() => send.mock.calls[0]![2]())
+  expect(chatInput().value).toBe('')
+  await act(() => editMessage('第二条'))
+  await act(() => button('发送').click())
+  await act(() => editMessage('新的草稿'))
+  await act(() => editMessage('第二条'))
+  await act(() => send.mock.calls[1]![2]())
+  expect(chatInput().value).toBe('第二条')
+  expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('引用斜杠命令时使用聊天引文格式，不调用终端命令', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => ({
+      start: () => push({ ...state, items: [{ ...state.items[0]!, text: '/permissions' }] }),
+      send, dispose() {},
+    }))
+    await mount('chat')
+    flushXterm()
+    await act(() => button('消息操作').click())
+    await act(() => button('引用到对话').click())
+    expect(chatInput().value).toBe('> /permissions')
+    expect(send).not.toHaveBeenCalled()
+    await act(() => button('发送').click())
+    expect(send).toHaveBeenCalledWith('> /permissions', undefined, expect.any(Function))
+    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+  } finally {
+    for (const method of methods) Reflect.deleteProperty(dialog, method)
+  }
 })

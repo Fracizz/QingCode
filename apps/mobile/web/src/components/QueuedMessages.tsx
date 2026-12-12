@@ -10,7 +10,7 @@ import { queuedInput, UNCONFIRMED_QUEUED_SEND, type QueuedSend } from '../queued
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { MODE_ICONS } from './AccessModePicker'
 import { Composer } from './Composer'
-import { Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
+import { Badge, Button, Dialog, LoadingIcon, Note, NoteClose, SheetAction, useNoticeDismissal } from './ui'
 
 const newChatActions = [
   { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus },
@@ -54,6 +54,8 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       unlock.current?.()
     }
   }, [])
+  const first = queue?.[0]
+  const errorNote = useNoticeDismissal(first?.error ? first.id + ':' + first.error : null)
   if (!queue?.length) return null
 
   async function reserveForEdit(id: string): Promise<boolean> {
@@ -122,7 +124,6 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
     }
   }
 
-  const first = queue[0]
   const restoreArchived = AGENT_CAPABILITIES[agent].archive && isArchivedThreadError(first?.error)
   const edited = queue.find((item) => item.id === edit?.id)
   const removedImages = edit?.initialImages.filter((image) => !edit.images.includes(image)).map(({ index }) => index) ?? []
@@ -190,11 +191,12 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
         </summary>
         {first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
-            <span className="min-w-0 flex-1 wrap-anywhere" role="status">
+            {!errorNote.hidden && <span className="min-w-0 flex-1 wrap-anywhere" role="status">
               {restoreArchived ? t('对话已归档') : translateMessage(describeThreadError(first.error))}
-            </span>
+            </span>}
             <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || !canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
+            {!errorNote.hidden && <NoteClose onClose={errorNote.dismiss} />}
           </div>
         )}
         <ul className="qn-scroll qn-queue-list" aria-label={t('待发送的消息')}>
