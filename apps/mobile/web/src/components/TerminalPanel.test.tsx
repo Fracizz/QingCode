@@ -234,7 +234,7 @@ it.each([
   }
 })
 
-it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', async () => {
+it('切换和管理列表左滑后点按直接关闭，批量与全部关闭仍需确认', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialog = mockDialog()
@@ -246,17 +246,34 @@ it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', a
     backend: 'python', supportsResize: false, alive: true, lastSeq: 0,
     cols: 80, rows: 20, startedAt: 1,
   }
-  let tabs = [1, 2, 3, 4].map((index) => ({ ...base, termId: `t${index}`, startedAt: index }))
+  let fail = false
+  let tabs = [1, 2, 3, 4, 5].map((index) => ({ ...base, termId: `t${index}`, startedAt: index }))
   const request = vi.mocked(projectRpc).mockImplementation(async (_project, method, params) => {
     if (method === 'mobile.term.list') return { terminals: [...tabs] }
     if (method === 'mobile.term.close') {
+      if (fail) throw new Error('网络异常')
       tabs = tabs.filter((item) => item.termId !== params?.termId)
       return {}
     }
     if (method === 'mobile.term.attach') return { ...tabs.find((item) => item.termId === params?.termId)!, mode: 'replay', chunks: [] }
     return {}
   })
-  const host = document.createElement('div')
+  const host = document.body.appendChild(document.createElement('div'))
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  const close = () => host.querySelector<HTMLButtonElement>('.qn-terminal-option-close')
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: close })
+  const rows = () => host.querySelectorAll<HTMLButtonElement>('.qn-terminal-option > button:first-child')
+  function pointer(row: HTMLButtonElement, type: string, x: number, y: number) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y })
+    Object.assign(event, { pointerType: 'touch', pointerId: 1, isPrimary: true })
+    row.dispatchEvent(event)
+  }
+  const swipe = (row: HTMLButtonElement, dx: number, dy = 0) => act(() => {
+    pointer(row, 'pointerdown', 160, 50)
+    pointer(row, 'pointermove', 160 + dx, 50 + dy)
+    pointer(row, 'pointerup', 160 + dx, 50 + dy)
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  })
   const root = createRoot(host)
   const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === text)!
   const closed = () => request.mock.calls.filter(([, method]) => method === 'mobile.term.close').map(([, , params]) => params?.termId)
@@ -268,37 +285,66 @@ it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', a
       root.render(<TerminalPanel project={project} onClose={() => {}} />)
     })
     await openSwitch()
-    // 行内关闭先弹确认，取消后回到列表且不发请求。
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 2"]')!.click())
-    expect(host.textContent).toContain('关闭会终止「sh 2」。')
-    await act(() => button('取消').click())
+    expect(close()).toBeNull()
+    await swipe(rows()[1]!, -20, 75)
+    expect(close()).toBeNull()
+    await swipe(rows()[1]!, -85)
+    expect(close()?.getAttribute('aria-label')).toBe('关闭 sh 2')
+    await swipe(rows()[1]!, 85)
+    expect(close()).toBeNull()
+    await swipe(rows()[0]!, -85)
+    await swipe(rows()[1]!, -85)
+    expect(host.querySelectorAll('.qn-terminal-option-close')).toHaveLength(1)
+    expect(rows()[0]?.getAttribute('aria-pressed')).toBe('true')
     expect(closed()).toEqual([])
-    expect(host.querySelectorAll('dialog button[aria-pressed]')).toHaveLength(4)
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 sh 2"]')!.click())
-    await act(() => button('关闭').click())
+    const action = close()!
+    await swipe(action, 0, 80)
+    expect(closed()).toEqual([])
+    await act(() => {
+      pointer(action, 'pointerdown', 250, 50)
+      pointer(action, 'pointerup', 250, 50)
+    })
+    // WebView 在行已经移除后才补发 click，不能切到补位的下一行。
+    await act(() => { rows()[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
     expect(closed()).toEqual(['t2'])
-    expect(host.querySelectorAll('dialog button[aria-pressed]')).toHaveLength(3)
+    expect(rows()).toHaveLength(4)
+    expect(host.textContent).not.toContain('关闭会终止')
 
-    // 管理模式勾选两项后批量关闭。
+    // 管理中左滑不会勾选。失败保留该行，重试只关闭目标终端。
     await act(() => button('管理').click())
+    await swipe(rows()[0]!, -90)
+    expect(rows()[0]?.getAttribute('aria-checked')).toBe('false')
+    fail = true
+    await act(() => close()!.click())
+    expect(rows()).toHaveLength(4)
+    expect(host.querySelector('dialog')?.textContent).toContain('网络异常')
+    fail = false
+    await act(() => close()!.click())
+    expect(closed()).toEqual(['t2', 't1', 't1'])
+    expect(rows()).toHaveLength(3)
+    expect(host.querySelector('dialog')?.textContent).not.toContain('网络异常')
+
     const boxes = [...host.querySelectorAll<HTMLButtonElement>('dialog button[role="checkbox"]')]
     await act(() => boxes[0]!.click())
     await act(() => boxes[1]!.click())
     await act(() => button('关闭所选（2）').click())
     expect(host.textContent).toContain('关闭 2 个终端')
     await act(() => button('关闭').click())
-    expect(closed()).toEqual(['t2', 't1', 't3'])
+    expect(closed().slice(-2)).toEqual(['t3', 't4'])
     expect(host.querySelector('dialog')).toBeNull()
 
     // 只剩一个时列表不再显示全部关闭；再开一个后可全部关闭。
-    tabs.push({ ...base, termId: 't5', startedAt: 5 })
+    tabs.push({ ...base, termId: 't6', startedAt: 6 })
     await openSwitch()
     await act(() => button('全部关闭').click())
     await act(() => button('关闭').click())
-    expect(closed().slice(3).sort()).toEqual(['t4', 't5'])
+    expect(closed().slice(-2).sort()).toEqual(['t5', 't6'])
     expect(host.textContent).toContain('该项目还没有手机终端。')
   } finally {
     await act(() => root.unmount())
+    host.remove()
+    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest)
+    else Reflect.deleteProperty(document, 'elementFromPoint')
     useApp.setState(initial, true)
     request.mockReset()
     localStorage.clear()
@@ -358,5 +404,30 @@ it.each(['claude', 'codex', 'pi'] as const)('全屏 %s 胶囊保留翻页，只�
     localStorage.clear()
     vi.unstubAllGlobals()
     restoreDialog()
+  }
+})
+
+it('接回新对话时原终端已关闭，不打开其他终端或重新启动 CLI', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useApp.getState()
+  const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const request = vi.mocked(projectRpc).mockResolvedValue({ terminals: [
+    { termId: 'other', alive: true, shell: '/bin/sh', startedAt: 1 },
+  ] })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true })
+      root.render(<TerminalPanel project={project} focus="closed" onClose={() => {}} />)
+    })
+    expect(host.textContent).toContain('终端已退出')
+    expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(previous, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
   }
 })

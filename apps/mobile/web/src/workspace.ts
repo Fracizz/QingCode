@@ -125,7 +125,7 @@ export async function readCachedWorkspaceProject(conn: Pick<Connection, 'id' | '
   return projects.find((project) => project.targetId === targetId && project.id === projectId)
 }
 
-function persistWorkspace() {
+function persistWorkspace(onError?: () => void) {
   const gateway = getGateway()
   const read = storageRead
   // 先合并旧缓存，避免启动阶段的第一次刷新覆盖其他电脑的历史。
@@ -147,7 +147,7 @@ function persistWorkspace() {
       }]
     }))
     await gateway.storageSet(STORE_KEY, JSON.stringify(stored))
-  }).catch(() => undefined)
+  }).catch(() => onError?.())
 }
 
 async function refreshWorkspaceSessions(connection: Connection, items: Project[], refreshSettings: boolean, agent?: AgentKind): Promise<void> {
@@ -215,13 +215,54 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 }))
 
-export function setWorkspaceSortByRecentUpdate(desktopId: string, enabled: boolean): void {
-  if (useApp.getState().activeId !== desktopId || useWorkspace.getState().sortByRecentUpdate[desktopId] === enabled) return
-  useWorkspace.setState(({ sortByRecentUpdate, recentProjectRecency }) => ({
-    sortByRecentUpdate: { ...sortByRecentUpdate, [desktopId]: enabled },
-    recentProjectRecency: { ...recentProjectRecency, [desktopId]: undefined },
+// 排序选择需要在离开页面前同步落盘，不能排在整份工作台缓存的异步写入之后。
+// 只保存模式和项目 ID 对应的时间，原工作台快照仍用于兼容旧版和本地存储不可用的情况。
+const sortKey = ({ id, fp }: Connection) => 'qn.mobile.workspaceSort:' + JSON.stringify([id, fp])
+
+function updateWorkspaceSort(desktopId: string, enabled: boolean, recency?: ReadonlyMap<string, number>) {
+  useWorkspace.setState((state) => ({
+    sortByRecentUpdate: { ...state.sortByRecentUpdate, [desktopId]: enabled },
+    recentProjectRecency: { ...state.recentProjectRecency, [desktopId]: recency },
   }))
-  persistWorkspace()
+}
+
+function restoreWorkspaceSort(connection: Connection) {
+  let raw: string | null
+  try { raw = localStorage.getItem(sortKey(connection)) } catch { return }
+  const saved = parseStoredRecord(raw)
+  const enabled = saved.sortByRecentUpdate
+  if (typeof enabled === 'boolean') {
+    updateWorkspaceSort(connection.id, enabled, enabled ? parseProjectRecency(saved.recentProjectRecency) : undefined)
+  }
+}
+
+function clearWorkspaceSort(connection: Connection) {
+  try { localStorage.removeItem(sortKey(connection)) } catch { /* 存储不可用。 */ }
+}
+
+function applyWorkspaceSort(desktopId: string, enabled: boolean, recency?: ReadonlyMap<string, number>) {
+  updateWorkspaceSort(desktopId, enabled, recency)
+  const connection = useApp.getState().connections.find((item) => item.id === desktopId)
+  let saved = false
+  if (connection) {
+    try {
+      localStorage.setItem(sortKey(connection), JSON.stringify({
+        sortByRecentUpdate: enabled, recentProjectRecency: recency && [...recency],
+      }))
+      saved = true
+    } catch {
+      // 写入失败时不能让旧选择在下次启动时覆盖工作台缓存。
+      clearWorkspaceSort(connection)
+    }
+  }
+  persistWorkspace(saved ? undefined : () => {
+    if (useApp.getState().activeId === desktopId) toast(t('无法保存到本机存储，重启后可能恢复到上次保存值。'), { tone: 'warn' })
+  })
+}
+
+export function setWorkspaceSortByRecentUpdate(desktopId: string, enabled: boolean, latest?: ReadonlyMap<string, number>): void {
+  if (useApp.getState().activeId !== desktopId || useWorkspace.getState().sortByRecentUpdate[desktopId] === enabled) return
+  applyWorkspaceSort(desktopId, enabled, enabled ? latest : undefined)
 }
 
 export function refreshWorkspaceProjectOrder(desktopId: string, latest?: ReadonlyMap<string, number>): void {
@@ -232,8 +273,7 @@ export function refreshWorkspaceProjectOrder(desktopId: string, latest?: Readonl
     visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads),
     projects[desktopId]?.items ?? [],
   )
-  useWorkspace.setState(({ recentProjectRecency }) => ({ recentProjectRecency: { ...recentProjectRecency, [desktopId]: recency } }))
-  persistWorkspace()
+  applyWorkspaceSort(desktopId, true, recency)
 }
 
 function changePreferences(desktopId: string, change: (current: WorkspacePreferences) => WorkspacePreferences): void {
@@ -335,6 +375,7 @@ export function startWorkspaceObserver(): () => void {
   let stop = false
   const removedDesktops = new Set<string>()
   const cachedFingerprints = new Map<string, string>()
+  for (const connection of useApp.getState().connections) restoreWorkspaceSort(connection)
   storageRead = getGateway().storageGet(STORE_KEY).then((raw) => {
     if (!raw || stop) return
     const app = useApp.getState()
@@ -568,6 +609,7 @@ export function startWorkspaceObserver(): () => void {
     if (now.connections !== before.connections) {
       // 重新配对换了证书指纹时，旧缓存可能属于另一台电脑，与草稿、队列一样不能带过去。
       const removed = before.connections.filter((item) => !now.connections.some((connection) => connection.id === item.id && connection.fp === item.fp))
+      for (const connection of removed) clearWorkspaceSort(connection)
       const stale = now.connections.filter(({ id, fp }) => cachedFingerprints.has(id) && cachedFingerprints.get(id) !== fp)
       if (removed.length || stale.length) {
         useWorkspace.setState((state) => {
@@ -588,6 +630,10 @@ export function startWorkspaceObserver(): () => void {
           return { threads, projects, preferences, sortByRecentUpdate, recentProjectRecency }
         })
         persistWorkspace()
+      }
+      // 冷启动时连接列表和工作台并行读取，连接信息可能晚于旧的工作台快照到达。
+      for (const connection of now.connections) {
+        if (!before.connections.some(({ id, fp }) => id === connection.id && fp === connection.fp)) restoreWorkspaceSort(connection)
       }
     }
 
@@ -684,6 +730,14 @@ export async function showWorkspaceProject(project: Project): Promise<void> {
 export async function openWorkspaceThread(thread: WorkspaceThread, project: Project): Promise<boolean> {
   const app = useApp.getState()
   if (!app.activeId) return false
+  if (thread.terminalOnlyId) {
+    // 还没有可供 CLI 续接的历史，终端消失后不能按会话 ID 再启动一次。
+    const link = terminalLinkOf(useAgentTerminals.getState(), app.activeId, project.targetId, project.id, thread.agent, thread.id)
+    if (link?.termId !== thread.terminalOnlyId || !canContinueInTerminal(app.agentSettings, thread.agent, false)) return false
+    app.cancelPendingNavigation()
+    focusTerminal(app.activeId, project, link.termId)
+    return true
+  }
   if (!thread.localDraftId) {
     if (!mobileChatEnabled(app.agentSettings, project.targetId, thread.agent)) {
       if (!canContinueInTerminal(app.agentSettings, thread.agent, false)) {

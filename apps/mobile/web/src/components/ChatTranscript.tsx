@@ -9,7 +9,7 @@ import type { AgentKind } from '../types'
 import { ApprovalCard } from './ApprovalCard'
 import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
 import { UserInputCard } from './UserInputCard'
-import { NoteClose, ThinkingIndicator, useNoticeDismissal } from './ui'
+import { NoteClose, ReplyProgress, useNoticeDismissal } from './ui'
 
 type TimelineEntry = ReturnType<typeof chatTimeline>[number]
 
@@ -108,9 +108,7 @@ export function ChatTranscript({
         )
       })}
     </FileActionsContext.Provider>
-    {progress && (
-      <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{progress}</div>
-    )}
+    {progress && <ReplyProgress text={progress} />}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
     {(turnError || retry) && <TurnErrorCard key={`error:${chatKey}`} message={turnError} retrying={view?.status === 'running'} retry={retry} />}

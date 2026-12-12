@@ -14,7 +14,7 @@ import { groupTurns } from './turnGroups'
 import { terminalHistory, type TerminalHistory } from './terminalHistory'
 import { terminalTranscriptItems } from './terminalTranscript'
 import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery'
-import { terminalCommandPicker, terminalCommandResult, terminalEffortLevels, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
+import { isEffortRedrawing, terminalCommandPicker, terminalCommandResult, terminalEffortLevels, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
 import { terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
@@ -27,6 +27,7 @@ export type TerminalChatRpc = {
   input(params: TerminalChatInputParams): Promise<TerminalChatInputResult>
 }
 export type TerminalChatState = {
+  tokenUsage?: TerminalChatReadResult['tokenUsage']
   skills?: readonly TerminalChatSkill[]
   skillsLoading?: boolean
   subagents?: TerminalSubagent[]
@@ -346,6 +347,8 @@ export function createTerminalChat(
           update({ delivery: result })
         }
       }
+      let tokenUsage = state.tokenUsage
+      if (page.reset || (!earlier && (!after || page.tokenUsage !== undefined))) tokenUsage = page.tokenUsage
       let items = state.items
       let subagents = state.subagents
       if (!page.unavailable) {
@@ -416,7 +419,7 @@ export function createTerminalChat(
           (!working && page.status.state !== 'done'))) pauseQueue()
       update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
-        commandNotice: modelNotice?.text, effort, canQueue, items, subagents, model: page.model,
+        commandNotice: modelNotice?.text, effort, canQueue, items, tokenUsage, subagents, model: page.model,
         canSteer: canLive && !!page.steer, canInsert: canLive && !!page.insert,
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
         ...(includeSkills ? { skills: page.skills } : {}),
@@ -528,6 +531,8 @@ export function createTerminalChat(
         const lines = screen()
         if (!lines) continue
         const next = terminalCommandPicker(lines, active.command, active.effortTarget)
+        // 手机可能先收到新档位，再收到折行费用说明的擦除。方向键后只等完整面板，不补发按键。
+        if (!next && (action === 'effortLeft' || action === 'effortRight') && isEffortRedrawing(lines)) continue
         if (!next && claudePrompt(lines) !== '') throw new Error()
         if (!next && active.effortTarget && action !== 'cancelPicker') {
           // 退回输入框本身不代表保存成功。只认本次命令回执，终端太矮时核对输入框旁的真实档位。

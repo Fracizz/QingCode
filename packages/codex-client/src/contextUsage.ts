@@ -1,6 +1,7 @@
 import { getLocale, t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { ItemView, ThreadView } from './conversation'
+import type { TerminalChatState } from './terminalChat'
 
 export type ContextUsage = { percent: number; used: number; window: number }
 
@@ -43,7 +44,7 @@ function usageRows(snapshot?: UsageReport) {
     ? [] : [{ label, count, included }])
 }
 
-export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView) {
+export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView, terminal?: TerminalChatState) {
   const usage = contextUsage(value)
   const report = typeof value === 'object' && value !== null
     ? value as { last?: UsageReport; total?: UsageReport; estimated?: unknown }
@@ -76,7 +77,7 @@ export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: T
     recent,
     session: sessionTokens === null ? null : { title: t('对话累计用量'), tokens: sessionTokens, rows: usageRows(session),
       estimatedCost: sessionCost === null ? null : formatEstimatedUsd(sessionCost) },
-    tools: thread ? turnToolUsage(thread) : null,
+    tools: terminal ? terminalToolUsage(terminal) : thread ? turnToolUsage(thread) : null,
   }
 }
 
@@ -106,10 +107,19 @@ function turnToolUsage(thread: ThreadView) {
   if (!turn?.itemIds.length) return null
   // 只统计这一轮实际收到的调用条目，重放、结束通知与子代理状态更新不重复计数。
   const ids = new Set(turn.itemIds)
+  return toolUsage(thread.items.filter((item) => ids.delete(item.id)), !!activeId)
+}
+
+function terminalToolUsage({ items, working, blocked }: TerminalChatState) {
+  // 终端没有结构化轮次 ID。历史页没有读到本轮提问时不显示不完整的计数。
+  const start = items.findLastIndex((item) => item.kind === 'user')
+  return start < 0 ? null : toolUsage(items.slice(start + 1), working || blocked)
+}
+
+function toolUsage(items: ItemView[], active: boolean) {
   const counts = new Map<string, number>()
   let total = 0
-  for (const item of thread.items) {
-    if (!ids.delete(item.id)) continue
+  for (const item of items) {
     const name = toolName(item)
     if (!name) continue
     counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -123,7 +133,7 @@ function turnToolUsage(thread: ThreadView) {
     const count = total - visible.reduce((shown, row) => shown + row.count, 0)
     visible.push({ label: t('其余工具'), count })
   }
-  return { title: activeId ? t('本轮工具调用') : t('最近一轮工具调用'), total, rows: visible }
+  return { title: active ? t('本轮工具调用') : t('最近一轮工具调用'), total, rows: visible }
 }
 
 export function formatTokenCount(value: number): string {

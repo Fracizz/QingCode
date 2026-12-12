@@ -88,6 +88,29 @@ describe('Claude 终端历史', () => {
     ])
   })
 
+  it('用量只取最近的主会话请求，压缩后清空，历史页不覆盖读数', async () => {
+    const reply = (input: number, model = 'claude-sonnet-5-5') => ({
+      ...assistant(String(input), 'ok'), message: { model, content: 'ok', usage: {
+        input_tokens: input, cache_read_input_tokens: 100, cache_creation_input_tokens: 50, output_tokens: 20,
+      } },
+    })
+    await writeFile(file, jsonl(reply(1), ...Array.from({ length: 101 }, (_, i) => user(String(i), 'a')),
+      reply(2), reply(30), { ...reply(3), isSidechain: true }, { ...reply(4), agentId: 'child' },
+      { ...reply(5), sessionId: OTHER }, reply(6, '<synthetic>'), reply(-1)))
+    const latest = await readTerminalTranscript(SESSION, config)
+    expect(latest.tokenUsage).toMatchObject({ estimated: true, modelContextWindow: 1_000_000,
+      last: { totalTokens: 200, inputTokens: 180, cachedInputTokens: 100, cacheWriteInputTokens: 50, outputTokens: 20 } })
+    expect((await readTerminalTranscript(SESSION, config, { before: latest.before })).tokenUsage).toBeUndefined()
+    await appendFile(file, jsonl(reply(10), { type: 'system', subtype: 'compact_boundary' }))
+    const compact = await readTerminalTranscript(SESSION, config, { after: latest.after })
+    expect(compact.tokenUsage).toBeNull()
+    expect((await readTerminalTranscript(SESSION, config)).tokenUsage).toBeNull()
+    await appendFile(file, jsonl(reply(1), reply(10, 'custom')))
+    const next = await readTerminalTranscript(SESSION, config, { after: compact.after })
+    expect(next.tokenUsage).toMatchObject({ modelContextWindow: null, last: { totalTokens: 180 } })
+    expect((await readTerminalTranscript(SESSION, config, { after: next.after })).tokenUsage).toBeUndefined()
+  })
+
   it('快照和增量只取主会话最后确认的模型，翻旧页不回退', async () => {
     const reply = (model: string) => ({ ...assistant(model, 'ok'), message: { model, content: 'ok' } })
     const timestamp = '2026-12-11T10:00:00.000Z'

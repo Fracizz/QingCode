@@ -30,15 +30,14 @@ function matchesRedraw(text: string, expected: string, maxMissing: number): bool
 
 // CLI 按光标位置局部重绘，空格常常由移列代替。只检查本次交互后输出的最后一个面板。
 // 完整屏幕由客户端 xterm 复核，daemon 也要独立核对预期面板，不能凭 sendId 盲发按键。
-function matchesPanel(stage: Stage, text: string, moved: boolean): boolean {
-  const panel = text.split(/▔+|─{8,}(?=Ef|Sw|Ch)/u).at(-1)!
+function matchesPanel(stage: Stage, panel: string, moved: boolean): boolean {
   if (stage === 'effort') {
     // 终端会跳过与原屏相同的字符，宽屏用滑块、窄屏用当前档位与底栏交叉核对。
     const slider = panel.includes('▲') && (panel.includes('Smarter') || panel.includes('mediumhigh'))
     const single = /(?:‹(?:medium|high|xhigh|max)|low›)/u.test(panel)
     // Max 会另起几行提示，来回切换时 CLI 可能保留原底栏的整个方向键提示。
     const hints = /(?:←\/→toadjust|Mayuseexcessivetokens|tabtotoggle)/u.test(panel) ||
-      (moved && panel.includes('only·enterto'))
+      (moved && (panel.includes('only·enterto') || matchesNarrowFooter(panel)))
     const footer = panel.slice(panel.lastIndexOf('·') + 1)
     return (slider || single) && /^Ef{1,2}ort?/u.test(panel) && !panel.includes('❯') && hints &&
       (panel.endsWith('tocancel') || (footer.endsWith('l') && matchesRedraw(footer, 'esctocancel', 4)))
@@ -58,6 +57,17 @@ const defaultHint = 'Thedefaulteffortforthismodel'
 const maxHint = 'Mayuseexcessivetokensresultinginlongresponsetimesoroverthinking.Usesparinglyforthehardesttasks.'
 const normalFooter = 'stousethissessiononly·entertosave·esctocancel'
 const maxFooter = 'entertousethissessiononly·esctocancel'
+
+// 窄屏切出最高档时方向键行可能完全不重绘，费用与底栏各自复用上一帧的同位字符。
+function matchesEstimate(text: string): boolean {
+  return ['low', 'medium', 'high', 'xhigh', 'max'].some((level) =>
+    matchesRedraw(text, 'theestimatedcostof' + level + '(thedefault)', 5))
+}
+
+function matchesNarrowFooter(panel: string): boolean {
+  const parts = /^Ef{1,2}ort?‹(?:medium|high|xhigh)›~\d+(?:\.\d+)?[x×]([a-z]+\([a-z]+\))([a-z·]+)$/u.exec(panel)
+  return !!parts && matchesEstimate(parts[1]!) && matchesRedraw(parts[2]!, normalFooter, 9)
+}
 
 function matchesEffortMove(text: string, showsEstimate: boolean): boolean {
   const marker = /^(?:─*▲─*(?:lowmedium|mediumhigh|highxhigh|xhighmax)?|‹(?:medium|high|xhigh|x)?›?|(?:low|medium|high|xhigh)›)/u.exec(text)
@@ -102,11 +112,14 @@ export class CommandPicker {
     if (this.stage === 'effort') {
       text = text.replace(/^(?:max|[xhig\x08])+(?=─*▲|‹)/u, '').replace(/(?<=[\dl])(?:max|[xhig\x08])+$/u, '')
     }
+    const panel = text.split(/▔+|─{8,}(?=Ef|Sw|Ch)/u).at(-1)!
     if (!this.moved || !matchesEffortMove(text, this.showsEstimate)) {
-      if (!matchesPanel(this.stage, text, this.moved)) return
+      if (!matchesPanel(this.stage, panel, this.moved)) return
       this.showsEstimate = false
     }
-    if (this.stage === 'effort' && text.includes('theestimatedcostof')) this.showsEstimate = true
+    // 下一次移动可能只输出倍率差值。只从当前面板中已核对过的费用说明记录这一能力。
+    const estimate = /~\d+(?:\.\d+)?[x×]([a-z]+\([a-z]+\))/u.exec(panel)
+    if (this.stage === 'effort' && estimate && matchesEstimate(estimate[1]!)) this.showsEstimate = true
     if (action === 'confirmSwitch' && this.stage === 'effort') return
     if (action.startsWith('effort') && this.stage !== 'effort') return
     const bytes = Buffer.from(keys[action])

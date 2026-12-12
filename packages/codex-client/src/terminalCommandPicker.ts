@@ -26,12 +26,21 @@ function effortLevel(body: string[]): string | undefined {
   }
 }
 
+function pickerBody(lines: string[]): string[] {
+  const border = lines.findLastIndex((line) => /^(?:▔{8,}|─{8,})$/u.test(line.trim()))
+  return border < 0 ? [] : lines.slice(border + 1).filter((line) => line.trim())
+}
+
+/** 仅决定能否等下一帧，不能据此发送按键。 */
+export function isEffortRedrawing(lines: string[]): boolean {
+  const body = pickerBody(lines)
+  return body[0]?.trim() === 'Effort' && !body.some((line) => line.includes('❯'))
+}
+
 /** 只接受屏幕末尾完整的原生面板。确认框须同时核对标题、代价说明、选中项和退出说明。 */
 export function terminalCommandPicker(lines: string[] | null, command: string, effortTarget?: string): TerminalCommandPicker | undefined {
   if (!lines) return
-  const border = lines.findLastIndex((line) => /^(?:▔{8,}|─{8,})$/u.test(line.trim()))
-  if (border < 0) return
-  const body = lines.slice(border + 1).filter((line) => line.trim())
+  const body = pickerBody(lines)
   const effort = command === '/effort'
   if (effort && body[0]?.trim() === 'Effort') {
     const selected = effortLevel(body)

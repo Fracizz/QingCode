@@ -1,12 +1,13 @@
-import { t } from '@qn/codex-client'
+import { sortProjectsByRecency, t } from '@qn/codex-client'
 import { useId, useMemo, useRef, useState } from 'react'
+import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { isAgentKind } from '../agents'
 import { draftKey } from '../state'
 import { useApp, type AppState } from '../store'
 import type { Project, Target } from '../types'
 import {
   applyGroupOrder, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
-  useWorkspace, useWorkspacePreferences, visibleWorkspaceThreads, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
+  useWorkspace, useWorkspacePreferences, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
   type WorkspaceThread,
 } from '../workspace'
 import { SearchField } from './SearchField'
@@ -19,7 +20,6 @@ const emptyThreads: WorkspaceThread[] = []
 
 export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClose: () => void }) {
   const activeId = useApp((s) => s.activeId)
-  const archived = useApp((s) => s.archivedThreads)
   const targetId = useApp((s) => s.selectedTargetId)
   const projectId = useApp((s) => s.selectedProjectId)
   const threadId = useApp((s) => s.selectedThreadId)
@@ -34,6 +34,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const recentThreads = useWorkspace((s) => activeId ? s.threads[activeId] : undefined) ?? emptyThreads
   const allProjects = useWorkspace((s) => activeId ? s.projects[activeId]?.items : undefined)
   const preferences = useWorkspacePreferences()
+  const appliedRecency = useWorkspace((s) => activeId && s.sortByRecentUpdate[activeId] ? s.recentProjectRecency[activeId] : undefined)
   const [scope, setScope] = useState<'project' | 'all'>('all')
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
@@ -46,7 +47,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
     .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects, targets])
   const currentProject = filterWorkspaceTargets(currentProjects, targets)
     .find((project) => project.id === projectId && project.targetId === targetId)
-  const groups = useMemo(() => {
+  const { threads, projects } = useMemo(() => {
     const cached = new Map(recentThreads.map((thread) => [workspaceThreadKey(thread), thread]))
     if (targetId && projectId) {
       for (const thread of currentThreads) {
@@ -83,13 +84,17 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
       const projectKey = workspaceProjectKey(project)
       if (!groupProjects.has(projectKey)) groupProjects.set(projectKey, project)
     }
-    const candidates = [...cached.values()].filter((thread) => scope === 'all'
+    return { threads: [...cached.values()], projects: filterWorkspaceTargets([...groupProjects.values()], targets) }
+  }, [recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, draftKeys, fingerprint, desktopDrafts, targets])
+  const visible = useVisibleWorkspaceThreads(threads, projects, true)
+  const groups = useMemo(() => {
+    const candidates = visible.filter((thread) => scope === 'all'
       || (thread.targetId === targetId && thread.projectId === projectId))
-    const grouped = groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived),
-      filterWorkspaceTargets([...groupProjects.values()], targets), query, preferences)
+    const grouped = groupWorkspaceThreads(candidates, projects, query, preferences)
     const order = stickyGroupOrder(grouped.map(workspaceGroupKey), preferences?.groupOrder ?? [])
-    return applyGroupOrder(grouped, pinnedFirst(order, preferences?.pinnedProjects, (key) => key))
-  }, [scope, recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, archived, draftKeys, fingerprint, desktopDrafts, query, preferences, targets])
+    const manual = applyGroupOrder(grouped, pinnedFirst(order, preferences?.pinnedProjects, (key) => key))
+    return appliedRecency ? sortProjectsByRecency(manual, appliedRecency, preferences?.pinnedProjects ?? [], workspaceGroupKey) : manual
+  }, [scope, visible, projects, targetId, projectId, query, preferences, appliedRecency])
 
   function close() {
     const state = useApp.getState()

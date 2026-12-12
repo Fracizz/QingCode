@@ -3,15 +3,17 @@ import { Check, Copy, MoreHorizontal, Split } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { copyText } from '../lib/clipboard'
 import { markdownToPlainText } from '../lib/markdown'
-import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from './primitives'
 import { IconButton } from './ui'
 
 /** 回复下方的操作条：平时半隐，悬停消息时显出（参考 Codex），避免每条回复都挂一排按钮。 */
 export function MessageActions({
   markdown,
+  model,
   onContinue,
 }: {
   markdown: string
+  model?: string
   onContinue?: () => void
 }) {
   const [feedback, setFeedback] = useState<{ ok: boolean; label: string } | null>(null)
@@ -42,6 +44,7 @@ export function MessageActions({
           </IconButton>
         </MenuTrigger>
         <MenuContent className="qn-chat-float">
+          {model && <MenuLabel className="max-w-xs break-all text-qn-muted" dir="ltr">{t('回复模型：{model}', { model })}</MenuLabel>}
           <MenuItem icon={<Copy size={14} />} onSelect={() => void copy(markdownToPlainText(markdown), t('已复制纯文本'))}>
             {t('复制为纯文本')}
           </MenuItem>

@@ -36,8 +36,7 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
       <div className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
-      {!streaming && model && <div className="mt-1 break-all text-ui-xs text-qn-muted" dir="ltr">{model}</div>}
-      {!streaming && <MessageActions markdown={text} onContinue={onFork?.(id)} />}
+      {!streaming && <MessageActions markdown={text} model={model} onContinue={onFork?.(id)} />}
     </div>
   )
 }

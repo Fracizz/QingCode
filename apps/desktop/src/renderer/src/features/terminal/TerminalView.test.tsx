@@ -329,6 +329,14 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(raw.closest('[inert]')).not.toBeNull()
     expect(document.activeElement).toBe(input())
     await act(() => chat.state?.(state))
+    expect(button('查看对话用量')).toBeUndefined()
+    await act(() => chat.state?.({ ...state, tokenUsage: { estimated: true, modelContextWindow: 200_000,
+      last: { totalTokens: 8000, inputTokens: 7000, outputTokens: 1000, cachedInputTokens: 400, cacheWriteInputTokens: 100 } } }))
+    await press('上下文已用 4%')
+    const usage = document.querySelector('[role="dialog"]')!
+    expect(usage.textContent).toContain('其中缓存写入')
+    expect(usage.textContent).toContain('估算')
+    await act(() => usage.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
     expect(host.querySelector('strong')?.textContent).toBe('Markdown')
     await press('查看更早消息')
     expect(chat.earlier).toHaveBeenCalledOnce()

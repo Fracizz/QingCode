@@ -68,6 +68,8 @@ export type AgentCapabilities = {
   terminalChatEvents?: boolean
   /** 已绑定会话可按需返回用户发出的内嵌图片。 */
   terminalChatImages?: boolean
+  /** 聊天视图可读取主会话最近一次调用的上下文用量。 */
+  terminalChatUsage?: boolean
   terminalChatSkills?: boolean
   terminalDeliveryCheck?: boolean
   terminalSubagents?: boolean
@@ -105,7 +107,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
-    terminalChatEvents: true, terminalChatImages: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
+    terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true,
     terminalPermissionCycle: true, terminalEffortPicker: true, terminalFastMode: true, terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalForkNameSince: '2.1.76',

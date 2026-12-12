@@ -17,6 +17,8 @@ export type WorkspaceThread = ThreadSummary & {
   projectId: string
   unread?: boolean
   localDraftId?: string
+  /** 尚无历史记录，只能接回这个终端。仅用于展示，不写入最近对话缓存。 */
+  terminalOnlyId?: string
 }
 type WorkspaceGroup = { project: Project; threads: WorkspaceThread[] }
 /** forked：手机创建的分支。Claude、pi 的列表不带分支来源，靠它在列表标记分支。 */

@@ -5,6 +5,29 @@ const projects = [{ id: 'project', targetId: 'local', path: '/work/demo' }]
 const request = { targetId: 'local', projectId: 'project' }
 
 describe('手机终端授权', () => {
+  it('批量发现仅返回本目标所选可见项目的活动终端聊天，不预热或订阅', async () => {
+    const mobile = new MobileTerminals()
+    const query = { targetId: 'local', projectIds: ['project', 'second', 'missing', 'hidden', 'remote'] }
+    const chat = { termId: 'chat', agent: { kind: 'claude', sessionId: 'session' }, cwd: '/work/demo', alive: true, terminalChat: true }
+    const invoke = vi.fn(async (method: string) => method === 'projects.list' ? [
+      ...projects, { id: 'second', targetId: 'local', path: '/work/second' },
+      { id: 'hidden', targetId: 'local', path: '/hidden', hidden: true },
+      { id: 'unselected', targetId: 'local', path: '/unselected' },
+      { id: 'remote', targetId: 'other', path: '/remote' },
+    ] : { terminals: [
+      { ...chat, args: ['--session-id', 'session'], urls: ['http://localhost'] }, { ...chat, alive: false }, { ...chat, agent: undefined }, { ...chat, terminalChat: false },
+      ...['hidden', 'remote', 'missing', 'unselected'].map((name) => ({ ...chat, cwd: '/' + name })),
+    ] })
+    await expect(mobile.run(invoke, 'a', 'mobile.term.list', query)).rejects.toMatchObject({ code: 'terminal_disabled' })
+    mobile.setEnabled(true)
+    expect(await mobile.run(invoke, 'a', 'mobile.term.list', query)).toEqual({ chats: [{ projectId: 'project', terminals: [chat] }] })
+    expect(invoke.mock.calls).toEqual([
+      ['projects.list', { targetId: 'local' }],
+      ['server.req', { targetId: 'local', method: 'term.list', params: {} }],
+    ])
+    expect(mobile.toDevice({ targetId: 'local', name: 'term.activity', payload: { termId: 'chat', busy: true } })).toBeNull()
+  })
+
   it('按设备与项目授权并只转发已接回的终端', async () => {
     const mobile = new MobileTerminals()
     const opened: Record<string, unknown>[] = []

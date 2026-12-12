@@ -237,6 +237,26 @@ describe('终端模型菜单', () => {
     f.chat.dispose()
   })
 
+  it('手机 45 列从高切到中，默认档说明分批重画时等完整面板再保存一次', async () => {
+    const narrow = (level: string, ...hint: string[]) => [
+      '▔'.repeat(45), '  Effort', '  ‹ ' + level + ' ›', ...hint, '  Ultracode  off', '  tab to toggle',
+      '  ←/→ to adjust · s to use this session ', '  only · enter to save · esc to cancel',
+    ]
+    const f = fixture('/effort', true, (at) => {
+      if (at === 2) return narrow('high', '~1.5x the estimated cost of medium (the', 'default)')
+      setTimeout(() => f.show(narrow('medium', 'The default effort for this model')), 160)
+      return narrow('medium', 'The default effort for this model', 'default)')
+    })
+    f.show(['● high · /effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await f.run(f.chat.setModelOption('reported', { effort: 'medium' }))).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit', 'effortLeft', 'effortSession'])
+    expect(f.state()).toMatchObject({ effort: 'high', error: null, picker: { kind: 'confirm', target: 'medium' } })
+    expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
+    expect(f.state().effort).toBe('medium')
+    f.chat.dispose()
+  })
+
   it('首次显示真实强度，切换后慢一拍的会话记录不覆盖本次回执', async () => {
     const f = fixture('/effort', true, estimatedSlider)
     f.show(['● high · /effort', ...prompt()])
@@ -281,6 +301,23 @@ describe('终端模型菜单', () => {
     f.page.revision = 'manual'
     expect(await f.run(selected)).toBe(false)
     expect(f.actions()).toEqual(['command', 'submit'])
+    f.chat.dispose()
+  })
+
+  it.each(['超时', '接管', '审批'])('移动后面板尚未重画完成，%s 时不再发键', async (reason) => {
+    const f = fixture()
+    await f.open()
+    const selected = f.chat.pickCommand('medium')
+    await vi.advanceTimersByTimeAsync(20)
+    f.show([border, 'Effort', '‹ medium ›', 'The default effort'])
+    await vi.advanceTimersByTimeAsync(150)
+    if (reason === '接管') f.page.revision = 'manual'
+    if (reason === '审批') f.page.status = { state: 'blocked', source: 'hook' }
+    if (reason !== '超时') f.show(slider(1))
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(await selected).toBe(false)
+    expect(f.actions()).toEqual(['command', 'submit', 'effortLeft'])
+    expect(f.state().effort).not.toBe('medium')
     f.chat.dispose()
   })
 

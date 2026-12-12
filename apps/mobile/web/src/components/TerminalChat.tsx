@@ -18,16 +18,19 @@ import {
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
 import { ArrowDown, ArrowUp, ImagePlus, Paperclip, Settings2, SquareTerminal, Square, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { readChatFont } from '../chatFont'
+import { terminalReplyProgress } from '../chatGroups'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { AccessOptionRow, AccessTrigger } from './AccessModePicker'
+import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import { MessageItem, ToolGroup, WorkGroup } from './MessageItem'
-import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
+import { Button, Dialog, Loading, LoadingIcon, Note, ReplyProgress, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 import { useFileSuggestions } from './useFileSuggestions'
 import { useTerminalCommands } from './useTerminalCommands'
@@ -39,7 +42,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, draft = emptyDraft, setDraft,
-  historyScope, historyEntries, closeHistory, onTerminal, onUnsupported, onFork, uploading, pickImages, pickFiles, enterSends,
+  historyScope, historyEntries, closeHistory, onTerminal, onUnsupported, onFork, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
 }: {
   historyScope: string
   historyEntries: readonly string[]
@@ -57,6 +60,7 @@ export function TerminalChat({
   onTerminal: () => void
   onUnsupported: () => void
   onFork?: () => void
+  onHistoryReady: (sessionId: string | undefined) => void
   uploading: boolean
   pickImages?: () => void
   pickFiles?: () => void
@@ -64,7 +68,10 @@ export function TerminalChat({
 }) {
   const { termId } = info
   const { id, targetId } = project
+  const [chatFont] = useState(readChatFont)
   const [state, setState] = useState<TerminalChatState | null>(null)
+  const hasUser = state?.history?.hasUser
+  useEffect(() => { onHistoryReady(hasUser ? sessionId : undefined) }, [hasUser, sessionId, onHistoryReady])
   const [action, setAction] = useState<'send' | 'stop' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [caret, setCaret] = useState<number | null>(null)
@@ -130,7 +137,9 @@ export function TerminalChat({
   const historyCursor = useMemo(() => hasEarlier ? { turns: firstId ?? sessionId } : null, [hasEarlier, firstId, sessionId])
   const blocked = state?.blocked || info.status?.state === 'blocked'
   const working = state?.working === true
-  const progress = ready && working && !blocked ? t('运行中') : null
+  const name = info.agent ? agentLabel(info.agent.kind) : undefined
+  const progress = ready && working && !blocked && !state.error && !state.loading && !state.panel && !state.preview && name
+    ? terminalReplyProgress(name, items, hasEarlier) : null
   const {
     scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError,
     updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry,
@@ -285,10 +294,10 @@ export function TerminalChat({
   }
   const terminalMessage = terminalStatusLabel(info.status)
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
-  const name = info.agent ? agentLabel(info.agent.kind) : undefined
 
   return (
-    <div ref={view} data-chat-find-scope="" className="qn-terminal-chat" inert={!visible} data-covered={visible ? undefined : ''}>
+    <div ref={view} data-chat-find-scope="" className="qn-terminal-chat qn-chat-surface"
+      style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible ? undefined : ''}>
       <ChatFind registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
         tools={visible && <>
           {state?.history?.hasUser && (onFork || history.rewind) &&
@@ -324,7 +333,7 @@ export function TerminalChat({
           </div>}
           {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
           {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}>
-            {progress && <Loading text={progress} />}
+            {progress && <ReplyProgress text={progress} />}
           </TerminalLive>}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
@@ -424,6 +433,7 @@ export function TerminalChat({
               }} />
             </div>
             <div className="qn-composer-actions">
+              {visible && state?.tokenUsage !== undefined && <ContextUsage agent="claude" terminal={state} tokenUsage={state.tokenUsage} />}
               {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>
                 <Paperclip size={18} aria-hidden />
               </Button>}

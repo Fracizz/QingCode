@@ -1,6 +1,6 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns2, Copy, CornerDownLeft, Eraser, FileDown, MessageSquarePlus, MessagesSquare, ScanText, Search, SquarePen, SquareTerminal, Workflow, X } from 'lucide-react'
+import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns2, Copy, CornerDownLeft, Eraser, FileDown, GitBranch, MessageSquarePlus, MessagesSquare, ScanText, Search, SquarePen, SquareTerminal, Workflow, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -86,6 +86,7 @@ export default function TerminalView({
   visible,
   focused = visible,
   onFocusPane,
+  onFork,
   actionsHost,
   status: statusSlot,
   welcome,
@@ -99,6 +100,7 @@ export default function TerminalView({
   focused?: boolean
   /** 用户点进这一块时通知面板切换当前块 */
   onFocusPane?: () => void
+  onFork?: () => void
   actionsHost: HTMLDivElement | null
   welcome?: WelcomeActions
   /** 单块显示时只在当前视图挂载一份目标状态，避免重复采样。 */
@@ -491,6 +493,7 @@ export default function TerminalView({
                 <ContextMenuItem icon={<ScanText size={14} />} onSelect={() => session.current?.selectAll()}>{t('全选')}</ContextMenuItem>
                 <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menu?.selection.trim()}
                   onSelect={() => { if (menu) keepActionFocus.current = quoteSelection(menu.selection) }}>{t('添加到对话')}</ContextMenuItem>
+                {onFork && <ContextMenuItem icon={<GitBranch size={14} />} onSelect={onFork}>{t('创建分支对话')}</ContextMenuItem>}
                 <ContextMenuItem icon={<SquarePen size={14} />} onSelect={() => {
                   keepActionFocus.current = true
                   // 有选中文字时一并带进长文本草稿，方便引用终端输出后补充说明。

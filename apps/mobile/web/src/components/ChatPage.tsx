@@ -1,12 +1,12 @@
 import { registerBackHandler } from '../workspace'
 import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
-import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
+import { ArrowDown, Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
+import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
 import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserViewport'
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
@@ -22,7 +22,7 @@ import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection } from '../store/chatState'
-import { chatTimeline, isChatVisible, replyPhase } from '../chatGroups'
+import { chatTimeline, isChatVisible, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
@@ -278,7 +278,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
-        : waiting ?? (waitingForTurnItems ? null : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) }))
+        : waiting ?? (waitingForTurnItems ? null : replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds))
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
@@ -482,7 +482,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ...(AGENT_CAPABILITIES[selectedAgent].sessionStoragePath ? [{ icon: FileText, label: t('复制对话存储路径'), disabled: copying,
       onClick: () => void copyConversation('storagePath') }] : []),
   ] : []
+  // 与桌面侧栏相同，Claude SDK 和 pi 在运行中从最近已结束的轮次分支。
+  const needsForkBoundary = selectedAgent !== 'codex' && isActiveThread(sessionStatus(view, thread?.activity))
+  const forkBoundary = needsForkBoundary ? view?.turns?.findLast((turn) => turn.outcome)?.id : undefined
   const conversationActions: ProjectToolAction[] = [
+    ...(selectedThreadId && selectedTargetId && view && !terminalLink && AGENT_CAPABILITIES[selectedAgent].fork
+      && mobileChatEnabled(agentSettings, selectedTargetId, selectedAgent) ? [{
+      icon: GitBranch, label: t('创建分支对话'),
+      disabled: syncing || !eventsConnected || !session?.opened || commandPending || (needsForkBoundary && !forkBoundary),
+      onClick: () => void forkFromTurn(forkBoundary),
+    }] : []),
     ...(hasInputHistory ? [{ icon: History, label: t('输入历史'), disabled: sending, onClick: () => setHistoryDialogKey(chatKey) }] : []),
     ...copyActions,
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
@@ -592,7 +601,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     return () => void forkFromTurn(turnId)
   }
 
-  async function forkFromTurn(turnId: string) {
+  async function forkFromTurn(turnId?: string) {
     if (commandPending) return
     setCommandPending(true)
     try {

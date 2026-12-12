@@ -1,8 +1,8 @@
 import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
-import { AGENT_LABELS, getLocale, t, translateMessage } from '@qn/codex-client'
+import { AGENT_LABELS, getLocale, t, terminalForkRequest, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
@@ -23,7 +23,7 @@ import { useUi } from '../../store/ui'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
-import { agentTerminalEntries, agentThreadKey, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
+import { agentTerminalEntries, agentThreadKey, knownSessionId, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
@@ -329,6 +329,15 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     const name = info.shell.split(/[\\/]/).at(-1) || t('终端')
     return `${name} ${numbers.get(info.termId) ?? tabs.indexOf(info) + 1}`
   }
+  const bindings = useAgentTerminals((state) => state.bindings[targetId])
+  const forkAction = (info: TermInfo) => {
+    if (!info.agent) return undefined
+    // /resume、/clear 和 Codex 的会话认领先更新侧栏，不能沿用标签创建时的会话。
+    const live = agentEntries?.find((entry) => entry.termId === info.termId && entry.startedAt === info.startedAt)
+    const agent = live ? { kind: live.kind, sessionId: knownSessionId(live, bindings ?? {}) } : info.agent
+    const request = terminalForkRequest(agent, launchable, tabLabel(info))
+    return request ? () => void create(request) : undefined
+  }
   /** 批量关闭（右键菜单）逐个结束；其中有 Agent 在工作时先统一确认一次。 */
   const closeAll = async (termIds: string[]) => {
     // 关掉的是标签栏上仅剩的终端时，面板随之收起，不留空白面板（侧栏里运行的终端对话不受影响）。
@@ -431,6 +440,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const renderTab = (info: TermInfo) => {
     const index = stripTabs.indexOf(info)
     const label = tabLabel(info)
+    const fork = forkAction(info)
     const active = info.termId === activeId
     const group = splitGroupOf(splits, info.termId)
     const prewarmStatusId = info.prewarmed ? `${tabMenuId}-${info.termId}-prewarmed` : undefined
@@ -538,6 +548,9 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
             {t('在侧栏定位')}
           </ContextMenuItem>
         )}
+        {fork && <ContextMenuItem icon={<GitBranch size={14} />} disabled={disabled} onSelect={fork}>
+          {t('创建分支对话')}
+        </ContextMenuItem>}
         {info.agent && agentChatEnabled(info.agent.kind, settings.agents[targetId]?.[info.agent.kind]) && (
           <ContextMenuItem icon={<MessageSquareShare size={14} />} disabled={disabled} onSelect={() => void continueInChat(info)}>
             {t('在对话中继续')}
@@ -702,7 +715,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
                 visible={visible} focused={focused}
                 welcome={expanded && !activeGroup && focused ? welcome : undefined}
-                onFocusPane={() => focusPane(info.termId)} actionsHost={actionsHost}
+                onFocusPane={() => focusPane(info.termId)} onFork={disabled ? undefined : forkAction(info)} actionsHost={actionsHost}
                 status={showsAgent && !activeGroup && focused && open ? renderStatus : undefined} />
             </div>
           )

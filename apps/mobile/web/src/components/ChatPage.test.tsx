@@ -3,6 +3,7 @@ import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentT
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { parseMobileAgents } from '../agents'
 import { startBrowserViewport } from '../browserViewport'
 import { readChatFont, saveChatFont } from '../chatFont'
 import * as clipboard from '../clipboard'
@@ -1413,7 +1414,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
   }
 })
 
-it('已结束轮次的回复可以新建对话继续，进行中的回复不提供', async () => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 可以从对话菜单或已结束轮次创建分支，进行中的回复不提供', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
@@ -1436,7 +1437,7 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
     ],
   }
   const session: AgentSession = {
-    key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
+    key: `${agent}:local`, agent, targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
     resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { forkable: thread } },
   }
@@ -1453,7 +1454,8 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
   })
   try {
     await act(() => {
-      useApp.setState({ selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: thread.id,
+      useApp.setState({ selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: thread.id, eventsConnected: true,
+        agentSettings: parseMobileAgents({ agents: { local: { claude: { enabled: true, terminalView: 'sdk' } } } }),
         sessions: { [session.key]: session }, forkConversation })
       root.render(<ChatPage />)
     })
@@ -1465,6 +1467,10 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
     await act(() => triggers()[0]!.click())
     await act(async () => forkButton()!.click())
     expect(forkConversation).toHaveBeenCalledExactlyOnceWith('done')
+    await act(() => buttons().find((button) => button.getAttribute('aria-label') === '对话操作')!.click())
+    await act(() => buttons().find((button) => button.textContent === '创建分支对话')!.click())
+    expect(forkConversation).toHaveBeenCalledTimes(2)
+    expect(forkConversation).toHaveBeenLastCalledWith(agent === 'codex' ? undefined : 'done')
   } finally {
     await act(() => root.unmount())
     host.remove()

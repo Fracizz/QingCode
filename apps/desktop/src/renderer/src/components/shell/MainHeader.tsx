@@ -1,5 +1,6 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
+import { agentChatEnabled } from '@qn/protocol'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, GitBranch, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -17,6 +18,7 @@ import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
+import { useSetting } from '../../features/settings/settingsStore'
 import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
 import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
 import { useTerminalDock } from '../../features/terminal/dockState'
@@ -38,6 +40,8 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const cwd = useCodex((s) => s.currentCwd)
   const agent = useCodex((s) => s.currentAgent)
   const threadId = useCodex((s) => s.currentThreadId)
+  const chatEnabled = useSetting((settings) => !!targetId && agentChatEnabled(agent, settings.agents[targetId]?.[agent]))
+  const opening = useCodex((s) => !!s.openingThread)
   const mcpRpc = useCodex((s) => {
     if (!targetId || !threadId || isOpeningChat(s, { targetId, agent, threadId })) return null
     const session = s.sessions[sessionKey(targetId, agent)]
@@ -211,6 +215,12 @@ export function MainHeader({ subagents, previewOpen = false }: {
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startConversation()}>
               {t('新对话')}
             </MenuItem>
+            {threadId && chatEnabled && AGENT_CAPABILITIES[agent].fork && !terminalLink && (
+              <MenuItem icon={<GitBranch size={14} />} disabled={opening}
+                onSelect={() => void useCodex.getState().forkThread(threadId, agent)}>
+                {t('创建分支对话')}
+              </MenuItem>
+            )}
             {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>
               {t('开启侧边对话')}
             </MenuItem>}

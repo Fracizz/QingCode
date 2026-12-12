@@ -52,6 +52,12 @@ export type TerminalSubagent = {
 }
 
 export type TerminalTranscriptPage = {
+  /** 快照无读数或压缩后为 null。无变化的增量和旧服务省略此字段。 */
+  tokenUsage?: {
+    last: { totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number }
+    modelContextWindow: number | null
+    estimated: true
+  } | null
   /** 增量页中的唯一入队正文摘要。多条或无法识别时为 null，不进入聊天记录。 */
   enqueueDigest?: string | null
   /** after 尚未读到文件尾，或末尾有未完成的行，不能作为投递核对起点。 */

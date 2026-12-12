@@ -1,9 +1,10 @@
 // 终端里 Agent 的状态与「对话列表 ↔ Agent 终端」的关联：电脑侧栏与手机对话列表共用的纯逻辑。
 // 在终端里运行的会话照常出现在对话列表中，但打开时应转到终端，不在对话里续用同一会话，避免与 CLI 同写。
 import { t } from '../../protocol/src/i18n'
-import { normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT } from '../../protocol/src/agentTerminal'
+import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
+import { isAgentSessionId, normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT, type TermAgentInfo, type TermAgentLaunch } from '../../protocol/src/agentTerminal'
 import type { AgentKind } from '../../protocol/src/messages'
-import type { TermAgentStatus, TermInfo } from '../../protocol/src/workspace'
+import type { TermAgentStatus, TermInfo, TerminalThreadInfo } from '../../protocol/src/workspace'
 
 export function terminalForkTitle(source: string | undefined): string | undefined {
   const title = normalizeTerminalForkName(source)
@@ -64,11 +65,24 @@ export function terminalSessionId(info: Pick<TermInfo, 'agent'>): string | undef
   return agent.sessionId ?? (agent.from && !agent.fork ? agent.from : undefined)
 }
 
+/** 只从当前会话分支。新分支尚未上报自己的 ID 时，不能再次分支它的父会话。 */
+export function terminalForkRequest(
+  agent: TermAgentInfo | undefined, launchable: readonly AgentKind[], title?: string,
+): Omit<TermAgentLaunch, 'runtime'> | undefined {
+  if (!agent || !launchable.includes(agent.kind)) return undefined
+  const { kind } = agent
+  const capabilities = AGENT_CAPABILITIES[kind]
+  const from = terminalSessionId({ agent })
+  if (!capabilities.terminalMode || !capabilities.fork || !isAgentSessionId(from)) return undefined
+  const forkName = capabilities.terminalForkNameSince && terminalForkTitle(title)
+  return { kind, from, fork: true, ...(forkName ? { forkName } : {}) }
+}
+
 /**
  * 按终端列表算出哪些会话正在终端里运行、哪些因空闲休眠结束。
  * 同一会话若有多个终端，取最近启动的那个。
  */
-export function terminalThreadLinks(terminals: readonly TermInfo[]): {
+export function terminalThreadLinks(terminals: readonly TerminalThreadInfo[]): {
   running: Record<string, TerminalThreadLink>
   hibernated: Record<string, true>
 } {

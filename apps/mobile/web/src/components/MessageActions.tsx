@@ -25,8 +25,8 @@ export function MessageCopyButton({ text, label, className }: { text: string; la
   </Button>
 }
 
-export function MessageActions({ text, onQuote, getPlainText, onEdit, onFork, open: controlledOpen, onOpenChange, hideTrigger = false }: {
-  text: string; onQuote?: (text: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
+export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onFork, open: controlledOpen, onOpenChange, hideTrigger = false }: {
+  text: string; model?: string; onQuote?: (text: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
   open?: boolean; onOpenChange?: (open: boolean) => void; hideTrigger?: boolean
 }) {
   const [ownOpen, setOwnOpen] = useState(false)
@@ -51,6 +51,7 @@ export function MessageActions({ text, onQuote, getPlainText, onEdit, onFork, op
       </>}
       {open && (
         <Dialog title={t('消息操作')} onClose={() => setOpen(false)}>
+          {model && <p className="mb-2 break-all text-center text-sm text-qn-muted" dir="ltr">{t('回复模型：{model}', { model })}</p>}
           <div className="qn-sheet-actions">
             {hasText && <SheetAction icon={Copy} onClick={() => copy(getPlainText ? getPlainText() : text)}>{getPlainText ? t('复制纯文本') : t('复制文本')}</SheetAction>}
             {hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>}

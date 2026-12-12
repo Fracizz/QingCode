@@ -1,6 +1,6 @@
 import type { TermInfo } from '../../protocol/src/workspace'
 import { describe, expect, it } from 'vitest'
-import { terminalSessionId, terminalThreadLinks } from './terminalThreads'
+import { terminalForkRequest, terminalSessionId, terminalThreadLinks } from './terminalThreads'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't', cwd: '/p', shell: 'sh', args: [], pid: 1, backend: 'python', supportsResize: true, alive: true,
@@ -32,5 +32,22 @@ describe('terminalThreadLinks', () => {
     expect(terminalThreadLinks([exited, quit])).toEqual({ running: {}, hibernated: { 'pi:p1': true } })
     const resumed = term({ termId: 'c', startedAt: 5, agent: { kind: 'pi', from: 'p1' } })
     expect(terminalThreadLinks([exited, resumed]).hibernated).toEqual({})
+  })
+})
+
+describe('terminalForkRequest', () => {
+  const agents = ['codex', 'claude', 'pi'] as const
+  it.each(agents)('%s 使用当前会话，只有支持命名的 Agent 携带分支名', (kind) => {
+    expect(terminalForkRequest({ kind, sessionId: 'current', from: 'parent', fork: true }, agents, '标题')).toEqual({
+      kind, from: 'current', fork: true, ...(kind === 'codex' ? {} : { forkName: '标题（分支）' }),
+    })
+    expect(terminalForkRequest({ kind, from: 'resumed' }, agents)).toEqual({ kind, from: 'resumed', fork: true })
+    expect(terminalForkRequest({ kind, from: 'parent', fork: true }, agents)).toBeUndefined()
+    expect(terminalForkRequest({ kind, sessionId: 'current' }, [])).toBeUndefined()
+    expect(terminalForkRequest({ kind }, agents)).toBeUndefined()
+  })
+
+  it('普通 Shell 不提供分支', () => {
+    expect(terminalForkRequest(undefined, agents)).toBeUndefined()
   })
 })

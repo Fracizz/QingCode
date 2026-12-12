@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import * as clipboard from '../lib/clipboard'
+import { MessageItem } from './MessageItem'
 import { MessageActions } from './MessageActions'
 import { TooltipProvider } from './primitives'
 
@@ -26,6 +27,25 @@ it('复制失败保留复制图标并显示错误，重试成功后显示勾选'
     await act(() => root.unmount())
     host.remove()
     copy.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('已完成回复只在更多操作里显示该条消息的模型', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><MessageItem item={{
+      kind: 'agent', id: 'answer', text: '已完成', streaming: false, model: 'claude-opus-5-5',
+    }} /></TooltipProvider>))
+    expect(host.textContent).toBe('已完成')
+    await act(() => host.querySelector('button[aria-label="更多操作"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('回复模型：claude-opus-5-5')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

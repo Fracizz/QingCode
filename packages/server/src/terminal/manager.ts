@@ -419,6 +419,10 @@ export class TerminalManager {
     const { reportedModel, reportedEffort, reportedFastMode, ...page } = await readTerminalTranscript(
       params.sessionId, chat.configDir, params, (main, dir) => { file = main; children = dir },
     )
+    // 新建会话尚未写入第一条记录时也提供用量入口。增量缺省表示沿用上次读数。
+    if (AGENT_CAPABILITIES.claude.terminalChatUsage && (page.reset || (!params.before && !params.after))) {
+      page.tokenUsage ??= null
+    }
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0

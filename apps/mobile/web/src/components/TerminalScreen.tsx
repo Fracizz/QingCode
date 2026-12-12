@@ -1,5 +1,5 @@
 import { formatMention, inputHistory, t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -47,11 +47,10 @@ type ChatView = {
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   onTerminal: () => void
-  onFork?: () => void
   onUnsupported: () => void
 }
 
-export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onExit, busy, draft, setDraft, chat }: {
+export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onFork, onExit, busy, draft, setDraft, chat }: {
   desktopId: string
   project: Project
   info: TermInfo
@@ -59,6 +58,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   onCloseMenu: () => void
   onCloseTerminal: () => void
   onRename: () => void
+  onFork?: () => void
   onExit: (termId: string, exit: TermExitInfo) => void
   busy: boolean
   draft: string
@@ -102,6 +102,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === desktopId)?.fp)
   const historyScope = mobileHistoryScope(desktopId, fingerprint, project.targetId, project.id)
   const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(chatVisible ? historyScope : null))
+  const [forkableSession, setForkableSession] = useState<string>()
   const [historySession, setHistorySession] = useState<string>()
   useEffect(() => setHistorySession(undefined), [chatVisible, chat?.sessionId, historyScope])
   const [lastChat, setLastChat] = useState<string>()
@@ -304,6 +305,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {menu && <Dialog title={t('终端操作')} onClose={onCloseMenu}>
         <div className="qn-sheet-actions">
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
+          {onFork && (!chatVisible || forkableSession === chat.sessionId) && <SheetAction icon={GitBranch} disabled={uploading || writing}
+            onClick={() => { onCloseMenu(); onFork() }}>{t('创建分支对话')}</SheetAction>}
           {chatVisible && historyEntries.length > 0 && <SheetAction icon={History} disabled={uploading}
             onClick={() => { onCloseMenu(); setHistorySession(chat.sessionId) }}>{t('输入历史')}</SheetAction>}
           {!chatVisible && <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>}
@@ -465,7 +468,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           historyScope={historyScope} historyEntries={historyEntries}
           closeHistory={chatVisible && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
-          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onFork={chat.onFork} uploading={uploading}
+          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onFork={onFork} onHistoryReady={setForkableSession} uploading={uploading}
           pickImages={canUpload ? () => pickImages(chat) : undefined}
           pickFiles={canUpload && browserBuild ? () => pickFiles(chat) : undefined} enterSends={enterSends} />}
       </div>

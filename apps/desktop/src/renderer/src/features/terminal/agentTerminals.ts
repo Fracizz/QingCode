@@ -42,7 +42,7 @@ export const AGENT_TERMINAL_FAST_POLL_MS = 3_000
 export const agentThreadKey = (agent: AgentKind, threadId: string) => `${agent}:${threadId}`
 
 /** 终端当前关联的会话 id。Codex 的认领与跟随结果在 bindings 里，优先于启动时的 from。 */
-function knownSessionId(entry: Pick<AgentTerminalEntry, 'termId' | 'kind' | 'sessionId' | 'from' | 'fork'>, bindings: Readonly<Record<string, string>>): string | undefined {
+export function knownSessionId(entry: Pick<AgentTerminalEntry, 'termId' | 'kind' | 'sessionId' | 'from' | 'fork'>, bindings: Readonly<Record<string, string>>): string | undefined {
   if (entry.kind === 'codex') return bindings[entry.termId] ?? entry.sessionId ?? (entry.from && !entry.fork ? entry.from : undefined)
   return entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
 }

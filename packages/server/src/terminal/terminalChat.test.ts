@@ -168,6 +168,36 @@ describe('Claude 命令面板输入保护', () => {
     expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[C', '\x1b[D', '\x1b[D', '\x1b[D', '\x1b[D', 's'])
   })
 
+  it('45 列从低经默认档切到超高，费用说明省略同位字符后仍能核对倍率动画', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output('▔'.repeat(45) + 'Effortlow›~0.7xthestimatedcostofmedium(hedefault)' +
+      'Ultracodeofftabtotoggle←/→toadjust·stousethissessiononly·entertosave·escancl')
+    send('effortRight')
+    chat.output('‹medium›Thedfaulteffortforthismodel')
+    send('effortRight')
+    chat.output('‹high›~1.5xthestimatedcostofmedium(thedefault)')
+    send('effortRight')
+    chat.output('‹xhigh2xh\bhi\bih\bh')
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[C', '\x1b[C', 's'])
+  })
+
+  it.each(['', '❯ 1. Yes', 'Allow access?'])('45 列退出最高档时底栏与费用说明均有缺字，拒绝额外内容 %s', (extra) => {
+    const { chat, send, written } = setup('/effort')
+    chat.output('▔'.repeat(45) + 'Effort‹maxMayuseexcessivetokensresultinginlongresponsetimesoroverthinking.' +
+      'Usesparinglyforthehardesttasks.(~5.2x)Ultracodeofftabtotoggle←/→toadjust·entertousethissessiononly·esctocancel')
+    send('effortLeft')
+    chat.output('▔'.repeat(45) + 'Effort‹xhigh›~2.5xtheestimatedcostofmedum(thdefault)' + extra +
+      'sousethissesionntertosave·esctocancelih\bh')
+    if (extra) {
+      expect(() => send('effortLeft')).toThrow()
+      expect(written.slice(2)).toEqual(['\x1b[D'])
+    } else {
+      send('effortLeft')
+      expect(written.slice(2)).toEqual(['\x1b[D', '\x1b[D'])
+    }
+  })
+
   it('窄屏取消重读确认后回到档位菜单，同一发送者可以继续取消一次', () => {
     const { chat, send, written } = setup('/effort')
     const narrow = '▔▔▔▔▔▔▔▔\rEffort\r‹ high ›\r←/→ to adjust · s to use this session\ronly · enter to save · esc to cancel'

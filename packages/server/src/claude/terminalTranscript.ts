@@ -12,6 +12,8 @@ import { unwrapPasted } from './injected'
 import { promptDigest, TERMINAL_TEXT_LIMIT } from './terminalPromptDigest'
 import { isLocalSlashCommand, parseLocalCommand } from './localCommand'
 import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
+import { defaultModelWindow } from './contextWindows'
+import { tokenBreakdown } from './tokenUsage'
 import { readSubagents } from './terminalSubagentFiles'
 
 const transcripts = new ClaudeTranscriptPaths()
@@ -317,6 +319,24 @@ function embeddedImages(blocks: JsonRecord[]): string[] | undefined {
   return images
 }
 
+/** 按最近一次请求估算占用。同一请求的多个内容块可能重复上报用量，不能相加。 */
+function contextReading(row: JsonRecord): TerminalTranscriptPage['tokenUsage'] {
+  if (row.agentId || row.parent_tool_use_id) return
+  if (row.isCompactSummary === true || (row.type === 'system' && row.subtype === 'compact_boundary')) return null
+  if (row.type !== 'assistant' || row.isMeta || row.isSynthetic) return
+  const message = record(row.message)
+  const model = string(message?.model)
+  const usage = record(message?.usage)
+  if (!usage || model === '<synthetic>') return
+  for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
+    const count = usage[key]
+    if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)) return
+  }
+  const last = tokenBreakdown(usage)
+  if (!Number.isSafeInteger(last.totalTokens) || last.totalTokens <= 0) return
+  return { last, modelContextWindow: defaultModelWindow(model, last.totalTokens), estimated: true }
+}
+
 function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean, includeImages: boolean): TerminalTranscriptEntry[] {
   if (!line.text) return []
   let row: JsonRecord | undefined
@@ -330,6 +350,11 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
         ? promptDigest(unwrapPasted(row.content)) : null
     }
     return []
+  }
+  // 逆读快照时遇到压缩边界就停止查找，正读增量时以后出现的读数为准。
+  if (AGENT_CAPABILITIES.claude.terminalChatUsage && (!backwards || page.tokenUsage === undefined)) {
+    const reading = contextReading(row)
+    if (reading !== undefined) page.tokenUsage = reading
   }
   const id = identifier(row.uuid) ?? `offset:${line.start}`
   if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
@@ -471,6 +496,7 @@ async function readPage(
   }
   page.entries = (backwards ? rows.reverse() : rows).flat()
   if (direction === 'before') {
+    delete page.tokenUsage
     delete page.reportedModel
     delete page.reportedEffort
     delete page.reportedFastMode

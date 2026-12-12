@@ -92,20 +92,31 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   flex-shrink: 0;
+  align-items: center;
+  height: 34px;
   gap: 2px;
-  padding: 2px;
+  padding-inline: 2px;
   border-radius: 12px;
   background: var(--color-qn-segment-track);
 }
 
 .qn-terminal-views .qn-button {
-  min-height: 44px;
+  position: relative;
+  min-height: 30px;
+  min-width: 44px;
   gap: 5px;
-  padding-inline: 10px;
-  border-radius: 8px;
+  padding: 0 10px;
+  border-radius: 10px;
   color: var(--color-qn-muted);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
+}
+
+/* 可见胶囊比标题栏矮，点按范围仍与两侧按钮等高。 */
+.qn-terminal-views .qn-button::after {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
 }
 
 .qn-terminal-views .qn-button[aria-pressed="true"] {
@@ -114,17 +125,16 @@
   font-weight: 600;
 }
 
-/* 窄屏保留标题和项目名的空间，并让聊天、终端两个入口等宽。 */
-@media (max-width: 420px) {
-  .qn-terminal-toolbar:has(.qn-terminal-views) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+/* 窄屏保留两个文字标签和项目名，去掉重复的终端图标。 */
+@media (max-width: 460px) {
+  .qn-terminal-toolbar:has(.qn-terminal-views) { gap: 2px; }
+  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker {
+    padding-inline: 4px;
+    gap: 3px;
   }
-
-  .qn-terminal-views {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
+  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker > svg:first-child,
+  .qn-terminal-views svg { display: none; }
+  .qn-terminal-views .qn-button { padding-inline: 5px; }
 }
 
 .qn-terminal-panel > .qn-terminal-stage {
@@ -421,11 +431,15 @@
   color: var(--color-qn-muted);
 }
 
-@media (max-height: 420px) {
-  .qn-terminal-chat-composer .qn-textarea { min-height: 40px; padding-top: 8px; }
+@media (max-width: 390px), (max-height: 420px) {
   .qn-terminal-chat-composer .qn-composer-toolbar { padding-inline: 8px; gap: 2px; }
   .qn-terminal-chat-composer .qn-composer-tools { flex-basis: 124px; }
   .qn-terminal-chat-composer .qn-composer-actions { gap: 0; }
+  .qn-terminal-chat-composer .qn-composer-model > .qn-button { padding-inline: 6px; gap: 3px; }
+}
+
+@media (max-height: 420px) {
+  .qn-terminal-chat-composer .qn-textarea { min-height: 40px; padding-top: 8px; }
 
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
     padding-block-start: var(--qn-top);
@@ -456,9 +470,9 @@
   color: var(--color-qn-text);
 }
 
-/* 切换终端列表：行内关闭按钮与批量管理。关闭按钮独立于切换按钮，保证 44px 触控区且不误触切换。 */
-.qn-terminal-option { gap: 0; padding-right: 2px; }
-.qn-terminal-option-close { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+/* 左滑时行面遮住后方的关闭按钮，长标题限在当前行内。 */
+.qn-terminal-option { min-width: 0; }
+.qn-terminal-option > .qn-thread-content:active { background: var(--color-qn-card-highlight); }
 .qn-terminal-manage-head {
   display: flex;
   align-items: center;
