@@ -132,6 +132,22 @@ export function replyPhase(items: readonly ItemView[], activeIds: readonly strin
   return t('正在思考')
 }
 
+export function replyProgressLabel(agent: string, items: readonly ItemView[], activeIds?: readonly string[]): string {
+  return t('{agent} {phase}…', { agent, phase: replyPhase(items, activeIds) })
+}
+
+/** 终端没有轮次 ID。只看最近一条用户消息之后仍在执行的步骤，不沿用上一轮的命令。 */
+export function terminalReplyProgress(agent: string, items: readonly ItemView[], hasEarlier: boolean): string | null {
+  let step: ItemView | undefined
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!
+    if (item.kind === 'user') return replyProgressLabel(agent, items, step && [step.id])
+    if (!step && ((item.kind === 'agent' && item.streaming) || (isTool(item) && toolStatus(item) === 'running'))) step = item
+  }
+  // 长轮次的用户消息可能仍在更早一页。
+  return hasEarlier && items.length ? replyProgressLabel(agent, items, step && [step.id]) : null
+}
+
 /**
  * 被隐藏的命令等工具步骤按轮次收拢，挂在该轮最后一条可见消息后面，
  * 平时只占一行摘要，排查问题时再点开看。activeIds 内的步骤属于进行中的一轮，先不显示。

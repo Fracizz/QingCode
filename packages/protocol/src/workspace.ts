@@ -363,6 +363,9 @@ export type TermInfo = {
   agentCwd?: string
 }
 
+/* 对话列表发现终端时只传关联与展示字段，不下发启动参数、进程信息或终端输出里的地址。 */
+export type TerminalThreadInfo = Pick<TermInfo, 'termId' | 'agent' | 'cwd' | 'startedAt' | 'alive' | 'exit' | 'busy' | 'status' | 'terminalChat'>
+
 export type TermOpenResult = TermInfo & { created: boolean }
 
 /** 声明某项目希望保持的预热终端；空集合表示清除该目录的预热。 */

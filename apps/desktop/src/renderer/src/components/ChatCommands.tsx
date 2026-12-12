@@ -1,5 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from 'react'
-import { X } from 'lucide-react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
   mergeSlashCommands, slashCommandCache, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
@@ -19,12 +18,10 @@ import { useSkills } from '../store/skills'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
-import { ContextUsageDetails } from './ContextUsageDetails'
+import { ContextUsagePopover } from './ContextUsageDetails'
 import { CodexThreadActions } from './CodexThreadActions'
-import { ContextRing } from './ModelPicker'
-import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { RateLimitDetails } from './RateLimitBadge'
-import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
+import { EmptyState, ErrorNote, Modal } from './ui'
 
 export function useChatCommands({
   draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId,
@@ -236,55 +233,32 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
   compacting: boolean
   view?: ThreadView
 }) {
-  const titleId = useId()
   const [instructions, setInstructions] = useState('')
   const { activeCommand, showCommand, closeCommand, compactBlocked, compactWillQueue, confirmCommand } = commands
   const open = activeCommand === 'context'
   const supportsInstructions = AGENT_CAPABILITIES[currentAgent].compactInstructions && view?.compactInstructions
   useEffect(() => { if (!open) setInstructions('') }, [open, currentThreadId])
   return (
-    <PopoverRoot open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
-      {currentThreadId ? (
-        <PopoverTrigger asChild><ContextRing tokenUsage={view?.tokenUsage} /></PopoverTrigger>
-      ) : (
-        <>
-          {open && <PopoverAnchor asChild><span aria-hidden className="w-0 self-stretch" /></PopoverAnchor>}
-          <ContextRing tokenUsage={view?.tokenUsage} />
-        </>
-      )}
-      <PopoverContent
-        side="top"
-        align="end"
-        aria-labelledby={titleId}
-        onOpenAutoFocus={currentThreadId ? undefined : (event) => event.preventDefault()}
-        className="qn-chat-float flex max-h-(--radix-popover-content-available-height) w-[min(368px,calc(100vw-32px))] flex-col overflow-hidden"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1 pt-2">
-          <h2 id={titleId} className="text-ui-sm font-semibold">{t('对话用量')}</h2>
-          <PopoverClose asChild><IconButton label={t('关闭')} tooltip={false} size="sm"><X size={14} /></IconButton></PopoverClose>
-        </div>
-        <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
-          <ContextUsageDetails thread={view} agent={currentAgent} />
-        </div>
-        {currentThreadId && (
-          <div className="shrink-0 border-t border-qn-border px-3 py-2">
-            {supportsInstructions && <label className="mb-2 block text-ui-xs text-qn-muted">
-              {t('压缩时保留的重点（选填）')}
-              <textarea rows={2} className="qn-input mt-1 w-full resize-y" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
-                disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />
-            </label>}
-            <div className="flex items-center justify-between gap-2.5">
-              <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
-                : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
-              <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!compactBlocked}
-                onClick={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
-                {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
-              </button>
-            </div>
+    <ContextUsagePopover agent={currentAgent} thread={view} interactive={!!currentThreadId}
+      open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
+      {currentThreadId && (
+        <div className="shrink-0 border-t border-qn-border px-3 py-2">
+          {supportsInstructions && <label className="mb-2 block text-ui-xs text-qn-muted">
+            {t('压缩时保留的重点（选填）')}
+            <textarea rows={2} className="qn-input mt-1 w-full resize-y" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
+              disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />
+          </label>}
+          <div className="flex items-center justify-between gap-2.5">
+            <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
+              : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
+            <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!compactBlocked}
+              onClick={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
+              {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
+            </button>
           </div>
-        )}
-      </PopoverContent>
-    </PopoverRoot>
+        </div>
+      )}
+    </ContextUsagePopover>
   )
 }
 

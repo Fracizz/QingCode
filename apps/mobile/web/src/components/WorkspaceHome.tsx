@@ -1,6 +1,7 @@
 import { projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
@@ -24,7 +25,6 @@ import {
   stickyGroupOrder,
   useWorkspace,
   useWorkspacePreferences,
-  visibleWorkspaceThreads,
   workspaceGroupKey,
   workspaceProjectKey,
   workspaceProjectRecency,
@@ -242,7 +242,6 @@ export function WorkspaceHome() {
   const isSessions = tab === 'sessions'
   const setTab = useWorkspace((s) => s.setTab)
   const desktopId = useApp((s) => s.activeId)
-  const archived = useApp((s) => s.archivedThreads)
   const connected = useApp((s) => s.eventsConnected)
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
   const beginRepair = useApp((s) => s.beginRepair)
@@ -278,7 +277,7 @@ export function WorkspaceHome() {
       matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
       .filter(({ rows }) => rows.length > 0)
   }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
-  const visibleThreads = useMemo(() => visibleWorkspaceThreads(threadList, desktopId, archived), [threadList, desktopId, archived])
+  const visibleThreads = useVisibleWorkspaceThreads(threadList, projects, isSessions)
   const allGroups = useMemo(() => groupWorkspaceThreads(visibleThreads, projects, '', preferences), [visibleThreads, projects, preferences])
   // 记录完整列表的手动顺序，搜索时隐藏的项目也保留原位。
   const baseOrder = useMemo(() => {
@@ -356,9 +355,10 @@ export function WorkspaceHome() {
           {isSessions && <div className="qn-list-label qn-session-toolbar">
             <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
               controls={threadListId} onToggle={toggleThreadList} />
-            {desktopId && <Button className="qn-workspace-sort" data-active={sortByRecentUpdate} onClick={() => {
+            {desktopId && <Button className="qn-workspace-sort" data-active={sortByRecentUpdate} aria-pressed={sortByRecentUpdate} onClick={() => {
               if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
-              else setWorkspaceSortByRecentUpdate(desktopId, !sortByRecentUpdate)
+              else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
+              else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
             }}>
               <span className="qn-workspace-sort-clock" aria-hidden>
                 <Clock size={17} />

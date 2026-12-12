@@ -332,6 +332,7 @@ it('终端标签右键菜单标识预热结果，并可关闭右侧与其他终�
     const menu = document.querySelector('[role="menu"][aria-label="终端标签操作"]')!
     const statusId = menu.getAttribute('aria-describedby')
     expect(menu.textContent?.includes('预热成功')).toBe(prewarmed)
+    expect(menu.textContent).not.toContain('创建分支对话')
     if (prewarmed) {
       expect(menu.firstElementChild?.id).toBe(statusId)
       expect(menu.firstElementChild?.textContent).toBe('预热成功')
@@ -506,6 +507,51 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
     useTargets.setState(targets, true)
     useTerminalDock.setState(dock, true)
     useAgentTerminals.setState(agentTerminals, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端标签从当前运行的会话创建分支，使用切换后的 ID 并保留来源终端', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const terminals = useAgentTerminals.getState()
+  const source: TermInfo = {
+    termId: 'original', cwd: '/work', shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true,
+    alive: true, busy: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, agent: { kind: 'claude', sessionId: 'old' },
+  }
+  const forked = { ...source, termId: 'forked', startedAt: 2, agent: { kind: 'claude', sessionId: 'new' } }
+  request.mockImplementation(async (_targetId, method) => {
+    if (method === 'term.list') return { terminals: [source] }
+    if (method === 'term.open') return forked
+    return {}
+  })
+  useCodex.setState({ currentTargetId: 'host', currentCwd: source.cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.focus({ targetId: 'host', cwd: source.cwd, termId: source.termId }))
+    await act(() => terminals.followSession('host', source.termId, { kind: 'claude', sessionId: 'current' }))
+    await act(() => host.querySelector('.qn-terminal-tab')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 })))
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === '创建分支对话')
+    await act(() => item!.click())
+    expect(request).toHaveBeenCalledWith('host', 'term.open', {
+      cwd: '/work', agent: { kind: 'claude', from: 'current', fork: true, forkName: '新对话（分支）' },
+    })
+    expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
+    expect(useTerminalDock.getState().preferences[terminalScope('host', '/work')]?.activeId).toBe('forked')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(terminals, true)
     request.mockReset()
     vi.unstubAllGlobals()
   }

@@ -116,21 +116,26 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 可从会话菜单开启侧聊�
   const initial = useCodex.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
+  const forkThread = vi.fn(async () => true)
   const sideToggle = () => host.querySelector<HTMLButtonElement>('[aria-label="展开侧边对话"], [aria-label="收起侧边对话"]')
   const openMenu = () => act(() => host.querySelector('button[aria-label="对话操作"]')!
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
   const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((element) => element.textContent === label)
   try {
-    useCodex.setState({ currentTargetId: 'local', currentAgent: agent, currentThreadId: null, currentCwd: '/project', sideChats: {} })
+    useCodex.setState({ currentTargetId: 'local', currentAgent: agent, currentThreadId: null, forkThread, currentCwd: '/project', sideChats: {} })
     await act(() => root.render(<TooltipProvider><MainHeader /></TooltipProvider>))
     // 新对话没有会话可挂侧聊，菜单里也不给入口。
     await openMenu()
     expect(menuItem('开启侧边对话')).toBeUndefined()
+    expect(menuItem('创建分支对话')).toBeUndefined()
     await act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
 
     await act(() => useCodex.setState({ currentThreadId: 'parent' }))
     expect(sideToggle()).toBeNull()
+    await openMenu()
+    await act(() => menuItem('创建分支对话')!.click())
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith('parent', agent)
     await openMenu()
     await act(() => menuItem('开启侧边对话')!.click())
     expect(currentSideChat(useCodex.getState())).toMatchObject({ open: true })

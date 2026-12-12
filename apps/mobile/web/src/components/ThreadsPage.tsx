@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { useEffect, useId, useRef, useState } from 'react'
-import { useProjectTerminalSync } from '../agentTerminals'
+import { useProjectTerminalSync, useVisibleWorkspaceThreads } from '../agentTerminals'
 import { agentLabel, threadKey } from '../agents'
 import { pageName } from '../names'
 import { targetAgents, useApp } from '../store'
@@ -48,7 +48,11 @@ export function ThreadsPage() {
   const project = projects.find((item) => item.id === selectedProjectId)
   useProjectTerminalSync(project)
   const agents = targetAgents({ agentSettings }, selectedTargetId)
-  const shown = project ? groupWorkspaceThreads(threads.map((thread) => ({ ...thread, targetId: project.targetId, projectId: project.id })), [project], query, preferences)[0]?.threads ?? [] : []
+  const visible = useVisibleWorkspaceThreads(
+    project ? threads.map((thread) => ({ ...thread, targetId: project.targetId, projectId: project.id })) : [],
+    project ? [project] : [],
+  )
+  const shown = project ? groupWorkspaceThreads(visible, [project], query, preferences)[0]?.threads ?? [] : []
 
   return (
     <>
@@ -88,9 +92,9 @@ export function ThreadsPage() {
             onToggle={() => setExpanded((value) => !value)} />
         </div>}
         <div id={listId} hidden={!expanded}>
-          {threads.length > 0 && <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />}
-          {(loading || !settled) && threads.length === 0 && !threadsError && <Loading text={t('正在读取对话…')} />}
-          {settled && !loading && shown.length === 0 && !threadsError && (
+          {visible.length > 0 && <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />}
+          {(loading || !settled) && visible.length === 0 && !threadsError && <Loading text={t('正在读取对话…')} />}
+          {(settled || visible.length > 0) && !loading && shown.length === 0 && !threadsError && (
             <Empty>{query ? t('没有匹配的对话。') : t('还没有对话。点「新建对话」开始。')}</Empty>
           )}
           {shown.length > 0 && (

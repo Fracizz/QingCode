@@ -10,6 +10,7 @@ import { startWorkspaceObserver, useWorkspace, workspaceProjectKey, type Workspa
 import { ChatPage } from './ChatPage'
 import { ConnectionsPage } from './ConnectionPages'
 import { PullToRefresh } from './PullToRefresh'
+import { SessionSwitcher } from './SessionSwitcher'
 import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
 
@@ -469,5 +470,66 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
   } finally {
     stop()
     setGateway(null)
+  }
+})
+
+it('工作台缓存写入失败时仍立即记住时钟模式和顺序，冷启动与切换对话沿用同一顺序', async () => {
+  const desktopId = 'workspace-sort-reopen'
+  const connection: Connection = {
+    id: desktopId, host: 'localhost', port: 38500, name: '电脑', desktopName: '电脑', fp: 'first', createdAt: 0,
+  }
+  const items = ['甲', '乙'].map((name, i) => ({ id: String(i), targetId: 'local', name, path: '/p/' + i, lastOpenedAt: 0 }))
+  const rows = items.map((project, i): WorkspaceThread => ({
+    id: project.id, projectId: project.id, targetId: 'local', cwd: project.path, agent: 'codex',
+    title: project.name, preview: '', createdAt: 10 - i, updatedAt: 100 + i,
+  }))
+  const gateway = createGateway()
+  const saved = JSON.stringify({ [desktopId]: { fingerprint: connection.fp, sortByRecentUpdate: false, projects: items, threads: rows } })
+  vi.spyOn(gateway, 'storageGet').mockImplementation(async (key) => key === 'workspace.sessions' ? saved : null)
+  vi.spyOn(gateway, 'storageSet').mockRejectedValue(new Error('cache unavailable'))
+  setGateway(gateway)
+  const clock = () => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!
+  const order = () => [...host.querySelectorAll('.qn-group-title h2, .qn-switcher-list h3')].map((node) => node.textContent)
+  useApp.setState({ page: 'workspace', activeId: desktopId, connections: [connection], eventsConnected: false,
+    projects: items, targets: [{ id: 'local', name: '本机', kind: 'local' }] })
+  let stop = startWorkspaceObserver()
+  const restart = async (loadConnectionsFirst: boolean) => {
+    await act(() => root.render(null))
+    stop()
+    useWorkspace.setState(initialWorkspace)
+    if (!loadConnectionsFirst) useApp.setState({ activeId: null, connections: [] })
+    stop = startWorkspaceObserver()
+    await act(async () => { await Promise.resolve() })
+    if (!loadConnectionsFirst) useApp.setState({ activeId: desktopId, connections: [connection] })
+    await act(() => root.render(<WorkspaceHome />))
+  }
+  try {
+    await act(() => root.render(<WorkspaceHome />))
+    expect(order()).toEqual(['甲', '乙'])
+    await act(() => clock().click())
+    expect(order()).toEqual(['乙', '甲'])
+    await restart(false)
+    expect(clock().dataset.active).toBe('true')
+    expect(order()).toEqual(['乙', '甲'])
+    await act(() => root.render(<SessionSwitcher sidebar onClose={() => {}} />))
+    expect(order()).toEqual(['乙', '甲'])
+    await act(() => root.render(<WorkspaceHome />))
+    await act(() => useWorkspace.setState({ threads: { [desktopId]: [{ ...rows[0]!, updatedAt: 500 }, rows[1]!] } }))
+    await act(() => clock().click())
+    await restart(true)
+    expect(order()).toEqual(['甲', '乙'])
+    expect(clock().textContent).toBe('按最新活动重新排序')
+    await act(() => clock().click())
+    await act(() => clock().click())
+    await restart(false)
+    expect(clock().dataset.active).toBe('false')
+    expect(order()).toEqual(['甲', '乙'])
+    await act(() => clock().click())
+    await act(() => useApp.setState({ connections: [{ ...connection, fp: 'replacement' }] }))
+    expect(clock().dataset.active).toBe('false')
+  } finally {
+    stop()
+    setGateway(null)
+    localStorage.clear()
   }
 })

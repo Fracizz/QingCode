@@ -1,13 +1,12 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Archive, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
-import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
 import { canContinueInTerminal, launchTerminal } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { Project } from '../types'
@@ -15,6 +14,7 @@ import {
   changeThreadPreference, recentThreadStatus, renameCachedThread, threadPreferenceKey,
   threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
 } from '../workspace'
+import { useSwipeAction } from './useSwipeAction'
 import { TerminalIcon } from './TerminalIcon'
 import { AgentTag, Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
@@ -131,16 +131,9 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     : chatStatus
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
-  const row = useRef<HTMLDivElement>(null)
   const actions = useRef<HTMLDivElement>(null)
   const copyRetry = useRef<{ desktopId: string | null; from: HTMLDivElement; path: string } | null>(null)
-  const gesture = useRef<{ id: number; x: number; y: number; axis: ReturnType<typeof threadSwipeAxis> } | null>(null)
-  const suppressClick = useRef(false)
-  const touchTap = useRef<number | undefined>(undefined)
-  const archiveTouch = useRef<{ id: number; x: number; y: number; cancelled: boolean } | null>(null)
   const archivePending = useRef(false)
-  const [revealedDesktop, setRevealedDesktop] = useState<string | null>(null)
-  const [dragOffset, setDragOffset] = useState<number | null>(null)
   const [archiving, setArchiving] = useState(false)
   const [copying, setCopying] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
@@ -148,107 +141,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const [name, setName] = useState(thread.title)
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
-  const revealed = desktopId !== null && revealedDesktop === desktopId
-  const offset = dragOffset ?? (revealed ? -ARCHIVE_ACTION_WIDTH : 0)
-
-  useEffect(() => {
-    if (!revealed) return
-    const closeOutside = (event: globalThis.PointerEvent) => {
-      if (event.target instanceof Node && !row.current?.contains(event.target)) setRevealedDesktop(null)
-    }
-    document.addEventListener('pointerdown', closeOutside, true)
-    return () => document.removeEventListener('pointerdown', closeOutside, true)
-  }, [revealed])
-
-  function startSwipe(event: PointerEvent<HTMLButtonElement>) {
-    if (!event.isPrimary || event.button !== 0) return
-    window.clearTimeout(touchTap.current)
-    suppressClick.current = false
-    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, axis: null }
-  }
-
-  /** 长按进入拖动排序后，本次触摸只用于排序，不再左滑归档或打开会话。 */
-  const sorting = () => row.current?.closest('[data-sorting="true"]') != null
-
-  function moveSwipe(event: PointerEvent<HTMLButtonElement>) {
-    const start = gesture.current
-    if (!start || start.id !== event.pointerId) return
-    if (sorting()) {
-      start.axis = 'vertical'
-      suppressClick.current = true
-      setDragOffset(null)
-      return
-    }
-    const dx = event.clientX - start.x
-    if (!start.axis) {
-      start.axis = threadSwipeAxis(dx, event.clientY - start.y)
-      if (start.axis) suppressClick.current = true
-      if (start.axis === 'horizontal' && event.pointerType === 'mouse') {
-        event.currentTarget.setPointerCapture(event.pointerId)
-      }
-    }
-    if (start.axis === 'horizontal') setDragOffset(threadSwipeOffset(revealed, dx))
-  }
-
-  function finishSwipe(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
-    const start = gesture.current
-    if (!start || start.id !== event.pointerId) return
-    gesture.current = null
-    setDragOffset(null)
-    if (cancelled || sorting()) {
-      suppressClick.current = true
-      return
-    }
-    const dx = event.clientX - start.x
-    const axis = start.axis ?? threadSwipeAxis(dx, event.clientY - start.y)
-    if (axis === 'horizontal') {
-      const end = threadSwipeOffset(revealed, dx)
-      setRevealedDesktop(end <= -ARCHIVE_ACTION_WIDTH / 2 ? desktopId : null)
-    }
-    if (axis) {
-      suppressClick.current = true
-    } else if (event.pointerType === 'touch') {
-      const { currentTarget: button, clientX, clientY } = event
-      // 横滑后的首次轻点可能没有合成 click，留出原生点击的派发时间再补一次。
-      touchTap.current = window.setTimeout(() => {
-        if (!button.isConnected || !button.contains(document.elementFromPoint(clientX, clientY))) return
-        suppressClick.current = true
-        activate()
-      }, 48)
-    }
-  }
-
-  function activate() {
-    if (revealed) setRevealedDesktop(null)
-    else if (!opening) onOpen()
-  }
-
-  function startArchiveTouch(event: PointerEvent<HTMLButtonElement>) {
-    if (!event.isPrimary || event.button !== 0) return
-    archiveTouch.current = event.pointerType === 'touch'
-      ? { id: event.pointerId, x: event.clientX, y: event.clientY, cancelled: false }
-      : null
-    // WebView 的触摸轻点可能没有合成 click，直接处理手指抬起。
-    if (archiveTouch.current) event.preventDefault()
-  }
-
-  function trackArchiveTouch(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
-    const touch = archiveTouch.current
-    if (!touch || touch.id !== event.pointerId || touch.cancelled) return
-    if (cancelled || threadSwipeAxis(event.clientX - touch.x, event.clientY - touch.y)) {
-      touch.cancelled = true
-    }
-  }
-
-  function finishArchiveTouch(event: PointerEvent<HTMLButtonElement>) {
-    trackArchiveTouch(event)
-    const touch = archiveTouch.current
-    if (!touch || touch.id !== event.pointerId || touch.cancelled) return
-    touch.cancelled = true
-    if (revealed && event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      void archive()
-    }
-  }
+  const swipe = useSwipeAction(thread.terminalOnlyId ? null : desktopId, () => { if (!opening) onOpen() }, archive)
 
   async function archive() {
     if (archivePending.current) return
@@ -314,27 +207,11 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   }
 
   return (
-    <div className="qn-thread-row" ref={row} onBlur={(event) => {
-      // 触摸按钮时焦点可能暂时为空，点击行外由 pointerdown 处理。
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setRevealedDesktop(null)
-    }}>
+    <div className="qn-thread-row" {...swipe.rowProps}>
       <div className="flex items-center">
         <div className="qn-thread-swipe min-w-0 flex-1">
           <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined}
-            aria-busy={opening}
-            data-dragging={dragOffset !== null} style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
-            onPointerDown={startSwipe} onPointerMove={moveSwipe} onPointerUp={finishSwipe}
-            onPointerCancel={(event) => finishSwipe(event, true)} onLostPointerCapture={(event) => {
-              if (event.target === event.currentTarget) finishSwipe(event, true)
-            }}
-            onClick={(event) => {
-              window.clearTimeout(touchTap.current)
-              if (event.detail !== 0 && suppressClick.current) {
-                suppressClick.current = false
-                return
-              }
-              activate()
-            }}>
+            aria-busy={opening} {...swipe.contentProps}>
             <span className="qn-row-copy">
               <span className="qn-list-primary qn-thread-title">
                 <span ref={titleLine} className="truncate">{thread.title}</span>
@@ -362,19 +239,13 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
               <span className="qn-unread-dot shrink-0" role="img" aria-label={sessionStatusLabels[status]} />
             ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
-          <button type="button" className="qn-thread-archive qn-archive-action" style={{ width: ARCHIVE_ACTION_WIDTH }}
+          {!thread.terminalOnlyId && <button type="button" className="qn-thread-archive qn-archive-action"
             aria-label={t('归档 {title}', { title: thread.title })}
-            aria-disabled={archiving} aria-busy={archiving} onFocus={() => setRevealedDesktop(desktopId)}
-            onPointerDown={startArchiveTouch} onPointerMove={trackArchiveTouch} onPointerUp={finishArchiveTouch}
-            onPointerCancel={(event) => trackArchiveTouch(event, true)}
-            onLostPointerCapture={(event) => trackArchiveTouch(event, true)}
-            onClick={(event) => {
-              if (!archiveTouch.current || event.detail === 0) void archive()
-            }}>
+            aria-disabled={archiving} aria-busy={archiving} {...swipe.actionProps}>
             {archiving ? t('归档中…') : t('归档')}
-          </button>
+          </button>}
         </div>
-        {desktopId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
+        {desktopId && !thread.terminalOnlyId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
           aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}

@@ -161,7 +161,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
         )}
         {/* 窄屏只截断模型名，推理强度始终可见。 */}
         <span className="min-w-0 truncate">{name}</span>
-        {effortText && <span className="qn-composer-effort">{effortText}</span>}
+        {effortText && <span className="qn-composer-effort" data-pending={effort ? undefined : true}>{effortText}</span>}
         <ChevronDown size={14} className="shrink-0" aria-hidden />
       </Button>
       {open && (

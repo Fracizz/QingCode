@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, normalizeTerminalForkName, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, normalizeTerminalForkName, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
@@ -158,6 +158,27 @@ export class MobileTerminals {
   async run(invoke: Invoke, deviceId: string, method: MobileTerminalMethod, raw: unknown): Promise<unknown> {
     if (!this.enabled) throw new RouterError('terminal_disabled', '请在电脑的手机连接设置中启用手机终端')
     const revision = this.revision
+    // 空项目还没有对话分组。按目标只读一次，避免为每个未打开的目录声明预热或登记接管权限。
+    if (method === 'mobile.term.list' && isRecord(raw) && Array.isArray(raw.projectIds)) {
+      const { targetId } = raw
+      if (typeof targetId !== 'string' || !targetId) throw new RouterError('invalid_params', '缺少目标')
+      const ids = new Set(raw.projectIds)
+      const saved = await invoke('projects.list', { targetId })
+      const projects = Array.isArray(saved) ? saved.filter((item) => isRecord(item) && item.targetId === targetId
+        && ids.has(item.id) && item.hidden !== true && typeof item.path === 'string' && item.path) : []
+      if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
+      if (!projects.length) return { chats: [] }
+      const result = await invoke('server.req', { targetId, method: 'term.list', params: {} })
+      if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
+      const list = isRecord(result) && Array.isArray(result.terminals) ? result.terminals : []
+      const chats = projects.flatMap(({ id, path }) => {
+        const terminals = list.filter((item) => sharedAgentTerminal(item, path) && item.terminalChat === true && item.alive === true)
+          .map(({ termId, agent, cwd, startedAt, alive, busy, status, terminalChat }): TerminalThreadInfo =>
+            ({ termId, agent, cwd, startedAt, alive, busy, status, terminalChat }))
+        return terminals.length ? [{ projectId: id, terminals }] : []
+      })
+      return { chats }
+    }
     const project = await mobileProject(invoke, raw)
     if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
     const prefix = terminalPrefix(deviceId, project)

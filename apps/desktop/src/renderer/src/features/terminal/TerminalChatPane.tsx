@@ -18,6 +18,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { AgentIcon } from '../../components/AgentIcon'
 import { AnnotationBar } from '../../components/AnnotationBar'
 import { SelectionLayer } from '../../components/SelectionLayer'
+import { ContextUsagePopover } from '../../components/ContextUsageDetails'
 import { Composer } from '../../components/Composer'
 import { ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from '../../components/ChatTranscript'
 import { TurnProgress } from '../../components/MessageItem'
@@ -561,7 +562,10 @@ export function TerminalChatPane({
                 }
               }, t('终端输入发送失败'))
             }} /></>}
-          trailing={state?.sending && !state.permissionTarget && <Spinner label={t('正在发送…')} />}
+          trailing={<>
+            {state?.sending && !state.permissionTarget && <Spinner label={t('正在发送…')} />}
+            {visible && state?.tokenUsage !== undefined && <ContextUsagePopover agent={agent} terminal={state} />}
+          </>}
           footer={status}
         />
       </div>

@@ -1,8 +1,53 @@
-import { contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { useId, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+import { contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import { ContextRing } from './ModelPicker'
+import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
+import { IconButton } from './ui'
 
-export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; agent: AgentKind }) {
-  const { overview, recent, session, tools } = contextUsageDetails(thread?.tokenUsage, agent, thread)
+type UsageSource = { agent: AgentKind; thread?: ThreadView; terminal?: TerminalChatState }
+
+export function ContextUsagePopover({ agent, thread, terminal, interactive = true, open, onOpenChange, children }: UsageSource & {
+  interactive?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  children?: ReactNode
+}) {
+  const titleId = useId()
+  const tokenUsage = terminal ? terminal.tokenUsage : thread?.tokenUsage
+  return (
+    <PopoverRoot open={open} onOpenChange={onOpenChange}>
+      {interactive ? (
+        <PopoverTrigger asChild><ContextRing tokenUsage={tokenUsage} /></PopoverTrigger>
+      ) : (
+        <>
+          {open && <PopoverAnchor asChild><span aria-hidden className="w-0 self-stretch" /></PopoverAnchor>}
+          <ContextRing tokenUsage={tokenUsage} />
+        </>
+      )}
+      <PopoverContent
+        side="top"
+        align="end"
+        aria-labelledby={titleId}
+        onOpenAutoFocus={interactive ? undefined : (event) => event.preventDefault()}
+        className="qn-chat-float flex max-h-(--radix-popover-content-available-height) w-[min(368px,calc(100vw-32px))] flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1 pt-2">
+          <h2 id={titleId} className="text-ui-sm font-semibold">{t('对话用量')}</h2>
+          <PopoverClose asChild><IconButton label={t('关闭')} tooltip={false} size="sm"><X size={14} /></IconButton></PopoverClose>
+        </div>
+        <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
+          <ContextUsageDetails thread={thread} agent={agent} terminal={terminal} />
+        </div>
+        {children}
+      </PopoverContent>
+    </PopoverRoot>
+  )
+}
+
+export function ContextUsageDetails({ thread, agent, terminal }: UsageSource) {
+  const { overview, recent, session, tools } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
   const percent = overview?.percent ?? 0
   return (
     <div className="space-y-2.5 text-ui-sm leading-[1.35]">

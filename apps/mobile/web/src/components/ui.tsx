@@ -280,6 +280,10 @@ export function ThinkingIndicator({ size = 14, className = '' }: { size?: number
   )
 }
 
+export function ReplyProgress({ text }: { text: string }) {
+  return <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{text}</div>
+}
+
 export function Loading({ text = t('正在加载…') }: { text?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-6 text-center text-sm text-qn-muted" role="status">

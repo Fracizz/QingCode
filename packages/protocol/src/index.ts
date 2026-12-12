@@ -113,6 +113,7 @@ export type {
   TermOpenParams,
   TermExitInfo,
   TermInfo,
+  TerminalThreadInfo,
   TermOpenResult,
   TermOutputChunk,
   TermSnapshot,

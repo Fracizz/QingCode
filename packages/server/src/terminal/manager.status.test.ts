@@ -376,6 +376,7 @@ describe('Claude 状态 Hook', () => {
       handlers[0]!({ name: 'SessionStart', sessionId })
       const binding = { termId, sessionId }
       const page = await manager.chatRead(binding)
+      expect(page.tokenUsage).toBeNull()
       expect(page.chatEvents).toBe(true)
       await vi.waitFor(() => expect(events).toEqual([binding]))
       await appendFile(file, JSON.stringify({ uuid: 'new', type: 'user', sessionId, message: { content: '已追加' } }) + '\n')

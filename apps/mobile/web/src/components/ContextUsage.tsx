@@ -1,11 +1,12 @@
-import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { useState } from 'react'
 import { Button, Dialog, LoadingIcon } from './ui'
 
-export function ContextUsage({ tokenUsage, agent, thread, compact, panel: controlledPanel, onPanelChange }: {
+export function ContextUsage({ tokenUsage, agent, thread, terminal, compact, panel: controlledPanel, onPanelChange }: {
   tokenUsage: unknown
   agent: AgentKind
   thread?: ThreadView
+  terminal?: TerminalChatState
   compact?: { busy: boolean; blockedReason: string | null; willQueue?: boolean; onCompact: (instructions?: string) => void }
   panel?: 'usage' | null
   onPanelChange?: (panel: 'usage' | null) => void
@@ -16,7 +17,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
   const setPanel = onPanelChange ?? setOwnPanel
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
-  if (!usage && !turn && !thread?.sessionUsage && !compact && !panel) return null
+  if (!terminal && !usage && !turn && !thread?.sessionUsage && !compact && !panel) return null
 
   const percent = usage?.percent ?? 0
   const label = usage ? t('上下文已用 {percent}%', { percent }) : t('暂无上下文用量')
@@ -25,13 +26,13 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
   // 进度条正常时用品牌色，接近上限才换成警示色。
   const meterColor = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-accent'
   const busy = compact?.busy === true
-  const details = panel ? contextUsageDetails(tokenUsage, agent, thread) : null
+  const details = panel ? contextUsageDetails(tokenUsage, agent, thread, terminal) : null
   const supportsInstructions = AGENT_CAPABILITIES[agent].compactInstructions && thread?.compactInstructions
   const close = () => { setInstructions(''); setPanel(null) }
   return (
     <>
       <Button variant="ghost" className="qn-icon-button"
-        aria-label={busy ? t('正在压缩对话') : !usage && sessionUsage ? t('查看对话用量') : t('查看上下文，{label}', { label })}
+        aria-label={busy ? t('正在压缩对话') : !usage && (sessionUsage || terminal) ? t('查看对话用量') : t('查看上下文，{label}', { label })}
         aria-haspopup="dialog" onClick={() => setPanel('usage')}>
         <span className={`relative shrink-0 ${color}`} aria-hidden>
           {busy ? <LoadingIcon size={18} /> : (

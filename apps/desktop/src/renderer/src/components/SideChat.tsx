@@ -1,7 +1,7 @@
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ChevronDown, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { ChevronDown, GitBranch, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -221,6 +221,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
+  const canFork = side.forked && capabilities.fork
   const pendingBranch = !sideThreadId && usesPersistentSideFork(agent)
   const temporaryBranch = !side.forked && !pendingBranch && (side.inheritedContext ?? temporaryForkAvailable)
   const status = side.ending ? t('正在结束') : side.restoring ? t('正在打开分支')
@@ -269,10 +270,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       </div>
       <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
         <ChatFindButton />
-        {rpc && sideThreadId && !side.expired && (capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
+        {rpc && sideThreadId && !side.expired && (canFork || capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
           <Menu>
             <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
             <MenuContent align="end">
+              {canFork && <MenuItem icon={<GitBranch size={15} />} disabled={offline || side.busy || side.ending || side.restoring}
+                onSelect={() => void useCodex.getState().forkThread(sideThreadId, sideAgent)}>{t('创建分支对话')}</MenuItem>}
               {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
                 onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
               {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}

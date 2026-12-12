@@ -145,6 +145,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
   const send = vi.fn(async () => true)
+  const forkThread = vi.fn(async () => true)
   const sendRevision = vi.fn(async () => true)
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
@@ -164,7 +165,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
-    send, sendRevision,
+    send, sendRevision, forkThread,
   })
   useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
   useCodex.getState().openSideChat()
@@ -181,6 +182,11 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     </TooltipProvider>))
     expect(host.querySelector('aside header h2')?.textContent).toBe('分支会话')
     expect(host.querySelector('aside header [role="status"]')?.textContent).toBe('分支对话')
+    await act(() => host.querySelector('aside button[aria-label="对话命令"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const fork = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === '创建分支对话')!
+    await act(() => fork.click())
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith(chat.threadId, agent)
     const promote = host.querySelector<HTMLButtonElement>('button[aria-label="在主区打开分支"]')!
     expect(promote.getAttribute('aria-disabled')).toBe('false')
     expect(promote.getAttribute('data-qn-tip')).toBe('在主区打开分支')

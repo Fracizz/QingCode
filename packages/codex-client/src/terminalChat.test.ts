@@ -34,6 +34,34 @@ function fixture(subscribe?: (listener: (name: string, payload: unknown) => void
 
 afterEach(() => vi.useRealTimers())
 
+it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', async () => {
+  vi.useFakeTimers()
+  const { chat, page, state } = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state().tokenUsage).toBeUndefined()
+  const reading = { estimated: true, modelContextWindow: 200_000,
+    last: { totalTokens: 8000, inputTokens: 7000, outputTokens: 1000, cachedInputTokens: 0, cacheWriteInputTokens: 0 } } as const
+  page.tokenUsage = reading
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().tokenUsage).toEqual(reading)
+  page.tokenUsage = null
+  await chat.earlier()
+  expect(state().tokenUsage).toEqual(reading)
+  delete page.tokenUsage
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().tokenUsage).toEqual(reading)
+  page.tokenUsage = null
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().tokenUsage).toBeNull()
+  page.tokenUsage = reading
+  await vi.advanceTimersByTimeAsync(3000)
+  delete page.tokenUsage
+  page.reset = true
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().tokenUsage).toBeUndefined()
+  chat.dispose()
+})
+
 it('终端按需刷新技能，提交前再检查一次，禁止未知命令、贴图、认证及跨行技能参数', async () => {
   vi.useFakeTimers()
   const { chat, page, input, state, read } = fixture()

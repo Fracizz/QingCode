@@ -18,7 +18,7 @@ export function tokenUsage(result: unknown, context: { last?: Json | null; windo
 }
 
 /** Anthropic usage 字段换成与 Codex 相同的 token 分项。 */
-export function tokenBreakdown(usage: Record<string, unknown>): Json & { totalTokens: number } {
+export function tokenBreakdown(usage: Record<string, unknown>) {
   const input = finite(usage.input_tokens) ?? 0
   const output = finite(usage.output_tokens) ?? 0
   const cached = finite(usage.cache_read_input_tokens) ?? 0
