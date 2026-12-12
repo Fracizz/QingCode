@@ -472,7 +472,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           historyScope={historyScope} historyEntries={historyEntries}
           closeHistory={chatVisible && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
-          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onFork={onFork} onHistoryReady={setForkableSession} uploading={uploading}
+          onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           pickImages={canUpload ? () => pickImages(chat) : undefined}
           pickFiles={canUpload && browserBuild ? () => pickFiles(chat) : undefined} enterSends={enterSends} />}
       </div>

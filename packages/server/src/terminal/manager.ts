@@ -425,6 +425,8 @@ export class TerminalManager {
     }
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
+    // 旧版 CLI 或丢失提交事件时，用已确认属于当前会话的用户记录兜底。
+    if (term.agent?.newChat && page.entries.some((entry) => entry.kind === 'user')) this.finishNewChat(term)
     if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0
     if (skills) chat.bindSkills(skills)
     let watching = false
@@ -762,7 +764,17 @@ export class TerminalManager {
     // /clear、/resume 结束了当前会话：新 id 由随后的 SessionStart（或旧版 CLI 的下一次提交）带来。
     if (event.name === 'SessionEnd' && (event.reason === 'clear' || event.reason === 'resume') && id === term.agent?.sessionId) term.sessionStale = true
     if (!event.agentId && event.name !== 'SessionEnd' && this.followAgentSession(term, 'claude', id)) return
-    if (changed) this.refreshStatus(term)
+    if (term.agent?.newChat && !event.agentId && id === term.agent.sessionId &&
+      (event.name === 'UserPromptSubmit' || event.name === 'SessionEnd' ||
+        (event.name === 'SessionStart' && event.source === 'resume'))) {
+      this.finishNewChat(term)
+    } else if (changed) this.refreshStatus(term)
+  }
+
+  /** 首发后终端只提供状态和接回入口。即使状态没变，也要通知已连接的客户端移除占位。 */
+  private finishNewChat(term: Terminal): void {
+    delete term.agent?.newChat
+    this.refreshStatus(term, true)
   }
 
   /**
@@ -787,9 +799,7 @@ export class TerminalManager {
     term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
-    const status = this.status(term)
-    term.statusKey = statusKey(status)
-    if (!term.hidden) this.emitActivity(term, status, true)
+    this.refreshStatus(term, true)
     return true
   }
 
@@ -814,13 +824,13 @@ export class TerminalManager {
     })
   }
 
-  /** state/kind/msg/source 任一变化才发 term.activity；隐藏终端只同步键，不对外发。 */
-  private refreshStatus(term: Terminal): void {
+  /** 状态或会话信息变化时才发 term.activity，隐藏终端只同步键。 */
+  private refreshStatus(term: Terminal, withAgent = false): void {
     const status = this.status(term)
     const key = statusKey(status)
-    if (key === term.statusKey) return
+    if (!withAgent && key === term.statusKey) return
     term.statusKey = key
-    if (!term.hidden) this.emitActivity(term, status)
+    if (!term.hidden) this.emitActivity(term, status, withAgent)
   }
 
   private flush(term: Terminal): void {
