@@ -40,17 +40,16 @@
 .qn-terminal-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  min-height: 40px;
+  gap: 6px;
+  min-height: 44px;
 }
 
-/* 标题栏一行：左侧终端名（下附项目名）兼作切换入口，右侧新建、操作、关闭。 */
+/* 终端名兼作会话切换入口，长标题只在剩余空间内截断。 */
 .qn-terminal-picker.qn-button {
   justify-content: flex-start;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   gap: 6px;
   border-radius: 12px;
   padding-inline: 6px 8px;
@@ -83,41 +82,49 @@
 }
 
 .qn-terminal-actions .qn-header-icon.qn-button {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 50%;
 }
 
 .qn-terminal-views {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   flex-shrink: 0;
+  gap: 2px;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--color-qn-segment-track);
 }
 
 .qn-terminal-views .qn-button {
-  min-height: 36px;
-  padding-inline: 8px;
-  border-radius: 999px;
+  min-height: 44px;
+  gap: 5px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  color: var(--color-qn-muted);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .qn-terminal-views .qn-button[aria-pressed="true"] {
   background: var(--color-qn-segment-thumb);
-  color: var(--color-qn-text);
+  color: var(--color-qn-segment-text);
+  font-weight: 600;
 }
 
-/* 视图切换与终端操作并排时优先显示会话名，保留原有触摸高度。 */
-@media (max-width: 375px) {
-  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker {
-    gap: 2px;
-    padding-inline: 2px;
+/* 窄屏保留标题和项目名的空间，并让聊天、终端两个入口等宽。 */
+@media (max-width: 420px) {
+  .qn-terminal-toolbar:has(.qn-terminal-views) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker > svg:first-child { display: none; }
-  .qn-terminal-views .qn-button { padding-inline: 5px; min-width: 40px; }
+  .qn-terminal-views {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 .qn-terminal-panel > .qn-terminal-stage {

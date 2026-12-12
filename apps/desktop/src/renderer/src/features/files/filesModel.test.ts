@@ -67,7 +67,7 @@ describe('标签工厂与去重', () => {
     expect(text.title).toContain('本轮改动')
   })
 
-  it.each(['/repo/README.MD', '/repo/index.HTML', '/repo/index.htm'])('%s 默认预览，跳转行号进入源码，重复打开保留视图', (path) => {
+  it.each(['/repo/index.HTML', '/repo/index.htm'])('%s 默认预览，跳转行号进入源码，重复打开保留视图', (path) => {
     const doc = { kind: 'file', targetId: 'ssh', path } as const
     const preview = createTab(doc, '1')
     expect(preview.view).toBe('preview')
@@ -75,6 +75,21 @@ describe('标签工厂与去重', () => {
     expect(source.view).toBe('source')
     expect(upsertTab([preview], source).tabs[0]).toMatchObject({ view: 'source', line: 8 })
     expect(upsertTab([source], preview).tabs[0]?.view).toBe('source')
+  })
+
+  it('Markdown 在重新打开或跳转行号时恢复预览，保留未保存的编辑', () => {
+    const doc = { kind: 'file', targetId: 'ssh', path: '/repo/README.MD' } as const
+    const incoming = createTab({ ...doc, line: 8, column: 2 }, 'jump')
+    expect(incoming).toMatchObject({ view: 'preview', line: 8, column: 2 })
+
+    const source = { ...createTab(doc, 'existing'), view: 'source' as const, content: '# 草稿', dirty: true }
+    const opened = upsertTab([source], incoming)
+    expect(opened.tabs[0]).toMatchObject({
+      id: 'existing', view: 'preview', content: '# 草稿', dirty: true, line: 8, column: 2, locationRequestId: 'jump',
+    })
+    expect(upsertTab(opened.tabs, createTab(doc, 'reopen')).tabs[0]).toMatchObject({
+      view: 'preview', line: undefined, column: undefined, locationRequestId: undefined,
+    })
   })
 
   it('差异标签标题带模式/短 hash', () => {

@@ -170,6 +170,7 @@ function TabBody({
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
+        line={tab.line} locationRequestId={tab.locationRequestId}
         referencePath={referencePath} onAddReference={addReference}
         onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
       {tab.truncated && <button type="button" className="qn-button-subtle" disabled={tab.busy} onClick={onLoadMore}>

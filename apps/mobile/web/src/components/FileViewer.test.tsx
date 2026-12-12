@@ -119,11 +119,18 @@ it('HTML 原型保留根元素主题和自定义变量，无脚本时不提示',
   }
 })
 
-it('带行号打开 Markdown 时默认源码，非 Markdown 文件没有切换按钮', async () => {
+it('带行号打开 Markdown 时默认渲染相应段落，切换源码时保留行号定位', async () => {
   const { host, root } = await mount(viewer('/repo/README.md', 3))
   try {
+    const paragraph = host.querySelector('.qn-markdown-file p')
+    expect(paragraph?.textContent).toBe('正文 加粗')
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(paragraph)
+    expect(host.querySelector('.qn-code')).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
     expect(host.querySelector('.qn-code-row-hit')).not.toBeNull()
     expect(host.querySelector('button[aria-label="Markdown 预览"]')).not.toBeNull()
+    await act(() => useApp.setState({ viewer: viewer('/repo/README.md', 3) }))
+    expect(host.querySelector('.qn-markdown-file h1')).not.toBeNull()
     await act(() => useApp.setState({ viewer: viewer('/repo/a.ts') }))
     expect(host.querySelector('.qn-markdown-file')).toBeNull()
     expect(host.querySelector('button[aria-label="查看源码"]')).toBeNull()

@@ -1,5 +1,5 @@
 import { loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkTitle, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
-import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
+import { Check, ChevronDown, Ellipsis, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals } from '../agentTerminals'
@@ -31,7 +31,7 @@ function termStatusText(item: TermInfo): string | null {
   return isTerminalRunning(item.status, item.busy) ? t('运行中') : null
 }
 
-/** 全屏终端页的内容：标题栏由本组件自绘，把终端切换、新建、操作与关闭合并成一行，给输出区腾出高度。 */
+/** 全屏终端页的内容：标题栏由本组件自绘，窄屏时将聊天与终端切换放到独立一行。 */
 export function TerminalPanel({ project, launch, focus, onClose }: { project: Project; launch?: MobileTerminalLaunch; focus?: string; onClose: () => void }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
@@ -308,8 +308,12 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
           </Button>
           : <h2 className="qn-title min-w-0 flex-1 truncate">{t('终端 · {name}', { name: project.name })}</h2>}
         {chatKey && chatView !== 'unsupported' && <div className="qn-terminal-views" role="group" aria-label={t('终端视图')}>
-          <Button variant="ghost" aria-pressed={showChat} onClick={() => chooseView('chat')}>{t('聊天')}</Button>
-          <Button variant="ghost" aria-pressed={!showChat} onClick={() => chooseView('terminal')}>{t('终端')}</Button>
+          <Button variant="ghost" aria-pressed={showChat} onClick={() => chooseView('chat')}>
+            <MessagesSquare size={15} aria-hidden />{t('聊天')}
+          </Button>
+          <Button variant="ghost" aria-pressed={!showChat} onClick={() => chooseView('terminal')}>
+            <TerminalIcon size={15} aria-hidden />{t('终端')}
+          </Button>
         </div>}
         <div className="qn-terminal-actions">
           <Button variant="ghost" className="qn-header-icon" aria-label={t('新建终端')} disabled={!canOpen}

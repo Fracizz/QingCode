@@ -1,7 +1,7 @@
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
-import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -15,7 +15,7 @@ import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { diffRows, formatBytes, isMarkdownPath, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { diffRows, formatBytes, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Header, Loading, LoadingIcon, Note } from './ui'
@@ -120,8 +120,8 @@ export function FileViewer() {
   const loadMore = useApp((s) => s.loadMoreFile)
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
-  // 记下用户手动切换过视图的文件；换文件后自动回到默认视图。
-  const [flipped, setFlipped] = useState<string | null>(null)
+  const setView = useApp((s) => s.setViewerView)
+  const markdownRef = useRef<HTMLDivElement>(null)
   const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
   const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
     cwd: parentDir(viewer.path),
@@ -142,8 +142,7 @@ export function FileViewer() {
   const mermaid = viewer.mode === 'file' && kind === 'text' && isMermaidPath(viewer.path) && !!file && !file.truncated
   const html = viewer.mode === 'file' && kind === 'text' && isHtmlPath(viewer.path) &&
     !!file && !file.truncated && file.size <= MAX_HTML_PREVIEW_BYTES
-  // 带行号跳转时默认源码，预览只使用完整的 HTML 文件。
-  const preview = (markdown || html || mermaid) && (!viewer.line) !== (flipped === viewKey)
+  const preview = (markdown || html || mermaid) && (viewer.view ? viewer.view === 'preview' : markdown || !viewer.line)
   const htmlPreview = preview && html
 
   return (
@@ -162,7 +161,7 @@ export function FileViewer() {
             {(markdown || html || mermaid) && (
               <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
                 aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : mermaid ? t('Mermaid 预览') : t('Markdown 预览')}
-                onClick={() => setFlipped(flipped === viewKey ? null : viewKey)}>
+                onClick={() => setView(preview ? 'source' : 'preview')}>
                 {preview ? <Code size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
               </Button>
             )}
@@ -219,8 +218,9 @@ export function FileViewer() {
             )}
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
-                <div className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={file.content} streaming={false} interactiveTables={false} />
+                <div ref={markdownRef} className="qn-markdown qn-markdown-file break-words text-sm">
+                  <Markdown text={file.content} streaming={false} interactiveTables={false}
+                    sourceLocation={viewer.line ? { line: viewer.line, container: markdownRef } : undefined} />
                 </div>
               </FileActionsContext.Provider>
             )}

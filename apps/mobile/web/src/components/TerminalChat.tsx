@@ -7,10 +7,8 @@ import { MobileTaskLinks } from './MobileTaskLinks'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { registerBackHandler } from '../workspace'
 import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
-import { appendDictation } from '@qn/codex-client/browser/voice'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { InputHistoryDialog } from './InputHistoryDialog'
-import { DictationButton } from './DictationButton'
 import {
   isTerminalChatCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, applyMention, createTerminalChat,
   inputHistory, inputHistoryDirection, stepInputHistory, splitDraftQuotes, type InputHistoryPosition,
@@ -426,8 +424,6 @@ export function TerminalChat({
               }} />
             </div>
             <div className="qn-composer-actions">
-              {canInput && !action && !composing && !uploading && <DictationButton key={sessionId}
-                onInsert={(text) => setDraft((latest) => ({ ...latest, text: appendDictation(latest.text, text) }))} />}
               {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>
                 <Paperclip size={18} aria-hidden />
               </Button>}

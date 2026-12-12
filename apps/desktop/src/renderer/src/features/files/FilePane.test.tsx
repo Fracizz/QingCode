@@ -13,6 +13,7 @@ import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { serverCall } from '../workspace/serverCall'
+import { openFile } from '../workspace/openers'
 import { FilePane } from './FilePane'
 import { createTab } from './filesModel'
 import { useFiles } from './filesStore'
@@ -303,7 +304,27 @@ it.each(['main-target', 'side-target'])('沙箱报告在 %s 右侧打开并渲�
   expect(useDock.getState().view).toBe('chat')
 })
 
-it.each(['mmd', 'mermaid', 'md'])('文件预览会解析 %s 中的 Mermaid，带行号时仍定位源码', async (extension) => {
+it('带行号的 Markdown 文件先显示预览，切换源码时仍定位指定行', async () => {
+  const path = '/repo/README.md'
+  const content = '# 标题\n\n段落内容'
+  vi.mocked(serverCall).mockResolvedValueOnce({
+    path, content, encoding: 'utf8', mtimeMs: 1, size: content.length,
+    offset: 0, length: content.length, truncated: false, binary: false,
+  })
+  await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+  await act(() => openFile({ targetId: 'local', path, line: 3, column: 2 }))
+  expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('标题')
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(host.querySelector('.qn-file-preview p'))
+  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+  expect(host.querySelector('.cm-editor')).not.toBeNull()
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  expect(editor.state.selection.main.head).toBe(editor.state.doc.line(3).from + 1)
+  await act(() => openFile({ targetId: 'local', path }))
+  expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('标题')
+  expect(serverCall).toHaveBeenCalledOnce()
+})
+
+it.each(['mmd', 'mermaid', 'md'])('文件预览会解析 %s 中的 Mermaid', async (extension) => {
   const path = '/repo/diagram.' + extension
   const request = { kind: 'file' as const, targetId: 'local', path }
   const code = 'graph LR\n A-->B'
@@ -315,7 +336,7 @@ it.each(['mmd', 'mermaid', 'md'])('文件预览会解析 %s 中的 Mermaid，带
     return () => {}
   })
   try {
-    expect(createTab({ ...request, line: 2 }, 'source').view).toBe('source')
+    expect(createTab({ ...request, line: 2 }, 'linked').view).toBe(extension === 'md' ? 'preview' : 'source')
     useFiles.setState({ tabs: [tab], activeId: tab.id, open: true })
     await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
     expect(draw.mock.calls[0]?.[1].trim()).toBe(code)

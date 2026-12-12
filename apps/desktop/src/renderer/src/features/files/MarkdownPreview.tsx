@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { ArrowDownToLine, MessageSquarePlus } from 'lucide-react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isWebLink, t } from '@qn/codex-client'
+import { addMarkdownSourceLines, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyText } from '../../lib/clipboard'
@@ -13,7 +14,7 @@ import { openFile } from '../workspace/openers'
 import { parseFileHref } from './fileLinks'
 import { createMarkdownLink, qnUrlTransform } from './integrations'
 import { CopyLinkTextItem, LinkMenuItems } from './LinkMenu'
-import { addMarkdownSourceLines, markdownSelectionLines } from './markdownSourceLines'
+import { markdownSelectionLines } from './markdownSourceLines'
 
 function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
   let id = href.slice(1)
@@ -28,10 +29,12 @@ function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
   destination?.focus({ preventScroll: true })
 }
 
-export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddReference, onViewSource }: {
+export function MarkdownPreview({ content, targetId, cwd, line, locationRequestId, referencePath, onAddReference, onViewSource }: {
   content: string
   targetId: string
   cwd: string
+  line?: number
+  locationRequestId?: string
   referencePath?: string
   onAddReference: (reference: string) => boolean
   onViewSource: () => void
@@ -39,6 +42,11 @@ export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddRe
   const preview = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState({ selection: '', href: '', label: '', reference: '' })
   const addedToChat = useRef(false)
+  const located = useRef<string | number>(undefined)
+  useLayoutEffect(() => {
+    const request = locationRequestId ?? line
+    if (line && located.current !== request && scrollToMarkdownLine(preview.current, line)) located.current = request
+  }, [content, line, locationRequestId])
   const components = useMemo<Components>(() => {
     const FileLink = createMarkdownLink(() => ({ targetId, cwd }), { withMenu: false })
     return {
@@ -92,7 +100,8 @@ export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddRe
             })
           }}
           className="qn-scroll qn-markdown qn-file-preview min-h-0 flex-1 overflow-auto px-4 py-3 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds, addMarkdownSourceLines]} urlTransform={qnUrlTransform} components={components}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
+            urlTransform={qnUrlTransform} components={components}>
             {content}
           </ReactMarkdown>
         </div>

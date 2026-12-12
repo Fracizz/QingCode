@@ -91,6 +91,15 @@ describe('Claude CLI 原生选择区', () => {
     expect(terminalScreenEffort([...banner, ...estimatedSlider(1)])).toBeUndefined()
   })
 
+  it('读取手机窄屏中折行的启动横幅和档位提示', () => {
+    const banner = ['▐▛██▛█ Claude Code v2.1.345', '▝▜███▀ Opus 5.5 with',
+      '      xhigh effort ·', '      Claude Max']
+    expect(terminalScreenEffort([...banner, ...prompt()])).toBe('xhigh')
+    expect(terminalScreenEffort([...banner, ...prompt()], 'confirmation')).toBeUndefined()
+    expect(terminalScreenEffort(['◐ medium ·', '  /effort', ...prompt()])).toBe('medium')
+    expect(terminalScreenEffort(['◐ medium ·', '  /effort', '历史正文', ...prompt()])).toBeUndefined()
+  })
+
   it('只读输入区尾部，不接受历史回显、工具审批、目标不一致或持久化菜单', () => {
     expect(terminalCommandPicker([...slider(), ...prompt()], '/effort')).toBeUndefined()
     expect(terminalCommandPicker([...slider().slice(0, -1), 'enter to save · esc to cancel'], '/effort')).toBeUndefined()
@@ -182,6 +191,15 @@ describe('终端模型菜单', () => {
     ]) expect(choice).toMatchObject({ selected: undefined, efforts: [], speeds: [] })
     expect(terminalModelChoices(models, 'opus', true, undefined)).toMatchObject({ efforts: [], speeds: [] })
     expect(terminalModelChoices(models, 'default', true, undefined, capabilities)).toMatchObject({ efforts: [], speeds: [] })
+  })
+
+  it('从手机窄屏的档位提示读取当前强度，即使终端里有未发送的输入', async () => {
+    const f = fixture()
+    f.show(['● high ·', '  /effort', ...prompt('已有草稿')])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state()).toMatchObject({ effort: 'high', writable: false })
+    expect(f.input).not.toHaveBeenCalled()
+    f.chat.dispose()
   })
 
   it('点选档位后仅发送 /effort 和本次会话按键，重读历史仍须手动确认', async () => {

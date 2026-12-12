@@ -201,7 +201,8 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
       ], 'claude') } },
     }))
     await act(() => editMessage('保留草稿'))
-    expect(button('切换模型').textContent).toBe('工作模型')
+    expect(button('切换模型').firstElementChild?.textContent).toBe('工作模型')
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('待识别')
     await act(() => button('切换模型').click())
     const options = host.querySelectorAll<HTMLElement>('[role="option"]')
     expect(options).toHaveLength(1)
@@ -251,7 +252,7 @@ it('在聊天内调整会话强度并确认或取消模型切换，保留草稿�
     await act(() => button('中').click())
     expect(pickCommand).toHaveBeenLastCalledWith('medium')
     await act(() => publish({ ...ready, effort: 'medium' }))
-    expect(button('切换模型').textContent).toContain('· 中')
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('中')
     const confirm = { ...ready, writable: false,
       picker: { kind: 'confirm', setting: 'model', target: 'opus' },
     } satisfies TerminalChatState

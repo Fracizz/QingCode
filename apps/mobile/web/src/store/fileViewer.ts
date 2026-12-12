@@ -11,6 +11,7 @@ export type ViewerState = {
   path: string
   cwd: string
   line: number | null
+  view?: 'preview' | 'source'
   loading: boolean
   loadingMore: boolean
   error: string | null
@@ -27,6 +28,7 @@ export type FileViewerActions = {
   openFile: (location: FileLocation) => Promise<void>
   loadMoreFile: () => Promise<void>
   openDiff: (request: DiffRequest) => Promise<void>
+  setViewerView: (view: 'preview' | 'source') => void
   closeViewer: () => void
 }
 
@@ -121,6 +123,8 @@ export function createFileViewer(
         },
       })
     },
+
+    setViewerView: (view) => patchViewer(viewerToken, { view }),
 
     closeViewer: () => {
       viewerToken += 1
