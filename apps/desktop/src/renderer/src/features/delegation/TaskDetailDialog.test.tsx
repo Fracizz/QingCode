@@ -108,3 +108,14 @@ it('详情反映当前待审批内容，并能复制完整任务说明和基线'
   await act(async () => detail()!.querySelector<HTMLButtonElement>('button[aria-label="复制任务说明"]')!.click())
   expect(writeText).toHaveBeenLastCalledWith(prompt)
 })
+
+it('任务结束时分别显示验证失败和缺少预期补丁', async () => {
+  await render()
+  await openDetail()
+  await act(() => useDelegation.setState({ tasks: { [task.id]: { ...task, status: 'completed', expectPatch: true,
+    completion: { verification: 'failed', patch: { status: 'missing' } }, changes: 0,
+  } } }))
+  expect(detail()?.textContent).toContain('已完成')
+  expect(detail()?.textContent).toContain('验证失败')
+  expect(detail()?.textContent).toContain('缺少预期补丁')
+})

@@ -267,13 +267,29 @@ it('只把已审阅的改动应用到执行机的干净目标分支', async () =
   expect(await readFile(join(worktree!.path, 'file.txt'), 'utf8')).toBe('reviewed\n')
 })
 
+it('要求交付补丁但 worktree 无改动时，记录缺少交付物，单独保留验证结果', async () => {
+  const { dir, runner, launch, emit } = setup()
+  const { cwd, base } = await gitProject(dir)
+  const id = randomUUID()
+  await launch(id, { cwd, worktree: { base }, expectPatch: true })
+  await vi.waitFor(() => expect(runner.read(id)).toMatchObject({ status: 'running' }), { timeout: 5000 })
+  const { threadId } = runner.read(id)
+  emit('codex', 'turn/completed', { threadId, turn: { id: 'turn1', status: 'completed', items: [
+    { type: 'agentMessage', text: 'Test failed.\nQingCode verification: failed' },
+  ] } })
+  await vi.waitFor(() => expect(runner.read(id)).toMatchObject({ status: 'completed', changes: 0,
+    completion: { verification: 'failed', patch: { status: 'missing' } },
+  }), { timeout: 5000 })
+  expect(await runner.diff(id)).toMatchObject({ base, files: 0, patch: '' })
+})
+
 it('复用 T47 工作区，生成可应用的完整补丁并保护索引、文件和分支', async () => {
   const { dir, runner, worktrees, launch, emit, fake, hosts, update, warn } = setup()
   const id = randomUUID()
   const { repo, cwd, base } = await gitProject(dir)
   const prior = await worktrees.create({ id, cwd, base })
-  const first = await launch(id, { cwd, worktree: { base } })
-  expect(await launch(id, { cwd, worktree: { base } })).toMatchObject({ id: first.id })
+  const first = await launch(id, { cwd, worktree: { base }, expectPatch: true })
+  expect(await launch(id, { cwd, worktree: { base }, expectPatch: true })).toMatchObject({ id: first.id })
   await vi.waitFor(() => expect(runner.read(id)).toMatchObject({ status: 'running', turns: 1 }), { timeout: 5000 })
   const { threadId, worktree } = runner.read(id)
   const path = prior.cwd
@@ -299,7 +315,8 @@ it('复用 T47 工作区，生成可应用的完整补丁并保护索引、文�
   // 并发读取同一任务的差异共用一次结果。
   const [diff, again] = await Promise.all([runner.diff(id), runner.diff(id)])
   expect(again).toBe(diff)
-  expect(diff).toMatchObject({ base, head, files: 3 })
+  expect(diff).toMatchObject({ base, head, files: 3, revision: expect.stringMatching(/^[a-f0-9]{64}$/) })
+  expect(runner.read(id).completion?.patch).toEqual({ status: 'ready', files: 3, revision: diff.revision })
   expect(diff.patch).toContain('GIT binary patch')
   expect(diff.patch).toContain('working copy version')
   expect(diff.patch).not.toContain('staged version')

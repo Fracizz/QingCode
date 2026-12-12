@@ -36,12 +36,17 @@ const TOOLS = [
     model: { type: 'string', maxLength: 200, description: 'Worker model ID. Omit to use the worker agent default. Pass only when the user asked for a model.' },
     effort: { type: 'string', maxLength: 200, description: 'Worker reasoning effort such as low, medium or high. Omit to use the model default.' },
     serviceTier: { type: 'string', maxLength: 200, description: 'Codex service tier ID such as fast. Pass only when the user asked for it; other agents ignore it.' },
+    operationId: { type: 'string', maxLength: 128, description: 'Unique ID chosen before start. Keep it to query the receipt if the reply is lost. Repeating the same request with this ID returns the original task.' },
+    expectPatch: { type: 'boolean', description: 'Set true with a worktree when a non-empty patch is required. Check completion.patch after wait.' },
     worktree: { type: 'object', properties: {
       base: { type: 'string', description: 'Git ref available on both targets.' },
       delivery: { enum: ['worker'], description: 'Review and apply on the worker using its current branch. Omit base in this mode.' },
     }, additionalProperties: false },
   }, ['target', 'agent', 'cwd', 'prompt']),
   tool('list', 'List recent QingCode tasks started from this terminal.'),
+  tool('receipt', 'Recover a task and its delivery state using the operation ID supplied to start.', {
+    operationId: { type: 'string', maxLength: 128 },
+  }),
   tool('read', 'Read a task, its latest result and any pending approval visible to this coordinator.', { id }),
   tool('wait', 'Wait briefly for a task result or pending approval. If it is still running, wait again by task ID.', {
     id, seconds: { type: 'integer', minimum: 1, maximum: MAX_WAIT_SECONDS },
@@ -72,7 +77,8 @@ export async function callTerminalDelegationTool(
   if (!definition) return result('Unknown QingCode terminal delegation tool.', true)
   const operation = definition.name.slice('qingcode_'.length)
   const args = asRecord(params) ?? {}
-  const action = parseDelegationBridgeAction({ ...args, operation: operation === 'wait' ? 'read' : operation })
+  const wireOperation = operation === 'start' && (args.operationId !== undefined || args.expectPatch === true) ? 'startTracked' : operation
+  const action = parseDelegationBridgeAction({ ...args, operation: operation === 'wait' ? 'read' : wireOperation })
   const seconds = args.seconds ?? MAX_WAIT_SECONDS
   if (!action || (operation === 'wait' && (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1 || seconds > MAX_WAIT_SECONDS))) {
     return result('Invalid QingCode task arguments.', true)
@@ -108,7 +114,9 @@ export async function callTerminalDelegationTool(
     }
     return result(text)
   } catch (error) {
-    return result(error instanceof Error ? error.message : 'QingCode delegation failed.', true)
+    const message = error instanceof Error ? error.message : 'QingCode delegation failed.'
+    return result(action.operation === 'startTracked' && action.operationId
+      ? `${message} If the reply was lost, call qingcode_receipt with operationId ${action.operationId}.` : message, true)
   } finally {
     client?.close()
   }
@@ -263,6 +271,7 @@ const toType = (schema) => {
   if (values) return Type.Union(values.map((value) => Type.Literal(value)), options)
   if (type === 'string') return Type.String(options)
   if (type === 'integer') return Type.Integer(options)
+  if (type === 'boolean') return Type.Boolean(options)
   return Type.Object(Object.fromEntries(Object.entries(properties).map(([name, field]) => {
     const child = toType(field)
     return [name, required.includes(name) ? child : Type.Optional(child)]

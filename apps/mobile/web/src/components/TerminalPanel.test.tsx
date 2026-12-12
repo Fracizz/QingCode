@@ -109,6 +109,56 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
   }
 })
 
+it.each(['运行中', '已退出', '续接回包丢失'])('按最新终端列表打开 Claude 原会话（%s）', async (status) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const project = { id: 'resume', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const sessionId = 'session'
+  const alive = status === '运行中'
+  const terminal: TermInfo = {
+    termId: 'previous', cwd: project.path, shell: 'claude', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+    agent: { kind: 'claude', sessionId },
+  }
+  const resumed = { ...terminal, termId: 'resumed', alive: true, startedAt: 2 }
+  const unrelated = { ...terminal, termId: 'other', alive: true, agent: { kind: 'claude', sessionId: 'other' } }
+  const terminals = [unrelated, terminal]
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method) => {
+    if (method === 'mobile.term.list') return { terminals: [...terminals] }
+    if (method === 'mobile.term.open') {
+      terminals.push(resumed)
+      if (status === '续接回包丢失') throw new Error('network')
+      return resumed
+    }
+    if (method === 'mobile.term.attach') return { ...(alive ? terminal : resumed), mode: 'replay', chunks: [] }
+    return {}
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const launch = { kind: 'claude', from: sessionId } as const
+  try {
+    await act(async () => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true })
+      root.render(<StrictMode><TerminalPanel project={project} launch={launch} onClose={() => {}} /></StrictMode>)
+    })
+    if (status === '续接回包丢失') {
+      const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === '重试')!
+      await act(async () => retry.click())
+    }
+    const opened = request.mock.calls.filter(([, method]) => method === 'mobile.term.open')
+    expect(opened).toEqual(alive ? [] : [[project, 'mobile.term.open', { cols: 80, rows: 20, agent: launch }, 'desktop']])
+    const attached = request.mock.calls.filter(([, method]) => method === 'mobile.term.attach').map(([, , params]) => params?.termId)
+    expect(new Set(attached)).toEqual(new Set([alive ? 'previous' : 'resumed']))
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('手机终端把派发说明填入草稿，由用户确认发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

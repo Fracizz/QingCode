@@ -43,16 +43,6 @@ export function newConversationRoute(settings: MobileAgentSettings | null, targe
 }
 
 /**
- * 会话行的打开方式：不提供对话的 Agent 的会话在终端里打开——终端在跑时切过去，否则按原 id 续接；
- * 不能开终端时返回 unavailable，由调用方提示。可对话的 Agent 返回 chat。
- */
-export function threadOpenRoute(settings: MobileAgentSettings | null, agent: AgentKind, liveTerminal: boolean): 'chat' | 'focus' | 'resume' | 'unavailable' {
-  if (AGENT_CAPABILITIES[agent].chat) return 'chat'
-  if (liveTerminal) return 'focus'
-  return canContinueInTerminal(settings, agent, false) ? 'resume' : 'unavailable'
-}
-
-/**
  * 对话 → 终端：电脑网关支持 Agent 终端且该 Agent 能在终端运行；分出新会话时还需可分支。
  * 终端因空闲休眠结束的会话按原 id 续接，不分支。
  */

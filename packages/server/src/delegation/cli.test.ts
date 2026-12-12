@@ -92,6 +92,24 @@ it('任一终态退出 0，skill 的 JSON 不需要路由', async () => {
   expect(JSON.parse(io.stdout.mock.calls[1]![0])).toMatchObject({ ok: true, data: expect.stringContaining('Users handle approvals') })
 })
 
+it('带操作 ID 的任务用回执继续等待，输出交付状态且延续退出码约定', async () => {
+  const { io, client, connect } = setup()
+  const operationId = 'implementation-1'
+  const receipt = { operationId, delivery: 'confirmed' }
+  const completion = { verification: 'not_run', patch: { status: 'missing' } }
+  client.request.mockResolvedValueOnce({ ok: true, data: { ...running, receipt } })
+    .mockResolvedValueOnce({ ok: true, data: { ...running, status: 'completed', receipt, completion } })
+  const start = [...prefix, 'start', '--target', 'worker', '--agent', 'pi', '--cwd', '/repo', '--prompt', 'edit']
+  expect(() => parseDelegationCli([...start, '--expect-patch'])).toThrow()
+  expect(await runDelegationCli([...start, '--operation-id', operationId, '--worktree', 'new', '--expect-patch', '--wait', '--json'], io, connect)).toBe(0)
+  expect(client.request.mock.calls).toEqual([
+    [PROJECT_BRIDGE.call, expect.objectContaining({ action: expect.objectContaining({ operation: 'startTracked', operationId, worktree: {}, expectPatch: true }) }), expect.any(Number)],
+    [PROJECT_BRIDGE.call, expect.objectContaining({ action: { operation: 'receipt', operationId } }), expect.any(Number)],
+  ])
+  expect(JSON.parse(io.stdout.mock.lastCall![0])).toMatchObject({ data: { status: 'completed', receipt, completion } })
+  expect(parseDelegationCli([...prefix, 'receipt', operationId]).action).toMatchObject({ operation: 'receipt', operationId })
+})
+
 it('start --wait 使用同一连接等待返回的任务 id，仅输出终态', async () => {
   const { io, client, connect } = setup()
   const start = [...prefix, 'start', '--target', 'local', '--agent', 'pi', '--cwd', '/repo', '--prompt', 'hello', '--wait', '--json']

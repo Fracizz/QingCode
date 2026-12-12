@@ -2464,7 +2464,7 @@ export const useApp = create<AppState>((set, get, api) => {
         showLocalDraft(selected, { project: selected.project, projects: [selected.project], threads: [] })
         return true
       }
-      if (!chat) return false
+      if (!chat || !AGENT_CAPABILITIES[chat.agent].chat) return false
       const address = { desktopId: conn.id, targetId: chat.targetId, agent: chat.agent, threadId: chat.threadId }
       const navigation = navigationEpoch
       const valid = () => navigation === navigationEpoch && get().page === 'workspace' && activeConnection(get()) === conn &&
@@ -2489,7 +2489,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const targetId = workspace?.project.targetId ?? requestedTarget ?? source.selectedTargetId
       if (!conn || !targetId || source.needsRepair[conn.id]) return false
       const picked = agent ?? source.threads.find((item) => item.id === id)?.agent ?? DEFAULT_AGENT
-      // 不提供对话的 Agent（如 Claude）的会话只在终端打开，入口在会话行；恢复上次对话时静默跳过。
+      // 仅终端会话由工作台分流；恢复上次对话时静默跳过旧记录。
       if (!AGENT_CAPABILITIES[picked].chat) {
         if (!restoring) set({ error: chatUnavailableMessage() })
         return false

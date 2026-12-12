@@ -43,6 +43,17 @@ export function isDelegationTerminalId(value: unknown): value is string {
 
 export type DelegationStatus = 'starting' | 'running' | 'waiting' | 'completed' | 'failed' | 'interrupted'
 
+export type DelegationVerification = 'passed' | 'failed' | 'not_run' | 'unreported'
+
+export type DelegationCompletion = {
+  /** 执行方在最终答复中声明的验证结果。 */
+  verification: DelegationVerification
+  /** 要求交付补丁时，由执行机检查实际 worktree。 */
+  patch?: { status: 'ready'; files: number; revision: string } | { status: 'missing' | 'too_large' | 'unavailable' }
+}
+
+export const DELEGATION_VERIFICATION_INSTRUCTION = 'End your final reply with one standalone line: QingCode verification: passed, QingCode verification: failed, or QingCode verification: not_run. Choose passed only if you ran the required checks and all passed.'
+
 export type DelegationTask = {
   id: string
   agent: AgentKind
@@ -60,6 +71,8 @@ export type DelegationTask = {
   /** 执行机的应用回执，断线后仍可核对是否已完成。 */
   workerApplication?: { revision: string; branch: string; path: string; files: number; conflicts: string[] }
   changes?: number
+  expectPatch?: true
+  completion?: DelegationCompletion
   /** starting 期间的准备步骤：base 由桌面同步基线，worktree/agent 由执行方上报。 */
   stage?: DelegationStage
   /** 最近动态，≤200 字符；waiting 时为待审批内容摘要。只给界面，不写日志。 */
@@ -99,11 +112,14 @@ export type DelegationRunParams = {
   serviceTier?: string | null
   runtime: ScheduleRuntime
   worktree?: { base?: string }
+  expectPatch?: true
 }
 
 export type DelegationDiff = {
   /** encoding 为 base64 时是补丁原始字节的 base64（补丁含非 UTF-8 文本时）。 */
   patch: string
+  /** 要求交付补丁时，供主控和结束时的交付回执比对。 */
+  revision?: string
   base: string
   head: string
   files: number
@@ -160,9 +176,14 @@ export interface DelegationMethods {
   }
 }
 
+type StartAction = { target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; serviceTier?: string;
+  worktree?: { base?: string; delivery?: 'worker' }; operationId?: string; expectPatch?: true }
+
 export type DelegationBridgeAction =
   | { operation: 'targets' }
-  | { operation: 'start'; target: string; agent: AgentKind; cwd: string; prompt: string; title?: string; model?: string; effort?: string; serviceTier?: string; worktree?: { base?: string; delivery?: 'worker' } }
+  | ({ operation: 'start' } & StartAction)
+  | ({ operation: 'startTracked' } & StartAction)
+  | { operation: 'receipt'; operationId: string }
   | { operation: 'read'; id: string }
   | { operation: 'send'; id: string; prompt: string }
   | { operation: 'stop'; id: string }
@@ -201,17 +222,27 @@ export const DELEGATION_MODEL_LIMIT = 200
 const bounded = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length <= max && value.trim() !== '' && !value.includes('\0')
 
+export function isDelegationOperationId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)
+}
+
 export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const { operation, target, agent, cwd, prompt, title, model, effort, serviceTier, id, worktree, requestId, decision, command, since } = value as Record<string, unknown>
+  const { operation, target, agent, cwd, prompt, title, model, effort, serviceTier, id, worktree, requestId, decision, command, since,
+    operationId, expectPatch } = value as Record<string, unknown>
   if (operation === 'targets' || operation === 'list') return { operation }
+  if (operation === 'receipt' && isDelegationOperationId(operationId)) return { operation, operationId }
   if (operation === 'exec') {
     if (!bounded(target, 128) || !bounded(cwd, 4096) || cwd.trim() !== cwd || !isAbsoluteTargetPath(cwd) ||
         !bounded(command, DELEGATION_EXEC_COMMAND_MAX)) return
     return { operation, target, cwd, command }
   }
-  if (operation === 'start' && bounded(target, 128) && isAgentKind(agent) &&
+  if ((operation === 'start' || operation === 'startTracked') && bounded(target, 128) && isAgentKind(agent) &&
       bounded(cwd, 4096) && cwd.trim() === cwd && isAbsoluteTargetPath(cwd) && bounded(prompt, 32000)) {
+    if (operationId !== undefined && !isDelegationOperationId(operationId)) return
+    if (expectPatch !== undefined && typeof expectPatch !== 'boolean') return
+    if (expectPatch === true && worktree === undefined) return
+    if (operation === 'startTracked' && operationId === undefined && expectPatch !== true) return
     // 短任务名用于执行方会话名和界面卡片；控制字符会破坏单行显示，直接拒绝。
     if (title !== undefined && (!bounded(title, DELEGATION_TITLE_LIMIT) || /[\u0000-\u001f\u007f]/.test(title))) return
     // 模型与推理强度按执行方 Agent 的名称原样传递，由目标上的 Agent 校验；缺省跟随执行方配置。
@@ -223,6 +254,8 @@ export function parseDelegationBridgeAction(value: unknown): DelegationBridgeAct
       ...(typeof model === 'string' ? { model: model.trim() } : {}),
       ...(typeof effort === 'string' ? { effort: effort.trim() } : {}),
       ...(typeof serviceTier === 'string' ? { serviceTier: serviceTier.trim() } : {}),
+      ...(isDelegationOperationId(operationId) ? { operationId } : {}),
+      ...(expectPatch === true ? { expectPatch: true as const } : {}),
     }
     if (worktree === undefined) return { operation, target, agent, cwd, prompt, ...named }
     if (!worktree || typeof worktree !== 'object' || Array.isArray(worktree)) return
@@ -259,10 +292,22 @@ function parsePendingApproval(value: unknown): DelegationPendingApproval | undef
   return { requestId, kind, summary }
 }
 
+function parseCompletion(value: unknown): DelegationCompletion | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const { verification, patch } = value as Record<string, unknown>
+  if (verification !== 'passed' && verification !== 'failed' && verification !== 'not_run' && verification !== 'unreported') return
+  if (patch === undefined) return { verification }
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return
+  const { status, files, revision } = patch as Record<string, unknown>
+  if (status === 'missing' || status === 'too_large' || status === 'unavailable') return { verification, patch: { status } }
+  if (status === 'ready' && typeof files === 'number' && Number.isSafeInteger(files) && files > 0 &&
+      typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision)) return { verification, patch: { status, files, revision } }
+}
+
 export function parseDelegationTask(value: unknown): DelegationTask | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
   const { id, agent, cwd, threadId, termId, status, result, error, turns, createdAt, updatedAt, worktree, changes, stage, activity, pendingApproval,
-    workerApplication } = value as Record<string, unknown>
+    workerApplication, expectPatch, completion } = value as Record<string, unknown>
   if (!bounded(id, 128) || !isAgentKind(agent) || !bounded(cwd, 4096) ||
       (status !== 'starting' && status !== 'running' && status !== 'waiting' && status !== 'completed' &&
        status !== 'failed' && status !== 'interrupted') ||
@@ -293,6 +338,12 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
   }
   if (termId !== undefined) task.termId = termId
   if (changes !== undefined) task.changes = changes
+  if (expectPatch === true) task.expectPatch = true
+  if (completion !== undefined) {
+    const report = parseCompletion(completion)
+    if (!report) return
+    task.completion = report
+  }
   if (stage !== undefined) task.stage = stage
   if (activity) task.activity = activity
   if (pendingApproval !== undefined) {
@@ -305,7 +356,11 @@ export function parseDelegationTask(value: unknown): DelegationTask | undefined 
 
 /** 两端只在业务字段变化时推送，保留时间戳用于乱序保护。 */
 export function sameDelegationTaskState(a: DelegationTask, b: DelegationTask): boolean {
+  const aPatch = a.completion?.patch
+  const bPatch = b.completion?.patch
   return a.status === b.status && a.result === b.result && a.error === b.error && a.turns === b.turns && a.changes === b.changes &&
+    a.expectPatch === b.expectPatch && a.completion?.verification === b.completion?.verification && aPatch?.status === bPatch?.status &&
+    (aPatch?.status !== 'ready' || (bPatch?.status === 'ready' && aPatch.revision === bPatch.revision && aPatch.files === bPatch.files)) &&
     a.workerApplication?.revision === b.workerApplication?.revision &&
     a.stage === b.stage && a.activity === b.activity && a.termId === b.termId &&
     a.pendingApproval?.requestId === b.pendingApproval?.requestId && a.pendingApproval?.kind === b.pendingApproval?.kind &&

@@ -102,14 +102,17 @@ export function isThreadListTimeout(error: unknown): boolean {
 /** daemon 拒绝只在终端运行的 Agent（Claude）的对话请求时返回的错误码。 */
 export const CHAT_UNAVAILABLE_CODE = 'chat_unavailable'
 
+const chatUnavailableText = (message: string) => /\bchat_unavailable\b/.test(message)
+  || message.trim() === 'Claude 只能在终端中使用。' // i18n-ignore: 兼容只保留 daemon 原始文案的旧网关。
+
 /** 错误码可能在顶层、JSON-RPC 的 data 里，或只出现在报错文本中。 */
 export function isChatUnavailableError(err: unknown): boolean {
-  if (typeof err === 'string') return /\bchat_unavailable\b/.test(err)
+  if (typeof err === 'string') return chatUnavailableText(err)
   if (!err || typeof err !== 'object') return false
   const record = err as { code?: unknown; message?: unknown; data?: unknown }
-  if (record.code === CHAT_UNAVAILABLE_CODE) return true
+  if (record.code === CHAT_UNAVAILABLE_CODE || record.data === CHAT_UNAVAILABLE_CODE) return true
   if (record.data && typeof record.data === 'object' && (record.data as { code?: unknown }).code === CHAT_UNAVAILABLE_CODE) return true
-  return typeof record.message === 'string' && /\bchat_unavailable\b/.test(record.message)
+  return typeof record.message === 'string' && chatUnavailableText(record.message)
 }
 
 export function chatUnavailableMessage(): string {

@@ -499,3 +499,11 @@ qn-server.cjs agents --state-dir D --route R [--thread T] skill
 - 桌面派发默认选「把改动留在执行机」，仍记住按项目选过的方式。执行方用其项目当前分支和提交创建 worktree。同一个任务可以反复审阅和续接。主控工具用 `--worktree worker` 或终端工具的 `worktree.delivery: "worker"`，无需准备发起方基线。也可选「把改动带回当前项目」或「直接用执行机项目目录」。
 - 执行机应用前校验目标项目、Git 工作区、分支、干净状态和审阅版本。目标 daemon 在本地三方应用并暂存，冲突留在执行机供用户处理。应用回执保存在执行机任务中，重连时同步。工作区与分支保留，最终提交由用户通过执行机项目处理。
 - 同机派发复用现有本机连接。配对手机通过电脑现有连接及 Agent 派发工具使用执行机方式。连接设置、派发看板审阅和应用入口位于桌面。
+
+### 12.13 派发回执与交付验证
+
+- **先选操作 ID**。`agents start --operation-id <id>` 或 `qingcode_start` 的 `operationId` 由主控在发起前确定。`agents receipt <id>` 或 `qingcode_receipt` 查询该操作与任务。操作 ID 限 1–128 位字母、数字、下划线或连字符，按发起连接、Agent、会话及终端身份隔离。相同 ID 和指令返回已有任务。相同 ID 与不同参数返回 `operation_conflict`。
+- **连接断开后核对原任务**。桌面先保存任务与操作摘要，再调用执行端。`receipt.delivery` 区分 `pending`、`confirmed`、`unconfirmed` 和 `rejected`。`stale` 表示结果来自桌面记录。传输失败时用原 ID 查询或原样重发，后者只查询已有任务。任务滚出最近 200 条历史后保留去重标记，原 ID 返回 `receipt_expired`。
+- **显式要求补丁**。`--expect-patch` 或 `expectPatch: true` 须搭配 worktree。执行方在轮次结束时核对基线与工作区之间的真实改动。`completion.patch.status` 为 `ready`、`missing`、`too_large` 或 `unavailable`。`ready` 包含文件数和补丁版本，主控可与 `diff --json` 的 `revision` 对照。结束后的手动编辑可能改变当前 `diff` 版本。
+- **记录验证与执行结果**。执行方在最终答复的末行声明 `QingCode verification: passed`、`failed` 或 `not_run`，缺少有效声明时记为 `unreported`。任务的 `status` 和 `wait` 的退出码沿用原契约。桌面任务详情展示验证结果及补丁交付状态。新参数要求主控端 daemon 与桌面支持新版协议。旧执行机可继续运行，回报没有改动时可识别空补丁，其余补丁状态显示待核验。
+- **验收**。模拟执行机已收到请求但回执丢失。重启桌面并重连，用原操作 ID 查询和原样重发，验证只有一个执行方会话与 worktree。完成一个要求补丁但未修改文件的任务，确认执行状态和缺少补丁能分别读取。再修改文件并对照结束回执与实际补丁的版本。

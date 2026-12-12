@@ -1,4 +1,4 @@
-import { isTerminalRunning, t, terminalSessionId, terminalStatusLabel } from '@qn/codex-client'
+import { isTerminalRunning, t, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -91,6 +91,15 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
       setError(null)
       const terminals = [...result.terminals].sort((a, b) => a.startedAt - b.startedAt)
       setList(terminals)
+      const request = pendingLaunch.current
+      if (request?.from && !request.fork) {
+        const terminal = terminalThreadLinks(terminals).running[terminalThreadKey(request.kind, request.from)]
+        if (terminal) {
+          pendingLaunch.current = undefined
+          setTermId(terminal.termId)
+        } else setTermId(null)
+        return
+      }
       const defaultId = terminals.find((item) => item.alive)?.termId ?? terminals[0]?.termId ?? null
       setTermId((id) => terminals.some((item) => item.termId === id) ? id : defaultId)
     }).catch((error: unknown) => {
@@ -223,6 +232,12 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     if (!connected || busy) return
     switch (error?.action) {
       case 'open':
+        if (error.agent?.from && !error.agent.fork) {
+          // 首次请求可能已开启终端。重试时先查列表，避免同一会话再启动一次。
+          pendingLaunch.current = error.agent
+          setRefresh((attempt) => attempt + 1)
+          return
+        }
         void open(error.agent)
         return
       case 'list':

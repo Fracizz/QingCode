@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MobileAgentSettings } from './agents'
-import { canContinueInTerminal, newConversationRoute, terminalPastePath, terminalRelativePath, threadOpenRoute } from './terminalLaunch'
+import { canContinueInTerminal, newConversationRoute, terminalPastePath, terminalRelativePath } from './terminalLaunch'
 
 describe('终端上传路径缩短', () => {
   it('在启动目录下改用相对路径，保留原分隔符', () => {
@@ -41,14 +41,6 @@ describe('新建对话入口', () => {
     expect(newConversationRoute(settings({ agentTerminals: undefined }), 'ssh1', 'claude')).toBe('unavailable')
     expect(newConversationRoute(null, 'ssh1', 'claude')).toBe('unavailable')
     expect(newConversationRoute(settings({ terminalEnabled: false }), 'ssh1', 'claude')).toBe('unavailable')
-  })
-
-  it('会话行：Claude 在终端里打开，终端在跑时切过去，否则续接；不能开终端时提示', () => {
-    expect(threadOpenRoute(settings(), 'codex', false)).toBe('chat')
-    expect(threadOpenRoute(settings(), 'claude', true)).toBe('focus')
-    expect(threadOpenRoute(settings(), 'claude', false)).toBe('resume')
-    expect(threadOpenRoute(settings({ terminalEnabled: false }), 'claude', false)).toBe('unavailable')
-    expect(threadOpenRoute(null, 'claude', false)).toBe('unavailable')
   })
 
   it('电脑未保存时按网关下发的默认入口，显式保存优先', () => {

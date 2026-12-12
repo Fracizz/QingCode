@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -70,11 +70,10 @@ async function setup() {
   router.onEmit(emit)
   const backend = new DesktopDelegation(dir, remote, router)
   backend.register()
-  const reply = vi.fn<(name: string, value: unknown) => Promise<unknown>>().mockResolvedValue({})
-  const link = { request: reply } as unknown as TargetLink
-  const call = async (action: Record<string, unknown>, origin: Target = LOCAL_TARGET, online = true, sender: Record<string, unknown> = {}) => {
-    reply.mockClear()
-    await backend.receive(origin, link, { id: 'bridge-id', kind: 'delegation', action, agent: 'claude', thread: 'main-thread', ...sender },
+  const call = async (action: Record<string, unknown>, origin: Target = LOCAL_TARGET, online = true, sender: Record<string, unknown> = {}, receiver = backend) => {
+    const reply = vi.fn<(name: string, value: unknown) => Promise<unknown>>().mockResolvedValue({})
+    const link = { request: reply } as unknown as TargetLink
+    await receiver.receive(origin, link, { id: 'bridge-id', kind: 'delegation', action, agent: 'claude', thread: 'main-thread', ...sender },
       vi.fn().mockReturnValueOnce(online).mockReturnValue(true))
     const result = reply.mock.lastCall?.[1] as { ok: boolean; data?: unknown; error?: { code: string } }
     return result
@@ -87,6 +86,75 @@ async function setup() {
   ])
   return { router, emit, backend, call, save, dir, remote, tasks, connected }
 }
+
+it('跨机发起成功但回执丢失，桌面重启后按原操作 ID 查询和重发只保留一个执行会话', async () => {
+  const { call, save, dir, remote, tasks, connected } = await setup()
+  await save()
+  const tracked = { ...start, operation: 'startTracked', operationId: 'acceptance-1', expectPatch: true, worktree: { delivery: 'worker' } }
+  const lookup = { operation: 'receipt', operationId: tracked.operationId }
+  const request = remote.request.getMockImplementation()!
+  remote.request.mockImplementation(async (...args) => {
+    const result = await request(...args)
+    if (args[1] === DELEGATION.run) throw new RouterError('closed', '回执丢失')
+    return result
+  })
+  const first = await call(tracked)
+  expect(first).toMatchObject({ ok: true, data: { status: 'starting', receipt: { operationId: tracked.operationId, delivery: 'unconfirmed' } } })
+  const id = (first.data as DelegatedTask).id
+  expect(tasks.size).toBe(1)
+  const restarted = new DesktopDelegation(dir, remote, new BackendRouter())
+  connected.clear()
+  expect(await call(lookup, LOCAL_TARGET, true, {}, restarted)).toMatchObject({ ok: true, data: { id, stale: true, receipt: { delivery: 'unconfirmed' } } })
+  connected.add('worker')
+  const sender = { thread: 'main-thread' }
+  const [receipt, replay] = await Promise.all([
+    call(lookup, LOCAL_TARGET, true, sender, restarted), call(tracked, LOCAL_TARGET, true, sender, restarted),
+  ])
+  for (const reply of [receipt, replay]) expect(reply).toMatchObject({ ok: true, data: { id, status: 'running',
+    worktree: { path: `/state/worktrees/${id}` }, receipt: { delivery: 'confirmed' } } })
+  expect(await call({ ...tracked, prompt: '另一项工作' }, LOCAL_TARGET, true, sender, restarted))
+    .toMatchObject({ ok: false, error: { code: 'operation_conflict' } })
+  expect(await call(lookup, LOCAL_TARGET, true, { thread: 'another-thread' }, restarted))
+    .toMatchObject({ ok: false, error: { code: 'not_found' } })
+  expect(remote.request.mock.calls.filter(([, method]) => method === DELEGATION.run)).toHaveLength(1)
+})
+
+it('同一主控并发提交相同操作只启动一次，并保留执行机的交付报告', async () => {
+  const { call, save, remote, tasks } = await setup()
+  await save()
+  const tracked = { ...start, operation: 'startTracked', operationId: 'parallel-1', expectPatch: true, worktree: {} }
+  const [first, second] = await Promise.all([call(tracked), call(tracked)])
+  const id = (first.data as DelegatedTask).id
+  expect(second).toMatchObject({ ok: true, data: { id } })
+  expect(remote.request.mock.calls.filter(([, method]) => method === DELEGATION.run)).toHaveLength(1)
+  const task = tasks.get(id)!
+  const completion = { verification: 'failed', patch: { status: 'missing' } } as const
+  tasks.set(id, { ...task, status: 'completed', completion, changes: 0, updatedAt: task.updatedAt + 1 })
+  expect(await call({ operation: 'receipt', operationId: tracked.operationId })).toMatchObject({
+    ok: true, data: { id, status: 'completed', expectPatch: true, completion, receipt: { delivery: 'confirmed' } },
+  })
+})
+
+it('任务历史淘汰后，同一个操作 ID 仍不能重新派发', async () => {
+  const { call, save, dir, remote } = await setup()
+  await save()
+  const tracked = { ...start, operation: 'startTracked', operationId: 'old-operation' }
+  const result = await call(tracked)
+  await call({ operation: 'stop', id: (result.data as DelegatedTask).id })
+  const file = join(dir, 'delegation.json')
+  const saved = JSON.parse(await readFile(file, 'utf8'))
+  const original = saved.tasks[0]
+  saved.tasks.push(...Array.from({ length: 199 }, (_, i) => ({ task: {
+    ...original.task, id: `recent-${i}`, createdAt: original.task.createdAt + i + 1,
+  }, confirmed: true })))
+  await writeFile(file, JSON.stringify(saved))
+  expect(await call({ ...tracked, operationId: 'new-operation' })).toMatchObject({ ok: true })
+  const restarted = new DesktopDelegation(dir, remote, new BackendRouter())
+  for (const action of [tracked, { operation: 'receipt', operationId: tracked.operationId }]) {
+    expect(await call(action, LOCAL_TARGET, true, {}, restarted)).toMatchObject({ ok: false, error: { code: 'receipt_expired' } })
+  }
+  expect(remote.request.mock.calls.filter(([, method]) => method === DELEGATION.run)).toHaveLength(2)
+})
 
 it('逐项校验授权、执行目标、Agent、目录与并发', async () => {
   const { router, call, save, dir, remote, connected } = await setup()

@@ -14,7 +14,8 @@ import { TERMINAL_DELEGATION_ENV } from '../terminal/delegationTools'
 const HELP = [
   'Use the QingCode command prefix provided by the chat or terminal and append one of the following commands.',
   '  skill | targets | list',
-  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--title <short task name>] [--model <model>] [--effort <effort>] [--service-tier <tier>] [--worktree worker | --worktree new [--base <ref>]] [--wait [--timeout <seconds>]]',
+  '  start --target <name-or-id> --agent codex|claude|pi --cwd <absolute-worker-path> (--prompt <text> | --prompt-file <file>) [--title <short task name>] [--model <model>] [--effort <effort>] [--service-tier <tier>] [--worktree worker | --worktree new [--base <ref>]] [--operation-id <unique-id>] [--expect-patch] [--wait [--timeout <seconds>]]',
+  '  receipt <operation-id>',
   '  read <id> | wait <id> [--timeout <seconds>] | stop <id>',
   '  send <id> (--prompt <text> | --prompt-file <file>)',
   '  diff <id> [--out <file>]',
@@ -29,6 +30,8 @@ const HELP = [
   'Without a worktree, both sessions use the same project directory. Use that mode for review, analysis or queries and configure the worker for read-only or plan access where supported.',
   'Give the worker self-contained instructions. Keep credentials, coordinator-local paths and files available only on your machine out of the task.',
   'Use start --wait to combine dispatch and waiting. Use wait to resume checking an existing task. Both check every 3 seconds by default, wait for 300 seconds unless specified and accept at most 1800 seconds.',
+  'Choose a unique operation ID before starting. If the reply is lost, run receipt with that ID. Repeating start with the same ID and arguments returns the original task while its receipt is retained.',
+  'For worktree tasks that must change files, use --expect-patch. Check completion.patch.status and completion.verification as well as the task status. A wait exit code of 0 means a terminal status was read.',
   'Users handle approvals and questions in QingCode. Agents must never answer questions on their behalf.',
   'Only when the user has enabled remote commands, exec runs one shell command (sh -lc on Linux and macOS, cmd on Windows) in a trusted project on another worker, without a second agent. It prints combined output while it runs and exits with the remote exit code. The command stops after --timeout seconds (default 300, at most 1800) and exec exits 124. Use --detach to get an exec id at once, then output <id> --wait and kill <id>. The command also appears in the worker\'s run list in QingCode. You cannot run commands on your own connection.',
   'Only when the user has enabled coordinator approvals, read and wait show a pendingApproval ({ requestId, kind, summary }) on a waiting task, and wait/start --wait exit with code 4 so you can decide. Run approve once per request with accept or decline, then wait again. Approve only what the task itself clearly needs, decline anything else, and never approve on behalf of the user for questions or access changes. Approvals are one-time; there is no session-wide allow. If the user answers first, approve fails with already_resolved.',
@@ -53,18 +56,19 @@ const GLOBAL_FLAGS = ['--state-dir', '--route', '--thread']
 const PROMPT_FLAGS = ['--prompt', '--prompt-file']
 const FLAGS: Readonly<Record<string, readonly string[]>> = {
   skill: [], targets: [], list: [],
-  start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--title', '--model', '--effort', '--service-tier', '--worktree', '--base', '--timeout'],
-  read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'], approve: ['--request', '--decision'],
+  start: ['--target', '--agent', '--cwd', ...PROMPT_FLAGS, '--title', '--model', '--effort', '--service-tier', '--worktree', '--base', '--timeout', '--operation-id'],
+  receipt: [], read: [], wait: ['--timeout'], send: PROMPT_FLAGS, stop: [], diff: ['--out'], approve: ['--request', '--decision'],
   exec: ['--target', '--cwd', '--command', '--timeout'], output: ['--timeout'], kill: [],
 }
 
 export function parseDelegationCli(args: readonly string[], terminalHandle = process.env[TERMINAL_DELEGATION_ENV]): Command {
   const fields = new Map<string, string>()
   const positional: string[] = []
-  const readId = new Set(['read', 'send', 'stop', 'wait', 'diff', 'approve', 'output', 'kill'])
+  const readId = new Set(['read', 'receipt', 'send', 'stop', 'wait', 'diff', 'approve', 'output', 'kill'])
   let json = false
   let wait = false
   let detach = false
+  let expectPatch = false
   let currentTerminal = false
   let operation: string | undefined
   for (let index = 0; index < args.length; index++) {
@@ -77,6 +81,8 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
       wait = true
     } else if (arg === '--detach' && operation === 'exec' && !detach) {
       detach = true
+    } else if (arg === '--expect-patch' && operation === 'start' && !expectPatch) {
+      expectPatch = true
     } else if (arg === '--help' && !operation) {
       operation = 'skill'
     } else if (arg.startsWith('--')) {
@@ -125,8 +131,10 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
   if ((worktree !== undefined && worktree !== 'new' && worktree !== 'worker') || (base !== undefined && worktree !== 'new')) {
     throw new Error('Use --worktree new [--base <ref>] or --worktree worker.')
   }
+  // 独立的 wire 操作防止旧桌面静默丢掉去重和交付约定后仍然发起任务。
+  const wireOperation = operation === 'start' && (fields.has('--operation-id') || expectPatch) ? 'startTracked' : operation
   const action = operation === 'skill' ? undefined : {
-    operation: operation === 'wait' ? 'read' : operation,
+    operation: operation === 'wait' ? 'read' : wireOperation,
     id: positional[0],
     target: fields.get('--target'),
     agent: fields.get('--agent'),
@@ -136,6 +144,8 @@ export function parseDelegationCli(args: readonly string[], terminalHandle = pro
     ...(fields.has('--model') ? { model: fields.get('--model') } : {}),
     ...(fields.has('--effort') ? { effort: fields.get('--effort') } : {}),
     ...(fields.has('--service-tier') ? { serviceTier: fields.get('--service-tier') } : {}),
+    ...(operation === 'receipt' ? { operationId: positional[0] } : fields.has('--operation-id') ? { operationId: fields.get('--operation-id') } : {}),
+    ...(expectPatch ? { expectPatch } : {}),
     requestId: fields.get('--request'),
     decision: fields.get('--decision'),
     ...(worktree ? { worktree: worktree === 'worker' ? { delivery: 'worker' } : { base } } : {}),
@@ -184,6 +194,7 @@ export async function runDelegationCli(
   pause: (ms: number) => Promise<unknown> = sleep,
 ): Promise<number> {
   let client: CliClient | undefined
+  let recoveryId: string | undefined
   let json = args.includes('--json')
   const print = (reply: Reply) => {
     if (json) io.stdout(JSON.stringify(reply) + '\n')
@@ -206,6 +217,7 @@ export async function runDelegationCli(
     const action = parseDelegationBridgeAction(command.promptFile
       ? { ...asRecord(command.action), prompt: await filePrompt(command.promptFile) } : command.action)
     if (!action) throw new Error('Prompt must contain 1 to 32000 characters.')
+    if (action.operation === 'startTracked') recoveryId = action.operationId
     client = await connect(command.stateDir!)
     const request = async (value: DelegationBridgeAction, timeout = PROJECT_BRIDGE_TIMEOUT_MS + 1500) => {
       const reply = asRecord(await client!.request(PROJECT_BRIDGE.call, {
@@ -263,7 +275,8 @@ export async function runDelegationCli(
     const deadline = Date.now() + command.timeout * 1000
     while (Date.now() < deadline) {
       const remaining = deadline - Date.now()
-      const reply = await request({ operation: 'read', id: id! }, Math.min(remaining, PROJECT_BRIDGE_TIMEOUT_MS + 1500)).catch((error: unknown) => {
+      const lookup: DelegationBridgeAction = recoveryId ? { operation: 'receipt', operationId: recoveryId } : { operation: 'read', id: id! }
+      const reply = await request(lookup, Math.min(remaining, PROJECT_BRIDGE_TIMEOUT_MS + 1500)).catch((error: unknown) => {
         if (Date.now() < deadline) throw error
         return undefined
       })
@@ -283,12 +296,15 @@ export async function runDelegationCli(
       const delay = Math.min(3000, deadline - Date.now())
       if (delay > 0) await pause(delay)
     }
-    print({ ok: false, data: last, error: { code: 'timeout', message: `Task ${id} is still running. Run wait again with this task ID to check its result.` } })
+    print({ ok: false, data: last, error: { code: 'timeout', message: recoveryId
+      ? `No final result was confirmed for task ${id}. Run receipt ${recoveryId} or wait ${id} to check it again.`
+      : `No final result was confirmed for task ${id}. Run wait again with this task ID to check its result.` } })
     return 3
   } catch (error) {
-    print({ ok: false, error: {
+    print({ ok: false, ...(recoveryId ? { data: { operationId: recoveryId } } : {}), error: {
       code: error instanceof IpcRequestError ? error.code : 'agents_cli',
-      message: error instanceof Error ? error.message : 'The agents command failed.',
+      message: (error instanceof Error ? error.message : 'The agents command failed.') +
+        (recoveryId ? ` If the reply was lost, run receipt ${recoveryId} before starting another task.` : ''),
     } })
     return 1
   } finally {

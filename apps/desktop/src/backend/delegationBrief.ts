@@ -1,7 +1,7 @@
 // 派给执行方的任务说明：执行方看不到主控对话，也不知道自己在分工里的身份。
 // 多个执行方收到同一份正文时，要点明「你是谁、只做哪部分、不要再编排」，
 // 否则执行方会把分工里写给别人的部分也揽过来，甚至调用本机装的其他编排工具去找别的 Agent。
-import type { AgentKind } from '@qn/protocol'
+import { DELEGATION_VERIFICATION_INSTRUCTION, type AgentKind } from '@qn/protocol'
 
 const PROMPT_LIMIT = 32000
 const TITLE_LIMIT = 40
@@ -33,6 +33,7 @@ export function workerBrief({ prompt, agent, worker, peers = [], worktree, image
       ? 'You are in an isolated git worktree. Edit files here; the user reviews and applies the changes. Do not push.'
       : 'You are in the shared project directory. Keep changes to what the task needs.',
     'When done, reply with a short report: what you changed or found, how you verified it, and anything left open.',
+    DELEGATION_VERIFICATION_INSTRUCTION,
     ...(images.length ? ['', 'Images attached to this task (files on your machine; open them before you start):', ...images.map((path) => `- ${path}`)] : []),
     '',
     'Task:',

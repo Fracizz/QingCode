@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { join, posix, win32 } from 'node:path'
 import {
   AGENT_TOOL_GUIDE_END, AGENT_TOOL_GUIDE_START, DELEGATION, PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS,
@@ -79,7 +79,9 @@ function parseSettings(value: unknown): DelegationSettings | undefined {
 }
 
 /** granted：档位来自用户在派发对话框里的确认，追问沿用它，不再按设置重新取。 */
-type StoredTask = { task: DelegatedTask; confirmed: boolean; sourceCwd?: string; terminalScope?: string; access?: ScheduleAccessMode; granted?: true }
+type DispatchOperation = { key: string; digest: string }
+type StoredTask = { task: DelegatedTask; confirmed: boolean; sourceCwd?: string; terminalScope?: string; access?: ScheduleAccessMode; granted?: true;
+  operation?: DispatchOperation }
 type AccessGrant = { access: ScheduleAccessMode; expires: number; remaining: number }
 type State = { settings: DelegationSettings; tasks: StoredTask[]; terminalDesktopId?: string }
 type TerminalOrigin = { id: string; scope: string; cwd: string }
@@ -99,9 +101,13 @@ export function parseEntry(value: unknown): StoredTask | undefined {
   const task = parseDelegationTask(value.task)
   if (!task || !isTargetId(originTargetId) || !isTargetId(workerTargetId) || typeof prompt !== 'string') return
   const sourceCwd = typeof value.sourceCwd === 'string' && isAbsoluteTargetPath(value.sourceCwd) ? value.sourceCwd : undefined
+  const operation = isRecord(value.operation) && typeof value.operation.key === 'string' && /^[a-f0-9]{64}$/.test(value.operation.key) &&
+    typeof value.operation.digest === 'string' && /^[a-f0-9]{64}$/.test(value.operation.digest)
+    ? { key: value.operation.key, digest: value.operation.digest } : undefined
   const route = dispatchRoute === 'local' || dispatchRoute === 'direct' || dispatchRoute === 'ssh' ? dispatchRoute
     : LEGACY_SSH_ROUTES.has(String(dispatchRoute)) ? 'ssh' : undefined
   return { confirmed: value.confirmed === true, sourceCwd,
+    ...(operation ? { operation } : {}),
     ...(scheduleAccessModes(task.agent).find((mode) => mode === value.access) ? { access: value.access as ScheduleAccessMode } : {}),
     ...(value.granted === true ? { granted: true as const } : {}),
     ...(isTargetId(value.terminalScope) ? { terminalScope: value.terminalScope } : {}), task: {
@@ -289,10 +295,11 @@ function agentGuide(command: string[], approvals: boolean, exec = false): string
     'To delegate work in QingCode Next, use this command prefix and append a command below.',
     ...command,
     'Use targets to discover ready workers and trusted project paths when needed. The same target and agent are allowed.',
-    'start --wait --target TARGET --agent AGENT --cwd WORKER_PATH --worktree worker --title SHORT_NAME [--model MODEL] [--effort EFFORT] [--service-tier TIER] --prompt TASK',
+    'start --wait --target TARGET --agent AGENT --cwd WORKER_PATH --worktree worker --title SHORT_NAME [--model MODEL] [--effort EFFORT] [--service-tier TIER] [--operation-id OPERATION_ID] [--expect-patch] --prompt TASK',
     'read TASK_ID',
     'send TASK_ID --prompt FOLLOW_UP',
     'diff TASK_ID --out PATCH_FILE',
+    'receipt OPERATION_ID (generate a unique ID before start; after a lost reply, query the receipt or repeat the same start with that ID)',
     ...(approvals ? ['approve TASK_ID --request REQUEST_ID --decision accept|decline'] : []),
     ...(exec ? ['exec --target TARGET --cwd WORKER_PATH [--timeout SECONDS] [--detach] --command COMMAND', 'output EXEC_ID [--wait]', 'kill EXEC_ID'] : []),
     'Use --worktree worker to finish on the worker, or --worktree new --base SHARED_REF to bring the changes back as a patch. Omit --worktree for read-only work in the shared project directory. Users handle approvals and questions in QingCode.' +
@@ -322,6 +329,9 @@ function ownsTask(entry: StoredTask, origin: Origin): boolean {
   return terminalScope === origin.terminal.scope && task.originTerminalId === origin.terminal.id &&
     task.originAgent === origin.agent && (task.originThreadId === undefined || task.originThreadId === origin.thread)
 }
+
+const operationKey = (origin: Origin, id: string) => createHash('sha256')
+  .update(JSON.stringify([origin.target.id, origin.agent, origin.thread, origin.terminal?.scope, origin.terminal?.id, id])).digest('hex')
 
 function pathWithin(root: string, path: string, pathApi: typeof posix | typeof win32): boolean {
   if (pathApi === win32) {
@@ -488,15 +498,17 @@ export class DesktopDelegation {
         })),
       })))
     }
-    if (action.operation === 'start') {
-      const target = targets.find(({ id }) => id === action.target)
-      const names = target ? [target] : targets.filter(({ name }) => name === action.target)
-      if (!names.length) throw new RouterError('not_found', '没有找到执行目标。')
-      if (names.length !== 1) throw new RouterError('ambiguous_target', '有多个目标使用此名称，请使用目标 id。')
-      const workerTarget = names[0]!
-      if (workerTarget.kind === 'direct') throw new RouterError('forbidden', '派发执行需要本机或 SSH 的 IPC 通道。')
-      if (workerTarget.kind === 'ssh' && workerTarget.enabled === false) throw new RouterError('not_connected', '执行目标未启用。')
-      return this.forCoordinator(await this.start(origin, workerTarget.id, action), settings)
+    if (action.operation === 'start' || action.operation === 'startTracked') {
+      return this.forCoordinator(await this.start(origin, targets, action), settings)
+    }
+    if (action.operation === 'receipt') {
+      const key = operationKey(origin, action.operationId)
+      const entry = state.tasks.find(({ operation }) => operation?.key === key)
+      if (!entry) {
+        await this.checkOperationRetired(key)
+        throw new RouterError('not_found', '没有找到这次派发的回执。')
+      }
+      return this.forCoordinator(await this.dispatchReceipt(entry.task, action.operationId), settings)
     }
     if (action.operation === 'exec' || action.operation === 'output' || action.operation === 'kill') {
       return this.remoteExec(origin, action, settings, targets)
@@ -575,6 +587,11 @@ export class DesktopDelegation {
 
   /** 待审批内容只给已获授权的主控：设置开启、Agent 发起且有主控对话。其他情况一律不暴露。 */
   private forCoordinator<T extends DelegatedTask>(task: T, settings: DelegationSettings): T {
+    // 旧执行机没有交付报告。仅用它已经上报的改动数确认空补丁，其余显示为未核验。
+    if (task.expectPatch && isTerminalDelegationStatus(task.status) && !task.completion?.patch) {
+      task = { ...task, completion: { verification: task.completion?.verification ?? 'unreported',
+        patch: { status: task.changes === 0 ? 'missing' : 'unavailable' } } }
+    }
     if (!task.pendingApproval || this.mayApprove(task, settings)) return task
     const { pendingApproval: _hidden, ...rest } = task
     return rest as T
@@ -630,17 +647,37 @@ export class DesktopDelegation {
       { id: task.id, requestId: pending.requestId, decision }, MAX_RPC_TIME))
   }
 
-  private async start(origin: Origin, workerTargetId: string, action: Extract<DelegationBridgeAction, { operation: 'start' }>) {
+  private async start(origin: Origin, targets: Target[], action: Extract<DelegationBridgeAction, { operation: 'start' | 'startTracked' }>) {
     const id = randomUUID()
+    const operationId = action.operationId
+    const operation = operationId && { key: operationKey(origin, operationId),
+      digest: createHash('sha256').update(JSON.stringify({ ...action, operation: 'start' })).digest('hex') }
     this.inFlight.add(id)
     try {
       // 项目校验与发起远端请求沿用定时任务的项目变更队列。
       const { task, request } = await withProjectMutation(async () => {
-        this.workerAllowed((await this.load()).settings, workerTargetId, action.agent)
+        const state = await this.load()
+        this.authorize(origin, state.settings)
+        if (operation) {
+          const previous = state.tasks.find((entry) => entry.operation?.key === operation.key)
+          if (previous) {
+            if (previous.operation?.digest !== operation.digest) throw new RouterError('operation_conflict', '这个派发操作 ID 已用于不同的任务内容。')
+            return { task: previous.task, request: undefined }
+          }
+          await this.checkOperationRetired(operation.key)
+        }
+        const exact = targets.find(({ id }) => id === action.target)
+        const matches = exact ? [exact] : targets.filter(({ name }) => name === action.target)
+        if (!matches.length) throw new RouterError('not_found', '没有找到执行目标。')
+        if (matches.length !== 1) throw new RouterError('ambiguous_target', '有多个目标使用此名称，请使用目标 id。')
+        const target = matches[0]!
+        if (target.kind === 'direct') throw new RouterError('forbidden', '派发执行需要本机或 SSH 的 IPC 通道。')
+        if (target.kind === 'ssh' && target.enabled === false) throw new RouterError('not_connected', '执行目标未启用。')
+        const workerTargetId = target.id
+        this.workerAllowed(state.settings, workerTargetId, action.agent)
         const cwd = await this.trustedDirectory(workerTargetId, action.cwd, action.worktree !== undefined)
         const workerBase = action.worktree?.delivery === 'worker' ? await this.workerBase(workerTargetId, cwd) : undefined
         const runtime = await this.runtime(workerTargetId, action.agent)
-        const workerName = (await readTargets(this.userData)).find(({ id }) => id === workerTargetId)?.name ?? workerTargetId
         return this.mutate(async (state) => {
           this.authorize(origin, state.settings)
           const worker = this.workerAllowed(state.settings, workerTargetId, action.agent)
@@ -657,15 +694,17 @@ export class DesktopDelegation {
             originTargetId: origin.target.id, originAgent: origin.agent, originThreadId: origin.thread, workerTargetId,
             ...(origin.terminal ? { originTerminalId: origin.terminal.id, originCwd: origin.terminal.cwd } : {}),
             ...(workerBase ? { workerBranch: workerBase.branch } : {}),
+            ...(action.expectPatch ? { expectPatch: action.expectPatch } : {}),
             dispatchedAt: now, createdAt: now, updatedAt: now,
           }
           state.tasks.unshift({ task, confirmed: false, access, ...(granted ? { granted: true as const } : {}), ...(action.worktree ? { sourceCwd: cwd } : {}),
-            ...(origin.terminal ? { terminalScope: origin.terminal.scope } : {}) })
+            ...(origin.terminal ? { terminalScope: origin.terminal.scope } : {}), ...(operation ? { operation } : {}) })
           await this.save(state)
           const params: DelegationRunParams = { id, agent: task.agent, cwd,
-            prompt: workerBrief({ prompt: action.prompt, agent: task.agent, worker: workerName, worktree: action.worktree !== undefined }),
+            prompt: workerBrief({ prompt: action.prompt, agent: task.agent, worker: target.name, worktree: action.worktree !== undefined }),
             title: workerThreadTitle(action.title ?? action.prompt), runtime, access, model: action.model ?? null, effort: action.effort ?? null,
             ...(action.serviceTier && action.agent === 'codex' ? { serviceTier: action.serviceTier } : {}),
+            ...(action.expectPatch ? { expectPatch: action.expectPatch } : {}),
             ...(action.worktree ? { worktree: workerBase ? { base: workerBase.head } : action.worktree } : {}) }
           // 先保存路由记录，再发起请求，避免接收先于 RPC 回执到达的状态时找不到任务。
           const request = this.dispatch(task, DELEGATION.run, params, MAX_RPC_TIME, origin, state.settings)
@@ -673,19 +712,34 @@ export class DesktopDelegation {
           return { task, request }
         })
       })
+      if (!request) return operationId ? this.dispatchReceipt(task, operationId) : task
       const reply = await request
       if ('error' in reply) {
+        if (operationId) {
+          if (!transportError(reply.error)) await this.failPending(task, errorCode(reply.error))
+          return this.dispatchReceipt(task, operationId, false)
+        }
         if (!transportError(reply.error) || (reply.error instanceof RouterError && reply.error.code === 'not_connected')) {
           await this.failPending(task, 'dispatch_failed')
           throw reply.error
         }
         throw new RouterError('dispatch_unconfirmed', `无法确认任务 ${id} 是否已送达，请用 list 或 read 查询。`)
       }
-      return this.accept(task, reply.value)
+      const accepted = await this.accept(task, reply.value)
+      return operationId ? { ...accepted, receipt: { operationId, delivery: 'confirmed' } } : accepted
     } finally {
       this.inFlight.delete(id)
       this.dispatching.delete(id)
     }
+  }
+
+  private async dispatchReceipt(task: DelegatedTask, operationId: string, refresh = true) {
+    const active = refresh && this.dispatching.has(task.id)
+    const latest = refresh && !active ? await this.read(task) : task
+    const entry = await this.findEntry(task.id)
+    const delivery = entry.confirmed ? 'confirmed' : active ? 'pending'
+      : entry.task.status === 'failed' && entry.task.error !== 'worker_task_missing' ? 'rejected' : 'unconfirmed'
+    return { ...entry.task, ...('stale' in latest && latest.stale ? { stale: true } : {}), receipt: { operationId, delivery } }
   }
 
   private async send(origin: Origin | undefined, task: DelegatedTask, prompt: string): Promise<DelegatedTask> {
@@ -1313,7 +1367,7 @@ export class DesktopDelegation {
         if (next && next.agent === task.agent && (!entry.confirmed || next.updatedAt > task.updatedAt)) {
           const application = next.workerApplication
           entry.task = {
-            ...task, ...next, worktree: next.worktree, changes: next.changes,
+            ...task, ...next, worktree: next.worktree, changes: next.changes, completion: next.completion,
             ...(application && application.branch === task.workerBranch && !task.applied ? { applied: {
               mode: 'worker', at: Date.now(), path: application.path, branch: application.branch,
             } } : {}),
@@ -1369,11 +1423,28 @@ export class DesktopDelegation {
     for (const task of changed) this.router.emit('delegation.changed', { task })
   }
 
-  private save(state: State): Promise<void> {
+  private retiredOperationPath(key: string): string {
+    return join(this.userData, 'delegation-receipts', key.slice(0, 2), key)
+  }
+
+  private async checkOperationRetired(key: string): Promise<void> {
+    try {
+      await access(this.retiredOperationPath(key))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    throw new RouterError('receipt_expired', '这次派发已移出任务历史，原操作 ID 不可再次派发。')
+  }
+
+  private async save(state: State): Promise<void> {
     state.tasks.sort((a, b) => b.task.createdAt - a.task.createdAt)
     while (state.tasks.length > TASK_LIMIT) {
       const index = state.tasks.findLastIndex(({ task }) => isTerminalDelegationStatus(task.status) && !this.inFlight.has(task.id))
       if (index < 0) break
+      // 先保留去重标记，再删旧记录。即使写回中断、历史已淘汰，也不会把旧操作重派。
+      const operation = state.tasks[index]?.operation
+      if (operation) await writeFileAtomically(this.retiredOperationPath(operation.key), '')
       state.tasks.splice(index, 1)
     }
     return writeFileAtomically(this.file, JSON.stringify(state))

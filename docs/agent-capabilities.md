@@ -80,6 +80,7 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 终端对话跨目标派发 | ✓ | ◐ | ✓ | Claude 主控使用本次启动的 MCP 配置，执行方运行在交互式终端。Codex 从 0.172.0 起使用进程级 MCP 配置，pi 使用本次启动的扩展。执行详情见 [T55](tasks/T55-cross-target-delegation.md#1211-claude-执行方改为终端运行)。 |
 | 子代理 | ✗ | ✓ | ✗ | Claude 的原生活动在 CLI 内展示。 |
+| 派发操作回执与交付验证 | ✓ | ✓ | ✓ | QingCode 共用派发协议，按主控会话或终端找回原任务。验证由 Worker 回报，worktree 补丁由执行端检查。见 [T55 §12.13](tasks/T55-cross-target-delegation.md#1213-派发回执与交付验证)。 |
 | 后台任务 | ✗ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端使用 `/compact`。pi 可填写保留重点。 |
 | 会话累计用量 | ✗ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |

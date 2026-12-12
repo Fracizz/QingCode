@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, sep } from 'node:path'
 import {
-  classifyJsonRpc, isTerminalDelegationStatus, parseDelegationBridgeAction, sameDelegationTaskState,
-  type AgentKind, type DelegationApprovalKind, type DelegationDiff, type DelegationRunParams, type DelegationStatus, type DelegationTask,
+  DELEGATION_VERIFICATION_INSTRUCTION, classifyJsonRpc, isTerminalDelegationStatus, parseDelegationBridgeAction, sameDelegationTaskState,
+  type AgentKind, type DelegationApprovalKind, type DelegationCompletion, type DelegationDiff, type DelegationRunParams, type DelegationStatus, type DelegationTask,
   type JsonRpcId, type ScheduleRuntime,
 } from '@qn/protocol'
 import { DELEGATION_RELEASE_METHOD } from '../adapterSessions'
@@ -53,6 +53,14 @@ const RUN_TIMEOUT = 60 * 60_000
 const INTERRUPT_TIMEOUT = 15_000
 const RESULT_LIMIT = 8000
 const CLOSE_SESSION_TIMEOUT = 3000
+const VERIFICATION_LINE = /(?:^|\r?\n)QingCode verification: (passed|failed|not_run)[ \t]*$/
+
+function completionFor(status: DelegationStatus, result?: string): DelegationCompletion {
+  const report = status === 'completed' ? VERIFICATION_LINE.exec(result?.trimEnd() ?? '')?.[1] : undefined
+  return { verification: report === 'passed' || report === 'failed' || report === 'not_run' ? report : 'unreported' }
+}
+
+const patchRevision = (patch: string) => createHash('sha256').update(patch).digest('hex')
 
 type Json = Record<string, unknown>
 type Active = {
@@ -177,6 +185,7 @@ export class DelegationRunner {
     const task: DelegationTask = {
       id, agent: action.agent, cwd, status: 'starting', turns: 0, createdAt: now, updatedAt: now,
       stage: action.worktree ? 'worktree' : 'agent',
+      ...(action.expectPatch ? { expectPatch: action.expectPatch } : {}),
     }
     const active = this.reserve(task, options)
     if (!this.store.set(task, options, true)) {
@@ -220,7 +229,7 @@ export class DelegationRunner {
         this.release(active)
         throw this.busyError()
       }
-      this.updateActive(active, { status: 'starting', stage: 'agent', error: undefined, result: undefined })
+      this.updateActive(active, { status: 'starting', stage: 'agent', error: undefined, result: undefined, completion: undefined })
       void this.launch(active, action.prompt, true)
     } else await this.launch(active, action.prompt, true)
     return this.read(action.id)
@@ -236,7 +245,8 @@ export class DelegationRunner {
     const run = (async () => {
       try {
         await this.worktrees.verify(task.id, worktree.path)
-        return await diffWorktree(worktree.path, worktree.base)
+        const diff = await diffWorktree(worktree.path, worktree.base)
+        return task.expectPatch && diff.patch ? { ...diff, revision: patchRevision(diff.patch) } : diff
       } finally {
         this.diffs.delete(task.id)
       }
@@ -278,7 +288,7 @@ export class DelegationRunner {
       if (status.stdout || status.truncated) throw new AgentHostError('worker_dirty', '请先处理执行机项目中的未提交改动。')
       const diff = await diffWorktree(worktree.path, worktree.base)
       if (diff.truncated) throw new AgentHostError('too_large', '改动超出审阅上限，请在执行机处理。')
-      if (!diff.patch || createHash('sha256').update(diff.patch).digest('hex') !== revision) {
+      if (!diff.patch || patchRevision(diff.patch) !== revision) {
         throw new AgentHostError('review_changed', '审阅后改动已变化，请刷新审阅。')
       }
       const result = await applyPatch({ path: root, patch: diff.patch, encoding: diff.encoding })
@@ -520,6 +530,9 @@ export class DelegationRunner {
 
   private async launch(active: Active, prompt: string, continuing: boolean, title?: string): Promise<void> {
     const { agent, cwd } = active.task
+    if (continuing && active.task.expectPatch) {
+      prompt = `${DELEGATION_VERIFICATION_INSTRUCTION}\n\n${prompt.slice(0, 32000 - DELEGATION_VERIFICATION_INSTRUCTION.length - 2)}`
+    }
     if (agent === 'claude') return this.launchClaude(active, prompt, continuing, title)
     const { runtime, model, effort, serviceTier, access = 'default' } = active.options
     const host = this.hosts[agent]
@@ -933,7 +946,7 @@ export class DelegationRunner {
   private markRunning(active: Active): void {
     this.updateActive(active, {
       status: 'running', turns: active.task.turns + 1, result: undefined, error: undefined, stage: undefined,
-      activity: undefined, pendingApproval: undefined,
+      activity: undefined, pendingApproval: undefined, completion: undefined,
     })
   }
 
@@ -952,10 +965,12 @@ export class DelegationRunner {
 
   private finish(active: Active, status: DelegationStatus, error?: string, result?: string): void {
     if (active.finishing) return
-    const worktree = active.task.worktree
-    const patch = { status, error, result, stage: undefined, activity: undefined, pendingApproval: undefined }
+    const { worktree, expectPatch } = active.task
+    const completion = completionFor(status, result)
+    const patch = { status, error, result, stage: undefined, activity: undefined, pendingApproval: undefined, completion }
     this.clearActivityTimer(active)
     if (!worktree?.path || !active.turnId) {
+      if (expectPatch) completion.patch = { status: 'unavailable' }
       this.updateActive(active, patch)
       this.release(active)
       return
@@ -965,8 +980,19 @@ export class DelegationRunner {
     for (const pending of active.claude?.approvals.values() ?? []) pending.request.reply()
     clearTimeout(active.deadline)
     void this.worktrees.verify(active.task.id, worktree.path)
-      .then(() => countWorktreeChanges(worktree.path, worktree.base))
-      .catch(() => undefined)
+      .then(async () => {
+        if (!expectPatch) return countWorktreeChanges(worktree.path, worktree.base)
+        const diff = await diffWorktree(worktree.path, worktree.base)
+        completion.patch = diff.truncated ? { status: 'too_large' }
+          : !diff.patch && diff.files === 0 ? { status: 'missing' }
+          : diff.patch && diff.files > 0 ? { status: 'ready', files: diff.files, revision: patchRevision(diff.patch) }
+          : { status: 'unavailable' }
+        return diff.files
+      })
+      .catch(() => {
+        if (expectPatch) completion.patch = { status: 'unavailable' }
+        return undefined
+      })
       .then((changes) => {
         if (!this.active.has(active.client)) return
         this.updateActive(active, { ...patch, changes })

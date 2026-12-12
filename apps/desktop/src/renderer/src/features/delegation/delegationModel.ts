@@ -602,6 +602,23 @@ export function taskDetailRows(task: DelegatedTask, now: number, groupSize = 0) 
   if (task.status === 'failed' && task.error) {
     progress.push({ key: 'error', label: t('错误'), value: dispatchErrorText(task.error) ?? clip(task.error, 600), tone: 'danger' })
   }
+  const completion = done ? task.completion : undefined
+  if (completion && (completion.verification !== 'unreported' || task.expectPatch)) {
+    const verification = {
+      passed: { value: t('验证通过'), tone: 'ok' },
+      failed: { value: t('验证失败'), tone: 'danger' },
+      not_run: { value: t('未运行验证') },
+      unreported: { value: t('未报告验证结果') },
+    } as const
+    progress.push({ key: 'verification', label: t('执行方验证'), ...verification[completion.verification] })
+  }
+  const patch = completion?.patch
+  if (patch?.status === 'ready') {
+    fields.push({ key: 'patchRevision', label: t('补丁版本'), value: patch.revision, copyLabel: t('复制补丁版本') })
+  } else if (patch) {
+    const message = { missing: t('缺少预期补丁'), too_large: t('补丁超过传输上限'), unavailable: t('无法核验补丁') }
+    progress.push({ key: 'patch', label: t('补丁交付'), value: message[patch.status], tone: 'warn' })
+  }
   if (result) progress.push({ key: 'result', label: t('结果'), value: result, copyLabel: t('复制结果') })
   if (task.dispatchRoute) fields.push({ key: 'dispatchRoute', label: t('派发时连接'), value: dispatchRouteLabel(task.dispatchRoute) })
   if (task.cwd) fields.push({ key: 'cwd', label: t('工作目录'), value: task.cwd, copyLabel: t('复制路径') })

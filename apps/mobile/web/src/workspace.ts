@@ -1,11 +1,14 @@
-import { isActiveThread, isThreadOutcome, projectPathKey, type MobileServerCall } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isActiveThread, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
+import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
 import { hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadArchived, onThreadForked, onWorkspaceActivity, useApp } from './store'
+import { canContinueInTerminal, focusTerminal, launchTerminal } from './terminalLaunch'
 import { observedFailureAt, startThreadAttention } from './threadAttention'
+import { toast } from './toast'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
 import type { AgentKind, Connection, Project, Target } from './types'
 import {
@@ -664,6 +667,24 @@ export async function showWorkspaceProject(project: Project): Promise<void> {
 export async function openWorkspaceThread(thread: WorkspaceThread, project: Project): Promise<boolean> {
   const app = useApp.getState()
   if (!app.activeId) return false
+  if (!thread.localDraftId) {
+    if (!AGENT_CAPABILITIES[thread.agent].chat) {
+      if (!canContinueInTerminal(app.agentSettings, thread.agent, false)) {
+        toast(t('这个 Agent 只在终端中运行，请在电脑上开启手机终端后再打开。'), { tone: 'warn' })
+        return false
+      }
+      // 终端页根据刚读取的列表接回原终端，避免关联尚未同步时重复续接。
+      app.cancelPendingNavigation()
+      launchTerminal(app.activeId, project, { kind: thread.agent, from: thread.id })
+      return true
+    }
+    const terminal = terminalLinkOf(useAgentTerminals.getState(), app.activeId, project.targetId, project.id, thread.agent, thread.id)
+    if (terminal) {
+      app.cancelPendingNavigation()
+      focusTerminal(app.activeId, project, terminal.termId)
+      return true
+    }
+  }
   const workspace = workspaceProject(project, app.activeId)
   if (thread.localDraftId) return app.openSavedLocalDraft(thread.localDraftId, workspace)
   return app.openThread(thread.id, thread.agent, workspace)
