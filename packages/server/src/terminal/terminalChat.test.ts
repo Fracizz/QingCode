@@ -106,6 +106,61 @@ describe('Claude 会话级思考强度', () => {
 })
 
 describe('Claude 命令面板输入保护', () => {
+  const narrowBorder = '▔'.repeat(45)
+  const high = '‹high›~1.5xtheestimatedcostofmedium(thedefault)'
+  const medium = '‹medium›Thedefaulteffortforthismodel'
+  const narrowKeys = 'Ultracodeofftabtotoggle←/→toadjust·stousethissessiononly·entertosave·esctocancel'
+
+  it('45 列长对话切到默认档，标题随折行变化下移而底栏未重绘，仍能提交本次会话', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + high + narrowKeys)
+    send('effortLeft')
+    chat.output('extensivetestinganddocumentation' + narrowBorder + 'Effort' + medium)
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[D', 's'])
+    chat.output(confirm(false))
+    send('confirmSwitch')
+    expect(written.slice(2)).toEqual(['\x1b[D', 's', '1'])
+  })
+
+  it('窄屏从默认档移回高，只有新的标题、档位和折行费用说明', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + medium + narrowKeys)
+    send('effortRight')
+    chat.output(narrowBorder + 'Effort' + high)
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[C', 's'])
+  })
+
+  it('从超高连续降到中，高档复用一侧尖括号，默认档复用底栏', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + high.replace('high', 'xhigh') + narrowKeys)
+    send('effortLeft')
+    chat.output('high›')
+    send('effortLeft')
+    chat.output(narrowBorder + 'Effort' + medium)
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[D', '\x1b[D', 's'])
+  })
+
+  it('未核对初始菜单时只收到标题、档位和说明不能保存', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + medium)
+    expect(() => send('effortSession')).toThrow()
+    expect(written).toHaveLength(2)
+  })
+
+  it.each([medium + '❯1.Yes', medium + 'Allow access?', '‹medium›', high, '‹low›Thedefaulteffortforthismodel'])(
+    '无底栏的重绘必须与上一步方向和说明相符 %s', (frame) => {
+      const { chat, send, written } = setup('/effort')
+      chat.output(narrowBorder + 'Effort' + high + narrowKeys)
+      send('effortLeft')
+      chat.output(narrowBorder + 'Effort' + frame)
+      expect(() => send('effortSession')).toThrow()
+      expect(written).toHaveLength(3)
+    },
+  )
+
   it('每步只写固定按键，等待局部重绘，强度只保存本次会话，再次确认需要对应提示', () => {
     const { chat, send, written } = setup('/effort')
     expect(() => send('effortLeft')).toThrow()
