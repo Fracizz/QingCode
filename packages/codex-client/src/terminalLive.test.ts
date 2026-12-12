@@ -158,3 +158,51 @@ it('未变版本保留子代理，独立变更刷新卡片，隐藏期间不读�
   expect(f.read).toHaveBeenCalledTimes(count + 2)
   f.chat.dispose()
 })
+
+it('实机星号动画和末行重排不撤掉已稳定的正文，换轮后重新采样', async () => {
+  const f = fixture()
+  f.show(['❯ 继续', '● 正文', '  末行', '* Sprouting… (13s · ↓ 25 tokens)', ...prompt])
+  await vi.advanceTimersByTimeAsync(65)
+  expect(f.state().preview).toBe('正文\n末行')
+  f.show(['❯ 继续', '● 正文', '  新末行', '✶ Sprouting…', ...prompt])
+  f.notify('term.data', binding)
+  await vi.advanceTimersByTimeAsync(55)
+  expect(f.state().preview).toBe('正文')
+  await vi.advanceTimersByTimeAsync(55)
+  expect(f.state().preview).toBe('正文\n新末行')
+  expect(f.read).toHaveBeenCalledTimes(1)
+  f.page.entries = [{ ...user, id: 'next' }]
+  f.page.after = '2'
+  f.notify('term.chatChanged', binding)
+  await vi.advanceTimersByTimeAsync(55)
+  expect(f.state().preview).toBeUndefined()
+  f.chat.dispose()
+})
+
+it('临时提问只读本次命令下的回答，支持窄屏标题和跨行底栏，不展示其他问题或审批', () => {
+  const status = { state: 'done', source: 'hook' } as const
+  const cmd = '/btw 前文介绍了哪四个季节？请只回复四个字。'
+  const output = [rule, '  /btw 上一个问题', '  /btw 前文介绍了哪四个季节？请只回…', '', '    春夏秋冬',
+    '  tab to browse · c to copy · f to fork · x', '  to clear history · esc to close']
+  expect(readTerminalPanel(output, status, cmd)).toEqual({ kind: 'sideQuestion', text: cmd.slice(5) + '\n\n春夏秋冬' })
+  expect(readTerminalPanel(output, status, '/btw 上一个问题')).toBeUndefined()
+  expect(readTerminalPanel(output, status)).toBeUndefined()
+  expect(readTerminalPanel(output.slice(0, -1), status, cmd)).toBeUndefined()
+  expect(readTerminalPanel(output, { state: 'blocked', source: 'hook', kind: 'permission' }, cmd)).toBeUndefined()
+})
+
+it('窄屏 Auto 模式标题、原因和底栏跨行时停止发送，残缺底栏仍不匹配', async () => {
+  const mode = [rule, "  Auto mode can't check actions in this", '  session',
+    '  enter to stay in auto mode · shift+tab to', '  leave for accept edits mode and stop · esc', '  to cancel']
+  const f = fixture()
+  f.show(mode)
+  await vi.advanceTimersByTimeAsync(60)
+  expect(f.state()).toMatchObject({ blocked: true, working: false, writable: false, panel: { kind: 'mode' } })
+  expect(await f.chat.send('禁止自动发送')).toBe(false)
+  const approval = [rule, 'Tool use', 'Agent(test)', 'this one needs', 'your approval', 'Do you want to proceed?',
+    '❯ No', 'Yes', 'tab to amend · esc', 'to cancel']
+  expect(readTerminalPanel(approval, f.page.status)?.kind).toBe('permission')
+  expect(readTerminalPanel(mode.slice(0, -1), f.page.status)).toBeUndefined()
+  expect(readTerminalPanel(approval.slice(0, -1), f.page.status)).toBeUndefined()
+  f.chat.dispose()
+})

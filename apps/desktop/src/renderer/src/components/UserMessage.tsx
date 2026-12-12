@@ -27,7 +27,7 @@ import { IconButton } from './ui'
 export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, continueAction }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
@@ -36,6 +36,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   editNote?: string
   revisionScope?: string
   onRewind?: () => void
+  onOpenRewindMenu?: () => void
   continueAction?: ContinueAction
 }) {
   const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
@@ -268,6 +269,11 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             {edit.failed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
           </div>
           <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-1.5 text-ui-sm">
+            {onOpenRewindMenu && <button type="button" disabled={saving} onClick={onOpenRewindMenu}
+              className="qn-button-subtle mr-auto inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
+              data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>
+              <RotateCcw size={14} aria-hidden />{t('打开回退菜单')}
+            </button>}
             <button type="button" disabled={saving} className="qn-button-subtle rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
               onClick={cancel}>{t('取消')}</button>
             <button type="submit" disabled={!canSave || saving}

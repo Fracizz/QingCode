@@ -1,7 +1,7 @@
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
-import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
+import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
@@ -20,10 +20,11 @@ export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope, submission, continueAction }: {
+export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendNote, revisionScope, submission, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
+  onOpenRewindMenu?: () => void
   resendNote?: string
   revisionScope?: string
   submission?: { onCancel?: () => void }
@@ -222,6 +223,12 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
               {saving ? t('提交中…') : t('重新发送')}
             </Button>
           </form>
+          {onOpenRewindMenu && <div className="mt-3 border-t border-qn-divider pt-3">
+            <Button className="w-full" disabled={saving} onClick={onOpenRewindMenu}>
+              <RotateCcw size={16} aria-hidden />{t('打开回退菜单')}
+            </Button>
+            <p className="mt-2 text-xs text-qn-muted">{t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}</p>
+          </div>}
         </Dialog>
       )}
     </div>

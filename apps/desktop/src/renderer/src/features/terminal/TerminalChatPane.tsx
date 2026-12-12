@@ -9,9 +9,9 @@ import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, isTerminalChatCommand, isTerminalChatSkill, createTerminalChat, isImagePath, retainDraftAttachments,
+  terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, createTerminalChat, isImagePath, retainDraftAttachments,
   effortLabel, t, terminalChatTimeline, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
-  type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
+  type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -66,12 +66,15 @@ type Props = {
   ptyWritable: boolean
   screen: () => string[] | null
   onShowTerminal: () => void
+  onHandleHere?: () => void
+  temporaryTerminal?: boolean
   status?: ReactNode
   welcome?: WelcomeActions
 }
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status, welcome,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal,
+  onHandleHere, temporaryTerminal, status, welcome,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
@@ -123,6 +126,22 @@ export function TerminalChatPane({
   const [showJump, setShowJump] = useState(false)
   const stopScroll = useRef<(() => void) | undefined>(undefined)
   useLayoutEffect(() => () => stopScroll.current?.(), [visible, sessionId])
+  const readingBeforeSplit = useRef<number | null>(null)
+  const handleHere = () => {
+    if (!onHandleHere) return onShowTerminal()
+    stopScroll.current?.()
+    // 缩窄聊天会重新折行。用户正在读历史时，收回临时双窗后恢复原宽度下的位置。
+    readingBeforeSplit.current = !pinned.current && scroll.current ? scroll.current.scrollTop : null
+    onHandleHere()
+  }
+  useLayoutEffect(() => {
+    if (temporaryTerminal || !visible || !scroll.current || readingBeforeSplit.current === null) return
+    const box = scroll.current
+    box.scrollTop = readingBeforeSplit.current
+    readingBeforeSplit.current = null
+    pinned.current = isAtBottom(box.scrollTop, box.scrollHeight, box.clientHeight)
+    setShowJump(!pinned.current)
+  }, [temporaryTerminal, visible])
 
   const scrollToEntry = (row?: HTMLElement) => {
     const box = scroll.current
@@ -249,8 +268,12 @@ export function TerminalChatPane({
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
     scope: JSON.stringify(['terminal', targetId, termId, sessionId]),
-    onSent: scrollToBottom, onTerminal: onShowTerminal, onError: setActionError,
+    onSent: scrollToBottom, onTerminal: handleHere, onError: setActionError,
   })
+  const messageOptions = useMemo(() => (item: ItemView) => ({
+    ...history.message(item), onOpenRewindMenu: history.rewind,
+  }), [history])
+  const waitingForUser = state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question'
   const fork = ready && AGENT_CAPABILITIES[agent].fork ? () => {
     const title = threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
       .find((thread) => thread.id === sessionId && thread.agent === agent)?.title
@@ -264,7 +287,7 @@ export function TerminalChatPane({
   }, [loadSkills, targetId, termId, sessionId, cwd, screen])
   const knownSkills = useMemo(() => slashDraft
     ? state?.skills?.map(({ name }) => ({ name, path: '' })) ?? [] : [], [slashDraft, state?.skills])
-  const supportsCommand = (text: string) => isTerminalChatCommand(text.trim(), !!state?.modelIds, !!state?.effortPicker) ||
+  const supportsCommand = (text: string) => isTerminalComposerCommand(text.trim(), state) ||
     (!annotations.length && isTerminalChatSkill(text, state?.skills))
   const unsupported = /^[!/]/u.test(text.trimStart()) && (attachments.length > 0 || !supportsCommand(text))
   const canCommand = writable && !state?.working
@@ -362,7 +385,7 @@ export function TerminalChatPane({
       await run(async (chat) => {
         sent = await chat.send(text.trim())
         if (!sent || controller.current !== chat) return
-        if (!state?.commandPicker || (text.trim() !== '/effort' && !text.trim().startsWith('/model '))) {
+        if (!text.trim().startsWith('/btw ') && (!state?.commandPicker || (text.trim() !== '/effort' && !text.trim().startsWith('/model ')))) {
           useCodex.setState({ notice: terminalCommandNotice(text) })
         }
       }, t('终端输入发送失败'))
@@ -478,10 +501,11 @@ export function TerminalChatPane({
               {loadingEarlier ? t('正在加载更早消息…') : t('查看更早消息')}
             </ChatHistoryButton>}
             <MessageFileContext.Provider value={context}>
-              {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} anchoredUsers messageOptions={history.message} />}
+              {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} anchoredUsers messageOptions={messageOptions} />}
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
-            {ready && <TerminalLive state={state} onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
+            {ready && <TerminalLive state={state} onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
+              onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
           </div>
         </SelectionLayer>
         <TurnNavigation chatKey={sessionId} flow={timeline} firstVisible={0} hasNewer={false}
@@ -501,8 +525,10 @@ export function TerminalChatPane({
               {!state.writable && !state.blocked && !unsupported &&
                 <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>}
             </div>}
-            {(state?.blocked || showUnsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
-              <span>{state?.blocked ? t('终端正在等待审批或回答。') : t('请在终端中输入命令。')}</span>
+            {(waitingForUser || showUnsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
+              <span>{waitingForUser ? t('终端正在等待审批或回答。') : t('请在终端中输入命令。')}</span>
+              {waitingForUser && onHandleHere && ready && ptyWritable &&
+                <button type="button" className="qn-button-subtle" onClick={handleHere}>{t('在此处理')}</button>}
               <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
             </div>}
           </div>

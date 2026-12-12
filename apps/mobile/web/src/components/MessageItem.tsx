@@ -71,6 +71,7 @@ export function MessageItem({
   active,
   showStreamingDots,
   onResend,
+  onOpenRewindMenu,
   revisionScope,
   resendNote,
   submission,
@@ -86,6 +87,7 @@ export function MessageItem({
   showStreamingDots?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
+  onOpenRewindMenu?: () => void
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
   resendNote?: string
@@ -101,7 +103,7 @@ export function MessageItem({
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
-        resendNote={resendNote} revisionScope={revisionScope} submission={submission} continueAction={continueAction} />
+        resendNote={resendNote} onOpenRewindMenu={onOpenRewindMenu} revisionScope={revisionScope} submission={submission} continueAction={continueAction} />
     case 'agent':
       return (
         <div className="px-1 py-1" aria-label={agentName}>

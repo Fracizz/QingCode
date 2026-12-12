@@ -101,12 +101,23 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
   const desktopKeys = useApp((s) => s.agentSettings?.terminalKeys) ?? []
   const chatVisible = chat?.visible === true
+  // 临时面板只改变原 xterm 的布局。按会话绑定，切换、断线后不自动交还键盘。
+  const [inlineSession, setInlineSession] = useState<string>()
+  const inline = chatVisible && inlineSession === chat.sessionId && ready && status.writable
+  const chatActive = chatVisible && !inline
+  useLayoutEffect(() => {
+    if (!inline) {
+      setInlineSession(undefined)
+      return
+    }
+    return registerBackHandler(() => setInlineSession(undefined))
+  }, [inline])
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === desktopId)?.fp)
   const historyScope = mobileHistoryScope(desktopId, fingerprint, project.targetId, project.id)
   const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(chatVisible ? historyScope : null))
   const [forkableSession, setForkableSession] = useState<string>()
   const [historySession, setHistorySession] = useState<string>()
-  useEffect(() => setHistorySession(undefined), [chatVisible, chat?.sessionId, historyScope])
+  useEffect(() => setHistorySession(undefined), [chatActive, chat?.sessionId, historyScope])
   const [lastChat, setLastChat] = useState<string>()
 
   useEffect(() => {
@@ -121,10 +132,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     if (chatVisible) setLastChat(chat?.sessionId)
   }, [chatVisible, chat?.sessionId])
   useLayoutEffect(() => {
-    controls.current?.setInteractive(!chatVisible)
+    controls.current?.setInteractive(!chatActive)
     const focused = document.activeElement
-    if (chatVisible && focused instanceof HTMLElement && rawView.current?.contains(focused)) focused.blur()
-  }, [chatVisible])
+    if (chatActive && focused instanceof HTMLElement && rawView.current?.contains(focused)) focused.blur()
+  }, [chatActive])
   useEffect(() => {
     if (status.exit) onExit(info.termId, status.exit)
   }, [info.termId, onExit, status.exit])
@@ -277,6 +288,11 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     saveTerminalQuickKeys(keys)
   }
   const keys = [...quickKeys(), ...extraKeys]
+  // 处理原生面板时优先显示方向键、确认和取消，不依赖个人常用键设置。
+  const visibleKeys = inline ? [
+    ['Esc', '\x1b'], ['↑', '\x1b[A', t('上方向键')], ['↓', '\x1b[B', t('下方向键')], ['Enter', '\r'],
+    ['←', '\x1b[D', t('左方向键')], ['→', '\x1b[C', t('右方向键')], [t('空格'), ' '], ['Tab', '\t'],
+  ] as const : keys.filter(([name]) => preferredKeys.includes(name))
   /** 电脑自定义键：先发文本，需要回车时隔 250ms 再发，与电脑端一致，避免 TUI 把回车并入同一次输入。 */
   const sendDesktopKey = (key: MobileTerminalKey) => {
     const current = controls.current
@@ -310,10 +326,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {menu && <Dialog title={t('终端操作')} onClose={onCloseMenu}>
         <div className="qn-sheet-actions">
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
-          {chatVisible && <SheetAction icon={Search} onClick={() => { onCloseMenu(); openChatFind.current?.() }}>{t('查找对话正文')}</SheetAction>}
+          {chatActive && <SheetAction icon={Search} onClick={() => { onCloseMenu(); openChatFind.current?.() }}>{t('查找对话正文')}</SheetAction>}
           {onFork && (!chatVisible || forkableSession === chat.sessionId) && <SheetAction icon={GitBranch} disabled={uploading || writing}
             onClick={() => { onCloseMenu(); onFork() }}>{t('创建分支对话')}</SheetAction>}
-          {chatVisible && historyEntries.length > 0 && <SheetAction icon={History} disabled={uploading}
+          {chatActive && historyEntries.length > 0 && <SheetAction icon={History} disabled={uploading}
             onClick={() => { onCloseMenu(); setHistorySession(chat.sessionId) }}>{t('输入历史')}</SheetAction>}
           {!chatVisible && <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>}
           {!chatVisible && <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>}
@@ -347,8 +363,15 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         uploadImages(files, uploadDestination.current)
       }} />}
       <div className="qn-terminal-stage">
-        <div ref={rawView} className="qn-terminal-raw" inert={chatVisible} data-covered={chatVisible ? '' : undefined}>
-          {searchOpen && (
+        <div ref={rawView} className="qn-terminal-raw" inert={chatActive} data-covered={chatActive ? '' : undefined}
+          data-inline={inline ? '' : undefined}>
+          {inline && <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold">{t('终端操作')}</span>
+            <Button variant="ghost" className="min-h-11" onClick={() => setInlineSession(undefined)}>
+              <ChevronDown size={17} aria-hidden />{t('收起终端')}
+            </Button>
+          </div>}
+          {!inline && searchOpen && (
             <div>
               <div className="flex items-center gap-1">
                 <SearchField className="min-w-0 flex-1" label={t('搜索终端输出')} query={query}
@@ -382,26 +405,26 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
                 <Keyboard size={18} strokeWidth={1.75} aria-hidden />
               </Button>
               <div className="qn-terminal-quick-keys">
-                {keys.filter(([name]) => preferredKeys.includes(name)).map(([name, value, label = name]) => (
+                {visibleKeys.map(([name, value, label = name]) => (
                   <Button key={name} aria-label={t('发送 {key}', { key: label })} onMouseDown={(event) => event.preventDefault()}
                     onClick={() => controls.current?.sendKey(value)} disabled={!status.writable}>{name}</Button>
                 ))}
-                {desktopKeys.map((key, index) => (
+                {!inline && desktopKeys.map((key, index) => (
                   <Button key={`desktop-${index}`} className="max-w-40 truncate"
                     aria-label={t('发送 {key}', { key: key.enter ? `${key.text} ↵` : key.text })}
                     onMouseDown={(event) => event.preventDefault()} onClick={() => sendDesktopKey(key)}
                     disabled={!status.writable}>{desktopKeyLabel(key)}</Button>
                 ))}
               </div>
-              <Button className="qn-terminal-key-icon" aria-label={t('草稿输入框')} aria-pressed={composerOpen}
+              {!inline && <Button className="qn-terminal-key-icon" aria-label={t('草稿输入框')} aria-pressed={composerOpen}
                 disabled={!status.writable && !composerOpen} onClick={toggleComposer}>
                 <TextCursorInput size={18} strokeWidth={1.75} aria-hidden />
-              </Button>
+              </Button>}
               <Button className="qn-terminal-key-icon" aria-label={t('更多终端快捷键')} aria-haspopup="dialog" disabled={!status.writable}
                 onClick={() => setExtra('keys')}><Ellipsis size={18} aria-hidden /></Button>
             </div>
             {/* 单行起步，按钮与书写区同排，草稿增高时按钮留在右下角。 */}
-            {composerOpen && <div className="qn-composer qn-terminal-composer">
+            {!inline && composerOpen && <div className="qn-composer qn-terminal-composer">
               <textarea ref={draftInput} className="qn-textarea" rows={1} aria-label={t('终端草稿')} value={draft} enterKeyHint={enterSends ? 'send' : 'enter'}
                 onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
               <div className="qn-composer-actions">
@@ -416,7 +439,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
               </div>
             </div>}
           </footer>
-          {!chatVisible && extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>
+          {!chatActive && extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>
             {scroll.canJump && <div className="qn-terminal-jump-keys">
               <Button disabled={!scroll.program && scroll.atTop} onClick={() => { controls.current?.scrollToTop(); setExtra(null) }}>
                 <ArrowUpToLine size={17} aria-hidden />{t('一键到顶')}
@@ -431,7 +454,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
                   onClick={() => { controls.current?.sendKey(value); setExtra(null) }}>{name}</Button>
               ))}
             </div>
-            {desktopKeys.length > 0 && <>
+            {!inline && desktopKeys.length > 0 && <>
               <p className="mt-3 mb-1 text-xs text-qn-muted">{t('电脑终端快捷键')}</p>
               <div className="qn-terminal-extra-keys">
                 {desktopKeys.map((key, index) => (
@@ -470,9 +493,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           </Dialog>}
         </div>
         {chat && (chatVisible || lastChat === chat.sessionId) && <TerminalChat key={chat.sessionId} desktopId={desktopId}
-          project={project} info={info} sessionId={chat.sessionId} visible={chatVisible} ready={ready}
+          project={project} info={info} sessionId={chat.sessionId} visible={chatActive} ready={ready}
+          inline={inline} onInline={() => setInlineSession(chat.sessionId)}
           historyScope={historyScope} historyEntries={historyEntries} openFind={openChatFind}
-          closeHistory={chatVisible && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
+          closeHistory={chatActive && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           pickImages={canUpload ? () => pickImages(chat) : undefined}

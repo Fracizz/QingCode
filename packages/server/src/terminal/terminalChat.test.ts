@@ -18,8 +18,8 @@ function confirm(model: boolean) {
   ].join('\r\n')
 }
 
-function setup(command: string, fastModeCommand = false) {
-  const chat = new ClaudeTerminalChat(undefined, fastModeCommand)
+function setup(command: string, fastModeCommand = false, sideQuestion = false) {
+  const chat = new ClaudeTerminalChat(undefined, fastModeCommand, false, sideQuestion)
   const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
   chat.hook({ name: 'SessionStart', sessionId })
   const written: string[] = []
@@ -398,4 +398,31 @@ it('仅允许空闲主会话打开 /rewind，拒绝附加选择、二次提交�
   expect(() => send('command', { text: '/rewind' }, { state: 'blocked', source: 'hook' })).toThrow()
   expect(() => send('command', { text: '/rewind' }, { state: 'done', source: 'output' })).toThrow()
   expect(written).toEqual(['\x1b[200~/rewind\x1b[201~', '\r'])
+})
+
+it('临时提问受版本、单行正文和主会话 Hook 约束，只有发起方能关闭当前面板一次', () => {
+  const question = '/btw 什么季节？'
+  expect(() => setup(question)).toThrow()
+  for (const bad of ['/btw', '/btw  ', '/btw /login', '/btw !pwd', '/btw ok\n/rewind', '/btw hi\u2028there', '/btw ' + 'a'.repeat(2049)]) {
+    expect(() => setup(bad, false, true)).toThrow()
+  }
+  const { chat, send, written } = setup(question, false, true)
+  expect(() => send('cancelPicker')).toThrow()
+  chat.output('▔'.repeat(32) + '\r\n  /btw 什么季节？\r\n    春天\r\n  c to copy · f to fork · esc to close')
+  expect(() => send('cancelPicker', { sendId: 'other' })).toThrow()
+  expect(() => send('cancelPicker', {}, { source: 'hook', state: 'blocked', kind: 'permission' })).toThrow()
+  expect(() => send('confirmSwitch')).toThrow()
+  send('cancelPicker')
+  expect(() => send('cancelPicker')).toThrow()
+  expect(() => send('command', { text: question }, { source: 'output', state: 'done' })).toThrow()
+  expect(written).toEqual(['\x1b[200~' + question + '\x1b[201~', '\r', '\x1b'])
+})
+
+it('临时提问被接管或遇到其他菜单时禁止关闭', () => {
+  const { chat, send } = setup('/btw 问题', false, true)
+  chat.output('▔▔▔▔ /btw 问题 ❯ 1. Yes 2. No esc to close')
+  expect(() => send('cancelPicker')).toThrow()
+  chat.output('▔▔▔▔ /btw 问题 esc to close')
+  chat.takeOver()
+  expect(() => send('cancelPicker')).toThrow()
 })

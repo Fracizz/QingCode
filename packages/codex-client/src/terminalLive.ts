@@ -1,7 +1,7 @@
 import type { TermAgentStatus } from '../../protocol/src/workspace'
 import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 
-export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact'; text: string }
+export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion'; text: string }
 
 const divider = /^\s*[─▔]{8,}\s*$/u
 const prompt = /^\s*❯(?:\s|$)/u
@@ -61,7 +61,7 @@ export function replyFrame(lines: string[], last: TerminalTranscriptEntry | unde
   const body = [first]
   for (let i = start + 1; i < top; i++) {
     const line = lines[i]!
-    if (/^\s*[✳✢✽✶✻✱·\u2800-\u28ff].*…/u.test(line) || /esc to interrupt/iu.test(line)) break
+    if (/^\s*[✳✢✽✶✻✱·*\u2800-\u28ff].*…/u.test(line) || /esc to interrupt/iu.test(line)) break
     if (line.trim() && (!line.startsWith('  ') || /^\s*⎿/u.test(line))) return
     body.push(line.slice(2))
   }
@@ -71,27 +71,34 @@ export function replyFrame(lines: string[], last: TerminalTranscriptEntry | unde
 
 // 预览可以被下一帧替换。只显示两次采样共有的内容，单行也能提前出现。
 export function stablePreview(previous?: string, next?: string): string | undefined {
-  if (previous && next?.startsWith(previous)) return previous
+  if (!previous || !next) return
+  if (next.startsWith(previous)) return previous
+  // CLI 会在补齐 Markdown 或折行时改写末行。继续显示已确认的完整行，避免每次改写都撤下预览。
+  let i = 0
+  while (i < previous.length && previous[i] === next[i]) i++
+  const end = previous.lastIndexOf('\n', i - 1)
+  if (end > 0) return previous.slice(0, end)
 }
 
 // Auto 检查不可用时，CLI 先在 working 期间显示模式选择，再弹出无编号的逐次审批。
 // 只认末尾完整面板，不从历史告警、单个 Yes/No 或命令输出推断用户的选择。
 function autoModePanel(lines: string[], working: boolean): TerminalPanel | undefined {
-  const footer = lines.findLast((line) => line.trim())
-  if (!footer || !/esc to cancel\s*$/iu.test(footer)) return
   const start = lines.findLastIndex((line) => divider.test(line))
   if (start < 0 || lines.length - start > 60) return
   const rows = lines.slice(start + 1).map(textOnly).map((line) => line.trim()).filter(Boolean)
   const text = rows.join('\n')
   if (text.length > 4096) return
-  if (working && rows[0] === "Auto mode can't check actions in this session" &&
+  // 竖屏和较窄的双窗会同时折行标题、审批原因和按键提示。只合并已定位面板内的空白。
+  const compact = text.replace(/\s+/gu, ' ')
+  if (!/esc to cancel$/iu.test(compact)) return
+  if (working && compact.startsWith("Auto mode can't check actions in this session ") &&
       !rows.some((line) => prompt.test(line)) &&
-      /enter to stay in auto mode · shift\+tab to leave for accept edits mode and stop · esc to cancel$/iu.test(text.replace(/\s+/gu, ' '))) {
+      /enter to stay in auto mode · shift\+tab to leave for accept edits mode and stop · esc to cancel$/iu.test(compact)) {
     return { kind: 'mode', text }
   }
   const question = rows.lastIndexOf('Do you want to proceed?')
-  if (question < 1 || rows[0] !== 'Tool use' || !rows[question - 1]?.endsWith('this one needs your approval')) return
-  const choices = rows.slice(question + 1).join('\n')
+  if (question < 1 || rows[0] !== 'Tool use' || !rows.slice(1, question).join(' ').endsWith('this one needs your approval')) return
+  const choices = rows.slice(question + 1, question + 3).join('\n') + '\n' + rows.slice(question + 3).join(' ')
   if (!/^(?:❯\s+No\nYes|No\n❯\s+Yes)\ntab to amend · esc to cancel$/iu.test(choices)) return
   return { kind: 'permission', text: rows.filter((row) => !/^╌+$/u.test(row)).join('\n') }
 }
@@ -120,6 +127,22 @@ export function readTerminalPanel(lines: string[], status?: TermAgentStatus, com
     }
     return
   }
+  if (command?.startsWith('/btw ') && status?.source === 'hook' && (status.state === 'idle' || status.state === 'done')) {
+    const start = lines.findLastIndex((line) => divider.test(line))
+    if (start < 0) return
+    const rows = lines.slice(start + 1).map((line) => line.trimEnd()).filter(Boolean)
+    // CLI 可能在同一面板上方列出旧问题。只认最后一项，且必须与本次命令（窄屏截断前缀）相符。
+    const header = rows.findLastIndex((line) => /^  \/btw /u.test(line))
+    if (header < 0 || rows.slice(0, header).some((line) => !/^  \/btw /u.test(line))) return
+    const shown = rows[header]!.trimStart()
+    if (shown !== command && !(shown.endsWith('…') && shown.length >= 13 && command.startsWith(shown.slice(0, -1)))) return
+    const footer = rows.findIndex((row, i) => i > header && !row.startsWith('    '))
+    if (footer <= header + 1 || !/^(?:.* · )?esc to close$/iu.test(rows.slice(footer).map((row) => row.trim()).join(' '))) return
+    const answer = rows.slice(header + 1, footer).map((line) => line.slice(4)).join('\n')
+    const text = command.slice(5) + '\n\n' + answer
+    if (text.length <= 8192) return { kind: 'sideQuestion', text }
+    return
+  }
   if (command === '/usage') {
     const header = lines.findLastIndex((line) => /\bSettings\b.*\bUsage\b|^\s*Usage\s*$/u.test(line))
     if (header < 0) return
@@ -141,7 +164,7 @@ export function readTerminalPanel(lines: string[], status?: TermAgentStatus, com
     if (rows.length) return { kind: 'context', text: rows.slice(0, 12).join('\n') }
   }
   if (command === '/compact') {
-    const row = lines.findLast((line) => /^\s*[✳✢✽✶✻✱·\u2800-\u28ff⎿]?\s*Compact(?:ing|ed) (?:conversation|context)\b/iu.test(line))
+    const row = lines.findLast((line) => /^\s*[✳✢✽✶✻✱·*\u2800-\u28ff⎿]?\s*Compact(?:ing|ed) (?:conversation|context)\b/iu.test(line))
     if (row) return { kind: 'compact', text: row.trim().slice(0, 140) }
   }
 }

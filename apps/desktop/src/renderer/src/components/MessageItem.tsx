@@ -81,6 +81,8 @@ type MessageItemProps = {
   continueAction?: ContinueAction
   /** 重发会分出新会话时的说明；有值时编辑框里常驻显示。 */
   editNote?: string
+  /** 由用户在原终端另选历史消息和恢复范围。 */
+  onOpenRewindMenu?: () => void
   /** 把文件回到这条消息所在轮次开始前。 */
   onRewind?: () => void
 }
@@ -90,12 +92,12 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, revisionScope, onRewind, continueAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
         onEdit={onEdit} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
-        onRewind={item.pending ? undefined : onRewind} />
+        onRewind={item.pending ? undefined : onRewind} onOpenRewindMenu={onOpenRewindMenu} />
     case 'agent':
       return item.text.trim()
         ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}

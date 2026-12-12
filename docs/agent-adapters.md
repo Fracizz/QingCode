@@ -56,6 +56,7 @@ SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true
 - **启动**：server 按 §7 的规则解析可执行文件，在登录 Shell 里运行 CLI，Windows 用 PowerShell 的 `&` 调用。普通终端在 CLI 退出后回到 Shell。可使用 CLI 的公开命令行参数和 `-c` 一类只作用于本进程的配置覆盖，常用的有：Claude [`--session-id`、`--resume`、`--fork-session`](https://code.claude.com/docs/en/cli-reference)，Codex `resume`、`fork` 子命令，pi `--session-id`、`--session`、`--fork`。配置目录沿用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`。
 - **自动化输入（适度开放）**：终端是 CLI 的普通交互界面，QingCode 可以为便利功能向 CLI 写入输入，例如把用户选中或指定的内容填入输入框、发送切换目录或查询状态的斜杠命令（如 `/cd`、`/pwd`、`/status`，以及预热领取时续接原会话的 `/resume <会话 id>`）、在 QingCode 专用空目录里确认目录信任提示。用户可见的提示词默认只填入不提交，由用户按回车；用户明确发起的功能（如一键继续、定时任务）可以代为提交。
 - **Claude 终端聊天的模型与强度**：仅在用户发起 `/model <ID>` 或 `/effort` 且原会话、发送 ID、输入版本和空闲 Hook 均有效时，根据同一 PTY 的面板回显响应用户点选。强度只选择本次会话，模型保存范围遵循 CLI 自身行为。重读历史须由用户确认。审批、提问、接管、超时或面板不明时停止发键，保持聊天布局。
+- **Claude 终端临时提问**：两端在主会话 Hook 确认空闲时可按用户明确提交的 [`/btw 问题`](https://code.claude.com/docs/en/commands) 在原 PTY 单行提问。本项目启用版本为 2.1.331 及以上。只读本次面板，点击关闭时再核对发送 ID、输入版本、空闲 Hook 和面板。仅允许一次 Esc，不代选历史或分支。审批、提问和回退复用原终端，由用户自行操作。
 - **自动化红线**：只要不触及以下两类，就不需要逐条审批。
   - 危险操作：代答工具审批或权限请求（R7），附带 `--dangerously-*`、`bypassPermissions` 一类放权参数，确认用户项目或用户主目录的信任提示，为放权改写 Agent 配置（R8）。
   - 鉴权：代发 `/login`、`/logout` 等认证命令、代答登录或账号选择提示，以及读写凭据（R1、R2、R12）。

@@ -1201,3 +1201,95 @@ it('终端聊天链接与改动查看器跟随终端所在目标和 /cd 目录�
     read.mockRestore()
   }
 })
+
+it.each(['permission', 'question'] as const)('用户主动在聊天内处理 %s，复用原终端且不代发按键', async (kind) => {
+  const setVisible = vi.fn()
+  const send = vi.fn()
+  const requestOriginal = request.getMockImplementation()!
+  const writes: string[] = []
+  request.mockImplementation(async (...args) => {
+    if (args[1] !== 'mobile.term.write') return requestOriginal(...args)
+    expect(args[2]?.termId).toBe(terminal.termId)
+    const data = atob(String(args[2]?.data))
+    writes.push(data)
+    return { acceptedBytes: data.length }
+  })
+  const { closeTopSheet } = await import('../workspace')
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, blocked: true, writable: false, panel: { kind, text: '请自行选择' } }),
+    send, setVisible, dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  const raw = host.querySelector<HTMLElement>('.qn-terminal-raw')!
+  const scroll = host.querySelector<HTMLElement>('.qn-terminal-chat .qn-scroll')!
+  scroll.scrollTop = 123
+  await act(() => editMessage('未发送草稿'))
+  expect(raw.hasAttribute('inert')).toBe(true)
+  expect(button('转到终端')).toBeDefined()
+  expect(button('收起终端')).toBeUndefined()
+  await act(() => button('在此处理').click())
+  expect(raw.hasAttribute('inert')).toBe(false)
+  expect(raw.hasAttribute('data-inline')).toBe(true)
+  expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(true)
+  expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+  expect(setVisible).toHaveBeenLastCalledWith(false)
+  expect(openXterm).toHaveBeenCalledTimes(1)
+  expect(writes).toEqual([])
+  await act(() => button('发送 下方向键').click())
+  await act(() => button('发送 Enter').click())
+  if (kind === 'permission') await act(() => button('收起终端').click())
+  else await act(() => { expect(closeTopSheet()).toBe(true) })
+  expect(writes).toEqual(['\x1b[B', '\r'])
+  expect(send).not.toHaveBeenCalled()
+  expect(openXterm).toHaveBeenCalledTimes(1)
+  expect(raw.hasAttribute('inert')).toBe(true)
+  expect(scroll.scrollTop).toBe(123)
+  expect(setVisible).toHaveBeenLastCalledWith(true)
+  expect(chatInput().value).toBe('未发送草稿')
+  await act(() => button('在此处理').click())
+  await act(() => useApp.setState({ eventsConnected: false }))
+  expect(button('收起终端')).toBeUndefined()
+  await act(() => useApp.setState({ eventsConnected: true }))
+  expect(raw.hasAttribute('inert')).toBe(true)
+})
+
+it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜单时临时显示原终端', async () => {
+  const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const methods = ['showModal', 'close'] as const
+  for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
+    configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
+  })
+  const loaded = {
+    ...state, items: [{ kind: 'user' as const, id: 'edit-rewind', text: '原问题' }],
+    history: { hasUser: true, editable: new Set(['edit-rewind']) },
+  }
+  let publish!: (value: TerminalChatState) => void
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => {
+      publish = push
+      return { start: () => push(loaded), send, dispose() {} }
+    })
+    await mount('chat')
+    flushXterm()
+    await act(() => editMessage('原聊天草稿'))
+    await act(() => button('编辑消息').click())
+    expect(host.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(button('打开回退菜单')).toBeUndefined()
+    await act(() => publish({ ...loaded, rewindPicker: true }))
+    expect(host.textContent).toContain('恢复代码会修改工作目录中的文件。')
+    await act(() => button('打开回退菜单').click())
+    expect(button('收起终端')).toBeUndefined()
+    await act(() => button('打开回退菜单').click())
+    expect(send.mock.calls).toEqual([['/rewind'], ['/rewind']])
+    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.qn-revision-editor')).toBeNull()
+    expect(openXterm).toHaveBeenCalledTimes(1)
+    await act(() => button('收起终端').click())
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')?.value).toBe('原问题')
+    await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭"]')!.click())
+    expect(chatInput().value).toBe('原聊天草稿')
+  } finally {
+    for (const name of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+  }
+})

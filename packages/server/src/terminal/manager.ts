@@ -448,7 +448,7 @@ export class TerminalManager {
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
-      rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker,
+      rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
@@ -659,6 +659,7 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
         // 运行中发送采用具备原生队列操作的 CLI 版本，版本未知只提供本地排队。
         claudeVersionReaches(version, '2.1.275') === true,
+        AGENT_CAPABILITIES.claude.terminalSideQuestion && claudeVersionReaches(version, '2.1.331') === true,
       ) } : {}),
       hookLease,
       statusKey: '',

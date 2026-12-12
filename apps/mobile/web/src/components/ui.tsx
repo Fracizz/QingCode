@@ -120,12 +120,14 @@ export function Note({
   tone = 'muted',
   onClose,
   actionLabel,
+  extraAction,
   onAction,
 }: {
   message: string
   tone?: Tone | 'error'
   onClose?: () => void
   actionLabel?: string
+  extraAction?: ReactNode
   onAction?: () => void
 }) {
   const { hidden, dismiss } = useNoticeDismissal(message)
@@ -135,6 +137,7 @@ export function Note({
     <div className={`qn-note ${cls} mb-3 flex items-center gap-2`}>
       {/* 提示可能来自电脑端、daemon 或原生层，统一在展示时翻译；已是当前语言的原样返回。 */}
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{translateMessage(message)}</span>
+      {extraAction}
       {actionLabel && onAction && (
         <button type="button" className="qn-note-action" onClick={onAction}>
           {actionLabel}
