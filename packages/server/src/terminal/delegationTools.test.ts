@@ -36,6 +36,17 @@ it('等待遇到需要用户或主控处理的状态时立即返回', async () =
   expect(reply).toEqual({ content: [{ type: 'text', text: JSON.stringify(waiting) }] })
 })
 
+it('终端通过操作 ID 查回执，带交付要求的派发使用新协议操作', async () => {
+  const scope = { stateDir: '/state', terminal: 'active-terminal' }
+  const request = vi.fn(async () => ({ ok: true, data: { id: 'task' } }))
+  const connect = async () => ({ request, close: vi.fn() })
+  const args = { target: 'worker', agent: 'claude', cwd: '/repo', prompt: 'Edit', worktree: {}, expectPatch: true, operationId: 'edit-1' }
+  await callTerminalDelegationTool(scope, 'qingcode_start', args, connect)
+  await callTerminalDelegationTool(scope, 'qingcode_receipt', { operationId: args.operationId }, connect)
+  expect(request).toHaveBeenNthCalledWith(1, PROJECT_BRIDGE.call, { kind: 'delegation', terminal: scope.terminal, action: { ...args, operation: 'startTracked' } }, expect.any(Number))
+  expect(request).toHaveBeenNthCalledWith(2, PROJECT_BRIDGE.call, { kind: 'delegation', terminal: scope.terminal, action: { operation: 'receipt', operationId: args.operationId } }, expect.any(Number))
+})
+
 it('三种 Agent 的启动配置不会把终端身份暴露到参数或共享文件', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'qn delegation '))
   const handle = 'private-terminal-handle'

@@ -1076,6 +1076,7 @@ export default {
   '这个 Agent 只在终端中运行，请在电脑上开启手机终端后再打开。': 'This agent runs only in a terminal. Turn on phone terminals on the computer, then open it again.',
   '只在终端中运行，需连接电脑并开启手机终端': 'Terminal only; needs a computer connection with phone terminals turned on',
   '派发的执行方': 'Delegated workers',
+  '请在项目的对话列表中打开此会话。': 'Open this session from the project’s conversation list.',
   '等你处理': 'Needs you',
   '打开终端': 'Open terminal',
   '执行方终端在独立工作区，请在电脑上打开': 'The worker terminal is in a separate workspace. Open it on the computer',

@@ -332,9 +332,11 @@ describe('chat_unavailable', () => {
   it('识别顶层、data 里与报错文本中的错误码，并给出引导去终端的文案', async () => {
     const { describeThreadError, isChatUnavailableError } = await import('./api')
     expect(isChatUnavailableError({ code: 'chat_unavailable', message: 'x' })).toBe(true)
+    expect(isChatUnavailableError(new CodexRpcError('Claude 只能在终端中使用。', -32021, 'chat_unavailable'))).toBe(true)
     expect(isChatUnavailableError({ code: -32000, message: 'x', data: { code: 'chat_unavailable' } })).toBe(true)
     expect(isChatUnavailableError(new Error('chat_unavailable: claude runs in terminal'))).toBe(true)
     expect(isChatUnavailableError({ code: 'not_found' })).toBe(false)
     expect(describeThreadError('chat_unavailable')).toContain('终端')
+    expect(describeThreadError('Claude 只能在终端中使用。')).toContain('请在终端中新建或续接会话')
   })
 })

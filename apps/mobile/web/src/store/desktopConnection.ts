@@ -1,5 +1,5 @@
 import { clearAgentAuthCache } from '../agentAuthCache'
-import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
@@ -216,6 +216,10 @@ export function createDesktopConnection({
     clearTimeout(restoreRetry)
     restoreRetry = undefined
     const chat = pendingRestore
+    if (!AGENT_CAPABILITIES[chat.agent].chat) {
+      pendingRestore = null
+      return
+    }
     const epoch = desktopEpoch
     const streamEpoch = eventStreamEpoch
     const navigation = navigationEpoch()

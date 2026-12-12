@@ -12,7 +12,7 @@ import { SearchField } from './SearchField'
 import { WorkspaceIcon, WorkspaceThreadRow } from './WorkspaceHome'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
-import { groupWorkspaceThreads, placeWorkspaceThread, useWorkspacePreferences } from '../workspace'
+import { groupWorkspaceThreads, openWorkspaceThread, placeWorkspaceThread, useWorkspacePreferences } from '../workspace'
 
 export function ThreadsPage() {
   const projects = useApp((s) => s.projects)
@@ -26,7 +26,6 @@ export function ThreadsPage() {
   const targets = useApp((s) => s.targets)
   const goBack = useApp((s) => s.goBack)
   const refreshThreads = useApp((s) => s.refreshThreads)
-  const openThread = useApp((s) => s.openThread)
   const preferences = useWorkspacePreferences()
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
@@ -100,7 +99,7 @@ export function ThreadsPage() {
               disabled={Boolean(query.trim()) || !desktopId || !project} className="qn-list-group qn-list-plain mt-3"
               label={t('{name} 的对话', { name: project?.name ?? '' })}
               onMove={(from, to) => { if (desktopId && project) placeWorkspaceThread(desktopId, project, shown, from, to) }}>
-              {(thread) => <WorkspaceThreadRow thread={thread} project={project} onOpen={() => void openThread(thread.id, thread.agent)} />}
+              {(thread) => <WorkspaceThreadRow thread={thread} project={project} onOpen={() => { if (project) void openWorkspaceThread(thread, project) }} />}
             </SortableList>
           )}
         </div>

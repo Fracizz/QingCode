@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, t } from '@qn/codex-client'
 import { useState } from 'react'
 import { agentLabel } from '../agents'
 import { useApp } from '../store'
@@ -13,13 +13,13 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
   const projects = useWorkspace((state) => desktopId ? state.projects[desktopId]?.items : undefined)
   const attention = useAttention((state) => state)
   const [opening, setOpening] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const rows = desktopId ? targets.flatMap((target) => (attention[attentionScope(desktopId, target.id)] ?? [])
     .map((entry) => ({ target, entry }))).sort((a, b) => b.entry.at - a.entry.at) : []
 
   return (
     <Dialog title={t('待处理')} onClose={onClose}>
-      {error && <Note tone="error" message={t('打开对话失败，请稍后重试')} />}
+      {error && <Note tone="error" message={error} />}
       {rows.length === 0 ? <Empty>{t('没有待处理的对话')}</Empty> : (
         <ul className="space-y-1.5">
           {rows.map(({ target, entry }) => {
@@ -27,15 +27,20 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
             const thread = threads?.find((item) => item.targetId === target.id && item.agent === agent && item.id === threadId)
             const project = thread && projects?.find((item) => item.id === thread.projectId && item.targetId === target.id)
             const open = async () => {
+              if ((!thread || !project) && !AGENT_CAPABILITIES[agent].chat) {
+                setError(t('请在项目的对话列表中打开此会话。'))
+                return
+              }
+              const failedToOpen = t('打开对话失败，请稍后重试')
               setOpening(true)
-              setError(false)
+              setError(null)
               try {
                 const ok = thread && project ? await openWorkspaceThread(thread, project)
                   : await useApp.getState().openThread(threadId, agent, undefined, { targetId: target.id })
                 if (ok) onClose()
-                else setError(true)
+                else setError(failedToOpen)
               } catch {
-                setError(true)
+                setError(failedToOpen)
               } finally {
                 setOpening(false)
               }
