@@ -15,7 +15,7 @@
 |---|---|---|
 | R1 | 读取、复制、上传、缓存、解析任何 Agent 凭据：`~/.codex/auth.json`、`%USERPROFILE%\.claude\.credentials.json`、系统钥匙串、`CLAUDE_CODE_OAUTH_TOKEN` 等 | Anthropic："developers may not collect, store, or intermediate Claude.ai credentials or session tokens"；OpenAI：auth.json 等同密码 |
 | R2 | 自己实现或代理厂商登录流程（OAuth、设备码、token 刷新）；在自家界面提供"用 Claude.ai / ChatGPT 账号登录" | Anthropic 不允许第三方提供 Claude.ai 登录；OpenAI："App-server authentication has never been permitted for commercial or hosted services"，SIWC 仅限受邀伙伴 |
-| R3 | 直接调用厂商私有 HTTP 接口（ChatGPT backend、claude.ai 内部 API、用量/额度抓取接口等），或由 QingCode 解析 Agent 的私有存储来补功能 | Agent 接入只用官方公开协议（§2）。目标机已安装的 ccusage 可作为独立离线报表来源，边界见 §4 |
+| R3 | 直接调用厂商私有 HTTP 接口（ChatGPT backend、claude.ai 内部 API、用量/额度抓取接口等） | 厂商服务走公开接口。目标机上的只读数据见 §2，离线用量报表见 §4 |
 | R4 | 伪造客户端身份：`clientInfo.name` 用 `codex_vscode`/`codex_cli_rs` 等官方名，伪造 User-Agent、伪造 Claude Code 指纹/请求头 | Codex 用 `clientInfo.name` 归属合规日志；冒充即身份欺骗 |
 | R5 | 修改、打补丁、反编译、替换官方可执行文件，或打包分发 `claude`/`codex` 二进制 | Anthropic 仅豁免"unmodified Claude Code binary"；预装/内置 Claude Code 需另签商业条款 |
 | R6 | 多账号轮换、自动切号、共享账号池、把一个账号的额度提供给他人（含经手机网关给第三方用） | 双方条款均禁止共享凭据、规避限额；Anthropic AUP 明确禁止"route requests through consumer subscriptions" |
@@ -28,35 +28,38 @@
 
 ## 2. 允许的接入方式（白名单）
 
-本仓库只能基于厂商官方公开且适用于当前集成场景的能力开发。Agent 接入使用下表的官方公开接口，新增接口须在 PR 中注明官方文档链接。官方未开放的能力暂不接入。
+Agent 交互使用下表所列的官方公开能力，须适用于当前集成场景。新增公开接口须在 PR 中注明官方文档链接。
+
+允许只读访问目标机上与集成相关的非鉴权数据。可使用官方只读接口，或直接读取、监听和解析 Agent 保存的文件，无需文件格式已公开。会话列表、历史消息、工具记录及聊天视图都可以使用这些数据。鉴权配置和凭据仍按 R1、R12 处理。
 
 | Agent | 接口 | 说明 |
 |---|---|---|
 | Codex | `codex app-server`（JSON-RPC over **stdio**） | 使用 v2 稳定面和 §3.1 中单列的公开实验能力。稳定 schema 来自 `codex app-server generate-ts / generate-json-schema`，固定在 `vendor/codex-protocol`，升级 codex 版本时重新生成 |
-| Claude | 目标机用户自己安装的官方交互式 `claude` | 在 daemon 托管的 PTY 里运行。按 §2.1 保留只读元数据接口，按 §3.2 查询官方认证状态 |
-| pi | `pi --mode rpc`（官方 RPC 模式，JSONL over stdio；文档见 pi 包内 `docs/rpc.md`、`docs/rpc-commands.md`） | 驱动用户已安装的 pi；会话列表可只读解析其官方公开的会话格式（`docs/session-format.md`），不碰认证文件；pi 无审批机制，界面须如实标注，不得伪造审批 |
+| Claude | 目标机用户自己安装的官方交互式 `claude` | 在 daemon 托管的 PTY 里运行。按 §2.1 读取会话数据，按 §3.2 查询官方认证状态 |
+| pi | `pi --mode rpc`（官方 RPC 模式，JSONL over stdio；文档见 pi 包内 `docs/rpc.md`、`docs/rpc-commands.md`） | 驱动用户已安装的 pi。会话列表目前只读解析 `docs/session-format.md` 记录的格式。pi 无审批机制，界面须如实标注 |
 | 其他 | ACP（Agent Client Protocol）标准实现 | 严格按规范：不做 agent-id 特判、不加厂商私有扩展 |
 
 禁止：WebSocket 等官方标注 experimental/unsupported 的传输（Codex WebSocket 传输明确 "experimental and unsupported"）；未开启前提下调用 experimental 方法。
 
 ### 2.1 Claude 只使用官方交互式 CLI
 
-Claude 会话统一在目标机的 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。主聊、侧聊、对话页与原有结构化定时任务不再启动 Claude。QingCode 禁止通过 Agent SDK `query()` 或 `claude -p` 启动会话。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
+Claude 会话统一在目标机的 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。QingCode 禁止通过 Agent SDK `query()` 或 `claude -p` 启动会话。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
 
-`codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 读原有模型缓存或官方模型别名。为终端续接列表和复制会话位置，保留 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions) 只读元数据接口，不启动 Claude，也不读取凭据。额度按 §4 从状态栏接收。
+`codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 读原有模型缓存或官方模型别名。现有终端续接列表和复制会话位置使用 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions)。聊天视图可按 §2 直接读取 Claude 的 JSONL 会话文件，或使用 [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) 等只读 SDK 接口和公开 Hook。额度按 §4 从状态栏接收。
 
 ### 2.2 终端对话模式
 
-终端对话模式在 daemon 托管的终端里运行用户自己安装的官方交互式 CLI（`claude`、`codex`、`pi`），界面由 CLI 自己绘制。它是「预设了启动命令的终端」，不是新的驱动通道。实现见 [启动计划](../packages/server/src/terminal/agentLaunch.ts) 与 [官方参数](../packages/protocol/src/agentTerminal.ts)。
+终端对话模式在 daemon 托管的终端里运行用户自己安装的官方交互式 CLI（`claude`、`codex`、`pi`）。客户端可以展示 CLI 绘制的终端，也可以为同一会话渲染聊天视图，按本节的输入规则操作同一个 PTY。实现见 [启动计划](../packages/server/src/terminal/agentLaunch.ts) 与 [官方参数](../packages/protocol/src/agentTerminal.ts)。
 
 - **启动**：server 按 §7 的规则解析可执行文件，在登录 Shell 里运行 CLI，Windows 用 PowerShell 的 `&` 调用。普通终端在 CLI 退出后回到 Shell，Claude 派发终端随 CLI 退出。可使用 CLI 的公开命令行参数和 `-c` 一类只作用于本进程的配置覆盖，常用的有：Claude [`--session-id`、`--resume`、`--fork-session`](https://code.claude.com/docs/en/cli-reference)，Codex `resume`、`fork` 子命令，pi `--session-id`、`--session`、`--fork`。配置目录沿用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`。
 - **自动化输入（适度开放）**：终端是 CLI 的普通交互界面，QingCode 可以为便利功能向 CLI 写入输入，例如把用户选中或指定的内容填入输入框、发送切换目录或查询状态的斜杠命令（如 `/cd`、`/pwd`、`/status`，以及预热领取时续接原会话的 `/resume <会话 id>`）、在 QingCode 专用空目录里确认目录信任提示。用户可见的提示词默认只填入不提交，由用户按回车；用户明确发起的功能（如一键继续、定时任务）可以代为提交。
 - **自动化红线**：只要不触及以下两类，就不需要逐条审批。
   - 危险操作：代答工具审批或权限请求（R7），附带 `--dangerously-*`、`bypassPermissions` 一类放权参数，确认用户项目或用户主目录的信任提示，为放权改写 Agent 配置（R8）。
   - 鉴权：代发 `/login`、`/logout` 等认证命令、代答登录或账号选择提示，以及读写凭据（R1、R2、R12）。
-- **用户配置**：不持久写入 `~/.claude/settings.json`、`~/.codex/config.toml` 等用户配置和目录信任文件；只作用于本进程的覆盖不算改写。可以读取终端输出判断就绪、当前目录或提示类型，不解析 Agent 私有会话文件来合成对话视图（R3）。
+- **用户配置**：不持久写入 `~/.claude/settings.json`、`~/.codex/config.toml` 等用户配置和目录信任文件。允许只作用于本进程的配置覆盖。
+- **只读显示**：可以读取终端输出判断就绪、当前目录或提示类型，也可以按 §2 读取会话数据来渲染聊天视图。
 - **环境**：终端环境按名字剔除继承的 Agent 会话标记（`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等），避免 CLI 误判为嵌套会话或沿用父进程的入口标签。QingCode 不为终端里的 CLI 设置入口标签，由 CLI 使用自己的默认值。
-- **与对话互切**：对话转终端、终端转对话都从原会话分出新会话（Codex `fork`、pi `--fork` 或对话侧的分支接口）。Claude 的历史会话使用 `--resume`，终端之间分支使用 `--fork-session`，不让终端与对话进程同时写同一个会话。Codex 无法预先指定新会话 id，终端转对话时用官方 `thread/list` 按目录和时间找到对应会话。
+- **与对话互切**：在同一 PTY 的终端和聊天视图之间切换时，沿用原会话。切换到独立的终端或结构化会话时按各 Agent 的续接或分支能力处理。Codex 和 pi 使用 `fork`、`--fork` 或对话侧的分支接口。Claude 的历史会话使用 `--resume`，终端之间分支使用 `--fork-session`。一个会话只交给一个进程写入。Codex 无法预先指定新会话 id，终端转对话时用官方 `thread/list` 按目录和时间找到对应会话。
 - **终端分支名称**：电脑和手机创建分支时传入「原标题（分支）」。daemon 按目标 CLI 版本，在 Claude 2.1.76 与 pi 0.78.0 起通过官方 `--name` 为新分支持久化名称。旧版或版本未知时照常打开分支。Codex 的 `fork` 保持原生启动参数，会话列表以 CLI 保存的名称为准。见 [Claude CLI](https://code.claude.com/docs/en/cli-reference)、[pi CLI](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md) 和 [Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-fork)。
 - **预热**：用户开启「终端预热」后，daemon 可提前启动 CLI。可以在项目目录启动，也可以在 QingCode 专用空目录（如 `~/.qingcode/cli-prewarm`）启动，并只为该目录附加进程级信任覆盖（如 Codex 的 `-c projects=...`）或确认该目录的信任提示。领取时可用 CLI 的切换目录命令切到目标项目并核对当前目录，核对失败就结束该进程，在目标目录正常启动。用户发起续接原会话（「在终端中继续」且不分支）时，切换目录后再提交官方的 `/resume <会话 id>`，以 CLI 上报的会话 id 与原会话一致为准（Claude 由 `SessionStart` Hook 带回，未登记该 Hook 的 CLI 不走此路径），超时同样结束该进程并以 `--resume` 正常启动；分支仍正常启动。遇到登录、升级或目标项目信任提示时，交给用户处理或回退为正常启动，不代答。未领取的进程在声明撤销或过期时结束。
 - **状态识别**：daemon 读取终端输出中的 [OSC 7501 Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)，CLI 发出能力查询 `OSC 7501;?` 时只回答终端支持的状态与类型，不写入其他输入。CLI 自报的运行中、等待审批、等待回答、需要登录、完成与出错用于标签和侧栏提示，不代答审批（R7），说明文字不写日志。Windows ConPTY 会丢弃输入中的 OSC 应答，pi 终端因此设置官方的进程级环境变量 `PI_PROGRAM_STATUS=1` 直接自报。没有自报时（如 Windows 上的 Claude：它要等查询应答才自报，且无进程级强制开关）按只读推断补齐：终端标题的状态标记（Claude 工作中 ◐◑ 或盲文转圈、空闲 ✳）优先于输出节奏判断运行中；用户提交后经历运行再转为空闲记为完成，下次输入清除；Claude 运行途中屏幕底部出现选项列表时记为等待审批（含「Do you want to」）或等待回答。推断不写入任何输入、不记录标题与屏幕文字。Claude 终端另经官方 CLI 参数 `--settings <文件>` 为本次启动登记 [HTTP Hook](https://code.claude.com/docs/en/hooks)（参考 Orca 的 Hook 优先做法），只作用于该进程，不改用户配置：daemon 在 `127.0.0.1` 随机端口接收 `UserPromptSubmit`、`PreToolUse`、`PostToolUse(Failure)`、`PermissionRequest`、`Notification`、`Elicitation(Result)`、`Stop(Failure)`、`SessionEnd`（Claude 不对 `SessionStart` 发 HTTP Hook）。`SessionStart` 改用官方 command Hook 的 exec 形式（`command` + `args`，不经 Shell，CLI 2.1.139 起），由 daemon 自己的 Node 运行一个只转发、不输出的小脚本，把负载 POST 到同一回环端口；本机 daemon 以 Electron 的 node 模式运行时经 `cmd /d /c` 或 `/bin/sh` 包装设置 `ELECTRON_RUN_AS_NODE`。CLI 里 `/clear`、`/resume` 后，新会话 id 随 `SessionStart` 立即到达，终端随即改关联；旧版 CLI 仍等下一次 Hook 事件，期间不做空闲休眠，免得接回旧会话。daemon 按可执行文件探测并缓存 CLI 版本，只登记该版本认得的事件（旧版遇到不认识的事件会作废整份设置），版本未知时维持原有 HTTP 事件、不登记 `SessionStart`。按每个终端的随机令牌（经 PTY 环境变量 `QINGCODE_HOOK_TOKEN` 由 Claude 填入请求头，设置文件只含端口）分发；PTY 环境补上回环地址的 `NO_PROXY`。普通终端的 Hook 立即返回空 200，只取事件名、`tool_name`、`agent_id`、`notification_type`、`reason`、`source`、`session_id`、`cwd`，负载不落盘不写日志。CLI 里 `/cd` 后，主会话 `SessionStart`、`UserPromptSubmit`、`Stop` 带来的新目录记为终端的 `agentCwd`（只用于客户端解析输出里的相对路径，终端归属、休眠接续仍按启动目录；工具与子 Agent 事件的目录不采纳）。收到过 Hook 的终端以 Hook 为准：提交与工具调用为运行中，`AskUserQuestion` 与 `Elicitation` 为等待回答，`PermissionRequest` 为等待审批，`Stop` 为完成；后台子 Agent（带 `agent_id`）的工具调用不改主会话状态。按 Esc/Ctrl+C 后标题或 OSC 7501 转为空闲视为中断，审批后工具运行期间标题转为工作视为已回答，Hook 认为空闲而标题在工作（手动 `/compact`、后台任务唤醒）时显示运行中。未收到 Hook（旧版 CLI、策略禁用 Hook）时沿用上述自报与推断。实现见 [programStatus.ts](../packages/server/src/terminal/programStatus.ts)、[agentInference.ts](../packages/server/src/terminal/agentInference.ts)、[claudeHookStatus.ts](../packages/server/src/terminal/claudeHookStatus.ts) 与 [claudeHookServer.ts](../packages/server/src/terminal/claudeHookServer.ts)。
@@ -160,8 +163,8 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 
 ## 8. 新增或修改适配器检查清单（PR 必填）
 
-1. 列出主流程、探测与回退用到的协议或方法，以及各自的官方文档链接和最低支持版本。均须符合 §2 的接入范围。
-2. 是否触碰凭据、配置文件、私有存储，或代办 Claude 认证变更？（须为"否"）Claude 认证状态查询须符合 §3.2 的只读范围。
+1. 列出主流程、探测和回退使用的接口或只读数据来源。公开接口注明官方文档和最低支持版本。接入范围见 §2。
+2. 确认没有读取鉴权配置或凭据、持久写入 Agent 用户配置，或代办 Claude 认证变更。Claude 认证状态查询按 §3.2 执行。
 3. `clientInfo` / 标识是否未变？是否新增 experimental 能力？
 4. 审批：新工具/新请求类型如何映射，是否可拒绝？
 5. 是否有自动发送 prompt、自动重试、自动审批？（默认必须为"否"）

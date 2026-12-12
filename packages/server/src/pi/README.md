@@ -9,7 +9,7 @@
 - 本机 `C:\Users\Administrator\AppData\Roaming\npm\node_modules\@earendil-works\pi-coding-agent\docs\`
   `rpc.md`、`rpc-commands.md`、`json.md`、`message-types.md`、`session-format.md`、`sessions.md`、`windows.md`
 - 上游：<https://github.com/earendil-works/pi> （`packages/coding-agent/src/modes/rpc/`）
-- 白名单见 `docs/agent-adapters.md` §2；只用 `pi --mode rpc`，不碰任何私有接口/私有存储。
+- 交互使用 `pi --mode rpc`。只读数据来源见 `docs/agent-adapters.md` §2。
 
 ## 支持 / 不支持决定表
 
@@ -102,7 +102,7 @@ goto :eof
 
 1. 协议：`pi --mode rpc` 官方 JSONL over stdio，命令/事件形状取自上列 pi 包内文档；会话列表只读解析官方公开的
    `session-format.md`。无私有 HTTP / 私有 RPC。
-2. 凭据与私有存储：**否**。不读 `auth.json`、models 配置、钥匙串；不改 `settings.json` / `config.toml`；
+2. 凭据与配置：不读 `auth.json`、models 配置、钥匙串，不改 `settings.json` / `config.toml`。
    会话文件只读，取 header、首条用户消息、会话名、模型与思考档位；子进程原样继承 `process.env`，不注入任何变量。
 3. 身份：不新增 `clientInfo`（pi 桥没有 app-server 握手）；v2 线程归属写 `pi-rpc` / `qingcode-next`，
    不冒充 codex/claude 官方客户端；未声明 experimental 能力。
