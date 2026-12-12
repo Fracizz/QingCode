@@ -8,7 +8,7 @@ import { appendDictation } from '@qn/codex-client/browser/voice'
 import { DictationButton } from './DictationButton'
 import {
   CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, agentLabel, agentPlaceholder, applyMention, createTerminalChat,
-  joinDraftQuotes, mentionToken, t, terminalStatusLabel,
+  joinDraftQuotes, mentionToken, t, terminalCommandNotice, terminalStatusLabel,
   terminalPermissionModes, terminalPermissionLabel, terminalPermissionHint,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
@@ -157,7 +157,7 @@ export function TerminalChat({
           if (controller.current === current) setDraft((latest) => latest === draft ? emptyDraft : latest)
         })
       if (controller.current !== current) return
-      if (sent && (shortcut || command)) onTerminal()
+      if (sent && (shortcut || command)) toast(terminalCommandNotice(text))
       if (sent && !shortcut) {
         setDraft((latest) => ({
           text: latest.text === draft.text ? '' : latest.text,

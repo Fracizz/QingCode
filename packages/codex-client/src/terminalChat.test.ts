@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult, TerminalChatInputParams } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, type TerminalChatState } from './terminalChat'
+import { claudePrompt, createTerminalChat, terminalCommandNotice, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
 const rule = '─'.repeat(50)
@@ -29,6 +29,14 @@ function fixture() {
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('命令提示区分直接选模型和原生菜单，不展示压缩指令的正文', () => {
+  expect(terminalCommandNotice(' /model opus ')).toContain('/model opus')
+  expect(terminalCommandNotice('/model')).toContain('切换到「终端」')
+  const notice = terminalCommandNotice('/compact 保留最近三轮')
+  expect(notice).toContain('/compact')
+  expect(notice).not.toContain('保留最近三轮')
+})
 
 describe('Claude 终端权限模式', () => {
   const auto = '⏵⏵ auto mode on (shift+tab to cycle) · ← for agents'

@@ -72,19 +72,13 @@ export default function TerminalView({
     ? JSON.stringify([targetId, termId, sessionId]) : null
   const settingsLoaded = useSettings((state) => state.loaded)
   const preferredView = useSetting((settings) => agent ? agentPrefs(settings, targetId, agent.kind).terminalView ?? 'terminal' : 'terminal')
-  const [selection, setSelection] = useState<{ key: string | null; view?: 'terminal' | 'chat'; visited?: boolean; panel?: 'blocked' | 'command' }>({ key: chatKey })
+  const [selection, setSelection] = useState<{ key: string | null; view?: 'terminal' | 'chat'; visited?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
   const selectedView = (selection.key === chatKey ? selection.view : undefined) ?? (preferredView === 'chat' ? 'chat' : 'terminal')
   const chatSelected = chatKey !== null && selectedView === 'chat'
   const chatVisible = visible && chatSelected
-  const panel = chatVisible && selection.panel
-  const terminalVisible = visible && (!chatSelected || !!panel)
-  const onBlocked = useCallback((blocked: boolean) => {
-    setSelection((current) => {
-      if (current.key !== chatKey || (!blocked && current.panel !== 'blocked')) return current
-      return { ...current, panel: blocked ? 'blocked' : undefined }
-    })
-  }, [chatKey])
+  // 原终端在后台继续解析输出，命令和审批都不能改变用户选择的视图。
+  const terminalVisible = visible && !chatSelected
   const showView = (view: 'terminal' | 'chat') => {
     setSelection({ key: chatKey, view, visited: selection.visited || view === 'chat' })
   }
@@ -190,8 +184,8 @@ export default function TerminalView({
   }, [terminalVisible, targetId, termId])
   // 分屏里切换当前块（键盘切换标签或点选）时把焦点交给它。
   useEffect(() => {
-    if (terminalVisible && !panel && focused && !rawPane.current?.contains(document.activeElement)) session.current?.focus?.()
-  }, [terminalVisible, panel, focused, targetId, termId])
+    if (terminalVisible && focused && !rawPane.current?.contains(document.activeElement)) session.current?.focus?.()
+  }, [terminalVisible, focused, targetId, termId])
   // 卸载或切走时未回答的大段粘贴按取消处理。
   useEffect(() => () => largePaste?.resolve('cancel'), [largePaste])
   useEffect(() => session.current?.setFont(fontSize, fontFamily), [fontSize, fontFamily, targetId, termId])
@@ -232,12 +226,12 @@ export default function TerminalView({
   // 当前显示的 Agent 终端接管工作区的“添加到对话”、引用与批注：终端最大化时优先填进 CLI，
   // 不写进被盖住的主对话草稿。
   useEffect(() => {
-    if (!info.agent || !terminalVisible || panel || !focused) return
+    if (!info.agent || !terminalVisible || !focused) return
     return receiveTerminalProjectInput(targetId, cwd, {
       preferred: isTerminalDockExpanded,
       fill: (text) => fillAgentInputRef.current(text),
     })
-  }, [info.agent, terminalVisible, panel, focused, targetId, cwd])
+  }, [info.agent, terminalVisible, focused, targetId, cwd])
 
   const quoteSelection = (selection = session.current?.selection()) => {
     const selected = selection?.trim()
@@ -298,8 +292,8 @@ export default function TerminalView({
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
         {exitLabel && <span>{exitLabel}</span>}
         {status.attaching && <span>{t('正在接回终端…')}</span>}
-        {status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
-        {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
+        {terminalVisible && status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
+        {terminalVisible && !status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
       {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
       {visible && focused && actionsHost && createPortal(<>
@@ -354,11 +348,7 @@ export default function TerminalView({
       )}
       <div className="relative min-h-0 flex-1">
         {/* 终端各栏始终参与同一块布局，切换聊天时 xterm 仍按原尺寸接收和解析输出。 */}
-        <div ref={rawPane} inert={!terminalVisible} className={cn('absolute inset-x-0 top-0 flex min-h-0 flex-col', panel ? 'bottom-[45%] border-b border-qn-border' : 'bottom-0', !terminalVisible && 'invisible pointer-events-none')}>
-          {panel && <div className="flex shrink-0 items-center justify-between gap-2 bg-qn-card px-3 text-ui-sm">
-            {panel === 'blocked' ? t('审批与提问') : t('终端命令')}
-            <IconButton size="sm" label={t('收起终端')} onClick={() => showView('chat')}><X size={14} /></IconButton>
-          </div>}
+        <div ref={rawPane} inert={!terminalVisible} className={cn('absolute inset-0 flex min-h-0 flex-col', !terminalVisible && 'invisible pointer-events-none')}>
           {searchOpen && (
             <div className="flex shrink-0 items-center gap-1.5 border-b border-qn-border px-2 pb-1">
               <SearchField
@@ -481,21 +471,19 @@ export default function TerminalView({
             )}
           </div>
           {!shortcutBarCollapsed && (
-            <TerminalShortcutBar disabled={!terminalVisible || !status.writable} status={terminalVisible && !panel && focused ? statusSlot?.('shortcut') : undefined} onKey={(item) => {
+            <TerminalShortcutBar disabled={!terminalVisible || !status.writable} status={terminalVisible && focused ? statusSlot?.('shortcut') : undefined} onKey={(item) => {
               if (session.current?.sendKey(item)) session.current.focus()
             }} />
           )}
         </div>
         {chatKey && agent && sessionId && (chatVisible || (selection.key === chatKey && selection.visited)) && (
           <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
-            visible={chatVisible} focused={focused && !panel} inline={!!panel} onBlocked={onBlocked}
-            onCommand={() => setSelection((current) => current.key === chatKey && current.view !== 'terminal' && current.panel !== 'blocked'
-              ? { ...current, panel: 'command' } : current)}
+            visible={chatVisible} focused={focused}
             ready={ready} ptyWritable={status.writable && !status.attaching}
             screen={readChatScreen} onShowTerminal={() => showView('terminal')} status={chatVisible && focused ? statusSlot?.('chat') : undefined} />
         )}
       </div>
-      {terminalVisible && !panel && focused && shortcutBarCollapsed && statusSlot?.('bar')}
+      {terminalVisible && focused && shortcutBarCollapsed && statusSlot?.('bar')}
       {largePaste && terminalVisible && (
         <Modal
           title={t('粘贴大段文本？')}

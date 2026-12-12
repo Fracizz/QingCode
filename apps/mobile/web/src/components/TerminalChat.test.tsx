@@ -153,7 +153,7 @@ it('权限弹层直接切换当前会话的模式，保留草稿和聊天视图'
 })
 
 it('模型弹层按目标展示已确认模型，只向当前终端发送合法模型和思考强度命令', async () => {
-  const send = vi.fn().mockResolvedValue(false)
+  const send = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
   for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: vi.fn() })
   try {
@@ -178,13 +178,37 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
     expect(options[0]?.getAttribute('aria-selected')).toBe('true')
     await act(() => options[0]!.click())
     expect(send).toHaveBeenLastCalledWith('/model vendor/V2', undefined)
+    expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
+    expect(chatInput().value).toBe('保留草稿')
     await act(() => button('切换模型').click())
     await act(() => button('在终端中调整思考强度').click())
     expect(send).toHaveBeenLastCalledWith('/effort', undefined)
+    expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
+    await act(() => button('权限设置').click())
+    await act(() => button('管理权限规则').click())
+    expect(send).toHaveBeenLastCalledWith('/permissions', undefined)
+    expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
     expect(chatInput().value).toBe('保留草稿')
   } finally {
     for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
   }
+})
+
+it('手输模型命令失败时保留草稿，提交后清空草稿并继续聊天', async () => {
+  const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push(state), send, dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage(' /model opus '))
+  await act(() => button('发送').click())
+  expect(chatInput().value).toBe(' /model opus ')
+  expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(chatInput().value).toBe('')
+  expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
 })
 
 it('权限切换显示目标并锁定发送，思考强度按服务能力展示，命令失败留在聊天', async () => {
@@ -278,6 +302,7 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   await act(() => button('停止运行').click())
   expect(stop).toHaveBeenCalledOnce()
   await act(() => publish({ ...state, blocked: true }))
+  expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
   expect(button('发送').disabled).toBe(true)
   await act(() => button('转到终端').click())
   expect(button('终端').getAttribute('aria-pressed')).toBe('true')
