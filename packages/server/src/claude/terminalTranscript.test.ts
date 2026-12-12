@@ -49,6 +49,20 @@ describe('Claude 终端历史', () => {
     expect(await readTerminalTranscript(SESSION, config, { after: next.after })).toEqual({ entries: [], after: next.after })
   })
 
+  it('快照和增量只取主会话最后确认的模型，翻旧页不回退', async () => {
+    const reply = (model: string) => ({ ...assistant(model, 'ok'), message: { model, content: 'ok' } })
+    const timestamp = '2026-12-11T10:00:00.000Z'
+    await writeFile(file, jsonl(reply('old'), ...Array.from({ length: 102 }, (_, i) => user(String(i), 'a')),
+      reply('first'), { ...reply('Gateway/v2'), timestamp }, reply('<synthetic>'),
+      { ...reply('other'), sessionId: OTHER }, { ...reply('side'), isSidechain: true }))
+    const latest = await readTerminalTranscript(SESSION, config)
+    expect(latest.reportedModel).toEqual({ id: 'Gateway/v2', at: Date.parse(timestamp) })
+    expect((await readTerminalTranscript(SESSION, config, { before: latest.before })).reportedModel).toBeUndefined()
+    await appendFile(file, jsonl(reply('next'), user('out', '<local-command-stdout>Set model to \x1b[1mopus\x1b[22m</local-command-stdout>'),
+      user('request', '<command-name>/model</command-name><command-args>haiku</command-args>')))
+    expect((await readTerminalTranscript(SESSION, config, { after: latest.after })).reportedModel?.id).toBe('opus')
+  })
+
   it('在 UTF-8 多字节和读取块边界上保留半行，跳过坏行并继续分页', async () => {
     const oversized = user('large', [
       { type: 'text', text: '含图' },

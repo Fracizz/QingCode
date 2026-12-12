@@ -100,15 +100,16 @@ function v2Model(fields: {
 export function staticModelList(): Json {
   const efforts = effortOptions([...CLAUDE_EFFORTS])
   return {
-    data: STATIC_ALIASES.map((alias, index) =>
-      v2Model({
+    data: STATIC_ALIASES.map((alias, index) => ({
+      aliasFallback: true,
+      ...v2Model({
         id: alias.id,
         displayName: alias.displayName,
         description: `${ALIAS_NOTE}；${alias.description}`,
         isDefault: index === 0,
         efforts,
       }),
-    ),
+    })),
     nextCursor: null,
   }
 }

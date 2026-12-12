@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Terminal } from '@xterm/xterm'
 import { expect, it, vi } from 'vitest'
-import { attachTerminalTouchScroll, programScrollMode, programScrollRate, type ProgramScrollMode } from './terminalScrollInput'
+import { attachTerminalTouchScroll, programJumpKeys, programScrollMode, programScrollRate, type ProgramScrollMode } from './terminalScrollInput'
 
 it('备用屏支持翻页，并在程序开启鼠标滚轮后改为滚轮', async () => {
   const terminal = new Terminal()
@@ -59,7 +59,15 @@ it('竖向触摸累计细小位移，换方向可上滚，横向和多指手势�
   expect(scroll).toHaveBeenCalledTimes(3)
 })
 
-it('变速滑块向两侧加速，中心附近停止', () => {
+it('只有 Claude 全屏滚轮模式使用 Ctrl+Home 和 Ctrl+End 跳转', () => {
+  expect(programJumpKeys('claude', 'wheel', true)).toEqual({ top: '\x1b[1;5H', bottom: '\x1b[1;5F' })
+  expect(programJumpKeys('claude', 'wheel', false)).toBeNull()
+  expect(programJumpKeys('claude', 'page', true)).toBeNull()
+  expect(programJumpKeys('claude', null, true)).toBeNull()
+  for (const agent of ['codex', 'pi', undefined] as const) expect(programJumpKeys(agent, 'wheel', true)).toBeNull()
+})
+
+it('变速胶囊向两侧加速，中心附近停止', () => {
   expect(programScrollRate(0.05)).toBe(0)
   expect(programScrollRate(-1)).toBe(-36)
   expect(programScrollRate(1)).toBe(36)

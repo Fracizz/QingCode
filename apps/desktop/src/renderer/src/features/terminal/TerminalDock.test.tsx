@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { TermInfo } from '@qn/protocol'
+import type { TermActivityEvt, TermInfo } from '@qn/protocol'
 import { act, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -14,7 +14,8 @@ import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
 const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
-vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: () => () => undefined }))
+const subscribe = vi.hoisted(() => vi.fn<(name: string, listener: (targetId: string, event: TermActivityEvt) => void) => () => void>(() => () => {}))
+vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: subscribe }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
   mountTerminalSession: () => ({ chatScreen: () => null, setReady() {}, setVisible() {}, setInteractive() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
@@ -389,7 +390,12 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
   const tabLabels = () => [...host.querySelectorAll('button[aria-pressed]')].map((button) => button.getAttribute('data-qn-tip'))
 
   try {
+    // 点击时侧栏还没同步到运行中的终端，面板打开时的 term.list 才发现它。
+    dock.openNew({ ...project, agent: { kind: 'claude', from: 's2' } })
     await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    expect(request.mock.calls.some(([, method]) => method === 'term.open')).toBe(false)
+    expect(useTerminalDock.getState().preferences[terminalScope('host', '/work')]?.activeId).toBe('a2')
+    expect(useTerminalDock.getState().launches).toHaveLength(0)
     await act(() => dock.focus({ ...project, termId: 'a1' }))
     // 当前显示的 Agent 终端排在开头，另一个运行中的 Agent 终端只在侧栏出现。
     expect(tabLabels()).toEqual(['新对话', 'sh 1'])
@@ -421,7 +427,7 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
   const info: TermInfo = {
     termId: 'chat', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
     backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
-    agent: { kind: 'claude', sessionId: 'session' }, terminalChat: true,
+    agent: { kind: 'claude', sessionId: 'session' }, terminalChat: true, agentCwd: '/worktrees/feature/src',
   }
   const call = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
     if (params && 'method' in params && params.method === 'system.metrics') {
@@ -429,7 +435,13 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
     }
     return { entries: [], writable: false, revision: '1' }
   })
-  request.mockImplementation(async (_targetId, method) => method === 'term.list' ? { terminals: [info] } : {})
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [info] }
+    if (method === 'git.branchStatus') return (params as { cwd: string }).cwd === info.cwd
+      ? { root: '/work', branch: 'main', ahead: 0, behind: 0 }
+      : { root: '/worktrees/feature', branch: 'feature', ahead: 0, behind: 0 }
+    return {}
+  })
   useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
   useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
   const configure = (collapsed: boolean, showResourceMetrics = true) => useSettings.setState({ settings: {
@@ -441,6 +453,7 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const metrics = () => host.querySelectorAll('[aria-label="查看资源占用"]')
+  subscribe.mockClear()
   try {
     await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
     await act(() => dock.focus({ ...project, termId: info.termId }))
@@ -448,7 +461,18 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
     expect(call).toHaveBeenCalledWith('server.req', { targetId: 'host', method: 'system.metrics' })
     expect(metrics()).toHaveLength(1)
     const badge = metrics()[0]!
-    expect(badge.closest('.qn-vt-composer')?.textContent).toContain('/work')
+    expect(request).toHaveBeenCalledWith('host', 'git.branchStatus', { cwd: '/worktrees/feature/src' })
+    expect(badge.closest('.qn-vt-composer')?.querySelector('[data-qn-tip^="Git 工作区"]')?.getAttribute('data-qn-tip'))
+      .toBe('Git 工作区\n/worktrees/feature')
+    expect(badge.closest('.qn-vt-composer')?.textContent).toContain('/worktrees/feature')
+    expect(badge.closest('.qn-vt-composer')?.textContent).not.toContain('/worktrees/feature/src')
+    await act(() => {
+      for (const [name, listener] of subscribe.mock.calls) {
+        if (name === 'term.activity') listener('host', { termId: info.termId, busy: false, agentCwd: info.cwd })
+      }
+    })
+    expect(badge.closest('.qn-vt-composer')?.querySelector('[data-qn-tip^="Git 工作区"]')?.getAttribute('data-qn-tip'))
+      .toBe('Git 工作区\n/work')
     expect(badge.querySelector('.text-qn-danger')?.textContent).toBe('96.7%')
     expect(badge.textContent).toContain('内存 19.4/46.3 GiB')
     await act(() => configure(false))

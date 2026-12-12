@@ -1,4 +1,4 @@
-import { agentChatEnabled, type TermInfo } from '@qn/protocol'
+import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/protocol'
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
@@ -20,9 +20,9 @@ import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
 import { useSettings } from '../settings/settingsStore'
-import { serverCall } from '../workspace/serverCall'
+import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
-import { agentTerminalEntries, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
+import { agentTerminalEntries, agentThreadKey, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
@@ -147,6 +147,18 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     }
   }, [targetId, scope, ready, open, reload])
 
+  useEffect(() => {
+    if (!ready || !open) return
+    return onServerEvt<TermActivityEvt>('term.activity', (eventTargetId, { termId, agentCwd }) => {
+      if (eventTargetId !== targetId || !agentCwd) return
+      setTerminals((current) => {
+        const tab = current.find((item) => item.termId === termId)
+        if (!tab || (tab.agentCwd ?? tab.cwd) === agentCwd) return current
+        return current.map((item) => item === tab ? { ...tab, agentCwd } : item)
+      })
+    })
+  }, [targetId, ready, open])
+
   /** splitFrom 不为空时，新终端与该终端分屏并排。 */
   const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string) => {
     setBusy(true)
@@ -193,11 +205,23 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
     if (!open || newRequest?.scope !== scope) return
     if (ready && (listing.current || loading || busy)) return
     // 先消费请求，避免同一次点击在重新运行 effect 时重复建终端。
-    if (useTerminalDock.getState().newRequest !== newRequest) return
+    const dock = useTerminalDock.getState()
+    if (dock.newRequest !== newRequest) return
     useTerminalDock.setState({ newRequest: null })
-    if (ready && !unsupported) void create(newRequest.agent, null, newRequest.launchId)
-    else useTerminalDock.getState().finishLaunch(newRequest.launchId)
-  }, [open, newRequest, scope, ready, loading, busy, unsupported, create])
+    if (!ready || unsupported) return dock.finishLaunch(newRequest.launchId)
+    // 点击时侧栏可能还没有关联，面板读完 term.list 后再检查一次，避免重复启动同一会话。
+    const { agent, launchId } = newRequest
+    if (agent?.from && !agent.fork) {
+      const live = useAgentTerminals.getState()
+      const link = live.links[targetId]?.[agentThreadKey(agent.kind, agent.from)]
+      if (link && live.entries[targetId]?.some((entry) => entry.termId === link.termId && samePath(entry, cwd))) {
+        dock.finishLaunch(launchId)
+        dock.focus({ targetId, cwd, termId: link.termId })
+        return
+      }
+    }
+    void create(agent, null, launchId)
+  }, [open, newRequest, scope, ready, loading, busy, unsupported, create, targetId, cwd])
 
   useEffect(() => {
     if (!open || focusRequest?.scope !== scope || listing.current || loading) return
@@ -352,14 +376,13 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded }: {
   useEffect(() => {
     if (visibleKey && visibleDone) useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
   }, [targetId, visibleKey, visibleDone])
-  // 当前可见的块里有 Agent 终端时显示资源底栏；分屏按整组判断，避免切换焦点时底栏忽隐忽现。
-  const showsAgent = (activeGroup?.ids ?? [activeId]).some((id) => tabs.some((tab) => tab.termId === id && tab.agent))
-  // 终端按目标与工作目录划分，底栏优先显示对应项目的名称，没有登记的目录直接显示路径。
+  // 分屏跟随当前标签；普通 Shell 聚焦时继续显示同组 Agent 的工作目录。
+  const footerTab = activeTab?.agent ? activeTab : tabs.find((tab) => tab.agent && activeGroup?.ids.includes(tab.termId))
+  const showsAgent = !!footerTab
   const registered = useProjects((s) => s.projects.find((item) => item.targetId === targetId && item.path === cwd))
-  const footerProject = registered ?? { path: cwd, name: cwd.split(/[\/]/).filter(Boolean).at(-1) ?? cwd, targetId }
   // 分屏共用一条底栏。单块由当前视图决定放置位置，聊天底栏始终跟随输入框。
   const renderStatus = (placement: 'chat' | 'shortcut' | 'bar') => {
-    const items = <TargetStatusItems targetId={targetId} project={footerProject} active={open}
+    const items = <TargetStatusItems targetId={targetId} project={registered} cwd={footerTab?.agentCwd ?? footerTab?.cwd ?? cwd} active={open}
       compact={placement === 'shortcut'} cliUpdates={expanded} />
     if (placement !== 'bar') return items
     return (

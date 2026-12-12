@@ -8,14 +8,15 @@ import { useApp } from '../store'
 import { TerminalPanel } from './TerminalPanel'
 
 vi.mock('../projectApi', () => ({ projectRpc: vi.fn() }))
+const screenMode = vi.hoisted(() => ({ fullscreen: false }))
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80
     rows = 20
     options = { disableStdin: true }
     unicode = { activeVersion: '' }
-    modes = { applicationCursorKeysMode: true, mouseTrackingMode: 'none' }
-    buffer = { active: { type: 'normal', baseY: 0, viewportY: 0 } }
+    modes = { applicationCursorKeysMode: true, mouseTrackingMode: screenMode.fullscreen ? 'vt200' : 'none' }
+    buffer = { active: { type: screenMode.fullscreen ? 'alternate' : 'normal', baseY: 0, viewportY: 0 } }
     parser = { registerOscHandler() { return { dispose() {} } } }
     loadAddon() {}
     open() {}
@@ -28,13 +29,24 @@ vi.mock('@xterm/xterm', () => ({
   },
 }))
 
-it('打开时接回终端，可显式新建和切换，重开时接回上次选中的终端', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+function mockDialog() {
   const dialog = HTMLDialogElement.prototype
   const dialogMethods = ['showModal', 'close'] as const
   const descriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
   for (const method of dialogMethods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  return () => {
+    dialogMethods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
+  }
+}
+
+it('打开时接回终端，可显式新建和切换，重开时接回上次选中的终端', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialog = mockDialog()
   const initial = useApp.getState()
   localStorage.clear()
   const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
@@ -101,11 +113,7 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     request.mockReset()
     localStorage.clear()
     vi.unstubAllGlobals()
-    dialogMethods.forEach((method, index) => {
-      const descriptor = descriptors[index]
-      if (descriptor) Object.defineProperty(dialog, method, descriptor)
-      else Reflect.deleteProperty(dialog, method)
-    })
+    restoreDialog()
   }
 })
 
@@ -229,10 +237,7 @@ it.each([
 it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const dialog = HTMLDialogElement.prototype
-  const dialogMethods = ['showModal', 'close'] as const
-  const descriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
-  for (const method of dialogMethods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const restoreDialog = mockDialog()
   const initial = useApp.getState()
   localStorage.clear()
   const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
@@ -298,10 +303,60 @@ it('切换列表可单个关闭（先确认）并批量勾选或全部关闭', a
     request.mockReset()
     localStorage.clear()
     vi.unstubAllGlobals()
-    dialogMethods.forEach((method, index) => {
-      const descriptor = descriptors[index]
-      if (descriptor) Object.defineProperty(dialog, method, descriptor)
-      else Reflect.deleteProperty(dialog, method)
+    restoreDialog()
+  }
+})
+
+it.each(['claude', 'codex', 'pi'] as const)('全屏 %s 胶囊保留翻页，只有 Claude 在更多快捷键里显示跳转', async (kind) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  screenMode.fullscreen = true
+  const restoreDialog = mockDialog()
+  const initial = useApp.getState()
+  const project = { id: 'scroll', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const terminal: TermInfo = {
+    termId: 't1', cwd: project.path, shell: kind, args: [], pid: 1, agent: { kind },
+    backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+  }
+  const writes: string[] = []
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method, params) => {
+    if (method === 'mobile.term.list') return { terminals: [terminal] }
+    if (method === 'mobile.term.attach') return { ...terminal, mode: 'replay', chunks: [] }
+    if (method === 'mobile.term.write') {
+      const data = atob(String(params?.data))
+      writes.push(data)
+      return { acceptedBytes: data.length }
+    }
+    return {}
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const more = () => host.querySelector<HTMLButtonElement>('[aria-label="更多终端快捷键"]')!.click()
+  try {
+    await act(() => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true })
+      root.render(<TerminalPanel project={project} onClose={() => {}} />)
     })
+    expect([...host.querySelectorAll('.qn-terminal-program-scroll button')].map((button) => button.getAttribute('aria-label')))
+      .toEqual(['向上翻一页', '向下翻一页'])
+    await act(more)
+    const actions = () => [...host.querySelectorAll<HTMLButtonElement>('dialog .qn-terminal-jump-keys button')]
+    expect(actions().map((button) => button.textContent)).toEqual(kind === 'claude' ? ['一键到顶', '一键到底'] : [])
+    if (kind === 'claude') {
+      await act(() => actions()[0]!.click())
+      expect(host.querySelector('dialog')).toBeNull()
+      await act(more)
+      await act(() => actions()[1]!.click())
+      expect(host.querySelector('dialog')).toBeNull()
+      expect(writes).toEqual(['\x1b[1;5H', '\x1b[1;5F'])
+    } else expect(writes).toEqual([])
+  } finally {
+    await act(() => root.unmount())
+    screenMode.fullscreen = false
+    useApp.setState(initial, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+    restoreDialog()
   }
 })

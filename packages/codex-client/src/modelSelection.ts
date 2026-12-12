@@ -10,6 +10,7 @@ export type ModelOption = {
   id: string
   model: string
   resolvedModel?: string
+  aliasFallback?: boolean
   displayName: string
   description: string
   hidden: boolean
@@ -51,6 +52,7 @@ export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
       id: text(entry.id) || model,
       model,
       ...modelDisplayFields(model, entry, agent),
+      ...(entry.aliasFallback === true ? { aliasFallback: true } : {}),
       description: text(entry.description),
       hidden: entry.hidden === true,
       isDefault: entry.isDefault === true,

@@ -296,6 +296,7 @@ export default {
   '下载失败': 'Download failed',
 
   // Git
+  'Git 工作区': 'Git working tree',
   '读取提交文件失败': 'Failed to load the commit files',
   '提交历史': 'Commit history',
   '提交图显示前 {count} 条轨道': 'The graph shows the first {count} lanes',

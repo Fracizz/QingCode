@@ -1,2 +1,2 @@
-export { GitBranchBadge } from './GitBranchBadge'
+export { GitBranchBadge, useGitBranchStatus } from './GitBranchBadge'
 export { refreshGit, useGit } from './gitStore'

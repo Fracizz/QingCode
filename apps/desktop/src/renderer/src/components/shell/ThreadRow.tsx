@@ -315,8 +315,11 @@ export const ThreadRow = memo(function ThreadRow({
 }) {
   const changeLabel = useThreadChangeLabel(targetId, thread)
   const openThread = useCodex((s) => s.openThread)
-  const opening = useCodex(({ openingThread }) => openingThread?.targetId === targetId
+  const openingChat = useCodex(({ openingThread }) => openingThread?.targetId === targetId
     && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
+  const resuming = useTerminalDock((state) => state.launches.some((launch) => launch.targetId === targetId
+    && launch.agent === thread.agent && launch.resumeThreadId === thread.id))
+  const opening = openingChat || resuming
   const renameThread = useCodex((s) => s.renameThread)
   const archiveThread = useCodex((s) => s.archiveThread)
   const deleteThread = useCodex((s) => s.deleteThread)
@@ -347,7 +350,7 @@ export const ThreadRow = memo(function ThreadRow({
   const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), terminalSeen) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
-  const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
+  const statusLabel = resuming ? t('正在启动终端对话') : openingChat ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
   // 侧聊状态单独提示，行首状态位仍只表示主聊。
   const sideRunning = useCodex((s) => sideChatRunning(s, { targetId, agent: thread.agent, threadId: thread.id }))

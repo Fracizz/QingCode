@@ -71,7 +71,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |
 | plan 模式 | ◐ | ✗ | — | Claude 使用 CLI 或 SDK 的计划模式。Codex 对应接口是实验性的。 |
-| 模型、推理强度 | ✓ | ✓ | ✓ | pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
+| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。完整选项和推理强度见 CLI [模型选择器](https://code.claude.com/docs/en/model-config)。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
 | 图片、@ 文件 | ◐ | ✓ | ◐ | pi 不接收 http 图片 |
 | 技能 | ◐ | ✓ | ✓ | Claude 终端使用原生命令，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
 | 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |

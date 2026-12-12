@@ -9,6 +9,7 @@ import { groupChatItems } from '../chatGroups'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
+import { useApp } from '../store'
 import type { Project } from '../types'
 import { MessageItem, ToolGroup } from './MessageItem'
 import { Button, Loading, LoadingIcon, Note } from './ui'
@@ -43,6 +44,7 @@ export function TerminalChat({
   const { termId } = info
   const { id, targetId } = project
   const [state, setState] = useState<TerminalChatState | null>(null)
+  const hiddenModels = useApp((s) => s.agentSettings?.hiddenModels?.claude)
   const [action, setAction] = useState<'send' | 'stop' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const controller = useRef<TerminalChatController | null>(null)
@@ -224,7 +226,9 @@ export function TerminalChat({
             onKeyDown={onKeyDown} />
           <div className="qn-composer-actions">
             <Button variant="ghost" aria-label={t('切换模型')} disabled={!canInput || !state?.writable || working || uploading || !!action}
-              onClick={() => void submit('/model')}>{t('模型')}</Button>
+              onClick={() => void submit('/model')}>
+              <span className="max-w-[26vw] truncate">{state?.model && !hiddenModels?.includes(state.model) ? state.model : t('模型')}</span>
+            </Button>
             <Button variant="ghost" className="qn-icon-button" aria-label={t('权限设置')} disabled={!canInput || !state?.writable || working || uploading || !!action}
               onClick={() => void submit('/permissions')}><Shield size={18} aria-hidden /></Button>
             {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>

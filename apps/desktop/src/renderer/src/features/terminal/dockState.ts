@@ -26,10 +26,10 @@ export type TerminalFocusRequest = { targetId: string; cwd: string; termId: stri
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
 /**
- * 正在启动的 Agent 终端：从点击新建到终端里出现第一屏内容。term.open 返回前 termId 为空。
- * 侧栏占位行与终端面板据此显示启动动效，CLI 冷启动较慢时用户能看到进展。
+ * 正在启动的 Agent 终端。term.open 返回前 termId 为空。
+ * 直接续接时用 resumeThreadId 在原行显示进度，新建和分支才需要占位行。
  */
-export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; termId?: string; startedAt: number }
+export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; resumeThreadId?: string; termId?: string; startedAt: number }
 /** 兜底时长：启动后迟迟没有输出（或标签未挂载）时也不让动效一直挂着。 */
 export const TERMINAL_LAUNCH_TIMEOUT = 30_000
 
@@ -120,11 +120,14 @@ export const useTerminalDock = create<{
     const state = useCodex.getState()
     const scope = project.targetId === state.currentTargetId && project.cwd === state.currentCwd
       ? currentTerminalScope(state) : terminalScope(project.targetId, project.cwd)
-    // 点击即登记启动，侧栏立刻出现占位行；面板动画、读取列表期间也有反馈。
+    const resumeThreadId = project.agent?.fork ? undefined : project.agent?.from
+    // 面板消费请求后到 term.open 返回前还没有终端关联，连点同一会话只续接一次。
+    if (resumeThreadId && get().launches.some((launch) => !launch.termId && launch.targetId === project.targetId
+      && launch.agent === project.agent?.kind && launch.resumeThreadId === resumeThreadId)) return
     // 被新请求顶掉、尚未执行的旧请求不会再启动，一并结束它的动效。
     get().finishLaunch(get().newRequest?.launchId)
     const launchId = project.agent
-      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind }) : undefined
+      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind, resumeThreadId }) : undefined
     const update = () => {
       if (project.agent) showConversationView()
       if (project.agent) get().remember(scope, { expanded: true })
@@ -244,7 +247,8 @@ export function useTerminalLaunch(termId: string): TerminalLaunch | null {
   return useTerminalDock((state) => state.launches.find((launch) => launch.termId === termId) ?? null)
 }
 
-/** 项目里还没拿到 termId 的启动（侧栏占位行）；拿到后由终端占位行接续。 */
+/** 仅新建和分支需要侧栏占位行，拿到 termId 后由终端占位行接续。 */
 export function useProjectLaunches(targetId: string, cwd: string): readonly TerminalLaunch[] {
-  return useTerminalDock(useShallow((state) => state.launches.filter((launch) => launch.targetId === targetId && launch.cwd === cwd && !launch.termId)))
+  return useTerminalDock(useShallow((state) => state.launches.filter((launch) =>
+    launch.targetId === targetId && launch.cwd === cwd && !launch.termId && !launch.resumeThreadId)))
 }

@@ -1,3 +1,4 @@
+import type { AgentKind } from '@qn/protocol'
 import type { Terminal } from '@xterm/xterm'
 
 export type ProgramScrollMode = 'wheel' | 'page'
@@ -9,7 +10,14 @@ export function programScrollMode(terminal: Terminal, writable: boolean): Progra
   return terminal.buffer.active.type === 'alternate' ? 'page' : null
 }
 
-/** 松手回弹的滑块在中心附近留一点死区，向边缘拖时加速。 */
+/** Claude 全屏对话的默认滚动快捷键，其他程序按自己的方式解释按键。 */
+const CLAUDE_JUMP_KEYS = { top: '\x1b[1;5H', bottom: '\x1b[1;5F' } as const
+
+export function programJumpKeys(agent: AgentKind | undefined, mode: ProgramScrollMode | null, alternate: boolean) {
+  return agent === 'claude' && mode === 'wheel' && alternate ? CLAUDE_JUMP_KEYS : null
+}
+
+/** 松手回弹的胶囊在中心附近留一点死区，向边缘拖时加速。 */
 export function programScrollRate(ratio: number) {
   const distance = Math.abs(ratio)
   if (distance <= 0.1) return 0

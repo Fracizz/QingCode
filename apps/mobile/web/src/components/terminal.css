@@ -230,17 +230,19 @@
   z-index: 6;
   inset-inline-end: 2px;
   inset-block-start: 50%;
-  transform: translateY(-50%);
   display: grid;
   grid-template-columns: 100%;
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: 28px;
-  height: min(144px, 100%);
+  height: min(124px, 100%);
   border-radius: 999px;
   background: var(--color-qn-status-dock);
   box-shadow: 0 2px 8px var(--qn-composer-shadow);
   user-select: none;
   container: program-scroll / size;
+  color: var(--color-qn-accent);
+  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized),
+    background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
 }
 
 .qn-terminal-program-scroll[data-mode="page"] {
@@ -256,7 +258,7 @@
   padding: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--color-qn-accent);
+  color: inherit;
 }
 
 .qn-terminal-program-scroll .qn-button:active {
@@ -274,26 +276,15 @@
 
 .qn-terminal-program-track {
   position: relative;
-  display: grid;
-  grid-template-rows: 100%;
-  place-items: center;
   min-height: 0;
   touch-action: none;
 }
 
-/* 整颗胶囊就是滑块，短屏也给上下各留 8px 行程。 */
-.qn-terminal-program-thumb {
-  width: 18px;
-  height: calc(100% - 16px);
-  border-radius: 999px;
+/* 中间留空，拖动时整颗胶囊跟手，松开后再回到原位。 */
+.qn-terminal-program-scroll[data-dragging] {
   background: var(--color-qn-accent);
-  transition: width var(--qn-motion-short) ease, transform var(--qn-motion-medium) var(--qn-ease-emphasized);
-}
-
-/* 拖动时跟手，松手时才播放回中动画。 */
-.qn-terminal-program-track[data-dragging] .qn-terminal-program-thumb {
-  width: 22px;
-  transition-property: width;
+  color: var(--color-qn-primary-text);
+  transition-property: background-color, color;
 }
 
 /* 软键盘压缩输出区域后，轨道没有足够行程时让上下按钮平分胶囊。 */
@@ -337,6 +328,19 @@
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
   gap: 4px;
+}
+
+.qn-terminal-jump-keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.qn-terminal-jump-keys .qn-button {
+  padding-inline: 6px;
+  background: var(--color-qn-status-dock);
+  color: var(--color-qn-accent);
 }
 
 .qn-terminal-extra-keys {

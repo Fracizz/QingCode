@@ -41,6 +41,7 @@ describe('静态别名列表', () => {
       inputModalities: ['text', 'image'],
     })
     for (const row of rows) {
+      expect(row.aliasFallback).toBe(true)
       expect(String(row.description)).toContain('别名，由 Claude 自身配置解析')
       expect(row.supportedReasoningEfforts).toEqual(
         CLAUDE_EFFORTS.map((effort) => ({ reasoningEffort: effort, description: '' })),

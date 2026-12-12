@@ -14,9 +14,9 @@ import { useThreadPrefs } from '../../store/threadPrefs'
 import piLogo from '../pi-logo.svg'
 import { TooltipProvider, tooltipDelay } from '../primitives'
 import { useAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
-import { useTerminalDock } from '../../features/terminal/dockState'
+import { useProjectLaunches, useTerminalDock } from '../../features/terminal/dockState'
 import { WelcomePane } from './WelcomePane'
-import { TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
+import { LaunchingTerminalRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
 it.each([
   { agent: 'codex', label: 'Codex' },
@@ -167,6 +167,49 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
     host.remove()
     useCodex.setState({ openThread })
     useThreadPrefs.setState(prefs)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('点击已有 Claude 对话只在原行显示启动状态，新建和分支才增加占位行', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = { id: 'original', title: '附件名称缩略与滚动UI', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'local', cwd: thread.cwd }
+  function Rows() {
+    const launches = useProjectLaunches(project.targetId, project.cwd)
+    return <>
+      {launches.map((launch) => <LaunchingTerminalRow key={launch.id} launch={launch} />)}
+      <ThreadRow thread={thread} targetId={project.targetId} current={false} onActivate={() => {}} />
+    </>
+  }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><Rows /></TooltipProvider>))
+    const row = host.querySelector('button')!
+    await act(() => row.click())
+    const request = useTerminalDock.getState().newRequest!
+    expect(request.agent).toEqual({ kind: 'claude', from: thread.id })
+    expect(host.textContent).not.toContain('新对话')
+    expect(row.textContent).toContain(thread.title)
+    expect(row.getAttribute('aria-busy')).toBe('true')
+    // 面板已消费请求，term.open 还未返回，再点一次也不能排入第二次续接。
+    await act(() => useTerminalDock.setState({ newRequest: null }))
+    await act(() => row.click())
+    expect(useTerminalDock.getState().newRequest).toBeNull()
+    await act(() => dock.bindLaunch(request.launchId!, 'term-1'))
+    expect(row.getAttribute('aria-busy')).toBe('true')
+    await act(() => dock.finishLaunch(request.launchId))
+    expect(row.getAttribute('aria-busy')).toBe('false')
+    await act(() => dock.openNew({ ...project, agent: { kind: 'claude', from: thread.id, fork: true } }))
+    expect(host.textContent).toContain('新对话')
+    expect(row.getAttribute('aria-busy')).toBe('false')
+    await act(() => dock.openNew({ ...project, agent: { kind: 'claude' } }))
+    expect(host.textContent).toContain('新对话')
+  } finally {
+    await act(() => root.unmount())
+    useTerminalDock.setState(dock, true)
     vi.unstubAllGlobals()
   }
 })

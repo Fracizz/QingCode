@@ -1,26 +1,29 @@
 import { useEffect } from 'react'
 import { GitBranch } from 'lucide-react'
+import type { GitBranchStatus } from '@qn/protocol'
 import { Tip } from '../../components/primitives'
 import { aheadBehindBadge, aheadBehindText, branchLabel, repoKey } from './gitModel'
 import { startGitPolling, useGit } from './gitStore'
 
-/** 状态栏/标题栏用的紧凑徽标：分支名 + ahead/behind，悬停显示完整文案。 */
-export function GitBranchBadge({ targetId, cwd }: { targetId: string; cwd: string }) {
-  const key = repoKey(targetId, cwd)
-  const status = useGit((s) => s.repos[key]?.branchStatus)
+export function useGitBranchStatus(targetId: string | null, cwd: string | null) {
+  const key = targetId && cwd ? repoKey(targetId, cwd) : null
+  const status = useGit((s) => key ? s.repos[key]?.branchStatus : undefined)
   const refresh = useGit((s) => s.refreshBranch)
   const hasRepo = Boolean(status)
 
   useEffect(() => {
-    void refresh(targetId, cwd)
+    if (targetId && cwd) void refresh(targetId, cwd)
   }, [targetId, cwd, refresh])
 
   useEffect(() => {
     // 普通目录只探测一次，仓库与 Git 面板共用一个计时器。
-    if (hasRepo) return startGitPolling(targetId, cwd, 'badge')
+    if (hasRepo && targetId && cwd) return startGitPolling(targetId, cwd, 'badge')
   }, [hasRepo, targetId, cwd])
+  return status
+}
 
-  if (!status) return null
+/** 状态栏/标题栏用的紧凑徽标：分支名 + ahead/behind，悬停显示完整文案。 */
+export function GitBranchBadge({ status }: { status: GitBranchStatus }) {
   const { ahead, behind, upstream } = status
   const branch = branchLabel(status.branch)
   const badge = upstream && aheadBehindBadge(ahead, behind)

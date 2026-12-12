@@ -89,7 +89,8 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
   it('git.branchStatus 区分空分支、已分叉上游和分离 HEAD', async () => {
     const cwd = makeRepo()
     type BranchStatus = WorkspaceMethods['git.branchStatus']['result']
-    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ branch: 'main', ahead: 0, behind: 0 })
+    const root = fs.realpathSync(cwd)
+    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ root, branch: 'main', ahead: 0, behind: 0 })
     write(cwd, 'base.txt', 'base')
     const common = commitAll(cwd, 'base')
     git(cwd, ['branch', 'upstream'])
@@ -102,10 +103,22 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
     commitAll(cwd, 'local')
     write(cwd, 'untracked.txt', 'untracked')
     await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({
-      branch: 'main', upstream: 'upstream', ahead: 1, behind: 1,
+      root, branch: 'main', upstream: 'upstream', ahead: 1, behind: 1,
     })
     git(cwd, ['switch', '--detach', common])
-    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ branch: null, ahead: 0, behind: 0 })
+    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ root, branch: null, ahead: 0, behind: 0 })
+  })
+
+  it('从子目录读取独立工作树的根目录和分支', async () => {
+    const cwd = makeRepo()
+    git(cwd, ['commit', '--allow-empty', '-qm', 'base'])
+    const worktree = path.join(tempDir('qn-git-worktree-'), 'linked worktree')
+    git(cwd, ['worktree', 'add', '-qb', 'feature', worktree])
+    const nested = path.join(worktree, 'src')
+    fs.mkdirSync(nested)
+    await expect(call('git.branchStatus', { cwd: nested })).resolves.toEqual({
+      root: fs.realpathSync(worktree), branch: 'feature', ahead: 0, behind: 0,
+    })
   })
 
   it('git.remotes 按 cwd 查找最近的仓库并返回可复制的抓取地址', async () => {
