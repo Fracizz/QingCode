@@ -8,7 +8,13 @@ import { BrowserPreviewPanel } from './BrowserPreviewPanel'
 
 it('预览保留目标地址，批注只能加入选取时的草稿', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  let syncPageBounds: (() => void) | undefined
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly sync: () => void) {}
+    observe(element: Element) { if (element.hasAttribute('aria-busy')) syncPageBounds = this.sync }
+    unobserve() {}
+    disconnect() { if (syncPageBounds === this.sync) syncPageBounds = undefined }
+  })
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(480, 90, 420, 400))
   let handleEvent: ((event: BrowserPreviewEvent) => void) | undefined
   const api = {
@@ -17,6 +23,7 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     setBounds: vi.fn<BrowserPreviewApi['setBounds']>().mockResolvedValue(undefined),
     setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
     goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
+    goForward: vi.fn<BrowserPreviewApi['goForward']>().mockResolvedValue(undefined),
     reload: vi.fn<BrowserPreviewApi['reload']>().mockResolvedValue(undefined),
     zoom: vi.fn<BrowserPreviewApi['zoom']>().mockResolvedValue(undefined),
     setMarkers: vi.fn<BrowserPreviewApi['setMarkers']>().mockResolvedValue(undefined),
@@ -43,46 +50,69 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(resolve).toHaveBeenCalledWith('http://localhost:5173/')
     expect(api.open).toHaveBeenCalledWith(owner, 'http://127.0.0.1:45678/', { lockOrigin: true })
     const back = control('返回上一页')
+    const forward = control('前进到下一页')
+    expect(forward.disabled).toBe(true)
     // 没有成功提示时不能渲染出数字 0。
     expect(host.querySelector('section')!.lastChild?.textContent).not.toBe('0')
     const input = host.querySelector('input')!
     expect(back.disabled).toBe(true)
     await act(() => {
-      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/', canGoBack: false })
-      handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: false })
+      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/', canGoBack: false, canGoForward: false })
+      handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: false, canGoForward: false })
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'http://localhost:5173/settings?token=private')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(back.disabled).toBe(true)
-    await act(() => control('打开网页').click())
+    expect(control('打开网页')).toBeNull()
+    expect(input.parentElement?.contains(control('地址历史'))).toBe(true)
+    await act(() => input.form!.requestSubmit())
     expect(api.open).toHaveBeenLastCalledWith(owner, 'http://127.0.0.1:45678/settings?token=private', { lockOrigin: true })
     expect(resolve).toHaveBeenCalledOnce()
     expect(release).not.toHaveBeenCalled()
     await act(() => {
-      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/settings?token=private', canGoBack: true })
-      handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: true })
+      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/settings?token=private', canGoBack: true, canGoForward: false })
+      handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: true, canGoForward: false })
     })
+    const pageBounds = { x: 480, y: 90, width: 420, height: 400 }
+    expect(api.setBounds).toHaveBeenLastCalledWith(owner, pageBounds)
+    api.setBounds.mockClear()
     await act(() => control('地址历史').click())
     const history = host.querySelector('section[aria-label="地址历史"]')!
     expect(history.textContent).toContain('http://localhost:5173/settings')
     expect(history.textContent).not.toContain('token=private')
-    expect(api.setBounds).toHaveBeenLastCalledWith(owner, null)
+    rect.mockReturnValue(new DOMRect(480, 170, 420, 320))
+    await act(() => syncPageBounds?.())
+    expect(api.setBounds).toHaveBeenLastCalledWith(owner, { ...pageBounds, y: 170, height: 320 })
     await act(() => control('删除地址 http://localhost:5173/settings').click())
     expect(history.textContent).not.toContain('http://localhost:5173/settings')
     expect(api.open).toHaveBeenCalledTimes(2)
     await act(() => control('地址历史').click())
+    rect.mockReturnValue(new DOMRect(480, 90, 420, 400))
+    await act(() => syncPageBounds?.())
+    expect(api.setBounds).toHaveBeenLastCalledWith(owner, pageBounds)
+    expect(api.setBounds).not.toHaveBeenCalledWith(owner, null)
     expect(back.disabled).toBe(false)
     await act(() => back.click())
     expect(api.goBack).toHaveBeenCalledExactlyOnceWith(owner)
     expect(api.open).toHaveBeenCalledTimes(2)
-    await act(() => handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/', canGoBack: false }))
+    await act(() => {
+      handleEvent?.({ owner, type: 'loading', loading: true })
+      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/', canGoBack: false, canGoForward: true })
+    })
     expect(input.value).toBe('http://localhost:5173/')
     expect(back.disabled).toBe(true)
+    expect(forward.disabled).toBe(true)
+    await act(() => handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: false, canGoForward: true }))
+    expect(forward.disabled).toBe(false)
+    await act(() => forward.click())
+    expect(api.goForward).toHaveBeenCalledExactlyOnceWith(owner)
+    expect(api.open).toHaveBeenCalledTimes(2)
     await act(() => {
-      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/settings?token=private', canGoBack: true })
+      handleEvent?.({ owner, type: 'navigation', url: 'http://127.0.0.1:45678/settings?token=private', canGoBack: true, canGoForward: false })
     })
+    expect(forward.disabled).toBe(true)
+    expect(back.disabled).toBe(false)
     expect(input.value).toBe('http://localhost:5173/settings?token=private')
-    const pageBounds = { x: 480, y: 90, width: 420, height: 400 }
     expect(api.setBounds).toHaveBeenLastCalledWith(owner, pageBounds)
 
     const menu = document.createElement('div')
@@ -266,6 +296,7 @@ it('文件文档在网页预览中运行，地址栏只读且不提供批注', a
     setBounds: vi.fn<BrowserPreviewApi['setBounds']>().mockResolvedValue(undefined),
     setSelecting: vi.fn<BrowserPreviewApi['setSelecting']>().mockResolvedValue(true),
     goBack: vi.fn<BrowserPreviewApi['goBack']>().mockResolvedValue(undefined),
+    goForward: vi.fn<BrowserPreviewApi['goForward']>().mockResolvedValue(undefined),
     reload: vi.fn<BrowserPreviewApi['reload']>().mockResolvedValue(undefined),
     zoom: vi.fn<BrowserPreviewApi['zoom']>().mockResolvedValue(undefined),
     setMarkers: vi.fn<BrowserPreviewApi['setMarkers']>().mockResolvedValue(undefined),
@@ -287,9 +318,11 @@ it('文件文档在网页预览中运行，地址栏只读且不提供批注', a
     const input = host.querySelector('input')!
     expect(input.value).toBe('demo.html')
     expect(input.readOnly).toBe(true)
-    await act(() => handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: false }))
+    await act(() => handleEvent?.({ owner, type: 'loading', loading: false, canGoBack: false, canGoForward: false }))
     expect(control('标注元素').disabled).toBe(true)
-    expect(control('打开网页').disabled).toBe(true)
+    expect(control('前进到下一页').disabled).toBe(true)
+    await act(() => input.form!.requestSubmit())
+    expect(api.open).not.toHaveBeenCalled()
     await act(() => control('刷新').click())
     expect(api.reload).toHaveBeenCalledExactlyOnceWith(owner)
     await act(() => handleEvent?.({ owner, type: 'error', code: 'navigation-blocked' }))

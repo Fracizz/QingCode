@@ -1,3 +1,4 @@
+import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue } from './TerminalQueue'
 import { ChatLibrary } from '../../features/composer/ChatLibrary'
 import { appendLibraryQuote } from '@qn/codex-client'
@@ -5,7 +6,7 @@ import { ChatFind } from '../../components/ChatFind'
 import type { AgentKind, TermInfo } from '@qn/protocol'
 import {
   CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, createTerminalChat, isImagePath, retainDraftAttachments,
-  t, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
+  effortLabel, t, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
   type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
 import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -181,7 +182,7 @@ export function TerminalChatPane({
   const unsupported = /^[!/]/u.test(text.trimStart()) && (attachments.length > 0 || !supportsCommand(text))
   const canCommand = writable && !state?.working
   const descriptions = {
-    model: t('切换模型'), permissions: t('管理权限规则'), effort: t('在终端中调整思考强度'), compact: t('压缩对话'), context: t('上下文'),
+    model: t('切换模型'), permissions: t('管理权限规则'), effort: state?.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度'), compact: t('压缩对话'), context: t('上下文'),
     cost: t('费用'), usage: t('用量'), status: t('状态'), plan: t('计划模式'), help: t('帮助'),
   }
 
@@ -271,7 +272,9 @@ export function TerminalChatPane({
       await run(async (chat) => {
         sent = await chat.send(text.trim())
         if (!sent || controller.current !== chat) return
-        useCodex.setState({ notice: terminalCommandNotice(text) })
+        if (!state?.commandPicker || (text.trim() !== '/effort' && !text.trim().startsWith('/model '))) {
+          useCodex.setState({ notice: terminalCommandNotice(text) })
+        }
       }, t('终端输入发送失败'))
       return sent
     } finally {
@@ -370,7 +373,12 @@ export function TerminalChatPane({
           <div className={cn('mx-auto space-y-1', width)}>
             {state?.error && <ErrorNote message={state.error} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-            {state?.notice && <p role="status" className="whitespace-pre-wrap break-words text-ui-xs text-qn-muted">{state.notice}</p>}
+            {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
+            {state?.notice && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
+              <span className="whitespace-pre-wrap break-words">{state.notice}</span>
+              {!state.writable && !state.blocked && !unsupported &&
+                <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>}
+            </div>}
             {(state?.blocked || unsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
               <span>{state?.blocked ? t('终端正在等待审批或回答。') : t('请在终端中输入命令。')}</span>
               <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
@@ -378,6 +386,7 @@ export function TerminalChatPane({
           </div>
         </div>
         <div className={cn('mx-auto px-6', width)}>
+          <TerminalCommandPanel state={state} controller={controller} disabled={!visible || !ready || !ptyWritable} />
           <TerminalQueue state={state} controller={controller} draft={text}
             disabled={!visible || !ready || !ptyWritable || !!attachments.length || !!annotations.length}
             setDraft={(value) => { setDraft((current) => ({ ...current, text: value })); textarea.current?.focus() }} />
@@ -432,8 +441,8 @@ export function TerminalChatPane({
             <MenuItem icon={<Settings2 size={16} aria-hidden />} disabled={!canCommand}
               onSelect={() => void sendCommand('/permissions')}>{t('管理权限规则')}</MenuItem>
           </AccessMenu>
-          <TerminalModelMenu targetId={targetId} disabled={!canCommand} model={state?.model}
-            modelIds={!!state?.modelIds} effortPicker={!!state?.effortPicker} sendCommand={sendCommand} /></>}
+          <TerminalModelMenu targetId={targetId} disabled={!canCommand} model={state?.model} effort={state?.effort}
+            modelIds={!!state?.modelIds} effortPicker={!!state?.effortPicker} commandPicker={!!state?.commandPicker} sendCommand={sendCommand} /></>}
           trailing={state?.sending && !state.permissionTarget && <Spinner label={t('正在发送…')} />}
           footer={status}
         />
@@ -442,12 +451,14 @@ export function TerminalChatPane({
   )
 }
 
-function TerminalModelMenu({ targetId, disabled, model, modelIds, effortPicker, sendCommand }: {
+function TerminalModelMenu({ targetId, disabled, model, effort, modelIds, effortPicker, commandPicker, sendCommand }: {
   targetId: string
   disabled: boolean
   model?: string
+  effort?: string
   modelIds: boolean
   effortPicker: boolean
+  commandPicker: boolean
   sendCommand: (text: string) => Promise<boolean>
 }) {
   const key = sessionKey(targetId, 'claude')
@@ -482,7 +493,9 @@ function TerminalModelMenu({ targetId, disabled, model, modelIds, effortPicker, 
       trigger={(
         <button type="button" className={modelTriggerClass} aria-label={t('切换模型')} disabled={disabled}
           data-qn-tip={open ? undefined : choices.tooltip} data-qn-tip-align="start">
-          <span className="truncate">{choices.label}</span><ChevronDown className="shrink-0" size={14} aria-hidden />
+          <span className="truncate">{choices.label}</span>
+          {effort && <span className="shrink-0">· {effortLabel(effort)}</span>}
+          <ChevronDown className="shrink-0" size={14} aria-hidden />
         </button>
       )}>
       <div className="shrink-0 border-t border-qn-border p-1.5">
@@ -490,7 +503,7 @@ function TerminalModelMenu({ targetId, disabled, model, modelIds, effortPicker, 
           <SquareTerminal size={16} className="text-qn-muted" aria-hidden />{t('在终端中选择模型')}
         </button>
         {effortPicker && <button type="button" className={cn(menuItemClass, 'w-full text-qn-text hover:bg-qn-hover focus-visible:bg-qn-hover')} onClick={() => run('/effort')}>
-          <SlidersHorizontal size={16} className="text-qn-muted" aria-hidden />{t('在终端中调整思考强度')}
+          <SlidersHorizontal size={16} className="text-qn-muted" aria-hidden />{commandPicker ? t('调整思考强度') : t('在终端中调整思考强度')}
         </button>}
       </div>
     </ModelPickerPopover>

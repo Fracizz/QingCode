@@ -24,6 +24,14 @@ export const TAB_WIDTH = 30
 const MORE_WIDTH = 30
 const MIN_TITLE_WIDTH = 48
 
+/** 只在能放下的标签数或标题可见性变化时更新标签条。 */
+export function tabLayoutWidth(width: number, count: number, hasTitle: boolean): number | null {
+  const all = count * TAB_WIDTH
+  if (width >= all + (hasTitle ? MIN_TITLE_WIDTH : 0)) return null
+  if (width >= all) return all
+  return Math.floor(width / TAB_WIDTH) * TAB_WIDTH
+}
+
 /**
  * 按可用宽度决定哪些标签直接显示：放得下就全部显示，标题只在还有余量时显示；
  * 放不下时从后往前收进「更多」，已打开的面板始终留在条上。

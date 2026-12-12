@@ -142,6 +142,9 @@
 .qn-terminal-chat > footer { min-height: 0; overflow-y: auto; padding: 4px; }
 .qn-terminal-chat-composer { margin-bottom: var(--qn-corner-clearance); }
 .qn-terminal-chat-composer .qn-textarea { field-sizing: content; }
+/* 小屏同时显示档位和上传按钮时，给模型名留出空间，操作按钮可另起一行。 */
+.qn-terminal-chat-composer .qn-composer-toolbar { flex-wrap: wrap; }
+.qn-terminal-chat-composer .qn-composer-tools { flex-basis: 144px; }
 .qn-terminal-raw > * { flex-shrink: 0; }
 .qn-terminal-chat-attachment.qn-button { max-width: 100%; min-height: 36px; }
 

@@ -6,7 +6,7 @@ import { t } from '@qn/protocol'
 import { findBrowserLoginFields } from '../shared/browserLoginForm'
 import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut,
   type BrowserCredentialInput, type BrowserPreviewBounds, type BrowserPreviewEvent, type BrowserPreviewEventPayload,
-  type BrowserPreviewMarker, type BrowserPreviewZoomAction } from '../shared/browserPreview'
+  type BrowserPreviewMarker, type BrowserPreviewNavigation, type BrowserPreviewZoomAction } from '../shared/browserPreview'
 import { fillBrowserCredential } from './browserCredentialFill'
 import { BrowserCredentials, browserCredentialOrigin, browserCredentialTarget } from './browserCredentials'
 import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
@@ -131,7 +131,7 @@ class DesktopBrowserPreview {
       this.reportNavigation(url)
     })
     this.contents.on('did-start-loading', () => this.report({ type: 'loading', loading: true }))
-    this.contents.on('did-stop-loading', () => this.report({ type: 'loading', loading: false, canGoBack: this.canGoBack() }))
+    this.contents.on('did-stop-loading', () => this.report({ type: 'loading', loading: false, ...this.navigationState() }))
     this.contents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
       if (isMainFrame && code !== -3) this.report({ type: 'error', code: 'load-failed' })
     })
@@ -272,10 +272,10 @@ class DesktopBrowserPreview {
     this.report({ type: 'zoom', percent })
   }
 
-  goBack(): void {
-    if (!this.canGoBack()) return
+  navigateHistory(offset: -1 | 1): void {
+    if (!this.canNavigateHistory(offset)) return
     this.cancelSelection()
-    this.contents.navigationHistory.goBack()
+    this.contents.navigationHistory.goToOffset(offset)
   }
 
   setBounds(bounds: BrowserPreviewBounds | null): void {
@@ -377,14 +377,18 @@ class DesktopBrowserPreview {
   }
 
   private reportNavigation(value: string): void {
-    if (parseUrl(value)) this.report({ type: 'navigation', url: value, canGoBack: this.canGoBack() })
+    if (parseUrl(value)) this.report({ type: 'navigation', url: value, ...this.navigationState() })
   }
 
-  private canGoBack(): boolean {
+  private navigationState(): BrowserPreviewNavigation {
+    return { canGoBack: this.canNavigateHistory(-1), canGoForward: this.canNavigateHistory(1) }
+  }
+
+  private canNavigateHistory(offset: -1 | 1): boolean {
     const history = this.contents.navigationHistory
-    if (!history.canGoBack()) return false
-    const previous = parseUrl(history.getEntryAtIndex(history.getActiveIndex() - 1)?.url)
-    return !!previous && (!this.lockedOrigin || previous.origin === this.lockedOrigin)
+    if (this.documentUrl || !history.canGoToOffset(offset)) return false
+    const destination = parseUrl(history.getEntryAtIndex(history.getActiveIndex() + offset)?.url)
+    return !!destination && (!this.lockedOrigin || destination.origin === this.lockedOrigin)
   }
 
   private cancelSelection(focusWindow = false): void {
@@ -479,7 +483,8 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null,
     return true
   })
   ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
-  ipcMain.handle('browser-preview:back', (event, owner: unknown) => active(event, owner)?.goBack())
+  ipcMain.handle('browser-preview:back', (event, owner: unknown) => active(event, owner)?.navigateHistory(-1))
+  ipcMain.handle('browser-preview:forward', (event, owner: unknown) => active(event, owner)?.navigateHistory(1))
   ipcMain.handle('browser-preview:reload', (event, owner: unknown) => active(event, owner)?.reload())
   ipcMain.handle('browser-preview:zoom', (event, owner: unknown, action: unknown) => {
     if (action === 'in' || action === 'out' || action === 'reset') active(event, owner)?.zoom(action)

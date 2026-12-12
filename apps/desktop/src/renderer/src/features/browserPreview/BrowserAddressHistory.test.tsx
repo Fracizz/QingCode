@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react'
+import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
@@ -17,10 +17,9 @@ it('只保留最近 100 条地址，按目标筛选，清空后重开也没有�
   const choose = vi.fn()
   function Harness({ target, query }: { target: string; query: string }) {
     const history = useBrowserAddressHistory(target)
-    const [open, setOpen] = useState(true)
     return <TooltipProvider>
       <button onClick={() => history.remember('https://dev.test/new?token=discarded')}>record</button>
-      <BrowserAddressHistory open={open} disabled={false} history={history} query={query} onToggle={setOpen} onChoose={choose} />
+      <BrowserAddressHistory history={history} query={query} onClose={() => {}} onChoose={choose} />
     </TooltipProvider>
   }
   const render = (target: string, query = '') => act(() => root.render(<Harness key={target} target={target} query={query} />))

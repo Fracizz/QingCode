@@ -394,6 +394,27 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('聊天面板只在原版本写入，OSC 报告审批即使同一块内已解除也会中断按键', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    const { revision, commandPicker } = await manager.chatRead({ termId, sessionId })
+    expect(commandPicker).toBe(true)
+    const binding = { termId, sessionId, sendId: 'effort' }
+    const paste = manager.chatInput({ ...binding, revision, action: 'command', text: '/effort' })
+    const submit = manager.chatInput({ ...binding, ...paste, action: 'submit' })
+    const pty = ptys[0]!
+    pty.emitData('▔▔▔▔▔▔▔▔\rEffort\r‹ high ›\r←/→ to adjust · s to use this session only · enter to save · esc to cancel')
+    const moved = manager.chatInput({ ...binding, ...submit, action: 'effortLeft' })
+    pty.emitData(osc('state=blocked:kind=permission') + osc('state=idle') + '‹ medium ›')
+    const page = await manager.chatRead({ termId, sessionId })
+    expect(page.revision).not.toBe(moved.revision)
+    expect(() => manager.chatInput({ ...binding, revision: page.revision, action: 'effortSession' })).toThrow()
+    expect(pty.written).toEqual(['\x1b[200~/effort\x1b[201~', '\r', '\x1b[D'])
+    manager.shutdown()
+  })
+
   it('CLI 命令校验与正文隔离，本地命令无需等 UserPromptSubmit 就能继续聊天', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

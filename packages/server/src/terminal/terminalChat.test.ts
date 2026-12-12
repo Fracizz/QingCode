@@ -1,0 +1,198 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { TermAgentStatus, TerminalChatInputParams } from '@qn/protocol'
+import { ClaudeTerminalChat, parseChatInput } from './terminalChat'
+
+const effort = [
+  '▔'.repeat(80), 'Effort', 'Faster                    Smarter',
+  '──────────▲─────  Ultracode off', 'low  medium high xhigh max   tab to toggle',
+  '←/→ to adjust · s to use this session only · enter to save · esc to cancel',
+].join('\r\n')
+function confirm(model: boolean) {
+  const target = model ? 'deepseek-v4-flash[1m]' : 'medium'
+  return [
+    '▔'.repeat(80), model ? 'Switch model?' : 'Change effort level?',
+    'Your next response will be slower and use more tokens',
+    'This conversation is cached for the current ' + (model ? 'model.' : 'effort level.'),
+    'Switching to ' + target + ' means the full history gets re-read.',
+    '❯ 1. Yes, switch to ' + target, '2. No, go back', 'enter to confirm · esc to cancel',
+  ].join('\r\n')
+}
+
+function setup(command: string) {
+  const chat = new ClaudeTerminalChat()
+  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+  chat.hook({ name: 'SessionStart', sessionId })
+  const written: string[] = []
+  const send = (action: TerminalChatInputParams['action'], patch: Partial<TerminalChatInputParams> = {},
+    status: TermAgentStatus = { source: 'hook', state: 'idle' }) => chat.input(parseChatInput({
+      termId: 'term-1', sessionId, action, sendId: 'owner', revision: chat.revision, ...patch,
+    }), status, (bytes) => written.push(bytes.toString()))
+  send('command', { text: command })
+  send('submit')
+  return { send, written, chat, sessionId }
+}
+
+afterEach(() => vi.useRealTimers())
+
+describe('Claude 会话级思考强度', () => {
+  it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {
+    vi.useFakeTimers()
+    const { chat, sessionId } = setup('/effort')
+    const old = { level: 'low', at: Date.now() - 1 }
+    expect(chat.currentEffort(old)).toBeUndefined()
+    vi.advanceTimersByTime(100)
+    expect(chat.currentEffort({ level: 'high', at: Date.now() })).toBe('high')
+    vi.advanceTimersByTime(100)
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    chat.hook({ name: 'SessionStart', sessionId: 'sub', agentId: 'task' })
+    chat.hook({ name: 'Stop', sessionId })
+    expect(chat.currentEffort()).toBe('high')
+    expect(chat.currentEffort(old)).toBe('high')
+  })
+
+  it.each(['接管', '恢复', '切会话', '退出'])('%s 使之前的回执失效', (reason) => {
+    vi.useFakeTimers()
+    const { chat, sessionId } = setup('/effort')
+    const old = { level: 'medium', at: Date.now() }
+    expect(chat.currentEffort(old)).toBe('medium')
+    vi.advanceTimersByTime(100)
+    if (reason === '接管') chat.takeOver()
+    if (reason === '恢复') {
+      chat.hook({ name: 'SessionEnd', reason: 'resume', sessionId })
+      chat.hook({ name: 'SessionStart', sessionId })
+    }
+    if (reason === '切会话') chat.hook({ name: 'UserPromptSubmit', sessionId: 'other' })
+    if (reason === '退出') chat.exit()
+    expect(chat.currentEffort(old)).toBeUndefined()
+    if (!chat.ended) expect(chat.currentEffort({ level: 'high', at: Date.now() })).toBe('high')
+  })
+})
+
+describe('Claude 命令面板输入保护', () => {
+  it('每步只写固定按键，等待局部重绘，强度只保存本次会话，再次确认需要对应提示', () => {
+    const { chat, send, written } = setup('/effort')
+    expect(() => send('effortLeft')).toThrow()
+    chat.output(effort)
+    expect(() => send('confirmSwitch')).toThrow()
+    expect(() => send('effortLeft', { text: 'x' })).toThrow()
+    expect(() => send('effortSession', { sendId: 'other' })).toThrow()
+    const revision = chat.revision
+    send('effortLeft')
+    expect(() => send('effortRight')).toThrow()
+    const delta = Buffer.from('\x1b(B\x0f\x1b[H\r\x1b[37C\x1b[35B▲\x1b[48G─\x1b[40;1H')
+    const split = delta.indexOf('▲') + 1
+    chat.output(delta.subarray(0, split))
+    chat.output(delta.subarray(split))
+    expect(() => send('effortRight', { revision })).toThrow()
+    send('effortRight')
+    chat.output('─▲')
+    send('effortSession')
+    expect(() => send('confirmSwitch')).toThrow()
+    chat.output(confirm(false).replace('Change effort', 'Changeffort'))
+    expect(() => send('effortSession')).toThrow()
+    send('confirmSwitch')
+    expect(() => send('confirmSwitch')).toThrow()
+    expect(written.slice(2)).toEqual(['\x1b[D', '\x1b[C', 's', '1'])
+    expect(chat.acceptsNewInput).toBe(true)
+  })
+
+  it('窄屏取消重读确认后回到档位菜单，同一发送者可以继续取消一次', () => {
+    const { chat, send, written } = setup('/effort')
+    const narrow = '▔▔▔▔▔▔▔▔\rEffort\r‹ high ›\r←/→ to adjust · s to use this session\ronly · enter to save · esc to cancel'
+    chat.output('\x1b(B\x0fEffortFasterSmarter────────────────────▲─────────────────────lowmdiumhighxhighmax' +
+      'Ultracodeofftabtotoggle←/→toadjust·stousethissessiononly·entertosave·esctocancel')
+    send('effortSession')
+    chat.output(confirm(false))
+    send('cancelPicker')
+    expect(() => send('cancelPicker')).toThrow()
+    chat.output(narrow)
+    send('cancelPicker')
+    chat.output(narrow)
+    expect(() => send('cancelPicker')).toThrow()
+    expect(written.slice(2)).toEqual(['s', '\x1b', '\x1b'])
+  })
+
+  it('42 列在最高档往返时只重绘一侧尖括号和底栏片段，仍按会话级操作', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output('────────\rEffort\r‹ high ›\r←/→ to adjust · s to use this session only · enter to save · esc to cancel')
+    send('effortRight')
+    chat.output('xhigh›')
+    send('effortRight')
+    chat.output('Efort‹maxMayuseexcessivetokensresultinginlongresponsetimesoroverthinking.' +
+      'Usesparinglyforthehardesttasks.enertousethisessiononly·ectocanel')
+    send('effortLeft')
+    chat.output('Effort‹xhigh›sousethissesiononly·entertoave·estocancel')
+    send('effortLeft')
+    chat.output('high›')
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[C', '\x1b[C', '\x1b[D', '\x1b[D', 's'])
+  })
+
+  it('37×37 高降至中，确认框标题和底栏均复用上一个面板的字符', () => {
+    const { chat, written, send } = setup('/effort')
+    chat.output(effort)
+    send('effortSession')
+    chat.output('hageeftlevel?YournextresponsewillbeslowerandusemoretokensThisconversationiscachedforthecurrent' +
+      'effortlevel.Switchingtomediummeansthefullhistorygetsre-read.❯1.Yes,switchtomedium2.No,gobackntertoconfirm·esctocancel')
+    send('confirmSwitch')
+    expect(written.slice(2)).toEqual(['s', '1'])
+  })
+
+  it.each([
+    ['115 列', 'gets re-read', 'gts re-read'],
+    ['46 列', 'Switch model?', 'Switch modl?'],
+    ['37 列', 'deepseek-v4-flash[1m]', 'deepseek-v4-flah[1m]'],
+  ])('终端 %s 局部重绘省略原屏同位字符，选项和底栏完整时可取消', (_, full, redraw) => {
+    const { chat, written, send } = setup('/model opus')
+    chat.output(confirm(true).replace(full, redraw))
+    send('cancelPicker')
+    expect(written.slice(2)).toEqual(['\x1b'])
+  })
+
+  it('模型确认需要命令、选项、状态和用户动作一致，分块输出完整后只写一次数字', () => {
+    const { chat, written, send } = setup('/model opus')
+    const dialog = confirm(true).replace('Switch model?', 'Switch\x1b[10Gmodel?')
+    chat.output(dialog.slice(0, -5))
+    expect(() => send('confirmSwitch')).toThrow()
+    chat.output(dialog.slice(-5))
+    expect(() => send('effortSession')).toThrow()
+    expect(() => send('confirmSwitch', {}, { source: 'output', state: 'idle' })).toThrow()
+    expect(() => send('confirmSwitch', {}, { source: 'hook', state: 'blocked' })).toThrow()
+    expect(() => send('confirmSwitch', { text: '\r' })).toThrow()
+    send('confirmSwitch', {}, { source: 'hook', state: 'done' })
+    expect(() => send('confirmSwitch')).toThrow()
+    expect(written.slice(2)).toEqual(['1'])
+  })
+
+  it.each([
+    ['/model', confirm(true)], ['/permissions', confirm(true)], ['/effort', confirm(true)],
+    ['/model opus', confirm(false)], ['/model opus', confirm(true) + '\r❯ '],
+    ['/model opus', confirm(true).replace('Yes, switch to', 'Yes, allow access to')],
+    ['/model opus', confirm(true).replace('conversation', 'approval')],
+    ['/model opus', confirm(true).replace('Yes, switch to', 'Yes, swtch to')],
+    ['/model opus', confirm(true).replace('enter to confirm', 'enter to approve')],
+    ['/model opus', confirm(true).replace('enter to confirm', 'to confirm')],
+    ['/model opus', confirm(true).replace('Switch model?', 'Change effort level?')],
+    ['/model opus', '⎿ Set model to Opus\r❯ '], ['/effort', effort + '\r⎿ Cancelled\r❯ '],
+  ])('命令 %s 无匹配面板或已返回输入框时拒绝操作', (command, output) => {
+    const { chat, send, written } = setup(command)
+    chat.output(output)
+    expect(() => send('cancelPicker')).toThrow()
+    expect(() => send('confirmSwitch')).toThrow()
+    expect(() => send('effortSession')).toThrow()
+    expect(written).toHaveLength(2)
+  })
+
+  it.each(['超时', '接管', '审批', '切会话', '退出', '新命令'])('%s 后即使继续显示旧面板和使用最新版本也不能追发', (reason) => {
+    vi.useFakeTimers()
+    const { chat, send, sessionId } = setup('/model sonnet')
+    if (reason === '超时') vi.advanceTimersByTime(120_000)
+    if (reason === '接管') chat.invalidate()
+    if (reason === '审批') chat.hook({ name: 'PermissionRequest', sessionId, agentId: 'sub' })
+    if (reason === '切会话') chat.hook({ name: 'SessionStart', sessionId: 'other' })
+    if (reason === '退出') chat.output('\x1b]777;qn-claude-exit\x07')
+    if (reason === '新命令') send('command', { text: '/help' })
+    chat.output(confirm(true))
+    expect(() => send('confirmSwitch')).toThrow()
+  })
+})

@@ -782,6 +782,26 @@ it('折叠工作过程和工具组不会挂载历史详情，展开工具组按�
   }
 })
 
+it('只在改动成功后把拟写入的文件显示为已编辑', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    const renderStatus = (status: string) => act(() => root.render(<MessageItem item={{
+      kind: 'fileChange', id: 'change', status, changes: [{ path: 'test.txt', kind: 'add' }],
+    }} />))
+    await renderStatus('inProgress')
+    expect(host.textContent).toContain('文件改动（1），等待结果')
+    await renderStatus('failed')
+    expect(host.textContent).toContain('文件改动未完成')
+    await renderStatus('completed')
+    expect(host.textContent).toContain('编辑了 1 个文件')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('只在展开桌面文件改动时读取差异和行数', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

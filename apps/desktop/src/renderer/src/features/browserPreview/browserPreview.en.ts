@@ -54,7 +54,7 @@ export default {
   '无法删除网站账号。': 'Could not delete the website account.',
   '无法填充账号。请打开该网站的登录表单后重试。': 'Could not fill the credentials. Open the website’s sign-in form and try again.',
   '返回上一页': 'Go back',
-  '打开网页': 'Open page',
+  '前进到下一页': 'Go forward',
   '关闭浏览器': 'Close browser panel',
   '输入网址、开发服务器地址或端口。': 'Enter a URL, development server address, or port.',
   '请输入有效的 HTTP(S) 地址或端口。': 'Enter a valid HTTP(S) address or port.',

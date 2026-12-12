@@ -19,7 +19,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   terminal?: {
     model?: string
     modelIds: boolean
+    effort?: string
     effortPicker: boolean
+    commandPicker: boolean
     disabled: boolean
     send: (command: string) => Promise<void>
   }
@@ -112,7 +114,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const speeds = terminal ? [] : modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const { name, effort, tooltip } = choices
-    ? { name: choices.label, effort: '', tooltip: choices.tooltip }
+    ? { name: choices.label, effort: effortLabel(terminal?.effort), tooltip: choices.tooltip }
     : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
   const close = () => {
     setOpen(false)
@@ -151,6 +153,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
           <div ref={scrollRef} className="qn-model-sheet-body" role="region" aria-label={t('模型与推理强度')} tabIndex={0}
             onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
             <div ref={contentRef}>
+              {choices?.tooltip && !choices.selected && (
+                <p className="mb-2 break-words text-sm text-qn-muted">{t('当前终端模型为 {model}。', { model: choices.tooltip })}</p>
+              )}
               {eventsConnected && !loading && error && <Note tone="error" message={error} actionLabel={t('重试')} onAction={retryModels} />}
               {searchable && (
                 <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
@@ -188,7 +193,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                 <div className="qn-sheet-options">
                   <SheetAction icon={SquareTerminal} onClick={() => runTerminal('/model')}>{t('在终端中选择模型')}</SheetAction>
                   {terminal.effortPicker && <SheetAction icon={SlidersHorizontal}
-                    onClick={() => runTerminal('/effort')}>{t('在终端中调整思考强度')}</SheetAction>}
+                    onClick={() => runTerminal('/effort')}>{terminal.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度')}</SheetAction>}
                 </div>
               )}
               {!terminal && selection.model && selection.model.efforts.length > 0 && (

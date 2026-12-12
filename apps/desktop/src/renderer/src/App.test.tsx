@@ -187,7 +187,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   const savedAddresses = addressKeys.map((key) => localStorage.getItem(key))
   let notify!: (event: BrowserPreviewEvent) => void
   const browserPreview: BrowserPreviewApi = {
-    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
     zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
@@ -282,8 +282,11 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     })
     await act(() => address.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })))
     const owner = vi.mocked(browserPreview.open).mock.calls[0]![0]
-    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true }))
+    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true, canGoForward: false }))
     const previewPanel = host.querySelector('section[aria-label="浏览器"]')!
+    expect([...previewPanel.querySelectorAll('form button, form input')].map((el) => el.getAttribute('aria-label'))).toEqual([
+      '返回上一页', '前进到下一页', '刷新', '网页地址', '地址历史', '标注元素', '视口与缩放', '关闭浏览器',
+    ])
     const back = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="返回上一页"]')!
     const annotate = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
     await act(() => useCodex.getState().startDraft('claude'))
@@ -297,7 +300,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(annotate.disabled).toBe(true)
     await act(() => back.click())
     expect(browserPreview.goBack).toHaveBeenCalledExactlyOnceWith(owner)
-    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/login?redirect=/#private', canGoBack: false }))
+    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/login?redirect=/#private', canGoBack: false, canGoForward: true }))
     expect(address.value).toBe('http://localhost:5173/login?redirect=/#private')
     expect(back.disabled).toBe(true)
     await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread', currentAgent: 'pi' }))
@@ -325,7 +328,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
 
     await act(() => openBrowserPreview('local', '/project', 'http://localhost:7883/', { targetId: 'local', cwd: '/site' }))
     const sourceOwner = vi.mocked(browserPreview.open).mock.lastCall![0]
-    await act(() => notify({ owner: sourceOwner, type: 'loading', loading: false, canGoBack: false }))
+    await act(() => notify({ owner: sourceOwner, type: 'loading', loading: false, canGoBack: false, canGoForward: false }))
     const sourcePicker = host.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
     expect(sourcePicker.disabled).toBe(true)
     vi.useFakeTimers()

@@ -11,7 +11,7 @@ import { toModelOptions } from '../../lib/models'
 import { useModels } from '../../store/models'
 import { useDock } from '../../store/dock'
 import { useComposerShortcuts } from '../composer/shortcuts'
-import { receiveProjectMentions } from '../composer/projectMention'
+import { addProjectTerminalQuote, receiveProjectMentions } from '../composer/projectMention'
 import { useSettings } from '../settings/settingsStore'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { currentTerminalScope, useTerminalDock } from './dockState'
@@ -45,6 +45,7 @@ const chat = vi.hoisted(() => ({
   dispose: vi.fn(),
   earlier: vi.fn(async () => {}),
   send: vi.fn(async (_text: string, _images?: string[], _confirm?: () => void) => true),
+  pickCommand: vi.fn(async () => true),
   setPermissionMode: vi.fn(async () => true),
   stop: vi.fn(async () => {}),
   upload: vi.fn(),
@@ -275,7 +276,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     chat.state = receive
     return {
       start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose, stop: chat.stop,
-      send: chat.send, earlier: chat.earlier, setPermissionMode: chat.setPermissionMode,
+      send: chat.send, earlier: chat.earlier, pickCommand: chat.pickCommand, setPermissionMode: chat.setPermissionMode,
     }
   })
   chat.upload.mockResolvedValue({ paths: ['/work/image.png', '/work/notes.txt'], skipped: [], pasted: [false, false], sourceIndices: [0, 1] })
@@ -488,6 +489,29 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await act(() => modelAction('在终端中调整思考强度').click())
     expect(chat.send).toHaveBeenLastCalledWith('/effort')
     expectChatOnly()
+    const capable = { ...state, effortPicker: true, commandPicker: true }
+    await act(() => chat.state?.(capable))
+    await openModels()
+    await act(() => modelAction('调整思考强度').click())
+    expect(chat.send).toHaveBeenLastCalledWith('/effort')
+    await act(() => chat.state?.({ ...capable, writable: false,
+      picker: { kind: 'effort', selected: 'medium', levels: ['low', 'medium', 'high'] } }))
+    expect(button('中').getAttribute('aria-pressed')).toBe('true')
+    await press('高')
+    expect(chat.pickCommand).toHaveBeenLastCalledWith('high')
+    expectChatOnly()
+    const confirm = { ...capable, writable: false, picker: { kind: 'confirm', setting: 'model', target: 'custom' } } as const
+    await act(() => chat.state?.(confirm))
+    expect(host.textContent).toContain('切换到模型 custom？')
+    await press('确认切换')
+    expect(chat.pickCommand).toHaveBeenLastCalledWith('confirm')
+    await act(() => chat.state?.({ ...confirm, sending: true }))
+    expect(button('确认切换').disabled).toBe(true)
+    await act(() => chat.state?.({ ...confirm, blocked: true }))
+    expect(host.querySelector('.qn-command-panel')).toBeNull()
+    await act(() => chat.state?.({ ...capable, effort: 'high' }))
+    expect(button('切换模型').textContent).toContain('· 高')
+    expectChatOnly()
     await act(() => chat.state?.({ ...state, permissionMode: 'auto', canCyclePermission: true }))
     const openPermissions = () => act(() => button('权限设置').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
     await openPermissions()
@@ -633,6 +657,84 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     document.getSelection()?.removeAllRanges()
     if (originalRects) Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
     else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
+it('双窗复用原终端，按焦点接收引用，调整大小和前往终端都保留聊天', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  type Resize = (entries: { contentRect: { width: number; height: number } }[]) => void
+  const observers = new Map<Element, Resize>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: Resize) {}
+    observe(element: Element) { observers.set(element, this.callback) }
+    unobserve() {}
+    disconnect() {}
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const actions = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'dual', cwd: '/work', shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'dual-session' }, terminalChat: true,
+  }
+  const press = (label: string) => act(() => [...document.querySelectorAll('button')].find((button) => button.textContent === label)!.click())
+  chat.create.mockClear().mockImplementationOnce((_rpc, _screen, receive) => {
+    chat.state = receive
+    return { start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose }
+  })
+  session.fillText.mockClear()
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalView targetId="host" cwd={info.cwd} info={info} ready visible actionsHost={actions} />
+    </TooltipProvider>))
+    const raw = host.querySelector<HTMLTextAreaElement>('[aria-label="终端输入"]')!
+    await press('双窗')
+    const input = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+    expect(document.activeElement).toBe(input)
+    expect(raw.closest('[inert]')).toBeNull()
+    expect(input.closest('[inert]')).toBeNull()
+    expect(session.setInteractive).toHaveBeenLastCalledWith(true)
+    await act(() => { addProjectTerminalQuote('host', '/work', '聊天引用') })
+    expect(input.value).toContain('聊天引用')
+    expect(session.fillText).not.toHaveBeenCalled()
+
+    const handle = host.querySelector<HTMLElement>('[aria-label="调整分屏大小"]')!
+    const resize = observers.get(handle.parentElement!.parentElement!)!
+    await act(() => resize([{ contentRect: { width: 1000, height: 700 } }]))
+    expect(handle.getAttribute('aria-orientation')).toBe('vertical')
+    await act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })))
+    expect(handle.getAttribute('aria-valuenow')).toBe('510')
+    await act(() => handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(handle.getAttribute('aria-valuenow')).toBe('500')
+    await act(() => resize([{ contentRect: { width: 580, height: 700 } }]))
+    expect(handle.getAttribute('aria-orientation')).toBe('horizontal')
+    expect(handle.getAttribute('aria-valuenow')).toBe('350')
+
+    await act(() => chat.state?.({
+      items: [], loading: false, hasEarlier: false, sending: false, working: true, blocked: true,
+      writable: true, error: null, notice: null,
+    }))
+    await press('前往终端')
+    expect(document.activeElement).toBe(raw)
+    expect(actions.querySelector('[aria-pressed="true"]')?.textContent).toBe('双窗')
+    await act(() => { addProjectTerminalQuote('host', '/work', '终端引用') })
+    expect(session.fillText).toHaveBeenCalledExactlyOnceWith('> 终端引用')
+    expect(input.value).not.toContain('终端引用')
+    await press('终端')
+    expect(input.closest('[inert]')).not.toBeNull()
+    await press('双窗')
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toContain('聊天引用')
+    await press('聊天')
+    expect(raw.closest('[inert]')).not.toBeNull()
+    expect(handle.isConnected).toBe(false)
+    expect(chat.create).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    actions.remove()
     vi.unstubAllGlobals()
   }
 })

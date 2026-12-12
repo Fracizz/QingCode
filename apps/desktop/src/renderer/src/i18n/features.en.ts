@@ -718,6 +718,7 @@ export default {
   '改为上下排列': 'Stack vertically',
   '改为左右排列': 'Place side by side',
   '将当前终端移出分屏': 'Move current terminal out of split',
+  '双窗': 'Split',
   '调整分屏大小': 'Resize split panes',
   '终端标签操作': 'Terminal tab actions',
   '移出分屏': 'Move out of split',

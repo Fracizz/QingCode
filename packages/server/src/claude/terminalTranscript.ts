@@ -3,10 +3,11 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { isTerminalModelId } from '@qn/protocol'
+import { isTerminalModelId, isTerminalModelLabel } from '@qn/protocol'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../../protocol/src/projectBridge'
 import type { TerminalTranscriptEntry, TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
 import { unifiedDiff } from '../agentToolDiff'
+import { unwrapPasted } from './injected'
 import { parseLocalCommand } from './localCommand'
 import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
 
@@ -267,7 +268,10 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolRe
   return result
 }
 
-type TranscriptPage = TerminalTranscriptPage & { reportedModel?: { id: string; at: number } }
+type TranscriptPage = TerminalTranscriptPage & {
+  reportedModel?: { id: string; at: number }
+  reportedEffort?: { level: string; at: number }
+}
 
 function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean): TerminalTranscriptEntry[] {
   if (!line.text) return []
@@ -279,16 +283,24 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
   const message = record(row.message)
   const content = blocks(message?.content).map(record).filter((block): block is JsonRecord => block !== undefined)
-  // 只读主会话的模型回报，逆向读快照时先遇到的才是最新值。命令请求本身不代表切换成功。
-  if ((!backwards || !page.reportedModel) && row.isMeta !== true && row.isSynthetic !== true) {
+  // 只读主会话的设置回报，逆向读快照时先遇到的才是最新值。命令请求本身不代表切换成功。
+  if ((!backwards || !page.reportedModel || !page.reportedEffort) && row.isMeta !== true && row.isSynthetic !== true) {
     let model = row.type === 'assistant' ? string(message?.model) : undefined
     const output = row.type === 'user' && content.length === 1 && content[0]?.type === 'text'
       ? string(content[0].text) : undefined
     if (output?.startsWith('<local-command-stdout>') && output.length <= 1024) {
       const command = parseLocalCommand(output)
-      if (command?.kind === 'output') model = /^Set model to (\S+)$/u.exec(command.text)?.[1]
+      if (command?.kind === 'output') {
+        // 2.1.341 在本地命令回执中用反引号包裹真实 ID，可能附带保存范围。
+        const first = command.text.split('\n', 1)[0]!.trim()
+        const level = /^Set effort level to (low|medium|high|xhigh|max) \(this session only\):/u.exec(first)?.[1]
+        if (level && (!backwards || !page.reportedEffort)) {
+          page.reportedEffort = { level, at: Date.parse(string(row.timestamp) ?? '') || 0 }
+        }
+        model = /^Set model to (`?)([^`]+?)\1(?: and saved as your default for new sessions)?$/u.exec(first)?.[2]
+      }
     }
-    if (model && isTerminalModelId(model)) {
+    if ((!backwards || !page.reportedModel) && model && isTerminalModelLabel(model)) {
       page.reportedModel = { id: model, at: Date.parse(string(row.timestamp) ?? '') || 0 }
     }
   }
@@ -305,7 +317,7 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     if (interrupted) entries.push({ id: interruptedMessage ? `interrupt:${interruptedMessage}` : id, kind: 'interruption' })
     if (interrupted || row.isMeta === true || row.isSynthetic === true || row.isCompactSummary === true ||
         record(row.origin)?.kind === 'task-notification') return entries
-    const userText = blockText(content)
+    const userText = unwrapPasted(blockText(content))
     const imageCount = content.filter((block) => block.type === 'image').length
     const sentAt = Date.parse(string(row.timestamp) ?? '')
     if (userText.trim() || imageCount) {
@@ -376,7 +388,10 @@ async function readPage(
     }
   }
   page.entries = (backwards ? rows.reverse() : rows).flat()
-  if (direction === 'before') delete page.reportedModel
+  if (direction === 'before') {
+    delete page.reportedModel
+    delete page.reportedEffort
+  }
   if (backwards && newest.offset > 0 && oldest.offset > 0) page.before = await writeCursor(file, identity, 'before', oldest, stats)
   if (direction !== 'before') page.after = await writeCursor(file, identity, 'after', newest, stats, atEnd)
   return page

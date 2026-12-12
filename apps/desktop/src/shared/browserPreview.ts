@@ -28,10 +28,12 @@ export type BrowserPreviewMarker = { selector: string; label: string }
 
 export type BrowserPreviewError = 'invalid-url' | 'navigation-blocked' | 'outside-forwarded-origin' | 'load-failed' | 'renderer-gone'
 
+export type BrowserPreviewNavigation = { canGoBack: boolean; canGoForward: boolean }
+
 export type BrowserPreviewEventPayload =
   | { type: 'loading'; loading: true }
-  | { type: 'loading'; loading: false; canGoBack: boolean }
-  | { type: 'navigation'; url: string; canGoBack: boolean }
+  | ({ type: 'loading'; loading: false } & BrowserPreviewNavigation)
+  | ({ type: 'navigation'; url: string } & BrowserPreviewNavigation)
   | { type: 'error'; code: BrowserPreviewError }
   | { type: 'selection'; selection: BrowserPreviewSelection }
   | { type: 'selection-cancelled' }
@@ -75,6 +77,7 @@ export interface BrowserPreviewApi {
   openDocument(owner: string, html: string): Promise<boolean>
   setBounds(owner: string, bounds: BrowserPreviewBounds | null): Promise<void>
   goBack(owner: string): Promise<void>
+  goForward(owner: string): Promise<void>
   reload(owner: string): Promise<void>
   zoom(owner: string, action: BrowserPreviewZoomAction): Promise<void>
   // hint 是选取时浮在网页底部的操作提示，由界面按当前语言传入。

@@ -248,15 +248,18 @@ export class ProgramStatusTracker {
   private readonly scan = createProgramStatusScanner()
   root: ProgramRoot | null = null
 
-  feed(text: string): { query: boolean; changed: boolean } {
+  feed(text: string): { query: boolean; changed: boolean; blocked: boolean } {
     let query = false
     let changed = false
+    let blocked = false
     for (const event of this.scan(text)) {
       switch (event.type) {
         case 'query':
           query = true
           break
         case 'report':
+          // 即使同一块末尾已恢复空闲，命令面板也不能跨过中途出现的审批继续发按键。
+          if (event.report.id === null && event.report.state === 'blocked') blocked = true
           changed = this.apply(event.report) || changed
           break
         case 'prompt-start':
@@ -268,7 +271,7 @@ export class ProgramStatusTracker {
           break
       }
     }
-    return { query, changed }
+    return { query, changed, blocked }
   }
 
   /** 清除记录；返回是否有变化。 */

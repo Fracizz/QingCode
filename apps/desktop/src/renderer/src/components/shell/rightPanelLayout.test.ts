@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitRightPanelTabs, rightPanelTabsHost, TAB_WIDTH } from './rightPanelLayout'
+import { fitRightPanelTabs, rightPanelTabsHost, TAB_WIDTH, tabLayoutWidth } from './rightPanelLayout'
 
 const items = ['preview', 'explorer', 'search', 'git', 'run', 'schedule', 'files', 'sideChat']
   .map((id) => ({ id, checked: id === 'sideChat' }))
@@ -16,6 +16,14 @@ describe('rightPanelTabsHost', () => {
 })
 
 describe('fitRightPanelTabs', () => {
+  it('拖动时同一档宽度复用布局，跨档后保留更多菜单和标题的显示边界', () => {
+    expect(tabLayoutWidth(600, items.length, false)).toBe(tabLayoutWidth(900, items.length, false))
+    expect(tabLayoutWidth(181, items.length, true)).toBe(tabLayoutWidth(209, items.length, true))
+    for (const width of [179.5, 180, 209, 210, 239, 240, 287.5, 288, 315]) {
+      expect(fitRightPanelTabs(items, tabLayoutWidth(width, items.length, true))).toEqual(fitRightPanelTabs(items, width))
+    }
+  })
+
   it('宽度未知或足够时全部显示，余量够才显示标题', () => {
     expect(fitRightPanelTabs(items, null)).toMatchObject({ overflow: [], showTitle: true })
     expect(fitRightPanelTabs(items, items.length * TAB_WIDTH + 60)).toMatchObject({ overflow: [], showTitle: true })

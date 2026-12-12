@@ -1,0 +1,50 @@
+.qn-command-panel {
+  margin-block: 6px;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--color-qn-border);
+  border-radius: 12px;
+  background: var(--color-qn-card);
+  color: var(--color-qn-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.qn-command-panel p {
+  font-size: 13px;
+  color: var(--color-qn-muted);
+  flex: 1 1 210px;
+}
+
+.qn-command-heading, .qn-command-levels, .qn-command-confirm, .qn-command-panel button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qn-command-heading strong { flex: 1; }
+.qn-command-heading > svg { flex-shrink: 0; }
+.qn-command-levels, .qn-command-confirm { flex-wrap: wrap; margin-top: 6px; }
+
+.qn-command-panel button {
+  cursor: default;
+  min-height: 32px;
+  padding: 0 10px;
+  justify-content: center;
+  border-radius: 7px;
+}
+
+.qn-command-levels button {
+  white-space: nowrap;
+  flex: 1;
+  background: var(--color-qn-bg);
+}
+.qn-command-panel button:enabled:hover { background: var(--color-qn-hover); }
+.qn-command-panel button:focus-visible { outline: 2px solid var(--color-qn-outline-hover); }
+.qn-command-panel button:disabled { opacity: .55; }
+.qn-command-panel button[aria-pressed="true"], .qn-command-confirm button {
+  box-shadow: inset 0 0 0 1px var(--color-qn-accent);
+  background: color-mix(in srgb, var(--color-qn-accent) 14%, var(--color-qn-bg));
+}
+@media (pointer: coarse) {
+  .qn-command-panel button { min-height: 40px; }
+}

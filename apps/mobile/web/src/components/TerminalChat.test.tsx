@@ -194,6 +194,56 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
   }
 })
 
+it('在聊天内调整会话强度并确认或取消模型切换，保留草稿且不显示原始终端', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  const pickCommand = vi.fn().mockResolvedValue(true)
+  const ready = { ...state, model: 'vendor/custom-v2', commandPicker: true, effortPicker: true }
+  let publish!: (value: TerminalChatState) => void
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: vi.fn() })
+  try {
+    createChat.mockImplementation((_rpc, _screen, push) => {
+      publish = push
+      return { start: () => push(ready), send, pickCommand, dispose() {} }
+    })
+    await mount('chat')
+    flushXterm()
+    await act(() => editMessage('保留草稿'))
+    await act(() => button('切换模型').click())
+    expect(host.textContent).toContain('当前终端模型为 vendor/custom-v2。')
+    await act(() => button('调整思考强度').click())
+    expect(send).toHaveBeenCalledExactlyOnceWith('/effort', undefined)
+    await act(() => publish({ ...ready, writable: false,
+      picker: { kind: 'effort', levels: ['low', 'medium', 'high'], selected: 'high' },
+    }))
+    expect(button('高').getAttribute('aria-pressed')).toBe('true')
+    expect(button('发送').disabled).toBe(true)
+    await act(() => button('中').click())
+    expect(pickCommand).toHaveBeenLastCalledWith('medium')
+    await act(() => publish({ ...ready, effort: 'medium' }))
+    expect(button('切换模型').textContent).toContain('· 中')
+    const confirm = { ...ready, writable: false,
+      picker: { kind: 'confirm', setting: 'model', target: 'opus' },
+    } satisfies TerminalChatState
+    await act(() => publish(confirm))
+    await act(() => button('取消').click())
+    expect(pickCommand).toHaveBeenLastCalledWith('cancel')
+    await act(() => publish({ ...confirm, sending: true }))
+    expect(button('确认切换').disabled).toBe(true)
+    await act(() => publish(confirm))
+    await act(() => button('确认切换').click())
+    expect(pickCommand).toHaveBeenLastCalledWith('confirm')
+    await act(() => publish({ ...ready, model: 'opus', commandNotice: '已切换到 opus' }))
+    expect(host.textContent).toContain('已切换到 opus')
+    expect(button('转到终端')).toBeUndefined()
+    expect(host.querySelector('.qn-command-panel')).toBeNull()
+    expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
+    expect(chatInput().value).toBe('保留草稿')
+  } finally {
+    for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
+  }
+})
+
 it('手输模型命令失败时保留草稿，提交后清空草稿并继续聊天', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({
