@@ -121,6 +121,7 @@ export type ClaudeHookEvent = {
   reason?: string
   /** SessionStart 的来源：startup、resume、clear、compact */
   source?: string
+  model?: string
   /** 事件所属会话；CLI 里 /clear、/resume 后换成新会话，据此让终端跟随 */
   sessionId?: string
   /** CLI 当前工作目录；CLI 里 /cd 后随之变化，客户端据此解析输出里的相对路径 */
@@ -153,6 +154,8 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
           const value = stringField(record[field])
           if (value) event[key as keyof typeof FIELDS] = value
         }
+        const model = name === 'SessionStart' && stringField(record.model, 256)
+        if (model) event.model = model
         const cwd = stringField(record.cwd, MAX_CWD_LENGTH)
         if (cwd) event.cwd = cwd
       }

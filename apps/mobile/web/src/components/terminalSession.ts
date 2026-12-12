@@ -15,7 +15,7 @@ import { readTerminalFont } from '../terminalPreferences'
 import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
 import { attachTerminalScrollbar } from './terminalScrollbar'
 import { TERMINAL_SYMBOLS_FAMILY, TERMINAL_SYMBOLS_RANGE, TERMINAL_SYMBOLS_WOFF } from './terminalSymbolsFont'
-import { attachTerminalTouchScroll, dispatchTerminalWheel, programScrollMode, type ProgramScrollMode } from './terminalScrollInput'
+import { attachTerminalTouchScroll, dispatchTerminalWheel, programJumpKeys, programScrollMode, type ProgramScrollMode } from './terminalScrollInput'
 import type { Project } from '../types'
 
 const encoder = new TextEncoder()
@@ -35,7 +35,7 @@ export type TerminalStatus = {
 }
 
 /** reading：正在翻看历史（不在底部）；revealed：刚手动滑动过；atTop：已到最早的输出。 */
-export type TerminalScrollState = { reading: boolean; revealed: boolean; atTop: boolean; program: ProgramScrollMode | null }
+export type TerminalScrollState = { reading: boolean; revealed: boolean; atTop: boolean; program: ProgramScrollMode | null; canJump: boolean }
 
 export type TerminalControls = {
   focus: () => void
@@ -331,6 +331,20 @@ export function mountTerminal(
   })
   const screen = host.querySelector<HTMLElement>('.xterm-screen')
   const getProgramMode = () => programScrollMode(terminal, status.writable)
+  const jumpKeys = (mode: ProgramScrollMode | null) =>
+    programJumpKeys(info.agent?.kind, mode, terminal.buffer.active.type === 'alternate')
+  const jump = (edge: 'top' | 'bottom') => {
+    if (!interactive || disposed) return
+    // 弹出菜单期间程序可能切换屏幕，点击时再判断一次，避免给普通 Shell 发送组合键。
+    const mode = getProgramMode()
+    if (!mode) {
+      if (edge === 'top') terminal.scrollToTop()
+      else terminal.scrollToBottom()
+      return
+    }
+    const keys = jumpKeys(mode)
+    if (keys) void write(encoder.encode(keys[edge]))
+  }
   let wheelBytes: number[] | null = null
   let scrollInFlight = false
   const sendInput = (bytes: Uint8Array) => {
@@ -368,7 +382,7 @@ export function mountTerminal(
   }
   /*
    * 滚动交互取自旧版 Android 终端：右侧可拖动的粗滑块 + 一键到顶 / 到底。
-   * 本地历史控件只在翻看历史或刚滑动时显示。程序接管滚动时，改用右侧翻页与变速滑块。
+   * 本地历史控件只在翻看历史或刚滑动时显示。程序接管滚动时，改用右侧胶囊。
    */
   const scrollbar = attachTerminalScrollbar(host.parentElement ?? host, {
     metrics: () => {
@@ -391,10 +405,11 @@ export function mountTerminal(
       revealed: hasHistory && (revealed || scrollbar.dragging()),
       atTop: buffer.viewportY === 0,
       program,
+      canJump: hasHistory || !!jumpKeys(program),
     }
     scrollbar.update(state.reading || state.revealed)
     // 输出刷新时 onWriteParsed 很频繁，状态没变就不触发 React 更新。
-    const key = `${state.reading}${state.revealed}${state.atTop}${program}`
+    const key = `${state.reading}${state.revealed}${state.atTop}${program}${state.canJump}`
     if (key === lastScroll) return
     lastScroll = key
     onScroll(state)
@@ -469,8 +484,8 @@ export function mountTerminal(
       terminal.options.fontSize = size
       scheduleFit()
     },
-    scrollToBottom: () => terminal.scrollToBottom(),
-    scrollToTop: () => terminal.scrollToTop(),
+    scrollToBottom: () => jump('bottom'),
+    scrollToTop: () => jump('top'),
     scrollProgram: (lines) => sendProgramScroll('wheel', lines),
     pageProgram: (direction) => {
       const mode = getProgramMode()

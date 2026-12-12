@@ -154,14 +154,14 @@ export async function gitBranchStatus(params: Params): Promise<GitBranchStatus> 
   const head = await runGit(root, ['symbolic-ref', '--quiet', 'HEAD'], { readOnly: true, okCodes: [0, 1] })
   const ref = head.stdout.trim()
   const branch = ref ? ref.replace(/^refs\/heads\//, '') : null
-  if (!branch) return { branch, ahead: 0, behind: 0 }
+  if (!branch) return { root, branch, ahead: 0, behind: 0 }
 
   // 只读取当前分支及其跟踪引用，避免访问索引或枚举工作区文件。
   const result = await runGit(root, ['for-each-ref', '--count=1',
     '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)', '--', ref], { readOnly: true })
   const [matched, upstream, tracking] = result.stdout.trimEnd().split('\0')
-  if (matched !== ref || !upstream) return { branch, ahead: 0, behind: 0 }
-  return { branch, upstream, ahead: Number(/\bahead (\d+)/.exec(tracking ?? '')?.[1] ?? 0),
+  if (matched !== ref || !upstream) return { root, branch, ahead: 0, behind: 0 }
+  return { root, branch, upstream, ahead: Number(/\bahead (\d+)/.exec(tracking ?? '')?.[1] ?? 0),
     behind: Number(/\bbehind (\d+)/.exec(tracking ?? '')?.[1] ?? 0) }
 }
 

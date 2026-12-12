@@ -93,7 +93,7 @@ describe('请求体解析', () => {
       .toEqual({ name: 'Notification', notificationType: 'permission_prompt' })
     expect(parseClaudeHookBody('SessionEnd', '{"reason":"clear"}', true)).toEqual({ name: 'SessionEnd', reason: 'clear' })
     expect(parseClaudeHookBody('SessionStart', '{"session_id":"s2","source":"clear","model":"m"}', true))
-      .toEqual({ name: 'SessionStart', source: 'clear', sessionId: 's2' })
+      .toEqual({ name: 'SessionStart', source: 'clear', sessionId: 's2', model: 'm' })
   })
 })
 

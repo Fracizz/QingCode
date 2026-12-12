@@ -12,6 +12,8 @@ export type TerminalChatRpc = {
   input(params: TerminalChatInputParams): Promise<TerminalChatInputResult>
 }
 export type TerminalChatState = {
+  model?: string
+  modelIds?: boolean
   items: ItemView[]
   loading: boolean
   hasEarlier: boolean
@@ -107,7 +109,7 @@ export function createTerminalChat(
       const ready = page.writable && !!lines && (working || claudePrompt(lines) === '')
       const notice = !blocked && !state.sending && !ready ? t('请到终端检查提示或未发送的输入。')
         : page.unavailable ? t('尚未读到会话记录，可在终端查看实时输出。') : null
-      update({ items, loading: false, hasEarlier: !!before, working, blocked, writable: ready && !blocked, error: actionError, notice })
+      update({ items, model: page.model, modelIds: page.modelIds, loading: false, hasEarlier: !!before, working, blocked, writable: ready && !blocked, error: actionError, notice })
     } catch {
       latest = undefined
       update({ loading: false, writable: false, error: t('读取终端聊天失败，正在重试。') })
@@ -130,7 +132,7 @@ export function createTerminalChat(
   async function submit(text: string, images: string[], stop: boolean) {
     if (disposed || !visible || state.sending || !state.writable || state.working !== stop) return false
     if (!stop && !text.trim() && !images.length) return false
-    const command = !stop && !images.length && isTerminalChatCommand(text.trim())
+    const command = !stop && !images.length && isTerminalChatCommand(text.trim(), !!state.modelIds)
     if (command) text = text.trim()
     if (!stop && !command && /^[!/]/u.test(text.trimStart())) {
       actionError = t('请在终端中输入命令。')

@@ -5,14 +5,17 @@ import { expect, it, vi } from 'vitest'
 import { appendImageNote, applyBackgroundTaskList, applyNotification, applyServerRequest, CodexRpc, emptyState, parseAsyncQuestionReply, parseAsyncQuestions, pendingSteerItem, type ItemView, type ServerNotification, type Thread, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { getAccessSelection, rememberAccessMode } from '../features/access/accessModel'
+import { useGit } from '../features/git'
 import { useSettings } from '../features/settings/settingsStore'
 import { subscribeOpen } from '../features/workspace/openers'
 import * as attachmentIo from '../lib/attachmentIo'
+import * as backend from '../lib/backend'
 import { sessionKey } from '../lib/agents'
 import * as clipboard from '../lib/clipboard'
 import { BackendCodexTransport } from '../lib/codexTransport'
 import { browserPreviewScope } from '../store/browserPreview'
 import { currentChatKey, pendingSendKey, useCodex } from '../store/codex'
+import { threadListKey } from '../store/codexState'
 import { useDock } from '../store/dock'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
@@ -27,6 +30,56 @@ import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/bro
 import { AGENT_CAPABILITIES } from '@qn/codex-client'
 // Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
 ;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
+
+it('主聊底栏跟随 Claude、Codex 和 pi 各自的 Git 工作树', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const git = useGit.getState()
+  const targetId = 'local'
+  const cwd = '/base-project'
+  const agents = ['claude', 'codex', 'pi'] as const
+  const threads = agents.map((agent) => ({
+    agent, id: 'session', title: agent, preview: '', cwd: `/worktrees/${agent}/src`, updatedAt: 0,
+  }))
+  const call = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
+    if (params && 'method' in params && params.method === 'git.branchStatus') {
+      const thread = threads.find((item) => item.cwd === (params.params as { cwd: string }).cwd)
+      if (thread) return { root: `/worktrees/${thread.agent}`, branch: `feature/${thread.agent}`, ahead: 0, behind: 0 }
+    }
+    throw new backend.BackendCallError('not_repo', '不是 Git 仓库')
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentThreadId: 'session', currentAgent: 'claude',
+      threadLists: { [threadListKey({ targetId, cwd })]: { targetId, cwd, threads, loading: false, error: null } } })
+    useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: targetId, state: 'ready' } } })
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    for (const thread of threads) {
+      await act(() => useCodex.setState({ currentAgent: thread.agent }))
+      expect(call).toHaveBeenCalledWith('server.req', { targetId, method: 'git.branchStatus', params: { cwd: thread.cwd } })
+      const directory = host.querySelector('[data-qn-tip^="Git 工作区"]')
+      expect(directory?.getAttribute('data-qn-tip')).toBe(`Git 工作区\n/worktrees/${thread.agent}`)
+      expect(directory?.parentElement?.textContent).toContain(`feature/${thread.agent}`)
+    }
+    await act(() => useCodex.setState({ currentThreadId: 'ordinary-directory' }))
+    expect(host.querySelector('[data-qn-tip^="Git 工作区"]')).toBeNull()
+    expect(host.querySelector('[data-qn-tip="/base-project"]')).not.toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    call.mockRestore()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useGit.setState(git, true)
+    vi.unstubAllGlobals()
+  }
+})
 
 it('网页批注在当前主对话草稿中管理截图，由用户发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

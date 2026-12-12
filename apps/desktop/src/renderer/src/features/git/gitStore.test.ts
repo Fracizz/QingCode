@@ -301,10 +301,12 @@ describe('轮询', () => {
       callMock.mockClear()
       await vi.advanceTimersByTimeAsync(5_000)
       expect(calls().map(([, method]) => method)).toEqual(['git.status', 'git.branches'])
+      expect(useGit.getState().repos[repoKey('local', '/repo')]?.branchStatus?.root).toBe('/repo')
       stopPanel()
       callMock.mockClear()
       await vi.advanceTimersByTimeAsync(5_000)
       expect(calls().map(([, method]) => method)).toEqual(['git.branchStatus'])
+      expect(useGit.getState().repos[repoKey('local', '/repo')]?.branchStatus?.root).toBe('/repo')
     } finally {
       stopPanel?.()
       stopBadge()
@@ -317,7 +319,7 @@ describe('轮询', () => {
     await useGit.getState().refreshBranch('legacy', '/repo')
     expect(calls().map(([, method]) => method)).toEqual(['git.branchStatus', 'git.status'])
     expect(useGit.getState().repos[repoKey('legacy', '/repo')]?.branchStatus).toEqual({
-      branch: 'main', ahead: 1, behind: 2,
+      root: '/repo', branch: 'main', ahead: 1, behind: 2,
     })
   })
 

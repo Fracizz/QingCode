@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
+import { toModelOptions } from '../../lib/models'
+import { useModels } from '../../store/models'
 import { useDock } from '../../store/dock'
 import { useComposerShortcuts } from '../composer/shortcuts'
 import { receiveProjectMentions } from '../composer/projectMention'
@@ -255,6 +257,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
   const settings = useSettings.getState().settings
   const entries = useAgentTerminals.getState().entries
   const { shortcuts } = useComposerShortcuts.getState()
+  const { lists } = useModels.getState()
   const { loaded, update } = useSettings.getState()
   const save = vi.fn(async () => {})
   const info: TermInfo = {
@@ -418,8 +421,30 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.send).toHaveBeenLastCalledWith('/compact')
     expect(host.textContent).toContain('终端命令')
     await press('收起终端')
+    await act(() => {
+      useModels.setState({ lists: {
+        'claude:host': { loading: false, error: null, models: toModelOptions([
+          { model: 'sonnet', displayName: 'Sonnet' },
+          { model: 'Gateway/Model-V2[1m]', displayName: '工作模型', resolvedModel: 'claude-custom-v2' },
+          { model: 'hidden', hidden: true },
+          { model: 'bad /logout' },
+        ], 'claude') },
+      } })
+      chat.state?.({ ...state, model: 'claude-custom-v2', modelIds: true })
+    })
+    expect(button('切换模型').textContent).toBe('工作模型')
+    const openModels = () => act(() => button('切换模型').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+    const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    await openModels()
+    expect(menuItems().map((item) => item.textContent)).toEqual(['Sonnet', '工作模型', '在终端中选择模型'])
+    await act(() => menuItems()[1]!.click())
+    expect(chat.send).toHaveBeenLastCalledWith('/model Gateway/Model-V2[1m]')
+    await press('收起终端')
+    await act(() => chat.state?.(state))
+    expect(button('切换模型').textContent).toBe('模型')
     await act(() => button('切换模型').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
-    const model = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Sonnet')
+    expect(menuItems().map((item) => item.textContent)).toEqual(['Sonnet', '在终端中选择模型'])
+    const model = menuItems()[0]
     await act(() => model!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
     await press('收起终端')
@@ -440,6 +465,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await act(() => root.unmount())
     useSettings.setState({ settings, loaded, update })
     useAgentTerminals.setState({ entries })
+    useModels.setState({ lists })
     useComposerShortcuts.setState({ shortcuts })
     host.remove()
     actions.remove()

@@ -1,18 +1,21 @@
 import type { AgentKind, TermInfo } from '@qn/protocol'
 import { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, createTerminalChat, isImagePath, retainDraftAttachments, t, translateMessage, type TerminalChatController, type TerminalChatRpc, type TerminalChatState } from '@qn/codex-client'
-import { ChevronDown, Shield, SquareTerminal } from 'lucide-react'
+import { Check, ChevronDown, Shield, SquareTerminal } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AgentIcon } from '../../components/AgentIcon'
 import { Composer } from '../../components/Composer'
 import { ChatHistoryButton, ChatJumpToBottom } from '../../components/ChatTranscript'
 import { MessageItem, TurnProgress } from '../../components/MessageItem'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { ErrorNote, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { call } from '../../lib/backend'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
-import { agentLabel } from '../../lib/agents'
+import { agentLabel, sessionKey } from '../../lib/agents'
+import { useCodex } from '../../store/codex'
+import { useModels } from '../../store/models'
+import { useSetting } from '../settings/settingsStore'
 import { readImage } from '../../lib/attachmentIo'
 import { attachmentsBlocking, uniqueImageName, type FileAttachment } from '../../lib/attachments'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../../lib/layout'
@@ -139,7 +142,7 @@ export function TerminalChatPane({
 
   const writable = !!(visible && ready && ptyWritable && state?.writable && !state.blocked && !state.sending)
   const pending = attachmentsBlocking(attachments)
-  const unsupported = /^[!/]/u.test(draft.trimStart()) && (attachments.length > 0 || !isTerminalChatCommand(draft.trim()))
+  const unsupported = /^[!/]/u.test(draft.trimStart()) && (attachments.length > 0 || !isTerminalChatCommand(draft.trim(), !!state?.modelIds))
   const canCommand = writable && !state?.working
   const descriptions = {
     model: t('切换模型'), permissions: t('权限设置'), compact: t('压缩对话'), context: t('上下文'),
@@ -229,7 +232,7 @@ export function TerminalChatPane({
 
   const send = async (value: string) => {
     if (!writable || state?.working || pending || submitting.current) return false
-    if (!attachments.length && isTerminalChatCommand(value.trim())) {
+    if (!attachments.length && isTerminalChatCommand(value.trim(), !!state?.modelIds)) {
       if (!await sendCommand(value)) return false
       setDraft((current) => current.text === value ? { ...current, text: '' } : current)
       return true
@@ -325,25 +328,66 @@ export function TerminalChatPane({
             aria-label={t('权限设置')} data-qn-tip={t('权限设置')} disabled={!canCommand} onClick={() => void sendCommand('/permissions')}>
             <Shield size={16} aria-hidden />
           </button>
-          <Menu>
-            <MenuTrigger asChild>
-              <button type="button" className="qn-composer-control inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-ui"
-                aria-label={t('切换模型')} disabled={!canCommand}>
-                {t('模型')}<ChevronDown size={14} aria-hidden />
-              </button>
-            </MenuTrigger>
-            <MenuContent side="top" align="start" className="qn-chat-float">
-              {['Sonnet', 'Opus', 'Haiku'].map((model) => (
-                <MenuItem key={model} onSelect={() => void sendCommand('/model ' + model.toLowerCase())}>{model}</MenuItem>
-              ))}
-              <MenuSeparator />
-              <MenuItem onSelect={() => void sendCommand('/model')}>{t('在终端中选择模型')}</MenuItem>
-            </MenuContent>
-          </Menu></>}
+          <TerminalModelMenu targetId={targetId} disabled={!canCommand} model={state?.model}
+            modelIds={!!state?.modelIds} sendCommand={sendCommand} /></>}
           trailing={state?.sending && <Spinner label={t('正在发送…')} />}
           footer={status}
         />
       </div>
     </div>
+  )
+}
+
+function TerminalModelMenu({ targetId, disabled, model, modelIds, sendCommand }: {
+  targetId: string
+  disabled: boolean
+  model?: string
+  modelIds: boolean
+  sendCommand: (text: string) => Promise<boolean>
+}) {
+  const key = sessionKey(targetId, 'claude')
+  const list = useModels((s) => s.lists[key])
+  const hidden = useSetting((settings) => settings.general.hiddenModels?.claude)
+  const models = list?.models ?? []
+  const selected = models.find((item) => item.model === model) ??
+    models.find((item) => item.model !== 'default' && model && item.resolvedModel === model)
+  const showModel = model && !selected?.hidden && !hidden?.includes(model) && !(selected && hidden?.includes(selected.model))
+  const label = showModel ? translateMessage(selected?.displayName ?? model) : t('模型')
+  const options = models.filter((item) => !item.hidden && !hidden?.includes(item.model) &&
+    isTerminalChatCommand('/model ' + item.model, modelIds))
+
+  // 复用目标连接预取的列表。首次打开或读取失败时补查元数据，不创建 SDK 对话。
+  const load = async () => {
+    if (list?.loading || (models.length && !list?.error)) return
+    if (!await useCodex.getState().ensureOpen(targetId, 'claude')) return
+    const session = useCodex.getState().sessions[key]
+    const store = useModels.getState()
+    if (session?.opened && !store.lists[key]?.loading) await store.load(targetId, 'claude', session.rpc, true)
+  }
+
+  return (
+    <Menu onOpenChange={(open) => { if (open) void load() }}>
+      <MenuTrigger asChild>
+        <button type="button" className="qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2.5 text-ui"
+          aria-label={t('切换模型')} data-qn-tip={showModel ? model : undefined} disabled={disabled}>
+          <span className="truncate">{label}</span><ChevronDown className="shrink-0" size={14} aria-hidden />
+        </button>
+      </MenuTrigger>
+      <MenuContent side="top" align="start" className="qn-chat-float qn-scroll max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] max-w-xs overflow-y-auto">
+        {!models.length && list?.loading && <MenuLabel>{t('正在加载模型…')}</MenuLabel>}
+        {list?.error && <MenuLabel>{t('加载模型列表失败')}</MenuLabel>}
+        {options.length > 0 && <>
+          {modelIds && <MenuLabel>{options[0]?.aliasFallback ? t('模型别名') : t('目标机模型缓存')}</MenuLabel>}
+          {options.map((item) => (
+            <MenuItem key={item.model} hint={selected === item && <Check size={14} aria-hidden />}
+              data-qn-tip={item.resolvedModel ?? item.model} onSelect={() => void sendCommand('/model ' + item.model)}>
+              {translateMessage(item.displayName)}
+            </MenuItem>
+          ))}
+          <MenuSeparator />
+        </>}
+        <MenuItem onSelect={() => void sendCommand('/model')}>{t('在终端中选择模型')}</MenuItem>
+      </MenuContent>
+    </Menu>
   )
 }

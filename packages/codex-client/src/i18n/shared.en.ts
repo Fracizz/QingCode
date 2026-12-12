@@ -1,5 +1,7 @@
 // 键为中文原文，值为英文。
 export default {
+  '模型别名': 'Model aliases',
+  '目标机模型缓存': 'Cached host models',
   '切换模型': 'Switch model',
   '权限设置': 'Permissions',
   '费用': 'Cost',

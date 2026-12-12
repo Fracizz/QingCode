@@ -3,9 +3,11 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { isTerminalModelId } from '@qn/protocol'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../../protocol/src/projectBridge'
 import type { TerminalTranscriptEntry, TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
 import { unifiedDiff } from '../agentToolDiff'
+import { parseLocalCommand } from './localCommand'
 import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
 
 const transcripts = new ClaudeTranscriptPaths()
@@ -265,7 +267,9 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolRe
   return result
 }
 
-function lineEntries(line: TranscriptLine, sessionId: string): TerminalTranscriptEntry[] {
+type TranscriptPage = TerminalTranscriptPage & { reportedModel?: { id: string; at: number } }
+
+function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean): TerminalTranscriptEntry[] {
   if (!line.text) return []
   let row: JsonRecord | undefined
   try { row = record(JSON.parse(line.text)) } catch { return [] }
@@ -275,6 +279,19 @@ function lineEntries(line: TranscriptLine, sessionId: string): TerminalTranscrip
   if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
   const message = record(row.message)
   const content = blocks(message?.content).map(record).filter((block): block is JsonRecord => block !== undefined)
+  // 只读主会话的模型回报，逆向读快照时先遇到的才是最新值。命令请求本身不代表切换成功。
+  if ((!backwards || !page.reportedModel) && row.isMeta !== true && row.isSynthetic !== true) {
+    let model = row.type === 'assistant' ? string(message?.model) : undefined
+    const output = row.type === 'user' && content.length === 1 && content[0]?.type === 'text'
+      ? string(content[0].text) : undefined
+    if (output?.startsWith('<local-command-stdout>') && output.length <= 1024) {
+      const command = parseLocalCommand(output)
+      if (command?.kind === 'output') model = /^Set model to (\S+)$/u.exec(command.text)?.[1]
+    }
+    if (model && isTerminalModelId(model)) {
+      page.reportedModel = { id: model, at: Date.parse(string(row.timestamp) ?? '') || 0 }
+    }
+  }
   if (row.type === 'user') {
     const entries: TerminalTranscriptEntry[] = []
     const resultBlocks = content.filter((block) => block.type === 'tool_result')
@@ -315,7 +332,8 @@ function lineEntries(line: TranscriptLine, sessionId: string): TerminalTranscrip
 
 async function readPage(
   file: FileHandle, identity: string, sessionId: string, stats: Stats, direction?: Direction, cursor?: Cursor,
-): Promise<TerminalTranscriptPage> {
+): Promise<TranscriptPage> {
+  const page: TranscriptPage = { entries: [] }
   const backwards = direction !== 'after'
   const rows: TerminalTranscriptEntry[][] = []
   let count = 0
@@ -326,7 +344,7 @@ async function readPage(
   let atEnd = true
   let index = cursor?.index
   for await (const line of transcriptLines(file, start, stats.size, backwards)) {
-    const entries = lineEntries(line, sessionId)
+    const entries = lineEntries(line, sessionId, page, backwards)
     const row: TerminalTranscriptEntry[] = []
     // 一行可能包含多个内容块。到达分页上限时保留行内位置。
     const first = backwards ? 0 : index ?? 0
@@ -355,7 +373,8 @@ async function readPage(
       break
     }
   }
-  const page: TerminalTranscriptPage = { entries: (backwards ? rows.reverse() : rows).flat() }
+  page.entries = (backwards ? rows.reverse() : rows).flat()
+  if (direction === 'before') delete page.reportedModel
   if (backwards && newest.offset > 0 && oldest.offset > 0) page.before = await writeCursor(file, identity, 'before', oldest, stats)
   if (direction !== 'before') page.after = await writeCursor(file, identity, 'after', newest, stats, atEnd)
   return page
@@ -363,7 +382,7 @@ async function readPage(
 
 export async function readTerminalTranscript(
   sessionId: string, configDir?: string, cursor?: { before?: string; after?: string },
-): Promise<TerminalTranscriptPage> {
+): Promise<TranscriptPage> {
   if (typeof sessionId !== 'string' || sessionId.length !== 36 || !isClaudeSessionId(sessionId)) return unavailable()
   const config = path.resolve(configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'))
   const file = await transcripts.resolve(sessionId, config)

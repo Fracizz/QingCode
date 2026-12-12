@@ -145,8 +145,8 @@ export function startGitPolling(targetId: string, cwd: string, view: PollingView
   }
 }
 
-function branchFields({ branch, upstream, ahead, behind }: GitBranchStatus): GitBranchStatus {
-  return { branch, upstream, ahead, behind }
+function branchFields({ root, branch, upstream, ahead, behind }: GitStatusResult): GitBranchStatus {
+  return { root, branch, upstream, ahead, behind }
 }
 
 async function readBranch(targetId: string, cwd: string): Promise<GitBranchStatus> {
@@ -209,6 +209,8 @@ export const useGit = create<GitStore>((set, get) => {
         let branchStatus: GitBranchStatus | null
         try {
           branchStatus = await readBranch(targetId, cwd)
+          // 旧版轻量接口省略根目录时，沿用 Git 面板已查到的根目录。
+          if (!branchStatus.root && previousStatus) branchStatus = { ...branchStatus, root: previousStatus.root }
         } catch (err) {
           const { code } = describeGitError(err)
           if (code !== 'not_repo' && code !== 'git_missing') return

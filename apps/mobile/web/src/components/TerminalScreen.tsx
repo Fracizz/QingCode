@@ -74,7 +74,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [font, setFont] = useState(readTerminalFont)
   const [extra, setExtra] = useState<'keys' | 'font' | 'keySettings' | null>(null)
   const [preferredKeys, setPreferredKeys] = useState(() => readTerminalQuickKeys() ?? quickKeys().map(([name]) => name))
-  const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false, program: null })
+  const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false, program: null, canJump: false })
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
@@ -390,6 +390,14 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
             </div>}
           </footer>
           {!chatVisible && extra === 'keys' && <Dialog title={t('更多终端快捷键')} onClose={() => setExtra(null)}>
+            {scroll.canJump && <div className="qn-terminal-jump-keys">
+              <Button disabled={!scroll.program && scroll.atTop} onClick={() => { controls.current?.scrollToTop(); setExtra(null) }}>
+                <ArrowUpToLine size={17} aria-hidden />{t('一键到顶')}
+              </Button>
+              <Button disabled={!scroll.program && !scroll.reading} onClick={() => { controls.current?.scrollToBottom(); setExtra(null) }}>
+                <ArrowDownToLine size={17} aria-hidden />{t('一键到底')}
+              </Button>
+            </div>}
             <div className="qn-terminal-extra-keys">
               {keys.map(([name, value, label = name]) => (
                 <Button key={name} aria-label={t('发送 {key}', { key: label })} disabled={!status.writable}

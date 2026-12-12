@@ -133,6 +133,8 @@ export type GitFileStatus = {
 }
 
 export type GitBranchStatus = {
+  /** 当前 Git 工作树的根目录。旧版轻量状态接口可能省略。 */
+  root?: string
   /** detached 时为 null */
   branch: string | null
   upstream?: string

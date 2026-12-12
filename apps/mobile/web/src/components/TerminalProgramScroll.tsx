@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { programScrollRate, type ProgramScrollMode } from './terminalScrollInput'
 import { Button } from './ui'
 
-// 大滑块的可见行程较短，仍让手指拖满 24px 才达到最高速度。
+// 滚速取决于手指位移，与胶囊的反馈行程分开。
 const FULL_SPEED_DISTANCE = 24
 
 export function TerminalProgramScroll({ mode, scroll, page }: {
@@ -12,7 +12,7 @@ export function TerminalProgramScroll({ mode, scroll, page }: {
   scroll: (lines: number) => void
   page: (direction: -1 | 1) => void
 }) {
-  const thumb = useRef<HTMLDivElement>(null)
+  const capsule = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; y: number; travel: number; ratio: number } | null>(null)
   const [offset, setOffset] = useState(0)
   const [dragging, setDragging] = useState(false)
@@ -34,9 +34,9 @@ export function TerminalProgramScroll({ mode, scroll, page }: {
   }, [dragging, scroll])
 
   const start = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || drag.current || !thumb.current) return
-    const travel = (event.currentTarget.clientHeight - thumb.current.offsetHeight) / 2
-    if (travel <= 0) return
+    const bar = capsule.current
+    if (event.button !== 0 || drag.current || !bar?.parentElement) return
+    const travel = Math.min(10, Math.max(0, (bar.parentElement.clientHeight - bar.offsetHeight) / 2))
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     drag.current = { id: event.pointerId, y: event.clientY, travel, ratio: 0 }
@@ -56,12 +56,11 @@ export function TerminalProgramScroll({ mode, scroll, page }: {
     setDragging(false)
   }
 
-  return <div className="qn-terminal-program-scroll" data-mode={mode} role="group" aria-label={t('滚动终端输出')}>
+  return <div ref={capsule} className="qn-terminal-program-scroll" data-mode={mode} data-dragging={dragging || undefined}
+    style={{ transform: `translateY(calc(-50% + ${offset}px))` }} role="group" aria-label={t('滚动终端输出')}>
     <Button aria-label={t('向上翻一页')} onClick={() => page(-1)}><ChevronUp size={18} aria-hidden /></Button>
-    {mode === 'wheel' && <div className="qn-terminal-program-track" data-dragging={dragging || undefined} aria-hidden="true"
-      onPointerDown={start} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}>
-      <div ref={thumb} className="qn-terminal-program-thumb" style={{ transform: `translateY(${offset}px)` }} />
-    </div>}
+    {mode === 'wheel' && <div className="qn-terminal-program-track" aria-hidden="true"
+      onPointerDown={start} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} />}
     <Button aria-label={t('向下翻一页')} onClick={() => page(1)}><ChevronDown size={18} aria-hidden /></Button>
   </div>
 }

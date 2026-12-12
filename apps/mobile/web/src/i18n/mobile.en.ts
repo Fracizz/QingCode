@@ -887,6 +887,8 @@ export default {
   '暂无终端输出': 'No terminal output',
   '终端快捷键': 'Terminal keys',
   '更多终端快捷键': 'More terminal keys',
+  '一键到顶': 'Jump to top',
+  '一键到底': 'Jump to bottom',
   '设置常用快捷键': 'Customize quick keys',
   '恢复默认快捷键': 'Restore default quick keys',
   '终端字号': 'Terminal font size',

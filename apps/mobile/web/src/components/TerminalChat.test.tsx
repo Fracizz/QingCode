@@ -148,6 +148,9 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   expect(screen()).toEqual(['2', '3', '4'])
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
   expect(host.querySelector('.qn-terminal-chat strong')?.textContent).toBe('一条回复')
+  expect(button('切换模型').textContent).toBe('模型')
+  await act(() => publish({ ...state, model: 'claude-custom-v2' }))
+  expect(button('切换模型').textContent).toBe('claude-custom-v2')
 
   await act(() => {
     editMessage('原会话草稿')

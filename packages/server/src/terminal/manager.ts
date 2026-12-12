@@ -397,10 +397,11 @@ export class TerminalManager {
 
   async chatRead(params: TerminalChatReadParams): Promise<TerminalChatReadResult> {
     const { term, chat } = this.chatTarget(params)
-    const page = await readTerminalTranscript(params.sessionId, chat.configDir, params)
+    const { reportedModel, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
-    return { ...page, status: this.status(term), writable: current.writable, revision: chat.revision, submitted: chat.submitted }
+    return { ...page, model: chat.currentModel(reportedModel), modelIds: true,
+      status: this.status(term), writable: current.writable, revision: chat.revision, submitted: chat.submitted }
   }
 
   chatInput(params: TerminalChatInputParams) {

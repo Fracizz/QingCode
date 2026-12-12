@@ -65,6 +65,26 @@ describe('终端聊天', () => {
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['command', 'submit', 'command'])
     chat.dispose()
   })
+  it('新服务按原样发送模型 ID，旧服务保留原生命令，等待会话回报再更新模型', async () => {
+    vi.useFakeTimers()
+    const { chat, page, state, input } = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    const command = '/model Gateway/Model-V2[1m]'
+    expect(await chat.send(command)).toBe(false)
+    expect(input).not.toHaveBeenCalled()
+    page.modelIds = true
+    page.model = 'sonnet'
+    await vi.advanceTimersByTimeAsync(1200)
+    const sent = chat.send(command)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls[0]?.[0].text).toBe(command)
+    expect(state().model).toBe('sonnet')
+    page.model = 'Gateway/Model-V2[1m]'
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().model).toBe(page.model)
+    chat.dispose()
+  })
   it('审批、认证命令和未发送的终端内容不允许写入', async () => {
     vi.useFakeTimers()
     const { chat, input, page, show } = fixture()

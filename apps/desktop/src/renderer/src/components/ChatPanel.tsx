@@ -17,6 +17,7 @@ import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
+import { threadCwd } from '../store/codexState'
 import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
 import { toolPanelLayout, useDock } from '../store/dock'
 import { useProjects } from '../store/projects'
@@ -137,6 +138,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const openSideChat = useCodex((s) => s.openSideChat)
   const currentCwd = useCodex((s) => s.currentCwd)
+  const statusCwd = useCodex((s) => s.currentTargetId && s.currentThreadId
+    ? threadCwd(s, s.currentTargetId, s.currentAgent, s.currentThreadId) : s.currentCwd)
   const selectedProjectId = useProjects((s) => s.selectedId)
   const projects = useProjects((s) => s.projects)
   const chatWidth = useUi((s) => s.chatWidth)
@@ -490,7 +493,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <TargetStatusItems targetId={currentTargetId} project={project} active={visible} cliUpdates />
+            <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { isTerminalChatCommand } from '@qn/protocol'
+import { isTerminalChatCommand, isTerminalModelId } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -47,12 +47,19 @@ export class ClaudeTerminalChat {
   submitted?: string
   private pending?: string
   confirmed?: string
+  private model?: { id: string; at: number }
   ended = false
   private tail = ''
   private owner?: string
   private command = false
 
   constructor(readonly configDir?: string) {}
+
+  // 恢复旧会话时，历史回复不能盖过 SessionStart。翻页和另一端滞后的增量也不能回退模型。
+  currentModel(reported?: { id: string; at: number }): string | undefined {
+    if (reported && (!this.model || reported.at >= this.model.at)) this.model = reported
+    return this.model?.id
+  }
 
   invalidate(): void {
     this.pending = undefined
@@ -78,6 +85,10 @@ export class ClaudeTerminalChat {
 
   hook(event: ClaudeHookEvent): void {
     if (this.ended || event.agentId) return
+    if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
+    if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
+      this.model = { id: event.model, at: Date.now() }
+    }
     if (event.name === 'SessionEnd') {
       this.confirmed = undefined
       if (event.reason !== 'clear' && event.reason !== 'resume') this.ended = true
