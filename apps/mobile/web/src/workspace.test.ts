@@ -4,7 +4,7 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -129,7 +129,7 @@ describe('移动工作台', () => {
     }
   })
 
-  it('按配对电脑迁移旧的活动优先选择，并保存最近更新或固定顺序', async () => {
+  it('重开后按配对电脑恢复排序模式和最后应用的活动顺序', async () => {
     const gateway = createGateway()
     const app = useApp.getState()
     const workspace = useWorkspace.getState()
@@ -142,28 +142,45 @@ describe('移动工作台', () => {
     }))
     setGateway(gateway)
     useApp.setState({ connections: [first, second], activeId: first.id, eventsConnected: false })
-    useWorkspace.setState({ sortByRecentUpdate: {} })
+    useWorkspace.setState({ sortByRecentUpdate: {}, recentProjectRecency: {} })
     let stop = startWorkspaceObserver()
     const sortOptions = () => useWorkspace.getState().sortByRecentUpdate
+    const appliedOrder = () => useWorkspace.getState().recentProjectRecency
+    const firstOrder = new Map([[workspaceProjectKey(laptop), 20], [workspaceProjectKey(remote), 10]])
+    const secondOrder = new Map([[workspaceProjectKey(laptop), 1], [workspaceProjectKey(remote), 8]])
     const reopen = () => {
       stop()
-      useWorkspace.setState({ sortByRecentUpdate: {} })
+      useWorkspace.setState({ sortByRecentUpdate: {}, recentProjectRecency: {} })
       stop = startWorkspaceObserver()
     }
     try {
       await vi.waitFor(() => expect(sortOptions()).toEqual({ [first.id]: true, [second.id]: true }))
+      refreshWorkspaceProjectOrder(first.id, firstOrder)
+      useApp.setState({ activeId: second.id })
+      refreshWorkspaceProjectOrder(second.id, secondOrder)
+      await vi.waitFor(async () => {
+        const saved = JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
+        expect(saved[first.id]?.recentProjectRecency).toEqual([...firstOrder])
+        expect(saved[second.id]?.recentProjectRecency).toEqual([...secondOrder])
+        expect(saved[first.id].activityPriority).toBeUndefined()
+      })
+      reopen()
+      await vi.waitFor(() => expect(appliedOrder()).toEqual({ [first.id]: firstOrder, [second.id]: secondOrder }))
 
       // 启动时旧快照还在读取，用户此时切回固定顺序应以新选择为准。
+      useApp.setState({ activeId: first.id })
       reopen()
       setWorkspaceSortByRecentUpdate(first.id, false)
       await vi.waitFor(async () => {
         const saved = JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
         expect(saved[first.id]?.sortByRecentUpdate).toBe(false)
         expect(saved[second.id]?.sortByRecentUpdate).toBe(true)
-        expect(saved[first.id].activityPriority).toBeUndefined()
+        expect(saved[first.id].recentProjectRecency).toBeUndefined()
       })
       reopen()
       await vi.waitFor(() => expect(sortOptions()).toEqual({ [first.id]: false, [second.id]: true }))
+      expect(appliedOrder()[first.id]).toBeUndefined()
+      expect(appliedOrder()[second.id]).toEqual(secondOrder)
     } finally {
       stop()
       useApp.setState(app)

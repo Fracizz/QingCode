@@ -37,6 +37,7 @@ type SavedWorkspace = {
   projects?: unknown
   preferences?: unknown
   sortByRecentUpdate?: unknown
+  recentProjectRecency?: unknown
   activityPriority?: unknown
 }
 
@@ -62,7 +63,7 @@ type WorkspaceState = {
   preferences: Record<string, WorkspacePreferences>
   /** false 表示已选固定顺序，启动时读取的旧缓存不能覆盖这次选择。 */
   sortByRecentUpdate: Partial<Record<string, boolean>>
-  /** 返回工作台时沿用上一次应用的排序，每台配对电脑独立保存于内存。 */
+  /** 返回工作台或重开应用时沿用上一次应用的排序，按配对电脑保存在本机。 */
   recentProjectRecency: Partial<Record<string, ReadonlyMap<string, number>>>
   loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean; targetsReady?: Promise<void> }) => Promise<void>
 }
@@ -73,6 +74,17 @@ const isThread = (row: unknown): row is WorkspaceThread => {
   return typeof value.id === 'string' && typeof value.targetId === 'string' && typeof value.projectId === 'string'
     && typeof value.cwd === 'string' && typeof value.title === 'string' && typeof value.preview === 'string' && typeof value.updatedAt === 'number'
     && (value.agent === 'codex' || value.agent === 'claude' || value.agent === 'pi')
+}
+
+function parseProjectRecency(raw: unknown): ReadonlyMap<string, number> | undefined {
+  if (!Array.isArray(raw)) return
+  const entries = new Map<string, number>()
+  for (const entry of raw) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue
+    const [key, time] = entry
+    if (typeof key === 'string' && typeof time === 'number' && Number.isFinite(time)) entries.set(key, time)
+  }
+  return entries.size ? entries : undefined
 }
 
 function mergeThreads(
@@ -119,17 +131,19 @@ function persistWorkspace() {
   // 先合并旧缓存，避免启动阶段的第一次刷新覆盖其他电脑的历史。
   storageWrites = storageWrites.then(async () => {
     await read
-    const { projects, threads, preferences, sortByRecentUpdate } = useWorkspace.getState()
+    const { projects, threads, preferences, sortByRecentUpdate, recentProjectRecency } = useWorkspace.getState()
     const fingerprints = new Map(useApp.getState().connections.map(({ id, fp }) => [id, fp]))
     const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences), ...Object.keys(sortByRecentUpdate)])
     const stored = Object.fromEntries([...desktops].map((id) => {
       const rows = threads[id] ?? []
+      const recency = recentProjectRecency[id]
       return [id, {
         fingerprint: fingerprints.get(id),
         projects: projects[id]?.items ?? projectsFromThreads(rows),
         threads: rows.map(({ activity: _activity, ...thread }) => ({ ...thread, preview: '' })),
         preferences: preferences[id],
         sortByRecentUpdate: sortByRecentUpdate[id],
+        ...(sortByRecentUpdate[id] && recency ? { recentProjectRecency: [...recency] } : {}),
       }]
     }))
     await gateway.storageSet(STORE_KEY, JSON.stringify(stored))
@@ -219,6 +233,7 @@ export function refreshWorkspaceProjectOrder(desktopId: string, latest?: Readonl
     projects[desktopId]?.items ?? [],
   )
   useWorkspace.setState(({ recentProjectRecency }) => ({ recentProjectRecency: { ...recentProjectRecency, [desktopId]: recency } }))
+  persistWorkspace()
 }
 
 function changePreferences(desktopId: string, change: (current: WorkspacePreferences) => WorkspacePreferences): void {
@@ -330,6 +345,7 @@ export function startWorkspaceObserver(): () => void {
       const projects = { ...state.projects }
       const preferences = { ...state.preferences }
       const sortByRecentUpdate = { ...state.sortByRecentUpdate }
+      const recentProjectRecency = { ...state.recentProjectRecency }
       for (const [id, entry] of Object.entries(parseStoredRecord(raw))) {
         if (removedDesktops.has(id)) continue
         const snapshot = entry as SavedWorkspace | null
@@ -344,6 +360,7 @@ export function startWorkspaceObserver(): () => void {
           if (typeof snapshot?.sortByRecentUpdate === 'boolean') sortByRecentUpdate[id] = snapshot.sortByRecentUpdate
           // 旧版保存的是活动快照，迁移选项后直接以会话更新时间排序。
           else if (Array.isArray(snapshot?.activityPriority)) sortByRecentUpdate[id] = true
+          if (sortByRecentUpdate[id]) recentProjectRecency[id] = parseProjectRecency(snapshot?.recentProjectRecency)
         }
         const rows = Array.isArray(entry) ? entry : snapshot?.threads
         if (!Array.isArray(rows)) continue
@@ -362,7 +379,7 @@ export function startWorkspaceObserver(): () => void {
           projects[id] = { ...(projects[id] ?? defaultProjects), items: [...items.values()] }
         }
       }
-      return { threads, projects, preferences, sortByRecentUpdate }
+      return { threads, projects, preferences, sortByRecentUpdate, recentProjectRecency }
     })
     if (pruned) persistWorkspace()
   }).catch(() => undefined)

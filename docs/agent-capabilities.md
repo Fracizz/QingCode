@@ -21,7 +21,7 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 
 ### 新增或修改能力
 
-1. 对照 Codex 官方 app-server 协议、Claude 官方 CLI/SDK 文档和 pi 随安装包提供的 RPC 文档，核对公开接口、最低支持版本及运行时条件。未开放的能力保持 `false`。
+1. 对照 Codex 官方 app-server 协议、Claude 官方 CLI/SDK 文档和 pi 随安装包提供的 RPC 文档，核对交互接口、最低支持版本及运行时条件。只读数据来源按[适配规范 §2](agent-adapters.md#2-允许的接入方式白名单)核对。未接入的能力保持 `false`。
 2. 在桥里实现方法；不支持的方法返回 `-32601`。
 3. 改 `AGENT_CAPABILITIES`。`packages/server/src/agentCapabilities.test.ts` 会核对 pi 的声明与实现。
 4. 界面按能力决定入口是否可用，不新增 `agent === 'xxx'` 判断。
