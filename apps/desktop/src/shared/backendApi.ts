@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentConversationMode, AgentInstallSource, DelegationTask, ManagedGitWorktree, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, ScheduleAccessMode, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 import type { TerminalShortcutBar } from './terminalShortcuts'
@@ -16,137 +16,6 @@ export type SshAuth =
 
 /** 对话可以通过该 SSH 连接管理电脑项目；空目录范围时只登记，信任仍由电脑确认。 */
 export type AgentProjectAccess = { enabled: boolean; trustRoot?: string }
-
-export type DelegationWorker = {
-  targetId: string
-  agents: AgentKind[]
-  /** 每种 Agent 的访问档位，缺省按 defaultScheduleAccess。 */
-  access?: Partial<Record<AgentKind, ScheduleAccessMode>>
-}
-
-export type DelegationSettings = {
-  enabled: boolean
-  coordinators: string[]
-  workers: DelegationWorker[]
-  maxRunning: number
-  /** 用户允许 Agent 使用已连接目标上的受信任项目，并确认默认访问档位。 */
-  useConnectedTargets?: boolean
-  /** 允许主控 Agent 代批执行方的工具审批（T55 §12.5）；缺省关闭，开启须确认。 */
-  coordinatorApprovals?: boolean
-  /** 允许主控 Agent 在执行机运行命令（T56）；缺省关闭。 */
-  remoteExec?: boolean
-}
-
-export type DelegatedTask = DelegationTask & {
-  originTargetId: string
-  originThreadId?: string
-  originTerminalId?: string
-  originAgent?: AgentKind
-  workerTargetId: string
-  /** 桌面发起任务的时间，用于固定执行方顺序。旧记录可回退到 createdAt。 */
-  dispatchedAt?: number
-  /** 桌面向执行方提交初始运行请求时选用的连接。 */
-  dispatchRoute?: DelegationDispatchRoute
-  prompt: string
-  /** Agent 派发时给出的短任务名；缺省由界面从 prompt 第一行推出。 */
-  title?: string
-  /** 用户在界面派发时为 'user'；缺省为 Agent 经 CLI 派发。 */
-  initiator?: 'user'
-  /** 发起方项目目录（界面派发必填），用于应用补丁。 */
-  originCwd?: string
-  /** 采纳时写回执行机的这个分支。 */
-  workerBranch?: string
-  /** 同一次多选派发的任务共用。 */
-  groupId?: string
-  /** 最近一次应用改动的记录。 */
-  applied?: { mode: DelegationApplyMode; at: number; branch?: string; path?: string }
-  /** 主控代批过的审批次数，界面据此标注；明细不落盘正文。 */
-  coordinatorApproved?: number
-  /** 用户在看板上关闭的时间：只从看板、托盘和侧栏隐藏，不动执行方的工作区。 */
-  dismissed?: number
-  /** 用户在桌面看板上忽略了当前提醒。 */
-  attentionIgnored?: true
-}
-
-/** T55 §12：派发对话框里一个可选执行方。 */
-export type DelegationCandidate = {
-  targetId: string
-  name: string
-  ready: boolean
-  /** 与发起方是同一目标 */
-  self: boolean
-  /** 设置允许且目标上未停用的 Agent */
-  agents: { agent: AgentKind; access: ScheduleAccessMode }[]
-  /** 执行方上对应的项目目录：同目标即源目录；跨目标按 Git 远端匹配受信任项目，并映射子目录。 */
-  mirror?: { path: string; projectName: string; match: 'same' | 'remote'; git: boolean }
-  /** 自动基线：发起方 HEAD；present=false 时派发会先经桌面传 bundle。 */
-  base?: { sha: string; branch: string | null; present: boolean }
-  problem?: 'offline' | 'no_mirror' | 'no_agents' | 'not_git'
-  projects?: { name: string; path: string; git?: boolean }[]
-}
-
-/**
- * 「交给当前对话安排」前登记用户为每个执行方确认的访问档位，主控随后派发时按次取用。
- * 档位只给这一次安排的发起会话（普通对话 originThreadId 或 Agent 终端 originTerminalId，二选一），
- * 同一连接上的其他对话或终端拿不到。
- */
-export type DelegationGrantParams = {
-  originTargetId: string
-  originThreadId?: string
-  originTerminalId?: string
-  workers: { targetId: string; agent: AgentKind; access: ScheduleAccessMode }[]
-  fullAccessAcknowledged?: boolean
-}
-
-/** 「交给当前对话安排」用独立工作区时，先把基线提交传到各执行方，主控派发时按这个提交建工作区。 */
-export type DelegationBaseParams = {
-  originTargetId: string
-  originCwd: string
-  /** 缺省为发起方 HEAD */
-  base?: string
-  workers: { targetId: string; agent: AgentKind; cwd: string }[]
-}
-
-export type DelegationStartParams = {
-  originTargetId: string
-  originCwd: string
-  originThreadId?: string
-  originTerminalId?: string
-  prompt: string
-  /** 1–4 个；cwd 缺省用候选的 mirror.path */
-  /** label 为执行方在任务分工里的称呼，缺省用连接名。 */
-  /** model / effort 缺省跟随执行方 Agent 配置；effort 只在指定 model 时生效。 */
-  /** images 为对话框附图在该执行方机器上的绝对路径（由桌面先写到执行方项目的 .qingcode/terminal-paste/ 下）。 */
-  workers: { targetId: string; agent: AgentKind; cwd?: string; access?: ScheduleAccessMode; label?: string; model?: string; effort?: string; serviceTier?: string; images?: string[] }[]
-  fullAccessAcknowledged?: boolean
-  mode: 'worker' | 'worktree' | 'shared'
-  /** 仅 worktree 模式；缺省为发起方 HEAD */
-  base?: string
-}
-
-export type DelegationReviewFile = {
-  path: string
-  oldPath?: string
-  status: 'added' | 'modified' | 'deleted' | 'renamed'
-  binary: boolean
-  additions: number
-  deletions: number
-  /** 该文件的统一 diff 文本（含 diff --git 头）；二进制文件只有头部 */
-  diff: string
-}
-
-export type DelegationReview = { base: string; head: string; files: DelegationReviewFile[]; truncated?: true; revision?: string }
-
-export type DelegationApplyMode = 'branch' | 'current' | 'worker'
-
-export type DelegationApplyResult = {
-  mode: DelegationApplyMode
-  files: number
-  /** 3-way 合并留下冲突标记的文件 */
-  conflicts: string[]
-  /** mode=branch 时在发起方新建的独立工作区 */
-  worktree?: ManagedGitWorktree
-}
 
 export type SshTargetInput = {
   id?: string
@@ -188,8 +57,6 @@ export type SshDirect = {
   fingerprint: string
   /** 远端授权 id，关闭时用于撤销 */
   grantId: string
-  /** 授权可经直连调用派发方法；旧版开启的授权没有此项，派发改开临时 SSH 通道。 */
-  delegation?: true
 }
 
 export type EnableDirectParams = {
@@ -205,9 +72,6 @@ export type EnableDirectParams = {
   password?: string
   passphrase?: string
 }
-
-/** 派发请求实际走的通道：本机 IPC、TLS 直连（授权带派发权限）或 SSH。 */
-export type DelegationDispatchRoute = 'local' | 'direct' | 'ssh'
 
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
 export type TargetProbe = { os: string; nodeVersion: string }
@@ -476,28 +340,6 @@ export type AppMetrics = {
 }
 
 export interface BackendMethods {
-  'delegation.getSettings': { params: void; result: DelegationSettings }
-  'delegation.saveSettings': { params: DelegationSettings; result: DelegationSettings }
-  'delegation.list': { params: void; result: DelegatedTask[] }
-  'delegation.cleanup': { params: { id: string }; result: void }
-  'delegation.stop': { params: { id: string }; result: void }
-  /** 用户在卡片上答复终端执行方（Claude）的待审批项；转调执行目标 daemon 的 delegation.approve。 */
-  'delegation.decide': { params: { targetId: string; id: string; requestId: string; decision: 'accept' | 'decline' }; result: void }
-  /** 关闭或恢复已结束的任务；只改桌面记录。 */
-  'delegation.dismiss': { params: { id: string; dismissed: boolean }; result: DelegatedTask }
-  /** 忽略或恢复看板上的当前提醒；只改桌面记录。 */
-  'delegation.ignoreAttention': { params: { id: string; attention: string; ignored: boolean }; result: DelegatedTask }
-  'delegation.candidates': { params: { targetId: string; cwd: string }; result: DelegationCandidate[] }
-  'delegation.start': { params: DelegationStartParams; result: DelegatedTask[] }
-  'delegation.grantAccess': { params: DelegationGrantParams; result: void }
-  /** 安排没有送达主控（填入终端或发送失败）时撤回刚登记的档位。 */
-  'delegation.revokeAccess': { params: DelegationGrantParams; result: void }
-  /** 返回实际使用的基线（自动时为发起方 HEAD 的提交号）。 */
-  'delegation.prepareBase': { params: DelegationBaseParams; result: { base: string } }
-  'delegation.terminalGuide': { params: { targetId: string; termId: string }; result: string }
-  'delegation.send': { params: { id: string; prompt: string }; result: DelegatedTask }
-  'delegation.review': { params: { id: string }; result: DelegationReview }
-  'delegation.apply': { params: { id: string; mode: DelegationApplyMode; revision?: string }; result: DelegationApplyResult }
   'plugins.list': { params: void; result: RgPluginInfo[] }
   'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
   'plugins.import': { params: { path: string }; result: RgPluginInfo & { tool: OfflinePluginTool } }
@@ -588,7 +430,6 @@ export type BackendParams<M extends BackendMethod> = BackendMethods[M]['params']
 export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
-  'delegation.changed': { task: DelegatedTask }
   'projects.changed': { targetId: string }
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>

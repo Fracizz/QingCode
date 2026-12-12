@@ -1151,7 +1151,7 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
   }
 })
 
-it('上下文停在执行方工作区时，点击选中项目里的会话先切回本项目再打开', async () => {
+it('上下文停在独立工作区时，点击选中项目里的会话先切回本项目再打开', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
@@ -1161,7 +1161,7 @@ it('上下文停在执行方工作区时，点击选中项目里的会话先切�
     id: 'worker-context-test', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'user', auth: { kind: 'agent' },
   }
   const project: Project = { id: 'qingcode', targetId: target.id, name: 'QingCode', path: '/qingcode', lastOpenedAt: 0, trusted: true }
-  const origin: ThreadSummary = { id: 'origin', agent: 'codex', title: '发起派发的对话', preview: '', cwd: project.path, updatedAt: 1 }
+  const origin: ThreadSummary = { id: 'origin', agent: 'codex', title: '项目内的对话', preview: '', cwd: project.path, updatedAt: 1 }
   useSettings.setState({ settings: { ...originalSettings, agents: { ...originalSettings.agents,
     [target.id]: { codex: { enabled: true, conversationMode: 'chat' } } } } })
   const calls: string[] = []
@@ -1176,7 +1176,7 @@ it('上下文停在执行方工作区时，点击选中项目里的会话先切�
     targetId: target.id, selectedId: project.id, load: vi.fn(async () => undefined), select,
   })
   useTargets.setState({ selectedId: target.id })
-  // 打开过派发执行方：项目仍是选中状态，但会话上下文停在执行方的独立工作区。
+  // 打开过独立工作区里的会话：项目仍是选中状态，但会话上下文停在该工作区。
   useCodex.setState({
     currentTargetId: target.id, currentCwd: '/qingcode/.worktrees/task-1', currentThreadId: 'worker', openingThread: null,
     openThread: open, refreshThreads: vi.fn(async () => undefined),

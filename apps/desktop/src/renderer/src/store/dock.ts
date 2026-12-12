@@ -10,7 +10,7 @@ export type RightPanel = DockTool | 'preview' | 'files' | 'sideChat'
 type PinnablePanel = Exclude<RightPanel, 'sideChat'>
 const PINNABLE_PANELS: readonly PinnablePanel[] = ['preview', 'explorer', 'search', 'git', 'run', 'schedule', 'files']
 /** schedules 是主区的定时任务集中管理页，不显示右侧停靠栏。 */
-export type DockView = 'chat' | 'files' | 'preview' | 'schedules' | 'delegations'
+export type DockView = 'chat' | 'files' | 'preview' | 'schedules'
 
 export type DockPrefs = {
   tool: DockTool | null

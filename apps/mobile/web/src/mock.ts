@@ -438,10 +438,6 @@ export class MockNativePort implements NativePort {
         return { platform: 'linux-x64', source: 'managed' }
       case 'plugins.cancelInstall':
         return { cancelled: false }
-      case 'delegation.list':
-        return []
-      case 'delegation.decide':
-        throw new MockError('not_found', '派发任务不存在')
       case 'mobile.image.preview':
         throw new MockError('not_found', '文件不存在')
       case 'mobile.files.searchCancel':

@@ -2,112 +2,44 @@ import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
-  PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, isAgentKind, parseDelegationBridgeAction, parseProjectBridgeAction,
-  type AgentKind, type ServerMessage,
+  PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, parseProjectBridgeAction, type ServerMessage,
 } from '@qn/protocol'
 import { IpcClient, IpcRequestError } from './client'
-import { AgentHostError } from './agentHost'
 import { resolvePaths } from './paths'
 import { WorkspaceError } from './workspace/index'
-import { gitRoot } from './workspace/git/run'
-import { nativeAgentCwd } from './workspace/paths'
 
 interface Route {
   id: string
   owner: number
   send: (frame: ServerMessage) => void
-  agent?: AgentKind
-}
-
-type TerminalRoute = Pick<Route, 'owner' | 'send'>
-
-export type TerminalDelegationOrigin = {
-  owner: string
-  termId: string
-  scope: string
-  agent: AgentKind
-  cwd: string
-  thread?: string
-  active(): boolean
 }
 
 interface Pending {
-  route: TerminalRoute
+  route: Route
   caller: number
   finish: (reply?: Record<string, unknown>) => void
 }
 
 export class ProjectBridge {
   private readonly routes = new Map<string, Route>()
-  private readonly owners = new Map<number, Map<AgentKind | undefined, Route>>()
-  private readonly terminalRoutes = new Map<string, TerminalRoute>()
-  private readonly terminalOwners = new Map<number, string>()
+  private readonly owners = new Map<number, Route>()
   private readonly pending = new Map<string, Pending>()
 
-  open(owner: number, send: Route['send'], stateDir: string, agent?: AgentKind) {
-    const owned = this.owners.get(owner) ?? new Map<AgentKind | undefined, Route>()
-    let route = owned.get(agent)
+  open(owner: number, send: Route['send'], stateDir: string) {
+    let route = this.owners.get(owner)
     if (!route) {
-      route = { id: randomUUID(), owner, send, agent }
+      route = { id: randomUUID(), owner, send }
       this.routes.set(route.id, route)
-      owned.set(agent, route)
-      this.owners.set(owner, owned)
+      this.owners.set(owner, route)
     }
     // 返回 argv，调用方按目标 shell 转义。路由号只选连接，CLI 还须通过本机 IPC 鉴权。
-    return {
-      argv: [process.execPath, process.argv[1]!, agent ? 'agents' : 'projects', '--state-dir', stateDir, '--route', route.id],
-      shell: process.platform === 'win32' ? 'powershell' : 'posix',
-      ...(agent && process.env.ELECTRON_RUN_AS_NODE === '1' ? { electronAsNode: true } : {}),
-    }
+    return { argv: [process.execPath, process.argv[1]!, 'projects', '--state-dir', stateDir, '--route', route.id],
+      shell: process.platform === 'win32' ? 'powershell' : 'posix' }
   }
 
-  openTerminal(owner: number, send: Route['send'], key: unknown): { terminalDelegation: true } {
-    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) {
-      throw new WorkspaceError('params', '终端派发路由无效。')
-    }
-    if (this.terminalOwner(owner) === key) return { terminalDelegation: true }
-    this.closeTerminalRoute(owner)
-    const previous = this.terminalRoutes.get(key)
-    if (previous) this.closeTerminalRoute(previous.owner)
-    this.terminalRoutes.set(key, { owner, send })
-    this.terminalOwners.set(owner, key)
-    return { terminalDelegation: true }
-  }
-
-  terminalOwner(owner: number): string | undefined {
-    return this.terminalOwners.get(owner)
-  }
-
-  private closeTerminalRoute(owner: number): void {
-    const key = this.terminalOwners.get(owner)
-    if (!key) return
-    const route = this.terminalRoutes.get(key)
-    this.terminalOwners.delete(owner)
-    if (route?.owner !== owner) return
-    this.terminalRoutes.delete(key)
-    for (const pending of this.pending.values()) {
-      if (pending.route === route) pending.finish()
-    }
-  }
-
-  async call(caller: number, params: Record<string, unknown>, resolveTerminal?: (handle: string) => TerminalDelegationOrigin | undefined) {
-    const classic = typeof params.route === 'string' ? this.routes.get(params.route) : undefined
-    const delegation = params.kind === 'delegation'
-    const viaTerminal = params.terminal !== undefined
-    const terminal = delegation && typeof params.terminal === 'string' ? resolveTerminal?.(params.terminal) : undefined
-    if (viaTerminal && (!terminal?.active() || params.route !== undefined || params.thread !== undefined)) {
-      throw new WorkspaceError('params', '终端派发工具已失效，请在已授权的 QingCode Agent 终端中使用。')
-    }
-    const route = terminal ? this.terminalRoutes.get(terminal.owner) : classic
-    const agent = terminal?.agent ?? classic?.agent
-    const action = delegation && isAgentKind(agent) ? parseDelegationBridgeAction(params.action)
-      : !delegation && !agent ? parseProjectBridgeAction(params.action) : undefined
-    const thread = terminal?.thread ?? params.thread
-    if (delegation && thread !== undefined &&
-        (typeof thread !== 'string' || !thread.trim() || thread.length > 4096 || thread.includes('\0'))) {
-      throw new WorkspaceError('params', '主控会话 id 无效。')
-    }
-    if (delegation && (!route || !action)) throw new WorkspaceError('params', '派发工具不可用，请在已授权的对话中重新发起请求。')
+  async call(caller: number, params: Record<string, unknown>) {
+    const route = typeof params.route === 'string' ? this.routes.get(params.route) : undefined
+    const action = parseProjectBridgeAction(params.action)
     if (!route || !action) throw new WorkspaceError('params', '项目工具不可用，请在已授权的对话中重新发起请求。')
     if (this.pending.size >= 32) throw new WorkspaceError('params', '项目工具正忙，请稍后重试。')
     const id = randomUUID()
@@ -119,13 +51,8 @@ export class ProjectBridge {
         resolve(value)
       }
       this.pending.set(id, { route, caller, finish })
-      route.send({ t: 'evt', name: PROJECT_BRIDGE.event, payload: {
-        id, action, ...(delegation ? { kind: 'delegation', agent, thread } : {}),
-        ...(terminal ? { terminal: { id: terminal.termId, scope: terminal.scope, cwd: terminal.cwd } } : {}),
-      } })
+      route.send({ t: 'evt', name: PROJECT_BRIDGE.event, payload: { id, action } })
     })
-    if (terminal && !terminal.active()) throw new AgentHostError('closed', '主控终端或会话已切换。')
-    if (!reply && delegation) throw new AgentHostError('timeout', '电脑未返回派发操作结果，请先查询任务列表。')
     if (!reply) throw new WorkspaceError('params', '电脑未返回项目操作结果，请先查询项目列表。')
     return reply
   }
@@ -137,11 +64,10 @@ export class ProjectBridge {
   }
 
   close(client: number): void {
-    this.closeTerminalRoute(client)
-    const owned = this.owners.get(client)
-    if (owned) {
+    const route = this.owners.get(client)
+    if (route) {
       this.owners.delete(client)
-      for (const route of owned.values()) this.routes.delete(route.id)
+      this.routes.delete(route.id)
     }
     for (const call of this.pending.values()) {
       if (call.route.owner === client || call.caller === client) call.finish()
@@ -160,8 +86,7 @@ function isAbsoluteDirectory(path: string): boolean {
 }
 
 export async function resolveBridgeDirectory(params: Record<string, unknown>) {
-  const { trustRoot } = params
-  const path = params.native === true && typeof params.path === 'string' ? nativeAgentCwd(params.path) : params.path
+  const { path, trustRoot } = params
   if (typeof path !== 'string' || !isAbsoluteDirectory(path) || path !== path.trim()) {
     throw new WorkspaceError('params', '需要目标机上的绝对目录路径。')
   }
@@ -172,8 +97,7 @@ export async function resolveBridgeDirectory(params: Record<string, unknown>) {
   // 用真实项目路径和用户保存的目录边界比较，目录链接不能把信任扩展到边界以外。
   const withinTrustRoot = typeof trustRoot === 'string' && isAbsoluteDirectory(trustRoot) &&
     contained(resolve(trustRoot), resolve(path)) && contained(resolve(trustRoot), actual)
-  const git = params.git === true ? await gitRoot(actual).then(() => true, () => false) : undefined
-  return { path: actual, windows: process.platform === 'win32', withinTrustRoot, ...(git === undefined ? {} : { git }) }
+  return { path: actual, windows: process.platform === 'win32', withinTrustRoot }
 }
 
 const PROJECT_HELP = [

@@ -108,7 +108,7 @@ export interface RunGitOptions {
   /** 视作成功的非 0 退出码 */
   okCodes?: number[]
   /** 通过 stdin 传入（commit -F -） */
-  input?: string | Buffer
+  input?: string
   maxStdout?: number
   /** 测试可替换可执行文件 */
   gitPath?: string
@@ -275,7 +275,7 @@ export async function runGit(
 
     // 命令提前退出时写 stdin 会 EPIPE，不能让它变成未处理异常。
     child.stdin?.on('error', () => {})
-    if (opts.input !== undefined) child.stdin?.end(typeof opts.input === 'string' ? Buffer.from(opts.input, 'utf8') : opts.input)
+    if (opts.input !== undefined) child.stdin?.end(Buffer.from(opts.input, 'utf8'))
     else child.stdin?.end()
 
     child.on('error', (err: NodeJS.ErrnoException) => {

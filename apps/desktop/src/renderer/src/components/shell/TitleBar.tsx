@@ -58,7 +58,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
               aria-pressed={view === mode || (view === 'preview' && mode === 'chat')}
               className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
               onClick={() => transitionLayout('view', () => {
-                if (terminalExpanded || (view === 'delegations' && mode === 'files')) {
+                if (terminalExpanded) {
                   collapseTerminal()
                   useDock.getState().setView(mode)
                 } else {

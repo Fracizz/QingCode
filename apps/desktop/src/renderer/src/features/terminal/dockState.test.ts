@@ -12,7 +12,6 @@ const { useCodex } = await import('../../store/codex')
 const { useDock } = await import('../../store/dock')
 const { currentTerminalScope, isTerminalDockExpanded, useTerminalDock } = await import('./dockState')
 const { openScheduleCenter } = await import('../schedule/scheduleStore')
-const { openDelegationBoard } = await import('../delegation/delegationStore')
 
 beforeEach(() => {
   useCodex.setState({ currentTargetId: 'local', currentCwd: '/project', currentThreadId: null, openingThread: null })
@@ -21,8 +20,8 @@ beforeEach(() => {
 })
 
 describe('终端对话与主区页面', () => {
-  it('在派发看板上打开终端里的会话时切回对话视图', () => {
-    useDock.getState().setView('delegations')
+  it('在定时任务页打开终端里的会话时切回对话视图', () => {
+    useDock.getState().setView('schedules')
     useTerminalDock.getState().focus({ targetId: 'local', cwd: '/project', termId: 't1' })
     expect(useDock.getState().view).toBe('chat')
   })
@@ -41,17 +40,11 @@ describe('终端对话与主区页面', () => {
     expect(useDock.getState().view).toBe('preview')
   })
 
-  it('派发看板暂时隐藏最大化终端，定时任务继续还原终端', () => {
+  it('打开定时任务时收起最大化终端', () => {
     const scope = currentTerminalScope(useCodex.getState())
     useTerminalDock.setState({ openScopes: new Set([scope]) })
     useTerminalDock.getState().remember(scope, { expanded: true })
     expect(isTerminalDockExpanded()).toBe(true)
-
-    openDelegationBoard()
-    expect(isTerminalDockExpanded()).toBe(false)
-    expect(useDock.getState().view).toBe('delegations')
-    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
-    expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
 
     openScheduleCenter()
     expect(isTerminalDockExpanded()).toBe(false)

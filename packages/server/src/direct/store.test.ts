@@ -67,15 +67,6 @@ describe('direct grants', () => {
     expect(matchGrant(grants, a.token)).toBeNull()
   })
 
-  it('keeps the delegation scope only when it is true', () => {
-    const scoped = addGrant(files, 'desktop', 7, true)
-    const plain = addGrant(files, 'phone', 8)
-    expect(readGrants(files)).toEqual([scoped.grant, plain.grant])
-    expect(scoped.grant.delegation).toBe(true)
-    expect(plain.grant).not.toHaveProperty('delegation')
-    expect(parseGrants({ grants: [{ id: 'z', tokenSha256: hashToken('t'), delegation: 'yes' }] })[0]).not.toHaveProperty('delegation')
-  })
-
   it('drops malformed entries', () => {
     expect(parseGrants({ grants: [{ id: 'x', tokenSha256: 'bad' }, { id: 'y', tokenSha256: hashToken('t') }] }))
       .toEqual([{ id: 'y', name: '', tokenSha256: hashToken('t'), createdAt: 0 }])

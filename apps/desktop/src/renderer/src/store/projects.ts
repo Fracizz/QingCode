@@ -238,7 +238,7 @@ export const useProjects = create<ProjectsState>((set, get) => {
     if (state.targetId !== targetId || state.selectedId !== null) return
     const projects = projectListOf(state, targetId).projects
     const chat = useCodex.getState()
-    // 切目标时已按会话目录打开了该目标上的对话（派发执行方、定时任务记录等），恢复上次项目会把刚打开的会话换成草稿；
+    // 切目标时已按会话目录打开了该目标上的对话（定时任务记录、独立工作区等），恢复上次项目会把刚打开的会话换成草稿；
     // 此时只在该目录正是某个项目时选中它，其余保持原上下文。
     if (chat.currentTargetId === targetId && chat.currentCwd) {
       const key = projectPathKey(chat.currentCwd)

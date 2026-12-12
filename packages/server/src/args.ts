@@ -19,8 +19,6 @@ export interface CliArgs {
   hosts?: string[]
   /** direct revoke：授权 id */
   id?: string
-  /** direct grant：授权可调用派发方法（桌面经 SSH 开启直连时为自己创建的授权） */
-  delegation?: true
 }
 
 export class CliError extends Error {
@@ -63,7 +61,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   let forceReplace = false
   let stdio = false
   let allowPublic = false
-  let delegation = false
   let listen: string | undefined
   let name: string | undefined
   let id: string | undefined
@@ -82,11 +79,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     if (arg === '--stdio') {
       if (command !== 'connect') throw new CliError('--stdio 只能用于 connect')
       stdio = true
-      continue
-    }
-    if (arg === '--delegation') {
-      if (scope !== 'direct:grant') throw new CliError('--delegation 只能用于 direct grant')
-      delegation = true
       continue
     }
     if (arg === '--allow-public') {
@@ -125,7 +117,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     ...(listen !== undefined ? { listen } : {}),
     ...(action !== undefined ? { action } : {}),
     ...(allowPublic ? { allowPublic } : {}),
-    ...(delegation ? { delegation: true as const } : {}),
     ...(name !== undefined ? { name } : {}),
     ...(hosts.length > 0 ? { hosts } : {}),
     ...(id !== undefined ? { id } : {}),

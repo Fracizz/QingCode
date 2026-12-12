@@ -54,11 +54,11 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 | 工具卡片 | ✗ | ◐ | ◐ | 命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
 | 文件 diff | ✗ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
 | 计划 / TODO | ✗ | ✓ | — | Claude 计划显示在 CLI 内。 |
-| 中断 | ◐ | ✓ | ✓ | Claude 派发以 Esc 中断，pi 先清队列。 |
-| 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 在 CLI 内展示，派发通过 `StopFailure` 结算。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
+| 中断 | ◐ | ✓ | ✓ | Claude 在终端按 Esc 中断，pi 先清队列。 |
+| 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 在 CLI 内展示。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
 | 引导（steer） | ✗ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ✗ | ✓ | ✓ | pi 扩展触发或队列续跑显示为独立轮次。 |
-| 审批 | ◐ | ✓ | — | Claude 终端原生审批，派发通过 HTTP Hook 转发单次决定。pi 扩展可把命令确认为提问。 |
+| 审批 | ◐ | ✓ | — | Claude 在终端使用原生审批。pi 扩展可把命令确认为提问。 |
 | pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
 | Agent 提问 | ◐ | ✓ | ✓ | Claude 在终端回答，pi 使用扩展对话框。 |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
@@ -78,9 +78,7 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 | 原生斜杠命令列表 | ✗ | ◐ | ✓ | Claude 由 CLI 提供，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ✗ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
-| 终端对话跨目标派发 | ✓ | ◐ | ✓ | Claude 主控使用本次启动的 MCP 配置，执行方运行在交互式终端。Codex 从 0.172.0 起使用进程级 MCP 配置，pi 使用本次启动的扩展。执行详情见 [T55](tasks/T55-cross-target-delegation.md#1211-claude-执行方改为终端运行)。 |
 | 子代理 | ✗ | ✓ | ✗ | Claude 的原生活动在 CLI 内展示。 |
-| 派发操作回执与交付验证 | ✓ | ✓ | ✓ | QingCode 共用派发协议，按主控会话或终端找回原任务。验证由 Worker 回报，worktree 补丁由执行端检查。见 [T55 §12.13](tasks/T55-cross-target-delegation.md#1213-派发回执与交付验证)。 |
 | 后台任务 | ✗ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端使用 `/compact`。pi 可填写保留重点。 |
 | 会话累计用量 | ✗ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
@@ -92,7 +90,7 @@ Codex 握手使用固定客户端版本 `0.0.0`。Claude 使用官方交互式 C
 
 ## 3. 交互请求的映射
 
-结构化对话的提问类请求走以下方法。Claude 派发提问在终端回答。
+结构化对话的提问类请求走以下方法。Claude 的提问在终端回答。
 
 | 来源 | 请求 | 跳过或拒绝时的回复 |
 |---|---|---|
