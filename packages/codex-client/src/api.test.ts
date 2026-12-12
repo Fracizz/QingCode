@@ -93,6 +93,15 @@ describe('codex api', () => {
     ])
   })
 
+  it('合并空会话 ID 时排除后续页已列出正文的会话', async () => {
+    const rpc = {
+      request: async (_method: string, params: { cursor?: string }) => params.cursor
+        ? { data: [{ id: 'sent' }] }
+        : { data: [], emptySessionIds: ['empty', 'sent', 'empty', null], nextCursor: 'next' },
+    } as CodexRpcLike
+    expect(await listThreads(rpc)).toMatchObject({ data: [{ id: 'sent' }], emptySessionIds: ['empty'] })
+  })
+
   it('归档查询取消后不请求下一页', async () => {
     const controller = new AbortController()
     let requests = 0

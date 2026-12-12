@@ -1,9 +1,7 @@
 import { TerminalDeliveryStatus, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
-import { TerminalTaskTree } from '../../../../desktop/src/renderer/src/features/terminal/TerminalTaskTree'
-import { TerminalHistoryActions, useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
-import { MobileTaskLinks } from './MobileTaskLinks'
+import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { registerBackHandler } from '../workspace'
 import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
@@ -42,7 +40,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, draft = emptyDraft, setDraft,
-  historyScope, historyEntries, closeHistory, onTerminal, onUnsupported, onFork, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
+  historyScope, historyEntries, closeHistory, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
 }: {
   historyScope: string
   historyEntries: readonly string[]
@@ -59,7 +57,6 @@ export function TerminalChat({
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   onTerminal: () => void
   onUnsupported: () => void
-  onFork?: () => void
   onHistoryReady: (sessionId: string | undefined) => void
   uploading: boolean
   pickImages?: () => void
@@ -304,14 +301,7 @@ export function TerminalChat({
   return (
     <div ref={view} data-chat-find-scope="" className="qn-terminal-chat qn-chat-surface"
       style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible ? undefined : ''}>
-      <ChatFind registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
-        tools={visible && <>
-          {state?.history?.hasUser && (onFork || history.rewind) &&
-            <TerminalHistoryActions fork={onFork} rewind={history.rewind} registerBackHandler={registerBackHandler} />}
-          <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents} registerBackHandler={registerBackHandler}>
-            <MobileTaskLinks desktopId={desktopId} project={project} sessionId={sessionId} />
-          </TerminalTaskTree>
-        </>}
+      <ChatFind hideInlineButton registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={jumpToEntry}>
       <div ref={scrollRef} className="qn-body qn-scroll" aria-label={t('终端聊天')} onScroll={updateScroll}>
         <div ref={contentRef} className="space-y-4">

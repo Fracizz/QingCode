@@ -4,7 +4,7 @@ import type { ArchiveStore } from '../archiveStore'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
 import { nativeAgentCwd } from '../workspace/paths'
 import type { ContextWindowStore } from './contextWindows'
-import { lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
+import { claudeHistoryPreview, lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
 import { liveItems, type MapState } from './items'
 import { threadModelConfig, type ClaudeSettings } from './models'
 import type { ClaudeSessionReader } from './sessionReader'
@@ -29,11 +29,35 @@ export interface ClaudeHistorySession {
   historyModel?: string | null
 }
 
+// 跟随当前配置目录的元数据缓存。只复用文件大小和毫秒修改时间都未变的检查结果。
+type ListedMeta = SessionMeta & { historyCheck?: { size: number; modified: number; preview: string | null } }
+
+async function readListPreview(
+  reader: ClaudeSessionReader, info: unknown, meta: ListedMeta, previous?: ListedMeta,
+): Promise<string | null> {
+  const record = asRecord(info)
+  const size = record?.fileSize
+  const modified = record?.lastModified
+  const cached = previous?.historyCheck
+  if (cached && previous.cwd === meta.cwd && cached.size === size && cached.modified === modified) {
+    meta.historyCheck = cached
+    return cached.preview
+  }
+  try {
+    const preview = claudeHistoryPreview(await reader.getSessionMessages(meta.id, { dir: meta.cwd }))
+    if (typeof size === 'number' && typeof modified === 'number') meta.historyCheck = { size, modified, preview }
+    return preview
+  } catch {
+    // 读不到时保留入口，下次刷新再核对。
+    return ''
+  }
+}
+
 export async function listClaudeThreads(
   params: Json,
   cwd: string | undefined,
   reader: ClaudeSessionReader,
-  known: Map<string, SessionMeta>,
+  known: Map<string, ListedMeta>,
   archives: ArchiveStore,
   statusOf: (id: string) => ThreadStatus,
 ): Promise<Json> {
@@ -46,17 +70,45 @@ export async function listClaudeThreads(
   const metas = new Map<string, SessionMeta>()
   // 与 Codex 的 thread/list 一致：archived=true 只列归档，否则排除归档。
   const archived = params.archived === true
+  const emptySessionIds = new Set<string>()
   for (const dir of dirs) {
-    const infos = await reader.listSessions({ dir, limit, ...(Array.isArray(params.cwd) ? { includeWorktrees: false } : {}) })
-    for (const info of infos) {
-      const meta = sessionInfoToMeta(info, dir ?? process.cwd())
-      if (!meta.id || metas.has(meta.id)) continue
-      known.set(meta.id, meta)
-      if (archives.has(meta.id) !== archived) continue
-      metas.set(meta.id, meta)
+    const seen = new Set<string>()
+    let offset = 0
+    let visible = 0
+    for (;;) {
+      const infos = await reader.listSessions({
+        dir, limit, ...(offset ? { offset } : {}), ...(Array.isArray(params.cwd) ? { includeWorktrees: false } : {}),
+      })
+      const before = seen.size
+      for (const info of infos) {
+        const meta: ListedMeta = sessionInfoToMeta(info, dir ?? process.cwd())
+        if (!meta.id || seen.has(meta.id)) continue
+        seen.add(meta.id)
+        if (metas.has(meta.id)) continue
+        const previous = known.get(meta.id)
+        known.set(meta.id, meta)
+        if (archives.has(meta.id) !== archived) continue
+        if (!archived && !meta.name?.trim() && !meta.preview && statusOf(meta.id).type !== 'active') {
+          const preview = await readListPreview(reader, info, meta, previous)
+          if (preview === null && statusOf(meta.id).type !== 'active') {
+            emptySessionIds.add(meta.id)
+            continue
+          }
+          meta.preview = preview ?? ''
+        }
+        emptySessionIds.delete(meta.id)
+        metas.set(meta.id, meta)
+        visible++
+      }
+      // 工作台只取最近一批，不能让过滤掉的空记录挤走更早的对话。
+      if (!limit || archived || visible >= limit || infos.length < limit || seen.size === before) break
+      offset += infos.length
     }
   }
-  return threadListResponse([...metas.values()], limit, statusOf)
+  const response = threadListResponse([...metas.values()], limit, statusOf)
+  // 手机工作台合并增量结果，只能清理明确核对过的旧占位。
+  if (emptySessionIds.size) response.emptySessionIds = [...emptySessionIds]
+  return response
 }
 
 interface HistoryContext {

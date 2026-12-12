@@ -416,7 +416,7 @@ export type TermExitEvt = { termId: string } & TermExitInfo
 export type TermResizedEvt = { termId: string; cols: number; rows: number; by: number | null }
 /**
  * evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除。
- * agent 只在终端里的会话换了 id 时带上（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork，或客户端经 term.agentSession 告知的 Codex 会话），客户端据此把终端改关联到新会话。
+ * agent 在 Claude 首发撤销 newChat 标记或终端里的会话换了 id 时带上（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork，或客户端经 term.agentSession 告知的 Codex 会话），客户端据此把终端改关联到新会话。
  */
 export type TermActivityEvt = {
   termId: string

@@ -40,7 +40,7 @@ export type TermAgentLaunch = {
 /** 终端信息里的 Agent 元数据，供电脑和手机识别、接管与转回对话。 */
 export type TermAgentInfo = {
   kind: AgentKind
-  /** 从「新对话」进入终端聊天，用于首条消息前展示入口。普通终端和续接不设置。 */
+  /** 仅从「新对话」进入且尚未提交首条消息时设置。 */
   newChat?: true
   /** 终端里会话的 id；Codex 新建或分支时官方 CLI 不能预先指定，为空 */
   sessionId?: string

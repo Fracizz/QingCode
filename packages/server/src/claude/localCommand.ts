@@ -73,11 +73,11 @@ export function parseLocalCommand(content: unknown): LocalCommand | undefined {
 
 /**
  * Claude Code 内置、只在终端本地执行的斜杠命令（不发给模型）。会话里只有这类命令时，
- * SDK 的会话列表会把命令本身（如 `/clear`）当作标题，这里据此改为无标题，由客户端显示默认名称。
+ * SDK 的会话列表会把命令本身（如 `/clear`）当作标题，列表还需核对历史里是否有真实提问。
  * 自定义命令与技能（如 `/review PR 12`）是真实输入，不在此列。
  */
 const LOCAL_SLASH_COMMANDS = new Set([
-  'add-dir', 'agents', 'allowed-tools', 'bashes', 'bug', 'clear', 'compact', 'config', 'context', 'continue', 'cost',
+  'add-dir', 'agents', 'allowed-tools', 'bashes', 'bug', 'cd', 'clear', 'compact', 'config', 'context', 'continue', 'cost',
   'doctor', 'effort', 'exit', 'export', 'fast', 'feedback', 'help', 'hooks', 'ide', 'keybindings', 'login', 'logout',
   'mcp', 'memory', 'model', 'output-style', 'permissions', 'plugin', 'plugins', 'privacy-settings', 'quit',
   'release-notes', 'rename', 'reset', 'resume', 'rewind', 'sandbox', 'settings', 'status', 'statusline', 'stickers',

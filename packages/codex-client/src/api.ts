@@ -27,21 +27,25 @@ import { isThreadOutcome } from './threadStatus'
 export type CodexRpcLike = Pick<CodexRpc, 'request'>
 export const THREAD_LIST_PAGE_SIZE = 40
 
+// Claude 桥可额外指出已核对的空会话，供增量合并列表的客户端清理旧缓存。
+type ListedThreads = ThreadListResponse & { emptySessionIds?: string[] }
+
 export async function listThreads(
   rpc: CodexRpcLike,
   cwd?: string | string[] | null,
   limit?: number,
   options?: { archived?: boolean; signal?: AbortSignal; onPage?: (threads: Thread[]) => void; pageSize?: number },
-): Promise<ThreadListResponse> {
+): Promise<ListedThreads> {
   if (limit !== undefined && limit <= 0) return { data: [], nextCursor: null, backwardsCursor: null }
   const threads = new Map<string, Thread>()
+  const empty = new Set<string>()
   const seenCursors = new Set<string>()
   let nextCursor: string | null = null
   let backwardsCursor: string | null = null
   do {
     options?.signal?.throwIfAborted()
     const size = Math.min(limit === undefined ? Infinity : limit - threads.size, options?.pageSize ?? Infinity)
-    const page: ThreadListResponse = await rpc.request('thread/list', {
+    const page: ListedThreads = await rpc.request('thread/list', {
       ...(cwd === undefined ? {} : { cwd }),
       ...(Number.isFinite(size) ? { limit: size } : {}),
       ...(options?.archived === undefined ? {} : { archived: options.archived }),
@@ -50,6 +54,9 @@ export async function listThreads(
     })
     options?.signal?.throwIfAborted()
     if (!nextCursor) backwardsCursor = page?.backwardsCursor ?? null
+    if (Array.isArray(page.emptySessionIds)) {
+      for (const id of page.emptySessionIds) if (typeof id === 'string' && id) empty.add(id)
+    }
     const added: Thread[] = []
     for (const thread of Array.isArray(page?.data) ? page.data : []) {
       if (thread?.id && !threads.has(thread.id)) {
@@ -63,7 +70,8 @@ export async function listThreads(
     if (!nextCursor || seenCursors.has(nextCursor) || (limit !== undefined && threads.size >= limit)) break
     seenCursors.add(nextCursor)
   } while (nextCursor)
-  return { data: [...threads.values()], nextCursor, backwardsCursor }
+  for (const id of empty) if (threads.has(id)) empty.delete(id)
+  return { data: [...threads.values()], nextCursor, backwardsCursor, ...(empty.size ? { emptySessionIds: [...empty] } : {}) }
 }
 
 export function startThread(

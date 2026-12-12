@@ -48,11 +48,11 @@ export function msToSeconds(value: unknown): number | undefined {
 
 export function sessionInfoToMeta(info: unknown, fallbackCwd: string): SessionMeta {
   const record = asRecord(info) ?? {}
-  const preview = [scalarText(record.summary), scalarText(record.firstPrompt)].find((text) => text && !isLocalSlashCommand(text)) ?? ''
+  const preview = [scalarText(record.summary), scalarText(record.firstPrompt)].find((text) => text.trim() && !isLocalSlashCommand(text)) ?? ''
   return {
     id: scalarText(record.sessionId),
     cwd: scalarText(record.cwd) || fallbackCwd,
-    // SDK 在没有真实提问时以 /clear 等本地命令作标题：跳过它们，都没有就留空，由客户端显示默认名称。
+    // SDK 在没有真实提问时以 /clear 等本地命令作标题：跳过它们，都没有时由列表核对历史。
     preview,
     ...(typeof record.customTitle === 'string' ? { name: record.customTitle } : {}),
     ...(msToSeconds(record.createdAt) !== undefined
@@ -62,6 +62,29 @@ export function sessionInfoToMeta(info: unknown, fallbackCwd: string): SessionMe
       ? { updatedAt: msToSeconds(record.lastModified) }
       : {}),
   }
+}
+
+/** null 表示空记录或只有本地命令。图片、回复、工具结果和未知消息没有可用标题时仍保留入口。 */
+export function claudeHistoryPreview(messages: unknown[]): string | null {
+  for (const entry of messages) {
+    const row = asRecord(entry)
+    const message = asRecord(row?.message ?? entry)
+    if (message?.role !== 'user' || row?.parent_tool_use_id || row?.isMeta || row?.isCompactSummary || row?.origin) return ''
+    const content = message.content
+    const local = parseLocalCommand(content)
+    if (local) {
+      if (local.kind !== 'command' || isLocalSlashCommand(local.text)) continue
+      return local.text.slice(0, 160)
+    }
+    // 仅纯文本命令可跳过，带图片或其他内容块时不能当成空记录。
+    const blocks = Array.isArray(content) ? content.map(asRecord) : []
+    const text = (typeof content === 'string' ? content
+      : scalarText(blocks.find((block) => block?.type === 'text')?.text)).trim()
+    if (isLocalSlashCommand(text) && blocks.length <= 1 && !text.includes('\n')) continue
+    if (typeof content === 'string' && !text) continue
+    return text.startsWith('<') || isInterruptMarker(message) ? '' : text.slice(0, 160)
+  }
+  return null
 }
 
 export function threadListResponse(sessions: SessionMeta[], limit?: number, statusFor?: (id: string) => ThreadStatus): Json {

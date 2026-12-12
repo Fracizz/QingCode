@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { archivedThreadKey } from './agents'
+import { archivedThreadKey, sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
-import { useApp } from './store'
+import { useApp, type AgentSession } from './store'
 import type { Connection, Project, Target } from './types'
 import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
@@ -241,6 +241,49 @@ describe('移动工作台', () => {
     } finally {
       stop()
       vi.useRealTimers()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('终端聊天刷新空列表后只移除同目标已核实的 Claude 占位，持久化后不再出现', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const conn: Connection = { id: 'empty-claude', name: '电脑', host: 'localhost', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const empty = thread(laptop, { agent: 'claude', title: '未命名对话' })
+    const english = { ...empty, id: 'en', title: 'Untitled session' }
+    const kept = [
+      { ...empty, id: 'sent', title: '已收到首条消息' }, { ...empty, id: 'unknown' },
+      { ...empty, agent: 'codex' }, thread(remote, { agent: 'claude', title: '未命名对话' }),
+    ]
+    await gateway.storageSet('workspace.sessions', JSON.stringify({
+      [conn.id]: { fingerprint: conn.fp, projects: [laptop, remote], threads: [empty, english, ...kept] },
+    }))
+    setGateway(gateway)
+    const key = sessionKey('local', 'claude')
+    const request = vi.fn(async () => ({ data: [], emptySessionIds: [empty.id, english.id, 'sent'] }))
+    const session = { key, agent: 'claude', targetId: 'local', rpc: { request }, transport: {}, state: { threads: {} } } as unknown as AgentSession
+    useApp.setState({
+      connections: [conn], activeId: conn.id, eventsConnected: false, targets, threads: [],
+      selectedProjectId: laptop.id, selectedTargetId: 'local', projects: [laptop], sessions: { [key]: session },
+      ensureOpen: async () => true, agentSettings: { defaultAgent: 'claude', agents: { local: {
+        claude: { enabled: true, terminalView: 'chat' }, codex: { enabled: false }, pi: { enabled: false },
+      } } },
+    })
+    useWorkspace.setState({ threads: {}, projects: {} })
+    const stop = startWorkspaceObserver()
+    try {
+      await useApp.getState().refreshThreads()
+      await vi.waitFor(async () => {
+        expect(useWorkspace.getState().threads[conn.id]).toEqual(kept)
+        const saved = JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
+        expect(saved[conn.id]?.threads).toEqual(kept)
+      })
+    } finally {
+      stop()
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

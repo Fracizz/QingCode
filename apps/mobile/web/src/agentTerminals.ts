@@ -1,7 +1,7 @@
 // 手机对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，但点开时转到终端，
 // 对话页只读，避免手机在对话里续用同一会话、与仍在运行的 CLI 同写。与电脑侧栏同一规则。
 import { AGENT_CAPABILITIES, t, terminalThreadKey, terminalThreadLinks, type TerminalThreadLink } from '@qn/codex-client'
-import type { TermInfo, TerminalThreadInfo } from '@qn/protocol'
+import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { AGENTS, isAgentKind, type MobileAgentSettings } from './agents'
@@ -15,7 +15,14 @@ import { visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type 
 /** 有项目对话列表或对话页在显示时，按此间隔同步该项目的终端列表。 */
 export const AGENT_TERMINAL_POLL_MS = 15_000
 
-type ProjectLinks = ReturnType<typeof terminalThreadLinks> & { chats: WorkspaceThread[] }
+type TerminalRow = { thread: WorkspaceThread; kind: 'terminal' | 'newChat' | 'fork' }
+type ProjectLinks = ReturnType<typeof terminalThreadLinks> & { chats: TerminalRow[] }
+
+// 兼容首发后仍保留 newChat 的旧目标。已有轮次的终端只给正式行提供状态。
+function hasTerminalTurn({ busy, status }: Pick<TerminalThreadInfo, 'busy' | 'status'>): boolean {
+  return busy === true || status?.state === 'working' || status?.state === 'done'
+}
+
 type AgentTerminalsState = { projects: Record<string, ProjectLinks> }
 
 export const useAgentTerminals = create<AgentTerminalsState>(() => ({ projects: {} }))
@@ -26,28 +33,31 @@ const projectKey = (desktopId: string, targetId: string, projectId: string) => J
 export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId: string, project: Pick<Project, 'id' | 'targetId'>, terminals: readonly T[]): void {
   const key = projectKey(desktopId, project.targetId, project.id)
   const links = terminalThreadLinks(terminals)
-  const chats: WorkspaceThread[] = []
+  const chats: ProjectLinks['chats'] = []
   for (const info of terminals) {
     const agent = info.agent
     if (!info.terminalChat || !info.alive || !agent?.sessionId || !isAgentKind(agent.kind)
       || !AGENT_CAPABILITIES[agent.kind].terminalChat) continue
-    // 同一目标下也能单独启动普通终端。只有明确新建的聊天和分支需要临时行。
-    if (!agent.fork && (!agent.newChat || agent.from)) continue
+    // 续接只更新原会话。其他终端的临时入口随目标的对话模式切换。
+    if (agent.from && !agent.fork) continue
     // 与点按接管使用相同的选择规则，同一会话只展示最近启动的终端。
     if (links.running[terminalThreadKey(agent.kind, agent.sessionId)]?.termId !== info.termId) continue
-    chats.push({
+    const thread = {
       id: agent.sessionId, agent: agent.kind, targetId: project.targetId, projectId: project.id,
       cwd: info.cwd, createdAt: info.startedAt, updatedAt: info.startedAt, terminalOnlyId: info.termId,
       title: agent.forkName || t('新对话'), preview: '',
-    })
+    }
+    const kind = agent.fork ? 'fork' : agent.newChat && !hasTerminalTurn(info) ? 'newChat' : 'terminal'
+    chats.push({ thread, kind })
   }
   useAgentTerminals.setState((state) => ({ projects: { ...state.projects, [key]: { ...links, chats } } }))
 }
 
-// terminalChat 只说明终端有聊天能力。只有目标选择了终端聊天，才提前展示未落盘的会话。
-function showPendingChat(settings: MobileAgentSettings, targetId: string, agent: AgentKind): boolean {
+// 未设置时默认普通终端。终端聊天只为尚未首发的新聊天和分支显示临时入口。
+function showPendingChat(settings: MobileAgentSettings, targetId: string, agent: AgentKind, kind?: TerminalRow['kind']): boolean {
   const prefs = settings.agents[targetId]?.[agent]
-  return prefs?.terminalView === 'chat' && prefs.enabled
+  if (prefs?.enabled === false || prefs?.terminalView === 'sdk') return false
+  return prefs?.terminalView !== 'chat' || kind !== 'terminal'
 }
 
 /** 没有历史记录的项目没有挂载列表行，无法靠项目轮询发现电脑新建的首个终端。 */
@@ -117,8 +127,8 @@ export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects:
     if (desktopId && connected && settings?.agentTerminals && settings.terminalEnabled !== false) {
       for (const project of projects) {
         if (targets[project.targetId]?.state !== 'ready') continue
-        for (const chat of links[projectKey(desktopId, project.targetId, project.id)]?.chats ?? []) {
-          if (!showPendingChat(settings, project.targetId, chat.agent)) continue
+        for (const { thread: chat, kind } of links[projectKey(desktopId, project.targetId, project.id)]?.chats ?? []) {
+          if (!showPendingChat(settings, project.targetId, chat.agent, kind)) continue
           const key = workspaceThreadKey(chat)
           if (!rows.has(key)) rows.set(key, chat)
         }
@@ -190,7 +200,7 @@ export function useProjectTerminalSync(project: Pick<Project, 'id' | 'targetId'>
       // 已接回的终端由网关推送状态翻转，先行更新，不必等下一次轮询。
       created.unsubscribe = subscribeTerminalEvents(desktopId, (event) => {
         if (event.name !== 'term.activity' || event.targetId !== targetId || event.projectId !== projectId) return
-        const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TerminalThreadLink['status'] } | null
+        const payload = event.payload as Partial<TermActivityEvt> | null
         if (typeof payload?.termId !== 'string' || typeof payload.busy !== 'boolean') return
         const { termId, busy, status } = payload
         useAgentTerminals.setState((state) => {
@@ -199,10 +209,19 @@ export function useProjectTerminalSync(project: Pick<Project, 'id' | 'targetId'>
           if (!links || !entry) return state
           const { status: _status, ...rest } = entry[1]
           const next = { ...rest, busy, ...(status ? { status } : {}) }
-          return { projects: { ...state.projects, [key]: { ...links, running: { ...links.running, [entry[0]]: next } } } }
+          // 首发后撤销聊天占位，普通终端仍可接回。换绑时先移除旧入口，等列表同步。
+          let chats = links.chats
+          if (payload.agent && payload.agent.sessionId !== undefined &&
+            terminalThreadKey(payload.agent.kind, payload.agent.sessionId) !== entry[0]) {
+            chats = chats.filter(({ thread }) => thread.terminalOnlyId !== termId)
+          } else if (hasTerminalTurn(next) || (payload.agent && !payload.agent.newChat)) {
+            chats = chats.map((row) => row.thread.terminalOnlyId === termId && row.kind === 'newChat'
+              ? { ...row, kind: 'terminal' } : row)
+          }
+          return { projects: { ...state.projects, [key]: { ...links, chats, running: { ...links.running, [entry[0]]: next } } } }
         })
         // 会话换了 id（Claude 的 /clear、/resume）时重新读列表，改关联到新会话。
-        if ((event.payload as { agent?: unknown }).agent) void syncProject(desktopId, target, created)
+        if (payload.agent) void syncProject(desktopId, target, created)
       })
       watches.set(key, created)
       watch = created

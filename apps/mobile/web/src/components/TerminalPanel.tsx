@@ -12,6 +12,7 @@ import { subscribeTerminalEvents } from '../terminalEvents'
 import { terminalTitles, useProjectThreadTitles } from '../terminalTitles'
 import { readTerminalPreferences, saveTerminalPreferences } from '../terminalPreferences'
 import type { Project } from '../types'
+import { refreshTerminalWorkspace } from '../workspace'
 import type { TerminalChatDraft } from './TerminalChat'
 import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
@@ -194,8 +195,8 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
         const { status: _status, ...rest } = item
         return { ...rest, busy: running, ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
       }) ?? null)
-      // 一轮结束时会话才写进对话列表；标题仍是占位时补拉一次列表，免得一直显示「新对话」。
-      if (!running) refreshUntitled.current(id, agent)
+      // 在终端里直接提交也会触发 Hook。首条消息可能还没写入，结束时再核对一次。
+      if (!running || status?.source === 'hook') refreshUntitled.current(id, agent)
     })
   }, [desktopId, project.targetId, project.id])
 
@@ -238,9 +239,11 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     const item = list?.find((entry) => entry.termId === id)
     const agent = changed ?? item?.agent
     const sessionId = agent ? terminalSessionId({ agent }) : undefined
-    if (!agent || !projectSelected) return
-    if (sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId && thread.title.trim())) return
-    void useApp.getState().refreshThreads({ skipFailed: true })
+    if (!agent || !desktopId) return
+    if (sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId
+      && thread.title.trim() && thread.title !== t('未命名对话'))) return
+    if (projectSelected) void useApp.getState().refreshThreads({ skipFailed: true })
+    else if (item?.terminalChat && sessionId) refreshTerminalWorkspace(desktopId, project, agent.kind)
   }
   const label = (item: TermInfo, index: number) => names[item.termId] || (titles[item.termId] ?? t('终端 {index}', { index: index + 1 }))
   const needle = search.trim().toLocaleLowerCase()

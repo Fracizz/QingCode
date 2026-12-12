@@ -3,7 +3,7 @@ import type { ForkSessionOptions, ForkSessionResult } from '@anthropic-ai/claude
 import { agentConfigEnv } from '../agentHost'
 import { redact } from '../log'
 
-type SessionListOptions = { dir?: string; limit?: number; includeWorktrees?: boolean }
+type SessionListOptions = { dir?: string; limit?: number; offset?: number; includeWorktrees?: boolean }
 type MessageListOptions = { dir?: string }
 type MutationOptions = { dir?: string }
 type SessionRequest =

@@ -795,7 +795,25 @@ it('引用斜杠命令时使用聊天引文格式，不调用终端命令', asyn
   }
 })
 
-it('手机终端历史消息可以编辑成新一轮，保留原草稿，打开回退菜单后由用户操作', async () => {
+it('手机终端聊天不保留顶部工具栏，定位引用时才展开查找栏', async () => {
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({
+      ...state, items: [{ kind: 'user', id: 'u', text: '> 原文\n评论' }], rewindPicker: true,
+      history: { hasUser: true, editable: new Set(['u']) },
+    }), dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  const toolbar = () => host.querySelector('.qn-terminal-chat [role="search"]')
+  expect(toolbar()).toBeNull()
+  for (const label of ['分支与回退', '任务树', '查找对话正文']) expect(button(label)).toBeUndefined()
+  await act(() => button('查找引用原文').click())
+  expect(toolbar()?.querySelector('input')?.value).toBe('原文')
+  await act(() => button('关闭对话查找').click())
+  expect(toolbar()).toBeNull()
+})
+
+it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿', async () => {
   const send = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
   for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
@@ -827,22 +845,12 @@ it('手机终端历史消息可以编辑成新一轮，保留原草稿，打开�
     await act(() => send.mock.calls.at(-1)![2]())
     expect(host.querySelector('.qn-revision-editor')).toBeNull()
     expect(chatInput().value).toBe('未发送的草稿')
-    await act(() => button('分支与回退').click())
-    const menu = [...document.querySelectorAll('dialog button')]
-    expect(menu.some((item) => item.textContent === '从当前对话创建分支')).toBe(true)
-    await act(() => menu.find((item) => item.textContent === '打开回退菜单')!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-    expect(send).toHaveBeenLastCalledWith('/rewind')
-    expect(button('终端').getAttribute('aria-pressed')).toBe('true')
-    expect(chatInput().value).toBe('未发送的草稿')
   } finally {
     for (const name of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
   }
 })
 
-it.each([
-  ['分支与回退', '从当前对话创建分支'],
-  ['终端操作', '创建分支对话'],
-])('手机从「%s」新开分支终端，切回来源会话还能继续原草稿', async (menu, label) => {
+it('手机从「终端操作」新开分支终端，切回来源会话还能继续原草稿', async () => {
   const created = { ...terminal, termId: 'forked-pty', agent: { kind: 'claude', from: 'session-a', fork: true, sessionId: 'session-b' } }
   const previous = request.getMockImplementation()!
   let opened = false
@@ -868,8 +876,8 @@ it.each([
     configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
   })
   try {
-    await act(() => button(menu).click())
-    const fork = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === label)!
+    await act(() => button('终端操作').click())
+    const fork = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === '创建分支对话')!
     await act(() => fork.click())
     expect(host.querySelector('dialog')).toBeNull()
     expect(request.mock.calls.some(([, method]) => method === 'mobile.term.close')).toBe(false)

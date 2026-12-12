@@ -7,6 +7,7 @@ import { publishProjectTerminals, useAgentTerminals } from '../agentTerminals'
 import { archivedThreadKey, parseMobileAgents } from '../agents'
 import { setGateway, type Gateway } from '../client'
 import { useApp } from '../store'
+import { deliverTerminalEvent } from '../terminalEvents'
 import { closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
 import { clearToasts, useToasts } from '../toast'
 import type { Project } from '../types'
@@ -71,7 +72,7 @@ it('Claude 行显示终端状态，打开时交给终端页核对当前会话', 
   }
 })
 
-it('普通终端和续接终端不额外占用对话行，原会话仍能接回', async () => {
+it('普通终端允许新对话，切换到终端聊天后只保留原会话和显式新建入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useApp.getState()
   const workspace = useWorkspace.getState()
@@ -98,16 +99,41 @@ it('普通终端和续接终端不额外占用对话行，原会话仍能接回'
       publishProjectTerminals('desktop', project, [terminal, extra])
       root.render(<><WorkspaceHome /><SessionSwitcher sidebar onClose={() => {}} /><ThreadsPage /></>)
     })
+    const pending = () => rows().filter((row) => row.textContent?.includes('新对话'))
+    expect(rows()).toHaveLength(6)
+    expect(pending()).toHaveLength(3)
+    await act(() => pending()[0]!.click())
+    expect(useTerminalLaunch.getState().request?.focus).toBe(extra.termId)
+    closeTerminalLaunch()
+    await act(() => deliverTerminalEvent('desktop', {
+      targetId: project.targetId, projectId: project.id, name: 'term.activity',
+      payload: { termId: extra.termId, busy: true, status: { state: 'working', source: 'hook' } },
+    }))
+    expect(pending()).toHaveLength(3)
+    await act(() => {
+      useApp.setState({ agentSettings: { ...settings, agents: { remote: { claude: { enabled: true, terminalView: 'chat' } } } } })
+    })
     expect(rows()).toHaveLength(3)
     expect(rows().every((row) => row.textContent?.includes(original.title))).toBe(true)
     expect(host.querySelectorAll('[aria-label="在终端中运行，点按转到终端"]')).toHaveLength(3)
     expect(host.querySelectorAll('.qn-thread-content [aria-label="运行中"]')).toHaveLength(3)
     await act(() => rows()[0]!.click())
     expect(useTerminalLaunch.getState().request?.launch).toEqual({ kind: 'claude', from: original.id })
-    await act(() => {
-      useApp.setState({ agentSettings: { ...settings, agents: { remote: { claude: { enabled: true, terminalView: 'chat' } } } } })
-    })
-    // 切到聊天视图不能把先前的普通终端变成新对话。
+    // 已进入首轮的聊天即使仍带启动标记，也不能额外展示同项目的运行中终端。
+    const chat = { ...extra, agent: { ...extra.agent, newChat: true } } as const
+    await act(() => publishProjectTerminals('desktop', project, [terminal, chat]))
+    expect(rows()).toHaveLength(3)
+    expect(rows().every((row) => row.textContent?.includes(original.title))).toBe(true)
+    await act(() => publishProjectTerminals('desktop', project, [terminal, { ...chat, busy: false }]))
+    expect(rows()).toHaveLength(6)
+    await act(() => deliverTerminalEvent('desktop', {
+      targetId: project.targetId, projectId: project.id, name: 'term.activity',
+      payload: { termId: chat.termId, busy: true, status: { state: 'working', source: 'hook' } },
+    }))
+    expect(rows()).toHaveLength(3)
+    await act(() => publishProjectTerminals('desktop', project, [terminal, {
+      ...chat, busy: false, status: { state: 'done', source: 'hook' },
+    }]))
     expect(rows()).toHaveLength(3)
     await act(() => publishProjectTerminals('desktop', project, [terminal, {
       ...extra, agent: { ...extra.agent, from: extra.agent.sessionId },
@@ -126,19 +152,19 @@ it('普通终端和续接终端不额外占用对话行，原会话仍能接回'
   }
 })
 
-it('首条消息前各列表直接接回原终端，历史到达后只保留正式行', async () => {
+it.each(['terminal', 'chat'] as const)('%s 模式首条消息前各列表直接接回原终端，历史到达后只保留正式行', async (terminalView) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useApp.getState()
   const workspace = useWorkspace.getState()
   const desktopId = 'desktop'
   const settings = {
-    defaultAgent: 'claude', agents: { remote: { claude: { enabled: true, terminalView: 'chat' } } },
+    defaultAgent: 'claude', agents: { remote: { claude: { enabled: true, terminalView } } },
     agentTerminals: true, terminalEnabled: true,
   } as const
   const terminal: TermInfo = {
     termId: 'new', cwd: project.path, shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true,
     alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 20, terminalChat: true,
-    agent: { kind: 'claude', sessionId: thread.id, newChat: true },
+    agent: { kind: 'claude', sessionId: thread.id, ...(terminalView === 'chat' ? { newChat: true } : {}) },
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -205,7 +231,7 @@ it('首条消息前各列表直接接回原终端，历史到达后只保留正�
   }
 })
 
-it('工作台冷启动按目标发现空项目的第一条终端聊天，先前的轮询回包不能覆盖手机新建的终端', async () => {
+it.each(['terminal', 'chat'] as const)('%s 模式工作台冷启动发现空项目的首个终端，旧轮询不能覆盖新建终端', async (terminalView) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useApp.getState()
   const workspace = useWorkspace.getState()
@@ -213,7 +239,7 @@ it('工作台冷启动按目标发现空项目的第一条终端聊天，先前�
   const terminal: TermInfo = {
     termId: 'desktop-pty', cwd: project.path, shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true,
     alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 20, terminalChat: true,
-    agent: { kind: 'claude', sessionId: thread.id, newChat: true },
+    agent: { kind: 'claude', sessionId: thread.id, ...(terminalView === 'chat' ? { newChat: true } : {}) },
   }
   let resolveList!: (value: { terminals: TermInfo[] }) => void
   const list = new Promise((resolve) => { resolveList = resolve })
@@ -228,7 +254,10 @@ it('工作台冷启动按目标发现空项目的第一条终端聊天，先前�
       useApp.setState({
         activeId: conn.id, connections: [conn], eventsConnected: true, loadTargets: vi.fn(),
         targetStates: { remote: { id: 'remote', state: 'ready' } },
-        agentSettings: parseMobileAgents({ agentTerminals: true, terminalEnabled: true, terminalChatDiscovery: true }),
+        agentSettings: parseMobileAgents({
+          agentTerminals: true, terminalEnabled: true, terminalChatDiscovery: true,
+          agents: { remote: { claude: { enabled: true, terminalView: 'sdk' } } },
+        }),
       })
       useWorkspace.setState({ tab: 'sessions', threads: {}, loadProjects: vi.fn(),
         projects: { [conn.id]: { items, loading: false, error: false, loaded: true } } })
@@ -237,7 +266,7 @@ it('工作台冷启动按目标发现空项目的第一条终端聊天，先前�
     expect(rpc).not.toHaveBeenCalled()
     await act(() => useApp.setState({ agentSettings: parseMobileAgents({
       agentTerminals: true, terminalEnabled: true, terminalChatDiscovery: true,
-      agents: { remote: { claude: { enabled: true, terminalView: 'chat' } } },
+      agents: { remote: { claude: { enabled: true, terminalView } } },
     }) }))
     expect(rpc.mock.calls).toEqual([
       [conn, 'mobile.term.list', { targetId: 'remote', projectIds: ['project', 'second'] }],
@@ -246,7 +275,7 @@ it('工作台冷启动按目标发现空项目的第一条终端聊天，先前�
     expect(host.querySelectorAll('.qn-thread-content')).toHaveLength(1)
     await act(() => {
       publishProjectTerminals(conn.id, project, [terminal, {
-        ...terminal, termId: 'phone-pty', startedAt: 30, agent: { kind: 'claude', sessionId: 'second', newChat: true },
+        ...terminal, termId: 'phone-pty', startedAt: 30, agent: { ...terminal.agent!, sessionId: 'second' },
       }])
       resolveList({ terminals: [terminal] })
     })

@@ -317,7 +317,7 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager(options: { hibernateMs?: number; version?: string } = {}) {
+  function hookManager(options: { hibernateMs?: number; version?: string; sessionId?: string } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
     const versions: Array<string | undefined> = []
@@ -350,13 +350,56 @@ describe('Claude 状态 Hook', () => {
       checkCwd: async () => {},
       flushDelayMs: 5,
       now: () => clock,
-      agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => '/usr/bin/claude' },
+      agentLaunch: { newSessionId: () => options.sessionId ?? 'session-1', resolveExecutable: () => '/usr/bin/claude' },
       claudeHooks: channel,
       claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
       ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
     })
     return { manager, handlers, released, versions, piHandlers }
   }
+
+  it('终端聊天首次提交后去掉新对话标记，保留原终端和会话关联', async () => {
+    const { manager, handlers } = hookManager()
+    const client = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', newChat: true } }), client.ctx)
+    const hook = handlers[0]!
+    const sessionId = 'session-1'
+    hook({ name: 'SessionStart', source: 'startup', sessionId })
+    hook({ name: 'UserPromptSubmit', agentId: 'child', sessionId })
+    expect(manager.list().terminals[0]?.agent?.newChat).toBe(true)
+    hook({ name: 'UserPromptSubmit', sessionId })
+    const agent = { kind: 'claude', sessionId }
+    expect(client.activity().at(-1)?.agent).toEqual(agent)
+    hook({ name: 'Stop', sessionId })
+    expect(manager.list().terminals[0]?.agent).toEqual(agent)
+    expect(manager.list().terminals[0]).toMatchObject({ termId, terminalChat: true, alive: true })
+    manager.shutdown()
+  })
+
+  it('未收到提交事件时，读到首条用户历史也会结束新对话占位', async () => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-first-'))
+    const client = makeCtx(1)
+    try {
+      const { termId } = await manager.open(req({
+        agent: { kind: 'claude', newChat: true }, env: { CLAUDE_CONFIG_DIR: dir },
+      }), client.ctx)
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const file = path.join(project, sessionId + '.jsonl')
+      await writeFile(file, '')
+      await manager.chatRead({ termId, sessionId })
+      expect(manager.list().terminals[0]?.agent?.newChat).toBe(true)
+      await appendFile(file, JSON.stringify({ uuid: 'u', type: 'user', sessionId, message: { content: '最近的代码修改' } }) + '\n')
+      await manager.chatRead({ termId, sessionId })
+      expect(client.activity().at(-1)?.agent).toEqual({ kind: 'claude', sessionId })
+      expect(manager.list().terminals[0]?.agent?.newChat).toBeUndefined()
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('主记录和子目录变化均唤醒原订阅，补读沿用游标，脱离和换绑停止通知', async () => {
     vi.useRealTimers()
