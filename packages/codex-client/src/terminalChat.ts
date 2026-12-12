@@ -34,6 +34,17 @@ export type TerminalChatState = {
   error: string | null
   notice: string | null
 }
+
+/** 聊天只提示命令已提交，用户自行决定何时切换视图。 */
+export function terminalCommandNotice(text: string): string {
+  const command = text.trim()
+  // 不带参数的 /model 需要在 CLI 里选择。提交指定模型不代表 CLI 已经切换成功。
+  return command.startsWith('/model ')
+    ? t('已发送 {command}，会话确认后将更新模型名称。', { command })
+    // /compact 可附带用户正文，提示里只展示命令名。
+    : t('已发送 {command}，可切换到「终端」查看或继续操作。', { command: command.split(' ', 1)[0]! })
+}
+
 /** 终端只标记当前会话上报过的模型，不能拿结构化对话的偏好或默认模型补选。 */
 export function terminalModelChoices(models: ModelOption[], model: string | undefined,
   modelIds: boolean, hidden: readonly string[] | undefined) {
@@ -333,7 +344,7 @@ export function createTerminalChat(
       if (cancelled() || claudePrompt(screen(), command ? text : undefined) !== expected) throw new Error()
       if (!command) attempted = { sendId, confirm: onLateConfirmation }
       await write('submit')
-      // CLI 命令结果在原终端展示，写入成功不代表选择或审批已经完成。
+      // 写入成功不代表选择或审批已经完成。
       if (command) return true
       if (attempted) attempted.revision = revision
       // 只接受官方提交事件作为确认。回执丢失时保留草稿，禁止自动重发。

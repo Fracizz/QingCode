@@ -5,7 +5,7 @@ import { ChatFind } from '../../components/ChatFind'
 import type { AgentKind, TermInfo } from '@qn/protocol'
 import {
   CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, createTerminalChat, isImagePath, retainDraftAttachments,
-  t, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
+  t, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
   type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
 import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -54,14 +54,11 @@ type Props = {
   ptyWritable: boolean
   screen: () => string[] | null
   onShowTerminal: () => void
-  inline: boolean
-  onBlocked: (blocked: boolean) => void
-  onCommand: () => void
   status?: ReactNode
 }
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status, inline, onBlocked, onCommand,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
@@ -178,10 +175,6 @@ export function TerminalChatPane({
     return () => observer.disconnect()
   }, [visible])
 
-  useEffect(() => {
-    if (visible) onBlocked(!!state?.blocked)
-  }, [visible, state?.blocked, onBlocked])
-
   const writable = !!(visible && ready && ptyWritable && state?.writable && !state.blocked && !state.sending)
   const pending = attachmentsBlocking(attachments)
   const supportsCommand = (text: string) => isTerminalChatCommand(text.trim(), !!state?.modelIds, !!state?.effortPicker)
@@ -277,7 +270,8 @@ export function TerminalChatPane({
     try {
       await run(async (chat) => {
         sent = await chat.send(text.trim())
-        if (sent && controller.current === chat) onCommand()
+        if (!sent || controller.current !== chat) return
+        useCodex.setState({ notice: terminalCommandNotice(text) })
       }, t('终端输入发送失败'))
       return sent
     } finally {
@@ -325,7 +319,7 @@ export function TerminalChatPane({
 
   return (
     <div ref={pane} data-chat-find-scope="" inert={!visible}
-      className={cn('qn-scroll absolute inset-x-0 bottom-0 flex min-h-0 min-w-0 flex-col overflow-y-auto bg-qn-bg [container-type:size]', inline ? 'top-[55%]' : 'top-0', !visible && 'invisible pointer-events-none')}>
+      className={cn('qn-scroll absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-y-auto bg-qn-bg [container-type:size]', !visible && 'invisible pointer-events-none')}>
       <ChatFind chatKey={sessionId} visible={visible} items={state?.items} scrollRef={scroll}
         tools={<ChatLibrary key={sessionId} targetId={targetId} cwd={projectCwd || cwd} items={state?.items ?? []}
           onInsert={(quote) => setDraft((current) => ({ ...current, text: appendLibraryQuote(current.text, quote) }))} />}
@@ -417,10 +411,9 @@ export function TerminalChatPane({
               textarea.current?.focus()
             },
           }}
-          leading={<><button type="button" className="qn-composer-control inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-ui"
-            onClick={onShowTerminal} data-qn-tip={t('前往终端')}>
-            <AgentIcon agent={agent} size={14} />{agentLabel(agent)}<SquareTerminal size={14} aria-hidden />
-          </button>
+          leading={<><span className="inline-flex h-8 items-center gap-1.5 px-2.5 text-ui">
+            <AgentIcon agent={agent} size={14} />{agentLabel(agent)}
+          </span>
           <AccessMenu mode={state?.permissionMode} label={t('权限设置')} disabled={!canCommand}
             tip={state?.permissionMode ? t('访问模式：{mode}', { mode: terminalPermissionLabel(state.permissionMode) }) : t('权限设置')}>
             {state?.canCyclePermission ? terminalPermissionModes.map((mode) => (

@@ -261,6 +261,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
   const entries = useAgentTerminals.getState().entries
   const { shortcuts } = useComposerShortcuts.getState()
   const { lists } = useModels.getState()
+  const { notice } = useCodex.getState()
   const { loaded, update } = useSettings.getState()
   const save = vi.fn(async () => {})
   const info: TermInfo = {
@@ -404,12 +405,17 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(button('排队')).toBeUndefined()
     await press('停止运行')
     expect(chat.stop).toHaveBeenCalledOnce()
+    const expectChatOnly = () => {
+      expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+      expect(raw.closest('[inert]')).not.toBeNull()
+      expect(document.activeElement).not.toBe(raw)
+      expect(button('搜索终端（Ctrl Shift F）')).toBeUndefined()
+      expect(button('收起终端')).toBeUndefined()
+    }
     await act(() => chat.state?.({ ...state, working: true, blocked: true }))
     expect(button('停止运行').disabled).toBe(true)
-    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
-    expect(raw.closest('[inert]')).toBeNull()
-    expect(document.activeElement).not.toBe(raw)
-    expect(host.textContent).toContain('审批与提问')
+    expectChatOnly()
+    expect(host.textContent).toContain('终端正在等待审批或回答。')
     await press('前往终端')
     expect(document.activeElement).toBe(raw)
     expect(button('终端').getAttribute('aria-pressed')).toBe('true')
@@ -427,8 +433,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(input().value).toBe('/compact')
     await press('发送')
     expect(chat.send).toHaveBeenLastCalledWith('/compact')
-    expect(host.textContent).toContain('终端命令')
-    await press('收起终端')
+    expectChatOnly()
     await act(() => {
       useModels.setState({ lists: {
         'claude:host': { loading: false, error: null, models: toModelOptions([
@@ -441,6 +446,10 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       chat.state?.({ ...state, model: 'claude-custom-v2', modelIds: true })
     })
     expect(button('切换模型').textContent).toBe('工作模型')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '检查改动')
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
     const openModels = () => press('切换模型')
     const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     const modelOptions = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="模型"] [role="option"]')]
@@ -458,7 +467,8 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(modelOptions().map((item) => item.textContent)).toEqual(['工作模型'])
     await act(() => modelOptions()[0]!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/model Gateway/Model-V2[1m]')
-    await press('收起终端')
+    expectChatOnly()
+    expect(input().value).toBe('检查改动')
     await act(() => chat.state?.(state))
     expect(button('切换模型').textContent).toBe('模型')
     await openModels()
@@ -466,12 +476,18 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     const model = modelOptions()[0]
     await act(() => model!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
-    await press('收起终端')
+    expectChatOnly()
+    expect(button('切换模型').textContent).toBe('模型')
+    expect(useCodex.getState().notice).toContain('sonnet')
+    await openModels()
+    await act(() => modelAction('在终端中选择模型').click())
+    expect(chat.send).toHaveBeenLastCalledWith('/model')
+    expectChatOnly()
     await act(() => chat.state?.({ ...state, effortPicker: true }))
     await openModels()
     await act(() => modelAction('在终端中调整思考强度').click())
     expect(chat.send).toHaveBeenLastCalledWith('/effort')
-    await press('收起终端')
+    expectChatOnly()
     await act(() => chat.state?.({ ...state, permissionMode: 'auto', canCyclePermission: true }))
     const openPermissions = () => act(() => button('权限设置').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
     await openPermissions()
@@ -484,7 +500,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(button('权限设置').dataset.tone).toBe('warn')
     await act(() => menuItems().find((item) => item.textContent === '计划模式')!.click())
     expect(chat.setPermissionMode).toHaveBeenCalledExactlyOnceWith('plan')
-    expect(host.textContent).not.toContain('终端命令')
+    expectChatOnly()
     await act(() => chat.state?.({ ...state, sending: true, permissionTarget: 'plan' }))
     expect(host.textContent).toContain('正在切换到「计划模式」')
     expect(button('权限设置').disabled).toBe(true)
@@ -494,11 +510,13 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     chat.send.mockResolvedValueOnce(false)
     await openPermissions()
     await act(() => menuItems().find((item) => item.textContent === '管理权限规则')!.click())
-    expect(host.textContent).not.toContain('终端命令')
+    expectChatOnly()
     await openPermissions()
     await act(() => menuItems().find((item) => item.textContent === '管理权限规则')!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/permissions')
-    await press('收起终端')
+    expectChatOnly()
+    expect(useCodex.getState().notice).toContain('/permissions')
+    expect(input().value).toBe('检查改动')
     const previousState = chat.state
     await act(() => useAgentTerminals.setState({ entries: { host: [{
       termId: info.termId, cwd: info.cwd, windows: false, kind: 'claude', sessionId: 'two', startedAt: info.startedAt,
@@ -514,6 +532,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     useSettings.setState({ settings, loaded, update })
     useAgentTerminals.setState({ entries })
     useModels.setState({ lists })
+    useCodex.setState({ notice })
     useComposerShortcuts.setState({ shortcuts })
     host.remove()
     actions.remove()
@@ -551,8 +570,7 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     await act(() => root.render(
       <TooltipProvider>
         <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
-          visible focused ready ptyWritable screen={() => []} onShowTerminal={vi.fn()} inline={false}
-          onCommand={vi.fn()} onBlocked={vi.fn()} />
+          visible focused ready ptyWritable screen={() => []} onShowTerminal={vi.fn()} />
       </TooltipProvider>,
     ))
     const field = host.querySelector<HTMLElement>('.cm-content')!
