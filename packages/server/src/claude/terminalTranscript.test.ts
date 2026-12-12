@@ -71,16 +71,49 @@ describe('Claude 终端历史', () => {
   it('读取 CLI 保存默认模型的回执和粘贴正文，忽略未配对的反引号', async () => {
     await writeFile(file, jsonl(
       user('model', '<local-command-stdout>Set model to `deepseek-v4-flash[1m]` and saved as your default for new sessions\n     ANTHROPIC_MODEL is set to `other`</local-command-stdout>'),
+      user('speed', '<local-command-stdout>Fast mode ON</local-command-stdout>'),
+      { ...user('side', '<local-command-stdout>Fast mode OFF</local-command-stdout>'), isSidechain: true },
       user('effort', '<local-command-stdout>Set effort level to medium (this session only): Balanced</local-command-stdout>'),
       user('bad', '<local-command-stdout>Set model to `other</local-command-stdout>'),
       user('msg', '<pasted_content id="abc">\nhello\nworld\n</pasted_content id="abc">'),
     ))
     const page = await readTerminalTranscript(SESSION, config)
+    expect(page.reportedFastMode?.enabled).toBe(true)
     expect(page.reportedEffort?.level).toBe('medium')
     expect(page.reportedModel?.id).toBe('deepseek-v4-flash[1m]')
-    expect(page.entries).toEqual([{ id: 'msg', kind: 'user', text: 'hello\nworld' }])
+    expect(page.entries).toEqual([
+      { id: 'model', kind: 'modelSwitch', model: 'deepseek-v4-flash[1m]' },
+      { id: 'effort', kind: 'effortSwitch', effort: 'medium' },
+      { id: 'msg', kind: 'user', text: 'hello\nworld' },
+    ])
     await appendFile(file, jsonl(user('label', '<local-command-stdout>Set model to Opus 5.5 and saved as your default for new sessions</local-command-stdout>')))
     expect((await readTerminalTranscript(SESSION, config, { after: page.after })).reportedModel?.id).toBe('Opus 5.5')
+  })
+
+  it('历史和增量只记录成功的切换，取消、请求和其他会话不生成提示', async () => {
+    const result = (id: string, value: string) => user(id, '<local-command-stdout>' + value + '</local-command-stdout>')
+    await writeFile(file, jsonl(
+      result('m', 'Set model to Sonnet 5.5'),
+      result('e', 'Set effort level to high (this session only)'),
+      ...Array.from({ length: 100 }, (_, i) => user(String(i), '正文')),
+    ))
+    const page = await readTerminalTranscript(SESSION, config)
+    const older = await readTerminalTranscript(SESSION, config, { before: page.before })
+    expect(older.reportedModel).toBeUndefined()
+    expect(older.reportedEffort).toBeUndefined()
+    expect(older.entries).toEqual([
+      { id: 'm', kind: 'modelSwitch', model: 'Sonnet 5.5' },
+      { id: 'e', kind: 'effortSwitch', effort: 'high' },
+    ])
+    await appendFile(file, jsonl(
+      user('request', '<command-name>/model</command-name><command-args>opus</command-args>'),
+      result('cancel', 'Kept model as Sonnet 5.5'),
+      { ...result('other', 'Set model to haiku'), sessionId: OTHER },
+      { ...result('side', 'Set model to haiku'), isSidechain: true },
+      result('done', 'Set model to Opus 5.5'),
+    ))
+    const next = await readTerminalTranscript(SESSION, config, { after: page.after })
+    expect(next.entries).toEqual([{ id: 'done', kind: 'modelSwitch', model: 'Opus 5.5' }])
   })
 
   it('在 UTF-8 多字节和读取块边界上保留半行，跳过坏行并继续分页', async () => {

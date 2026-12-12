@@ -11,6 +11,7 @@ export type ModelOption = {
   model: string
   resolvedModel?: string
   aliasFallback?: boolean
+  supportsFastMode?: boolean
   displayName: string
   description: string
   hidden: boolean
@@ -53,6 +54,7 @@ export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
       model,
       ...modelDisplayFields(model, entry, agent),
       ...(entry.aliasFallback === true ? { aliasFallback: true } : {}),
+      ...(agent === 'claude' && entry.supportsFastMode === true ? { supportsFastMode: true } : {}),
       description: text(entry.description),
       hidden: entry.hidden === true,
       isDefault: entry.isDefault === true,

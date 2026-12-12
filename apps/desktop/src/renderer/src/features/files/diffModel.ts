@@ -7,7 +7,7 @@ export function diffStat(text: string): { add: number; remove: number } {
   return { add, remove }
 }
 
-const PATCH_HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+const PATCH_HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/
 
 export type PatchResult = { text: string; applied: boolean }
 
@@ -23,35 +23,56 @@ export function applyUnifiedDiff(original: string, diff: string): PatchResult {
 
   const out: string[] = []
   let cursor = 0
-  let inHunk = false
+  let oldRemaining = 0
+  let newRemaining = 0
   let applied = true
+  let lastWasOutput = false
+
+  const copyUntil = (end: number) => {
+    if (end < cursor || end > lines.length) applied = false
+    while (cursor < end && cursor < lines.length) {
+      const final = cursor === lines.length - 1 && !source.endsWith('\n')
+      out.push(lines[cursor++]! + (final ? '' : '\n'))
+    }
+  }
   for (const line of diff.replace(/\r\n/g, '\n').split('\n')) {
     const header = PATCH_HUNK.exec(line)
     if (header) {
-      inHunk = true
-      const oldStart = Number(header[1]) || 0
-      const target = Math.min(oldStart > 0 ? oldStart - 1 : 0, lines.length)
-      if (target < cursor) applied = false
-      for (; cursor < target; cursor++) out.push(lines[cursor] ?? '')
+      if (oldRemaining || newRemaining) applied = false
+      oldRemaining = Number(header[2] ?? 1)
+      newRemaining = Number(header[3] ?? 1)
+      // 纯插入的旧区间长度为零，起点指向插入位置的前一行。
+      copyUntil(Number(header[1]) - (oldRemaining ? 1 : 0))
+      lastWasOutput = false
       continue
     }
-    if (!inHunk) continue
-    // 文件头、无换行标记、分隔空行都不占原文行号。
-    if (line === '' || /^(?:diff |index |---|\+\+\+|\\ )/.test(line)) continue
-    const marker = line[0] ?? ''
-    if (marker === ' ') {
-      if (cursor >= lines.length) applied = false
-      out.push(lines[cursor] ?? '')
-      cursor++
-    } else if (marker === '-') {
-      if (cursor >= lines.length) applied = false
-      cursor++
-    } else if (marker === '+') {
-      out.push(line.slice(1))
-    } else {
-      inHunk = false
+    if (line.startsWith('\\ ')) {
+      // 无换行标记也可能跟在删除行后，只修正实际写入新版本的行。
+      if (lastWasOutput) out[out.length - 1] = out.at(-1)!.slice(0, -1)
+      lastWasOutput = false
+      continue
     }
+    lastWasOutput = false
+    if (!oldRemaining && !newRemaining) continue
+    const marker = line[0]
+    const consumes = marker === ' ' || marker === '-'
+    const emits = marker === ' ' || marker === '+'
+    if ((!consumes && !emits) || (consumes && !oldRemaining) || (emits && !newRemaining)) {
+      applied = false
+      continue
+    }
+    const text = line.slice(1)
+    if (consumes) {
+      if (lines[cursor] !== text) applied = false
+      oldRemaining--
+    }
+    if (emits) {
+      out.push((marker === ' ' ? lines[cursor] ?? '' : text) + '\n')
+      newRemaining--
+      lastWasOutput = true
+    }
+    if (consumes) cursor++
   }
-  for (; cursor < lines.length; cursor++) out.push(lines[cursor] ?? '')
-  return { text: out.join('\n'), applied }
+  copyUntil(lines.length)
+  return { text: out.join(''), applied: applied && !oldRemaining && !newRemaining }
 }

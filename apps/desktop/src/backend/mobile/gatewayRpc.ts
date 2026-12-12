@@ -128,6 +128,7 @@ export class MobileRpc {
       let accessModes = false
       let backgroundTaskSnapshot: AgentReplayPage['backgroundTaskSnapshot']
       let pendingInteractionIds: AgentReplayPage['pendingInteractionIds']
+      const replayedApprovals = new Set<number>()
       do {
         signal.throwIfAborted()
         const request: AgentReplayCursor = cursor
@@ -153,6 +154,11 @@ export class MobileRpc {
         }
         for (const { seq, msg } of page.events) {
           if (!isRemoteAgentEvent(msg)) continue
+          // 末页补发的未决请求可能已在前页出现。按事件序号去重，保留游标之前的审批。
+          if (isJsonRpcRequest(msg)) {
+            if (replayedApprovals.has(seq)) continue
+            replayedApprovals.add(seq)
+          }
           this.observeApproval(targetId, agent, msg)
           await send({ name: 'codex.recv', payload: { targetId, agent, seq, msg, replay: true } })
         }

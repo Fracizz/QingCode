@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatInputParams, TerminalChatReadResult } from '../../protocol/src/terminalChat'
-import { createTerminalChat, type TerminalChatState } from './terminalChat'
+import { toModelOptions } from './modelSelection'
+import { createTerminalChat, terminalModelChoices, type TerminalChatState } from './terminalChat'
 import { terminalCommandPicker, terminalCommandResult } from './terminalCommandPicker'
 
 const border = '▔'.repeat(46)
@@ -118,6 +119,78 @@ function fixture(command = '/effort', supported = true) {
 
 afterEach(() => vi.useRealTimers())
 
+describe('终端模型菜单', () => {
+  const capabilities = { commandPicker: true, effortPicker: true, fastModeCommand: true }
+  const opus = { model: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', supportsFastMode: true,
+    supportedReasoningEfforts: ['low', 'high', 'persistent'].map((reasoningEffort) => ({ reasoningEffort })) }
+  const models = toModelOptions([{ model: 'default', resolvedModel: opus.resolvedModel }, opus], 'claude')
+  it.each(['opus', 'Opus 5.5', 'Claude Opus 5.5', opus.resolvedModel])('会话回报 %s 时匹配同一项，按目标能力展示分段', (model) => {
+    const choices = terminalModelChoices(models, model, true, undefined, capabilities)
+    expect(choices.selected).toBe('opus')
+    expect(choices.efforts.map((item) => item.value)).toEqual(['low', 'high'])
+    expect(choices.speeds.map((item) => item.label)).toEqual(['标准', '快速'])
+  })
+  it('不猜测默认值、重名、旧版、隐藏或不支持的模型', () => {
+    const duplicate = toModelOptions([opus, { ...opus, model: 'another' }], 'claude')
+    for (const choice of [
+      terminalModelChoices(duplicate, 'Opus 5.5', true, undefined, capabilities),
+      terminalModelChoices(models, 'Opus 5', true, undefined, capabilities),
+      terminalModelChoices(models, undefined, true, undefined, capabilities),
+      terminalModelChoices(models, 'Opus 5.5', true, ['opus'], capabilities),
+    ]) expect(choice).toMatchObject({ selected: undefined, efforts: [], speeds: [] })
+    expect(terminalModelChoices(models, 'opus', true, undefined)).toMatchObject({ efforts: [], speeds: [] })
+    expect(terminalModelChoices(models, 'default', true, undefined, capabilities)).toMatchObject({ efforts: [], speeds: [] })
+  })
+
+  it('点选档位后仅发送 /effort 和本次会话按键，重读历史仍须手动确认', async () => {
+    const f = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await f.chat.setModelOption('changed', { effort: 'low' })).toBe(false)
+    expect(await f.chat.setModelOption('reported', { effort: 'persistent' })).toBe(false)
+    const selected = f.chat.setModelOption('reported', { effort: 'low' })
+    expect(await f.chat.setModelOption('reported', { effort: 'high' })).toBe(false)
+    expect(await f.run(selected)).toBe(true)
+    expect(f.input.mock.calls[0]?.[0].text).toBe('/effort')
+    expect(f.actions()).toEqual(['command', 'submit', 'effortLeft', 'effortLeft', 'effortSession'])
+    expect(f.state().picker).toEqual({ kind: 'confirm', setting: 'effort', target: 'low' })
+    expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
+    expect(f.state().effort).toBe('low')
+    expect(f.state().commandNotice).toBe('思考强度已切换为低')
+    f.page.entries = [{ id: 'level', kind: 'effortSwitch', effort: 'low' }]
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().commandNotice).toBeUndefined()
+    expect(f.state().items).toEqual([{ id: 'level', kind: 'notice', text: '思考强度已切换为低' }])
+    f.chat.dispose()
+  })
+
+  it('等待强度面板时被接管不再发键', async () => {
+    const f = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    const selected = f.chat.setModelOption('reported', { effort: 'max' })
+    await vi.advanceTimersByTimeAsync(250)
+    f.page.revision = 'manual'
+    expect(await f.run(selected)).toBe(false)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    f.chat.dispose()
+  })
+
+  it('仅支持速度命令的目标能切换，不以命令提交成功推断速度', async () => {
+    const f = fixture('/fast on')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await f.chat.setModelOption('reported', { fastMode: true })).toBe(false)
+    f.page.fastModeCommand = true
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await f.run(f.chat.setModelOption('reported', { fastMode: true }))).toBe(true)
+    expect(f.input.mock.calls[0]?.[0].text).toBe('/fast on')
+    expect(f.actions()).toEqual(['command', 'submit'])
+    expect(f.state().fastMode).toBeUndefined()
+    f.page.fastMode = true
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().fastMode).toBe(true)
+    f.chat.dispose()
+  })
+})
+
 describe('本次聊天命令的交互归属', () => {
   it('逐步观察档位，仅保存当前会话，二次确认必须再点一次', async () => {
     const f = fixture()
@@ -150,6 +223,23 @@ describe('本次聊天命令的交互归属', () => {
     await vi.advanceTimersByTimeAsync(1200)
     expect(f.state().commandNotice).toBeUndefined()
     expect(await f.chat.pickCommand('confirm')).toBe(false)
+    f.chat.dispose()
+  })
+
+  it('运行时禁止切换，正常结束后允许选择，取消时不提示切换成功', async () => {
+    const f = fixture('/model opus')
+    f.page.status = { state: 'working', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await f.chat.send('/model opus')).toBe(false)
+    expect(await f.chat.setModelOption('reported', { effort: 'low' })).toBe(false)
+    expect(f.input).not.toHaveBeenCalled()
+    f.page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(1200)
+    await f.open()
+    expect(await f.run(f.chat.pickCommand('cancel'))).toBe(true)
+    expect(f.state().commandNotice).toBeUndefined()
+    expect(f.state().items).toEqual([])
+    expect(f.state().writable).toBe(true)
     f.chat.dispose()
   })
 

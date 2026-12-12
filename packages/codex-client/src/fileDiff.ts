@@ -13,39 +13,47 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
 /** 行号只从 unified diff 的 @@ 头推进。旧、新版本各自保留原行号。 */
 export function parseUnifiedDiff(text: string): DiffRow[] {
+  const rows: DiffRow[] = []
+  visitDiffLines(text, (kind, text, oldLine, newLine, hunk) => rows.push({ kind, text, oldLine, newLine, hunk }))
+  return rows
+}
+
+// 消息统计和批注使用同一套行分类。只统计时无需为整个补丁分配行对象。
+function visitDiffLines(text: string, visit: (
+  kind: DiffRow['kind'], line: string, oldLine: number | null, newLine: number | null, hunk: number | null,
+) => void): void {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   if (lines.at(-1) === '') lines.pop()
   let hunk: number | null = null
   let oldLine = 0, newLine = 0, oldRemaining = 0, newRemaining = 0
 
-  return lines.map((line, index) => {
+  lines.forEach((line, index) => {
     const header = HUNK.exec(line)
-    const row: DiffRow = { kind: 'context', text: line, oldLine: null, newLine: null, hunk: null }
     if (header) {
       hunk = index
       oldLine = Number(header[1])
       oldRemaining = Number(header[2] ?? 1)
       newLine = Number(header[3])
       newRemaining = Number(header[4] ?? 1)
-      return { ...row, kind: 'meta' }
+      return visit('meta', line, null, null, null)
     }
     if (line.startsWith('diff ')) hunk = null
     const marker = line[0]
     if (hunk !== null && marker === '+' && newRemaining > 0) {
       newRemaining--
-      return { ...row, kind: 'add', newLine: newLine++, hunk }
+      return visit('add', line, null, newLine++, hunk)
     }
     if (hunk !== null && marker === '-' && oldRemaining > 0) {
       oldRemaining--
-      return { ...row, kind: 'remove', oldLine: oldLine++, hunk }
+      return visit('remove', line, oldLine++, null, hunk)
     }
     if (hunk !== null && marker === ' ' && oldRemaining > 0 && newRemaining > 0) {
       oldRemaining--
       newRemaining--
-      return { ...row, oldLine: oldLine++, newLine: newLine++, hunk }
+      return visit('context', line, oldLine++, newLine++, hunk)
     }
     const kind = /^(diff |@@|---|\+\+\+)/.test(line) ? 'meta' : marker === '+' ? 'add' : marker === '-' ? 'remove' : 'context'
-    return { ...row, kind }
+    visit(kind, line, null, null, null)
   })
 }
 
@@ -103,9 +111,9 @@ function formatDiffQuote(path: string, text: string, side: DiffSide | null, star
 export function countDiffLines(diff: string | undefined | null): { added: number; removed: number } {
   let added = 0
   let removed = 0
-  for (const line of (diff ?? '').split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) added++
-    else if (line.startsWith('-') && !line.startsWith('---')) removed++
-  }
+  visitDiffLines(diff ?? '', (kind) => {
+    if (kind === 'add') added++
+    else if (kind === 'remove') removed++
+  })
   return { added, removed }
 }

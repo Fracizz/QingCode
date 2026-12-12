@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { GitBranch } from '@qn/protocol'
-import { fromWindowsSftpPath, looksWindowsPath, pickPathImpl, stripLongPathPrefix } from '../paths'
+import { fromWindowsSftpPath, pickPathImpl, stripLongPathPrefix } from '../paths'
 import { WorkspaceError } from '../registry'
 
 /**
@@ -13,15 +13,17 @@ export function toRepoRelative(
   platform: string = process.platform,
 ): string {
   if (input.includes('\0')) throw new WorkspaceError('params', '路径不能包含 NUL 字节')
-  const p = pickPathImpl(root, input, platform)
-  const nativeRoot = stripLongPathPrefix(p === path.win32 ? fromWindowsSftpPath(root) : root)
-  const nativeInput = stripLongPathPrefix(p === path.win32 ? fromWindowsSftpPath(input) : input)
+  // 路径语义由仓库根决定。POSIX 文件名中的反斜杠与目录分隔符不能互换。
+  const windows = needCaseCanonicalization(root, platform)
+  const p = windows ? path.win32 : path.posix
+  const nativeRoot = windows ? stripLongPathPrefix(fromWindowsSftpPath(root)) : root
+  const nativeInput = windows ? stripLongPathPrefix(fromWindowsSftpPath(input)) : input
   const absolute = p.isAbsolute(nativeInput)
   let rel = absolute ? p.relative(nativeRoot, nativeInput) : input
   if (absolute && p.isAbsolute(rel)) {
     throw new WorkspaceError('params', `路径不在仓库内: ${input}`)
   }
-  rel = path.posix.normalize(rel.replace(/\\/g, '/'))
+  rel = path.posix.normalize(windows ? rel.replace(/\\/g, '/') : rel)
   if (rel === '') rel = '.'
   if (rel === '..' || rel.startsWith('../') || /^[A-Za-z]:\//.test(rel)) {
     throw new WorkspaceError('params', `路径不在仓库内: ${input}`)
@@ -63,7 +65,7 @@ export function canonicalizeRepoRelative(
 
 /** 是否需要在 Windows 语义下做大小写归一。 */
 export function needCaseCanonicalization(root: string, platform: string = process.platform): boolean {
-  return platform === 'win32' || looksWindowsPath(root)
+  return platform === 'win32' || /^[A-Za-z]:[\\/]/.test(root) || root.startsWith('\\\\')
 }
 
 export interface SwitchPlan {

@@ -58,7 +58,8 @@ beforeAll(() => {
 
 afterAll(async () => {
   await manager.shutdown()
-  fs.rmSync(dir, { recursive: true, force: true })
+  // Windows 上 taskkill 返回后，子进程的工作目录句柄可能稍后才释放。
+  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 })
 })
 
 it('工作目录检查期间计入正在启动，关停时不会再派生进程', async () => {
@@ -70,6 +71,37 @@ it('工作目录检查期间计入正在启动，关停时不会再派生进程'
   await expect(starting).rejects.toThrow('daemon 正在退出')
   expect(closing.activeCount()).toBe(0)
   expect(spawnProcess).not.toHaveBeenCalled()
+})
+
+it.each(['exit', 'silent'] as const)('Windows 启动时立即停止，等待有上限且跳过已退出的进程（%s）', async (mode) => {
+  const child = new ChildProcess()
+  Object.defineProperty(child, 'pid', { value: 42 })
+  const spawnProcess = vi.fn((file: string) => {
+    if (file === 'taskkill') {
+      const killer = new ChildProcess()
+      queueMicrotask(() => killer.emit('exit', 0))
+      return killer
+    }
+    queueMicrotask(() => child.emit('spawn'))
+    return child
+  })
+  const runner = new RunManager({ platform: 'win32', spawn: spawnProcess })
+  vi.useFakeTimers()
+  try {
+    const { runId } = await runner.start({ cwd: dir, task: { type: 'command', target: 'echo x' } })
+    const stopping = runner.stop(runId)
+    expect(spawnProcess).toHaveBeenCalledTimes(1)
+    if (mode === 'exit') {
+      Object.defineProperty(child, 'exitCode', { value: 0 })
+      child.emit('exit', 0, null)
+    }
+    await vi.advanceTimersByTimeAsync(500)
+    await stopping
+    expect(spawnProcess).toHaveBeenCalledTimes(mode === 'exit' ? 1 : 2)
+    child.emit('close', 0, null)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('Windows 关停会清理尚未发出 spawn 事件的进程，taskkill 有等待上限', async () => {

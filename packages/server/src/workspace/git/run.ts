@@ -315,7 +315,8 @@ export async function gitRoot(cwd: string): Promise<string> {
   if (cached && now - cached.at < ROOT_TTL_MS) return cached.root
   const root = (async () => {
     const res = await runGit(cwd, ['rev-parse', '--show-toplevel'], { readOnly: true })
-    const value = res.stdout.trim()
+    // 只去掉 Git 输出的行尾，POSIX 目录名末尾的空白也属于路径。
+    const value = res.stdout.replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '')
     if (!value) throw new WorkspaceError('not_repo', `不是 git 仓库: ${cwd}`)
     return path.resolve(value)
   })()

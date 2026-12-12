@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { transitionLayout } from '../../lib/viewTransition'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { useDock } from '../../store/dock'
-import type { FsReadParams, FsWriteParams } from '@qn/protocol'
+import type { FsReadParams, FsWriteParams, WorkspaceMethods } from '@qn/protocol'
 import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
@@ -226,7 +226,8 @@ function startDiff(id: string): void {
   if (!tab || tab.kind !== 'diff' || tab.mode === 'text' || tab.busy) return
   const revision = tab.revision + 1
   const cwd = tab.cwd ?? dirname(tab.path)
-  const params: { cwd: string; path: string; staged?: boolean; commit?: string } = { cwd, path: tab.path }
+  const params: WorkspaceMethods['git.diff']['params'] = { cwd, path: tab.path }
+  if (tab.mode === 'worktree') params.fromHead = true
   if (tab.mode === 'staged') params.staged = true
   if (tab.mode === 'commit' && tab.commit) params.commit = tab.commit
   patchTab(id, {

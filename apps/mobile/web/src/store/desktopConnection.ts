@@ -145,6 +145,7 @@ export function createDesktopConnection({
   restoreQuotaReadings, removeQuotaReadings,
 }: DesktopConnectionContext) {
   let desktopEpoch = 0
+  let restoredDesktopEpoch = 0
   let eventStreamEpoch = 0
   let pendingRestore: SavedChat | null = null
   let restoreTask: Promise<void> | null = null
@@ -155,6 +156,8 @@ export function createDesktopConnection({
   const connectionProbes = new Map<Connection, Promise<void>>()
   const lastProbeAt = new WeakMap<Connection, number>()
   let appPaused = false
+  let suspendedForBackground = false
+  let endpointWrite: { id: string; resume: boolean } | undefined
 
   const invalidateEventStream = (): void => {
     eventStreamEpoch += 1
@@ -404,7 +407,6 @@ export function createDesktopConnection({
       let networkChanged = false
       let routeRevision: number | undefined
       let browserRouteTimer: ReturnType<typeof setTimeout> | undefined
-      let suspendedForBackground = false
       const keepBackgroundConnection = () => !gateway.browser && get().backgroundConnectionEnabled
       const resumeBackgroundQueues = (attempt = 0) => {
         const desktopId = get().activeId
@@ -465,7 +467,12 @@ export function createDesktopConnection({
         if (suspendedForBackground) {
           suspendedForBackground = false
           const activeId = get().activeId
-          if (activeId && !get().needsRepair[activeId]) controller?.start(true)
+          // 本地恢复尚未完成时，activate 会负责首次拨号。
+          if (activeId && restoredDesktopEpoch === desktopEpoch && !get().needsRepair[activeId]) {
+            // 用户已提交新地址，保存成功由 saveEdit 接入，失败才连回旧地址。
+            if (endpointWrite?.id === activeId) endpointWrite.resume = true
+            else controller?.start(true)
+          }
         } else if (!reconnecting && get().eventsConnected && !reconnectTask) {
           // 沿用原事件流，不再出现断开窗口；仍按游标补齐各会话并核对正在看的对话。
           recoverSessions()
@@ -908,14 +915,21 @@ export function createDesktopConnection({
       if (!previous) return
       const updated: Connection = { ...previous, ...endpoint, name: form.draft.name.trim() || previous.name }
       const connections = get().connections.map((item) => (item.id === form.editId ? updated : item))
+      const changedEndpoint = updated.host !== previous.host || updated.port !== previous.port
+      const write = { id: previous.id, resume: false }
+      if (changedEndpoint) endpointWrite = write
       set({ form: { ...form, saving: true, error: null } })
       try {
         await persistConnections(connections)
       } catch (err) {
         set({ form: { ...form, error: friendlyError(err, t('保存修改失败')) } })
+        if (write.resume && !suspendedForBackground && activeConnection(get()) === previous && !get().needsRepair[previous.id]) {
+          controller?.start(true)
+        }
         return
+      } finally {
+        if (endpointWrite === write) endpointWrite = undefined
       }
-      const changedEndpoint = updated.host !== previous.host || updated.port !== previous.port
       if (changedEndpoint) setVersionError(updated.id)
       set((state) => ({
         connections, form: null, page: form.returnPage,
@@ -923,11 +937,13 @@ export function createDesktopConnection({
       }))
       if (get().activeId === previous.id && changedEndpoint) {
         invalidateEventStream()
-        set({ eventsConnected: false, eventsError: null, targets: [], error: null })
+        set({ eventsConnected: false, eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null, targets: [], error: null })
         controller?.stop()
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         pauseQueues([previous.id], '电脑连接已切换，队列已暂停')
+        if (suspendedForBackground) return
         controller?.start(true)
+        if (routeAvailable === false) return
         await get().loadTargets()
       }
       void get().refreshStatuses('reuse')
@@ -1088,6 +1104,9 @@ export function createDesktopConnection({
       if (epoch !== desktopEpoch || get().activeId !== id) return
       if (restoredLocally && pendingRestore === chat) pendingRestore = null
       set(quotaCache)
+      restoredDesktopEpoch = epoch
+      // 读取本地缓存时可能已经锁屏，等回到前台由恢复流程统一接入。
+      if (suspendedForBackground) return
       controller?.start(false)
       if (routeAvailable !== false) await Promise.all([get().loadTargets(), get().loadAgentSettings()])
     },

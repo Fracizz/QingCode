@@ -1767,7 +1767,7 @@ describe('手机网关 HTTPS 集成', () => {
     }
   }, 20_000)
 
-  it('Agent 回放只到请求设备，实时时序与游标前的审批保留', async () => {
+  it('Agent 分页回放只到请求设备，跨页重复的未决审批只发一次，保留游标前的审批', async () => {
     const a = await deviceStore.add({ name: '重连手机', ip: '127.0.0.1', now })
     const b = await deviceStore.add({ name: '在线手机', ip: '127.0.0.1', now })
     const seen: GatewayEvent[] = []
@@ -1782,6 +1782,7 @@ describe('手机网关 HTTPS 集成', () => {
     const agent = 'claude'
     const delta = { method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'r', itemId: 'i', delta: 'test' } }
     const request = { id: 19, method: 'item/commandExecution/requestApproval', params: { threadId: 't' } }
+    const recent = { ...request, id: 20 }
     const backgroundTaskSnapshot = { method: 'qingcode/backgroundTasks/snapshot', params: {
       threads: [{ threadId: 't', tasks: [{ id: 'build', type: 'local_bash', description: '构建' }] }],
     } }
@@ -1791,10 +1792,11 @@ describe('手机网关 HTTPS 集成', () => {
       cursors.push(params.sinceSeq as number)
       if (params.sinceSeq === 2) {
         router.emit('codex.recv', { targetId, agent, seq: 5, msg: finished })
-        return { events: [{ seq: 3, msg: delta }], lastSeq: 4, truncated: false,
-          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot, pendingInteractionIds: [19] }
+        return { events: [{ seq: 3, msg: recent }], lastSeq: 4, truncated: false,
+          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot, pendingInteractionIds: [19, 20] }
       }
-      return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }], lastSeq: 4, truncated: false, next: null, accessModes: true }
+      return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }, { seq: 3, msg: recent }],
+        lastSeq: 4, truncated: false, next: null, accessModes: true }
     }
     try {
       await Promise.all([first.ready, second.ready])
@@ -1806,12 +1808,12 @@ describe('手机网关 HTTPS 集成', () => {
       await Promise.all([first.event, second.event])
       expect(cursors).toEqual([2, 3])
       expect(seen).toMatchObject([
-        { payload: { seq: 3, replay: true } },
+        { payload: { seq: 3, replay: true, msg: recent } },
         { payload: { seq: 4, replay: true } },
         { payload: { seq: 1, replay: true, msg: request } },
         { payload: { seq: null, replay: true, msg: backgroundTaskSnapshot, backgroundTaskSeq: 4 } },
         { payload: { agent, seq: 5, msg: finished } },
-        { name: 'mobile.replay.complete', payload: { pendingInteractionIds: [19] } },
+        { name: 'mobile.replay.complete', payload: { pendingInteractionIds: [19, 20] } },
       ])
       expect(other).toMatchObject([{ payload: { agent, seq: 5, msg: finished } }])
     } finally {

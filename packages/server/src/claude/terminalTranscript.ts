@@ -270,6 +270,7 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolRe
 
 type TranscriptPage = TerminalTranscriptPage & {
   reportedModel?: { id: string; at: number }
+  reportedFastMode?: { enabled: boolean; at: number }
   reportedEffort?: { level: string; at: number }
 }
 
@@ -284,7 +285,7 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   const message = record(row.message)
   const content = blocks(message?.content).map(record).filter((block): block is JsonRecord => block !== undefined)
   // 只读主会话的设置回报，逆向读快照时先遇到的才是最新值。命令请求本身不代表切换成功。
-  if ((!backwards || !page.reportedModel || !page.reportedEffort) && row.isMeta !== true && row.isSynthetic !== true) {
+  if (row.isMeta !== true && row.isSynthetic !== true) {
     let model = row.type === 'assistant' ? string(message?.model) : undefined
     const output = row.type === 'user' && content.length === 1 && content[0]?.type === 'text'
       ? string(content[0].text) : undefined
@@ -293,15 +294,22 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
       if (command?.kind === 'output') {
         // 2.1.341 在本地命令回执中用反引号包裹真实 ID，可能附带保存范围。
         const first = command.text.split('\n', 1)[0]!.trim()
-        const level = /^Set effort level to (low|medium|high|xhigh|max) \(this session only\):/u.exec(first)?.[1]
+        const speed = /^Fast mode (ON|OFF)\b/u.exec(first)?.[1]
+        if (speed && (!backwards || !page.reportedFastMode)) {
+          page.reportedFastMode = { enabled: speed === 'ON', at: Date.parse(string(row.timestamp) ?? '') || 0 }
+        }
+        const level = /^Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(first)?.[1]
         if (level && (!backwards || !page.reportedEffort)) {
           page.reportedEffort = { level, at: Date.parse(string(row.timestamp) ?? '') || 0 }
         }
+        if (level) return [{ id, kind: 'effortSwitch', effort: level }]
         model = /^Set model to (`?)([^`]+?)\1(?: and saved as your default for new sessions)?$/u.exec(first)?.[2]
       }
     }
-    if ((!backwards || !page.reportedModel) && model && isTerminalModelLabel(model)) {
-      page.reportedModel = { id: model, at: Date.parse(string(row.timestamp) ?? '') || 0 }
+    if (model && isTerminalModelLabel(model)) {
+      if (!backwards || !page.reportedModel) page.reportedModel = { id: model, at: Date.parse(string(row.timestamp) ?? '') || 0 }
+      // 每条本地命令回执按原位置显示。普通回复携带的模型只更新状态，不生成切换提示。
+      if (row.type === 'user') return [{ id, kind: 'modelSwitch', model }]
     }
   }
   if (row.type === 'user') {
@@ -391,6 +399,7 @@ async function readPage(
   if (direction === 'before') {
     delete page.reportedModel
     delete page.reportedEffort
+    delete page.reportedFastMode
   }
   if (backwards && newest.offset > 0 && oldest.offset > 0) page.before = await writeCursor(file, identity, 'before', oldest, stats)
   if (direction !== 'before') page.after = await writeCursor(file, identity, 'after', newest, stats, atEnd)

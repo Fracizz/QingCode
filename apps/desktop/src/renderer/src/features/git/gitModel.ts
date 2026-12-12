@@ -83,20 +83,17 @@ export function statusInfo(letter: string): StatusInfo {
   }
 }
 
-/** 重命名/复制要同时带上原路径，否则 git add / restore 处理不了整组变更。 */
-export function filePaths(file: GitFileStatus): string[] {
-  return Array.from(
-    new Set(
-      [file.origPath, file.path].filter((path): path is string => typeof path === 'string' && path.length > 0),
-    ),
-  )
+/** 只处理当前分组的重命名。复制源和已经暂存的旧路径可能有独立修改。 */
+export function filePaths(file: GitFileStatus, group: GitGroupKey = 'staged'): string[] {
+  return statusLetter(file, group) === 'R' && file.origPath && file.origPath !== file.path
+    ? [file.origPath, file.path] : [file.path]
 }
 
-export function pathsFor(files: GitFileStatus[]): string[] {
+export function pathsFor(files: GitFileStatus[], group: GitGroupKey = 'staged'): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const file of files) {
-    for (const path of filePaths(file)) {
+    for (const path of filePaths(file, group)) {
       if (seen.has(path)) continue
       seen.add(path)
       out.push(path)
@@ -111,7 +108,11 @@ export function isAbsolutePath(path: string): boolean {
 
 /** status.root（绝对路径）+ porcelain 的相对路径；远端 POSIX、本机 Windows 各自沿用根的分隔符。 */
 export function joinRepoPath(root: string, relative: string): string {
-  const value = relative.trim()
+  if (root.startsWith('/') && !root.startsWith('//')) {
+    if (relative.startsWith('/')) return relative
+    return root.replace(/\/+$/, '') + '/' + relative.replace(/^\.\//, '')
+  }
+  const value = relative
   if (isAbsolutePath(value)) return value
   const base = root.trim().replace(/[\\/]+$/, '')
   if (!base) return value.replace(/\\/g, '/')
@@ -195,12 +196,24 @@ export function remoteCheckoutName(name: string): string {
   return slash > 0 ? name.slice(slash + 1) : name
 }
 
+export function needsLiteralPath(path: string): boolean {
+  return /^:|[\\*?\[]/.test(path)
+}
+
+export function canDiscard(file: GitFileStatus, group: GitGroupKey, supportsDiscardUnstaged: boolean): boolean {
+  if (group !== 'unstaged') return false
+  // 旧服务按 HEAD 恢复工作区，且把部分文件名解释为路径模式。
+  return supportsDiscardUnstaged || (
+    (file.index === '.' || isUntracked(file)) && !needsLiteralPath(file.path)
+  )
+}
+
 export function discardPrompt(files: GitFileStatus[]): string {
-  const names = pathsFor(files)
+  const names = files.map((file) => file.path)
   const untracked = files.some(isUntracked)
   const head = untracked
     ? t('将删除文件（未跟踪，不可恢复）：')
-    : t('将丢弃以下文件的未提交修改，此操作不可撤销：')
+    : t('将丢弃以下文件的未暂存修改，保留已暂存内容。此操作不可撤销。')
   const preview = names.slice(0, 8).map((name) => `· ${name}`).join('\n')
   const more = names.length > 8 ? `\n${t('… 共 {count} 项', { count: names.length })}` : ''
   return `${head}\n${preview}${more}`
@@ -274,6 +287,8 @@ export function sameStatus(a: GitStatusResult | null, b: GitStatusResult | null)
   if (!a || !b) return false
   if (
     a.head !== b.head ||
+    a.supportsDiscardUnstaged !== b.supportsDiscardUnstaged ||
+    a.supportsLiteralPaths !== b.supportsLiteralPaths ||
     !sameBranchStatus(a, b) ||
     a.files.length !== b.files.length
   ) {

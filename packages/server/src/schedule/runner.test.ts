@@ -32,11 +32,26 @@ function setup(agent: AgentKind, sandbox = 'readOnly', existing = { cwd: project
   const host = { open, handleClientMessage: send, detach: vi.fn() } as unknown as AgentHost
   const runner = new ScheduleRunner({ codex: host, claude: host, pi: host })
   return {
-    runner, update, open, send, threadId, turnId,
+    runner, update, open, send, threadId, turnId, host,
     start: (continueThreadId?: string) => runner.start({
       taskId: 'task', agent, cwd: continueThreadId ? project : '/project', continueThreadId, prompt: 'Hello', runtime: {}, update,
     }),
   }
+}
+
+async function startWithPendingTurn(agent: AgentKind, elapsed: number) {
+  vi.useFakeTimers()
+  const context = setup(agent)
+  const { start, send, threadId } = context
+  const respond = send.getMockImplementation()!
+  send.mockImplementation((client, msg) => {
+    if (msg.method !== 'turn/start') respond(client, msg)
+  })
+  start(threadId)
+  await vi.advanceTimersByTimeAsync(elapsed)
+  const request = send.mock.lastCall![1]
+  expect(request.method).toBe('turn/start')
+  return { ...context, request }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -126,6 +141,61 @@ describe('定时会话执行器', () => {
     } })
     expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'turn/interrupt' })
     expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'rateLimited', threadId }), reset * 1000)
+  })
+
+  it.each(agents)('续用 %s 会话时，启动超时后仍按迟到的回执中断本轮并释放调度器', async (agent) => {
+    const { runner, send, update, threadId, turnId, request } = await startWithPendingTurn(agent, 61_000)
+    runner.receive(agent, { method: 'turn/started', params: { threadId, turn: { id: 'other' } } })
+    expect(send.mock.lastCall![1]).toBe(request)
+    runner.receiveResponse(agent, { id: request.id, result: { turn: { id: turnId, status: 'inProgress' } } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(send.mock.lastCall![1]).toMatchObject({ method: 'turn/interrupt', params: { threadId, turnId } })
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'interrupted', reason: 'timeout' }), undefined)
+    expect(runner.busy).toBe(false)
+  })
+
+  it('先收到完成事件，再收到超时的启动回执时，不重复中断或改写运行记录', async () => {
+    const { runner, send, update, threadId, turnId, request } = await startWithPendingTurn('pi', 76_000)
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'interrupted', reason: 'timeout' }), undefined)
+    update.mockClear()
+    runner.receive('pi', { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+    runner.receiveResponse('pi', { id: request.id, result: { turn: { id: turnId, status: 'inProgress' } } })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(runner.busy).toBe(false)
+    expect(send.mock.lastCall![1].method).toBe('turn/start')
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('打开 Agent 超时会释放目标，迟到的打开结果不能继续启动会话', async () => {
+    vi.useFakeTimers()
+    const { runner, start, open, send, update } = setup('codex')
+    let opened!: () => void
+    open.mockImplementationOnce(() => new Promise((resolve) => {
+      opened = () => resolve({ initialize: null, lastSeq: 0 })
+    }))
+    start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(runner.busy).toBe(false)
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed', reason: 'timeout' }), undefined)
+    opened()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('回执一直缺失时，等 Agent 确认没有待启动和进行中轮次再释放目标', async () => {
+    const { runner, host, update } = await startWithPendingTurn('pi', 61_000)
+    Object.assign(host, { activeTurns: 0, hasPendingTurns: true })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(runner.busy).toBe(true)
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'interrupted', reason: 'timeout' }), undefined)
+    update.mockClear()
+    Object.assign(host, { activeTurns: 1, hasPendingTurns: false })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(runner.busy).toBe(true)
+    Object.assign(host, { activeTurns: 0 })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(runner.busy).toBe(false)
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('超时后只发送一次对本轮的中断', async () => {

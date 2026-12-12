@@ -146,6 +146,10 @@ export type GitStatusResult = GitBranchStatus & {
   root: string
   head: string | null
   files: GitFileStatus[]
+  /** 支持 git.discard 从暂存区恢复工作区。旧服务始终使用 HEAD。 */
+  supportsDiscardUnstaged?: true
+  /** 文件操作按字面路径匹配，保留 POSIX 文件名中的反斜杠。 */
+  supportsLiteralPaths?: true
 }
 
 export type GitBranch = { name: string; upstream?: string; head: string }
@@ -191,7 +195,7 @@ export interface WorkspaceMethods {
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
   'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
   'git.diff': {
-    params: { cwd: string; path?: string; staged?: boolean; contextLines?: number; commit?: string }
+    params: { cwd: string; path?: string; staged?: boolean; fromHead?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }
   }
   'git.show': {
@@ -201,7 +205,7 @@ export interface WorkspaceMethods {
   'git.stage': { params: { cwd: string; paths: string[] }; result: Record<string, never> }
   'git.unstage': { params: { cwd: string; paths: string[] }; result: Record<string, never> }
   'git.discard': {
-    params: { cwd: string; paths: string[]; includeUntracked?: boolean }
+    params: { cwd: string; paths: string[]; includeUntracked?: boolean; source?: 'index' }
     result: Record<string, never>
   }
   'git.commit': {

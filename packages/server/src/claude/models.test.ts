@@ -87,6 +87,8 @@ describe('supportedModels() 结果映射', () => {
       { reasoningEffort: 'high', description: '' },
       { reasoningEffort: 'max', description: '' },
     ])
+    expect(rows[0]?.supportsFastMode).toBe(true)
+    expect(rows[1]?.supportsFastMode).toBeUndefined()
     // 快速模式是 Claude 自己的 flag，不是 Codex 的 serviceTier，不能声明该能力。
     expect(rows[0]?.serviceTiers).toEqual([])
     expect(rows[1]).toMatchObject({ model: 'haiku', isDefault: false, supportedReasoningEfforts: [], defaultReasoningEffort: null })

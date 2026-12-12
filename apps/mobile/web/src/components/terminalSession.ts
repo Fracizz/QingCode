@@ -1,4 +1,4 @@
-import { parseOsc52, t } from '@qn/codex-client'
+import { parseOsc52, terminalChatScreen, t } from '@qn/codex-client'
 import '@xterm/xterm/css/xterm.css'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
@@ -469,8 +469,7 @@ export function mountTerminal(
     },
     readScreen: () => {
       if (disposed || !online || !status.writable || replaying || screenWrites) return null
-      const buffer = terminal.buffer.active
-      return Array.from({ length: terminal.rows }, (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
+      return terminalChatScreen(terminal.buffer.active, terminal.rows)
     },
     write: (text) => write(encoder.encode(text)),
     sendKey: (value) => {

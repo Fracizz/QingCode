@@ -19,10 +19,10 @@ export type OpenDiffRequest = {
   /** 仓库内任意目录，供 git.* 使用 */
   cwd: string
   /**
-   * worktree：HEAD ↔ 工作区（默认）；staged：HEAD ↔ 暂存区；
+   * worktree：HEAD ↔ 工作区（默认）；unstaged：暂存区 ↔ 工作区；staged：HEAD ↔ 暂存区；
    * commit：该提交相对父提交（需 commit）；text：直接展示给定 diff 文本
    */
-  mode?: 'worktree' | 'staged' | 'commit' | 'text'
+  mode?: 'worktree' | 'unstaged' | 'staged' | 'commit' | 'text'
   commit?: string
   diff?: string
   title?: string

@@ -26,7 +26,7 @@ import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
 import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
-import { ClaudeHookTracker, claudeHookCwd, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
+import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
@@ -398,12 +398,13 @@ export class TerminalManager {
 
   async chatRead(params: TerminalChatReadParams): Promise<TerminalChatReadResult> {
     const { term, chat } = this.chatTarget(params)
-    const { reportedModel, reportedEffort, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
+    const { reportedModel, reportedEffort, reportedFastMode, ...page } = await readTerminalTranscript(params.sessionId, chat.configDir, params)
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     const status = this.status(term)
     return { ...page, model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle,
+      fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       status, writable: current.writable && chat.acceptsNewInput,
@@ -607,6 +608,7 @@ export class TerminalManager {
       hooks: new ClaudeHookTracker(),
       ...(agent?.kind === 'claude' ? { chat: new ClaudeTerminalChat(
         plan?.env.CLAUDE_CONFIG_DIR ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR,
+        AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
       ) } : {}),
       hookLease,
       statusKey: '',

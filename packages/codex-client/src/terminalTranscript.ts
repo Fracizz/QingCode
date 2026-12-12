@@ -1,5 +1,6 @@
 import { t } from '../../protocol/src/i18n'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { effortLabel } from './modelText'
 import { stripUserAttachmentNotes } from './userText'
 import type { ItemView } from './conversationState'
 
@@ -82,6 +83,14 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         if (item.status === 'inProgress') pending.push(item)
         break
       }
+      case 'modelSwitch':
+      case 'effortSwitch':
+        items.push({
+          kind: 'notice', id: entry.id,
+          text: entry.kind === 'modelSwitch' ? t('模型已切换为 {model}', { model: entry.model })
+            : t('思考强度已切换为{effort}', { effort: effortLabel(entry.effort) }),
+        })
+        break
       case 'compaction':
         pending.length = 0
         items.push({ kind: 'other', id: entry.id, type: 'contextCompaction', summary: t('已压缩对话上下文'), status: 'completed' })

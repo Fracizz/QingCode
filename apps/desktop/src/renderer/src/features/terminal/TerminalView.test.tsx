@@ -45,6 +45,7 @@ const chat = vi.hoisted(() => ({
   dispose: vi.fn(),
   earlier: vi.fn(async () => {}),
   send: vi.fn(async (_text: string, _images?: string[], _confirm?: () => void) => true),
+  setModelOption: vi.fn(async () => true),
   pickCommand: vi.fn(async () => true),
   setPermissionMode: vi.fn(async () => true),
   stop: vi.fn(async () => {}),
@@ -276,7 +277,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     chat.state = receive
     return {
       start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose, stop: chat.stop,
-      send: chat.send, earlier: chat.earlier, pickCommand: chat.pickCommand, setPermissionMode: chat.setPermissionMode,
+      send: chat.send, earlier: chat.earlier, pickCommand: chat.pickCommand, setModelOption: chat.setModelOption, setPermissionMode: chat.setPermissionMode,
     }
   })
   chat.upload.mockResolvedValue({ paths: ['/work/image.png', '/work/notes.txt'], skipped: [], pasted: [false, false], sourceIndices: [0, 1] })
@@ -509,7 +510,33 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(button('确认切换').disabled).toBe(true)
     await act(() => chat.state?.({ ...confirm, blocked: true }))
     expect(host.querySelector('.qn-command-panel')).toBeNull()
-    await act(() => chat.state?.({ ...capable, effort: 'high' }))
+    const opus = { ...capable, modelIds: true, model: 'Opus 5.5', effort: 'high', fastModeCommand: true }
+    await act(() => {
+      useModels.setState({ lists: {
+        'claude:host': { loading: false, error: null, models: toModelOptions([
+          { model: 'opus', displayName: 'Opus 5.5', supportsFastMode: true,
+            supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }] },
+        ], 'claude') },
+      } })
+      chat.state?.(opus)
+    })
+    await openModels()
+    expect(modelOptions()[0]?.getAttribute('aria-selected')).toBe('true')
+    expect(modelAction('高').getAttribute('aria-checked')).toBe('true')
+    expect(modelAction('标准').getAttribute('aria-checked')).toBe('false')
+    expect(modelAction('调整思考强度')).toBeUndefined()
+    await act(() => modelAction('快速').click())
+    expect(document.body.textContent).toContain('额外计费')
+    expect(chat.setModelOption).not.toHaveBeenCalled()
+    await act(() => modelAction('确认切换').click())
+    expect(chat.setModelOption).toHaveBeenCalledExactlyOnceWith('Opus 5.5', { fastMode: true })
+    await act(() => chat.state?.({ ...opus, fastMode: true }))
+    expect(button('切换模型').querySelector('.text-qn-warn')).toBeTruthy()
+    await openModels()
+    expect(modelAction('快速').getAttribute('aria-checked')).toBe('true')
+    await act(() => modelAction('中').click())
+    expect(chat.setModelOption).toHaveBeenLastCalledWith('Opus 5.5', { effort: 'medium' })
+    expect(input().value).toBe('检查改动')
     expect(button('切换模型').textContent).toContain('· 高')
     expectChatOnly()
     await act(() => chat.state?.({ ...state, permissionMode: 'auto', canCyclePermission: true }))
