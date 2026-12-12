@@ -224,7 +224,7 @@ function ownRecord(value: unknown, key: string): JsonRecord | null {
 }
 
 /** 手机可见的单个 Agent 偏好；conversationMode 只在电脑保存过时下发，缺省按 conversationDefaults。 */
-export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: AgentConversationMode }
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: AgentConversationMode; terminalView?: 'chat' | 'terminal' }
 
 export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
@@ -263,6 +263,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
       picked[agent] = {
         enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
         // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
+        ...(agent === 'claude' && item.terminalView === 'chat' ? { terminalView: 'chat' as const } : {}),
         ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
       }
     }

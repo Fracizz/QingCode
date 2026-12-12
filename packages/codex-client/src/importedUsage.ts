@@ -2,6 +2,7 @@ import { getLocale, t } from '../../protocol/src/i18n'
 import type { ImportedUsageDay, UsageReport } from '../../protocol/src/usageReports'
 import { localUsageDate, type AccountUsage, type AccountUsageMetric } from './accountUsage'
 import { formatTokens } from './contextUsage'
+import { reportUsageChart, usageChartStart } from './usageCharts'
 
 export * from '../../protocol/src/usageReports'
 
@@ -31,11 +32,12 @@ function sumReportTokens(days: ImportedUsageDay[]) {
 
 export function importedUsageSummary(report: UsageReport, now = new Date(), range: UsageReportRange = 7) {
   const until = localUsageDate(now)
-  const since = localUsageDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - range + 1))
+  const since = usageChartStart(now, range)
   const rows = report.daily.filter(({ date }) => date >= since && date <= until)
   return {
     range, since, until,
     daily: rows.map(({ date, totalTokens }) => ({ date, tokens: totalTokens })),
+    chart: reportUsageChart(rows, since, until),
     first: report.daily[0]?.date,
     last: report.daily.at(-1)?.date,
     today: rows.find(({ date }) => date === until)?.totalTokens,

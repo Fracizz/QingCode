@@ -116,6 +116,8 @@ export type AgentLaunchExtras = {
   env: Record<string, string>
   /** 官方 CLI 退出后运行。终端详情会公开命令行，只能经环境变量传递凭据。 */
   onExit?: { argv: [string, ...string[]]; env?: Record<string, string> }
+  /** 普通 Claude 终端在返回 Shell 之前使聊天输入失效。 */
+  markClaudeExit?: boolean
   claudeWorker?: { model: string | null; effort: string | null; access?: ScheduleAccessMode; title?: string }
 }
 
@@ -180,6 +182,7 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
     // ConPTY 后端会给每个参数加引号，.cmd 包装经 cmd /c 转义不可靠；交给 PowerShell 的 & 调用，退出后保留 Shell。
     const nameArg = !forkName ? '' : kind === 'claude' ? ` ('--name=' + $env:${FORK_NAME_ENV})` : ` '--name' $env:${FORK_NAME_ENV}`
     let command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}${nameArg}`
+    if (extras?.markClaudeExit) command += "; [Console]::Write(([char]27).ToString() + ']777;qn-claude-exit' + [char]7)"
     if (onExit) {
       const env = Object.entries(onExit.env ?? {}).map(([name, value]) => `$env:${name} = ${quotePowerShell(value)}; `).join('')
       const cleanup = clearEnv.map((name) => `Remove-Item -LiteralPath 'Env:${name}' -ErrorAction SilentlyContinue`).join('; ')
@@ -198,9 +201,10 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
     ...onExit.argv].map(quotePosix).join(' ')} >/dev/null 2>&1; ` : ''
   const clear = clearEnv.length ? `env ${clearEnv.map((name) => `-u ${name}`).join(' ')} ` : ''
   const call = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}`
+  const mark = extras?.markClaudeExit ? "printf '\\033]777;qn-claude-exit\\007'; " : ''
   const line = worker
     ? `exec env ${CLAUDE_PARENT_ENV.map((name) => `-u ${name}`).join(' ')} ${call}`
-    : `${call}; ${release}exec ${clear}${quotePosix(shell)} -l`
+    : `${call}; ${mark}${release}exec ${clear}${quotePosix(shell)} -l`
   return { shell, args: ['-l', '-c', line], env: configEnv, info }
 }
 

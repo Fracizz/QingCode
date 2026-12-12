@@ -1,5 +1,5 @@
 import {
-  decodeFileLocation, findPathsInText as findFilePaths, isAbsolutePath, isDrivePath, isFileWithLineSuffix,
+  sandboxFilePath, findPathsInText as findFilePaths, isAbsolutePath, isDrivePath, isFileWithLineSuffix,
   joinPath, normalizePath, parseFileHref as parseHref, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, unwrapFileHref, type FileLocation, type PathMatch,
 } from '@qn/codex-client'
 
@@ -14,11 +14,8 @@ export function parseFileHref(href: string, cwd: string): FileLocation | null {
   const raw = unwrapFileHref(href)
   if (!SANDBOX_SCHEME.test(raw)) return parseHref(href, cwd, true)
 
-  const candidate = raw.replace(SANDBOX_SCHEME, '').split('?', 1)[0] ?? ''
-  const location = decodeFileLocation(candidate)
-  if (!location.path.startsWith(SANDBOX_FILES) || /[\\\0]/.test(location.path)) return null
-  const path = normalizePath(location.path, 'posix')
-  return path.startsWith(SANDBOX_FILES) ? { ...location, path } : null
+  const relative = sandboxFilePath(raw)
+  return relative ? { path: SANDBOX_FILES + relative } : null
 }
 
 /** 文件改动卡片里的路径：可能是绝对路径，也可能相对会话 cwd。 */

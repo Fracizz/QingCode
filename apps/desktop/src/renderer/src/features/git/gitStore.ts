@@ -9,6 +9,7 @@ import {
   repoKey,
   sameBranchStatus,
   sameBranches,
+  sameCommitTopology,
   sameStatus,
 } from './gitModel'
 
@@ -277,10 +278,11 @@ export const useGit = create<GitStore>((set, get) => {
           const log = await serverCall(targetId, 'git.log', { cwd, limit: LOG_PAGE, skip: 0 })
           patch(key, (prev) => {
             const next: Partial<GitRepoState> = {}
-            const merged = mergeLogFirstPage(prev.commits, log.commits)
+            const fullPage = log.commits.length >= LOG_PAGE
+            const merged = mergeLogFirstPage(prev.commits, log.commits, fullPage)
             if (merged) {
               next.commits = merged
-              next.hasMore = log.commits.length >= LOG_PAGE
+              next.hasMore = fullPage
             }
             if (prev.historyError !== null) next.historyError = null
             return next
@@ -299,24 +301,37 @@ export const useGit = create<GitStore>((set, get) => {
     loadMore: async (targetId, cwd) => {
       const key = repoKey(targetId, cwd)
       const current = repo(key)
-      if (paging.has(key) || !current.hasMore || current.loading) return
+      const last = current.commits.at(-1)
+      if (paging.has(key) || !current.hasMore || current.loading || !last) return
       paging.add(key)
       patch(key, { logLoading: true })
       try {
         const result = await serverCall(targetId, 'git.log', {
           cwd,
-          limit: LOG_PAGE,
-          skip: current.commits.length,
+          limit: LOG_PAGE + 1,
+          skip: current.commits.length - 1,
         })
-        patch(key, (prev) => ({
-          commits: [...prev.commits, ...result.commits],
-          hasMore: result.commits.length >= LOG_PAGE,
-          logLoading: false,
-        }))
+        if (repo(key).commits !== current.commits) return
+        // 多取上一页最后一条来核对分页边界；边界变化后，即使首页相同也要丢掉旧分页。
+        const [anchor, ...commits] = result.commits
+        const seen = new Set(current.commits.map(({ hash }) => hash))
+        if (!anchor || !sameCommitTopology(last, anchor) || commits.some(({ hash }) => seen.has(hash))) {
+          if (current.commits.length > LOG_PAGE) patch(key, { commits: current.commits.slice(0, LOG_PAGE) })
+          await get().refresh(targetId, cwd)
+          return
+        }
+        patch(key, {
+          commits: commits.length ? [...current.commits, ...commits] : current.commits,
+          hasMore: commits.length >= LOG_PAGE,
+          historyError: null,
+        })
       } catch (err) {
-        patch(key, { logLoading: false, historyError: describeGitError(err, t('加载更多提交失败')).message })
+        if (repo(key).commits === current.commits) {
+          patch(key, { historyError: describeGitError(err, t('加载更多提交失败')).message })
+        }
       } finally {
         paging.delete(key)
+        patch(key, { logLoading: false })
       }
     },
 

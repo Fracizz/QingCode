@@ -89,6 +89,59 @@
   border-radius: 50%;
 }
 
+.qn-terminal-views {
+  display: flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--color-qn-segment-track);
+}
+
+.qn-terminal-views .qn-button {
+  min-height: 36px;
+  padding-inline: 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.qn-terminal-views .qn-button[aria-pressed="true"] {
+  background: var(--color-qn-segment-thumb);
+  color: var(--color-qn-text);
+}
+
+.qn-terminal-panel > .qn-terminal-stage {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  min-height: 132px;
+  min-width: 0;
+}
+
+.qn-terminal-raw,
+.qn-terminal-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.qn-terminal-chat {
+  position: absolute;
+  inset: 0;
+  background: var(--color-qn-bg);
+}
+
+/* xterm 保留布局与回放，聊天隐藏时也保留当前滚动位置。 */
+.qn-terminal-stage > [data-covered] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.qn-terminal-chat > footer { flex-shrink: 0; }
+.qn-terminal-raw > * { flex-shrink: 0; }
+.qn-terminal-chat-attachment.qn-button { max-width: 100%; min-height: 36px; }
+
 .qn-terminal-surface {
   position: relative;
   /* 键盘弹出时优先缩小输出区，极矮的窗口仍可滚动到输入栏。 */

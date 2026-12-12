@@ -390,3 +390,13 @@ describe('terminalGpuAcceleration', () => {
     }
   })
 })
+
+it('Claude 终端聊天按目标保存，恢复终端默认后不存覆盖值', () => {
+  const updated = mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({
+    agents: { local: { claude: { terminalView: 'chat' }, codex: { terminalView: 'chat' } } },
+  }))
+  expect(updated.agents.local?.claude?.terminalView).toBe('chat')
+  expect(updated.agents.local?.codex?.terminalView).toBeUndefined()
+  const reverted = mergeAppSettings(updated, sanitizeSettingsPatch({ agents: { local: { claude: { terminalView: 'terminal' } } } }))
+  expect(reverted.agents.local?.claude?.terminalView).toBeUndefined()
+})

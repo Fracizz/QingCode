@@ -16,7 +16,10 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
+import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
+import { MermaidBlock } from '../../components/MermaidBlock'
+import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
+import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, isHtmlPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
@@ -42,6 +45,10 @@ import { FileDialogs } from './dialogs'
 import { FileTabs } from './FileTabs'
 
 type ProjectScope = { targetId: string; cwd: string }
+
+function canPreviewMermaid(tab: Tab): boolean {
+  return tab.kind === 'file' && isMermaidPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated
+}
 
 function canPreviewHtml(tab: Tab): boolean {
   return tab.kind === 'file' && isHtmlPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated &&
@@ -82,6 +89,8 @@ function TabBody({
   onLoadMore: () => void
   onOpenFile: () => void
 }) {
+  const pdfRef = useMemo(() => pdfFrameRef(tab.path, tab.content, tab.encoding, tab.truncated),
+    [tab.path, tab.content, tab.encoding, tab.truncated])
   const edit = useFiles((state) => state.edit)
   const save = useFiles((state) => state.save)
   const annotationScopeKey = useCodex((state) => tab.kind === 'diff' ? composerDraftKey(state) : undefined)
@@ -129,7 +138,7 @@ function TabBody({
   }
   const onDownload = tab.status === 'ready'
     ? (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) =>
-      downloadProjectFile(tab.targetId, project?.cwd ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
+      downloadProjectFile(tab.targetId, sandboxRelativePath(tab.path) ? SANDBOX_IMAGE_ROOT : project?.cwd ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
     : undefined
   let body
   if (tab.status === 'loading' && !tab.content) {
@@ -138,7 +147,9 @@ function TabBody({
         <Spinner label={t('读取文件…')} />
       </div>
     )
-  } else if (tab.binary) {
+  } else if (pdfRef) {
+    body = <iframe title={tab.title} ref={pdfRef} className="min-h-0 w-full flex-1 border-0" />
+  } else if (tab.binary || isPdfPath(tab.path)) {
     body = <BinaryNotice key={tab.id} path={tab.path} onDownload={onDownload} />
   } else if (kind === 'image') {
     // 打开或刷新图片时，从适应窗口重新开始。
@@ -147,6 +158,10 @@ function TabBody({
     ) : (
       <ImageView key={`${tab.id}:${tab.revision}`} content={tab.content} path={tab.path} onDownload={onDownload} />
     )
+  } else if (tab.view === 'preview' && canPreviewMermaid(tab)) {
+    body = <div className="qn-scroll min-h-0 flex-1 overflow-auto px-4">
+      <MermaidBlock key={tab.id} code={tab.content} file />
+    </div>
   } else if (tab.view === 'preview' && canPreviewHtml(tab)) {
     const run = window.qn?.browserPreview
       ? () => openBrowserPreview(tab.targetId, project?.cwd ?? null, undefined, null, { name: basename(tab.path), html: tab.content })
@@ -211,10 +226,11 @@ export function FilePane({ className, scope, primary = false }: {
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null
   const markdown = active?.kind === 'file' && fileKind(active.path) === 'markdown'
   const html = active !== null && canPreviewHtml(active)
-  const hasPreview = markdown || html
+  const mermaid = active !== null && canPreviewMermaid(active)
+  const hasPreview = markdown || html || mermaid
   const reason = active ? readOnlyReason(active) : null
   const sourceVisible = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
-    fileKind(active.path) !== 'image' && !(hasPreview && active.view === 'preview')
+    !isPdfPath(active.path) && fileKind(active.path) !== 'image' && !(hasPreview && active.view === 'preview')
   const copyPath = (path: string): void => {
     void copyText(path).then((copied) => {
       useTargets.setState({ notice: copied ? t('已复制路径') : t('复制失败') })
@@ -280,9 +296,9 @@ export function FilePane({ className, scope, primary = false }: {
                   <Save size={13} />
                 </IconButton>
               )}
-              {markdown && (
+              {(markdown || mermaid) && (
                 <IconButton
-                  label={active.view === 'preview' ? t('查看源码') : t('Markdown 预览')}
+                  label={active.view === 'preview' ? t('查看源码') : mermaid ? t('Mermaid 预览') : t('Markdown 预览')}
                   size="sm"
                   onClick={() => setView(active.id, active.view === 'preview' ? 'source' : 'preview')}
                 >

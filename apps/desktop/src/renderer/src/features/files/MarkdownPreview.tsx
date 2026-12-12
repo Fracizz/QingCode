@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isWebLink, t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
+import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { addHeadingIds } from '../../lib/markdownHeadings'
@@ -41,6 +42,19 @@ export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddRe
   const components = useMemo<Components>(() => {
     const FileLink = createMarkdownLink(() => ({ targetId, cwd }), { withMenu: false })
     return {
+      pre: ({ node, ...props }) => {
+        const code = node?.children[0]
+        // 行引用插件给文字包了一层 span，保留 pre 的源码位置供选区引用。
+        if (code?.type === 'element' && code.tagName === 'code' &&
+          String(code.properties.className).toLowerCase() === 'language-mermaid') {
+          const span = code.children[0]
+          const text = span?.type === 'element' ? span.children[0] : span
+          if (text?.type === 'text') return <div data-qn-source-start={node?.position?.start.line} data-qn-source-end={node?.position?.end.line}>
+            <MermaidBlock code={text.value} />
+          </div>
+        }
+        return <pre {...props} />
+      },
       a: ({ href, node, className, title, ...props }) => {
         if (!href?.startsWith('#')) return <FileLink {...props} href={href} node={node} className={className} title={title} />
         return <a {...props} href={href} className={cn('text-qn-accent underline-offset-2 hover:underline', className)}

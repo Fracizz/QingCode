@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { TermInfo } from '@qn/protocol'
+import type { TerminalChatState } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -7,8 +8,10 @@ import { TooltipProvider } from '../../components/primitives'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { receiveProjectMentions } from '../composer/projectMention'
+import { useSettings } from '../settings/settingsStore'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { currentTerminalScope, useTerminalDock } from './dockState'
+import { useAgentTerminals } from './agentTerminals'
 import TerminalView from './TerminalView'
 
 const mounted = vi.hoisted(() => ({ previewFile: null as null | ((location: { path: string }) => void) }))
@@ -23,10 +26,36 @@ const session = vi.hoisted(() => ({
   clearOutput: vi.fn(() => true),
   fillText: vi.fn((_text: string) => true),
   insertNewline: vi.fn(),
-  setVisible() {},
+  setVisible: vi.fn(),
+  setInteractive: vi.fn(),
   setFont() {},
   setGpuAcceleration() {},
   dispose() {},
+}))
+
+const chat = vi.hoisted(() => ({
+  create: vi.fn(),
+  start: vi.fn(),
+  setVisible: vi.fn(),
+  dispose: vi.fn(),
+  earlier: vi.fn(async () => {}),
+  send: vi.fn(async (_text: string, _images?: string[]) => true),
+  stop: vi.fn(async () => {}),
+  upload: vi.fn(),
+  state: null as ((state: TerminalChatState) => void) | null,
+}))
+
+vi.mock('@qn/codex-client', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@qn/codex-client')>()
+  return {
+    ...original,
+    createTerminalChat: chat.create,
+  }
+})
+
+vi.mock('./terminalAttachmentUpload', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./terminalAttachmentUpload')>(),
+  prepareTerminalAttachments: chat.upload,
 }))
 
 vi.mock('./terminalSession', async (importOriginal) => {
@@ -38,7 +67,16 @@ vi.mock('./terminalSession', async (importOriginal) => {
       mounted.previewFile = previewFile
       const textarea = host.appendChild(document.createElement('textarea'))
       textarea.setAttribute('aria-label', '终端输入')
-      return { ...session, setReady: (writable: boolean) => onStatus({ ...original.initialTerminalStatus(info), writable }) }
+      let ready = false
+      return {
+        ...session,
+        focus: () => textarea.focus(),
+        chatScreen: () => ready ? ['当前 PTY 的屏幕'] : null,
+        setReady: (writable: boolean) => {
+          ready = writable
+          onStatus({ ...original.initialTerminalStatus(info), writable })
+        },
+      }
     },
   }
 })
@@ -200,6 +238,157 @@ it('终端最大化（终端对话）时预览文件在终端旁打开，不还�
     useTerminalDock.setState({ openScopes: dock.openScopes, preferences: dock.preferences })
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话切换各自使用正确状态', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const actions = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const settings = useSettings.getState().settings
+  const entries = useAgentTerminals.getState().entries
+  const info: TermInfo = {
+    termId: 'agent-chat', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const other: TermInfo = { ...info, termId: 'other', agent: { kind: 'codex', sessionId: 'other-session' } }
+  const focusOther = vi.fn()
+  chat.create.mockImplementation((_rpc, _screen, receive: typeof chat.state) => {
+    chat.state = receive
+    return {
+      start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose, stop: chat.stop,
+      send: chat.send, earlier: chat.earlier,
+    }
+  })
+  chat.upload.mockResolvedValue({ paths: ['/work/image.png', '/work/notes.txt'], skipped: [], pasted: [false, false] })
+  const state: TerminalChatState = {
+    items: [{ kind: 'agent', id: 'answer', text: '**Markdown**', streaming: false }],
+    loading: false, hasEarlier: true, sending: false, working: false, blocked: false, writable: true,
+    error: null, notice: null,
+  }
+  const render = (ready: boolean, primaryFocused = true) => act(() => root.render(
+    <TooltipProvider>
+      <div data-pane="primary">
+        <TerminalView targetId="host" cwd={info.cwd} info={info} ready={ready} visible focused={primaryFocused} actionsHost={actions} />
+      </div>
+      <div data-pane="other">
+        <TerminalView targetId="host" cwd={info.cwd} info={other} ready={ready} visible focused={!primaryFocused}
+          onFocusPane={focusOther} actionsHost={actions} />
+      </div>
+    </TooltipProvider>,
+  ))
+  const input = () => host.querySelector<HTMLTextAreaElement>('[aria-label="聊天输入"]')!
+  const button = (label: string) => [...host.querySelectorAll('button'), ...actions.querySelectorAll('button')]
+    .find((element) => element.getAttribute('aria-label') === label || element.textContent === label)!
+  const press = (label: string) => act(() => button(label).click())
+  try {
+    await render(true)
+    const raw = host.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')!
+    expect(button('终端').getAttribute('aria-pressed')).toBe('true')
+    expect(chat.create).not.toHaveBeenCalled()
+
+    await act(() => useSettings.setState({ settings: { ...settings, agents: { host: { claude: { enabled: true, terminalView: 'chat' } } } } }))
+    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+    expect(chat.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(Function), expect.any(Function), {
+      termId: info.termId, sessionId: 'one',
+    })
+    expect(chat.start).toHaveBeenCalledOnce()
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    const screen = chat.create.mock.calls[0]![1] as () => string[] | null
+    expect(screen()).toEqual(['当前 PTY 的屏幕'])
+    expect(raw.closest('[inert]')).not.toBeNull()
+    expect(document.activeElement).toBe(input())
+    await act(() => chat.state?.(state))
+    expect(host.querySelector('strong')?.textContent).toBe('Markdown')
+    await press('加载更早的消息')
+    expect(chat.earlier).toHaveBeenCalledOnce()
+
+    const view = host.querySelector<HTMLDivElement>('[aria-label="聊天记录"]')!
+    const rawLayer = raw.closest('[inert]')
+    const toolbar = rawLayer?.querySelector('[role="toolbar"]')
+    expect(rawLayer?.parentElement).toBe(view.parentElement?.parentElement)
+    expect(toolbar).not.toBeNull()
+    Object.defineProperty(view, 'scrollHeight', { value: 600 })
+    view.scrollTop = 137
+    await act(() => view.dispatchEvent(new Event('scroll')))
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input(), '保留我的草稿')
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const ptyVisibilityChanges = session.setVisible.mock.calls.length
+    await press('终端')
+    expect(host.querySelector('[data-pane="primary"] textarea')).toBe(raw)
+    expect(raw.closest('[inert]')).toBeNull()
+    expect(chat.setVisible).toHaveBeenLastCalledWith(false)
+    expect(document.activeElement).toBe(raw)
+    await press('聊天')
+    expect(raw.closest('[inert]')?.querySelector('[role="toolbar"]')).toBe(toolbar)
+    expect(session.setVisible).toHaveBeenCalledTimes(ptyVisibilityChanges)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(input().value).toBe('保留我的草稿')
+    expect(view.scrollTop).toBe(137)
+    expect(chat.dispose).not.toHaveBeenCalled()
+    await render(true, false)
+    expect(button('聊天')).toBeUndefined()
+    expect(document.activeElement).toBe(host.querySelector('[data-pane="other"] textarea'))
+    await render(true)
+    expect(document.activeElement).toBe(input())
+
+    await render(false)
+    expect(screen()).toBeNull()
+    expect(button('发送').disabled).toBe(true)
+    expect(input().value).toBe('保留我的草稿')
+    await render(true)
+    expect(button('发送').disabled).toBe(false)
+
+    const files = host.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(files, 'files', { value: [new File(['p'], 'image.png'), new File(['n'], 'notes.txt')] })
+    await act(() => files.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(chat.upload).toHaveBeenCalledOnce()
+    await act(() => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })))
+    expect(chat.send).not.toHaveBeenCalled()
+    chat.send.mockResolvedValueOnce(false)
+    await press('发送')
+    expect(chat.send).toHaveBeenLastCalledWith('保留我的草稿\n@/work/notes.txt', ['/work/image.png'])
+    expect(input().value).toBe('保留我的草稿')
+    await press('发送')
+    expect(input().value).toBe('')
+    expect(button('移除附件 image.png')).toBeUndefined()
+
+    chat.upload.mockResolvedValueOnce({ paths: ['/work/my notes.txt'], skipped: [], pasted: [false] })
+    await act(() => files.dispatchEvent(new Event('change', { bubbles: true })))
+    await press('发送')
+    expect(chat.send).toHaveBeenLastCalledWith('@"/work/my notes.txt"', undefined)
+
+    await act(() => chat.state?.({ ...state, working: true }))
+    await press('停止')
+    expect(chat.stop).toHaveBeenCalledOnce()
+    await act(() => chat.state?.({ ...state, working: true, blocked: true }))
+    expect(button('停止').disabled).toBe(true)
+    await press('前往终端')
+    expect(document.activeElement).toBe(raw)
+    expect(button('终端').getAttribute('aria-pressed')).toBe('true')
+
+    const previousState = chat.state
+    await act(() => useAgentTerminals.setState({ entries: { host: [{
+      termId: info.termId, cwd: info.cwd, windows: false, kind: 'claude', sessionId: 'two', startedAt: info.startedAt,
+    }] } }))
+    expect(chat.dispose).toHaveBeenCalledOnce()
+    expect(chat.create).toHaveBeenLastCalledWith(expect.anything(), expect.any(Function), expect.any(Function), { termId: info.termId, sessionId: 'two' })
+    expect(screen()).toBeNull()
+    await act(() => previousState?.(state))
+    expect(host.querySelector('strong')).toBeNull()
+    expect(host.querySelector('[data-pane="primary"] textarea')).toBe(raw)
+  } finally {
+    await act(() => root.unmount())
+    useSettings.setState({ settings })
+    useAgentTerminals.setState({ entries })
+    host.remove()
+    actions.remove()
     vi.unstubAllGlobals()
   }
 })

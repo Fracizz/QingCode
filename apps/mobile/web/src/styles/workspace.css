@@ -734,6 +734,21 @@
   transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
 }
 
+/* 长档位名随按钮整体换行，避免英文单词在等宽格内断开。 */
+.qn-efforts {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.qn-efforts > button {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.qn-efforts:lang(en) > button {
+  min-width: 20%;
+}
+
 .qn-segment > button:active { background: var(--qn-press); }
 .qn-segment > button:focus-visible {
   outline-color: var(--color-qn-muted);

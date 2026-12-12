@@ -1,6 +1,5 @@
 import { includeWorkSummary, t, type ThreadView } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { chatTimeline } from '../chatGroups'
 import { nearBottom } from '../composerLogic'
 import type { ReadingPosition } from '../offlineHistory'
 import { friendlyError } from '../state'
@@ -27,7 +26,7 @@ function isAwayFromBottom(node: HTMLElement): boolean {
 
 type ChatScrollOptions = {
   chatKey: string
-  timeline: ReturnType<typeof chatTimeline>
+  timeline: Parameters<typeof includeWorkSummary>[0]
   historyCursor: ThreadView['historyCursor']
   approvalCount: number
   progress: string | null

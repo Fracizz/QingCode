@@ -181,3 +181,5 @@ export {
   DELEGATION_VERIFICATION_INSTRUCTION, isDelegationOperationId, parseDelegationBridgeAction, parseDelegationTask, sameDelegationTaskState, withoutAgentToolGuide,
 } from './delegation'
 export type { DelegationBridgeAction, DelegationCompletion, DelegationDiff, DelegationExecOutput, DelegationApprovalKind, DelegationApproveDecision, DelegationMethods, DelegationPendingApproval, DelegationRepoInfo, DelegationRunParams, DelegationSendParams, DelegationStage, DelegationStatus, DelegationTask, DelegationVerification } from './delegation'
+export type * from './terminalChat'
+export type * from './terminalTranscript'

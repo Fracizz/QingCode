@@ -1,6 +1,6 @@
 import { t } from '@qn/codex-client'
 
-async function toPng(image: HTMLImageElement): Promise<Blob> {
+export async function toPng(image: HTMLImageElement): Promise<Blob> {
   await image.decode()
   const canvas = document.createElement('canvas')
   canvas.width = image.naturalWidth

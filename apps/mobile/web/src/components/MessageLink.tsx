@@ -1,5 +1,5 @@
-import { Copy, ExternalLink, FileText } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
@@ -7,9 +7,13 @@ import { Dialog, SheetAction } from './ui'
 
 type LinkTarget =
   | { kind: 'web'; href: string }
-  | { kind: 'file'; path: string; open: () => void; reference?: string }
+  | { kind: 'file'; path: string; open: () => void; reference?: string; download?: () => void; downloadOnly?: boolean }
 
-export function MessageLink({ link, children }: { link: LinkTarget; children: ReactNode }) {
+export function MessageLink({ link, children, imageButton }: {
+  link: LinkTarget
+  children: ReactNode
+  imageButton?: { ref: Ref<HTMLButtonElement>; className: string; label?: string }
+}) {
   const [menu, setMenu] = useState<{ label: string } | null>(null)
   const press = useRef<{ timer: number; x: number; y: number } | null>(null)
   const longPressed = useRef(false)
@@ -28,6 +32,9 @@ export function MessageLink({ link, children }: { link: LinkTarget; children: Re
     setMenu({ label: element.textContent?.trim() ?? '' })
   }
 
+  const activate = () => {
+    if (link.kind === 'file') (link.downloadOnly && link.download ? link.download : link.open)()
+  }
   const trigger = {
     'aria-haspopup': 'dialog' as const,
     onPointerDown(event: PointerEvent<HTMLElement>) {
@@ -54,7 +61,7 @@ export function MessageLink({ link, children }: { link: LinkTarget; children: Re
         event.preventDefault()
         return
       }
-      if (link.kind === 'file') link.open()
+      activate()
     },
   }
   const close = () => setMenu(null)
@@ -71,12 +78,14 @@ export function MessageLink({ link, children }: { link: LinkTarget; children: Re
   const reference = link.kind === 'file' ? link.reference : undefined
 
   return <>
-    {link.kind === 'file'
+    {imageButton ? <button type="button" ref={imageButton.ref} className={imageButton.className}
+      aria-label={imageButton.label} {...trigger}>{children}</button>
+      : link.kind === 'file'
       ? <span role="link" tabIndex={0} className="qn-path-link qn-message-link" {...trigger}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault()
-          link.open()
+          activate()
         }}>{children}</span>
       : <a className="qn-message-link text-qn-accent underline" href={link.href}
         target={native ? undefined : '_blank'} rel="noreferrer" {...trigger}>
@@ -86,6 +95,7 @@ export function MessageLink({ link, children }: { link: LinkTarget; children: Re
       <div className="qn-sheet-actions">
         {link.kind === 'file' ? <>
           <SheetAction icon={FileText} onClick={() => { close(); link.open() }}>{t('打开文件')}</SheetAction>
+          {link.download && <SheetAction icon={Download} onClick={() => { close(); link.download?.() }}>{t('下载')}</SheetAction>}
           <SheetAction icon={Copy} onClick={() => copy(link.path)}>{t('复制路径')}</SheetAction>
           {reference && <SheetAction icon={Copy} onClick={() => copy(reference)}>{t('复制引用')}</SheetAction>}
         </> : <>

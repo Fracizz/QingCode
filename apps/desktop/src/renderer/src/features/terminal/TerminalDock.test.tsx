@@ -18,7 +18,7 @@ const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params
 vi.mock('../workspace/serverCall', () => ({ serverCall: request, onServerEvt: () => () => undefined }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
-  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
+  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setInteractive() {}, setFont() {}, setGpuAcceleration() {}, dispose() {} }),
 }))
 vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../components/ui', () => ({

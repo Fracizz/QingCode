@@ -404,6 +404,7 @@ export type AgentPrefs = {
   backgroundTasks?: boolean
   /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
   conversationMode?: AgentConversationMode
+  terminalView?: 'terminal' | 'chat'
 }
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {

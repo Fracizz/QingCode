@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EMPTY_PREFS,
+  effortHint,
   effortLabel,
   overridesFor,
   parsePrefs,
@@ -78,6 +79,18 @@ describe('model/list 归一化与选择', () => {
     const claude = toModelOptions({ data: [opus, fable] }, 'claude')
     expect(visibleModels(claude, null, 'claude-opus-5-5')).toMatchObject([{ model: 'opus', displayName: 'Opus 5.5' }])
     expect(claude[1]).toMatchObject(fable)
+  })
+
+  it('持续档按模型能力显示，恢复时保留原始 ID，切换模型后回落', () => {
+    const options = toModelOptions([
+      { model: 'astra', supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }] },
+      ...RAW.data,
+    ], 'codex')
+    const prefs = parsePrefs(JSON.stringify({ codex: { model: 'astra', effort: 'persistent' } })).codex!
+    expect(triggerLabel(resolveSelection(options, prefs))).toBe('astra · 持续')
+    expect(effortHint('persistent')).toContain('耗时较长')
+    expect(overridesFor('codex', options, prefs).effort).toBe('persistent')
+    expect(overridesFor('codex', options, pickModel(options, prefs, 'gpt-big')).effort).toBe('low')
   })
 
   it('换模型时清掉新模型不支持的强度', () => {

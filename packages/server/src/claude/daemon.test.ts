@@ -152,7 +152,7 @@ describe('Claude daemon 的元数据与结构化对话边界', () => {
         .toMatchObject({ initialize: null, capabilities: { chat: false, terminalMode: true } })
       expect(await client.req('codex.status', { agent: 'claude' })).toMatchObject({ running: false, activeTurns: 0 })
       expect(await client.rpc('model/list')).toMatchObject({ result: { data: expect.arrayContaining([expect.objectContaining({ id: 'sonnet' })]) } })
-      for (const method of ['thread/start', 'thread/read', 'thread/resume', 'turn/start', 'turn/interrupt']) {
+      for (const method of ['thread/start', 'thread/read', 'thread/resume', 'thread/name/set', 'thread/fork', 'turn/start', 'turn/interrupt']) {
         expect(await client.rpc(method, { threadId: 'test' })).toMatchObject({
           error: { code: -32021, data: 'chat_unavailable', message: 'Claude 只能在终端中使用。' },
         })

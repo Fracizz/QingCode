@@ -231,6 +231,17 @@ export class MobileTerminals {
         // 已被其他手机接管时不取消对方的订阅。
         if (this.subscriptions.get(key)?.deviceId === deviceId) this.subscriptions.delete(key)
         return req('term.detach', { termId })
+      case 'mobile.term.chatRead':
+      case 'mobile.term.chatInput': {
+        if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
+        const { sessionId, before, after, action, text, revision: inputRevision, sendId } = project.params
+        const binding = { termId, sessionId, projectRoot: project.root }
+        const result = method === 'mobile.term.chatRead'
+          ? await req('term.chatRead', { ...binding, before, after })
+          : await req('term.chatInput', { ...binding, action, text, revision: inputRevision, sendId })
+        if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
+        return result
+      }
       case 'mobile.term.write':
         return req('term.write', { termId, data })
       case 'mobile.term.resize':

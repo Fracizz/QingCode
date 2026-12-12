@@ -33,7 +33,14 @@ const mocked = vi.hoisted(() => {
     }
     paste = vi.fn()
     clear = vi.fn()
-    buffer = { active: { type: 'normal' } }
+    buffer = {
+      active: {
+        type: 'normal',
+        baseY: 0,
+        viewportY: 0,
+        getLine: vi.fn<(row: number) => { translateToString(trim: boolean): string } | undefined>(),
+      },
+    }
     modes = { mouseTrackingMode: 'none', sendFocusMode: false, bracketedPasteMode: false }
     onTitle = (_title: string) => {}
     onTitleChange(listener: (title: string) => void) {
@@ -135,6 +142,44 @@ describe('桌面终端连接', () => {
     mocked.events.clear()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('聊天只读取完成回放后的实时屏幕，覆盖终端时继续解析 PTY 输出', async () => {
+    mocked.request.mockResolvedValueOnce(replay(1, [[1, 'prompt']]))
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {})
+    session.setVisible(true, false)
+    session.setInteractive(false)
+    const terminal = mocked.state.current!
+    const { active } = terminal.buffer
+    active.baseY = 41
+    active.viewportY = 10
+    const translateToString = vi.fn(() => '实时提示')
+    active.getLine.mockImplementation((row) => row === 41 ? { translateToString } : undefined)
+    const parsed: Array<() => void> = []
+    const originalWrite = terminal.write.bind(terminal)
+    vi.spyOn(terminal, 'write').mockImplementation((data, callback) => {
+      originalWrite(data)
+      if (callback) parsed.push(callback)
+    })
+
+    session.setReady(true)
+    await Promise.resolve()
+    expect(session.chatScreen()).toBeNull()
+    for (const callback of parsed.splice(0)) callback()
+    expect(session.chatScreen()).toEqual(['实时提示', ...Array<string>(23).fill('')])
+    expect(active.getLine).toHaveBeenNthCalledWith(1, 41)
+    expect(translateToString).toHaveBeenCalledExactlyOnceWith(true)
+    expect(terminal.onKey(pasteKey({ ctrlKey: true }))).toBe(false)
+    expect(session.fillText('不可输入')).toBe(false)
+
+    emitData(2, 'live')
+    expect(terminal.output).toEqual(['prompt', 'live'])
+    expect(session.chatScreen()).toBeNull()
+    for (const callback of parsed.splice(0)) callback()
+    expect(session.chatScreen()?.[0]).toBe('实时提示')
+    session.setReady(false)
+    expect(session.chatScreen()).toBeNull()
+    session.dispose()
   })
 
   it('按修饰键后在终端所属目标验证文件，切走则忽略尚未返回的结果', async () => {

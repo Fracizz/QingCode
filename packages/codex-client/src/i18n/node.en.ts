@@ -2,6 +2,9 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '终端会话已变化，请重新连接': 'Terminal session changed. Reconnect to continue.',
+  '终端暂时无法输入，请切到终端检查': 'Input is unavailable. Check the terminal.',
+  '终端聊天请求无效，请切到终端检查': 'Invalid terminal chat request. Check the terminal.',
   '改动已应用到执行机，请在执行机项目中继续。': 'The changes are already applied. Continue in the worker project.',
   '请在执行机项目中检出一个有提交的分支。': 'Check out a branch with a commit in the worker project.',
   '请把改动应用到执行机项目。': 'Apply the changes in the worker project.',

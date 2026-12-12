@@ -326,6 +326,7 @@ export type TermAgentStatus = {
 }
 
 export type TermInfo = {
+  terminalChat?: boolean
   termId: string
   cwd: string
   shell: string
@@ -423,6 +424,8 @@ export interface WorkspaceMethods {
   /** 声明式：对 cwd 计算规格差集，异步补齐隐藏终端；返回该 cwd 当前就绪与准备中的数量 */
   'term.prewarm': { params: TermPrewarmParams; result: TermPrewarmResult }
   /** data 为 base64；返回实际接受的原始字节数 */
+  'term.chatRead': { params: import('./terminalChat').TerminalChatReadParams; result: import('./terminalChat').TerminalChatReadResult }
+  'term.chatInput': { params: import('./terminalChat').TerminalChatInputParams; result: import('./terminalChat').TerminalChatInputResult }
   'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */
   'term.resize': {

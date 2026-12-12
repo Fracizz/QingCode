@@ -81,7 +81,7 @@ export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, 
     ...(compressible ? { Vary: 'Accept-Encoding' } : {}),
     ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
     'Cache-Control': isBundleAsset ? 'public, max-age=31536000, immutable' : 'no-store',
-    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; frame-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
     // WebKit 在 no-referrer 下给同源 POST 发 Origin: null，iOS 会被来源校验拒绝。

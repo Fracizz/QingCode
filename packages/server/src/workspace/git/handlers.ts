@@ -360,6 +360,8 @@ export async function gitLog(params: Params): Promise<{ commits: GitCommit[] }> 
   const rel = pathValue === undefined ? undefined : toRel(root, pathValue)
   const args = [
     'log',
+    // 仓库提交图需要子提交在父提交之前，文件历史沿用默认排序和路径简化。
+    ...(pathValue === undefined ? ['--topo-order'] : []),
     `--format=${LOG_FORMAT}`,
     '-n',
     String(limit),

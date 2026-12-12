@@ -309,15 +309,19 @@ export function branchesStale(prev: GitStatusResult | null, next: GitStatusResul
   return !prev || prev.branch !== next.branch || prev.head !== next.head || prev.upstream !== next.upstream
 }
 
+export function sameCommitTopology(before: GitCommit, after: GitCommit): boolean {
+  return before.hash === after.hash && before.parents.length === after.parents.length &&
+    before.parents.every((parent, index) => parent === after.parents[index])
+}
+
 /**
  * 刷新拿到的首页与已有列表开头一致时保留已有列表：既不丢掉已分页加载的提交，也不换引用。
  * 返回 null 表示无需更新。
  */
-export function mergeLogFirstPage(prev: GitCommit[], page: GitCommit[]): GitCommit[] | null {
-  if (page.length === 0) return prev.length === 0 ? null : page
-  if (prev.length < page.length) return page
+export function mergeLogFirstPage(prev: GitCommit[], page: GitCommit[], fullPage: boolean): GitCommit[] | null {
+  if (prev.length < page.length || (!fullPage && prev.length !== page.length)) return page
   for (let i = 0; i < page.length; i += 1) {
-    if (prev[i]!.hash !== page[i]!.hash) return page
+    if (!sameCommitTopology(prev[i]!, page[i]!)) return page
   }
   return null
 }

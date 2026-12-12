@@ -1,4 +1,5 @@
 import type { FsReadResult } from '@qn/protocol'
+import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { isHtmlPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
 import type { OpenRequest } from '../workspace/openers'
 import { basename, dirname, fileKind } from './fileLinks'
@@ -102,7 +103,7 @@ export function createTab(req: OpenRequest, id: string): Tab {
     truncated: false,
     binary: false,
     diff: '',
-    view: req.kind === 'file' && !req.line && (fileKind(req.path) === 'markdown' || isHtmlPath(req.path))
+    view: req.kind === 'file' && !req.line && (fileKind(req.path) === 'markdown' || isHtmlPath(req.path) || isMermaidPath(req.path))
       ? 'preview' : 'source',
   }
   if (req.kind === 'file') {
@@ -141,10 +142,10 @@ export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): Ups
   if (!existing) return { tabs: [...tabs, incoming], id: incoming.id, created: true, retry: false }
   // 错误态且有本地改动时不重试读取，避免重新打开同一文件丢掉未保存编辑。
   const retry = existing.status === 'error' && !existing.dirty
-  // 普通打开保留已打开标签的视图，行号与显式 HTML 预览引用按入口切换。
+  // 普通打开保留已打开标签的视图，行号与显式预览引用按入口切换。
   let view = existing.view
   if (incoming.line) view = 'source'
-  else if (forcePreview && incoming.kind === 'file' && isHtmlPath(incoming.path)) view = 'preview'
+  else if (forcePreview && incoming.kind === 'file' && incoming.view === 'preview') view = 'preview'
   const merged: Tab = {
     ...existing,
     view,

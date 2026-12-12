@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import { ContextMenu } from 'radix-ui'
 import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, isHtmlPath, markdownPreview, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
@@ -14,6 +14,7 @@ import { useTargets } from '../store/targets'
 import { ContextMenuContent, ContextMenuItem } from './primitives'
 import { serverCall } from '../features/workspace/serverCall'
 import { langFromClassName } from '../lib/highlight'
+import { MermaidBlock } from './MermaidBlock'
 import { CodeBlock } from './CodeBlock'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
@@ -57,27 +58,39 @@ function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
   // 另存为按原文件下载，避免重新编码；右键可复制目标机上的路径。
   const fullPath = `${SANDBOX_IMAGE_ROOT}/${path}`
   const save = () => void downloadProjectFile(targetId, SANDBOX_IMAGE_ROOT, fullPath)
-  if (children != null) return <MessageImage src={src} label={label} onSave={save} path={fullPath}>{children}</MessageImage>
+  if (children != null) return <>
+    <MessageImage src={src} label={label} onSave={save} path={fullPath}>{children}</MessageImage>
+    <SandboxDownload path={fullPath} download={save} />
+  </>
   return linked
     ? <img src={src} alt={label} onError={() => setSrc(null)} />
     : <MessageImage src={src} label={label} inline onSave={save} path={fullPath} onImageError={() => setSrc(null)} />
 }
 
-/** 沙箱里的非图片文件（PDF、压缩包、HTML 等）：单击下载到本机，HTML 在应用内预览，右键提供其余操作。 */
+function SandboxDownload({ path, download }: { path: string; download: () => void }) {
+  const label = t('下载 {path}', { path })
+  return <button type="button" aria-label={label} data-qn-tip={label} onClick={download}
+    className="inline-flex size-5 items-center justify-center rounded align-middle text-qn-accent hover:bg-qn-hover">
+    <Download size={14} aria-hidden />
+  </button>
+}
+
 function SandboxFileLink({ targetId, path, children }: { targetId: string; path: string; children: ReactNode }) {
   const fullPath = `${SANDBOX_IMAGE_ROOT}/${path}`
-  const html = isHtmlPath(path)
+  const preview = previewSandboxFile(path, navigator.pdfViewerEnabled)
   const download = (openAfterDownload = false) => void downloadProjectFile(targetId, SANDBOX_IMAGE_ROOT, fullPath, openAfterDownload)
-  const openInApp = () => openFile({ targetId, path: fullPath, ...(html ? { preview: true } : {}) })
+  const openInApp = () => openFile({ targetId, path: fullPath, preview: true })
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
-        <button type="button" data-qn-tip={html ? t('预览 {path}', { path: fullPath }) : t('下载 {path}', { path: fullPath })}
-          className="inline max-w-full text-start text-qn-accent underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
-          onClick={() => html ? openInApp() : download()}>
-          {children}
-          <Download size={12} className="ml-0.5 inline-block align-[-0.1em]" aria-hidden />
-        </button>
+        <span>
+          <button type="button" data-qn-tip={preview ? t('预览 {path}', { path: fullPath }) : t('下载 {path}', { path: fullPath })}
+            className="inline max-w-full text-start text-qn-accent underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+            onClick={() => preview ? openInApp() : download()}>
+            {children}
+          </button>
+          <SandboxDownload path={fullPath} download={() => download()} />
+        </span>
       </ContextMenu.Trigger>
       <ContextMenuContent aria-label={t('链接操作')}>
         <ContextMenuItem icon={<Download size={14} />} onSelect={() => download()}>{t('下载到本机')}</ContextMenuItem>
@@ -107,6 +120,7 @@ function MarkdownImage({ src, alt, targetId }: {
 
 function MarkdownCodeBlock({ code, lang }: { code: string; lang: string | null }) {
   const preview = useContext(MarkdownPreviewContext)
+  if (!preview && lang === 'mermaid') return <MermaidBlock code={code} />
   return <CodeBlock code={code} lang={lang} streaming={preview} />
 }
 

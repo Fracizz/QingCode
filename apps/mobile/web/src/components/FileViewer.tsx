@@ -1,3 +1,6 @@
+import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
+import { MermaidBlock } from './MermaidBlock'
+import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye } from 'lucide-react'
@@ -126,19 +129,21 @@ export function FileViewer() {
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
   } : null, [viewer?.mode, viewer?.path, openFile, openDiff])
 
+  const file = viewer?.file
+  const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
   if (!viewer) return null
-  const file = viewer.file
-  const kind = file ? viewKind(file) : null
+  const kind = pdfRef ? 'pdf' : file ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
   const download = desktopId && file && viewer.mode === 'file' && (browserBuild || getWindowNativePort())
     ? projectFileLocation(projects, viewer.targetId, viewer.path)
     : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
   const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
+  const mermaid = viewer.mode === 'file' && kind === 'text' && isMermaidPath(viewer.path) && !!file && !file.truncated
   const html = viewer.mode === 'file' && kind === 'text' && isHtmlPath(viewer.path) &&
     !!file && !file.truncated && file.size <= MAX_HTML_PREVIEW_BYTES
   // 带行号跳转时默认源码，预览只使用完整的 HTML 文件。
-  const preview = (markdown || html) && (!viewer.line) !== (flipped === viewKey)
+  const preview = (markdown || html || mermaid) && (!viewer.line) !== (flipped === viewKey)
   const htmlPreview = preview && html
 
   return (
@@ -154,9 +159,9 @@ export function FileViewer() {
               title={t('复制路径')} onClick={() => void copyWithFeedback(viewer.path, { success: t('已复制路径') })}>
               <Copy size={19} aria-hidden />
             </Button>
-            {(markdown || html) && (
+            {(markdown || html || mermaid) && (
               <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
-                aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : t('Markdown 预览')}
+                aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : mermaid ? t('Mermaid 预览') : t('Markdown 预览')}
                 onClick={() => setFlipped(flipped === viewKey ? null : viewKey)}>
                 {preview ? <Code size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
               </Button>
@@ -165,7 +170,7 @@ export function FileViewer() {
           </>
         )}
       />
-      <div className={`qn-body qn-scroll${kind === 'image' || htmlPreview ? ' flex flex-col' : ''}`}>
+      <div className={`qn-body qn-scroll${kind === 'image' || htmlPreview || pdfRef ? ' flex flex-col' : ''}`}>
         {viewer.notice && <Note message={viewer.notice} tone="warn" />}
         {viewer.error && (viewer.mode === 'diff' ? <Note message={viewer.error} tone="warn" /> : (
           <Note
@@ -208,6 +213,7 @@ export function FileViewer() {
               <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}
                 error={<Note message={t('无法显示这张图片，文件内容可能不完整')} tone="warn" />} />
             )}
+            {pdfRef && <iframe title={title} ref={pdfRef} className="min-h-0 w-full flex-1 border-0" />}
             {kind === 'binary' && (
               <Note message={t('这是二进制文件，无法以文本显示。')} />
             )}
@@ -218,6 +224,7 @@ export function FileViewer() {
                 </div>
               </FileActionsContext.Provider>
             )}
+            {preview && mermaid && <MermaidBlock key={viewKey} code={file.content} file />}
             {htmlPreview && <HtmlPreview content={file.content} title={title} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (
