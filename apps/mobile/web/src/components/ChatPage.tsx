@@ -38,7 +38,7 @@ import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
 import { scrollToPendingCard, usePendingCardsInView } from './pendingCards'
-import { ProjectTools, type ProjectToolAction } from './ProjectTools'
+import { DownloadConfirm, ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
@@ -404,20 +404,26 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const imageUnavailable = resolveSelection(models ?? [], modelPrefs).model?.imageInput === false
     ? t('当前模型不支持图片') : undefined
   const [download, setDownload] = useState<ComponentProps<typeof BrowserDownloadDialog> | null>(null)
+  const downloadRequest = useRef(0)
+  useEffect(() => {
+    setDownload(null)
+    return () => { downloadRequest.current++ }
+  }, [chatKey])
   const downloadSandbox = useCallback(async (path: string) => {
     if (!activeId || !selectedTargetId) return
     const location = sandboxDownloadLocation(selectedTargetId, path)
     if (!location) return
+    // 快速点按多个附件时，只展示最后一次选择的文件，切换会话后忽略旧响应。
+    const request = ++downloadRequest.current
     try {
       const { size } = await projectRpc<{ size: number }>(location.project, 'mobile.files.read',
         { path: location.path, offset: 0, length: 1 }, activeId)
       const state = useApp.getState()
-      if (state.activeId !== activeId || state.selectedTargetId !== selectedTargetId) return
+      if (request !== downloadRequest.current || state.activeId !== activeId || state.selectedTargetId !== selectedTargetId) return
       const file = { path: location.path, name: basename(path), size }
-      if (browserBuild) setDownload({ desktopId: activeId, project: location.project, file, onClose: () => setDownload(null) })
-      else await startProjectDownload(activeId, location.project, file)
+      setDownload({ desktopId: activeId, project: location.project, file, onClose: () => setDownload(null) })
     } catch (error) {
-      toast(friendlyError(error, t('下载失败')), { tone: 'error' })
+      if (request === downloadRequest.current) toast(friendlyError(error, t('下载失败')), { tone: 'error' })
     }
   }, [activeId, selectedTargetId])
   const fileActions = useMemo<FileActions>(() => ({
@@ -637,8 +643,15 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   return (
     <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
-      {download && download.desktopId === activeId && download.project.targetId === selectedTargetId &&
-        <BrowserDownloadDialog {...download} />}
+      {download && download.desktopId === activeId && download.project.targetId === selectedTargetId && (
+        browserBuild ? <BrowserDownloadDialog {...download} /> : (
+          <DownloadConfirm file={download.file} onClose={download.onClose} onConfirm={() => {
+            download.onClose()
+            void startProjectDownload(download.desktopId, download.project, download.file)
+              .catch((error) => toast(friendlyError(error, t('下载失败')), { tone: 'error' }))
+          }} />
+        )
+      )}
       <Header
         className="qn-chat-header"
         title={threadTitle || project?.name || t('对话')}
