@@ -39,7 +39,7 @@
 | [T52](tasks/T52-agent-terminal-mode.md) | Agent 终端对话模式（按连接 × Agent 默认方式）、电脑与手机互相接管、终端附件与长文本 | 已实现，待三种 Agent 在 Windows 本机、Linux SSH 与手机实机验收 |
 | [T53](tasks/T53-project-groups.md) | 项目组：按物理父目录组织多个仓库，参考 Orca 项目组与目录工作空间 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | [T54](tasks/T54-project-extra-dirs.md) | 项目附加目录：同一主机的其他目录交给三种 Agent 读写并加载技能 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
-| T55、T56 | 跨目标派发与主控远程执行 | 已从 test 分支移除，代码与任务卡归档在 `archive/t55-delegation` 分支，后续改为以提示词为主的方案重新设计 |
+| T55、T56 | 跨目标派发与主控远程执行 | 已从 test 分支移除，代码与任务卡归档在 `archive/t55-delegation` 分支 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

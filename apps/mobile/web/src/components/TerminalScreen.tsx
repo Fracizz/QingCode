@@ -79,6 +79,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [extra, setExtra] = useState<'keys' | 'font' | 'keySettings' | null>(null)
   const [preferredKeys, setPreferredKeys] = useState(() => readTerminalQuickKeys() ?? quickKeys().map(([name]) => name))
   const [scroll, setScroll] = useState<TerminalScrollState>({ reading: false, revealed: false, atTop: false, program: null, canJump: false })
+  const [historyNoticeClosed, setHistoryNoticeClosed] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
@@ -298,7 +299,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，会话已保存。')} />
         : status.exit && <Note message={`${t('终端已退出')}${status.exit.signal ? ` · ${status.exit.signal}`
         : status.exit.code !== null ? ` · ${t('退出码 {code}', { code: status.exit.code })}` : ''}`} />}
-      {!chatVisible && status.historyLost && <p className="text-xs text-qn-warn">{t('部分历史超出目标的输出缓冲，已显示剩余记录。')}</p>}
+      {/* 只影响原始终端回放，聊天视图读取会话记录，不再占用顶部空间；用户可关闭。 */}
+      {status.historyLost && !chatVisible && !historyNoticeClosed && <Note tone="warn"
+        message={t('部分历史超出目标的输出缓冲，已显示剩余记录。')}
+        actionLabel={t('知道了')} onAction={() => setHistoryNoticeClosed(true)} />}
       {status.error && <Note message={status.error} tone="error" actionLabel={ready ? t('重试接回') : undefined}
         onAction={() => controls.current?.attach()} />}
 

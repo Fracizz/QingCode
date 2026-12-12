@@ -23,9 +23,10 @@ export class TerminalDeliveryCheck {
     this.cursor = start.after
     this.previousSend = start.submitted
     this.expected = normalize(text)
-    // 旧 daemon 或首次启动还没有转录文件时，沿用 Hook 确认，不宣称核对过完整内容。
-    this.outcome = !start.deliveryCheck || start.unavailable ? 'accepted'
-      : !start.after || start.incompleteTail ? 'unknown' : 'waiting'
+    // 旧 daemon、首次启动还没有转录文件，或发送前 CLI 正在写半行而无法界定新记录时，沿用本次发送 ID 的
+    // Hook 确认，不宣称核对过完整内容。调用方发送前已追读到文件末尾，这里的未完成尾行只剩半行一种情况。
+    this.outcome = !start.deliveryCheck || start.unavailable || start.incompleteTail ? 'accepted'
+      : !start.after ? 'unknown' : 'waiting'
   }
 
   observe(page: TerminalChatReadResult, after: string | undefined, existing: TerminalTranscriptEntry[], earlier: boolean,

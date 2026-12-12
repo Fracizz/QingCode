@@ -5,11 +5,19 @@ import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/sr
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
 type Binding = { termId: string; sessionId: string }
-type Submit = (text: string, options: { images: string[]; turn?: string; onLateConfirmation: () => void }) => Promise<boolean>
+type Submit = (text: string, options: {
+  images: string[]
+  turn?: string
+  /** 即将写回车。此后即使返回 false，内容也可能已送达。 */
+  onAttempt: () => void
+  onLateConfirmation: () => void
+}) => Promise<boolean>
 
 export function isQueueMessage(text: string, images: readonly string[] = []) {
   return (!!text.trim() || !!images.length) && !/^[\s\p{Cf}]*[!/]/u.test(text)
 }
+
+const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
 
 // 队列内容归终端，只有本次显式排队的可见控制器持有自动发送资格。其他设备或重连只读回暂停的副本。
 export class ChatQueue {
@@ -19,6 +27,10 @@ export class ChatQueue {
   private epoch = 0
   private editing?: { version: string; turn?: string; epoch: number }
   private serial = 0
+  /** 回车已写出但未确认时保留的领取版本，供迟到回执完成本次领取。 */
+  private hold?: string
+  /** 无共享队列的旧目标：上次回车可能已送达，用户改动正文前不能再发。 */
+  private suspect = false
   turn?: string
 
   constructor(
@@ -30,6 +42,7 @@ export class ChatQueue {
 
   get busy() { return this.pending || !!this.snapshot?.busy }
   get version() { return this.snapshot?.version ?? String(this.serial) }
+  get unverified() { return !!this.hold || this.suspect || !!this.snapshot?.unverified }
 
   pause() {
     this.epoch++
@@ -45,12 +58,15 @@ export class ChatQueue {
   }
 
   private apply(items: TerminalQueueItem[], snapshot?: TerminalQueueSnapshot, turn?: string) {
+    // 其他端已核对并改动，或领取已由别处结束，本端的迟到回执不再有意义。
+    if (this.hold && snapshot?.version !== this.hold && !snapshot?.unverified) this.hold = undefined
     this.snapshot = snapshot
     this.items = items
-    this.turn = items.length ? turn : undefined
+    this.turn = items.length && !this.unverified ? turn : undefined
     this.serial++
     this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
-      queuePaused: !!items.length && !this.turn, queueBusy: this.busy, queueError: undefined })
+      queuePaused: !!items.length && !this.turn, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
+      queueError: undefined })
   }
 
   private failed() {
@@ -68,6 +84,8 @@ export class ChatQueue {
       return false
     }
     if (!this.snapshot || !this.rpc.queue) {
+      // 打开编辑或原样保存不算核对，改动正文才算用户已处理可能送达的内容。
+      if (!items.length || !sameItems(items, this.items)) this.suspect = false
       this.apply(items, undefined, turn)
       return true
     }
@@ -110,7 +128,7 @@ export class ChatQueue {
   }
 
   async send(submit: Submit, turn?: string) {
-    if (this.busy || !this.items.length || !this.active()) return false
+    if (this.busy || this.unverified || !this.items.length || !this.active()) return false
     const batch = this.items
     this.turn = undefined
     const epoch = this.epoch
@@ -119,33 +137,66 @@ export class ChatQueue {
     const text = appendImageNote(body, images.map((file) => basename(file)))
     this.pending = true
     this.update({ queueBusy: true })
-    let lateVersion: string | undefined
+    let attempted = false
     let received = false
+    let late: (() => void) | undefined
     const confirmed = () => {
       received = true
-      if (lateVersion && this.version === lateVersion && !this.busy) {
-        void this.replace([], lateVersion)
-        this.rpc.queueDelivered?.(images)
-      }
+      late?.()
     }
     try {
       const request = this.snapshot && this.rpc.queue
       const claim = request && await request({ ...this.binding, action: 'claim', version: this.version })
       if (this.active() && this.epoch === epoch) {
-        if (await submit(text, { images, turn, onLateConfirmation: confirmed })) received = true
+        const onAttempt = () => { attempted = true }
+        if (await submit(text, { images, turn, onAttempt, onLateConfirmation: confirmed })) received = true
       }
-      const sent = received
-      const next = claim && request && await request({ ...this.binding, action: sent ? 'complete' : 'release', version: claim.version })
-      this.apply(next?.items ?? (sent ? [] : batch), next)
-      if (sent) this.rpc.queueDelivered?.(images)
-      else lateVersion = this.version
-      return sent
+      if (received || !attempted) {
+        const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version })
+        this.apply(next?.items ?? (received ? [] : batch), next)
+        if (received) this.rpc.queueDelivered?.(images)
+        return received
+      }
+      // 回车已写出但未确认。不释放领取，任何一端都不能马上重发。迟到回执由本端完成领取，
+      // 回执始终没来时，目标到期后标记待核对，交由用户在终端确认。
+      if (claim) this.hold = claim.version
+      else this.suspect = true
+      this.apply(claim ? claim.items : batch, claim || undefined)
+      late = () => {
+        late = undefined
+        void this.confirmLate(batch, images)
+      }
+      return false
     } catch {
       return this.failed()
     } finally {
       this.pending = false
       this.update({ queueBusy: this.busy, queuePaused: !!this.items.length })
-      if (received && lateVersion) confirmed()
+    }
+  }
+
+  private async confirmLate(batch: TerminalQueueItem[], images: string[]) {
+    const hold = this.hold
+    if (hold && this.rpc.queue) {
+      this.hold = undefined
+      this.pending = true
+      this.update({ queueBusy: true })
+      try {
+        const next = await this.rpc.queue({ ...this.binding, action: 'complete', version: hold })
+        this.apply(next.items, next)
+        this.rpc.queueDelivered?.(images)
+      } catch {
+        // 已有人改过队列，目标拒绝清除。保留当前内容和待核对提示。
+      } finally {
+        this.pending = false
+        this.update({ queueBusy: this.busy, queueUnverified: this.unverified && !!this.items.length })
+      }
+      return
+    }
+    if (this.suspect && sameItems(this.items, batch)) {
+      this.suspect = false
+      this.apply([], undefined)
+      this.rpc.queueDelivered?.(images)
     }
   }
 }

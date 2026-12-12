@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import {
   parseFrontmatter,
   scanSkills,
   SkillsCatalog,
+  terminalSkills,
   truncateDescription,
   type SkillEntry,
 } from './skills'
@@ -123,5 +124,26 @@ describe('目录扫描', () => {
     const fresh = (await catalog.list([cwd], true)) as { data: { skills: Record<string, unknown>[] }[] }
     expect(fresh.data[0]?.skills).toHaveLength(4)
     expect(fresh.data[0]?.skills[0]).toMatchObject({ enabled: true, pluginId: null })
+  })
+
+  it('用户级 SKILL.md 可以是 dotfiles 链接，项目内链接到外部文件的 SKILL.md 不读取', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'qn-skills-link-'))
+    try {
+      const home = join(base, 'home')
+      const cwd = join(base, 'proj')
+      const outside = join(base, 'dotfiles', 'review.md')
+      await mkdir(join(base, 'dotfiles'), { recursive: true })
+      await writeFile(outside, '---\nname: review\ndescription: 链接技能\n---\nx')
+      await mkdir(join(home, '.claude', 'skills', 'review'), { recursive: true })
+      await symlink(outside, join(home, '.claude', 'skills', 'review', 'SKILL.md'), 'file')
+      await mkdir(join(cwd, '.claude', 'skills', 'leak'), { recursive: true })
+      await symlink(outside, join(cwd, '.claude', 'skills', 'leak', 'SKILL.md'), 'file')
+      const result = await scanSkills(cwd, home)
+      expect(result.errors).toEqual([])
+      expect(result.skills.map((skill) => [skill.name, skill.scope])).toEqual([['review', 'user']])
+      expect((await terminalSkills(cwd, join(home, '.claude'))).map((skill) => skill.name)).toEqual(['review'])
+    } finally {
+      await rm(base, { recursive: true, force: true })
+    }
   })
 })
