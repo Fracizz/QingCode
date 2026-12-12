@@ -57,6 +57,8 @@ export type TerminalChatState = {
   queueBusy?: boolean
   queueError?: string
   queuePaused?: boolean
+  /** 上次排队发送已写回车但未确认，内容可能已送达，改动前不能再发。 */
+  queueUnverified?: boolean
   items: ItemView[]
   loading: boolean
   hasEarlier: boolean
@@ -588,11 +590,12 @@ export function createTerminalChat(
     }
   }
 
-  async function submit(text: string, { images = [], stop = false, permission, onLateConfirmation, turn, setting, live }: {
+  async function submit(text: string, { images = [], stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live }: {
     live?: 'steer' | 'insert'
     images?: string[]
     stop?: boolean
     permission?: TerminalPermissionMode
+    onAttempt?: () => void
     onLateConfirmation?: () => void
     turn?: string
     setting?: TerminalModelSetting
@@ -632,6 +635,13 @@ export function createTerminalChat(
       await refresh(false, skill)
       if (cancelled() || !latest || !previous || !state.writable || latest.revision !== previous.revision || state.working !== running) throw new Error()
       if (live && (!canLive() || previous.queueTurn !== latest.queueTurn || !latest.after)) throw new Error()
+      // 增量页可能停在条数或字节上限。先追读到文件末尾，以完整游标界定本次新增的用户记录。
+      for (let i = 0; i < 8 && !command && !stop && !permission && latest?.deliveryCheck && latest.incompleteTail; i++) {
+        if (!latest.entries.length) await delay(50)
+        await refresh()
+        if (cancelled() || !latest || !state.writable || latest.revision !== previous.revision || state.working !== running) throw new Error()
+      }
+      if (!latest) throw new Error()
       let start = latest
       if (turn && (turn !== start.queueTurn || start.status?.source !== 'hook' || start.status.state !== 'done')) return false
       if (setting && (start.model !== previous.model || (speed ? !state.fastModeCommand : !state.commandPicker))) throw new Error()
@@ -726,6 +736,8 @@ export function createTerminalChat(
         const check = new TerminalDeliveryCheck(sendId, start, text, images.length, bodyDigest, live === 'steer')
         attempted = unconfirmed = { check, confirm: onLateConfirmation }
       }
+      // 写回车的请求即使失败也可能已到达终端，调用方须按可能已送达处理。
+      onAttempt?.()
       await write('submit')
       if (panelCommand && !cancelled()) {
         liveCommand = { name: panelCommand, expires: Date.now() + 120_000, prior, revision }
@@ -842,7 +854,7 @@ export function createTerminalChat(
       return !state.sending && queue.finishEdit(items, version, state.canQueue ? latest?.queueTurn : undefined)
     },
     async sendQueue() {
-      if (!state.queuePaused || state.sending || state.blocked || !state.writable) return false
+      if (!state.queuePaused || state.queueUnverified || state.sending || state.blocked || !state.writable) return false
       if (state.working) {
         if (!state.canQueue || !latest?.queueTurn || !state.queueItems) return false
         return queue.replace(state.queueItems, queue.version, latest.queueTurn)

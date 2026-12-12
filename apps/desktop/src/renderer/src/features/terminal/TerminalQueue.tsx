@@ -54,9 +54,10 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
     <div className="qn-terminal-queue">
       {state?.queueError && <p role="alert">{state.queueError}</p>}
       {!edit && <div>
-        <span role="status">{state?.queueBusy ? t('正在同步队列…') : state?.queuePaused
+        <span role="status">{state?.queueUnverified ? t('上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。')
+          : state?.queueBusy ? t('正在同步队列…') : state?.queuePaused
           ? t('本端未安排发送，请核对终端。') : canAdd || items.length ? t('本轮结束后合并发送，离开聊天会暂停。') : null}</span>
-        {state?.queuePaused && items.length > 0 && <button type="button"
+        {state?.queuePaused && !state.queueUnverified && items.length > 0 && <button type="button"
           disabled={locked || !state.writable || state.blocked || (state.working && !state.canQueue)}
           onClick={() => void controller.current?.sendQueue?.()}>{state.working ? t('继续排队') : t('立即发送')}</button>}
         {live && state?.canSteer && <button type="button" disabled={locked} onClick={() => onSend('steer')}>{t('引导')}</button>}

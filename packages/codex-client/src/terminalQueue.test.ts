@@ -79,7 +79,7 @@ describe('终端聊天双端排队', () => {
     expect(a.state.queued).toEqual([])
   })
 
-  it('领取期间被接管就释放原消息，未确认时保留且不补发，迟到回执仅清未改动版本', async () => {
+  it('领取期间被接管就释放原消息，回车前失败时释放后可重新确认', async () => {
     const { a } = pair()
     await a.q.add('abc', [], 'turn')
     const send = vi.fn(async () => true)
@@ -87,11 +87,54 @@ describe('终端聊天双端排队', () => {
     a.q.pause()
     expect(await pending).toBe(false)
     expect(send).not.toHaveBeenCalled()
+    expect(await a.q.send(async () => false)).toBe(false)
+    expect(a.state).toMatchObject({ queuePaused: true, queued: ['abc'], queueBusy: false })
+    expect(a.state.queueUnverified).toBeFalsy()
+    expect(await a.q.send(send)).toBe(true)
+  })
+
+  it('回车已写出但未确认时保持领取，增删都不能抢先，迟到回执完成领取后不再重发', async () => {
+    const { a, b, queue } = pair()
+    await a.q.add('A', [], 'turn')
     let late!: () => void
-    await a.q.send(async (_, options) => { late = options.onLateConfirmation; return false })
-    expect(a.state).toMatchObject({ queuePaused: true, queued: ['abc'] })
-    await a.q.replace([{ text: '修改后', images: [] }], a.q.version)
+    expect(await a.q.send(async (_, options) => { options.onAttempt(); late = options.onLateConfirmation; return false })).toBe(false)
+    expect(a.state).toMatchObject({ queued: ['A'], queueBusy: true, queueUnverified: true })
+    b.sync()
+    expect(await b.q.add('C', [], 'turn')).toBe(false)
+    const again = vi.fn(async () => true)
+    expect(await b.q.send(again)).toBe(false)
+    expect(again).not.toHaveBeenCalled()
     late()
-    expect(a.state.queued).toEqual(['修改后'])
+    await vi.waitFor(() => expect(a.state.queued).toEqual([]))
+    expect(queue.mock.calls.map(([p]) => p.action)).toEqual(['replace', 'claim', 'complete'])
+    expect(a.delivered).toHaveBeenCalledOnce()
+    expect(a.state.queueUnverified).toBe(false)
+  })
+
+  it('领取过期后目标标记待核对，任何一端都不能直接重发，改动正文后才可发送', async () => {
+    const { a, b } = pair()
+    await a.q.add('A', [], 'turn')
+    await a.q.send(async (_, options) => { options.onAttempt(); return false })
+    const lapsed = { version: 'lapsed', items: [{ text: 'A', images: [] }], unverified: true as const }
+    b.q.observe(lapsed, b.q.version)
+    expect(b.state).toMatchObject({ queueUnverified: true, queuePaused: true, queueBusy: false })
+    const again = vi.fn(async () => true)
+    expect(await b.q.send(again)).toBe(false)
+    expect(again).not.toHaveBeenCalled()
+  })
+
+  it('无共享队列的旧目标同样保留可能已送达的内容，改动后才可再发', async () => {
+    const state: Partial<TerminalChatState> = {}
+    const q = new ChatQueue({ read: vi.fn(), input: vi.fn() }, binding, (patch) => Object.assign(state, patch), () => true)
+    await q.add('A', [], 'turn')
+    await q.send(async (_, options) => { options.onAttempt(); return false })
+    expect(state.queueUnverified).toBe(true)
+    const again = vi.fn(async () => true)
+    expect(await q.send(again)).toBe(false)
+    await q.replace([{ text: 'A', images: [] }], q.version)
+    expect(await q.send(again)).toBe(false)
+    await q.replace([{ text: 'A2', images: [] }], q.version)
+    expect(await q.send(again)).toBe(true)
+    expect(again).toHaveBeenCalledOnce()
   })
 })
