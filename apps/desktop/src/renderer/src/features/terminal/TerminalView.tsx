@@ -20,7 +20,7 @@ import { useSetting, useSettings } from '../settings/settingsStore'
 import { openFile } from '../workspace/openers'
 import { collapseTerminal, isTerminalDockExpanded, useTerminalDock, useTerminalLaunch } from './dockState'
 import { useAgentTerminals } from './agentTerminals'
-import { TerminalChatPane } from './TerminalChatPane'
+import { TerminalChatPane, type TerminalChatHeader } from './TerminalChatPane'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { resolveTerminalGpuAcceleration } from './terminalGpu'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
@@ -90,6 +90,7 @@ export default function TerminalView({
   onFocusPane,
   onFork,
   actionsHost,
+  chatHeader,
   status: statusSlot,
   welcome,
   initialView,
@@ -108,6 +109,7 @@ export default function TerminalView({
   onFocusPane?: () => void
   onFork?: () => void
   actionsHost: HTMLDivElement | null
+  chatHeader?: Omit<TerminalChatHeader, 'viewActions'>
   welcome?: WelcomeActions
   /** 单块显示时只在当前视图挂载一份目标状态，避免重复采样。 */
   status?: (placement: 'chat' | 'shortcut' | 'bar') => ReactNode
@@ -136,6 +138,9 @@ export default function TerminalView({
   const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean; temporary?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
   const selectedView = !chatKey ? 'terminal' : selection.view ?? initialView ?? (preferredView === 'chat' ? 'chat' : 'terminal')
+  const [chatActionsHost, setChatActionsHost] = useState<HTMLDivElement | null>(null)
+  const fullChat = visible && focused && selectedView === 'chat' ? chatHeader : undefined
+  const actionsTarget = fullChat ? chatActionsHost : actionsHost
   const split = selectedView === 'split'
   const layout = useChatSplit(split)
   const chatVisible = visible && selectedView !== 'terminal'
@@ -386,7 +391,7 @@ export default function TerminalView({
         {terminalVisible && !status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
       {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
-      {visible && focused && actionsHost && createPortal(<>
+      {visible && focused && actionsTarget && createPortal(<>
         {chatKey && agent && <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
             <div className="qn-segment flex shrink-0 items-center gap-0.5 !p-0.5" role="group"
@@ -397,9 +402,10 @@ export default function TerminalView({
                 ['split', Columns2, t('双窗')],
               ] as const).map(([view, Icon, label]) => (
                 <button key={view} type="button" aria-pressed={selectedView === view}
+                  aria-label={label}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => showView(view)}
                   className="inline-flex min-h-6 items-center gap-1 whitespace-nowrap px-1.5 text-ui-xs hover:bg-qn-hover focus-visible:outline-qn-outline-hover">
-                  <Icon size={13} aria-hidden />{label}
+                  <Icon size={13} aria-hidden /><span className={fullChat ? '@max-[40rem]:sr-only' : undefined}>{label}</span>
                 </button>
               ))}
             </div>
@@ -431,7 +437,7 @@ export default function TerminalView({
             <Search size={13} />
           </IconButton>
         </>}
-      </>, actionsHost)}
+      </>, actionsTarget)}
       {status.error && (
         <div className="shrink-0 px-2">
           <ErrorNote
@@ -586,6 +592,7 @@ export default function TerminalView({
             onFocusCapture={() => { if (split) setTerminalActive(false) }}>
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
+              header={fullChat && { ...fullChat, viewActions: <div ref={setChatActionsHost} className="flex shrink-0 items-center empty:hidden" /> }}
               seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch}
               ready={ready} ptyWritable={status.writable && !status.attaching}
               screen={readChatScreen} screenSeq={screenSeq} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}

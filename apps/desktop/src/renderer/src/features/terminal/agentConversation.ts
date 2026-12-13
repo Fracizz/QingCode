@@ -40,7 +40,13 @@ export function openThreadInTerminal(targetId: string, cwd: string, agent: Agent
   const resume = () => openAgentTerminal(targetId, cwd, { kind: agent, from: threadId }, title)
   const link = useAgentTerminals.getState().links[targetId]?.[agentThreadKey(agent, threadId)]
   if (!link) return resume()
-  useTerminalDock.getState().focus({ targetId, cwd: link.cwd, termId: link.termId, onMissing: resume })
+  focusAgentConversation(targetId, link.cwd, agent, link.termId, resume)
+}
+
+/** 从对话入口接回已有终端，聊天偏好使用主区显示。 */
+export function focusAgentConversation(targetId: string, cwd: string, agent: AgentKind, termId: string, onMissing?: () => void): void {
+  const expanded = AGENT_CAPABILITIES[agent].terminalChat && agentPrefs(useSettings.getState().settings, targetId, agent).terminalView === 'chat'
+  useTerminalDock.getState().focus({ targetId, cwd, termId, expanded, onMissing })
 }
 
 /** 目标上可以在终端里启动的 Agent：已启用、支持终端模式，且探测没有确认它在目标机上不可用（如未安装）。 */

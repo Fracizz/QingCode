@@ -145,6 +145,7 @@ it('中断后 CLI 回填原问题且未写中断记录时立即保留两份输�
   draft('原始问题')
   await vi.advanceTimersByTimeAsync(250)
   expect(state().sending).toBe(false)
+  expect(state().submission).toBeUndefined()
   expect(state().error).toContain('终端输入框已有内容')
   draft('')
   page.after = 'stopped'

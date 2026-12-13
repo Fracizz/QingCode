@@ -36,6 +36,22 @@ it('审批保留完整范围，拒绝选项、菜单底栏、目标能力或完�
   expect(view(approval, page())).toBeUndefined()
 })
 
+it.each([
+  { options: ['❯ No', '  Yes'], selected: 'no' },
+  { options: ['  No', '❯ Yes'], selected: 'yes' },
+])('Auto 单次审批识别窄屏折行的确认问题，同时核对完整页尾（$selected）', ({ options, selected }) => {
+  const data: TerminalChatReadResult = { ...page('permission'), decision: { kind: 'binary', seq: 7 } }
+  const frame = [divider, ' Tool use', ' Bash(build project)', ' this one needs', ' your approval',
+    ' Do you want to', ' proceed?', ...options, ' tab to amend · esc', ' to cancel']
+  const card = view(frame, data)
+  expect(card).toMatchObject({ kind: 'permission', detail: expect.stringContaining('Do you want to proceed?') })
+  expect(card?.options.find((option) => option.selected)?.value).toBe(selected)
+  expect(view(frame.slice(0, -1), data)).toBeUndefined()
+  expect(view([...frame, '⏺ New output'], data)).toBeUndefined()
+  expect(view([...frame, divider, '❯ ', divider], data)).toBeUndefined()
+  expect(view(frame, page('permission'))).toBeUndefined()
+})
+
 it('交互式提问的选项和勾选状态以当前屏幕为准，下一题和最终提交必须分开', () => {
   expect(view(question)).toMatchObject({ singleChoice: true, screenSeq: 7,
     options: [{ label: '苹果' }, { label: '梨' }, { label: '自定义回答', other: true }] })

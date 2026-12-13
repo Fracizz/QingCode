@@ -599,7 +599,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
 
   return (
     <>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-2">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-2 group-has-[[data-terminal-chat-header]]/terminal-dock:hidden">
         <Terminal size={14} className="ml-1 shrink-0 text-qn-muted" aria-hidden />
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
         <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -745,6 +745,13 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
                 visible={visible} focused={focused}
                 onQuota={expanded && focused && activeAgent === 'claude' ? reportQuota : undefined}
                 welcome={expanded && !activeGroup && focused ? welcome : undefined}
+                chatHeader={expanded && !activeGroup && focused && info.terminalChat && info.agent?.kind === 'claude' ? {
+                  title: tabLabel(info), project: registered,
+                  onLocate: registered ? () => {
+                    useProjects.getState().setExpanded(registered, true)
+                    useUi.getState().revealThreadList({ targetId, projectId: registered.id, threadKey: null, termId: info.termId })
+                  } : undefined,
+                } : undefined}
                 onFocusPane={() => focusPane(info.termId)} onFork={disabled ? undefined : forkAction(info)} actionsHost={actionsHost}
                 status={showsAgent && !activeGroup && focused && open ? renderStatus : undefined} />
             </div>
@@ -807,7 +814,7 @@ export function TerminalDock({ welcome }: { welcome?: WelcomeActions }) {
     <section
       id="qn-terminal-panel"
       aria-label={t('终端面板')}
-      className={cn('qn-vt-terminal relative flex min-h-0 flex-col border-t border-qn-border bg-qn-bg',
+      className={cn('qn-vt-terminal group/terminal-dock relative flex min-h-0 flex-col border-t border-qn-border bg-qn-bg',
         expanded ? 'flex-1' : 'max-h-[65%] shrink-0', !open && 'hidden')}
       style={expanded ? undefined : { height }}
     >

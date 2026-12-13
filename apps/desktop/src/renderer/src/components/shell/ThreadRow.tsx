@@ -34,11 +34,11 @@ import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
-import { endAgentTerminal, openAgentTerminal, openThreadInTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
+import { endAgentTerminal, focusAgentConversation, openAgentTerminal, openThreadInTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
 import { useSettings } from '../../features/settings/settingsStore'
 import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useAgentTerminalTitles, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
-import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
+import { isTerminalDockExpanded, useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
@@ -218,10 +218,11 @@ export function PendingThreadRow({ title }: { title: string }) {
  * 点击转到该终端。会话进入列表后由正式的会话行取代，重命名等操作届时才可用；
  * 这里的「归档」只是关闭终端，没有会话记录可归档。
  */
-export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActivate, showAgent = true }: {
+export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current, onActivate, showAgent = true }: {
   entry: AgentTerminalEntry
   targetId: string
   projectCwd: string
+  current?: boolean
   onActivate: () => void
   showAgent?: boolean
 }) {
@@ -235,7 +236,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
   const [confirmClose, setConfirmClose] = useState(false)
   const open = (): void => {
     onActivate()
-    useTerminalDock.getState().focus({ targetId, cwd: projectCwd, termId: entry.termId })
+    focusAgentConversation(targetId, projectCwd, entry.kind, entry.termId)
   }
   const close = async (): Promise<void> => {
     try {
@@ -253,12 +254,14 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, onActiva
     <>
     <div
       data-term-row={entry.termId}
-      className="group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text/80 hover:bg-qn-hover hover:text-qn-text"
+      className={cn('group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight',
+        current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text')}
       onClick={open}
     >
       <ThreadStatusIcon status={launching ? 'opening' : status} label={launching ? t('正在启动终端对话') : statusLabel} />
       <button
         type="button"
+        aria-current={current ? true : undefined}
         className="flex min-w-0 flex-1 items-center self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
       >
         <span className="min-w-0 flex-1 truncate">{title ?? t('新对话')}</span>
@@ -377,10 +380,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   const focusTerminal = (termId: string): void => {
     // 关联可能已过期（CLI 刚退出、列表还没同步）：终端不在时改为打开对话，来自终端的会话在对话页只读显示。
-    useTerminalDock.getState().focus({
-      targetId, cwd: projectCwd ?? thread.cwd, termId,
-      onMissing: () => void openThread(thread.id, thread.agent),
-    })
+    focusAgentConversation(targetId, projectCwd ?? thread.cwd, thread.agent, termId, () => void openThread(thread.id, thread.agent))
   }
   // Agent 正在工作或在等用户回应时，结束前先确认，与终端面板的关闭一致。
   const terminalEngaged = terminalStatus === 'running' || terminalStatus === 'pending' || terminalStatus === 'input'
@@ -423,7 +423,13 @@ export const ThreadRow = memo(function ThreadRow({
     // 要在终端里接续由用户从右键「在终端中继续」或对话顶栏主动选择。
     // 不提供对话的 Agent（如 Claude）没有对话页，直接在终端里续接原会话。
     else if (!chatEnabled) openThreadInTerminal(targetId, projectCwd ?? thread.cwd, thread.agent, thread.id, thread.title)
-    else void openThread(thread.id, thread.agent)
+    else {
+      const shown = useCodex.getState()
+      if (isTerminalDockExpanded() && shown.currentTargetId === targetId && shown.currentThreadId === thread.id && shown.currentAgent === thread.agent) {
+        useTerminalDock.getState().close()
+      }
+      void openThread(thread.id, thread.agent)
+    }
   }
 
   // 打开主聊后直接展开它的侧聊；期间切去别的对话则不再展开。

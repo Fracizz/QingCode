@@ -124,6 +124,22 @@ it('手机编号审批默认只展开本次允许和拒绝，详情与其他授�
   }
 })
 
+it('电脑编号审批把拒绝放在本次允许旁，长授权范围可独立查看', () => {
+  render({ options: [
+    { value: '1', label: '允许本次操作' },
+    { value: '2', label: '允许本会话写入', description: '保留原生授权范围' },
+    { value: '3', label: '拒绝' },
+  ] })
+  const once = [...document.querySelectorAll('button')].find((button) => button.textContent === '允许本次操作')!
+  expect(once.nextElementSibling?.textContent).toBe('拒绝')
+  expect(document.body.textContent).not.toContain('保留原生授权范围')
+  click('其他授权选项')
+  expect(document.body.textContent).toContain('保留原生授权范围')
+  expect(respond).not.toHaveBeenCalled()
+  click('拒绝')
+  expect(respond).toHaveBeenCalledExactlyOnceWith('3')
+})
+
 it('单选先让我选择，再显式提交，面板变化时取消本地选择', () => {
   const question = { kind: 'question' as const, singleChoice: true, options: [
     { value: '1', label: '苹果', selected: true }, { value: '2', label: '梨' },

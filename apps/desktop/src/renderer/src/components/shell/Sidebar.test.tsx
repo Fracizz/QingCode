@@ -6,7 +6,7 @@ import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, 
 import { LOCAL_TARGET, type Project, type SshTarget, type TargetStateEvent } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { useAgentTerminals } from '../../features/terminal/agentTerminals'
-import { terminalScope, useTerminalDock } from '../../features/terminal/dockState'
+import { currentTerminalScope, terminalScope, useTerminalDock } from '../../features/terminal/dockState'
 import { AppUpdateDialog } from '../../features/updates/AppUpdateDialog'
 import componentsEn from '../../i18n/components.en'
 import { sessionKey } from '../../lib/agents'
@@ -1304,7 +1304,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   }
 })
 
-it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不是项目行', async () => {
+it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
@@ -1316,7 +1316,7 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
   const project: Project = { id: 'term-highlight', targetId, name: '终端项目', path: '/term', lastOpenedAt: 0, trusted: true }
   const cwd = project.path
   const threads: ThreadSummary[] = [
-    { id: 'a', title: '普通对话', preview: '', agent: 'claude', cwd, updatedAt: 2 },
+    { id: 'a', title: '普通对话', preview: '', agent: 'codex', cwd, updatedAt: 2 },
     { id: 'b', title: '终端对话', preview: '', agent: 'claude', cwd, updatedAt: 1 },
   ]
   const scope = terminalScope(targetId, cwd)
@@ -1327,7 +1327,7 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
   useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
   useThreadPrefs.setState({ byTarget: { [targetId]: emptyThreadPrefs() } })
   useCodex.setState({
-    currentTargetId: targetId, currentCwd: cwd, currentAgent: 'claude', currentThreadId: null, openingThread: null,
+    currentTargetId: targetId, currentCwd: cwd, currentAgent: 'codex', currentThreadId: null, openingThread: null,
     threadLists: { [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads, loading: false, error: null } },
     refreshThreads: vi.fn(async () => undefined),
   })
@@ -1347,7 +1347,7 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
     await act(() => useTerminalDock.getState().remember(scope, { expanded: true }))
     expect(projectHighlighted()).toBe(false)
     expect(row('claude:b').getAttribute('aria-current')).toBe('true')
-    expect(row('claude:a').getAttribute('aria-current')).toBeNull()
+    expect(row('codex:a').getAttribute('aria-current')).toBeNull()
 
     // 切到普通 Shell 标签时没有对应会话，回到高亮项目行。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't2' }))
@@ -1357,7 +1357,17 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
     // 打开聊天后以当前聊天为准。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't1' }))
     await act(() => useCodex.setState({ currentThreadId: 'a' }))
-    expect(row('claude:a').getAttribute('aria-current')).toBe('true')
+    expect(row('codex:a').getAttribute('aria-current')).toBe('true')
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 终端在同一作用域内盖住已打开的对话，侧栏只标记当前可见的会话。
+    const conversationScope = currentTerminalScope(useCodex.getState())
+    await act(() => useTerminalDock.setState({ openScopes: new Set([conversationScope]),
+      preferences: { [conversationScope]: { expanded: true, activeId: 't1' } } }))
+    expect(row('codex:a').getAttribute('aria-current')).toBeNull()
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    await act(() => useTerminalDock.setState({ openScopes: new Set() }))
+    expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
   } finally {
     await act(() => root.unmount())

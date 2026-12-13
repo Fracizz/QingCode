@@ -32,7 +32,7 @@ import { revealRowCentered } from './revealScroll'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
-import { useExpandedDraftTerminalId, useProjectLaunches } from '../../features/terminal/dockState'
+import { useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
 
@@ -188,11 +188,15 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   const select = useProjects((s) => s.select)
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
-  const terminalThread = useTerminalThreadKey(targetId, cwd, active)
+  const expandedTermId = useExpandedTerminalId(targetId, cwd)
+  const terminalConversation = useAgentTerminals((s) => !!expandedTermId && (
+    s.entries[targetId]?.some((entry) => entry.termId === expandedTermId) ||
+    Object.values(s.links[targetId] ?? {}).some((link) => link.termId === expandedTermId)
+  ))
   // 打开不属于已登记项目的会话（独立工作区等）时，上下文目录不是本项目，选中记录虽保留也不再标为当前。
   const showingProject = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd)
   const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
-    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalThread !== null
+    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalConversation
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
@@ -633,14 +637,6 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-/** 项目草稿页上最大化显示的 Agent 终端所关联的会话键；没有则为 null。 */
-function useTerminalThreadKey(targetId: string, cwd: string, active: boolean): string | null {
-  const termId = useExpandedDraftTerminalId(targetId, cwd)
-  return useAgentTerminals((s) => active && termId
-    ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === termId)?.[0] ?? null
-    : null)
-}
-
 function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
@@ -662,8 +658,12 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const chatKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
     ? threadKey(s.currentAgent, s.currentThreadId) : null)
   // 终端对话最大化时，正在显示的 Agent 终端对应的会话行算作当前行。
-  const terminalThread = useTerminalThreadKey(targetId, cwd, active)
-  const currentKey = chatKey ?? terminalThread
+  const terminalExpanded = useTerminalDockExpanded()
+  const termId = useExpandedTerminalId(targetId, cwd)
+  const terminalThread = useAgentTerminals((s) => active && termId
+    ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === termId)?.[0] ?? null
+    : null)
+  const currentKey = terminalExpanded ? terminalThread : chatKey
   const openingKey = useCodex(({ openingThread }) => reveal && openingThread?.targetId === targetId
     ? threadKey(openingThread.agent, openingThread.threadId) : null)
   // 只取打开错误这一项：订阅整个 sessions 会让每个流式增量都重渲染整棵会话树。
@@ -735,7 +735,8 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
       {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
       {pendingTerminals.map((entry) => (
-        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd} onActivate={onActivate} />
+        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd}
+          current={active && entry.termId === termId} onActivate={onActivate} />
       ))}
 
       {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && !launches.length && (

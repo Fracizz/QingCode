@@ -566,6 +566,7 @@ export default {
   '调整文件导航宽度': 'Resize file navigation',
   '对话已结束': 'Session ended',
   '等待审批': 'Waiting for approval',
+  '其他授权选项': 'Other scopes',
   '正在发送': 'Sending',
   '调整侧边对话宽度（双击复位）': 'Resize side chat (double-click to reset)',
   '临时对话': 'Temporary session',

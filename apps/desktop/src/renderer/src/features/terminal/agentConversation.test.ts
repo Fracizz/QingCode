@@ -87,6 +87,19 @@ describe('终端对话入口', () => {
     expect(openNew).toHaveBeenCalledWith({ targetId: 'ssh1', cwd: '/repo', agent: { kind: 'claude', from: 'old' } })
   })
 
+  it('从会话列表接回 Claude 终端聊天时使用主区', () => {
+    const previous = useSettings.getState().settings
+    const focus = vi.spyOn(useTerminalDock.getState(), 'focus').mockImplementation(() => {})
+    try {
+      useSettings.setState({ settings: mergeAppSettings(settings, { agents: { ssh1: { claude: { terminalView: 'chat' } } } }) })
+      openThreadInTerminal('ssh1', '/repo', 'claude', 'live')
+      expect(focus).toHaveBeenCalledWith(expect.objectContaining({ termId: 'term-1', expanded: true }))
+    } finally {
+      useSettings.setState({ settings: previous })
+      focus.mockRestore()
+    }
+  })
+
   it('只列出已启用的 Agent', () => {
     expect(terminalAgents(settings, 'ssh1')).toEqual(['codex', 'claude'])
     // 探测确认未安装的 Agent 不出现在菜单里，状态未知时照常列出。

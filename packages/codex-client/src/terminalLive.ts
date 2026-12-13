@@ -120,11 +120,12 @@ function autoModePanel(lines: string[], working: boolean): TerminalPanel | undef
       /enter to stay in auto mode · shift\+tab to leave for accept edits mode and stop · esc to cancel$/iu.test(compact)) {
     return { kind: 'mode', text }
   }
-  const question = rows.lastIndexOf('Do you want to proceed?')
-  if (question < 1 || rows[0] !== 'Tool use' || !rows.slice(1, question).join(' ').endsWith('this one needs your approval')) return
-  const choices = rows.slice(question + 1, question + 3).join('\n') + '\n' + rows.slice(question + 3).join(' ')
-  if (!/^(?:❯\s+No\nYes|No\n❯\s+Yes)\ntab to amend · esc to cancel$/iu.test(choices)) return
-  return { kind: 'permission', text: rows.filter((row) => !/^╌+$/u.test(row)).join('\n') }
+  // 允许问题和底栏软折行，原生选项仍须各占一行，底栏之后不能有新输出。
+  const form = /\nDo\s+you\s+want\s+to\s+proceed\?\n((?:❯[ \t]+No\nYes|No\n❯[ \t]+Yes)\ntab\s+to\s+amend\s+·\s+esc\s+to\s+cancel)$/iu.exec(text)
+  if (!form || rows[0] !== 'Tool use') return
+  const details = text.slice(0, form.index)
+  if (!details.replace(/\s+/gu, ' ').endsWith('this one needs your approval')) return
+  return { kind: 'permission', text: [details.replace(/^╌+\n/gmu, ''), 'Do you want to proceed?', form[1]].join('\n') }
 }
 
 function decision(lines: string[], kind: 'permission' | 'question'): TerminalPanel | undefined {

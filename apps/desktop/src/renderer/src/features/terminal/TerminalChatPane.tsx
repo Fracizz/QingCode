@@ -14,7 +14,7 @@ import {
   terminalModelChoices, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
-import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
+import { FolderGit2, PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
@@ -22,11 +22,13 @@ import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReading
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
 import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
+import { ChatFindButton } from '../../components/ChatFindButton'
 import { TurnProgress } from '../../components/MessageItem'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
 import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
+import { SessionStatusBadge } from '../../components/shell/SessionStatusBadge'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { call, on } from '../../lib/backend'
@@ -61,6 +63,14 @@ import { TerminalSideChatPanel } from './TerminalSideChat'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { TerminalConversationMenu } from './TerminalConversationMenu'
 import { useTerminalSideChats, type TerminalSideSeed } from './terminalSideChats'
+import { useTerminalStatus } from './agentTerminals'
+
+export type TerminalChatHeader = {
+  title: string
+  project?: { name: string; path: string }
+  onLocate?: () => void
+  viewActions: ReactNode
+}
 
 type Props = {
   agent: AgentKind
@@ -78,6 +88,7 @@ type Props = {
   onHandleHere?: () => void
   temporaryTerminal?: boolean
   status?: ReactNode
+  header?: TerminalChatHeader
   welcome?: WelcomeActions
   /** 预填到输入框的内容（如从主聊天队列移来的消息），按 id 只追加一次。 */
   seed?: TerminalSideSeed
@@ -89,11 +100,12 @@ type Props = {
 
 export function TerminalChatPane({
   agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, onShowTerminal,
-  onHandleHere, temporaryTerminal, status, welcome, seed, sideChat = false, launch,
+  onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, launch,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
   const [state, setState] = useState<TerminalChatState | null>(null)
+  const terminalStatus = useTerminalStatus(targetId, header ? termId : undefined)
   // 快捷标签可能在同一事件内先填入再发送，迟到回执必须核对填入后的那份草稿。
   const draftKey = terminalDraftKey(targetId, termId, sessionId, info.startedAt)
   const [draft, renderDraft] = useState<TerminalChatDraft>(() => {
@@ -537,23 +549,50 @@ export function TerminalChatPane({
   const live = ready && <TerminalLive state={state} onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
     onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>
+  const tools = visible && <>
+    {canSide && <IconButton size="sm" label={sideOpen ? t('收起侧边对话') : t('开启侧边对话')} aria-pressed={sideOpen}
+      onClick={() => useTerminalSideChats.getState().toggle(sideOwner, sideRequest())}>
+      <PanelRightOpen size={14} aria-hidden />
+    </IconButton>}
+    {state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
+    <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
+      <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
+    </TerminalTaskTree>
+  </>
+  const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle} />
+  const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
+    : state?.working || submittingId ? 'running'
+      : terminalStatus?.state === 'done' ? 'completed' : terminalStatus?.state === 'error' ? 'failed' : null
+  const conversationHeader = header && (
+    <div data-terminal-chat-header="" className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
+      {header.project && <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted"
+        data-qn-tip={`${header.project.name}\n${header.project.path}`}>
+        <FolderGit2 size={13} className="shrink-0" aria-hidden />
+        <span className="truncate @max-[32rem]:sr-only">{header.project.name}</span>
+      </span>}
+      {header.onLocate ? <button type="button" onClick={header.onLocate}
+        aria-label={t('{label}：{title}', { label: t('在侧栏定位当前对话'), title: header.title })}
+        data-qn-tip={header.title} data-qn-tip-align="start"
+        className="min-w-0 max-w-[min(50%,40rem)] truncate rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
+        {header.title}
+      </button> : <span className="min-w-0 max-w-[min(50%,40rem)] truncate font-medium text-qn-text">{header.title}</span>}
+      {activity && <span role="status" className="shrink-0"><SessionStatusBadge status={activity} /></span>}
+      <div className="flex-1" />
+      {header.viewActions}
+      <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+        {tools}
+        <ChatFindButton />
+        {sessionMenu}
+      </div>
+    </div>
+  )
 
   return (
     <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
     <div ref={pane} data-chat-find-scope=""
       className="qn-scroll relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-qn-bg [container-type:size]">
       <ChatFind chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
-        tools={visible && <>
-          {canSide && <IconButton size="sm" label={sideOpen ? t('收起侧边对话') : t('开启侧边对话')} aria-pressed={sideOpen}
-            onClick={() => useTerminalSideChats.getState().toggle(sideOwner, sideRequest())}>
-            <PanelRightOpen size={14} aria-hidden />
-          </IconButton>}
-          {ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle} />}
-          {state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
-          <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
-            <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
-          </TerminalTaskTree>
-        </>}
+        header={conversationHeader} tools={!header && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} turns={timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} highlights={highlights} pending={pendingCard}

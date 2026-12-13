@@ -501,6 +501,86 @@ describe('本次聊天命令的交互归属', () => {
     f.chat.dispose()
   })
 
+  it('原终端接管后切回聊天，等稳定空提示符并只补查一次真实档位', async () => {
+    const f = fixture()
+    Object.assign(f.page, { effortStatus: true, effortRevision: 1, effort: 'high' })
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBe('high')
+    f.chat.setVisible?.(false)
+    Object.assign(f.page, { effortRevision: 2, effort: undefined, revision: 'manual' })
+    f.show(null)
+    f.chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.input).not.toHaveBeenCalled()
+    f.show(['Claude Code v2.1.345', 'Opus 5.5 with high effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(f.state().effort).toBe('low')
+    expect(f.actions()).toEqual(['command', 'submit'])
+    expect(f.input.mock.calls[0]?.[0].text).toBe('/effort status')
+    f.chat.setVisible?.(false)
+    f.chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(f.state().effort).toBe('low')
+    expect(f.actions()).toEqual(['command', 'submit'])
+    f.chat.dispose()
+  })
+
+  it.each(['输入框有内容', '正在审批', '目标不支持', '画面恢复前再次接管', '队列中有消息'])('切回聊天时放弃补查档位（%s）', async (reason) => {
+    const f = fixture()
+    Object.assign(f.page, { effortStatus: true, effortRevision: 1, effort: 'high' })
+    if (reason === '队列中有消息') f.page.status = { state: 'working', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(1200)
+    if (reason === '队列中有消息') {
+      expect(await f.chat.enqueue?.('未提交的排队消息')).toBe(true)
+      f.page.status = { state: 'done', source: 'hook' }
+    }
+    f.chat.setVisible?.(false)
+    Object.assign(f.page, { effortRevision: 2, effort: undefined, revision: 'manual' })
+    if (reason === '输入框有内容') f.show(prompt('未发送的内容'))
+    if (reason === '正在审批') f.page.status = { state: 'blocked', source: 'hook' }
+    if (reason === '目标不支持') f.page.effortStatus = undefined
+    if (reason === '画面恢复前再次接管') f.show(null)
+    f.chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(0)
+    if (reason === '画面恢复前再次接管') {
+      f.page.revision = 'new-input'
+      f.show(prompt())
+    }
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(f.input).not.toHaveBeenCalled()
+    expect(f.state().effort).toBeUndefined()
+    if (reason === '队列中有消息') expect(f.state().queued).toEqual(['未提交的排队消息'])
+    f.chat.dispose()
+  })
+
+  it('补查档位写入失败后不会轮询重发', async () => {
+    const f = fixture()
+    Object.assign(f.page, { effortStatus: true, effortRevision: 1, effort: 'high' })
+    await vi.advanceTimersByTimeAsync(1200)
+    f.chat.setVisible?.(false)
+    Object.assign(f.page, { effortRevision: 2, effort: undefined, revision: 'manual' })
+    f.input.mockRejectedValueOnce(new Error('offline'))
+    f.chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(f.actions()).toEqual(['command'])
+    expect(f.state().effort).toBeUndefined()
+    f.chat.dispose()
+  })
+
+  it('已显示过的同一档位仍可由本次查询重新确认', async () => {
+    const f = fixture()
+    Object.assign(f.page, { effortStatus: true, effortRevision: 1, effort: 'low' })
+    f.show(effortStatusPrompt)
+    await vi.advanceTimersByTimeAsync(1200)
+    f.chat.setVisible?.(false)
+    Object.assign(f.page, { effortRevision: 2, effort: undefined, revision: 'manual' })
+    f.chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    expect(f.state().effort).toBe('low')
+    f.chat.dispose()
+  })
+
   it('运行时禁止切换，正常结束后允许选择，取消时不提示切换成功', async () => {
     const f = fixture('/model opus')
     f.page.effortStatus = true

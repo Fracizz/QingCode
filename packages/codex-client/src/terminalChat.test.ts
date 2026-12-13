@@ -188,7 +188,7 @@ describe('Claude 终端投递核对', () => {
     await vi.advanceTimersByTimeAsync(3200)
     expect(await result).toBe(false)
     expect(state().delivery).toBe('unknown')
-    expect(state().submission?.item).toMatchObject({ text: user.text, sendError: 'unconfirmed' })
+    expect(state().submission?.item).toMatchObject({ text: user.text, pending: false, sendError: 'unconfirmed' })
     expect(terminalSubmittingId(state())).toBeUndefined()
     expect(clear).not.toHaveBeenCalled()
     page.entries = [user]
@@ -865,13 +865,13 @@ describe('Claude 终端聊天失败重发', () => {
     chat.dispose()
   })
 
-  it.each([false, true])('粘贴已写入但回显未能核对，版本未变时补按回车（期间有其他输入：%s）', async (touched) => {
+  it.each([false, true])('迟到的完整回显出现后，仅在版本未变时补按回车（期间有其他输入：%s）', async (touched) => {
     vi.useFakeTimers()
     const { chat, page, input, state, show } = fixture()
     page.status = { state: 'idle', source: 'hook' }
     await vi.advanceTimersByTimeAsync(0)
     input.mockImplementationOnce(async () => {
-      // CLI 的排版超出了回显匹配范围，但内容确实已在输入框。
+      // 首次画面缺少可核对的正文，之后才完整重绘。
       show(lines('无法匹配的排版'))
       page.revision += '1'
       return { revision: page.revision }
@@ -880,16 +880,19 @@ describe('Claude 终端聊天失败重发', () => {
     const sending = chat.send('你好', undefined, confirm)
     await vi.advanceTimersByTimeAsync(6000)
     expect(await sending).toBe(false)
-    expect(state()).toMatchObject({ writable: false, canRetry: true, error: expect.stringContaining('终端输入未能核对') })
+    expect(state()).toMatchObject({ writable: false, canRetry: false, error: expect.stringContaining('终端输入未能核对') })
     const id = state().submission!.item.id
+    expect(await chat.retry?.(id)).toBe(false)
+    show(lines('你好'))
+    if (touched) page.revision += 'x'
+    await vi.advanceTimersByTimeAsync(1300)
     if (touched) {
       // 在终端输入或 Hook 都会换掉目标版本，输入框内容不再可信。
-      page.revision += 'x'
-      await vi.advanceTimersByTimeAsync(1300)
       expect(state().canRetry).toBe(false)
       expect(await chat.retry?.(id)).toBe(false)
       expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste'])
     } else {
+      expect(state().canRetry).toBe(true)
       const sent = chat.retry?.(id)
       await vi.advanceTimersByTimeAsync(1500)
       expect(await sent).toBe(true)
@@ -899,6 +902,28 @@ describe('Claude 终端聊天失败重发', () => {
       expect(confirm).toHaveBeenCalledOnce()
       expect(state().error).toBeNull()
     }
+    chat.dispose()
+  })
+
+  it.each([
+    { text: '正文', images: ['/tmp/first.png'], failedAction: 'paste' },
+    { text: '', images: ['/tmp/first.png', '/tmp/second.png'], failedAction: 'image' },
+  ])('图片已写入但下一步 $failedAction 失败时不提交部分消息', async ({ text, images, failedAction }) => {
+    vi.useFakeTimers()
+    const { chat, page, input, state } = fixture()
+    page.status = { state: 'idle', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(0)
+    input.mockImplementationOnce(input.getMockImplementation()!)
+    input.mockRejectedValueOnce(new Error('未写入终端'))
+    const confirm = vi.fn()
+    const sending = chat.send(text, images, confirm)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await sending).toBe(false)
+    expect(state()).toMatchObject({ writable: false, canRetry: false })
+    expect(state().submission?.item).toMatchObject({ text, images, sendError: 'failed' })
+    expect(await chat.retry?.(state().submission!.item.id)).toBe(false)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['image', failedAction])
+    expect(confirm).not.toHaveBeenCalled()
     chat.dispose()
   })
 })

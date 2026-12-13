@@ -23,7 +23,7 @@ type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLa
  * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
  * 面板收起并改走这里，免得停在没有标签的空终端页。
  */
-export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string; onMissing?: () => void }
+export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string; expanded?: boolean; onMissing?: () => void }
 /** order 为拖动排序后的标签 termId 顺序；splits 为分屏组。 */
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
@@ -160,7 +160,7 @@ export const useTerminalDock = create<{
       const latest = useCodex.getState()
       if (sameProject && scope !== currentScope && currentTerminalScope(latest) === currentScope) latest.startDraft()
       showConversationView()
-      get().remember(scope, { activeId: request.termId })
+      get().remember(scope, { activeId: request.termId, ...(request.expanded ? { expanded: true } : {}) })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), focusRequest: { ...request, scope } }))
     }
     if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
@@ -237,16 +237,15 @@ export function isTerminalDockExpanded(): boolean {
 }
 
 /**
- * 项目草稿页上终端最大化（终端对话）时正在显示的标签；有当前聊天时返回 null。
- * 侧栏据此把对应会话行标为当前，而不是高亮项目行。
+ * 终端最大化时取覆盖主区的标签。底层仍有一个普通对话时，侧栏也跟随可见会话。
  */
-export function useExpandedDraftTerminalId(targetId: string, cwd: string): string | null {
-  const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd
-    && !state.currentThreadId && !state.openingThread ? currentTerminalScope(state) : null)
+export function useExpandedTerminalId(targetId: string, cwd: string): string | null {
+  const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd ? currentTerminalScope(state) : null)
   return useTerminalDock((state) => {
     if (!scope || !state.openScopes.has(scope)) return null
     const preferences = state.preferences[scope]
-    return preferences?.expanded === true ? preferences.activeId ?? null : null
+    if (preferences?.expanded !== true) return null
+    return state.activeUsage?.scope === scope ? state.activeUsage.termId : preferences.activeId ?? null
   })
 }
 
