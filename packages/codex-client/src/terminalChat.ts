@@ -94,7 +94,7 @@ export function terminalCommandNotice(text: string): string {
 /** 终端只标记当前会话上报过的模型，不能拿结构化对话的偏好或默认模型补选。 */
 export function terminalModelChoices(models: ModelOption[], model: string | undefined,
   modelIds: boolean, hidden: readonly string[] | undefined,
-  capabilities?: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode'>) {
+  capabilities?: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode' | 'effort'>) {
   // /model 成功时可能只回报 “Opus 5.5”。仅接受唯一的完整名称，不按系列、前缀或列表顺序猜测。
   const name = model?.replace(/^Claude /u, '')
   const named = models.filter((item) => item.model !== 'default' && item.displayName.replace(/^Claude /u, '') === name)
@@ -102,7 +102,11 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
     models.find((item) => item.model !== 'default' && model && item.resolvedModel === model) ??
     (named.length === 1 ? named[0] : undefined)
   const show = model && !selected?.hidden && !hidden?.includes(model) && !(selected && hidden?.includes(selected.model))
+  // 与主聊天一致：会话尚未回报强度时显示所选模型的默认档；模型不支持强度时不显示。
+  const effort = selected && !selected.efforts.length ? undefined
+    : capabilities?.effort ?? (show ? selected?.defaultEffort ?? undefined : undefined)
   return {
+    effort,
     options: models.filter((item) => !item.hidden && isTerminalChatCommand('/model ' + item.model, modelIds)),
     selected: show ? selected?.model : undefined,
     efforts: show && capabilities?.commandPicker && capabilities.effortPicker
@@ -250,6 +254,26 @@ export function createTerminalChat(
     items: [], loading: true, hasEarlier: false, sending: false, working: false,
     blocked: false, writable: false, error: null, notice: null,
   }
+  // 会话记录里的消息与本端正在发送的占位分开保存，占位只在记录写入本条消息前显示。
+  let transcript: ItemView[] = []
+  let outgoing: { item: ItemView; expires: number } | undefined
+  let outgoingTimer: ReturnType<typeof setTimeout> | undefined
+  let published: { transcript: ItemView[]; outgoing?: ItemView; items: ItemView[] } = { transcript, items: state.items }
+  function visibleItems(): ItemView[] {
+    if (outgoing && outgoing.expires <= Date.now()) outgoing = undefined
+    const item = outgoing?.item
+    if (published.transcript !== transcript || published.outgoing !== item) {
+      published = { transcript, outgoing: item, items: item ? [...transcript, item] : transcript }
+    }
+    return published.items
+  }
+  function clearOutgoing() {
+    clearTimeout(outgoingTimer)
+    outgoing = undefined
+    update({ items: visibleItems() })
+  }
+  // 屏幕上读到的强度在后续回读时可能被命令回显挤出输入框附近，同一会话内保留最近一次读数。
+  let screenEffort: string | undefined
   function update(patch: Partial<TerminalChatState>) {
     if (disposed) return
     if ((Object.keys(patch) as (keyof TerminalChatState)[]).every((key) => state[key] === patch[key])) return
@@ -351,8 +375,8 @@ export function createTerminalChat(
       }
       let tokenUsage = state.tokenUsage
       if (page.reset || (!earlier && (!after || page.tokenUsage !== undefined))) tokenUsage = page.tokenUsage
-      let items = state.items
       let subagents = state.subagents
+      if (page.reset) screenEffort = undefined
       if (!page.unavailable) {
         if (!earlier || page.reset) {
           if (page.reset || page.subagents || page.subagentCursor !== subagentCursor) subagents = page.subagents
@@ -363,10 +387,16 @@ export function createTerminalChat(
           entries = replace ? page.entries : earlier ? [...page.entries, ...entries] : [...entries, ...page.entries]
           history = terminalHistory(entries)
         }
-        if (replace || page.entries.length || subagents !== state.subagents) items = terminalTranscriptItems(entries, subagents)
+        if (replace || page.entries.length || subagents !== state.subagents) transcript = terminalTranscriptItems(entries, subagents)
         if (replace || earlier) before = page.before
         if (replace || !earlier) after = page.after
+        // 记录里出现新的用户消息后改由记录显示，撤下本端的发送占位。
+        if (outgoing && !earlier && !replace && page.entries.some((entry) => entry.kind === 'user')) {
+          clearTimeout(outgoingTimer)
+          outgoing = undefined
+        }
       }
+      const items = visibleItems()
       const working = page.status?.state === 'working'
       const blocked = page.status?.state === 'blocked'
       const lines = screen()
@@ -403,7 +433,10 @@ export function createTerminalChat(
       }
       // 旧 daemon 的 writable 不含待确认状态。版本未改变时禁止重复提交或切权限。
       const prompt = claudePrompt(lines)
-      if (lines && prompt !== null && idle && !page.effort && !effort) effort = terminalScreenEffort(lines)
+      if (lines && prompt !== null && idle && !page.effort && !effort) {
+        effort = terminalScreenEffort(lines) ?? screenEffort
+        screenEffort = effort
+      }
       // 引导不一定触发提交 Hook。等待入队记录期间不能再次引导，但仍允许用户主动停止。
       const awaitingHook = unconfirmed?.revision === page.revision && unconfirmed.check.sendId !== page.submitted &&
         !(working && unconfirmed.check.sendId === page.steerId)
@@ -411,12 +444,16 @@ export function createTerminalChat(
       const notice = prompt || picker || modelNotice ? null : !blocked && !state.sending && !ready && !actionError
         ? t('请到终端检查提示或未发送的输入。')
         : page.unavailable ? t('尚未读到会话记录，可在终端查看实时输出。') : null
-      const permissionMode = terminalPermissionMode(lines)
-      const canCyclePermission = !!permissionMode && !!page.permissionCycle && ready && idle
+      const screenMode = terminalPermissionMode(lines)
+      // 运行中底栏显示 esc to interrupt、弹出选择器等时读不到标记，沿用上次确认的档位，
+      // 避免置灰的按钮退回默认图标；切换仍只认屏幕上实时读到的标记。
+      const permissionMode = screenMode ?? state.permissionMode
+      const canCyclePermission = !!screenMode && !!page.permissionCycle && ready && idle
       const canQueue = !!page.queueTurn && working && ready && page.status?.source === 'hook'
       // 运行中可能正在编辑原始终端草稿。没有可核对的空提示符和完整游标时，只提供普通排队。
       const canLive = canQueue && prompt === '' && !!page.deliveryCheck && !!after && !page.incompleteTail &&
         !page.unavailable && !page.reset && !unconfirmed
+      queue.adopt(page.queueTurn, canQueue)
       if (queue.turn && (queue.turn !== page.queueTurn || !ready || page.status?.source !== 'hook' ||
           (!working && page.status.state !== 'done'))) pauseQueue()
       update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
@@ -437,7 +474,7 @@ export function createTerminalChat(
       if (includeSkills) update({ skills: undefined })
       pickerSession = modelNotice = undefined
       pauseQueue()
-      update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, loading: false, writable: false, canCyclePermission: false, permissionMode: undefined, error: t('读取终端聊天失败，正在重试。') })
+      update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, loading: false, writable: false, canCyclePermission: false, error: t('读取终端聊天失败，正在重试。') })
     }
   }
 
@@ -590,8 +627,10 @@ export function createTerminalChat(
     }
   }
 
-  async function submit(text: string, { images = [], stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live }: {
+  async function submit(text: string, { images = [], stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live, skill: queuedSkill }: {
     live?: 'steer' | 'insert'
+    /** 排队的技能调用：只按技能提交，技能已不可用时不发送。 */
+    skill?: boolean
     images?: string[]
     stop?: boolean
     permission?: TerminalPermissionMode
@@ -601,6 +640,8 @@ export function createTerminalChat(
     setting?: TerminalModelSetting
   }) {
     const running = stop || !!live
+    // 排队技能可能在技能列表未加载时自动发送，先读一次当前技能。
+    if (queuedSkill && !state.skills?.length && !disposed && visible && !state.sending) await refresh(false, true)
     const canLive = () => live === 'steer' ? state.canSteer : state.canInsert
     if (disposed || !visible || state.sending || !state.writable || state.working !== running) return false
     if (live && (!canLive() || !isTerminalLiveText(text))) return false
@@ -612,6 +653,11 @@ export function createTerminalChat(
     if (effort !== undefined && (!state.commandPicker || !state.effortPicker || !terminalEffortLevels.includes(effort))) return false
     if (speed && !state.fastModeCommand) return false
     const skill = !stop && !images.length && isTerminalChatSkill(text, state.skills)
+    if (queuedSkill && !skill) {
+      actionError = t('技能已不可用，请重新选择或前往终端。')
+      update({ error: actionError })
+      return false
+    }
     const command = skill || !stop && !images.length && isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker)
     if (command) text = text.trim()
     if (!stop && !command && /^[!/]/u.test(text.trimStart())) {
@@ -630,7 +676,15 @@ export function createTerminalChat(
     actionError = null
     let attempted: PendingSubmission | undefined
     clearTimeout(deliveryTimer)
-    update({ sending: true, delivery: !stop && !permission && !command ? 'sending' : undefined, permissionTarget: permission, error: null })
+    const message = !stop && !permission && !command && !live
+    clearTimeout(outgoingTimer)
+    // 与主聊天一致：普通消息先在记录末尾显示，下方的加载标记代表发送中。
+    outgoing = message ? {
+      item: { kind: 'user', id: 'terminal-outgoing-' + Date.now(), text, ...(images.length ? { images } : {}), sentAt: Date.now(), pending: true },
+      expires: Number.POSITIVE_INFINITY,
+    } : undefined
+    const sent = outgoing
+    update({ sending: true, delivery: message ? 'sending' : undefined, permissionTarget: permission, error: null, items: visibleItems() })
     try {
       await refresh(false, skill)
       if (cancelled() || !latest || !previous || !state.writable || latest.revision !== previous.revision || state.working !== running) throw new Error()
@@ -787,8 +841,19 @@ export function createTerminalChat(
         : deliveryError(result)
       return false
     } finally {
+      if (sent && outgoing === sent) {
+        const result = attempted?.check.result(latest?.submitted)
+        if (result === 'accepted' || result === 'verified' || result === 'queued') {
+          // 已提交但记录尚未写入：继续显示占位，最多等一分钟，避免消息短暂消失。
+          sent.expires = Date.now() + 60_000
+          outgoingTimer = setTimeout(() => { if (outgoing === sent) clearOutgoing() }, 60_000)
+        } else {
+          // 未确认送达时草稿仍保留在输入框，撤下占位避免重复显示。
+          outgoing = undefined
+        }
+      }
       update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery,
-        permissionTarget: undefined, error: actionError ?? state.error })
+        permissionTarget: undefined, error: actionError ?? state.error, items: visibleItems() })
       if (!disposed && visible && (!permission || actionError)) void refresh()
     }
   }
@@ -822,6 +887,7 @@ export function createTerminalChat(
       clearLive()
       clearTimeout(timer)
       clearTimeout(deliveryTimer)
+      clearTimeout(outgoingTimer)
     },
     send: (text, images = [], onLateConfirmation) => submit(text, { images, onLateConfirmation }),
     steer: (text, onLateConfirmation) => submit(text, { live: 'steer', onLateConfirmation }),

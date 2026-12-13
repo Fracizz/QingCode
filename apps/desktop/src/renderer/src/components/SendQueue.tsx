@@ -271,7 +271,7 @@ export function SendQueue({
                     )}
                   </div>
                 </div>
-                {item.error && <FeedbackRow message={item.error} className="pb-1 text-ui-xs text-qn-warn" />}
+                {item.error && <FeedbackRow message={item.error} dismissible={false} className="px-0.5 pb-1 text-ui-xs text-qn-warn" />}
               </li>
             )
           })}

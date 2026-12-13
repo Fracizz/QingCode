@@ -39,7 +39,8 @@ import { useModels } from '../../store/models'
 import { AccessMenu, AccessMenuItem } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { buildAnnotatedMessage } from '../../lib/annotations'
-import { readImage } from '../../lib/attachmentIo'
+import { dataUrlBytes, readImage } from '../../lib/attachmentIo'
+import { loadThumbnail } from './TerminalAttachmentsButton'
 import { attachmentsBlocking, filterSlashItems, uniqueImageName, type FileAttachment, type SlashItem } from '../../lib/attachments'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../../lib/layout'
 import { useUi } from '../../store/ui'
@@ -50,6 +51,8 @@ import { isTerminalDockExpanded } from './dockState'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { prepareTerminalAttachments } from './terminalAttachmentUpload'
 import { appendComposerSeed } from './terminalComposerModel'
+import { rememberTerminalModel } from './terminalModelPrefs'
+import type { DraftClipboardAttachment } from '../composer/draftClipboard'
 
 type Props = {
   agent: AgentKind
@@ -103,6 +106,20 @@ export function TerminalChatPane({
     draftRef.current = change(draftRef.current)
     renderDraft(draftRef.current)
   }
+  // 草稿只保存目标机路径。切换视图或重开后，图片按路径从目标机读回预览，不再显示成 0 B 的文件。
+  useEffect(() => {
+    let active = true
+    for (const item of draftRef.current.attachments) {
+      if (item.kind !== 'file' || !item.id.startsWith('saved-') || !item.targetPath || !isImagePath(item.targetPath)) continue
+      const path = item.targetPath
+      void loadThumbnail(targetId, path).then((dataUrl) => {
+        if (!active || !dataUrl) return
+        setDraft((current) => ({ ...current, attachments: current.attachments.map((entry) => entry.id === item.id && entry.targetPath === path
+          ? { kind: 'image', id: entry.id, name: entry.name, dataUrl, size: dataUrlBytes(dataUrl), targetPath: path } : entry) }))
+      })
+    }
+    return () => { active = false }
+  }, [draftKey])
   const { text, attachments, annotations = [] } = draft
   const highlights = useMemo(() => draft.annotations?.map((item) => item.range), [draft.annotations])
   const [actionError, setActionError] = useState<string | null>(null)
@@ -131,6 +148,9 @@ export function TerminalChatPane({
   const timeline = useMemo(() => terminalChatTimeline(state?.items ?? [], !!(state?.working || state?.blocked)),
     [state?.items, state?.working, state?.blocked])
   const context = useMemo(() => ({ targetId, cwd }), [targetId, cwd])
+  // 本端刚发出、会话记录尚未写入的消息，记录末尾显示发送中。
+  const last = state?.items.at(-1)
+  const outgoing = last?.kind === 'user' && last.pending === true
 
   useEffect(() => {
     // 与终端一样向当前目标转发，参数里的终端与会话身份由控制器绑定。
@@ -256,20 +276,20 @@ export function TerminalChatPane({
   const showUnsupported = unsupported && !(choosingSkill &&
     (state?.skillsLoading || filterSlashItems(slashItems, text.trimStart().slice(1)).length))
 
-  const upload = async (files: File[], batch: FileAttachment[]) => {
+  const upload = async (files: File[], batch: (FileAttachment & { sourceFile?: File })[]) => {
     const chat = controller.current
     setActionError(null)
     try {
       const result = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
       if (controller.current !== chat) return
-      const resolved = new Map<FileAttachment, TerminalChatAttachment>()
+      const resolved = new Map<FileAttachment & { sourceFile?: File }, TerminalChatAttachment>()
       await Promise.all(result.paths.map(async (path, index) => {
         const source = result.sourceIndices[index]!
         const item = batch[source]!
         // 预览读取失败仍能按原路径发送，终端使用未压缩的原图。
         const preview = isImagePath(path) ? await readImage(files[source]!).catch(() => null) : null
         resolved.set(item, preview
-          ? { kind: 'image', id: item.id, name: item.name, ...preview, targetPath: path }
+          ? { kind: 'image', id: item.id, name: item.name, ...preview, targetPath: path, sourceFile: item.sourceFile }
           : { ...item, status: 'ready', targetPath: path })
       }))
       if (controller.current !== chat) return
@@ -295,17 +315,18 @@ export function TerminalChatPane({
     }
   }
 
-  const addFiles = (files: File[]) => {
-    if (!ready || !files.length || !controller.current) return []
+  // 名称可由剪贴板指定：从其他对话复制的草稿沿用原标签，再按需改成不重名。
+  const addFiles = (sources: readonly DraftClipboardAttachment[]) => {
+    if (!ready || !sources.length || !controller.current) return []
     const taken = attachments.map((item) => item.name)
-    const batch = files.map((file): FileAttachment => {
-      const name = uniqueImageName(file.name, taken)
+    const batch = sources.map(({ file, name: preferred }): FileAttachment & { sourceFile: File } => {
+      const name = uniqueImageName(preferred, taken)
       taken.push(name)
       return { id: String(nextId.current++), kind: 'file', name, size: file.size,
-        localPath: '', targetPath: null, status: 'uploading' }
+        localPath: '', targetPath: null, status: 'uploading', sourceFile: file }
     })
     setDraft((previous) => ({ ...previous, attachments: [...previous.attachments, ...batch] }))
-    void upload(files, batch)
+    void upload(sources.map(({ file }) => file), batch)
     return batch.map((item) => item.name)
   }
 
@@ -351,7 +372,9 @@ export function TerminalChatPane({
   }
 
   const canQueue = !!(writable && state?.canQueue && !state.queuePaused && !state.queueBusy &&
-    !pending && !/^[\s\p{Cf}]*[!/]/u.test(text) && (text.trim() || attachments.length || annotations.length))
+    !pending && (text.trim() || attachments.length || annotations.length) &&
+    // 已识别的技能调用可排队，本轮结束后单独发送；其他命令仍需等本轮结束。
+    (!/^[\s\p{Cf}]*[!/]/u.test(text) || (!attachments.length && !annotations.length && isTerminalChatSkill(text, state.skills))))
 
   const sendDuringTurn = async (value: string, mode: 'queue' | 'steer' | 'insert' = 'queue') => {
     const chat = controller.current
@@ -389,6 +412,10 @@ export function TerminalChatPane({
     if (!message || /^[!/]/u.test(message.text.trimStart())) return false
     submitting.current = true
     let sent = false
+    // 与主聊天一致：发出即清空输入框，消息以占位显示在记录末尾；未确认送达时放回原草稿。
+    const cleared: TerminalChatDraft = { text: '', attachments: [] }
+    setDraft(() => cleared)
+    scrollToBottom()
     try {
       await run(async (chat) => {
         // 先展开草稿里的附件，再拼引用，避免把引文中的同名标签也展开成路径。
@@ -407,18 +434,16 @@ export function TerminalChatPane({
         sent = true
         recordAttachments()
         scrollToBottom()
-        setDraft((current) => {
-          const remaining = removeChatAttachments(current, attachments)
-          return {
-            ...remaining,
-            text: current.text === value && !remaining.attachments.length ? '' : remaining.text,
-            annotations: current.annotations?.filter((item) => !annotations.includes(item)),
-          }
-        })
       }, t('终端输入发送失败'))
       return sent
     } finally {
       submitting.current = false
+      // 发送期间输入的新内容接在原草稿之后，避免覆盖。原草稿对象保持不变，迟到的回执仍可识别并清除。
+      if (!sent) setDraft((current) => current === cleared ? sentDraft : {
+        text: [sentDraft.text, current.text].filter(Boolean).join('\n'),
+        attachments: [...sentDraft.attachments, ...current.attachments],
+        annotations: [...(sentDraft.annotations ?? []), ...(current.annotations ?? [])],
+      })
     }
   }
 
@@ -467,6 +492,7 @@ export function TerminalChatPane({
               {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} messageOptions={history.message} />}
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
+            {ready && outgoing && !state?.working && <TurnProgress backgroundLabel={t('正在发送…')} />}
             {ready && <TerminalLive state={state} onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
           </div>
         </SelectionLayer>
@@ -522,7 +548,12 @@ export function TerminalChatPane({
           attach={{
             attachments, imageSupport: { allowed: true, reason: null },
             blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable ? t('请到终端检查提示或未发送的输入。') : null),
-            onAddFiles: ready ? addFiles : undefined,
+            onAddFiles: ready ? (files) => addFiles(files.map((file) => ({ file, name: file.name }))) : undefined,
+            // 与主聊天共用草稿剪贴板，复制的截图和文件可在两种聊天之间互相粘贴。
+            clipboard: {
+              getAttachments: () => attachments.flatMap((item) => item.sourceFile ? [{ name: item.name, file: item.sourceFile }] : []),
+              paste: (sources) => addFiles(sources),
+            },
             onRemoveAttachment: (id) => {
               const item = attachments.find((entry) => entry.id === id)
               if (!item) return
@@ -551,7 +582,7 @@ export function TerminalChatPane({
             <MenuItem icon={<Settings2 size={16} aria-hidden />} disabled={!canCommand}
               onSelect={() => void sendCommand('/permissions')}>{t('管理权限规则')}</MenuItem>
           </AccessMenu>
-          <TerminalModelMenu targetId={targetId} disabled={!canCommand} state={state} sendCommand={sendCommand}
+          <TerminalModelMenu targetId={targetId} sessionId={sessionId} disabled={!canCommand} state={state} sendCommand={sendCommand}
             setOption={(setting) => {
               const model = state?.model
               if (!canCommand || submitting.current || !model) return
@@ -560,10 +591,12 @@ export function TerminalChatPane({
                 if (sent && 'fastMode' in setting && controller.current === chat) {
                   useCodex.setState({ notice: terminalCommandNotice('/fast') })
                 }
+                // 已确认的强度切换与主聊天发送一样成为新会话默认。
+                if (sent && 'effort' in setting) rememberTerminalModel(targetId, sessionId, { effort: setting.effort })
               }, t('终端输入发送失败'))
             }} /></>}
           trailing={<>
-            {state?.sending && !state.permissionTarget && <Spinner label={t('正在发送…')} />}
+            {state?.sending && !state.permissionTarget && !outgoing && <Spinner label={t('正在发送…')} />}
             {visible && state?.tokenUsage !== undefined && <ContextUsagePopover agent={agent} terminal={state} />}
           </>}
           footer={status}
@@ -573,14 +606,15 @@ export function TerminalChatPane({
   )
 }
 
-function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }: {
+function TerminalModelMenu({ targetId, sessionId, disabled, state, sendCommand, setOption }: {
   targetId: string
+  sessionId: string
   disabled: boolean
   state: TerminalChatState | null
   sendCommand: (text: string) => Promise<boolean>
   setOption: (setting: TerminalModelSetting) => void
 }) {
-  const { model, effort, fastMode, effortPicker, commandPicker } = state ?? {}
+  const { model, fastMode, effortPicker, commandPicker } = state ?? {}
   const key = sessionKey(targetId, 'claude')
   const list = useModels((s) => s.lists[key])
   const hidden = useSetting((settings) => settings.general.hiddenModels?.claude)
@@ -590,6 +624,8 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
   useEffect(() => { setPendingSpeed(undefined) }, [open, model, fastMode, choices.speeds.length])
   const inline = choices.efforts.length > 0
+  // 会话未回报时按所选模型的默认档显示，与主聊天一致；切换判断仍以会话回报的强度为准。
+  const effort = choices.effort
   const apply = (setting: TerminalModelSetting) => {
     if (disabled) return
     setOpen(false)
@@ -610,6 +646,13 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
     setOpen(false)
     void sendCommand(command)
   }
+  // 会话回报已换成所选模型后，才把它记为新会话默认，取消或失败的切换不影响。
+  const picked = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!picked.current || choices.selected !== picked.current) return
+    rememberTerminalModel(targetId, sessionId, { model: picked.current })
+    picked.current = undefined
+  }, [choices.selected, targetId, sessionId])
 
   return (
     <ModelPickerPopover agent="claude" open={open} setOpen={(next) => {
@@ -617,7 +660,10 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
       if (next) void load()
     }} models={choices.options} selectedModel={choices.selected} loading={list?.loading} error={list?.error}
       source={state?.modelIds ? choices.options[0]?.aliasFallback ? t('模型别名') : t('目标机模型缓存') : undefined}
-      pick={(id) => run('/model ' + id)} reload={() => void load(true)}
+      pick={(id) => {
+        picked.current = id
+        run('/model ' + id)
+      }} reload={() => void load(true)}
       actions={inline && <IconButton size="sm" label={t('在终端中选择模型')} onClick={() => run('/model')}>
         <SquareTerminal size={14} aria-hidden />
       </IconButton>}
@@ -633,7 +679,7 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
       )}>
       <ModelSettings efforts={choices.efforts} selectedEffort={effort} speeds={choices.speeds}
         selectedSpeed={choices.speedId}
-        onEffort={(value) => { if (value !== effort) apply({ effort: value }) }}
+        onEffort={(value) => { if (value !== state?.effort) apply({ effort: value }) }}
         onSpeed={(id) => setPendingSpeed(id === choices.speedId ? undefined : id === 'fast')}>
         {pendingSpeed !== undefined && choices.speeds.length > 0 && (
           <div className="space-y-2">

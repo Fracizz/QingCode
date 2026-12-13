@@ -1,20 +1,32 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
-import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
+import { terminalSkillTextName, type TerminalQueueItem, type TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
 type Binding = { termId: string; sessionId: string }
 type Submit = (text: string, options: {
   images: string[]
   turn?: string
+  /** 本批是单条技能调用。发送前须按当前技能列表核对，不能当作普通正文或内置命令。 */
+  skill?: boolean
   /** 即将写回车。此后即使返回 false，内容也可能已送达。 */
   onAttempt: () => void
   onLateConfirmation: () => void
 }) => Promise<boolean>
 
+// 技能调用（/技能名 参数）也可排队，但不带图片，且送达时单独成批，不与前后正文合并。
 export function isQueueMessage(text: string, images: readonly string[] = []) {
-  return (!!text.trim() || !!images.length) && !/^[\s\p{Cf}]*[!/]/u.test(text)
+  return (!!text.trim() || !!images.length) &&
+    (!/^[\s\p{Cf}]*[!/]/u.test(text) || (!images.length && !!terminalSkillTextName(text)))
+}
+
+const isSkillItem = (item: TerminalQueueItem) => /^[\s\p{Cf}]*\//u.test(item.text)
+
+/** 下一批：开头的技能单独一批；否则合并到下一条技能之前。 */
+export function nextQueueBatch(items: readonly TerminalQueueItem[]) {
+  const at = items.findIndex(isSkillItem)
+  return at === 0 ? 1 : at < 0 ? items.length : at
 }
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
@@ -29,6 +41,8 @@ export class ChatQueue {
   private serial = 0
   /** 回车已写出但未确认时保留的领取版本，供迟到回执完成本次领取。 */
   private hold?: string
+  /** 分批送达后剩余内容等待接到新一轮。after 为发送前的轮次，新轮出现后才恢复自动发送。 */
+  private follow?: { epoch: number; after?: string; expires: number }
   /** 无共享队列的旧目标：上次回车可能已送达，用户改动正文前不能再发。 */
   private suspect = false
   turn?: string
@@ -49,6 +63,20 @@ export class ChatQueue {
     if (!this.turn) return
     this.turn = undefined
     this.update({ queuePaused: !!this.items.length })
+  }
+
+  /** 上一批已送达且还有剩余时，接到随后开始的新一轮，本轮结束再发下一批。 */
+  adopt(turn: string | undefined, running: boolean) {
+    const follow = this.follow
+    if (!follow) return
+    if (follow.epoch !== this.epoch || Date.now() > follow.expires || !this.items.length || this.busy || this.unverified) {
+      this.follow = undefined
+      return
+    }
+    if (!running || !turn || turn === follow.after) return
+    this.follow = undefined
+    this.turn = turn
+    this.update({ queuePaused: false })
   }
 
   observe(next: TerminalQueueSnapshot | undefined, atRead: string) {
@@ -129,16 +157,22 @@ export class ChatQueue {
 
   async send(submit: Submit, turn?: string) {
     if (this.busy || this.unverified || !this.items.length || !this.active()) return false
-    const batch = this.items
+    const all = this.items
+    const count = nextQueueBatch(all)
+    const batch = all.slice(0, count)
+    const rest = all.slice(count)
+    const skill = isSkillItem(batch[0]!)
     this.turn = undefined
+    this.follow = undefined
     const epoch = this.epoch
     const images = batch.flatMap((row) => row.images)
     const body = batch.map((row) => row.text).filter(Boolean).join('\n\n')
-    const text = appendImageNote(body, images.map((file) => basename(file)))
+    const text = skill ? body.trim() : appendImageNote(body, images.map((file) => basename(file)))
     this.pending = true
     this.update({ queueBusy: true })
     let attempted = false
     let received = false
+    let settled = -1
     let late: (() => void) | undefined
     const confirmed = () => {
       received = true
@@ -149,22 +183,29 @@ export class ChatQueue {
       const claim = request && await request({ ...this.binding, action: 'claim', version: this.version })
       if (this.active() && this.epoch === epoch) {
         const onAttempt = () => { attempted = true }
-        if (await submit(text, { images, turn, onAttempt, onLateConfirmation: confirmed })) received = true
+        if (await submit(text, { images, turn, skill, onAttempt, onLateConfirmation: confirmed })) received = true
+        // 空闲时手动发送会在提交前暂停队列，以提交后的状态判断是否仍可接续。
+        settled = this.epoch
       }
       if (received || !attempted) {
-        const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version })
-        this.apply(next?.items ?? (received ? [] : batch), next)
+        const next = claim && request && await request(received
+          ? { ...this.binding, action: 'complete', version: claim.version, ...(rest.length ? { count } : {}) }
+          : { ...this.binding, action: 'release', version: claim.version })
+        this.apply(next?.items ?? (received ? rest : all), next)
         if (received) this.rpc.queueDelivered?.(images)
+        if (received && this.items.length && this.epoch === settled && this.active()) {
+          this.follow = { epoch: settled, after: turn, expires: Date.now() + 60_000 }
+        }
         return received
       }
       // 回车已写出但未确认。不释放领取，任何一端都不能马上重发。迟到回执由本端完成领取，
       // 回执始终没来时，目标到期后标记待核对，交由用户在终端确认。
       if (claim) this.hold = claim.version
       else this.suspect = true
-      this.apply(claim ? claim.items : batch, claim || undefined)
+      this.apply(claim ? claim.items : all, claim || undefined)
       late = () => {
         late = undefined
-        void this.confirmLate(batch, images)
+        void this.confirmLate(all, count, images)
       }
       return false
     } catch {
@@ -175,14 +216,15 @@ export class ChatQueue {
     }
   }
 
-  private async confirmLate(batch: TerminalQueueItem[], images: string[]) {
+  private async confirmLate(batch: TerminalQueueItem[], count: number, images: string[]) {
     const hold = this.hold
     if (hold && this.rpc.queue) {
       this.hold = undefined
       this.pending = true
       this.update({ queueBusy: true })
       try {
-        const next = await this.rpc.queue({ ...this.binding, action: 'complete', version: hold })
+        const next = await this.rpc.queue({ ...this.binding, action: 'complete', version: hold,
+          ...(count < batch.length ? { count } : {}) })
         this.apply(next.items, next)
         this.rpc.queueDelivered?.(images)
       } catch {
@@ -195,7 +237,7 @@ export class ChatQueue {
     }
     if (this.suspect && sameItems(this.items, batch)) {
       this.suspect = false
-      this.apply([], undefined)
+      this.apply(batch.slice(count), undefined)
       this.rpc.queueDelivered?.(images)
     }
   }

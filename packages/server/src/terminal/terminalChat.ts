@@ -81,7 +81,13 @@ export class ClaudeTerminalChat {
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
-  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false) {}
+  /** 启动时经 `--effort` 传入的档位，只用于本次启动的首个会话。 */
+  private launchEffort?: string
+
+  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false, effort?: string) {
+    this.launchEffort = effort
+    if (effort) this.effort = { level: effort, at: Date.now() }
+  }
 
   // 仅由管理器传入本次绑定目录扫描结果，不能信任客户端传入的技能名、路径或目录。
   bindSkills(entries: TerminalChatSkill[]): void {
@@ -186,7 +192,9 @@ export class ClaudeTerminalChat {
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.fastMode = { at: Date.now() }
-      this.effort = { at: Date.now() }
+      // 首次确认会话时沿用启动参数里的强度；之后的新会话（/clear、/resume）等下一条明确回执。
+      const launched = this.launchEffort && !this.confirmed && event.name !== 'SessionEnd' ? this.launchEffort : undefined
+      this.effort = launched ? { level: launched, at: Date.now() } : { at: Date.now() }
     }
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
@@ -195,7 +203,10 @@ export class ClaudeTerminalChat {
       this.confirmed = undefined
       if (event.reason !== 'clear' && event.reason !== 'resume') this.ended = true
     }
-    if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
+    if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') {
+      this.confirmed = event.sessionId
+      if (event.sessionId) this.launchEffort = undefined
+    }
     if (event.name === 'UserPromptSubmit') this.submitted = this.pending ?? this.steerId
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
     this.invalidate()

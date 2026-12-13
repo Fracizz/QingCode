@@ -63,7 +63,8 @@ export function TerminalDeliveryStatus({ state }: { state: TerminalChatState | n
   const message = delivery === 'verified' ? t('已核对发送内容')
     : delivery === 'queued' ? t('已进入 Claude 队列')
     : delivery === 'accepted' ? t('已提交，暂无法核对正文')
-      : delivery === 'submitted' ? t('已提交，正在核对内容') : delivery === 'sending' ? t('正在发送…') : undefined
+      // 发送中由记录末尾的消息占位和加载标记表示，这里不再重复。
+      : delivery === 'submitted' ? t('已提交，正在核对内容') : undefined
   return message ? <p role="status" className="qn-terminal-delivery">
     {delivery === 'verified' && <Check size={14} aria-hidden />}{message}
   </p> : null

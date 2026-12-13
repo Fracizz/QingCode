@@ -42,6 +42,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
 | 模型速度档位 | — | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID |
+| 终端新会话模型与强度（`terminalEffortFlagSince`） | ◐ | — | — | 桌面新建 Claude 终端会话按主聊新会话偏好传官方 `--model`、`--effort`，仅作用于本次会话，续接和分支不传。`--effort` 需 CLI 2.1.346 及以上（已验证版本），更低或版本未知时只传模型。daemon 只接受模型 ID 字符集和官方档位，启动档位作为终端聊天的初始强度 |
 | 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode` 时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
@@ -82,7 +83,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。客户端可从同一 PTY 展示短暂回复预览和用户主动打开的命令面板，历史始终取自会话文件。 |
 | 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。发送前先追读到文件末尾。旧目标、首条消息前尚无记录或 CLI 正在写半行时只确认提交。 |
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅空闲时直接提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。 |
-| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 需有主轮 Hook 和 `queueTurn`。支持正文、引用和已上传附件，排除命令和技能。新版目标保存当前终端会话的队列，按版本同步到电脑和手机。领取超时或回车未确认时标记待核对，改动正文前任何一端都不能再发。 |
+| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 需有主轮 Hook 和 `queueTurn`。支持正文、引用、已上传附件和已发现技能的单行调用（不带附件），排除内置命令。技能单独成批送达，其余排队消息接到技能开启的新一轮，结束后再发。新版目标保存当前终端会话的队列，按版本同步到电脑和手机。领取超时或回车未确认时标记待核对，改动正文前任何一端都不能再发。 |
 | 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。只接受纯文本。引导核对 CLI 入队，插入等待中断后再发。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
 | 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，回退只打开原生菜单，由用户决定恢复范围。 |
 | 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、显式选择的 Claude SDK、pi 或结构化消息本身读取。仅在该条消息上报有效模型 ID 时在回复操作菜单中显示，缺省不根据配置猜测。 |

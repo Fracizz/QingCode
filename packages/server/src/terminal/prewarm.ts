@@ -24,9 +24,9 @@ export function canonicalJson(value: unknown): string {
     .join(',')}}`
 }
 
-/** Agent 规格只取 kind 与 runtime；from/fork 属于一次性启动，不参与预热。 */
+/** Agent 规格取 kind、runtime 与新会话的模型和强度；from/fork 属于一次性启动，不参与预热。 */
 export function agentSpec(agent: TermAgentLaunch): string {
-  return `${AGENT_SPEC_PREFIX}${canonicalJson({ kind: agent.kind, runtime: agent.runtime ?? {} })}`
+  return `${AGENT_SPEC_PREFIX}${canonicalJson({ kind: agent.kind, runtime: agent.runtime ?? {}, model: agent.model, effort: agent.effort })}`
 }
 
 /** 声明转成去重后的规格集合；同一 cwd 每个规格最多一个隐藏终端。 */

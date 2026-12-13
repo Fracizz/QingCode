@@ -1,9 +1,14 @@
 import { basename, isQueueMessage, isTerminalLiveText, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
-import { ArrowDown, ArrowUp, CornerUpLeft, ListPlus, Pencil, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, Image as ImageIcon, ListEnd, ListPlus, ListStart, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useState, type RefObject } from 'react'
-import './terminalQueue.css'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
+import { IconButton } from '../../components/ui'
+import { cn } from '../../lib/cn'
 
 type Edit = { index: number; version: string; item: TerminalQueueItem }
+
+// 与主聊天发送队列保持同一套卡片和按钮样式。
+const actionClass = 'qn-press inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40 disabled:hover:bg-transparent'
 
 export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments, onSend, setDraft, disabled }: {
   state: TerminalChatState | null
@@ -50,24 +55,34 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
     const next = items.map((item, i) => i === edit.index ? edit.item : item)
     if (!locked && await controller.current?.finishQueueEdit?.(next, edit.version)) setEdit(undefined)
   }
+  const status = state?.queueUnverified ? t('上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。')
+    : state?.queueBusy ? t('正在同步队列…') : state?.queuePaused
+    ? t('本端未安排发送，请核对终端。') : canAdd || items.length ? t('本轮结束后合并发送，离开聊天会暂停。') : null
+  const warn = !!(state?.queueUnverified || state?.queuePaused)
+
   return (
-    <div className="qn-terminal-queue">
-      {state?.queueError && <p role="alert">{state.queueError}</p>}
-      {!edit && <div>
-        <span role="status">{state?.queueUnverified ? t('上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。')
-          : state?.queueBusy ? t('正在同步队列…') : state?.queuePaused
-          ? t('本端未安排发送，请核对终端。') : canAdd || items.length ? t('本轮结束后合并发送，离开聊天会暂停。') : null}</span>
-        {state?.queuePaused && !state.queueUnverified && items.length > 0 && <button type="button"
-          disabled={locked || !state.writable || state.blocked || (state.working && !state.canQueue)}
-          onClick={() => void controller.current?.sendQueue?.()}>{state.working ? t('继续排队') : t('立即发送')}</button>}
-        {live && state?.canSteer && <button type="button" disabled={locked} onClick={() => onSend('steer')}>{t('引导')}</button>}
-        {live && state?.canInsert && <button type="button" disabled={locked} onClick={() => onSend('insert')}
-          data-qn-tip={t('停止本轮后发送')}>{t('插入')}</button>}
-        {canAdd && <button type="button" disabled={locked} onClick={() => onSend('queue')}>
-          <ListPlus size={16} aria-hidden />{t('排队')}</button>}
+    <section aria-label={t('发送队列')} className="mb-1.5 rounded-lg bg-qn-card px-3 pb-0.5 text-ui-sm shadow-(--qn-card-shadow)">
+      {!edit && <div className="flex min-h-8 flex-wrap items-center gap-x-1.5 gap-y-0.5 py-1 text-ui-xs">
+        <ListEnd size={14} className="shrink-0 text-qn-muted" aria-hidden />
+        {items.length > 0 && <span className="shrink-0 font-medium text-qn-muted">{t('排队消息（{count}）', { count: items.length })}</span>}
+        <span role="status" className={cn('min-w-0 flex-[1_1_8rem] truncate', warn ? 'text-qn-warn' : 'text-qn-muted')}
+          data-qn-tip={status ?? undefined} data-qn-tip-align="start">{status}</span>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
+          {state?.queuePaused && !state.queueUnverified && items.length > 0 && <button type="button" className={actionClass}
+            disabled={locked || !state.writable || state.blocked || (state.working && !state.canQueue)}
+            onClick={() => void controller.current?.sendQueue?.()}>{state.working ? t('继续排队') : t('立即发送')}</button>}
+          {live && state?.canSteer && <button type="button" className={actionClass} disabled={locked} onClick={() => onSend('steer')}
+            data-qn-tip={t('补充到当前一轮')}><CornerDownRight size={12} aria-hidden />{t('引导')}</button>}
+          {live && state?.canInsert && <button type="button" className={actionClass} disabled={locked} onClick={() => onSend('insert')}
+            data-qn-tip={t('停止本轮后发送')}><ListStart size={12} aria-hidden />{t('插入')}</button>}
+          {canAdd && <button type="button" className={actionClass} disabled={locked} onClick={() => onSend('queue')}>
+            <ListPlus size={12} aria-hidden />{t('排队')}</button>}
+        </div>
       </div>}
-      {edit && <section className="qn-terminal-queue-edit">
+      {state?.queueError && <p role="alert" className="pb-1 text-ui-xs text-qn-danger">{state.queueError}</p>}
+      {edit && <section className="flex flex-wrap items-center justify-end gap-1 py-2">
         <textarea autoFocus readOnly={state?.queueBusy} rows={3} aria-label={t('排队消息正文')} value={edit.item.text}
+          className="w-full resize-none rounded-md border border-qn-outline-hover bg-transparent p-1.5 text-ui-sm text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onChange={(event) => setEdit({ ...edit, item: { ...edit.item, text: event.target.value } })}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -77,36 +92,53 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
               void save()
             }
           }} />
-        {edit.item.images.map((file, i) => <button type="button" key={i} disabled={state?.queueBusy} aria-label={t('移除图片 {name}', { name: basename(file) })}
-          onClick={() => setEdit({ ...edit, item: { ...edit.item, images: edit.item.images.filter((_, j) => j !== i) } })}>
-          {basename(file)}<X size={14} aria-hidden /></button>)}
-        {stale && <span role="alert">{t('队列已变化，请保留修改并重新打开编辑。')}</span>}
-        <button type="button" disabled={state?.queueBusy} onClick={cancel}>{t('取消')}</button>
-        <button type="button" disabled={locked || stale || !isQueueMessage(edit.item.text, edit.item.images)}
+        <div className="mr-auto flex min-w-0 flex-wrap gap-1">
+          {edit.item.images.map((file, i) => <button type="button" key={i} className={cn(actionClass, 'bg-qn-panel')} disabled={state?.queueBusy}
+            aria-label={t('移除图片 {name}', { name: basename(file) })}
+            onClick={() => setEdit({ ...edit, item: { ...edit.item, images: edit.item.images.filter((_, j) => j !== i) } })}>
+            <ImageIcon size={12} aria-hidden /><span className="max-w-40 truncate">{basename(file)}</span><X size={12} aria-hidden /></button>)}
+        </div>
+        {stale && <span role="alert" className="text-ui-xs text-qn-warn">{t('队列已变化，请保留修改并重新打开编辑。')}</span>}
+        <button type="button" className="qn-button-subtle" disabled={state?.queueBusy} onClick={cancel}>{t('取消')}</button>
+        <button type="button" className="qn-button disabled:opacity-40" disabled={locked || stale || !isQueueMessage(edit.item.text, edit.item.images)}
           onClick={() => void save()}>{t('保存')}</button>
       </section>}
-      {!edit && items.map(({ text, images }, index) => (
-        <div key={index}>
-          <button type="button" className="qn-terminal-queue-preview" aria-expanded={preview === index}
-            onClick={() => setPreview(preview === index ? undefined : index)}>
-            <span>{[text, ...images.map((file) => basename(file))].filter(Boolean).join(' · ')}</span>
-          </button>
-          {items.length > 1 && <>
-            <button type="button" disabled={locked || !index} aria-label={t('上移排队消息')} data-qn-tip={t('上移排队消息')}
-              onClick={() => move(index, index - 1)}><ArrowUp size={15} aria-hidden /></button>
-            <button type="button" disabled={locked || index === items.length - 1} aria-label={t('下移排队消息')} data-qn-tip={t('下移排队消息')}
-              onClick={() => move(index, index + 1)}><ArrowDown size={15} aria-hidden /></button>
-          </>}
-          {!images.length && <button type="button" disabled={locked || !!draft || hasAttachments} aria-label={t('取回排队消息')} data-qn-tip={t('取回排队消息')}
-            onClick={async () => {
-              if (await change(items.filter((_, i) => i !== index))) setDraft(text)
-            }}><CornerUpLeft size={15} aria-hidden /></button>}
-          <button type="button" disabled={locked} aria-label={t('重新编辑')} data-qn-tip={t('重新编辑')}
-            onClick={() => void startEdit(index)}><Pencil size={15} aria-hidden /></button>
-          <button type="button" disabled={locked} aria-label={t('移除排队消息')} data-qn-tip={t('移除排队消息')}
-            onClick={() => void change(items.filter((_, i) => i !== index))}><X size={16} aria-hidden /></button>
-        </div>
-      ))}
-    </div>
+      {!edit && items.length > 0 && <ul className="qn-scroll max-h-32 divide-y divide-qn-card-divider overflow-y-auto overscroll-contain border-t border-qn-card-divider">
+        {items.map(({ text, images }, index) => (
+          <li key={index} className="flex min-h-8 items-start gap-1 px-0.5 py-1">
+            <button type="button" aria-expanded={preview === index}
+              className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md text-start text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+              onClick={() => setPreview(preview === index ? undefined : index)}>
+              {text && <span className={cn('min-w-0', preview === index ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate')}>{text}</span>}
+              {images.map((file, i) => (
+                <span key={i} className="inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md bg-qn-panel px-1.5 py-0.5 text-ui-xs text-qn-muted">
+                  <ImageIcon size={12} className="shrink-0" aria-hidden /><span className="truncate">{basename(file)}</span>
+                </span>
+              ))}
+            </button>
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton label={t('更多操作')} size="sm" disabled={locked}><MoreHorizontal size={14} aria-hidden /></IconButton>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem icon={<Pencil size={14} aria-hidden />} onSelect={() => void startEdit(index)}>{t('重新编辑')}</MenuItem>
+                {!images.length && <MenuItem icon={<CornerUpLeft size={14} aria-hidden />} disabled={!!draft || hasAttachments}
+                  onSelect={async () => {
+                    if (await change(items.filter((_, i) => i !== index))) setDraft(text)
+                  }}>{t('取回排队消息')}</MenuItem>}
+                {items.length > 1 && <>
+                  <MenuItem icon={<ArrowUp size={14} aria-hidden />} disabled={!index}
+                    onSelect={() => move(index, index - 1)}>{t('上移排队消息')}</MenuItem>
+                  <MenuItem icon={<ArrowDown size={14} aria-hidden />} disabled={index === items.length - 1}
+                    onSelect={() => move(index, index + 1)}>{t('下移排队消息')}</MenuItem>
+                </>}
+              </MenuContent>
+            </Menu>
+            <IconButton label={t('移除排队消息')} size="sm" disabled={locked}
+              onClick={() => void change(items.filter((_, i) => i !== index))}><X size={13} aria-hidden /></IconButton>
+          </li>
+        ))}
+      </ul>}
+    </section>
   )
 }

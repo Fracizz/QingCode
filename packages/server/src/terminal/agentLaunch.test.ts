@@ -40,6 +40,15 @@ describe('parseAgentLaunch', () => {
       .toEqual({ kind: 'codex', runtime: { codexHome: '/h/.codex' }, from: 'abc', fork: true })
   })
 
+  it('模型与强度只用于新建 Claude 会话，且只接受模型 ID 与官方档位', () => {
+    expect(parseAgentLaunch({ kind: 'claude', model: 'claude-opus-5-5[1m]', effort: 'high' }))
+      .toEqual({ kind: 'claude', model: 'claude-opus-5-5[1m]', effort: 'high' })
+    expect(() => parseAgentLaunch({ kind: 'claude', model: 'opus; rm -rf /' })).toThrow()
+    expect(() => parseAgentLaunch({ kind: 'claude', effort: 'turbo' })).toThrow()
+    expect(() => parseAgentLaunch({ kind: 'claude', from: 'abc', model: 'opus' })).toThrow()
+    expect(() => parseAgentLaunch({ kind: 'codex', effort: 'high' })).toThrow()
+  })
+
   it('只有分支接受名称，换行和控制字符不会进入 CLI 参数', () => {
     expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一\n阶段二\u001b（分支）' }))
       .toEqual({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一 阶段二 （分支）' })
@@ -65,6 +74,19 @@ describe('planAgentLaunch', () => {
     // Codex 不能预先指定 id；pi 分支也不能。
     expect(planAgentLaunch({ kind: 'codex' }, deps()).info).toEqual({ kind: 'codex' })
     expect(planAgentLaunch({ kind: 'pi', from: 'p', fork: true }, deps()).info).toEqual({ kind: 'pi', from: 'p', fork: true })
+  })
+
+  it('新建 Claude 会话带模型；强度仅在已验证的 CLI 版本上传入', () => {
+    const launch = { kind: 'claude' as const, model: 'claude-sonnet-5-5', effort: 'xhigh' }
+    const current = planAgentLaunch(launch, deps(), undefined, '2.1.346')
+    expect(current.args[2]).toBe('/home/u/.local/bin/claude --session-id 11111111-2222-3333-4444-555555555555 --model claude-sonnet-5-5 --effort xhigh; exec /bin/zsh -l')
+    expect(current.effort).toBe('xhigh')
+    // 旧版或版本未知的 CLI 不认识 --effort 会直接退出，只传模型。
+    for (const version of ['2.1.300', undefined]) {
+      const old = planAgentLaunch(launch, deps(), undefined, version)
+      expect(old.args[2]).toBe('/home/u/.local/bin/claude --session-id 11111111-2222-3333-4444-555555555555 --model claude-sonnet-5-5; exec /bin/zsh -l')
+      expect(old.effort).toBeUndefined()
+    }
   })
 
   it('找不到可执行文件时交给 Shell 按 PATH 查找', () => {

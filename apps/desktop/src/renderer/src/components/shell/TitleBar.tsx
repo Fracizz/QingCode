@@ -1,6 +1,8 @@
 import { FolderOpen, MessageSquare, PanelLeft, Terminal } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { collapseTerminal, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
+import type { AgentKind } from '@qn/protocol'
+import { useAgentTerminals } from '../../features/terminal/agentTerminals'
+import { collapseTerminal, currentTerminalScope, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
@@ -17,12 +19,26 @@ import { RightPanelControls } from './RightPanelControls'
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
  * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
+/** 终端最大化时主区显示的是当前终端里的 Agent，额度胶囊跟随它，而不是主聊所选 Agent。 */
+function useExpandedTerminalAgent(): { targetId: string; agent: AgentKind } | null {
+  const scope = useCodex(currentTerminalScope)
+  const targetId = useCodex((s) => s.currentTargetId)
+  const termId = useTerminalDock((s) => s.openScopes.has(scope) && s.preferences[scope]?.expanded === true
+    ? s.preferences[scope]?.activeId : undefined)
+  const agent = useAgentTerminals((s) => targetId && termId
+    ? s.entries[targetId]?.find((entry) => entry.termId === termId)?.kind : undefined)
+  return targetId && agent ? { targetId, agent } : null
+}
+
 export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) {
   const view = useDock((s) => s.view)
   const collapsed = useUi((s) => s.sidebarCollapsed)
   const toggleSidebar = useUi((s) => s.toggleSidebar)
   const selectedId = useTargets((s) => s.selectedId)
-  const agent = useCodex((s) => s.currentAgent)
+  const chatAgent = useCodex((s) => s.currentAgent)
+  const terminalAgent = useExpandedTerminalAgent()
+  const agent = terminalAgent?.agent ?? chatAgent
+  const quotaTarget = terminalAgent?.targetId ?? selectedId
   const terminalOpen = useTerminalDockOpen()
   const terminalExpanded = useTerminalDockExpanded()
 
@@ -92,7 +108,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
 
       {showWorkspace && (
         <div className="flex shrink-0 items-center pr-2" data-no-drag>
-          <RateLimitBadge targetId={selectedId} agent={agent} />
+          <RateLimitBadge targetId={quotaTarget} agent={agent} />
         </div>
       )}
 

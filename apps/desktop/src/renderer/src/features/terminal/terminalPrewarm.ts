@@ -8,6 +8,7 @@ import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { prefersTerminal, terminalAgentLaunch, terminalAgents } from './agentConversation'
+import { useTerminalModelKey } from './terminalModelPrefs'
 
 const RENEW_MS = 5 * 60 * 1000
 
@@ -58,6 +59,8 @@ export function useTerminalPrewarm(): void {
   const settings = useSettings((state) => state.settings)
   const availability = useCodex((state) => state.agents)
   const enabled = !!targetId && settings.terminalPrewarm?.[targetId] === true
+  // Claude 预热按新会话的模型偏好启动，偏好变化后重新声明，领取时规格才能对上。
+  useTerminalModelKey(targetId)
   const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability[targetId])) : null
   const connections = JSON.stringify(connectionPrewarmPlan(settings, states, availability, cwd ? targetId : null))
 

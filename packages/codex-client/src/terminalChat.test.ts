@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult, TerminalChatInputParams } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalCommandNotice, type TerminalChatState } from './terminalChat'
+import { claudePrompt, createTerminalChat, terminalCommandNotice, terminalModelChoices, type TerminalChatState } from './terminalChat'
+import type { ModelOption } from './modelSelection'
 import { terminalPermissionMode } from './terminalPermissions'
 
 const rule = '─'.repeat(50)
@@ -121,6 +122,29 @@ describe('Claude 终端投递核对', () => {
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
     await vi.advanceTimersByTimeAsync(4100)
     expect(state().delivery).toBeUndefined()
+    chat.dispose()
+  })
+  it('发送中在记录末尾显示占位，会话记录写入本条消息后改由记录显示', async () => {
+    const { chat, page, state } = await setup()
+    const result = chat.send('继续')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().items.at(-1)).toMatchObject({ kind: 'user', text: '继续', pending: true })
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await result).toBe(true)
+    expect(state().items).toEqual([expect.objectContaining({ kind: 'user', id: 'new', text: '继续' })])
+    chat.dispose()
+  })
+  it('未能写入终端时撤下发送占位，由调用方保留草稿', async () => {
+    const { chat, input, state } = await setup()
+    input.mockRejectedValueOnce(new Error('offline'))
+    const result = chat.send('继续')
+    expect(state().items.at(-1)).toMatchObject({ pending: true })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await result).toBe(false)
+    expect(state().items).toEqual([])
     chat.dispose()
   })
   it('回执晚于转录时保留首条核对结果，不把增量本身当成发送成功', async () => {
@@ -296,6 +320,18 @@ describe('Claude 终端权限模式', () => {
     expect(terminalPermissionMode([...lines(), manual])).toBe('default')
     expect(terminalPermissionMode([...lines(), '⏸️ plan mode on'])).toBe('plan')
     expect(terminalPermissionMode([...lines(), auto + ' · esc to interrupt'])).toBeUndefined()
+  })
+  it('底栏暂时读不到标记时沿用上次档位，但不允许切换', async () => {
+    const { chat, show, state } = await setup()
+    expect(state().canCyclePermission).toBe(true)
+    show([...lines(), auto + ' · esc to interrupt'])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().permissionMode).toBe('auto')
+    expect(state().canCyclePermission).toBe(false)
+    show([...lines(), plan])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().permissionMode).toBe('plan')
+    chat.dispose()
   })
   it('逐次等待真实模式回显，已选中和连点不重复写入', async () => {
     const { chat, input, show, state } = await setup()
@@ -834,4 +870,15 @@ it('只在空闲且目标支持时打开原终端回退菜单，不代选历史�
   expect(await result).toBe(true)
   expect(input.mock.calls.map(([p]) => [p.action, p.text])).toEqual([['command', '/rewind'], ['submit', undefined]])
   chat.dispose()
+})
+
+it('会话未回报强度时按所选模型的默认档显示，不支持强度的模型不显示', () => {
+  const option = (model: string, efforts: string[]): ModelOption => ({
+    model, displayName: model, efforts: efforts.map((value) => ({ value })), defaultEffort: efforts.length ? 'medium' : null,
+  }) as unknown as ModelOption
+  const models = [option('claude-sonnet-5-5', ['low', 'medium', 'high']), option('claude-haiku-5-5', [])]
+  const caps = { commandPicker: true, effortPicker: true }
+  expect(terminalModelChoices(models, 'claude-sonnet-5-5', true, undefined, caps).effort).toBe('medium')
+  expect(terminalModelChoices(models, 'claude-sonnet-5-5', true, undefined, { ...caps, effort: 'high' }).effort).toBe('high')
+  expect(terminalModelChoices(models, 'claude-haiku-5-5', true, undefined, { ...caps, effort: 'high' }).effort).toBeUndefined()
 })

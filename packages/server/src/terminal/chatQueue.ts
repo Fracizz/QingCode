@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import type { TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot } from '@qn/protocol'
+import { terminalSkillTextName, type TerminalQueueItem, type TerminalQueueParams, type TerminalQueueSnapshot } from '@qn/protocol'
 import { MAX_WRITE_BYTES, termError } from './logic'
 import { parseChatRead } from './terminalChat'
 
@@ -11,8 +11,9 @@ function invalid(): never {
 function parseItem(value: unknown): TerminalQueueItem {
   if (!value || typeof value !== 'object') invalid()
   const { text, images } = value as Partial<TerminalQueueItem>
-  if (typeof text !== 'string' || /^[\s\p{Cf}]*[!/]/u.test(text) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text) ||
-      !Array.isArray(images) || (!text.trim() && !images.length) || images.some((file) =>
+  if (typeof text !== 'string' || !Array.isArray(images) ||
+      (/^[\s\p{Cf}]*[!/]/u.test(text) && (images.length || !terminalSkillTextName(text))) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text) ||
+      (!text.trim() && !images.length) || images.some((file) =>
         typeof file !== 'string' || file.length > 4096 || !path.isAbsolute(file) || /[\x00-\x1f\x7f-\x9f]/u.test(file) ||
         !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(file))) invalid()
   return { text, images }
@@ -24,6 +25,11 @@ export function parseQueue(p: Record<string, unknown>): TerminalQueueParams {
   if (typeof version !== 'string' || version.length !== 36 ||
       (action !== 'replace' && action !== 'claim' && action !== 'release' && action !== 'complete')) invalid()
   const binding = { termId, sessionId, projectRoot, version }
+  if (action === 'complete' && p.count !== undefined) {
+    // 技能单独成批，其余排队消息留到下一轮。
+    if (!Number.isInteger(p.count) || (p.count as number) < 1 || (p.count as number) > 64) invalid()
+    return { ...binding, action, count: p.count as number }
+  }
   if (action !== 'replace') return { ...binding, action }
   if (!Array.isArray(items) || items.length > 64) invalid()
   const rows = items.map(parseItem)
@@ -31,6 +37,9 @@ export function parseQueue(p: Record<string, unknown>): TerminalQueueParams {
       rows.reduce((sum, row) => sum + row.images.length, 0) > 50) invalid()
   return { ...binding, action, items: rows }
 }
+
+const remaining = (items: TerminalQueueItem[], params: TerminalQueueParams) =>
+  params.action === 'complete' && params.count ? items.slice(params.count) : []
 
 const sameItems = (a: TerminalQueueItem[], b: TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -60,7 +69,7 @@ export class TerminalChatQueue {
     const current = this.read(params.sessionId, now)
     if (params.action === 'complete' && current.unverified && params.version === this.lapsed) {
       this.lapsed = undefined
-      this.snapshot = { version: randomUUID(), items: [] }
+      this.snapshot = { version: randomUUID(), items: remaining(current.items, params) }
       return this.snapshot
     }
     const finishing = params.action === 'complete' || params.action === 'release'
@@ -68,7 +77,7 @@ export class TerminalChatQueue {
         (params.action === 'claim' && (!current.items.length || current.unverified))) {
       throw termError('params', '排队消息已变化，请刷新后重试。')
     }
-    const items = params.action === 'complete' ? [] : params.action === 'replace' ? params.items : current.items
+    const items = params.action === 'complete' ? remaining(current.items, params) : params.action === 'replace' ? params.items : current.items
     // 打开编辑或取消等原样保存不算核对。正文有改动才视为用户已处理可能送达的内容。
     const keep = params.action === 'replace' && current.unverified && items.length > 0 && sameItems(items, current.items)
     if (!keep) this.lapsed = undefined

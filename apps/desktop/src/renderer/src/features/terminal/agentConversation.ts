@@ -12,6 +12,7 @@ import { useSettings } from '../settings/settingsStore'
 import { serverCall } from '../workspace/serverCall'
 import { agentThreadKey, useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
+import { terminalNewSessionModel } from './terminalModelPrefs'
 
 /** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
 export type TerminalAgentRequest = Omit<TermAgentLaunch, 'runtime'>
@@ -52,12 +53,13 @@ export function terminalAgents(
     && availability?.[agent]?.state !== 'unavailable')
 }
 
-/** term.open 的 agent 参数：只带用户在设置里配置过的路径与配置目录。 */
+/** term.open 的 agent 参数：带用户在设置里配置过的路径与配置目录；新建 Claude 会话按主聊天的新会话偏好带上模型与强度。 */
 export function terminalAgentLaunch(settings: AppSettings, targetId: string, request: TerminalAgentRequest): TermAgentLaunch {
   const runtime = configuredAgentRuntime(request.kind, agentPrefs(settings, targetId, request.kind))
   return {
     kind: request.kind,
     ...(Object.keys(runtime).length ? { runtime } : {}),
+    ...(request.kind === 'claude' && !request.from ? terminalNewSessionModel(targetId) : {}),
     ...(request.from ? { from: request.from } : {}),
     ...(request.fork ? { fork: true } : {}),
     ...(request.fork && request.forkName ? { forkName: request.forkName } : {}),

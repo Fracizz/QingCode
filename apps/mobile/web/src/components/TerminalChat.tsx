@@ -171,12 +171,16 @@ export function TerminalChat({
   const unsupportedCommand = !command && /^[!/]/u.test(draft.text.trimStart())
   const canSend = !unsupportedCommand && !composing && canInput && state?.writable && !action && !working && !state?.sending && !uploading && Boolean(draft.text.trim() || draft.images.length)
 
+  const commandDraft = /^[\s\p{Cf}]*[!/]/u.test(draft.text)
+  // 已识别的技能可排队，本轮结束后单独发送；其他命令需等本轮结束。
+  const queueableSkill = !imagePaths.length && isTerminalChatSkill(draft.text, state?.skills)
   const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queuePaused &&
-    !state.sending && !action && !uploading && !composing && isQueueMessage(draft.text, imagePaths))
+    !state.sending && !action && !uploading && !composing && isQueueMessage(draft.text, imagePaths) &&
+    (!commandDraft || queueableSkill))
 
   const hasDraft = Boolean(draft.text.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
-  const queueBlockedHint = !hasDraft ? undefined : /^[\s\p{Cf}]*[!/]/u.test(draft.text)
+  const queueBlockedHint = !hasDraft ? undefined : commandDraft && !queueableSkill
     ? t('命令需等本轮结束后发送。')
     : !state?.canQueue ? t('当前终端无法排队，请等本轮结束后发送。') : undefined
 
@@ -214,6 +218,13 @@ export function TerminalChat({
     actionPending.current = true
     setAction('send')
     setActionError(null)
+    // 与主聊天一致：普通消息发出即清空输入框，以记录末尾的占位显示发送中；未确认送达时放回原草稿。
+    const message = !shortcut && !command
+    let delivered = false
+    if (message) {
+      setDraft(() => emptyDraft)
+      jumpToLatest()
+    }
     try {
       const text = shortcut ?? draft.text
       const sent = shortcut || command
@@ -228,6 +239,7 @@ export function TerminalChat({
       // 支持原生选择的服务会回读面板或命令结果，避免同时提示用户转去终端。
       const inline = state?.commandPicker && (text.trim() === '/effort' || text.trim().startsWith('/model '))
       if (sent && (shortcut || command) && !inline) toast(terminalCommandNotice(text))
+      delivered = sent
       if (sent && !shortcut) {
         if (!command) recordInput()
         // 即使新输入与已发送的文字相同，也只清除发送时的那一份草稿。
@@ -241,6 +253,10 @@ export function TerminalChat({
     } finally {
       if (controller.current === current) setAction(null)
       actionPending.current = false
+      // 发送期间输入的新内容接在原草稿之后；原草稿对象不变，迟到的回执仍可识别并清除。
+      if (message && !delivered) setDraft((latest) => latest === emptyDraft ? draft : {
+        text: [draft.text, latest.text].filter(Boolean).join('\n'), images: [...draft.images, ...latest.images],
+      })
     }
   }
 
@@ -327,6 +343,7 @@ export function TerminalChat({
               {entry.kind === 'work' ? <WorkGroup work={entry} onQuote={quote} />
                 : entry.kind === 'tools' ? <ToolGroup items={entry.items} onQuote={quote} />
                   : <MessageItem item={entry.item} onQuote={quote} agentName={name}
+                    submission={entry.item.kind === 'user' && entry.item.pending ? {} : undefined}
                     onResend={actions?.onEdit} resendNote={actions?.editNote} revisionScope={actions?.revisionScope}
                     continueAction={actions?.continueAction}
                     replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.key}

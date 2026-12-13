@@ -53,6 +53,18 @@ it('只允许支持快速模式的终端发送明确的开关命令，接管后�
 })
 
 describe('Claude 会话级思考强度', () => {
+  it('启动参数里的强度在首个会话确认后仍显示，/clear 后的新会话等待新回执', () => {
+    const chat = new ClaudeTerminalChat(undefined, false, false, 'high')
+    expect(chat.currentEffort()).toBe('high')
+    chat.hook({ name: 'SessionStart', source: 'startup', sessionId: 'first' })
+    expect(chat.currentEffort()).toBe('high')
+    chat.hook({ name: 'UserPromptSubmit', sessionId: 'first' })
+    expect(chat.currentEffort()).toBe('high')
+    chat.hook({ name: 'SessionEnd', reason: 'clear', sessionId: 'first' })
+    chat.hook({ name: 'SessionStart', source: 'clear', sessionId: 'second' })
+    expect(chat.currentEffort()).toBeUndefined()
+  })
+
   it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {
     vi.useFakeTimers()
     const { chat, sessionId } = setup('/effort')

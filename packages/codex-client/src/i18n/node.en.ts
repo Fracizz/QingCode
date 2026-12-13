@@ -800,6 +800,8 @@ export default {
   'agent.from 不是合法的会话 id': 'agent.from is not a valid session id',
   'agent.fork 必须是布尔值': 'agent.fork must be a boolean',
   'agent.fork 需要同时提供 agent.from': 'agent.fork requires agent.from',
+  'agent.model 只能用于新建 Claude 会话，且必须是合法的模型 ID': 'agent.model is only allowed for new Claude sessions and must be a valid model ID',
+  'agent.effort 只能用于新建 Claude 会话，且必须是官方档位': 'agent.effort is only allowed for new Claude sessions and must be an official level',
   '导出终端内容': 'Export terminal contents',
   '文本文件': 'Text files',
   // 终端预热

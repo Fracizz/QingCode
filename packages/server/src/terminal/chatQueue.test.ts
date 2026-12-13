@@ -64,3 +64,16 @@ it.each([
 ])('共享队列拒绝命令、空消息和无效图片 %#', (item) => {
   expect(() => parseQueue({ ...binding, action: 'replace', version: sessionId, items: [item] })).toThrow()
 })
+
+it('技能调用可单独排队，送达前几条后其余保留', () => {
+  expect(() => parseQueue({ ...binding, action: 'replace', version: sessionId,
+    items: [{ text: '/agent-cli-x 更新', images: [resolve('x.png')] }] })).toThrow()
+  expect(() => parseQueue({ ...binding, action: 'complete', version: sessionId, count: 0 })).toThrow()
+  const queue = new TerminalChatQueue()
+  const rows = [{ text: '/agent-cli-x 更新关联服务器', images: [] }, { text: '再检查', images: [] }]
+  const next = queue.change(parseQueue({ ...binding, action: 'replace', version: queue.read(sessionId, 0).version, items: rows }), 0)
+  const claim = queue.change(parseQueue({ ...binding, action: 'claim', version: next.version }), 1)
+  const done = queue.change(parseQueue({ ...binding, action: 'complete', version: claim.version, count: 1 }), 2)
+  expect(done).toMatchObject({ items: [rows[1]] })
+  expect(done.busy).toBeUndefined()
+})

@@ -33,7 +33,14 @@ export type TermAgentLaunch = {
   fork?: boolean
   /** 创建分支时通过官方 CLI 写入的新会话名称 */
   forkName?: string
+  /** 仅 Claude 新建会话：沿用新对话的模型偏好，经官方 `--model` 只作用于本次会话 */
+  model?: string
+  /** 仅 Claude 新建会话：沿用新对话的思考强度偏好，经官方 `--effort` 只作用于本次会话 */
+  effort?: string
 }
+
+/** Claude 交互式 CLI `--effort` 接受的档位。 */
+export const TERMINAL_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /** 终端信息里的 Agent 元数据，供电脑和手机识别、接管与转回对话。 */
 export type TermAgentInfo = {
@@ -73,11 +80,13 @@ export function agentTerminalPresetsSessionId(kind: AgentKind, launch: { from?: 
  * 交互式 CLI 的官方参数。新建会话时 sessionId 由调用方生成；接续时 from 为原会话。
  * Claude：--session-id / --resume / --fork-session；Codex：resume / fork 子命令；pi：--session-id / --session / --fork。
  */
-export function agentTerminalArgs(kind: AgentKind, launch: { sessionId?: string; from?: string; fork?: boolean }): string[] {
+export function agentTerminalArgs(kind: AgentKind, launch: { sessionId?: string; from?: string; fork?: boolean; model?: string; effort?: string }): string[] {
   const { sessionId, from, fork } = launch
   switch (kind) {
     case 'claude':
-      if (!from) return sessionId ? ['--session-id', sessionId] : []
+      // 模型与强度只用于新建会话；续接和分支沿用原会话自身的配置。
+      if (!from) return [...(sessionId ? ['--session-id', sessionId] : []),
+        ...(launch.model ? ['--model', launch.model] : []), ...(launch.effort ? ['--effort', launch.effort] : [])]
       if (!fork) return ['--resume', from]
       return [...(sessionId ? ['--session-id', sessionId] : []), '--fork-session', '--resume', from]
     case 'codex':

@@ -13,7 +13,9 @@ export type TerminalQueueSnapshot = {
 }
 export type TerminalQueueParams = Binding & { version: string } & (
   | { action: 'replace'; items: TerminalQueueItem[] }
-  | { action: 'claim' | 'release' | 'complete' }
+  | { action: 'claim' | 'release' }
+  /** count 为本次送达的前几条，其余留在队列。省略时清空。 */
+  | { action: 'complete'; count?: number }
 )
 
 export type TerminalChatReadParams = Binding & {
@@ -116,11 +118,16 @@ export function isTerminalSkillName(name: string): boolean {
 
 /** 单次只提交当前 PTY 已发现的一个技能及单行参数，不能将任意 /命令包装成技能。 */
 export function isTerminalChatSkill(text: string, skills: readonly TerminalChatSkill[] | undefined): boolean {
-  if (!skills?.length || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return false
+  const name = skills?.length ? terminalSkillTextName(text) : undefined
+  return !!name && !!skills?.some((skill) => skill.name === name)
+}
+
+/** 仅按格式识别「/技能名 单行参数」，不核对技能是否存在。供排队校验，发送前仍须按当前技能列表核对。 */
+export function terminalSkillTextName(text: string): string | undefined {
+  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return
   const match = /^\/([^ ]+)(?: +(.+))?$/u.exec(text.trim())
-  if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '')) return false
-  const name = match[1]!
-  return isTerminalSkillName(name) && skills.some((skill) => skill.name === name)
+  if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '') || !isTerminalSkillName(match[1]!)) return
+  return match[1]
 }
 
 /** 只允许单个模型标识符，包括提供方前缀、版本和长上下文后缀。 */

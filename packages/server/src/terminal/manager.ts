@@ -656,6 +656,7 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
         // 运行中发送采用具备原生队列操作的 CLI 版本，版本未知只提供本地排队。
         claudeVersionReaches(version, '2.1.275') === true,
+        plan?.effort,
       ) } : {}),
       hookLease,
       statusKey: '',

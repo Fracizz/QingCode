@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { TerminalQueueParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { ChatQueue } from './terminalQueue'
+import { ChatQueue, isQueueMessage, nextQueueBatch } from './terminalQueue'
 import type { TerminalChatState } from './terminalChat'
 
 const binding = { termId: 'term', sessionId: 'session' }
@@ -9,7 +9,7 @@ function pair() {
   let snapshot: TerminalQueueSnapshot = { version: 'v1', items: [] }
   const queue = vi.fn(async (p: TerminalQueueParams) => {
     if (p.version !== snapshot.version) throw new Error('stale')
-    const items = p.action === 'replace' ? p.items : p.action === 'complete' ? [] : snapshot.items
+    const items = p.action === 'replace' ? p.items : p.action === 'complete' ? snapshot.items.slice(p.count ?? Infinity) : snapshot.items
     snapshot = { version: 'v' + ++next, items, busy: p.action === 'claim' }
     return snapshot
   })
@@ -136,5 +136,30 @@ describe('终端聊天双端排队', () => {
     await q.replace([{ text: 'A2', images: [] }], q.version)
     expect(await q.send(again)).toBe(true)
     expect(again).toHaveBeenCalledOnce()
+  })
+
+  it('技能单独成批，送达后剩余内容接到新一轮再发送', async () => {
+    const { a, queue } = pair()
+    expect(isQueueMessage('/agent-cli-x 更新')).toBe(true)
+    expect(isQueueMessage('/agent-cli-x 更新', ['/a.png'])).toBe(false)
+    expect(isQueueMessage('/model opus')).toBe(false)
+    expect(isQueueMessage('!ls')).toBe(false)
+    expect(nextQueueBatch([{ text: 'A', images: [] }, { text: 'B', images: [] }, { text: '/x', images: [] }])).toBe(2)
+    await a.q.add('/agent-cli-x 更新', [], 'turn')
+    await a.q.add('然后检查', [], 'turn')
+    await a.q.add('并汇报', [], 'turn')
+    const send = vi.fn(async () => true)
+    expect(await a.q.send(send, 'turn')).toBe(true)
+    expect(send).toHaveBeenLastCalledWith('/agent-cli-x 更新', expect.objectContaining({ skill: true }))
+    expect(queue).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'complete', count: 1 }))
+    expect(a.state.queued).toEqual(['然后检查', '并汇报'])
+    a.q.adopt('turn', true)
+    expect(a.q.turn).toBeUndefined()
+    a.q.adopt('next', true)
+    expect(a.q.turn).toBe('next')
+    expect(a.state.queuePaused).toBe(false)
+    expect(await a.q.send(send, 'next')).toBe(true)
+    expect(send).toHaveBeenLastCalledWith('然后检查\n\n并汇报', expect.objectContaining({ skill: false }))
+    expect(a.state.queued).toEqual([])
   })
 })

@@ -718,7 +718,8 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     expect(send).toHaveBeenLastCalledWith('> 原文\n请解释', undefined, expect.any(Function))
     await act(() => send.mock.calls[1]![2]!())
     expect(host.textContent).not.toContain('1 条注释')
-    expect(scroll.scrollTop).toBe(350)
+    // 与主聊天一致：发出时滚到底部显示发送中的消息。
+    expect(scroll.scrollTop).toBe(820)
     expect(send).toHaveBeenCalledTimes(2)
   } finally {
     await act(() => root.unmount())
@@ -1006,6 +1007,50 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(input().value).toBe('')
     await render('one')
     expect(input().value).toBe('待确认')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('从其他对话复制的截图草稿粘贴到终端聊天后保留图片附件', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'paste-view', cwd: '/work', shell: 'claude', args: [], pid: 5,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'paste' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: false,
+    writable: true, error: null, notice: null,
+  }
+  const send = vi.fn(async () => true)
+  chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), send, dispose: vi.fn() }))
+  chat.upload.mockResolvedValueOnce({ paths: ['/work/.qingcode/terminal-paste/b/shot.png'], skipped: [], pasted: [true], sourceIndices: [0] })
+  const { writeDraftClipboard } = await import('../composer/draftClipboard')
+  const data = new Map<string, string>()
+  const transfer = { files: [], getData: (format: string) => data.get(format) ?? '', setData: (format: string, value: string) => data.set(format, value) }
+  const source = '看这张图 [shot.png]'
+  // 模拟在主聊天里选中含截图的草稿并复制。
+  writeDraftClipboard(transfer as unknown as DataTransfer, 'host', source, 0, source.length,
+    [{ name: 'shot.png', file: new File(['p'], 'shot.png', { type: 'image/png' }) }])
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="paste" projectCwd={info.cwd}
+        visible focused ready ptyWritable screen={() => []} onShowTerminal={vi.fn()} />
+    </TooltipProvider>))
+    const input = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: transfer })
+    await act(() => input.dispatchEvent(paste))
+    expect(paste.defaultPrevented).toBe(true)
+    expect(input.value).toBe(source)
+    expect(chat.upload).toHaveBeenLastCalledWith('host', info, [{ kind: 'file', file: expect.any(File) }])
+    expect(host.querySelector('button[aria-label="查看图片 shot.png"]')).toBeTruthy()
   } finally {
     await act(() => root.unmount())
     host.remove()
