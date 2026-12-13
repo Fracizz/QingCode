@@ -611,6 +611,7 @@ export default {
   '本轮结束后发送': 'After this turn',
   '引导': 'Steer',
   '补充到当前一轮': 'Add to the current turn',
+  '打断当前一轮后立即发送': 'Interrupt the current turn and send now',
   '本轮结束时可能进入下一轮': 'May run in the next turn',
   '等待读取引导…': 'Waiting for the agent to read the steer…',
   '回到最新消息': 'Jump to latest',

@@ -1,6 +1,7 @@
 import { TerminalDeliveryStatus, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
+import { TooltipProvider } from '../../../../desktop/src/renderer/src/components/primitives'
 import { TerminalTaskTree } from '../../../../desktop/src/renderer/src/features/terminal/TerminalTaskTree'
 import { TerminalHistoryActions, useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { MobileTaskLinks } from './MobileTaskLinks'
@@ -192,7 +193,7 @@ export function TerminalChat({
     if (!/^[!/]/u.test(text.trimStart())) inputHistory.record(historyScope, text, [])
   }
 
-  async function sendDuringTurn(mode: 'queue' | 'steer' | 'insert') {
+  async function sendDuringTurn() {
     const current = controller.current
     if (!current || !canInput || !working || composing || document.hidden || actionPending.current || uploading) return
     const clear = () => {
@@ -202,8 +203,7 @@ export function TerminalChat({
     }
     actionPending.current = true
     try {
-      const accepted = mode === 'queue' ? canQueue && await current.enqueue?.(draft.text, imagePaths)
-        : !draft.images.length && await current[mode]?.(draft.text, clear)
+      const accepted = canQueue && await current.enqueue?.(draft.text, imagePaths)
       if (accepted) clear()
     } finally {
       actionPending.current = false
@@ -211,7 +211,7 @@ export function TerminalChat({
   }
 
   async function submit(shortcut?: string) {
-    if (!shortcut && working) return sendDuringTurn('queue')
+    if (!shortcut && working) return sendDuringTurn()
     const current = controller.current
     if (!current || document.hidden || actionPending.current) return
     if (shortcut ? !canCommand : !canSend) return
@@ -371,13 +371,16 @@ export function TerminalChat({
       <footer>
         {suggestions.menu}
         <TerminalDeliveryStatus state={state} />
-        <TerminalQueue state={state} controller={controller} draft={draft.text}
-          canAdd={canQueue} onSend={(mode) => void sendDuringTurn(mode)} hasAttachments={!!draft.images.length}
-          disabled={!canInput || uploading || composing || !!action}
-          setDraft={(text) => {
-            setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
-            input.current?.focus()
-          }} />
+        {/* 队列行的图标按钮沿用桌面组件，需在提示层内渲染，否则手机端排队后整块报错。 */}
+        <TooltipProvider>
+          <TerminalQueue state={state} controller={controller} draft={draft.text}
+            hasAttachments={!!draft.images.length}
+            disabled={!canInput || uploading || composing || !!action}
+            setDraft={(text) => {
+              setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
+              input.current?.focus()
+            }} />
+        </TooltipProvider>
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
         {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queuePaused &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}

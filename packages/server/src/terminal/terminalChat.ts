@@ -68,8 +68,8 @@ export class ClaudeTerminalChat {
   private steerExpires = 0
   private queueTurn?: string
   private queueFinished = false
-  /** 本轮因审批或提问作废了排队标识；处理完后同一轮继续时换发新标识，旧排队仍需用户确认，新排队可正常绑定。 */
-  private reopenTurn = false
+  /** 本轮因审批或提问暂时收回的排队标识；处理完后同一轮继续时原样恢复，已排队的消息接着在本轮结束后发送。 */
+  private reopenTurn?: string
   private pending?: string
   confirmed?: string
   private fastMode: { enabled?: boolean; at: number } = { at: Date.now() }
@@ -153,8 +153,8 @@ export class ClaudeTerminalChat {
   }
 
   blockPicker(): void {
-    // CLI 自报等待审批或回答，与审批 Hook 相同：处理完后同一轮可换新标识恢复排队。
-    if (this.queueTurn) this.reopenTurn = true
+    // CLI 自报等待审批或回答，与审批 Hook 相同：处理完后同一轮恢复原标识。
+    if (this.queueTurn) this.reopenTurn = this.queueTurn
     if (this.picker || this.command || this.queueTurn || this.insertId || this.steerId) this.invalidate()
   }
 
@@ -185,23 +185,26 @@ export class ClaudeTerminalChat {
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
         event.notificationType === 'elicitation_dialog'
     if (decision) {
-      if (this.queueTurn) this.reopenTurn = true
+      if (this.queueTurn) this.reopenTurn = this.queueTurn
       this.invalidate()
     }
     if (this.ended || event.agentId) return
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
        event.name === 'Notification' || event.name === 'Stop')
-    // 审批或回答后主会话继续调用工具，说明仍是同一轮：换新标识恢复排队，否则本轮剩余时间都无法排队。
-    const reopened = sameTurn && !decision && !this.queueTurn && this.reopenTurn &&
-      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')
-    const turn = reopened ? randomUUID() : sameTurn ? this.queueTurn : undefined
+    // 审批或回答后主会话继续调用工具或正常结束，说明仍是同一轮：恢复原标识，与主聊一样接着排队，不要求用户重新确认。
+    const reopened = sameTurn && !decision && !this.queueTurn && !!this.reopenTurn &&
+      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' || event.name === 'Stop')
+    // 运行中引导的正文被 CLI 收下时可能补发提交 Hook，这仍是原轮的延续，排队消息继续等本轮结束。
+    const steered = event.name === 'UserPromptSubmit' && !this.pending && !!this.steerId && !!this.queueTurn &&
+      !this.queueFinished && !!event.sessionId && event.sessionId === this.confirmed
+    const turn = reopened ? this.reopenTurn : steered ? this.queueTurn : sameTurn ? this.queueTurn : undefined
     if (reopened || event.name === 'UserPromptSubmit' || event.name === 'Stop' ||
-        event.name === 'SessionStart' || event.name === 'SessionEnd') this.reopenTurn = false
+        event.name === 'SessionStart' || event.name === 'SessionEnd') this.reopenTurn = undefined
     // Esc 中断工具后会先收到工具结束事件，身份保留到确认空闲。引导只能在原轮继续。
     if (sameTurn && this.insertId && (event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')) return
     if (turn && this.steering && event.name !== 'Stop') return
-    const steerId = turn ? this.steerId : undefined
+    const steerId = turn && !steered ? this.steerId : undefined
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.fastMode = { at: Date.now() }
@@ -225,7 +228,7 @@ export class ClaudeTerminalChat {
     this.invalidate()
     this.steerId = steerId
     this.queueFinished = event.name === 'Stop'
-    this.queueTurn = event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
+    this.queueTurn = steered ? turn : event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
   }
 
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void): TerminalChatInputResult {

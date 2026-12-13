@@ -745,11 +745,31 @@ describe('终端聊天', () => {
     expect(state().items.map((item) => item.id)).toEqual(['old', 'new'])
     page.reset = true
     page.entries = []
+    page.before = undefined
     await vi.advanceTimersByTimeAsync(1300)
     expect(read).toHaveBeenLastCalledWith({ termId: 't', sessionId: 's', after: 'end', includeImages: true })
     expect(state().items).toEqual([])
     chat.dispose()
   })
+})
+
+it('首页轮数太少时自动补读更早几页，够数或到顶即停', async () => {
+  vi.useFakeTimers()
+  const { chat, page, state, read } = fixture()
+  let older = 0
+  read.mockImplementation(async (params: { before?: string }) => params.before
+    ? { ...page, entries: [{ id: 'old' + ++older, kind: 'user', text: 'old' }], before: older < 5 ? 'b' + older : undefined }
+    : { ...page })
+  await vi.advanceTimersByTimeAsync(0)
+  // 首页为空：补读到三轮即停，不会一路读到顶。
+  const earlier = () => read.mock.calls.filter(([p]) => (p as { before?: string }).before).length
+  expect(earlier()).toBe(3)
+  expect(state().items.map((item) => item.id)).toEqual(['old3', 'old2', 'old1'])
+  expect(state().hasEarlier).toBe(true)
+  // 之后的增量读取不再补读。
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(earlier()).toBe(3)
+  chat.dispose()
 })
 
 describe('Claude 终端聊天下一轮排队', () => {
@@ -809,12 +829,42 @@ describe('Claude 终端聊天下一轮排队', () => {
     chat.dispose()
   })
 
-  it.each(['换轮', '审批', '原终端接管', '推断完成', '提示符非空'])('%s后暂停，恢复正常也不补发', async (reason) => {
+  it.each(['审批', '回合收尾'])('%s期间目标收回排队标识只挂起，原标识恢复后照常发送', async (reason) => {
+    const { chat, page, state, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    page.queueTurn = undefined
+    if (reason === '审批') page.status = { state: 'blocked', source: 'hook', kind: 'permission' }
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().queuePaused).toBeFalsy()
+    if (reason === '审批') {
+      page.status = { state: 'working', source: 'hook' }
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(state().queuePaused).toBeFalsy()
+    }
+    page.status = { state: 'done', source: 'hook' }
+    page.queueTurn = 'current'
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state().queued).toEqual([])
+    chat.dispose()
+  })
+
+  it('原终端接管后目标不再恢复标识，本轮结束时暂停且不补发', async () => {
+    const { chat, page, state, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    page.queueTurn = undefined
+    await vi.advanceTimersByTimeAsync(800)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(2400)
+    expect(state()).toMatchObject({ queued: ['待发送'], queuePaused: true })
+    expect(input).not.toHaveBeenCalled()
+    chat.dispose()
+  })
+
+  it.each(['换轮', '推断完成', '提示符非空'])('%s后暂停，恢复正常也不补发', async (reason) => {
     const { chat, page, state, input, show } = await working()
     expect(chat.enqueue?.('待发送')).toBe(true)
     if (reason === '换轮') page.queueTurn = 'other'
-    if (reason === '审批') page.status = { state: 'blocked', source: 'hook' }
-    if (reason === '原终端接管') page.queueTurn = undefined
     if (reason === '推断完成') page.status = { state: 'done', source: 'output' }
     if (reason === '提示符非空') {
       page.status = { state: 'done', source: 'hook' }

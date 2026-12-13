@@ -60,6 +60,7 @@ import { useDock } from '../../store/dock'
 import { TerminalSideChatPanel } from './TerminalSideChat'
 import { TerminalConversationMenu } from './TerminalConversationMenu'
 import { useTerminalSideChats, type TerminalSideSeed } from './terminalSideChats'
+import { useTerminalQueueEdit } from './useTerminalQueueEdit'
 import type { DraftClipboardAttachment } from '../composer/draftClipboard'
 
 const noFlow: ReturnType<typeof terminalChatTimeline> = []
@@ -171,7 +172,7 @@ export function TerminalChatPane({
   const timeline = useMemo(() => terminalChatTimeline(state?.items ?? [], !!(state?.working || state?.blocked)),
     [state?.items, state?.working, state?.blocked])
   const context = useMemo(() => ({ targetId, cwd }), [targetId, cwd])
-  // 本端刚发出、会话记录尚未写入的消息，记录末尾显示发送中。
+  // 本端刚发出、会话记录尚未写入的消息：消息时间旁显示发送中，底栏不再重复转圈。
   const last = state?.items.at(-1)
   const outgoing = last?.kind === 'user' && last.pending === true
 
@@ -301,6 +302,8 @@ export function TerminalChatPane({
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
   const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(), ...(draft ? { draft } : {}) })
   const pending = attachmentsBlocking(attachments)
+  const queueEdit = useTerminalQueueEdit(state, controller, targetId)
+  const editing = queueEdit.active
   const slashDraft = text.trimStart().startsWith('/') && !attachments.length && !annotations.length
   const loadSkills = visible && ready && slashDraft && !state?.sending
   useEffect(() => {
@@ -451,11 +454,11 @@ export function TerminalChatPane({
     // 已识别的技能调用可排队，本轮结束后单独发送；其他命令仍需等本轮结束。
     (!/^[\s\p{Cf}]*[!/]/u.test(text) || (!attachments.length && !annotations.length && isTerminalChatSkill(text, state.skills))))
 
-  const sendDuringTurn = async (value: string, mode: 'queue' | 'steer' | 'insert' = 'queue') => {
+  const sendDuringTurn = async (value: string) => {
     const chat = controller.current
     if (!chat || !writable || !state?.working || pending || submitting.current || document.hidden) return false
     const original = draftRef.current
-    const message = terminalChatMessage(value, attachments, mode === 'queue')
+    const message = terminalChatMessage(value, attachments, true)
     if (!message) return false
     const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
     if (!isQueueMessage(body, message.images)) return false
@@ -464,9 +467,7 @@ export function TerminalChatPane({
     }
     submitting.current = true
     try {
-      if (mode !== 'queue' && (attachments.length || annotations.length)) return false
-      const accepted = mode === 'queue' ? canQueue && await chat.enqueue?.(body, message.images)
-        : await chat[mode]?.(body, clear)
+      const accepted = canQueue && await chat.enqueue?.(body, message.images)
       if (accepted) clear()
       return !!accepted
     } finally {
@@ -572,7 +573,6 @@ export function TerminalChatPane({
               {state && <ChatTranscript entries={timeline} items={state.items} messageKeyPrefix={sessionId} messageOptions={history.message} />}
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
-            {ready && outgoing && !state?.working && <TurnProgress backgroundLabel={t('正在发送…')} />}
             {ready && <TerminalLive state={state} onTerminal={onShowTerminal}
               onChoose={visible && ptyWritable ? (index, panelText) => void controller.current?.choosePanel?.(index, panelText) : undefined}>
               <TurnProgress />
@@ -606,9 +606,12 @@ export function TerminalChatPane({
         <PlanPanel key={`plan:${sessionId}`} plan={state?.plan} running={!!state?.working} contentWidthClassName={width} />
         <div className={cn('mx-auto px-6', width)}>
           <TerminalCommandPanel state={state} controller={controller} disabled={!visible || !ready || !ptyWritable} />
-          <TerminalQueue state={state} controller={controller} draft={text} canAdd={canQueue}
-            onSend={(mode) => void sendDuringTurn(text, mode)} hasAttachments={!!attachments.length || !!annotations.length}
+          <TerminalQueue state={state} controller={controller} draft={text}
+            hasAttachments={!!attachments.length || !!annotations.length}
             disabled={!visible || !ready || !ptyWritable}
+            editing={editing?.index} onEdit={(index) => {
+              void queueEdit.begin(index).then(() => textarea.current?.focus())
+            }}
             newThread={{
               modes: fork ? canSide ? ['start', 'continue', 'side'] : ['start', 'continue'] : ['start'],
               open: (mode, value) => {
@@ -629,20 +632,23 @@ export function TerminalChatPane({
         <Composer
           agent={agent} terminalScope={{ targetId, cwd, canStop: writable, canQueue, inputRef: textarea }}
           contentWidthClassName={width} suggestionBoundaryRef={scroll}
-          value={text} annotationCount={annotations.length} onChange={(text) => setDraft((previous) => ({
+          // 与主聊一致：重新编辑排队消息时借用输入框，原草稿保持不动，保存或取消后恢复。
+          queuedEdit={queueEdit.actions}
+          value={editing ? editing.text : text} annotationCount={editing ? 0 : annotations.length}
+          onChange={editing ? queueEdit.change : (text) => setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}
-          running={!!state?.working} sending={!!state?.sending} continueAction={history.continueAction}
-          promptSuggestion={state?.promptSuggestion}
-          error={actionError} onClearError={() => setActionError(null)}
-          onSend={send} onInterrupt={() => run((chat) => chat.stop(), t('停止失败'))}
-          slash={{
+          running={!!state?.working} sending={!!state?.sending} continueAction={editing ? undefined : history.continueAction}
+          promptSuggestion={editing ? undefined : state?.promptSuggestion}
+          error={editing ? editing.error : actionError} onClearError={editing ? queueEdit.clearError : () => setActionError(null)}
+          onSend={editing ? async () => false : send} onInterrupt={() => run((chat) => chat.stop(), t('停止失败'))}
+          slash={editing ? undefined : {
             items: slashItems,
             loading: state?.skillsLoading,
             skills: [], knownSkills, onSkillsChange: () => {}, onCommand: () => {},
           }}
-          shortcuts={{ entries: shortcuts, sendBlocked: !writable, queued: false }}
-          attach={{
+          shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: !writable, queued: false }}
+          attach={editing ? queueEdit.attach : {
             attachments, imageSupport: { allowed: true, reason: null },
             blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? (files) => addFiles(files.map((file) => ({ file, name: file.name }))) : undefined,

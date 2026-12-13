@@ -107,7 +107,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
-  const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : undefined
+  // 发出后、记录确认前在时间旁显示发送中，与主聊一致。
+  const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : item.pending ? t('正在发送…') : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))

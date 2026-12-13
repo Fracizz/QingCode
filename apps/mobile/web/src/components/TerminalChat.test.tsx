@@ -851,10 +851,11 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
   const steer = vi.fn().mockResolvedValue(true)
   const insert = vi.fn().mockResolvedValue(true)
   const busy = { ...state, working: true, canQueue: true, canSteer: true, canInsert: true }
+  const sendQueued = vi.fn().mockResolvedValue(true)
   let publish!: (value: TerminalChatState) => void
   createChat.mockImplementation((_rpc, _screen, push) => {
     publish = push
-    return { start: () => push(busy), enqueue, beginQueueEdit, finishQueueEdit, steer, insert, dispose() {} }
+    return { start: () => push(busy), enqueue, beginQueueEdit, finishQueueEdit, steer, insert, sendQueued, dispose() {} }
   })
   await mount('chat')
   flushXterm()
@@ -867,7 +868,9 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
   expect(chatInput().value).toBe('')
   await act(() => publish({ ...busy, queueItems: [{ text: '第一条', images: [] }], queueVersion: 'v1' }))
   await act(() => editMessage('保留这条'))
-  await act(() => button('重新编辑').click())
+  // 重新编辑收在「⋯」菜单里。
+  await act(() => button('更多操作').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+  await act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === '重新编辑')!.click())
   const field = host.querySelector<HTMLTextAreaElement>('[aria-label="排队消息正文"]')!
   expect(field.value).toBe('第一条')
   expect(button('引导')).toBeUndefined()
@@ -879,12 +882,14 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
   await act(() => button('保存').click())
   expect(finishQueueEdit).toHaveBeenCalledWith([{ text: '修订', images: [] }], 'v1')
   expect(chatInput().value).toBe('保留这条')
+  // 与主聊一致：引导和插入作用于排队行，不直接发送输入框草稿。
   await act(() => button('引导').click())
-  expect(steer).toHaveBeenCalledExactlyOnceWith('保留这条', expect.any(Function))
-  await act(() => editMessage('换个方向'))
+  expect(sendQueued).toHaveBeenCalledExactlyOnceWith(0, 'steer')
   await act(() => button('插入').click())
-  expect(insert).toHaveBeenCalledExactlyOnceWith('换个方向', expect.any(Function))
-  expect(chatInput().value).toBe('')
+  expect(sendQueued).toHaveBeenLastCalledWith(0, 'insert')
+  expect(steer).not.toHaveBeenCalled()
+  expect(insert).not.toHaveBeenCalled()
+  expect(chatInput().value).toBe('保留这条')
 })
 
 it('手机上排队消息可能已送达时提示核对，不提供直接发送', async () => {

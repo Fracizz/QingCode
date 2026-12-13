@@ -1002,9 +1002,8 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(send).not.toHaveBeenCalled()
     expect(input().value).toBe('')
     await type('待确认')
-    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '引导')!.click())
-    expect(steer).toHaveBeenCalledWith('待确认', expect.any(Function))
-    expect(input().value).toBe('待确认')
+    // 与主聊一致：草稿不在队列卡片上直接引导，排队后在对应行引导。
+    expect([...host.querySelectorAll('button')].find((button) => button.textContent === '引导')).toBeUndefined()
     await render('two')
     expect(input().value).toBe('')
     await render('one')

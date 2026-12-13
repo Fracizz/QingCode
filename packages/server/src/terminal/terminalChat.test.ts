@@ -360,7 +360,7 @@ it('聊天点选审批只在阻塞 Hook 下写入一个编号键，版本过期�
   expect(written).toEqual(['2'])
 })
 
-it('审批或提问作废排队标识，处理后同一轮继续调用工具时换发新标识', () => {
+it('审批或提问暂时收回排队标识，处理后同一轮继续时恢复原标识', () => {
   const chat = new ClaudeTerminalChat()
   const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
   const working: TermAgentStatus = { source: 'hook', state: 'working' }
@@ -374,12 +374,17 @@ it('审批或提问作废排队标识，处理后同一轮继续调用工具时�
   expect(chat.queueBinding(working)).toBeUndefined()
   chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Bash' })
   const reopened = chat.queueBinding(working)
-  expect(reopened).toBeTruthy()
-  expect(reopened).not.toBe(first)
+  expect(reopened).toBe(first)
   chat.hook({ name: 'PreToolUse', sessionId, toolName: 'Read' })
   expect(chat.queueBinding(working)).toBe(reopened)
   // 没有审批时被接管不恢复。
   chat.takeOver()
   chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Read' })
   expect(chat.queueBinding(working)).toBeUndefined()
+  // 审批后未再调用工具就正常结束，同样恢复原标识，排队消息照常在本轮结束后发送。
+  chat.hook({ name: 'UserPromptSubmit', sessionId })
+  const third = chat.queueBinding(working)
+  chat.hook({ name: 'PermissionRequest', sessionId, toolName: 'Bash' })
+  chat.hook({ name: 'Stop', sessionId })
+  expect(chat.queueBinding({ source: 'hook', state: 'done' })).toBe(third)
 })

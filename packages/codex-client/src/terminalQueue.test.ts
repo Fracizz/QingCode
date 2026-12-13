@@ -165,3 +165,38 @@ describe('终端聊天双端排队', () => {
     expect(a.state.queued).toEqual(['并汇报'])
   })
 })
+
+describe('插入后其余排队接到新一轮', () => {
+  it('插入移出该条后不显示暂停，新一轮开始即接续；过期未接上才暂停', async () => {
+    const { a } = pair()
+    await a.q.add('插入这条', [], 'turn')
+    await a.q.add('其余', [], 'turn')
+    expect(a.q.handoff()).toBe(true)
+    expect(a.q.turn).toBeUndefined()
+    expect(await a.q.removeItem({ text: '插入这条', images: [] })).toBe(true)
+    expect(a.state).toMatchObject({ queued: ['其余'], queuePaused: false })
+    a.q.adopt('turn', true)
+    expect(a.q.turn).toBeUndefined()
+    a.q.adopt('next', true)
+    expect(a.q.turn).toBe('next')
+    expect(a.state.queuePaused).toBe(false)
+
+    vi.useFakeTimers()
+    try {
+      expect(a.q.handoff()).toBe(true)
+      vi.advanceTimersByTime(61_000)
+      a.q.adopt(undefined, false)
+      expect(a.state.queuePaused).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('已暂停的队列不会因插入恢复', async () => {
+    const { a } = pair()
+    await a.q.add('待确认', [], 'turn')
+    a.q.pause()
+    expect(a.q.handoff()).toBe(false)
+    expect(a.state.queuePaused).toBe(true)
+  })
+})

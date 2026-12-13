@@ -162,6 +162,10 @@ export function terminalChatTimeline(items: readonly ItemView[], active: boolean
     .filter((entry) => entry.kind === 'item' || entry.kind === 'tools' || entry.kind === 'work')
 }
 
+/** 首屏至少带出的用户轮数与最多补读的页数：与主聊首屏相近，又不让大会话一次读太多。 */
+const BACKFILL_TURNS = 3
+const BACKFILL_PAGES = 3
+
 export type TerminalChatController = {
   start(): void
   setVisible?(visible: boolean): void
@@ -170,6 +174,8 @@ export type TerminalChatController = {
   send(text: string, images?: string[], onLateConfirmation?: () => void): Promise<boolean>
   steer?(text: string, onLateConfirmation?: () => void): Promise<boolean>
   insert?(text: string, onLateConfirmation?: () => void): Promise<boolean>
+  /** 引导或插入一条排队消息（与主聊排队行的「引导」「插入」一致）；送达后移出队列，未送达时继续排队。 */
+  sendQueued?(index: number, mode: 'steer' | 'insert'): Promise<boolean>
   setModelOption(model: string, setting: TerminalModelSetting): Promise<boolean>
   pickCommand(choice: string): Promise<boolean>
   /** 用户点选审批或提问面板的编号选项；面板已变化或目标不支持时返回 false。 */
@@ -261,6 +267,8 @@ export function createTerminalChat(
   // 读屏、回读或可见性的短暂变化不代表原轮已变，只挂起；轮次变化、审批与接管仍由目标作废排队标识。
   function suspendQueue() { queue.suspend() }
   let reading: Promise<void> | undefined
+  /** 首页或重置后的整页可能只含一两轮（大段工具输出或截图占满单页上限），随后自动补读更早几页。 */
+  let backfill = false
   let state: TerminalChatState = {
     items: [], loading: true, hasEarlier: false, sending: false, working: false,
     blocked: false, writable: false, error: null, notice: null,
@@ -394,6 +402,7 @@ export function createTerminalChat(
           subagentCursor = page.subagentCursor
         }
         const replace = page.reset || (!earlier && !after)
+        if (replace) backfill = true
         if (replace || page.entries.length) {
           entries = replace ? page.entries : earlier ? [...page.entries, ...entries] : [...entries, ...page.entries]
           history = terminalHistory(entries)
@@ -469,11 +478,14 @@ export function createTerminalChat(
       const canLive = canQueue && prompt === '' && !!page.deliveryCheck && !!after && !page.incompleteTail &&
         !page.unavailable && !page.reset && !unconfirmed
       queue.adopt(page.queueTurn, canQueue)
-      // 换轮、审批、推断状态或终端里留有草稿都需要用户核对；只有读屏暂缺或等待回执等短暂情况挂起后自动恢复。
-      const broken = page.status?.source !== 'hook' || (!working && (page.status.state !== 'done' || (!!lines && prompt !== '')))
-      if (queue.turn && (queue.turn !== page.queueTurn || broken)) pauseQueue()
-      else if (queue.turn && !ready) suspendQueue()
-      else queue.reconcile(page.queueTurn, ready, broken)
+      // 换轮、中断、推断状态或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
+      // 处理完同一轮继续时原样恢复；读屏暂缺、等待回执或回合收尾时同样只挂起，之后自动恢复，与主聊一致不显示暂停。
+      const hooked = page.status?.source === 'hook'
+      const broken = !hooked || (!working && !blocked && (page.status!.state !== 'done' || (!!lines && prompt !== '')))
+      const pending = hooked && (working || blocked) && !page.queueTurn
+      if (queue.turn && (broken || (!!page.queueTurn && queue.turn !== page.queueTurn))) pauseQueue()
+      else if (queue.turn && (!ready || pending)) suspendQueue()
+      else queue.reconcile(page.queueTurn, ready, broken, pending)
       // 与主聊的建议回复一致：仅在空闲、可写且 CLI 输入框为空时展示灰显建议。
       const promptSuggestion = ready && idle && prompt === '' ? (lines as TerminalScreenLines | null)?.suggestion : undefined
       update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker, promptSuggestion,
@@ -511,6 +523,11 @@ export function createTerminalChat(
     pollGeneration = current
     dirty = false
     if (!state.sending) await refresh()
+    if (backfill) {
+      backfill = false
+      for (let i = 0; i < BACKFILL_PAGES && before && !disposed && visible && generation === current && !state.sending &&
+        entries.filter((entry) => entry.kind === 'user').length < BACKFILL_TURNS; i++) await refresh(true)
+    }
     // 只在可见界面、原轮正常结束且提示符为空时提交一次。先摘除自动触发标记，失败不重试。
     if (!disposed && visible && generation === current && queue.turn && !state.sending &&
         latest?.queueTurn === queue.turn && latest.status?.source === 'hook' && latest.status.state === 'done') {
@@ -685,7 +702,9 @@ export function createTerminalChat(
       update({ error: actionError })
       return false
     }
-    if (!turn) pauseQueue()
+    // 引导留在原轮，排队照常；插入开启新一轮，其余排队接到新一轮。其他手动操作暂停自动发送。
+    const handedOff = !turn && live === 'insert' && queue.handoff()
+    if (!turn && live !== 'steer' && !handedOff) pauseQueue()
     clearLive()
     pickerSession = modelNotice = undefined
     const previous = latest
@@ -696,7 +715,9 @@ export function createTerminalChat(
     actionError = null
     let attempted: PendingSubmission | undefined
     clearTimeout(deliveryTimer)
-    const message = !stop && !permission && !command && !live
+    // 技能调用在记录里同样是一条用户消息，与普通消息一样发出即显示占位。
+    const message = !stop && !permission && (!command || skill) && !live
+    let skillSent = false
     clearTimeout(outgoingTimer)
     // 与主聊天一致：普通消息先在记录末尾显示，下方的加载标记代表发送中。
     outgoing = message ? {
@@ -772,6 +793,7 @@ export function createTerminalChat(
           // CLI 在首个工具调用前被中断时，可能回填原问题且不写中断记录。不能等用户清空后再突然发送。
           if (prompt) {
             actionError = t('终端输入框已有内容，未插入。聊天草稿已保留，请先处理终端输入。')
+            if (handedOff) pauseQueue()
             return false
           }
           if (interrupted && latest.after && !latest.incompleteTail && prompt === '') {
@@ -837,6 +859,7 @@ export function createTerminalChat(
             throw new Error()
           }
         }
+        skillSent = skill
         return true
       }
       if (attempted) attempted.revision = revision
@@ -854,6 +877,8 @@ export function createTerminalChat(
       const result = attempted?.check.result(latest?.submitted) ?? 'sending'
       unconfirmed = result === 'sending' || result === 'submitted' ? attempted : undefined
       if (attempted) update({ writable: false, canCyclePermission: false, delivery: result === 'mismatch' ? 'mismatch' : 'unknown' })
+      // 插入未能发出时原轮已被打断或状态不明，剩余排队交给用户确认。
+      if (handedOff && !attempted) pauseQueue()
       actionError = stop ? t('无法确认停止，请切到终端检查。')
         : live === 'insert' && !attempted ? t('未能安全插入，已保留草稿。请检查终端。')
         : permission ? t('未能确认权限模式切换，请在终端查看当前模式。')
@@ -863,7 +888,7 @@ export function createTerminalChat(
     } finally {
       if (sent && outgoing === sent) {
         const result = attempted?.check.result(latest?.submitted)
-        if (result === 'accepted' || result === 'verified' || result === 'queued') {
+        if (skillSent || result === 'accepted' || result === 'verified' || result === 'queued') {
           // 已提交但记录尚未写入：继续显示占位，最多等一分钟，避免消息短暂消失。
           sent.expires = Date.now() + 60_000
           outgoingTimer = setTimeout(() => { if (outgoing === sent) clearOutgoing() }, 60_000)
@@ -912,6 +937,15 @@ export function createTerminalChat(
     send: (text, images = [], onLateConfirmation) => submit(text, { images, onLateConfirmation }),
     steer: (text, onLateConfirmation) => submit(text, { live: 'steer', onLateConfirmation }),
     insert: (text, onLateConfirmation) => submit(text, { live: 'insert', onLateConfirmation }),
+    async sendQueued(index, mode) {
+      const item = state.queueItems?.[index]
+      if (!item || item.images.length || state.queueBusy || !isTerminalLiveText(item.text)) return false
+      // 先发出再移出队列：未送达时消息继续排队，与主聊一致；迟到的回执同样移除这条。
+      const drop = () => { void queue.removeItem(item) }
+      const sent = await submit(item.text, { live: mode, onLateConfirmation: drop })
+      if (sent) drop()
+      return sent
+    },
     async setModelOption(model, setting) {
       if (!model || model !== state.model) return false
       const command = 'effort' in setting ? '/effort' : setting.fastMode ? '/fast on' : '/fast off'

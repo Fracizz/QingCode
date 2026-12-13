@@ -61,10 +61,23 @@ export class ChatQueue {
 
   pause() {
     this.epoch++
-    const had = this.turn ?? this.suspended
-    this.turn = this.suspended = undefined
+    const had = this.turn ?? this.suspended ?? this.follow
+    this.turn = this.suspended = this.follow = undefined
     if (had) this.update({ queuePaused: !!this.items.length })
   }
+
+  /** 插入会打断原轮并开启新一轮：其余排队消息接到新一轮，结束后照常逐条发送，与主聊一致不暂停。 */
+  handoff() {
+    const after = this.turn ?? this.suspended
+    if (!after) return false
+    this.epoch++
+    this.turn = this.suspended = undefined
+    this.follow = { epoch: this.epoch, after, expires: Date.now() + 60_000 }
+    return true
+  }
+
+  /** 是否仍在等待接续：挂起或等待新一轮时不算暂停。 */
+  private get waiting() { return !!(this.turn ?? this.suspended ?? this.follow) }
 
   /** 暂时无法核对：作废进行中的领取，但保留原轮，之后由 reconcile 决定恢复或暂停。 */
   suspend() {
@@ -74,12 +87,15 @@ export class ChatQueue {
     this.turn = undefined
   }
 
-  /** 回到同一轮且可以核对时恢复自动发送；轮次已变化则转为暂停，交给用户确认。 */
-  reconcile(turn: string | undefined, ready: boolean, broken = false) {
+  /**
+   * 回到同一轮且可以核对时恢复自动发送；轮次已变化则转为暂停，交给用户确认。
+   * pending 表示目标暂时收回了排队标识（审批、提问或回合收尾），此时继续等待原标识回来。
+   */
+  reconcile(turn: string | undefined, ready: boolean, broken = false, pending = false) {
     const saved = this.suspended
     if (!saved) return
-    if (broken || turn !== saved) return this.pause()
-    if (!ready || this.busy || this.unverified || !this.items.length) return
+    if (broken || (turn !== saved && (turn || !pending))) return this.pause()
+    if (pending || !ready || this.busy || this.unverified || !this.items.length) return
     this.suspended = undefined
     this.turn = saved
   }
@@ -88,11 +104,12 @@ export class ChatQueue {
   adopt(turn: string | undefined, running: boolean) {
     const follow = this.follow
     if (!follow) return
-    if (follow.epoch !== this.epoch || Date.now() > follow.expires || !this.items.length || this.busy || this.unverified) {
+    if (follow.epoch !== this.epoch || Date.now() > follow.expires || !this.items.length || this.unverified) {
       this.follow = undefined
+      if (!this.turn && !this.suspended) this.update({ queuePaused: !!this.items.length })
       return
     }
-    if (!running || !turn || turn === follow.after) return
+    if (this.busy || !running || !turn || turn === follow.after) return
     this.follow = undefined
     this.turn = turn
     this.update({ queuePaused: false })
@@ -113,7 +130,7 @@ export class ChatQueue {
     this.turn = items.length && !this.unverified ? turn : undefined
     this.serial++
     this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
-      queuePaused: !!items.length && !this.turn, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
+      queuePaused: !!items.length && !this.waiting, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
       queueError: undefined })
   }
 
@@ -175,6 +192,12 @@ export class ChatQueue {
     return !!this.items[index] && this.replace(this.items.filter((_, i) => i !== index), this.version)
   }
 
+  /** 引导或插入送达后移除对应的排队消息；队列已被改动或已不含该条时不处理。 */
+  removeItem(item: TerminalQueueItem) {
+    const index = this.items.findIndex((row) => sameItems([row], [item]))
+    return index >= 0 && this.remove(index)
+  }
+
   async send(submit: Submit, turn?: string) {
     if (this.busy || this.unverified || !this.items.length || !this.active()) return false
     const all = this.items
@@ -232,7 +255,7 @@ export class ChatQueue {
       return this.failed()
     } finally {
       this.pending = false
-      this.update({ queueBusy: this.busy, queuePaused: !!this.items.length })
+      this.update({ queueBusy: this.busy, queuePaused: !!this.items.length && !this.waiting })
     }
   }
 
