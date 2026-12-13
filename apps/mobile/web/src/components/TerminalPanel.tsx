@@ -1,4 +1,4 @@
-import { loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -12,6 +12,7 @@ import { subscribeTerminalEvents } from '../terminalEvents'
 import { terminalTitles, useProjectThreadTitles } from '../terminalTitles'
 import { readTerminalPreferences, saveTerminalPreferences } from '../terminalPreferences'
 import type { Project } from '../types'
+import { refreshTerminalWorkspace } from '../workspace'
 import type { TerminalChatDraft } from './TerminalChat'
 import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
@@ -182,20 +183,21 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     if (!desktopId) return
     return subscribeTerminalEvents(desktopId, (event) => {
       if (event.name !== 'term.activity' || event.targetId !== project.targetId || event.projectId !== project.id) return
-      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus; agent?: unknown } | null
+      const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus; agent?: unknown; agentCwd?: unknown } | null
       if (typeof payload?.termId !== 'string' || typeof payload.busy !== 'boolean') return
       const id = payload.termId
       const running = payload.busy
       const { status } = payload
+      const agentCwd = typeof payload.agentCwd === 'string' ? payload.agentCwd : undefined
       // 终端里换了会话（Claude 的 /clear、/resume，或电脑认领的 Codex 会话）时带上新的 agent，标题随之改关联。
       const agent = isTermAgent(payload.agent) ? payload.agent : undefined
       setList((items) => items?.map((item) => {
         if (item.termId !== id) return item
         const { status: _status, ...rest } = item
-        return { ...rest, busy: running, ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
+        return { ...rest, busy: running, ...(agentCwd ? { agentCwd } : {}), ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
       }) ?? null)
-      // 一轮结束时会话才写进对话列表；标题仍是占位时补拉一次列表，免得一直显示「新对话」。
-      if (!running) refreshUntitled.current(id, agent)
+      // 在终端里直接提交也会触发 Hook。首条消息可能还没写入，结束时再核对一次。
+      if (!running || status?.source === 'hook') refreshUntitled.current(id, agent)
     })
   }, [desktopId, project.targetId, project.id])
 
@@ -216,12 +218,20 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const scope = chatKey && preferenceKey + ':' + selected?.startedAt + ':' + chatKey
   const restored = useMemo(() => {
     const saved = scope && loadTerminalDraft(scope)
-    return saved ? { text: saved.text, images: saved.files.map(({ path }) => ({ path })) } : undefined
+    if (!saved) return
+    const images = saved.files.map(({ path }) => ({ path }))
+    const { quotes, body } = splitDraftQuotes(saved.text, [])
+    // 只恢复可以无损还原的引用，手写的特殊格式保留原文。
+    if (!quotes.length || joinDraftQuotes(quotes, body, []) !== saved.text) return { text: saved.text, images }
+    return { text: body, annotations: quotes.map((item, index) => ({ ...item, id: String(index) })), images }
   }, [scope])
-  const activeDraft = chatKey ? chatDrafts[chatKey] ?? restored : undefined
+  const activeDraft: TerminalChatDraft | undefined = chatKey ? chatDrafts[chatKey] ?? restored : undefined
   useEffect(() => {
     if (!scope || !activeDraft) return
-    saveTerminalDraft(scope, { text: activeDraft.text, files: activeDraft.images.map(({ path }) => ({ name: '', path })) })
+    saveTerminalDraft(scope, {
+      text: joinDraftQuotes(activeDraft.annotations ?? [], activeDraft.text, []),
+      files: activeDraft.images.map(({ path }) => ({ name: '', path })),
+    })
   }, [scope, activeDraft])
   const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'
@@ -238,9 +248,11 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
     const item = list?.find((entry) => entry.termId === id)
     const agent = changed ?? item?.agent
     const sessionId = agent ? terminalSessionId({ agent }) : undefined
-    if (!agent || !projectSelected) return
-    if (sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId && thread.title.trim())) return
-    void useApp.getState().refreshThreads({ skipFailed: true })
+    if (!agent || !desktopId) return
+    if (sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId
+      && thread.title.trim() && thread.title !== t('未命名对话'))) return
+    if (projectSelected) void useApp.getState().refreshThreads({ skipFailed: true })
+    else if (item?.terminalChat && sessionId) refreshTerminalWorkspace(desktopId, project, agent.kind)
   }
   const label = (item: TermInfo, index: number) => names[item.termId] || (titles[item.termId] ?? t('终端 {index}', { index: index + 1 }))
   const needle = search.trim().toLocaleLowerCase()

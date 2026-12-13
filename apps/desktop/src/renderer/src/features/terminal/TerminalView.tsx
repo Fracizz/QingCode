@@ -4,7 +4,7 @@ import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_CAPABILITIES, t, type FileLocation } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, t, terminalClaudeQuota, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
@@ -86,6 +86,7 @@ export default function TerminalView({
   ready,
   visible,
   focused = visible,
+  onQuota,
   onFocusPane,
   onFork,
   actionsHost,
@@ -102,6 +103,7 @@ export default function TerminalView({
   visible: boolean
   /** 分屏时同时显示多块，只有当前块挂出操作按钮并获得键盘焦点 */
   focused?: boolean
+  onQuota?: (quota: ClaudeRateLimitSnapshot | undefined) => void
   /** 用户点进这一块时通知面板切换当前块 */
   onFocusPane?: () => void
   onFork?: () => void
@@ -131,7 +133,7 @@ export default function TerminalView({
     ? JSON.stringify([targetId, termId, sessionId]) : null
   const settingsLoaded = useSettings((state) => state.loaded)
   const preferredView = useSetting((settings) => agent ? agentPrefs(settings, targetId, agent.kind).terminalView ?? 'terminal' : 'terminal')
-  const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean }>({ key: chatKey })
+  const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean; temporary?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
   const selectedView = !chatKey ? 'terminal' : selection.view ?? initialView ?? (preferredView === 'chat' ? 'chat' : 'terminal')
   const split = selectedView === 'split'
@@ -150,11 +152,28 @@ export default function TerminalView({
   useEffect(() => {
     if (chatVisible && !selection.visited) setSelection((current) => ({ ...current, visited: true }))
   }, [chatVisible, selection.visited])
+  const screenSeq = useCallback(() => session.current?.screenSeq?.() ?? 0, [])
   const readChatScreen = useCallback(() => session.current?.chatScreen() ?? null, [])
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
   const gpuAcceleration = useSetting((settings) => resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration))
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
+  useEffect(() => {
+    if (!onQuota) return
+    if (!ready || !status.writable || status.exit) {
+      onQuota(undefined)
+      return
+    }
+    const sample = () => {
+      if (document.hidden) return
+      const lines = readChatScreen()
+      if (lines) onQuota(terminalClaudeQuota(lines))
+    }
+    // 只读当前前台终端已绘制的屏幕，不为额度查询增加目标机请求。
+    sample()
+    const timer = setInterval(sample, 1_000)
+    return () => clearInterval(timer)
+  }, [onQuota, readChatScreen, ready, status.writable, status.exit, sessionId])
   const statusRef = useRef(status)
   statusRef.current = status
   const [searchOpen, setSearchOpen] = useState(false)
@@ -264,6 +283,12 @@ export default function TerminalView({
     setSearchOpen(false)
     setQuery('')
     session.current?.clearSearch()
+  }
+  const handleInPlace = () => {
+    // 只展开已挂载的原终端。用户自行选择审批、回答或回退范围。
+    if (searchOpen) closeSearch()
+    setTerminalActive(true)
+    setSelection({ key: chatKey, view: 'split', visited: true, temporary: true })
   }
   const copyVisibleOutput = async () => {
     const current = session.current
@@ -419,6 +444,11 @@ export default function TerminalView({
         <div ref={rawPane} inert={!terminalVisible} style={layout.terminalStyle}
           onFocusCapture={() => { if (split) setTerminalActive(true) }}
           className={cn('absolute inset-0 flex min-h-0 flex-col', layout.border, !terminalVisible && 'invisible pointer-events-none')}>
+          {selection.temporary && <div className="flex shrink-0 justify-end border-b border-qn-border px-2 py-1">
+            <button type="button" className="qn-button-subtle inline-flex items-center gap-1 text-ui-sm" onClick={() => showView('chat')}>
+              <X size={14} aria-hidden />{t('收起终端')}
+            </button>
+          </div>}
           {searchOpen && (
             <div className="flex shrink-0 items-center gap-1.5 border-b border-qn-border px-2 pb-1">
               <SearchField
@@ -556,7 +586,8 @@ export default function TerminalView({
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               seed={chatSeed} sideChat={sideChat && !split}
               ready={ready} ptyWritable={status.writable && !status.attaching}
-              screen={readChatScreen} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
+              screen={readChatScreen} screenSeq={screenSeq} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
+              temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />
           </div>
         )}

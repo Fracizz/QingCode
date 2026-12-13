@@ -10,12 +10,12 @@ import {
   type UserInputDraft,
   type UserInputQuestion,
 } from '@qn/codex-client'
-import { Check, MessageCircleQuestion } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { twoColumnOptions } from '../userInputLayout'
-import { Badge, Button, Card } from './ui'
+import { ChatAnswerField, ChatQuestionOption, ChatRequestButton, ChatRequestCard } from '../../../../desktop/src/renderer/src/components/ChatRequestCard'
+import { twoColumnOptions } from '../../../../desktop/src/renderer/src/components/userInputLayout'
 
 /**
  * 手机端回答 Agent 的提问（含 Claude 的 AskUserQuestion、pi 扩展对话框与 MCP 表单）。
@@ -43,12 +43,8 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
     setDrafts((current) => ({ ...current, [question.id]: change(current[question.id] ?? initialUserInputDraft(question)) }))
 
   return (
-    <Card className="qn-approval">
-      <div className="mb-2 flex items-center gap-2">
-        <MessageCircleQuestion size={16} className="shrink-0 text-qn-accent" aria-hidden />
-        <span className="min-w-0 flex-1 text-sm font-medium break-words">{translateMessage(approval.title)}</span>
-        <Badge tone="warn">{retained ? t('回答已保留') : submitting ? t('正在提交') : t('等待回答')}</Badge>
-      </div>
+    <ChatRequestCard mobile kind="question" title={translateMessage(approval.title)}
+      status={retained ? t('回答已保留') : submitting ? t('正在提交') : t('等待回答')} busy={submitting && !retained}>
       {approval.intro && (
         <p className="mb-2 max-h-20 overflow-auto whitespace-pre-wrap break-words text-xs text-qn-muted">{approval.intro}</p>
       )}
@@ -84,18 +80,9 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
                     const label = question.localizedOptions ? translateMessage(option.label) : option.label
                     return (
                       <div key={option.label}>
-                        <button
-                          type="button"
-                          role={question.multiSelect ? 'checkbox' : 'radio'}
-                          aria-checked={selected}
-                          onClick={() => update(question, (value) => pickUserInputOption(question, value, option.label))}
-                          className="qn-choice w-full"
-                        >
-                          {selected && <Check size={14} strokeWidth={2.75} className="qn-choice-check" aria-hidden />}
-                          <div className="text-compact break-words">{label}</div>
-                          {/* 说明始终显示全文：选中时再展开会让卡片高度跳动。 */}
-                          {option.description && <div className="text-xs text-qn-muted break-words">{option.description}</div>}
-                        </button>
+                        <ChatQuestionOption mobile role={question.multiSelect ? 'checkbox' : 'radio'}
+                          selected={selected} label={label} description={option.description}
+                          onClick={() => update(question, (value) => pickUserInputOption(question, value, option.label))} />
                         {option.preview && (
                           <details className="qn-details px-2 py-1.5 text-xs">
                             <summary aria-label={t('预览选项 {option}', { option: label })} className="text-qn-muted">{t('预览')}</summary>
@@ -120,8 +107,8 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
                 />
               )}
               {question.isOther && !question.multiline && (
-                <input
-                  className={`qn-input qn-answer-field${question.options.length > 0 ? ' mt-2.5' : ''}`}
+                <ChatAnswerField mobile
+                  className={question.options.length > 0 ? 'mt-2.5' : undefined}
                   type={question.isSecret ? 'password' : 'text'}
                   value={draft.other}
                   placeholder={question.options.length > 0 ? t('其他（自行输入）') : t('输入你的回答')}
@@ -136,20 +123,20 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
         })}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2" aria-busy={submitting && !retained}>
-        {allowSkip && <Button className="px-2 text-compact" disabled={disabled} onClick={() => onSubmit({})}>
+        {allowSkip && <ChatRequestButton mobile disabled={disabled} onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
-        </Button>}
+        </ChatRequestButton>}
         {/* 两个主按钮用不同 key：避免同一次点击先翻到末题、又落在提交按钮上。 */}
         {showNext ? (
-          <Button key="next" variant="primary" className="col-start-2 px-2 text-compact" onClick={() => setStep(index + 1)}>
+          <ChatRequestButton mobile key="next" variant="primary" className="col-start-2" onClick={() => setStep(index + 1)}>
             {t('下一题')}
-          </Button>
+          </ChatRequestButton>
         ) : (
-          <Button key="submit" variant="primary" className="col-start-2 px-2 text-compact" disabled={disabled || !complete} onClick={() => onSubmit(answers)}>
+          <ChatRequestButton mobile key="submit" variant="primary" className="col-start-2" disabled={disabled || !complete} onClick={() => onSubmit(answers)}>
             {t('提交回答')}
-          </Button>
+          </ChatRequestButton>
         )}
       </div>
-    </Card>
+    </ChatRequestCard>
   )
 }

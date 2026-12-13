@@ -64,6 +64,7 @@ function parseAgent(value: unknown): Omit<TermAgentLaunch, 'runtime'> | undefine
       if (name) launch.forkName = name
     }
   }
+  if (value.newChat === true && !launch.from && AGENT_CAPABILITIES[launch.kind].terminalChat) launch.newChat = true
   return launch
 }
 
@@ -242,8 +243,9 @@ export class MobileTerminals {
         return req('term.detach', { termId })
       case 'mobile.term.chatQueue': {
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
-        const { sessionId, action, version, items } = project.params
-        const result = await req('term.chatQueue', { termId, sessionId, projectRoot: project.root, action, version, items })
+        const { sessionId, action, version, items, index } = project.params
+        const result = await req('term.chatQueue', { termId, sessionId, projectRoot: project.root, action, version, items,
+          ...(action === 'claimItem' ? { index } : {}) })
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
         return result
       }
@@ -255,7 +257,7 @@ export class MobileTerminals {
         const result = method === 'mobile.term.chatRead'
           ? await req('term.chatRead', { ...binding, before, after, subagentCursor, queueVersion: project.params.queueVersion,
             includeImages: includeImages === true || undefined, includeSkills: includeSkills === true || undefined })
-          : await req('term.chatInput', { ...binding, action, text, revision: inputRevision, sendId })
+          : await req('term.chatInput', { ...binding, action, text, revision: inputRevision, sendId, decisionSeq: project.params.decisionSeq })
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
         return result
       }

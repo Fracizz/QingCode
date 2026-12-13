@@ -1,5 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
-import { ArrowDown } from 'lucide-react'
+import { memo, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react'
 import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, isEmptyReasoning, planApproval, t, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { approvalAttentionKey } from '../features/turnDelivery/turnDeliveryModel'
 import { playEnter } from '../lib/motion'
@@ -35,22 +34,6 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, stre
     <MessageItem item={item} showStreamingDots={streaming} replyTimeInSummary={replyTimeInSummary} onFork={onFork} {...messageOptions?.(item)} />
   </div>
 })
-
-export function ChatHistoryButton({ children, disabled, onClick }: { children: ReactNode; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" className="mx-auto block rounded-lg px-3 py-1.5 text-ui-md text-qn-muted hover:bg-qn-hover"
-    disabled={disabled} onClick={onClick}>{children}</button>
-}
-
-export function ChatJumpToBottom({ onClick }: { onClick: () => void }) {
-  return (
-    <div className="qn-chat-jump pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-      <button type="button" onClick={onClick}
-        className="qn-appear qn-surface-float qn-chat-float pointer-events-auto flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover">
-        <ArrowDown size={14} aria-hidden /> {t('回到底部')}
-      </button>
-    </div>
-  )
-}
 
 export function ChatTranscript({
   entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,

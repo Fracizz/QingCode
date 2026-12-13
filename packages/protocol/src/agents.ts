@@ -75,19 +75,21 @@ export type AgentCapabilities = {
   terminalSubagents?: boolean
   terminalPermissionCycle?: boolean
   terminalEffortPicker?: boolean
+  terminalEffortStatusSince?: string
   /** Claude 交互式 CLI 的 /fast on|off，与结构化对话的 serviceTiers 无关。 */
   terminalFastMode?: boolean
   /** 仅跟进聊天发起的 Claude 模型确认和思考强度选择。 */
   terminalCommandPicker?: boolean
   /** 仅打开 Claude 的回退菜单，恢复位置和范围由用户在原终端决定。 */
   terminalRewindPicker?: boolean
+  /** 在同一 CLI 临时提问，不开启结构化侧聊。 */
+  terminalSideQuestion?: boolean
+  terminalChatDecisions?: boolean
   /** 仅在已确认的当前轮次提供终端聊天排队。 */
   terminalChatQueue?: boolean
   terminalSharedQueue?: boolean
   terminalChatSteer?: boolean
   terminalChatInsert?: boolean
-  /** 终端聊天可点选审批和提问面板的编号选项，由目标按阻塞 Hook 核对后写入一个编号键。 */
-  terminalChatApprovals?: boolean
   /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
   terminalForkNameSince?: string
   /** 新建终端会话可用 --effort 指定本次会话思考强度的最低已验证 CLI 版本。 */
@@ -112,9 +114,10 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
-    terminalRewindPicker: true,
-    terminalPermissionCycle: true, terminalEffortPicker: true, terminalFastMode: true, terminalCommandPicker: true, terminalChatQueue: true,
-    terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalChatApprovals: true, terminalForkNameSince: '2.1.76',
+    terminalRewindPicker: true, terminalSideQuestion: true, terminalChatDecisions: true,
+    terminalPermissionCycle: true, terminalEffortPicker: true, terminalEffortStatusSince: '2.1.304', terminalFastMode: true,
+    terminalCommandPicker: true, terminalChatQueue: true,
+    terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalForkNameSince: '2.1.76',
     terminalEffortFlagSince: '2.1.346',
   },
   pi: {

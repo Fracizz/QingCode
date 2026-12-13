@@ -43,6 +43,7 @@ export type TerminalControls = {
   paste: () => Promise<void>
   search: (query: string, backwards?: boolean) => boolean
   readText: () => string
+  screenSeq: () => number
   readScreen: () => string[] | null
   setInteractive: (interactive: boolean) => void
   write: (text: string) => Promise<boolean>
@@ -467,6 +468,7 @@ export function mountTerminal(
       for (let index = start; index < buffer.length; index++) lines.push(buffer.getLine(index)?.translateToString(true) ?? '')
       return lines.join('\n').trimEnd()
     },
+    screenSeq: () => lastSeq,
     readScreen: () => {
       if (disposed || !online || !status.writable || replaying || screenWrites) return null
       return terminalChatScreen(terminal.buffer.active, terminal.rows)

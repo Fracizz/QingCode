@@ -22,6 +22,19 @@ import { Badge, Modal } from './ui'
  * 不可用的 Agent 置灰并给出原因（未安装/未登录），不隐藏，方便用户知道还能装什么。
  */
 export function AgentPicker({ targetId, agent, locked }: { targetId: string | null; agent: AgentKind; locked: boolean }) {
+  if (locked) {
+    return (
+      <span className="inline-flex h-8 items-center gap-1.5 px-2 text-ui text-qn-muted">
+        <AgentIcon agent={agent} size={14} />
+        {agentLabel(agent)}
+      </span>
+    )
+  }
+
+  return <DraftAgentPicker targetId={targetId} agent={agent} />
+}
+
+function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent: AgentKind }) {
   const statuses = useCodex((s) => (targetId ? s.agents[targetId] : undefined))
   const setDraftAgent = useCodex((s) => s.setDraftAgent)
   const probeAgents = useCodex((s) => s.probeAgents)
@@ -124,15 +137,6 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
     } finally {
       applying.current = false
     }
-  }
-
-  if (locked) {
-    return (
-      <span className="inline-flex h-8 items-center gap-1.5 px-2 text-ui text-qn-muted">
-        <AgentIcon agent={agent} size={14} />
-        {agentLabel(agent)}
-      </span>
-    )
   }
 
   return (

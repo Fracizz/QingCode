@@ -42,7 +42,6 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
 | 模型速度档位 | — | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID |
-| 终端新会话模型与强度（`terminalEffortFlagSince`） | ◐ | — | — | 桌面新建 Claude 终端会话按主聊新会话偏好传官方 `--model`、`--effort`，仅作用于本次会话，续接和分支不传。`--effort` 需 CLI 2.1.346 及以上（已验证版本），更低或版本未知时只传模型。daemon 只接受模型 ID 字符集和官方档位，启动档位作为终端聊天的初始强度 |
 | 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode` 时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
@@ -60,9 +59,9 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 在 CLI 内展示。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
 | 引导（steer） | ◐ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ✗ | ✓ | ✓ | pi 扩展触发或队列续跑显示为独立轮次。 |
-| 审批 | ◐ | ✓ | — | Claude 在终端使用原生审批，SDK 使用审批卡片。pi 扩展可把命令确认为提问。 |
+| 审批 | ◐ | ✓ | — | Claude 支持原生审批、终端聊天审批卡片和 SDK 审批卡片。pi 扩展可把命令确认为提问。 |
 | pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
-| Agent 提问 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 提问卡片回答，pi 使用扩展对话框。 |
+| Agent 提问 | ◐ | ✓ | ✓ | Claude 支持原终端、终端聊天和 SDK 提问卡片，pi 使用扩展对话框。 |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
 | QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
@@ -73,20 +72,21 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 结构化对话支持请求批准、替我批准、完全访问。Claude 终端聊天用 [Shift+Tab](https://code.claude.com/docs/en/permission-modes#switch-permission-modes) 切换请求批准、自动接受编辑、计划模式和替我批准（CLI auto），以 CLI 底栏为准。仅支持 `terminalPermissionCycle` 和 `term.chatRead.permissionCycle` 的会话提供切换。 |
 | plan 模式 | ◐ | ✗ | — | Claude 使用 CLI 或 SDK 的计划模式。Codex 对应接口是实验性的。 |
-| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面和手机复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。支持 `terminalEffortPicker` 和 `term.chatRead.effortPicker` 时，可用 `/effort` 打开 [CLI 思考强度面板](https://code.claude.com/docs/en/model-config)，不代填会改变默认设置的档位参数。支持 `terminalCommandPicker` 且 `term.chatRead.commandPicker` 为真时，两端可在模型菜单按模型提供的档位选择本次会话的思考强度、确认或取消重读历史，档位取主会话回报的 `effort`。终端聊天用主会话的本地命令成功回执显示模型与强度切换记录。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
+| 模型、推理强度 | ✓ | ✓ | ✓ | Claude 终端聊天从 [SessionStart](https://code.claude.com/docs/en/hooks#sessionstart) 和主会话记录读取模型。桌面和手机复用目标模型缓存或官方别名，根据 `term.chatRead.modelIds` 决定能否提交完整模型 ID。支持 `terminalEffortPicker` 和 `term.chatRead.effortPicker` 时，可用 `/effort` 打开 [CLI 思考强度面板](https://code.claude.com/docs/en/model-config)，不代填会改变默认设置的档位参数。支持 `terminalCommandPicker` 且 `term.chatRead.commandPicker` 为真时，两端可在模型菜单按模型提供的档位选择本次会话的思考强度、确认或取消重读历史，档位取主会话 Hook 的 `effort.level`、本次会话的命令回执或 CLI 的当前读数。从聊天切换模型成功后，CLI 2.1.304 及以上且 `term.chatRead.effortStatus` 有效时，在同一空闲终端提交一次[只读档位查询](https://code.claude.com/docs/en/model-config#send-no-effort-level)，以当前回执为准。换模型后不使用启动横幅补读。没有读数时可主动打开原生强度面板查看初始档位。仅用于显示的屏幕读数按 `term.chatRead.effortRevision` 更新，旧目标沿用输入版本。终端聊天用主会话的本地命令成功回执显示模型与强度切换记录。pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
 | 图片、@ 文件 | ◐ | ✓ | ◐ | Claude 终端聊天通过 `terminalChatImages` 按需读取已发送图片，按本页实际返回的内嵌图片提供预览。旧目标只显示数量。pi 不接收 http 图片 |
 | 技能 | ◐ | ✓ | ✓ | Claude 终端聊天支持项目和用户技能选择与单行参数，SDK 支持技能选择。Codex 支持用户、项目、系统、管理员范围。pi 使用 `get_commands`。 |
 | 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
 | 原生斜杠命令列表 | ◐ | ◐ | ✓ | Claude 终端聊天内置常用命令，SDK 从活动会话读取命令，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
 | 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。此视图不启动 SDK。 |
+| 终端聊天审批与回答（`terminalChatDecisions`） | ◐ | — | — | 本项目对 CLI 2.1.331 及以上启用。需有 `term.chatRead.decision` 且主会话 Hook 和当前可见菜单匹配。支持用户点选工具审批、Auto 模式提示、AskUserQuestion 单选、多选、切题、提交和自定义回答。MCP elicitation、子任务和未识别的界面由用户在 CLI 操作。 |
 | 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。客户端可从同一 PTY 展示短暂回复预览和用户主动打开的命令面板，历史始终取自会话文件。 |
 | 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。发送前先追读到文件末尾。旧目标、首条消息前尚无记录或 CLI 正在写半行时只确认提交。 |
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅空闲时直接提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。 |
-| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 需有主轮 Hook 和 `queueTurn`。支持正文、引用、已上传附件和已发现技能的单行调用（不带附件），排除内置命令。技能单独成批送达，其余排队消息接到技能开启的新一轮，结束后再发。新版目标保存当前终端会话的队列，按版本同步到电脑和手机。领取超时或回车未确认时标记待核对，改动正文前任何一端都不能再发。 |
-| 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。只接受纯文本。引导核对 CLI 入队，插入等待中断后再发。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
-| 终端聊天点选审批与提问（`terminalChatApprovals`） | ◐ | — | — | 用户在聊天里点选面板的编号选项，目标核对阻塞 Hook（审批或提问）、原会话和输入版本后写入一个编号键。每次点选只写一键，不自动选择；拒绝选项同样可点。多选题和编号不连续的面板仍需在终端处理。 |
-| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，回退只打开原生菜单，由用户决定恢复范围。 |
+| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件，排除命令和技能。自动发送需主轮 Hook 和 `queueTurn`。未绑定原轮时可排队，终端就绪后由用户继续。新版目标保存当前终端会话的队列，按版本同步到电脑和手机。领取超时或回车未确认时标记待核对，改动正文前任何一端都不能再发。 |
+| 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。引导接受纯文本并核对 CLI 入队。插入等待中断后再发，队列行可插入带图片的消息。新版共享队列支持单条领取，旧共享队列须只有一条消息。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
+| 终端临时提问（`terminalSideQuestion`） | ◐ | — | — | 本项目对 Claude CLI 2.1.331 及以上、`term.chatRead.sideQuestion` 且主会话 Hook 空闲的目标提供 [`/btw 问题`](https://code.claude.com/docs/en/commands)。仅发起端临时显示本次面板，关闭操作只发 Esc。对话历史不加入该问题，不提供 SDK 多轮侧聊。 |
+| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
 | 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、显式选择的 Claude SDK、pi 或结构化消息本身读取。仅在该条消息上报有效模型 ID 时在回复操作菜单中显示，缺省不根据配置猜测。 |
 | 聊天内查找 | ✓ | ✓ | ✓ | 客户端支持查找消息正文和定位引文来源。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
@@ -102,7 +102,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 
 ## 3. 交互请求的映射
 
-结构化对话的提问类请求走以下方法。Claude 终端聊天提示用户手动切换到原终端回答，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
+结构化对话的提问类请求走以下方法。Claude 终端聊天通过 `term.chatInput` 的 `respond` 动作将用户的选择送到原 PTY，成功后用 AskUserQuestion 的结构化回执展示问题和答案。SDK 在对话中回答。
 
 | 来源 | 请求 | 跳过或拒绝时的回复 |
 |---|---|---|

@@ -421,16 +421,15 @@ export const defaultAgentFor = (
 let refreshToken = 0
 const THREAD_NAVIGATION_TIMEOUT_MS = 30_000
 const TARGET_LIST_MAX_AGE_MS = 15_000
-type ArchiveListener = (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => void
-const archiveListeners = new Set<ArchiveListener>()
+type RemovedThreadsListener = (
+  desktopId: string, targetId: string, agent: AgentKind, ids: ReadonlySet<string>, reason: 'archive' | 'empty',
+) => void
+const removedThreadsListeners = new Set<RemovedThreadsListener>()
 
-/**
- * 会话归档成功（本机操作或目标机通知）时回调。Claude/pi 的归档只记在目标机，
- * 手机不再保留本地标记，首页缓存等派生列表需借此移除对应会话。
- */
-export function onThreadArchived(listener: ArchiveListener): () => void {
-  archiveListeners.add(listener)
-  return () => { archiveListeners.delete(listener) }
+/** 工作台按增量合并，需显式移除已归档的会话和目标确认的空记录。 */
+export function onThreadsRemoved(listener: RemovedThreadsListener): () => void {
+  removedThreadsListeners.add(listener)
+  return () => { removedThreadsListeners.delete(listener) }
 }
 
 type ForkListener = (desktopId: string, thread: { targetId: string; agent: AgentKind; id: string }) => void
@@ -938,7 +937,7 @@ export const useApp = create<AppState>((set, get, api) => {
     }
     sendQueue.updateQueue(sendKey({ desktopId, targetId, agent: thread.agent, threadId: thread.id }), () => [])
     forgetArchivedChat(desktopId, targetId, thread)
-    for (const listener of archiveListeners) listener(desktopId, targetId, thread)
+    for (const listener of removedThreadsListeners) listener(desktopId, targetId, thread.agent, new Set([thread.id]), 'archive')
   }
 
   /** 旧版只记在手机上的 Claude/pi 归档：补写到目标机后删掉本地记录，电脑端随之隐藏。 */
@@ -968,8 +967,14 @@ export const useApp = create<AppState>((set, get, api) => {
   const listVisibleThreads = async (desktopId: string, session: AgentSession, cwd?: string | string[], limit?: number,
     options?: NonNullable<Parameters<typeof listThreads>[3]> & { isCurrent?: () => boolean }) => {
     const before = get().archivedThreads
-    const threads = toThreadSummaries(await listThreads(session.rpc, cwd, limit, options), session.agent)
+    const page = await listThreads(session.rpc, cwd, limit, options)
     if (options?.isCurrent && !options.isCurrent()) return []
+    const threads = toThreadSummaries(page, session.agent)
+    if (session.agent === 'claude' && page.emptySessionIds?.length && get().activeId === desktopId
+      && get().sessions[session.key]?.transport === session.transport) {
+      const ids = new Set(page.emptySessionIds)
+      for (const listener of removedThreadsListeners) listener(desktopId, session.targetId, session.agent, ids, 'empty')
+    }
     if (session.agent === 'codex' && get().activeId === desktopId && get().sessions[session.key]?.transport === session.transport) {
       // 归档之后发出的查询可以确认用户已在电脑上恢复会话。
       const restored = threads.map((thread) => archivedThreadKey(desktopId, session.targetId, thread))

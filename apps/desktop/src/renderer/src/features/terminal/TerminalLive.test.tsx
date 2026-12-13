@@ -3,7 +3,7 @@ import type { TerminalChatState } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { TerminalDeliveryStatus, TerminalLive } from './TerminalLive'
+import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from './TerminalLive'
 
 let root: ReturnType<typeof createRoot>
 const onTerminal = vi.fn()
@@ -30,6 +30,23 @@ afterEach(() => {
   onTerminal.mockClear()
 })
 
+it('聊天记录快速返回时不闪动，长时间读取才提示，结束后立即收起', () => {
+  vi.useFakeTimers()
+  act(() => root.render(<TerminalHistoryLoading />))
+  act(() => vi.advanceTimersByTime(349))
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  act(() => root.render(null))
+  act(() => vi.advanceTimersByTime(350))
+  expect(document.querySelector('[role="status"]')).toBeNull()
+
+  act(() => root.render(<TerminalHistoryLoading />))
+  act(() => vi.advanceTimersByTime(350))
+  expect(document.querySelector('[role="status"]')?.textContent).toBe('正在读取聊天记录…')
+  act(() => root.render(null))
+  expect(document.querySelector('[role="status"]')).toBeNull()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('仅当前提问持续等待满一分钟时提示查看终端，预览出现后撤下', () => {
   vi.useFakeTimers()
   const user = { kind: 'user', id: 'u', text: '问题' } as const
@@ -48,15 +65,16 @@ it('仅当前提问持续等待满一分钟时提示查看终端，预览出现�
   expect(document.body.textContent).not.toContain('已等待')
 })
 
-it('预览收起后保持折叠，正式回复到达后撤掉预览与操作', () => {
-  render({ preview: '临时正文' })
-  expect(document.body.textContent).toContain('临时正文')
-  act(() => document.querySelector('button')!.click())
-  render({ preview: '临时正文继续' })
-  expect(document.body.textContent).not.toContain('临时正文')
-  expect(document.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
-  render({})
-  expect(document.querySelector('section')).toBeNull()
+it('临时正文沿用聊天的流式样式，正式回复到达时即使预览尚未清理也只显示正式回复', () => {
+  const user = { kind: 'user', id: 'u', text: '问题' } as const
+  render({ items: [user], preview: '临时正文\n**保留屏幕字符**' })
+  expect(document.querySelector('.qn-markdown.qn-streaming p')?.textContent).toBe('临时正文\n**保留屏幕字符**')
+  expect(document.querySelector('button')).toBeNull()
+  render({ items: [user], preview: '临时正文继续' })
+  expect(document.querySelector('.qn-streaming p')?.textContent).toBe('临时正文继续')
+  render({ items: [user, { kind: 'agent', id: 'a', text: '正式回复', streaming: false }], preview: '旧预览' })
+  expect(document.querySelector('.qn-streaming')).toBeNull()
+  expect(document.body.textContent).not.toContain('旧预览')
   expect(onTerminal).not.toHaveBeenCalled()
 })
 
@@ -72,11 +90,13 @@ it('审批选项按原文只读展示，唯一的操作是用户主动切换终�
   expect(onTerminal).toHaveBeenCalledOnce()
 })
 
-it('区分仅确认提交和已核对正文，失败时不显示成功标识', () => {
+it('输入区只提示原生排队和未完整核对的提交', () => {
   render({ delivery: 'accepted' })
   expect(document.querySelector('[role="status"]')?.textContent).toContain('暂无法核对')
-  render({ delivery: 'verified' })
-  expect(document.querySelector('[role="status"]')?.textContent).toContain('已核对')
-  render({ delivery: 'mismatch' })
-  expect(document.querySelector('[role="status"]')).toBeNull()
+  render({ delivery: 'queued' })
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('已进入 Claude 队列')
+  for (const delivery of ['sending', 'submitted', 'verified', 'mismatch'] as const) {
+    render({ delivery })
+    expect(document.querySelector('[role="status"]')).toBeNull()
+  }
 })

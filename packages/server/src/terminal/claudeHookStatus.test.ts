@@ -61,6 +61,16 @@ describe('按 CLI 版本登记', () => {
 })
 
 describe('请求体解析', () => {
+  it('只有完整的主会话 Hook 可报告顶层 effort.level', () => {
+    const body = JSON.stringify({ session_id: 's', effort: { level: 'xhigh' }, tool_input: { effort: { level: 'max' } } })
+    expect(parseClaudeHookBody('PreToolUse', body, true)).toEqual({ name: 'PreToolUse', sessionId: 's', effort: 'xhigh' })
+    expect(parseClaudeHookBody('PreToolUse', body, false).effort).toBeUndefined()
+    for (const value of [
+      { effort: { level: 'unknown' } }, { effort: 'high' }, { effort: { level: 42 } },
+      { agent_id: 'child', effort: { level: 'max' } }, { tool_input: { effort: { level: 'low' } } },
+    ]) expect(parseClaudeHookBody('Stop', JSON.stringify(value), true).effort).toBeUndefined()
+  })
+
   it('完整 JSON 只取需要的字段', () => {
     const body = JSON.stringify({ session_id: 's', prompt: 'secret', tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'a1' })
     expect(parseClaudeHookBody('PreToolUse', body, true)).toEqual({ name: 'PreToolUse', toolName: 'Bash', agentId: 'a1', sessionId: 's' })

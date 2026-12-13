@@ -139,7 +139,10 @@ export function turnTimeline(items: readonly ItemView[], turns: readonly TurnMet
 /** 按用户消息切轮；进行中的那一轮保持展开，方便看实时进度。 */
 export function groupTurns(
   items: readonly ItemView[], turns: readonly TurnMeta[] | undefined, running: boolean,
-  { includeSubagents = false }: { includeSubagents?: boolean } = {},
+  { includeSubagents = false, estimateDurationFromMessages = false }: {
+    includeSubagents?: boolean
+    estimateDurationFromMessages?: boolean
+  } = {},
 ): TurnEntry[] {
   // 多轮共用一个条目索引，避免长会话的每个折叠组都扫描整份历史。
   const turnsByItem = new Map<string, TurnMeta[]>()
@@ -174,13 +177,20 @@ export function groupTurns(
       return
     }
     const finalReply = rest[finalIndex]
+    const reply = finalReply?.kind === 'agent' && !finalReply.streaming
+      ? { id: finalReply.id, completedAtMs: finalReply.completedAtMs } : undefined
+    // 终端历史可能从轮次中间开始，或者在最后一条正文之后还有工具步骤。
+    // 只有同一组内有原始提问并以回复结束时，才用两条消息的时间估算耗时。
+    const sentAt = head?.sentAt
+    const completedAt = reply?.completedAtMs
+    const elapsed = estimateDurationFromMessages && finalIndex === rest.length - 1 &&
+      sentAt !== undefined && completedAt !== undefined ? completedAt - sentAt : NaN
     out.push({
       kind: 'work',
       key: `work-${process[0]!.id}`,
-      durationMs: turnDuration(segment, turnsByItem),
+      durationMs: turnDuration(segment, turnsByItem) ?? (Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null),
       entries: groupFlow(process),
-      ...(finalReply?.kind === 'agent' && !finalReply.streaming
-        ? { reply: { id: finalReply.id, completedAtMs: finalReply.completedAtMs } } : {}),
+      ...(reply ? { reply } : {}),
     })
     if (finalIndex >= 0) out.push(...groupFlow(rest.slice(finalIndex)))
   }

@@ -1,8 +1,8 @@
-import { accessOptions, planAccessOption, type AccessMode, type SessionAccessMode, type SessionAccessSelection, type TerminalPermissionMode, t } from '@qn/codex-client'
-import { Check, FilePenLine, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { accessOptions, planAccessOption, terminalPermissionHint, terminalPermissionLabel, terminalPermissionModes, type AccessMode, type SessionAccessMode, type SessionAccessSelection, type TerminalPermissionMode, t } from '@qn/codex-client'
+import { Check, FilePenLine, ListTodo, Shield, ShieldCheck, ShieldOff, Settings2, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import type { AgentKind } from '../types'
-import { Button, Dialog } from './ui'
+import { Button, Dialog, SheetAction } from './ui'
 
 // 三档各用一个盾牌图标：输入框里只放图标省出宽度，文字只在切换弹窗中显示。
 // 完全访问用「盾牌划掉」，与电脑端一致。
@@ -17,7 +17,7 @@ function accessTone(mode: IconMode) {
   if (mode === 'plan') return 'accent'
 }
 
-export function AccessTrigger({ mode = 'default', label, description, open, disabled, onClick }: {
+function AccessTrigger({ mode = 'default', label, description, open, disabled, onClick }: {
   mode?: IconMode; label: string; description?: string; open: boolean; disabled: boolean; onClick: () => void
 }) {
   const Icon = MODE_ICONS[mode]
@@ -30,7 +30,7 @@ export function AccessTrigger({ mode = 'default', label, description, open, disa
   )
 }
 
-export function AccessOptionRow({ mode, label, hint, selected, disabled, onClick }: {
+function AccessOptionRow({ mode, label, hint, selected, disabled, onClick }: {
   mode: IconMode; label: string; hint: string; selected: boolean; disabled?: boolean; onClick: () => void
 }) {
   const Icon = MODE_ICONS[mode]
@@ -50,7 +50,8 @@ export function AccessOptionRow({ mode, label, hint, selected, disabled, onClick
   )
 }
 
-export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, supported, disabled: locked, untrusted = false, deferred = false, onChange }: {
+type AccessPickerProps = {
+  terminal?: never
   agent: AgentKind
   mode: SessionAccessSelection
   effectiveMode: SessionAccessMode
@@ -61,30 +62,76 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
   /** 当前一轮仍在运行：修改从下一轮开始生效，弹窗里说明。 */
   deferred?: boolean
   onChange: (mode: SessionAccessSelection) => void
-}) {
-  const disabled = locked || untrusted
+} | {
+  terminal: true
+  mode?: TerminalPermissionMode
+  supported: boolean
+  disabled: boolean
+  onChange: (mode: TerminalPermissionMode) => void
+  onTerminal: () => void
+  onManage: () => void
+}
+
+type AccessChoice = {
+  mode: IconMode
+  label: string
+  hint: string
+  disabled?: boolean
+  warning?: string
+  select: () => void
+}
+
+// 结构化对话的总控继承、完全访问确认与 CLI 原生档位分别处理；弹层只渲染当前可用的选择。
+function pickerChoices(props: AccessPickerProps): AccessChoice[] {
+  if (props.terminal) {
+    return props.supported ? terminalPermissionModes.map((mode) => ({
+      mode, label: terminalPermissionLabel(mode), hint: terminalPermissionHint(mode),
+      select: () => { if (mode !== props.mode) props.onChange(mode) },
+    })) : []
+  }
+  return accessOptions[props.agent].map((option) => {
+    // 与总控相同的档位恢复跟随；总控未知时保持显式选择。
+    const next = option.mode === props.inheritedMode ? 'inherit' : option.mode
+    return {
+      ...option,
+      disabled: !props.supported && option.mode !== 'default',
+      warning: next !== 'inherit' && next !== props.mode ? option.warning : undefined,
+      select: () => { if (next !== props.mode) props.onChange(next) },
+    }
+  })
+}
+
+export function AccessModePicker(props: AccessPickerProps) {
+  const disabled = props.disabled || (!props.terminal && !!props.untrusted)
+  const deferred = !props.terminal && props.deferred
   const [open, setOpen] = useState(false)
-  const [confirm, setConfirm] = useState<AccessMode | null>(null)
-  const available = accessOptions[agent]
-  const current = effectiveMode === 'plan' ? planAccessOption : available.find((option) => option.mode === effectiveMode)
-  const pending = available.find((option) => option.mode === confirm)
-  if (!current) return null
-  const label = untrusted ? t('项目未信任') : mode === 'inherit' ? t('{label}（跟随总控）', { label: current.label }) : current.label
+  const [confirm, setConfirm] = useState<IconMode | null>(null)
+  const available = pickerChoices(props)
+  const mode = props.terminal ? props.mode : props.effectiveMode
+  const current = mode === 'plan' ? planAccessOption : available.find((option) => option.mode === mode)
+  const pending = available.find((option) => option.mode === confirm && option.warning)
   const close = () => {
     setOpen(false)
     setConfirm(null)
   }
-  const select = (next: SessionAccessSelection) => {
-    onChange(next)
+  useEffect(() => { if (disabled) close() }, [disabled])
+  if (!props.terminal && !current) return null
+  const label = props.terminal ? t('权限设置') : t('访问模式：{label}', {
+    label: props.untrusted ? t('项目未信任') : props.mode === 'inherit'
+      ? t('{label}（跟随总控）', { label: current!.label }) : current!.label,
+  })
+  const select = (action: () => void) => {
     close()
+    action()
   }
 
   return (
     <>
-      <AccessTrigger mode={current.mode} label={t('访问模式：{label}', { label })} open={open}
+      <AccessTrigger mode={mode} label={label} open={open && !disabled}
+        description={props.terminal && props.mode ? terminalPermissionLabel(props.mode) : undefined}
         disabled={disabled} onClick={() => setOpen(true)} />
-      {open && (
-        <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : t('访问模式')} onClose={close}>
+      {open && !disabled && (
+        <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : props.terminal ? label : t('访问模式')} onClose={close}>
           {pending ? (
             <>
               <p className="mb-4 text-sm">{pending.warning} {deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}</p>
@@ -93,30 +140,27 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
                 <Button
                   variant="danger"
                   className="bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
-                  disabled={disabled || !supported}
-                  onClick={() => select(pending.mode)}
+                  disabled={disabled || pending.disabled}
+                  onClick={() => select(pending.select)}
                 >{t('启用')}</Button>
               </div>
             </>
           ) : (
             <div className="space-y-2">
-              {!supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持对话权限覆盖。')}</p>}
+              {!props.terminal && !props.supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持对话权限覆盖。')}</p>}
               {deferred && <p className="text-xs text-qn-muted">{t('本轮仍在运行，修改从下一轮开始生效。')}</p>}
               <div className="qn-sheet-options gap-2">
-                {available.map((option) => {
-                  // 选中与总控相同的档位即恢复跟随总控；总控未知时保持显式选择。
-                  const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
-                  return (
-                    <AccessOptionRow key={option.mode} mode={option.mode} label={option.label} hint={option.hint}
-                      selected={option.mode === effectiveMode}
-                      disabled={disabled || (!supported && option.mode !== 'default')}
-                      onClick={() => {
-                        if (next === mode) close()
-                        else if (next !== 'inherit' && option.warning) setConfirm(option.mode)
-                        else select(next)
-                      }} />
-                  )
-                })}
+                {available.map((option) => (
+                  <AccessOptionRow key={option.mode} mode={option.mode} label={option.label} hint={option.hint}
+                    selected={option.mode === mode} disabled={disabled || option.disabled}
+                    onClick={() => option.warning ? setConfirm(option.mode) : select(option.select)} />
+                ))}
+                {props.terminal && <>
+                  {!props.supported && <SheetAction icon={SquareTerminal} onClick={() => select(props.onTerminal)}>
+                    {t('请在终端中切换权限模式')}
+                  </SheetAction>}
+                  <SheetAction icon={Settings2} onClick={() => select(props.onManage)}>{t('管理权限规则')}</SheetAction>
+                </>}
               </div>
             </div>
           )}

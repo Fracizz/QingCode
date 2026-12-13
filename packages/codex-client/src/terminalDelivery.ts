@@ -4,6 +4,7 @@ import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../..
 export type TerminalDelivery = 'sending' | 'submitted' | 'queued' | 'verified' | 'accepted' | 'mismatch' | 'unknown'
 
 const normalize = (text: string) => text.replace(/\r\n?/gu, '\n').trim()
+type UserEntry = Extract<TerminalTranscriptEntry, { kind: 'user' }>
 
 /** 只消费本次提交之后的增量页。回执和转录可能以任意顺序到达。 */
 export class TerminalDeliveryCheck {
@@ -11,6 +12,7 @@ export class TerminalDeliveryCheck {
   private cursor?: string
   private readonly expected: string
   private readonly previousSend?: string
+  echoedId?: string
 
   constructor(
     readonly sendId: string,
@@ -31,11 +33,22 @@ export class TerminalDeliveryCheck {
 
   observe(page: TerminalChatReadResult, after: string | undefined, existing: TerminalTranscriptEntry[], earlier: boolean,
     revision?: string) {
-    if (this.outcome === 'accepted' || this.outcome === 'unknown' || this.outcome === 'mismatch') return
+    if (this.outcome === 'unknown' || this.outcome === 'mismatch') return
     const owned = this.steering && page.steerId === this.sendId
     const takenOver = this.steering ? !owned && page.submitted !== this.sendId
       : revision && page.revision !== revision && page.writable && page.submitted !== this.sendId
-    if (page.reset || takenOver || (page.submitted && page.submitted !== this.previousSend && page.submitted !== this.sendId)) {
+    const lostBinding = page.reset || takenOver ||
+      (page.submitted && page.submitted !== this.previousSend && page.submitted !== this.sendId)
+    if (this.outcome === 'accepted') {
+      // 降级提交只由 Hook 确认。这里识别回显用于替换本地气泡，不改变提交结果。
+      if (this.echoedId || lostBinding || earlier || page.unavailable || !page.after || page.after === after) return
+      const users = page.entries.filter((entry) => entry.kind === 'user')
+        .filter((entry) => !existing.some(({ id }) => id === entry.id))
+      const row = users[0]
+      if (users.length === 1 && row && this.matchesUser(row)) this.echoedId = row.id
+      return
+    }
+    if (lostBinding) {
       this.outcome = 'unknown'
       return
     }
@@ -60,11 +73,17 @@ export class TerminalDeliveryCheck {
       this.outcome = 'unknown'
       return
     }
+    const same = this.matchesUser(row)
+    this.outcome = same ? 'verified' : 'mismatch'
+    if (same) this.echoedId = row.id
+  }
+
+  private matchesUser(row: UserEntry): boolean {
     const same = row.bodyDigest
       ? row.bodyDigest === this.digest
       : normalize(row.text) === this.expected ||
         (this.images > 0 && normalize(withoutTerminalImageMarkers(row.text, this.images)) === this.expected)
-    this.outcome = same && (row.imageCount ?? 0) === this.images ? 'verified' : 'mismatch'
+    return same && (row.imageCount ?? 0) === this.images
   }
 
   result(submitted?: string): TerminalDelivery {

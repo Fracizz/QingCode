@@ -14,7 +14,7 @@ export function isPickerAction(action: unknown): action is TerminalCommandPicker
   return typeof action === 'string' && Object.hasOwn(keys, action)
 }
 
-type Stage = 'effort' | 'effortConfirm' | 'modelConfirm'
+type Stage = 'sideQuestion' | 'effort' | 'effortConfirm' | 'modelConfirm'
 
 // 局部重绘会跳过与原屏相同的字符。只允许少量缺字，不能插入、替换或调换文字。
 function matchesRedraw(text: string, expected: string, maxMissing: number): boolean {
@@ -57,6 +57,19 @@ const defaultHint = 'Thedefaulteffortforthismodel'
 const maxHint = 'Mayuseexcessivetokensresultinginlongresponsetimesoroverthinking.Usesparinglyforthehardesttasks.'
 const normalFooter = 'stousethissessiononly·entertosave·esctocancel'
 const maxFooter = 'entertousethissessiononly·esctocancel'
+const narrowLabels = ['low›', '‹medium›', '‹high›', '‹xhigh›', '‹max']
+
+// 长对话中面板贴底。费用说明从两行变一行时标题会下移，ConPTY 只重画到说明，
+// 原地保留 Ultracode 和按键提示。仅在已验证的窄屏菜单上接受相邻档位的完整标记和说明。
+function matchesShiftedEffort(panel: string, expected: string | undefined): boolean {
+  if (!expected || expected === '‹max') return false
+  const title = /^Ef{1,2}ort?/u.exec(panel)
+  if (!title || !panel.startsWith(expected, title[0].length)) return false
+  const hint = panel.slice(title[0].length + expected.length)
+  if (matchesRedraw(hint, defaultHint, 5)) return true
+  const estimate = /^~\d+(?:\.\d+)?[x×](.+)$/u.exec(hint)
+  return !!estimate && matchesEstimate(estimate[1]!)
+}
 
 // 窄屏切出最高档时方向键行可能完全不重绘，费用与底栏各自复用上一帧的同位字符。
 function matchesEstimate(text: string): boolean {
@@ -91,6 +104,7 @@ export class CommandPicker {
   private readonly expires = Date.now() + 120_000
   private output = ''
   private moved = false
+  private expectedNarrow?: string
   private showsEstimate = false
 
   constructor(private readonly sendId: string, private stage: Stage) {}
@@ -113,7 +127,12 @@ export class CommandPicker {
       text = text.replace(/^(?:max|[xhig\x08])+(?=─*▲|‹)/u, '').replace(/(?<=[\dl])(?:max|[xhig\x08])+$/u, '')
     }
     const panel = text.split(/▔+|─{8,}(?=Ef|Sw|Ch)/u).at(-1)!
-    if (!this.moved || !matchesEffortMove(text, this.showsEstimate)) {
+    // 只接受用户关闭本次临时提问。其他面板、历史选择和分支快捷键均不代发。
+    if (this.stage === 'sideQuestion') {
+      if (action !== 'cancelPicker' || !panel.startsWith('/btw') || !panel.endsWith('esctoclose') || panel.includes('❯')) return
+      return { bytes: Buffer.from(keys.cancelPicker) }
+    }
+    if (!this.moved || (!matchesEffortMove(text, this.showsEstimate) && !matchesShiftedEffort(panel, this.expectedNarrow))) {
       if (!matchesPanel(this.stage, panel, this.moved)) return
       this.showsEstimate = false
     }
@@ -126,6 +145,11 @@ export class CommandPicker {
     if (action === 'confirmSwitch' || (action === 'cancelPicker' && this.stage !== 'effortConfirm')) return { bytes }
     this.output = ''
     this.moved = action === 'effortLeft' || action === 'effortRight'
+    // 连续跨档时，中间一步可能只重绘一侧尖括号（如 xhigh → high 只输出 high›）。
+    const current = narrowLabels.find((label) => panel.includes(label))
+      ?? (this.expectedNarrow && !panel.includes('▲') ? this.expectedNarrow : undefined)
+    const at = current ? narrowLabels.indexOf(current) : -1
+    this.expectedNarrow = this.moved && at >= 0 ? narrowLabels[at + (action === 'effortLeft' ? -1 : 1)] : undefined
     this.stage = action === 'effortSession' ? 'effortConfirm' : 'effort'
     return { bytes, next: this }
   }

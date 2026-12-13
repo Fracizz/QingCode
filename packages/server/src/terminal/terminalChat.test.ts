@@ -18,8 +18,8 @@ function confirm(model: boolean) {
   ].join('\r\n')
 }
 
-function setup(command: string, fastModeCommand = false) {
-  const chat = new ClaudeTerminalChat(undefined, fastModeCommand)
+function setup(command: string, fastModeCommand = false, sideQuestion = false, effortStatus = false) {
+  const chat = new ClaudeTerminalChat(undefined, fastModeCommand, false, sideQuestion, false, effortStatus)
   const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
   chat.hook({ name: 'SessionStart', sessionId })
   const written: string[] = []
@@ -53,16 +53,34 @@ it('只允许支持快速模式的终端发送明确的开关命令，接管后�
 })
 
 describe('Claude 会话级思考强度', () => {
-  it('启动参数里的强度在首个会话确认后仍显示，/clear 后的新会话等待新回执', () => {
-    const chat = new ClaudeTerminalChat(undefined, false, false, 'high')
-    expect(chat.currentEffort()).toBe('high')
-    chat.hook({ name: 'SessionStart', source: 'startup', sessionId: 'first' })
-    expect(chat.currentEffort()).toBe('high')
-    chat.hook({ name: 'UserPromptSubmit', sessionId: 'first' })
-    expect(chat.currentEffort()).toBe('high')
-    chat.hook({ name: 'SessionEnd', reason: 'clear', sessionId: 'first' })
-    chat.hook({ name: 'SessionStart', source: 'clear', sessionId: 'second' })
-    expect(chat.currentEffort()).toBeUndefined()
+  it('只在支持查询且 Hook 确认空闲时接受只读档位命令', () => {
+    expect(() => setup('/effort status')).toThrow()
+    expect(() => setup('/effort high', false, false, true)).toThrow()
+    const { send, written } = setup('/effort status', false, false, true)
+    expect(written).toEqual(['\x1b[200~/effort status\x1b[201~', '\r'])
+    expect(() => send('command', { text: '/effort status' }, { source: 'output', state: 'idle' })).toThrow()
+    send('command', { text: '/effort status' })
+    expect(() => send('submit', {}, { source: 'hook', state: 'blocked' })).toThrow()
+    expect(written).toHaveLength(3)
+  })
+
+  it('切模型清空旧档位，新模型的 Hook 优先于延迟到达的历史回执', () => {
+    vi.useFakeTimers()
+    const chat = new ClaudeTerminalChat()
+    const sessionId = 'main'
+    chat.hook({ name: 'SessionStart', sessionId, model: 'opus' })
+    const old = { level: 'high', at: Date.now() }
+    chat.currentEffort(old)
+    const revision = chat.effortRevision
+    chat.currentEffort(old)
+    expect(chat.effortRevision).toBe(revision)
+    vi.advanceTimersByTime(50)
+    chat.currentModel({ id: 'sonnet', at: Date.now() })
+    expect(chat.currentEffort(old)).toBeUndefined()
+    vi.advanceTimersByTime(50)
+    chat.hook({ name: 'Stop', sessionId, effort: 'medium' })
+    chat.currentModel({ id: 'claude-sonnet-5-5', at: Date.now() - 10 })
+    expect(chat.currentEffort(old)).toBe('medium')
   })
 
   it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {
@@ -99,6 +117,61 @@ describe('Claude 会话级思考强度', () => {
 })
 
 describe('Claude 命令面板输入保护', () => {
+  const narrowBorder = '▔'.repeat(45)
+  const high = '‹high›~1.5xtheestimatedcostofmedium(thedefault)'
+  const medium = '‹medium›Thedefaulteffortforthismodel'
+  const narrowKeys = 'Ultracodeofftabtotoggle←/→toadjust·stousethissessiononly·entertosave·esctocancel'
+
+  it('45 列长对话切到默认档，标题随折行变化下移而底栏未重绘，仍能提交本次会话', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + high + narrowKeys)
+    send('effortLeft')
+    chat.output('extensivetestinganddocumentation' + narrowBorder + 'Effort' + medium)
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[D', 's'])
+    chat.output(confirm(false))
+    send('confirmSwitch')
+    expect(written.slice(2)).toEqual(['\x1b[D', 's', '1'])
+  })
+
+  it('窄屏从默认档移回高，只有新的标题、档位和折行费用说明', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + medium + narrowKeys)
+    send('effortRight')
+    chat.output(narrowBorder + 'Effort' + high)
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[C', 's'])
+  })
+
+  it('从超高连续降到中，高档复用一侧尖括号，默认档复用底栏', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + high.replace('high', 'xhigh') + narrowKeys)
+    send('effortLeft')
+    chat.output('high›')
+    send('effortLeft')
+    chat.output(narrowBorder + 'Effort' + medium)
+    send('effortSession')
+    expect(written.slice(2)).toEqual(['\x1b[D', '\x1b[D', 's'])
+  })
+
+  it('未核对初始菜单时只收到标题、档位和说明不能保存', () => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(narrowBorder + 'Effort' + medium)
+    expect(() => send('effortSession')).toThrow()
+    expect(written).toHaveLength(2)
+  })
+
+  it.each([medium + '❯1.Yes', medium + 'Allow access?', '‹medium›', high, '‹low›Thedefaulteffortforthismodel'])(
+    '无底栏的重绘必须与上一步方向和说明相符 %s', (frame) => {
+      const { chat, send, written } = setup('/effort')
+      chat.output(narrowBorder + 'Effort' + high + narrowKeys)
+      send('effortLeft')
+      chat.output(narrowBorder + 'Effort' + frame)
+      expect(() => send('effortSession')).toThrow()
+      expect(written).toHaveLength(3)
+    },
+  )
+
   it('每步只写固定按键，等待局部重绘，强度只保存本次会话，再次确认需要对应提示', () => {
     const { chat, send, written } = setup('/effort')
     expect(() => send('effortLeft')).toThrow()
@@ -338,53 +411,29 @@ it('仅允许空闲主会话打开 /rewind，拒绝附加选择、二次提交�
   expect(written).toEqual(['\x1b[200~/rewind\x1b[201~', '\r'])
 })
 
-it('聊天点选审批只在阻塞 Hook 下写入一个编号键，版本过期或非阻塞时拒绝', () => {
-  const chat = new ClaudeTerminalChat()
-  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
-  chat.hook({ name: 'SessionStart', sessionId })
-  chat.hook({ name: 'PermissionRequest', sessionId })
-  const written: string[] = []
-  const blocked: TermAgentStatus = { source: 'hook', state: 'blocked', kind: 'permission' }
-  const choose = (text: string, status: TermAgentStatus = blocked, revision = chat.revision) => chat.input(parseChatInput({
-    termId: 'term-1', sessionId, action: 'choose', sendId: 'pick', revision, text,
-  }), status, (bytes) => written.push(bytes.toString()))
-  expect(() => choose('2', { source: 'hook', state: 'working' })).toThrow()
-  expect(() => choose('2', { source: 'output', state: 'blocked', kind: 'permission' })).toThrow()
-  expect(() => choose('0')).toThrow()
-  expect(() => choose('12')).toThrow()
-  expect(() => choose('\r')).toThrow()
-  const stale = chat.revision
-  choose('2')
-  expect(written).toEqual(['2'])
-  expect(() => choose('1', blocked, stale)).toThrow()
-  expect(written).toEqual(['2'])
+it('临时提问受版本、单行正文和主会话 Hook 约束，只有发起方能关闭当前面板一次', () => {
+  const question = '/btw 什么季节？'
+  expect(() => setup(question)).toThrow()
+  for (const bad of ['/btw', '/btw  ', '/btw /login', '/btw !pwd', '/btw ok\n/rewind', '/btw hi\u2028there', '/btw ' + 'a'.repeat(2049)]) {
+    expect(() => setup(bad, false, true)).toThrow()
+  }
+  const { chat, send, written } = setup(question, false, true)
+  expect(() => send('cancelPicker')).toThrow()
+  chat.output('▔'.repeat(32) + '\r\n  /btw 什么季节？\r\n    春天\r\n  c to copy · f to fork · esc to close')
+  expect(() => send('cancelPicker', { sendId: 'other' })).toThrow()
+  expect(() => send('cancelPicker', {}, { source: 'hook', state: 'blocked', kind: 'permission' })).toThrow()
+  expect(() => send('confirmSwitch')).toThrow()
+  send('cancelPicker')
+  expect(() => send('cancelPicker')).toThrow()
+  expect(() => send('command', { text: question }, { source: 'output', state: 'done' })).toThrow()
+  expect(written).toEqual(['\x1b[200~' + question + '\x1b[201~', '\r', '\x1b'])
 })
 
-it('审批或提问暂时收回排队标识，处理后同一轮继续时恢复原标识', () => {
-  const chat = new ClaudeTerminalChat()
-  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
-  const working: TermAgentStatus = { source: 'hook', state: 'working' }
-  chat.hook({ name: 'SessionStart', sessionId })
-  chat.hook({ name: 'UserPromptSubmit', sessionId })
-  const first = chat.queueBinding(working)
-  expect(first).toBeTruthy()
-  chat.hook({ name: 'PermissionRequest', sessionId, toolName: 'Bash' })
-  expect(chat.queueBinding(working)).toBeUndefined()
-  chat.hook({ name: 'Notification', sessionId, notificationType: 'permission_prompt' })
-  expect(chat.queueBinding(working)).toBeUndefined()
-  chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Bash' })
-  const reopened = chat.queueBinding(working)
-  expect(reopened).toBe(first)
-  chat.hook({ name: 'PreToolUse', sessionId, toolName: 'Read' })
-  expect(chat.queueBinding(working)).toBe(reopened)
-  // 没有审批时被接管不恢复。
+it('临时提问被接管或遇到其他菜单时禁止关闭', () => {
+  const { chat, send } = setup('/btw 问题', false, true)
+  chat.output('▔▔▔▔ /btw 问题 ❯ 1. Yes 2. No esc to close')
+  expect(() => send('cancelPicker')).toThrow()
+  chat.output('▔▔▔▔ /btw 问题 esc to close')
   chat.takeOver()
-  chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Read' })
-  expect(chat.queueBinding(working)).toBeUndefined()
-  // 审批后未再调用工具就正常结束，同样恢复原标识，排队消息照常在本轮结束后发送。
-  chat.hook({ name: 'UserPromptSubmit', sessionId })
-  const third = chat.queueBinding(working)
-  chat.hook({ name: 'PermissionRequest', sessionId, toolName: 'Bash' })
-  chat.hook({ name: 'Stop', sessionId })
-  expect(chat.queueBinding({ source: 'hook', state: 'done' })).toBe(third)
+  expect(() => send('cancelPicker')).toThrow()
 })

@@ -21,6 +21,28 @@ it('电脑和手机同时操作原队列，只有一个版本可领取，发送�
   expect(queue.change({ ...binding, action: 'complete', version: sending.version }, 5).items).toEqual([])
 })
 
+it.each([false, true])('领取单条消息也锁住自动发送，完成只删除选中的一条，迟到回执=%s', (late) => {
+  const queue = new TerminalChatQueue()
+  const first = { text: '第一条', images: [] }
+  const third = { text: '第三条', images: [] }
+  const rows = [first, items[0]!, third]
+  const next = queue.change({ ...binding, version: queue.read(sessionId, 0).version, action: 'replace', items: rows }, 1)
+  expect(next.itemDelivery).toBe(true)
+  expect(() => parseQueue({ ...binding, version: next.version, action: 'claimItem', index: -1 })).toThrow()
+  expect(() => queue.change({ ...binding, version: next.version, action: 'claimItem', index: 3 }, 2)).toThrow()
+  const claim = queue.change(parseQueue({ ...binding, version: next.version, action: 'claimItem', index: 1 }), 2)
+  expect(() => queue.change({ ...binding, version: claim.version, action: 'claim' }, 3)).toThrow()
+  expect(() => queue.change({ ...binding, version: claim.version, action: 'replace', items: [first] }, 3)).toThrow()
+  if (late) {
+    const expired = queue.read(sessionId, 130_000)
+    expect(expired).toMatchObject({ items: rows, unverified: true })
+    queue.change({ ...binding, version: expired.version, action: 'replace', items: rows }, 130_001)
+  }
+  const result = queue.change({ ...binding, version: claim.version, action: 'complete' }, late ? 130_002 : 4)
+  expect(result.items).toEqual([first, third])
+  expect(result.unverified).toBeUndefined()
+})
+
 it('客户端失联后解锁保留原文并标记待核对，不能直接再领取，切换会话看不到旧内容', () => {
   const queue = new TerminalChatQueue()
   const next = queue.change({ ...binding, version: queue.read(sessionId, 0).version, action: 'replace', items }, 1)
@@ -63,17 +85,4 @@ it.each([
   { text: 'x', images: [resolve('file.txt')] }, { text: 'x', images: Array(51).fill(resolve('x.png')) },
 ])('共享队列拒绝命令、空消息和无效图片 %#', (item) => {
   expect(() => parseQueue({ ...binding, action: 'replace', version: sessionId, items: [item] })).toThrow()
-})
-
-it('技能调用可单独排队，送达前几条后其余保留', () => {
-  expect(() => parseQueue({ ...binding, action: 'replace', version: sessionId,
-    items: [{ text: '/agent-cli-x 更新', images: [resolve('x.png')] }] })).toThrow()
-  expect(() => parseQueue({ ...binding, action: 'complete', version: sessionId, count: 0 })).toThrow()
-  const queue = new TerminalChatQueue()
-  const rows = [{ text: '/agent-cli-x 更新关联服务器', images: [] }, { text: '再检查', images: [] }]
-  const next = queue.change(parseQueue({ ...binding, action: 'replace', version: queue.read(sessionId, 0).version, items: rows }), 0)
-  const claim = queue.change(parseQueue({ ...binding, action: 'claim', version: next.version }), 1)
-  const done = queue.change(parseQueue({ ...binding, action: 'complete', version: claim.version, count: 1 }), 2)
-  expect(done).toMatchObject({ items: [rows[1]] })
-  expect(done.busy).toBeUndefined()
 })

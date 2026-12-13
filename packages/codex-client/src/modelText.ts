@@ -47,6 +47,7 @@ const EFFORT_LABELS: Record<string, string> = {
   none: getLocale() === 'en' ? 'Off' : '关闭',
   // i18n-ignore: 同上
   off: getLocale() === 'en' ? 'Off' : '关闭',
+  auto: t('自动'),
   minimal: t('最低'),
   low: t('低'),
   medium: t('中'),

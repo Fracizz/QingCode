@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { GatewayClient, setGateway } from '../client'
 import { useApp, type AppState } from '../store'
+import { closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
 import { closeTopSheet } from '../workspace'
 import { NewSessionButton } from './NewSessionButton'
 
@@ -61,6 +62,23 @@ function setupPicker(openLocalDraft = vi.fn<AppState['openLocalDraft']>(), onCre
     },
   }
 }
+
+it('从新对话打开 Claude 终端聊天时标记来源', async () => {
+  const { render, open, cleanup } = setupPicker(undefined, undefined, { claude: { status: 'apiKey' } })
+  try {
+    await render()
+    await open()
+    await act(() => useApp.setState({ agentSettings: {
+      defaultAgent: 'claude', agentTerminals: true, agents: { local: { claude: { enabled: true, terminalView: 'chat' } } },
+    } }))
+    const button = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent?.includes('Claude'))!
+    await act(() => button.click())
+    expect(useTerminalLaunch.getState().request?.launch).toEqual({ kind: 'claude', newChat: true })
+  } finally {
+    closeTerminalLaunch()
+    await cleanup()
+  }
+})
 
 it('直接显示配对电脑的认证状态，打开弹层无需目标探测', async () => {
   const { render, open, rpc, cleanup } = setupPicker(undefined, undefined, {

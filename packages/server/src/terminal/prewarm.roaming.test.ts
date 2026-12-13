@@ -198,6 +198,16 @@ afterEach(() => {
 })
 
 describe('TerminalManager 跨项目预热', () => {
+  it('冷启动后仅保留新对话入口标记，普通终端只提供聊天能力', async () => {
+    const m = makeManager()
+    const chat = await m.open(req({ agent: { kind: 'claude', newChat: true } }), makeCtx())
+    const terminal = await m.open(req(), makeCtx())
+    expect(chat.agent?.newChat).toBe(true)
+    expect(terminal.terminalChat).toBe(true)
+    expect(terminal.agent?.newChat).toBeUndefined()
+    expect(m.list().terminals.filter((item) => item.agent?.newChat).map((item) => item.termId)).toEqual([chat.termId])
+  })
+
   it('Windows 连接先预热，首次选项目复用同一进程，状态栏刷新不延长已确认的输入等待', async () => {
     const { channel, handlers } = fakeHooks(true)
     const m = makeManager(channel, undefined, true)
@@ -216,10 +226,13 @@ describe('TerminalManager 跨项目预热', () => {
     await advance(0)
     expect(ptys).toHaveLength(1)
     warm.onSubmit = () => MOVED_A
-    const opened = m.open(req({ cwd: '/a' }), makeCtx())
+    const opened = m.open(req({ cwd: '/a', agent: { kind: 'claude', newChat: true } }), makeCtx())
     expect(warm.written).toEqual(['/cd /a'])
     await advance(ROAMING_SUBMIT_DELAY_MS)
-    expect(await opened).toMatchObject({ prewarmed: true, agent: { sessionId } })
+    expect(await opened).toMatchObject({ prewarmed: true, agent: { sessionId, newChat: true } })
+    expect(m.list().terminals[0]?.agent?.newChat).toBe(true)
+    handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId: 'existing' })
+    expect(m.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'existing' })
   })
 
   it('ConPTY 未收到会话确认时仍等待输出静止，不向刷新中的界面发送命令', async () => {

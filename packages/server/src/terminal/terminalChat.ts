@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalChatSkill, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
+import { ClaudeDecision } from './claudeDecision'
 import { CommandPicker, isPickerAction } from './commandPicker'
 import { parseTermId, termError, MAX_WRITE_BYTES } from './logic'
 
@@ -35,21 +36,26 @@ export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParam
 
 export function parseChatInput(p: Record<string, unknown>): TerminalChatInputParams {
   const binding = parseChatRead(p)
-  const { action, revision, sendId, text } = p
+  const { action, revision, sendId, text, decisionSeq } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && action !== 'choose' && !isPickerAction(action)) ||
+      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
+  if (action === 'respond') {
+    if (typeof decisionSeq !== 'number' || !Number.isSafeInteger(decisionSeq) || decisionSeq <= 0) invalid()
+    return { ...binding, action, revision, sendId, text, decisionSeq }
+  }
   return { ...binding, action, revision, sendId, text }
 }
 
-function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean): Buffer {
+function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
   if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
   if (action === 'submit') return Buffer.from('\r')
   const body = text?.replace(/\r\n?/g, '\n')
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
   if (action === 'command') {
-    if (!isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker)) invalid()
+    if (!(sideQuestion && isTerminalSideQuestion(body)) &&
+        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus)) invalid()
   } else if (action === 'image') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && /^[\s\p{Cf}]*[!/]/u.test(body)) invalid()
@@ -67,28 +73,27 @@ export class ClaudeTerminalChat {
   private steering = false
   private steerExpires = 0
   private queueTurn?: string
-  private queueFinished = false
   /** 本轮因审批或提问暂时收回的排队标识；处理完后同一轮继续时原样恢复，已排队的消息接着在本轮结束后发送。 */
   private reopenTurn?: string
+  private queueFinished = false
   private pending?: string
   confirmed?: string
   private fastMode: { enabled?: boolean; at: number } = { at: Date.now() }
   private effort: { level?: string; at: number } = { at: Date.now() }
+  effortRevision = 0
   private model?: { id: string; at: number }
   ended = false
   private tail = ''
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
-  private command?: 'speed' | 'effort' | 'modelConfirm' | 'rewind' | 'skill' | 'other'
+  private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
-  /** 启动时经 `--effort` 传入的档位，只用于本次启动的首个会话。 */
-  private launchEffort?: string
-
-  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false, effort?: string) {
-    this.launchEffort = effort
-    if (effort) this.effort = { level: effort, at: Date.now() }
+  readonly decision?: ClaudeDecision
+  constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false,
+    readonly sideQuestion = false, decisions = false, readonly effortStatus = false) {
+    if (decisions) this.decision = new ClaudeDecision()
   }
 
   // 仅由管理器传入本次绑定目录扫描结果，不能信任客户端传入的技能名、路径或目录。
@@ -103,13 +108,23 @@ export class ClaudeTerminalChat {
 
   // 恢复旧会话时，历史回复不能盖过 SessionStart。翻页和另一端滞后的增量也不能回退模型。
   currentModel(reported?: { id: string; at: number }): string | undefined {
-    if (reported && (!this.model || reported.at >= this.model.at)) this.model = reported
+    if (reported && (!this.model || reported.at >= this.model.at)) {
+      if (this.model && reported.id !== this.model.id && reported.at > this.effort.at) this.setEffort(undefined, reported.at)
+      this.model = reported
+    }
     return this.model?.id
+  }
+
+  private setEffort(level?: string, at = Date.now()): void {
+    // 同一条命令回执可能被多个客户端重复读到。接管则始终要让旧屏幕读数失效。
+    if (level && level === this.effort.level && at === this.effort.at) return
+    this.effort = { level, at }
+    this.effortRevision++
   }
 
   // 会话级设置不能由历史页或上次启动的回执恢复。手动接管后等下一条明确回执。
   currentEffort(reported?: { level: string; at: number }): string | undefined {
-    if (reported && reported.at >= this.effort.at) this.effort = reported
+    if (reported && reported.at >= this.effort.at) this.setEffort(reported.level, reported.at)
     return this.effort.level
   }
 
@@ -119,8 +134,9 @@ export class ClaudeTerminalChat {
   }
 
   takeOver(): void {
+    this.decision?.reset()
     this.fastMode = { at: Date.now() }
-    this.effort = { at: Date.now() }
+    this.setEffort()
     this.invalidate()
   }
 
@@ -175,11 +191,15 @@ export class ClaudeTerminalChat {
     this.tail = combined.slice(1 - marker.length)
     if (this.picker?.expired) this.picker = undefined
     this.picker?.observe(text)
+    this.decision?.observe(text)
     return text
   }
 
   hook(event: ClaudeHookEvent): void {
     this.releaseStaleSteer()
+    if ((event.sessionId && event.sessionId !== this.confirmed) ||
+        (event.agentId && (event.name === 'PermissionRequest' || event.toolName === 'AskUserQuestion'))) this.decision?.reset()
+    else this.decision?.hook(event)
     // 子任务也可能向用户提问。即使两次客户端轮询之间已处理完，也不能接着代发。
     const decision = event.name === 'PermissionRequest' || event.name === 'Elicitation' ||
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
@@ -189,6 +209,9 @@ export class ClaudeTerminalChat {
       this.invalidate()
     }
     if (this.ended || event.agentId) return
+    // 引导和插入时也会收到当前轮实际使用的档位，先于输入状态的提前返回处理。
+    if (event.effort && event.sessionId && event.sessionId === this.confirmed &&
+        event.name !== 'SessionStart' && event.name !== 'SessionEnd') this.setEffort(event.effort)
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
        event.name === 'Notification' || event.name === 'Stop')
@@ -198,7 +221,7 @@ export class ClaudeTerminalChat {
     // 运行中引导的正文被 CLI 收下时可能补发提交 Hook，这仍是原轮的延续，排队消息继续等本轮结束。
     const steered = event.name === 'UserPromptSubmit' && !this.pending && !!this.steerId && !!this.queueTurn &&
       !this.queueFinished && !!event.sessionId && event.sessionId === this.confirmed
-    const turn = reopened ? this.reopenTurn : steered ? this.queueTurn : sameTurn ? this.queueTurn : undefined
+    const turn = reopened ? this.reopenTurn : sameTurn || steered ? this.queueTurn : undefined
     if (reopened || event.name === 'UserPromptSubmit' || event.name === 'Stop' ||
         event.name === 'SessionStart' || event.name === 'SessionEnd') this.reopenTurn = undefined
     // Esc 中断工具后会先收到工具结束事件，身份保留到确认空闲。引导只能在原轮继续。
@@ -208,9 +231,7 @@ export class ClaudeTerminalChat {
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.fastMode = { at: Date.now() }
-      // 首次确认会话时沿用启动参数里的强度；之后的新会话（/clear、/resume）等下一条明确回执。
-      const launched = this.launchEffort && !this.confirmed && event.name !== 'SessionEnd' ? this.launchEffort : undefined
-      this.effort = launched ? { level: launched, at: Date.now() } : { at: Date.now() }
+      this.setEffort()
     }
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
@@ -219,10 +240,7 @@ export class ClaudeTerminalChat {
       this.confirmed = undefined
       if (event.reason !== 'clear' && event.reason !== 'resume') this.ended = true
     }
-    if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') {
-      this.confirmed = event.sessionId
-      if (event.sessionId) this.launchEffort = undefined
-    }
+    if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
     if (event.name === 'UserPromptSubmit') this.submitted = this.pending ?? this.steerId
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
     this.invalidate()
@@ -231,9 +249,18 @@ export class ClaudeTerminalChat {
     this.queueTurn = steered ? turn : event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
   }
 
-  input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void): TerminalChatInputResult {
+  input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void, seq?: number) {
+    if (p.action === 'respond') {
+      const gate = seq && this.decision?.current(status, seq)
+      if (!gate || this.ended || this.confirmed !== p.sessionId || !this.acceptsNewInput || p.revision !== this.revision) invalid()
+      const bytes = this.decision?.consume(p, gate)
+      if (!bytes) invalid()
+      this.invalidate()
+      const revision = this.revision
+      write(bytes)
+      return { revision }
+    }
     this.releaseStaleSteer()
-    if (p.action === 'choose') return this.choose(p, status, write)
     const insert = p.action === 'insert'
     const stop = p.action === 'stop' || insert
     const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
@@ -269,11 +296,13 @@ export class ClaudeTerminalChat {
     } else {
       const speed = (p.action === 'command' && p.text?.startsWith('/fast ')) || this.command === 'speed'
       const rewind = (p.action === 'command' && p.text === '/rewind') || this.command === 'rewind'
-      if ((speed || rewind) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
-      bytes = inputBytes(p, this.fastModeCommand)
+      const side = (p.action === 'command' && p.text?.startsWith('/btw ')) || this.command === 'sideQuestion'
+      const effortStatus = (p.action === 'command' && p.text === '/effort status') || this.command === 'effortStatus'
+      if ((speed || rewind || side || effortStatus) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
+      bytes = inputBytes(p, this.fastModeCommand, this.sideQuestion, this.effortStatus)
       // 切模型也可能关闭或恢复快速模式，不能沿用上一次回执。
       if (p.action === 'submit' && (speed || this.command === 'modelConfirm')) this.fastMode = { at: Date.now() }
-      this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort')
+      this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' || this.command === 'sideQuestion')
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
     if (!steer) this.queueTurn = undefined
@@ -287,6 +316,8 @@ export class ClaudeTerminalChat {
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) this.pending = p.sendId
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
+      : p.text === '/effort status' ? 'effortStatus'
+      : p.text?.startsWith('/btw ') ? 'sideQuestion'
       : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : 'other'
     const revision = this.revision
     try {
@@ -296,19 +327,5 @@ export class ClaudeTerminalChat {
       throw error
     }
     return (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
-  }
-
-  /**
-   * 用户在聊天里点选审批或提问面板的选项：只在 Hook 确认的阻塞状态、原会话和最新输入版本下写入一个编号键。
-   * 每次点选只写一键，不自动选择、不连发；拒绝选项同样可点（R7 只禁止自动代答）。
-   */
-  private choose(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void): TerminalChatInputResult {
-    if (!AGENT_CAPABILITIES.claude.terminalChatApprovals || this.ended || this.confirmed !== p.sessionId ||
-      this.revision !== p.revision || this.owner || !status || status.source !== 'hook' || status.state !== 'blocked' ||
-      (status.kind !== 'permission' && status.kind !== 'question') || !/^[1-9]$/u.test(p.text ?? '')) invalid()
-    this.revision = randomUUID()
-    const revision = this.revision
-    write(Buffer.from(p.text!, 'utf8'))
-    return { revision }
   }
 }

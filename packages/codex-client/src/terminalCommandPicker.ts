@@ -86,14 +86,30 @@ export function terminalScreenEffort(lines: string[], purpose: 'display' | 'conf
 }
 
 /** 只用最后一次命令紧接的回显，不能用别名或选择动作推断实际生效值。 */
-export function terminalCommandResult(lines: string[], command: string): string | undefined {
+function commandOutput(lines: string[], command: string): string | undefined {
   const start = lines.findLastIndex((line) => line.trim().startsWith('❯') && line.trim() !== '❯')
   if (start < 0 || lines[start]!.trim().slice(1).trim() !== command) return
   const end = lines.findIndex((line, i) => i > start && /^─{8,}$/u.test(line.trim()))
   if (end < 0) return
-  const result = compact(lines.slice(start + 1, end))
-  if (command === '/effort') return /^⎿ Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(result)?.[1]
+  return compact(lines.slice(start + 1, end))
+}
+
+export function terminalEffortResult(lines: string[]): string | undefined {
+  const result = commandOutput(lines, '/effort') ?? ''
+  return /^⎿ Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(result)?.[1]
+}
+
+export function terminalEffortStatus(lines: string[]): string | undefined {
+  const result = commandOutput(lines, '/effort status') ?? ''
+  const explicit = /^⎿ (?:Current effort level|Effort level): (low|medium|high|xhigh|max)(?: \(.+\))?$/u.exec(result)
+  if (explicit) return explicit[1]
+  const automatic = /^⎿ Effort level: auto(?: \(currently (low|medium|high|xhigh|max)\))?$/u.exec(result)
+  if (automatic) return automatic[1] ?? 'auto'
+}
+
+export function terminalModelResult(lines: string[], command: string): { model: string; changed: boolean } | undefined {
+  const result = commandOutput(lines, command) ?? ''
   // 长 ID 在手机上可能被拆成两行。无法确认完整名称时不展示截断的前缀。
-  const id = /^⎿ (?:Set model to|Kept model as) (.+?)(?: and saved as your default for new sessions)?$/u.exec(result)?.[1]
-  if (id && isTerminalModelLabel(id)) return id
+  const [, action, model] = /^⎿ (Set model to|Kept model as) (.+?)(?: and saved as your default for new sessions)?$/u.exec(result) ?? []
+  if (model && isTerminalModelLabel(model)) return { model, changed: action === 'Set model to' }
 }

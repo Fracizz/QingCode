@@ -425,6 +425,8 @@ export class TerminalManager {
     }
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
+    // 旧版 CLI 或丢失提交事件时，用已确认属于当前会话的用户记录兜底。
+    if (term.agent?.newChat && page.entries.some((entry) => entry.kind === 'user')) this.finishNewChat(term)
     if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0
     if (skills) chat.bindSkills(skills)
     let watching = false
@@ -441,13 +443,15 @@ export class TerminalManager {
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
     return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),
-      model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
+      model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
-      ...(AGENT_CAPABILITIES.claude.terminalChatApprovals ? { panelChoices: true as const } : {}),
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
+      ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
-      rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker,
+      rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
+      decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
+      ...(term.agent?.newChat ? { newChat: true as const } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),
@@ -459,8 +463,19 @@ export class TerminalManager {
   chatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
-    // 审批与提问面板只接受用户在聊天里的显式点选，其余输入仍需等面板关闭。
-    if (term.program.root?.state === 'blocked' && params.action !== 'choose') {
+    if (params.action === 'respond') {
+      // 同步刷出未下发的输出。任一端已操作、菜单改画或 CLI 正在登录时都不能消费旧卡片。
+      this.flush(term)
+      const root = term.program.root
+      const status = this.status(term)
+      if (root?.state === 'blocked' && (root.kind === 'auth' || (root.kind && root.kind !== status?.kind && status?.state === 'blocked'))) {
+        throw termError('params', '终端面板已变化，请重新查看')
+      }
+      const result = chat.input(params, status, (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+      this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
+      return result
+    }
+    if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
     return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))
@@ -583,6 +598,7 @@ export class TerminalManager {
     const versionProbe = agent?.kind === 'claude' ? this.claudeVersion : this.piVersion
     const version = namedFork || (agent?.kind === 'claude' && this.claudeHooks)
       ? await versionProbe(executable).catch(() => undefined) : undefined
+    const effortStatusSince = AGENT_CAPABILITIES.claude.terminalEffortStatusSince
     // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
     let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
@@ -658,7 +674,9 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
         // 运行中发送采用具备原生队列操作的 CLI 版本，版本未知只提供本地排队。
         claudeVersionReaches(version, '2.1.275') === true,
-        plan?.effort,
+        AGENT_CAPABILITIES.claude.terminalSideQuestion && claudeVersionReaches(version, '2.1.331') === true,
+        AGENT_CAPABILITIES.claude.terminalChatDecisions && claudeVersionReaches(version, '2.1.331') === true,
+        !!effortStatusSince && claudeVersionReaches(version, effortStatusSince) === true,
       ) } : {}),
       hookLease,
       statusKey: '',
@@ -669,7 +687,7 @@ export class TerminalManager {
     if (startup) this.onClaudeHook(term, startup)
     term.statusKey = statusKey(this.status(term))
     // 隐藏终端不进 terminals 表：term.list 看不到，也不能按 id attach/write。
-    if (!term.hidden) this.register(term)
+    if (!term.hidden) this.register(term, req.agent)
     proc.onData((chunk) => this.onData(term, chunk))
     proc.onExit((exit) => this.onExit(term, exit))
     return term
@@ -765,7 +783,17 @@ export class TerminalManager {
     // /clear、/resume 结束了当前会话：新 id 由随后的 SessionStart（或旧版 CLI 的下一次提交）带来。
     if (event.name === 'SessionEnd' && (event.reason === 'clear' || event.reason === 'resume') && id === term.agent?.sessionId) term.sessionStale = true
     if (!event.agentId && event.name !== 'SessionEnd' && this.followAgentSession(term, 'claude', id)) return
-    if (changed) this.refreshStatus(term)
+    if (term.agent?.newChat && !event.agentId && id === term.agent.sessionId &&
+      (event.name === 'UserPromptSubmit' || event.name === 'SessionEnd' ||
+        (event.name === 'SessionStart' && event.source === 'resume'))) {
+      this.finishNewChat(term)
+    } else if (changed) this.refreshStatus(term)
+  }
+
+  /** 首发后终端只提供状态和接回入口。即使状态没变，也要通知已连接的客户端移除占位。 */
+  private finishNewChat(term: Terminal): void {
+    delete term.agent?.newChat
+    this.refreshStatus(term, true)
   }
 
   /**
@@ -790,9 +818,7 @@ export class TerminalManager {
     term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
-    const status = this.status(term)
-    term.statusKey = statusKey(status)
-    if (!term.hidden) this.emitActivity(term, status, true)
+    this.refreshStatus(term, true)
     return true
   }
 
@@ -817,13 +843,13 @@ export class TerminalManager {
     })
   }
 
-  /** state/kind/msg/source 任一变化才发 term.activity；隐藏终端只同步键，不对外发。 */
-  private refreshStatus(term: Terminal): void {
+  /** 状态或会话信息变化时才发 term.activity，隐藏终端只同步键。 */
+  private refreshStatus(term: Terminal, withAgent = false): void {
     const status = this.status(term)
     const key = statusKey(status)
-    if (key === term.statusKey) return
+    if (!withAgent && key === term.statusKey) return
     term.statusKey = key
-    if (!term.hidden) this.emitActivity(term, status)
+    if (!term.hidden) this.emitActivity(term, status, withAgent)
   }
 
   private flush(term: Terminal): void {
@@ -951,7 +977,9 @@ export class TerminalManager {
   }
 
   /** 终端对外可见：进入列表，空闲计时从此刻开始。 */
-  private register(term: Terminal): void {
+  private register(term: Terminal, launch: OpenRequest['agent']): void {
+    // 预热时还不知道用户从哪里打开，领取后与冷启动统一标记。切换会话时随 agent 一起清掉。
+    if (launch?.newChat && !launch.from && term.agent) term.agent.newChat = true
     term.lastActiveAt = this.now()
     this.terminals.set(term.id, term)
     if (term.agent) this.ensureHibernateTimer()
@@ -1392,7 +1420,7 @@ export class TerminalManager {
       // Codex 终端转对话按启动时间匹配会话；领取时刻才是用户可见的启动时间。
       term.startedAt = this.now()
       term.prewarmed = true
-      this.register(term)
+      this.register(term, req.agent)
       // 声明仍有效时立即异步补一个同规格条目。
       if (this.hasValidDeclaration(key)) {
         this.startPrewarm(this.createPrewarmEntry(key, { spec, ...(entry.agent ? { agent: entry.agent } : {}) }, entry.cwd))
@@ -1525,7 +1553,7 @@ export class TerminalManager {
       term.rows = req.rows
       term.startedAt = this.now()
       term.prewarmed = true
-      this.register(term)
+      this.register(term, req.agent)
       return term
     }
     if (term.proc) {

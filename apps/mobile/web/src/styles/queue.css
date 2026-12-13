@@ -3,6 +3,46 @@
   background: color-mix(in srgb, var(--color-qn-warn) 6%, var(--color-qn-card));
 }
 
+.qn-card.qn-approval-compact {
+  padding: 8px 10px 2px;
+}
+
+.qn-pre.qn-compact-approval-body {
+  margin-block-end: 6px;
+  overflow: hidden;
+  padding: 6px 8px;
+}
+
+.qn-compact-approval-detail {
+  max-block-size: 72px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.qn-compact-approval-detail[data-expanded="true"] {
+  max-block-size: min(34dvh, 15rem);
+  overflow: auto;
+}
+
+.qn-compact-approval-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 2px;
+}
+
+.qn-compact-approval-footer .qn-button {
+  font-size: 12px;
+}
+
+.qn-approval-compact button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* 自由回答与选项用不同底色区分，点按时填充轻微提亮。 */
 .qn-input.qn-answer-field {
   border: 0;

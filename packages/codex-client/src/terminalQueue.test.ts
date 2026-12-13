@@ -1,16 +1,20 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { TerminalQueueParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { ChatQueue, isQueueMessage, nextQueueBatch } from './terminalQueue'
+import { ChatQueue } from './terminalQueue'
 import type { TerminalChatState } from './terminalChat'
 
 const binding = { termId: 'term', sessionId: 'session' }
-function pair() {
+function pair(itemDelivery?: true) {
   let next = 1
-  let snapshot: TerminalQueueSnapshot = { version: 'v1', items: [] }
+  let snapshot: TerminalQueueSnapshot = { version: 'v1', items: [], itemDelivery }
+  let claimed: number | undefined
   const queue = vi.fn(async (p: TerminalQueueParams) => {
-    if (p.version !== snapshot.version) throw new Error('stale')
-    const items = p.action === 'replace' ? p.items : p.action === 'complete' ? snapshot.items.slice(p.count ?? Infinity) : snapshot.items
-    snapshot = { version: 'v' + ++next, items, busy: p.action === 'claim' }
+    const finishing = p.action === 'complete' || p.action === 'release'
+    if (p.version !== snapshot.version || !!snapshot.busy !== finishing) throw new Error('stale or busy')
+    const items = p.action === 'replace' ? p.items : p.action === 'complete'
+      ? (claimed === undefined ? [] : snapshot.items.filter((_, i) => i !== claimed)) : snapshot.items
+    claimed = p.action === 'claimItem' ? p.index : undefined
+    snapshot = { version: 'v' + ++next, items, itemDelivery, busy: p.action === 'claim' || p.action === 'claimItem' }
     return snapshot
   })
   function client() {
@@ -26,6 +30,44 @@ function pair() {
 }
 
 describe('终端聊天双端排队', () => {
+  it('插入选中的图文，迟到回执不删除邻近条目，期间另一端不能领取', async () => {
+    const { a, b, queue } = pair(true)
+    const text = '相同正文 [image.png]'
+    await a.q.add(text, [], 'turn')
+    await a.q.add(text, ['/test/image.png'], 'turn')
+    b.sync()
+    const submit = vi.fn()
+    expect(b.q.sendItem(1, b.q.version, 'steer', submit)).toBe(false)
+    expect(b.q.sendItem(1, 'stale', 'insert', submit)).toBe(false)
+    expect(submit).not.toHaveBeenCalled()
+    let late!: () => void
+    const insert = vi.fn<Parameters<ChatQueue['send']>[0]>(async (_, options) => {
+      options.onAttempt()
+      late = options.onLateConfirmation
+      return false
+    })
+    expect(await b.q.sendItem(1, b.q.version, 'insert', insert)).toBe(false)
+    expect(insert).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('1. [image.png]'), expect.objectContaining({ images: ['/test/image.png'] }))
+    a.sync()
+    expect(await a.q.send(submit)).toBe(false)
+    late()
+    await vi.waitFor(() => expect(b.state.queueItems).toEqual([{ text, images: [] }]))
+    expect(b.state).toMatchObject({ queuePaused: true, queueBusy: false, queueUnverified: false })
+    expect(queue.mock.calls.map(([p]) => p.action)).toEqual(['replace', 'replace', 'claimItem', 'complete'])
+  })
+
+  it('旧目标共享队列只有一条时可沿用原领取，多条时不领取整队', async () => {
+    const { a, queue } = pair()
+    await a.q.add('第一条', [], 'turn')
+    await a.q.add('第二条', [], 'turn')
+    const submit = vi.fn(async () => true)
+    expect(a.q.sendItem(0, a.q.version, 'steer', submit)).toBe(false)
+    expect(submit).not.toHaveBeenCalled()
+    await a.q.remove(1)
+    expect(await a.q.sendItem(0, a.q.version, 'steer', submit)).toBe(true)
+    expect(queue.mock.calls.map(([p]) => p.action).slice(-2)).toEqual(['claim', 'complete'])
+  })
+
   it('另一端修改后旧端无法领取，重连仅恢复暂停内容，重新确认后才可发送', async () => {
     const { a, b, client } = pair()
     expect(await a.q.add('原文', [], 'turn')).toBe(true)
@@ -58,11 +100,10 @@ describe('终端聊天双端排队', () => {
     await a.q.replace([...a.state.queueItems!].reverse(), a.q.version)
     const send = vi.fn(async () => true)
     await a.q.send(send, 'turn')
-    // 与主聊天一致，每条单独发送，正文和图片一起确认。
-    expect(send).toHaveBeenCalledExactlyOnceWith('第二张 [b.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [b.png]',
-      expect.objectContaining({ images: ['/b.png'], turn: 'turn' }))
-    expect(a.delivered).toHaveBeenCalledExactlyOnceWith(['/b.png'])
-    expect(a.state.queued).toEqual(['修改 [a.png]'])
+    expect(send).toHaveBeenCalledWith('第二张 [b.png]\n\n修改 [a.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [b.png]\n2. [a.png]',
+      expect.objectContaining({ images: ['/b.png', '/a.png'], turn: 'turn' }))
+    expect(a.delivered).toHaveBeenCalledExactlyOnceWith(['/b.png', '/a.png'])
+    expect(a.state.queued).toEqual([])
   })
 
   it('编辑期间切换视图，取消也不会自动续发，过期编辑不能覆盖其他端的修改', async () => {
@@ -137,66 +178,5 @@ describe('终端聊天双端排队', () => {
     await q.replace([{ text: 'A2', images: [] }], q.version)
     expect(await q.send(again)).toBe(true)
     expect(again).toHaveBeenCalledOnce()
-  })
-
-  it('每条排队消息单独一轮，送达后剩余内容接到新一轮再发送', async () => {
-    const { a, queue } = pair()
-    expect(isQueueMessage('/agent-cli-x 更新')).toBe(true)
-    expect(isQueueMessage('/agent-cli-x 更新', ['/a.png'])).toBe(false)
-    expect(isQueueMessage('/model opus')).toBe(false)
-    expect(isQueueMessage('!ls')).toBe(false)
-    expect(nextQueueBatch([{ text: 'A', images: [] }, { text: 'B', images: [] }, { text: '/x', images: [] }])).toBe(1)
-    expect(nextQueueBatch([])).toBe(0)
-    await a.q.add('/agent-cli-x 更新', [], 'turn')
-    await a.q.add('然后检查', [], 'turn')
-    await a.q.add('并汇报', [], 'turn')
-    const send = vi.fn(async () => true)
-    expect(await a.q.send(send, 'turn')).toBe(true)
-    expect(send).toHaveBeenLastCalledWith('/agent-cli-x 更新', expect.objectContaining({ skill: true }))
-    expect(queue).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'complete', count: 1 }))
-    expect(a.state.queued).toEqual(['然后检查', '并汇报'])
-    a.q.adopt('turn', true)
-    expect(a.q.turn).toBeUndefined()
-    a.q.adopt('next', true)
-    expect(a.q.turn).toBe('next')
-    expect(a.state.queuePaused).toBe(false)
-    expect(await a.q.send(send, 'next')).toBe(true)
-    expect(send).toHaveBeenLastCalledWith('然后检查', expect.objectContaining({ skill: false }))
-    expect(a.state.queued).toEqual(['并汇报'])
-  })
-})
-
-describe('插入后其余排队接到新一轮', () => {
-  it('插入移出该条后不显示暂停，新一轮开始即接续；过期未接上才暂停', async () => {
-    const { a } = pair()
-    await a.q.add('插入这条', [], 'turn')
-    await a.q.add('其余', [], 'turn')
-    expect(a.q.handoff()).toBe(true)
-    expect(a.q.turn).toBeUndefined()
-    expect(await a.q.removeItem({ text: '插入这条', images: [] })).toBe(true)
-    expect(a.state).toMatchObject({ queued: ['其余'], queuePaused: false })
-    a.q.adopt('turn', true)
-    expect(a.q.turn).toBeUndefined()
-    a.q.adopt('next', true)
-    expect(a.q.turn).toBe('next')
-    expect(a.state.queuePaused).toBe(false)
-
-    vi.useFakeTimers()
-    try {
-      expect(a.q.handoff()).toBe(true)
-      vi.advanceTimersByTime(61_000)
-      a.q.adopt(undefined, false)
-      expect(a.state.queuePaused).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('已暂停的队列不会因插入恢复', async () => {
-    const { a } = pair()
-    await a.q.add('待确认', [], 'turn')
-    a.q.pause()
-    expect(a.q.handoff()).toBe(false)
-    expect(a.state.queuePaused).toBe(true)
   })
 })

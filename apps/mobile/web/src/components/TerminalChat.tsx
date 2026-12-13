@@ -1,52 +1,49 @@
-import { TerminalDeliveryStatus, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
+import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
-import { TooltipProvider } from '../../../../desktop/src/renderer/src/components/primitives'
-import { TerminalTaskTree } from '../../../../desktop/src/renderer/src/features/terminal/TerminalTaskTree'
-import { TerminalHistoryActions, useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
-import { MobileTaskLinks } from './MobileTaskLinks'
+import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
-import { registerBackHandler } from '../workspace'
-import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
-import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
-import { InputHistoryDialog } from './InputHistoryDialog'
+import { Composer } from './Composer'
 import {
-  isTerminalChatCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, applyMention, createTerminalChat,
-  inputHistory, inputHistoryDirection, stepInputHistory, splitDraftQuotes, type InputHistoryPosition,
-  isQueueMessage, joinDraftQuotes, mentionToken, t, terminalChatTimeline, terminalCommandNotice, terminalStatusLabel,
-  terminalPermissionModes, terminalPermissionLabel, terminalPermissionHint,
+  isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, createTerminalChat,
+  inputHistory, splitDraftQuotes, isTerminalLiveText,
+  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
+  terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
-import { ArrowDown, ArrowUp, ImagePlus, Paperclip, Settings2, SquareTerminal, Square, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Paperclip } from 'lucide-react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
-import { errorCode, friendlyError } from '../state'
-import { AccessOptionRow, AccessTrigger } from './AccessModePicker'
+import { errorCode, friendlyError, type Annotation } from '../state'
+import { AccessModePicker } from './AccessModePicker'
+import { mobileTerminalQueueControls } from './ChatQueueActions'
+import { ChatReadingArea } from './ChatReadingArea'
 import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
+import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { MessageItem, ToolGroup, WorkGroup } from './MessageItem'
-import { Button, Dialog, Loading, LoadingIcon, Note, ReplyProgress, SheetAction } from './ui'
+import { TranscriptRows } from './ChatTranscript'
+import { StatusButtons } from './StatusDock'
+import { usePendingAttention } from './pendingCards'
+import type { FileActions } from './MessageItem'
+import { Button, Loading, Note, ReplyProgress } from './ui'
 import { useChatScroll } from './useChatScroll'
-import { useFileSuggestions } from './useFileSuggestions'
-import { useTerminalCommands } from './useTerminalCommands'
-import { useTerminalDraftInput } from './useTerminalDraftInput'
 
-export type TerminalChatDraft = { text: string; images: { path: string; preview?: string }[] }
+export type TerminalChatDraft = { text: string; annotations?: Annotation[]; images: { path: string; preview?: string }[] }
 const emptyDraft: TerminalChatDraft = { text: '', images: [] }
 const emptyItems: ItemView[] = []
 
 export function TerminalChat({
-  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, draft = emptyDraft, setDraft,
-  historyScope, historyEntries, closeHistory, onTerminal, onUnsupported, onFork, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
+  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, draft = emptyDraft, setDraft,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
 }: {
+  openFind: RefObject<(() => void) | null>
   historyScope: string
-  historyEntries: readonly string[]
   closeHistory?: () => void
   desktopId: string
   project: Project
@@ -56,11 +53,13 @@ export function TerminalChat({
   ready: boolean
   terminalWritable: boolean
   readScreen: () => string[] | null
+  screenSeq: () => number
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
+  inline: boolean
+  onInline: () => void
   onTerminal: () => void
   onUnsupported: () => void
-  onFork?: () => void
   onHistoryReady: (sessionId: string | undefined) => void
   uploading: boolean
   pickImages?: () => void
@@ -75,17 +74,18 @@ export function TerminalChat({
   useEffect(() => { onHistoryReady(hasUser ? sessionId : undefined) }, [hasUser, sessionId, onHistoryReady])
   const [action, setAction] = useState<'send' | 'stop' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [caret, setCaret] = useState<number | null>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [quoteDraft, quote] = useState<string | null>(null)
   const [composing, setComposing] = useState(false)
-  const [permissionsOpen, setPermissionsOpen] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
   const actionPending = useRef(false)
-  const historyPosition = useRef<InputHistoryPosition | null>(null)
-  const [historyText, setHistoryText] = useState<string | null>(null)
   const imagePaths = draft.images.map(({ path }) => path)
   const unsupported = useRef(onUnsupported)
   unsupported.current = onUnsupported
   const view = useRef<HTMLDivElement>(null)
+  const syncChatVisibility = useEffectEvent((chat: TerminalChatController) => {
+    chat.setVisible?.(visible && ready && !document.hidden)
+  })
 
   useEffect(() => {
     let active = true
@@ -98,6 +98,7 @@ export function TerminalChat({
         throw error
       })
     const rpc: TerminalChatRpc = {
+      screenSeq,
       subscribe: (receive) => subscribeTerminalEvents(desktopId, (event) => {
         if (event.targetId === targetId && event.projectId === id) receive(event.name, event.payload)
       }),
@@ -107,19 +108,20 @@ export function TerminalChat({
     }
     const current = createTerminalChat(rpc, readScreen, (next) => { if (active) setState(next) }, { termId, sessionId })
     controller.current = current
+    syncChatVisibility(current)
     current.start()
     return () => {
       active = false
       controller.current = null
       current.dispose()
     }
-  }, [desktopId, id, targetId, termId, sessionId, readScreen])
+  }, [desktopId, id, targetId, termId, sessionId, readScreen, screenSeq])
 
   useEffect(() => {
     const current = controller.current
     if (!current) return
     // 切换视图、退到后台或断线时暂停提交，保留同一控制器的历史和滚动位置。
-    const updateVisibility = () => current.setVisible?.(visible && ready && !document.hidden)
+    const updateVisibility = () => syncChatVisibility(current)
     updateVisibility()
     document.addEventListener('visibilitychange', updateVisibility)
     return () => document.removeEventListener('visibilitychange', updateVisibility)
@@ -130,7 +132,8 @@ export function TerminalChat({
     if (!visible && focused instanceof HTMLElement && view.current?.contains(focused)) focused.blur()
   }, [visible])
 
-  const items = state?.items ?? emptyItems
+  const items = useMemo(() => terminalChatItems(state?.items ?? emptyItems, state?.submission), [state?.items, state?.submission])
+  const submittingId = terminalSubmittingId(state)
   const active = !!(state?.working || state?.blocked || info.status?.state === 'blocked')
   const timeline = useMemo(() => terminalChatTimeline(items, active), [items, active])
   const firstId = timeline[0]?.key
@@ -139,12 +142,9 @@ export function TerminalChat({
   const blocked = state?.blocked || info.status?.state === 'blocked'
   const working = state?.working === true
   const name = info.agent ? agentLabel(info.agent.kind) : undefined
-  const progress = ready && working && !blocked && !state.error && !state.loading && !state.panel && !state.preview && name
+  const progress = ready && working && !blocked && !submittingId && !state.error && !state.loading && !state.panel && !state.preview && name
     ? terminalReplyProgress(name, items, hasEarlier) : null
-  const {
-    scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError,
-    updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry,
-  } = useChatScroll({
+  const scroll = useChatScroll({
     chatKey: sessionId, timeline, historyCursor, approvalCount: blocked ? 1 : 0,
     progress, interrupted: false, turnError: state?.error ?? undefined, pendingSteerCount: 0,
     loadEarlierHistory: async (beforeApply) => {
@@ -153,35 +153,47 @@ export function TerminalChat({
       await controller.current.earlier()
     },
   })
+  const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
+  const lastSubmission = useRef<string | undefined>(undefined)
+  const submissionId = state?.submission?.item.id
+  useLayoutEffect(() => {
+    if (!visible || !submittingId || submissionId === lastSubmission.current) return
+    lastSubmission.current = submissionId
+    jumpToLatest()
+  }, [visible, submissionId, submittingId, jumpToLatest])
+  const decision = visible && ready && terminalWritable ? state?.decision : undefined
+  const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, decision?.kind === 'question')
   const canInput = visible && ready && terminalWritable && !blocked
   const history = useTerminalHistory({
     state, controller, pending: actionPending, enabled: canInput && !uploading,
     scope: JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId]),
-    onSent: jumpToLatest, onTerminal, onError: setActionError,
+    onSent: jumpToLatest, onTerminal: onInline, onError: setActionError,
   })
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
-  const sendingMessage = action === 'send' || (state?.sending && !state.permissionTarget)
-  useEffect(() => { if (!canCommand) setPermissionsOpen(false) }, [canCommand])
-  const slashDraft = draft.text.trimStart().startsWith('/') && !draft.images.length
+  const compactBlocked = working || state?.sending || state?.queueBusy || state?.queued?.length || state?.queueItems?.length || uploading || action
+    ? t('请先等待当前操作结束') : !canCommand ? t('请到终端检查提示或未发送的输入。') : null
+  const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
+  // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
+  const message = joinDraftQuotes(draft.annotations ?? [], draft.text, [])
+  const slashDraft = message.trimStart().startsWith('/') && !draft.images.length
   const loadSkills = visible && ready && slashDraft && !state?.sending
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, desktopId, id, targetId, termId, sessionId, info.agentCwd, readScreen])
-  const command = !draft.images.length && (isTerminalChatCommand(draft.text.trim(), !!state?.modelIds, !!state?.effortPicker) ||
-    isTerminalChatSkill(draft.text, state?.skills))
-  const unsupportedCommand = !command && /^[!/]/u.test(draft.text.trimStart())
-  const canSend = !unsupportedCommand && !composing && canInput && state?.writable && !action && !working && !state?.sending && !uploading && Boolean(draft.text.trim() || draft.images.length)
+  const command = !draft.images.length && (isTerminalComposerCommand(message.trim(), state) ||
+    isTerminalChatSkill(message, state?.skills))
+  const unsupportedCommand = !command && /^[!/]/u.test(message.trimStart())
+  const canSend = !unsupportedCommand && !composing && canInput && state?.writable && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
-  const commandDraft = /^[\s\p{Cf}]*[!/]/u.test(draft.text)
-  // 已识别的技能可排队，本轮结束后单独发送；其他命令需等本轮结束。
-  const queueableSkill = !imagePaths.length && isTerminalChatSkill(draft.text, state?.skills)
-  const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queuePaused &&
-    !state.sending && !action && !uploading && !composing && isQueueMessage(draft.text, imagePaths) &&
-    (!commandDraft || queueableSkill))
+  const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queueUnverified &&
+    !state.sending && !action && !uploading && !composing && isQueueMessage(message, imagePaths))
 
-  const hasDraft = Boolean(draft.text.trim() || draft.images.length)
+  const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message)
+  const canSteer = liveText && !!state?.canSteer
+  const canInsert = liveText && !!state?.canInsert
+  const hasDraft = Boolean(message.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
-  const queueBlockedHint = !hasDraft ? undefined : commandDraft && !queueableSkill
+  const queueBlockedHint = !hasDraft ? undefined : /^[\s\p{Cf}]*[!/]/u.test(message)
     ? t('命令需等本轮结束后发送。')
     : !state?.canQueue ? t('当前终端无法排队，请等本轮结束后发送。') : undefined
 
@@ -193,9 +205,10 @@ export function TerminalChat({
     if (!/^[!/]/u.test(text.trimStart())) inputHistory.record(historyScope, text, [])
   }
 
-  async function sendDuringTurn() {
+  async function sendDuringTurn(mode: 'queue' | 'steer' | 'insert') {
     const current = controller.current
     if (!current || !canInput || !working || composing || document.hidden || actionPending.current || uploading) return
+    if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return
     const clear = () => {
       if (controller.current !== current) return
       recordInput()
@@ -203,7 +216,8 @@ export function TerminalChat({
     }
     actionPending.current = true
     try {
-      const accepted = canQueue && await current.enqueue?.(draft.text, imagePaths)
+      const accepted = mode === 'queue' ? canQueue && await current.enqueue?.(message, imagePaths)
+        : await current[mode]?.(message, clear)
       if (accepted) clear()
     } finally {
       actionPending.current = false
@@ -211,52 +225,40 @@ export function TerminalChat({
   }
 
   async function submit(shortcut?: string) {
-    if (!shortcut && working) return sendDuringTurn()
+    if (!shortcut && working) return sendDuringTurn('queue')
     const current = controller.current
     if (!current || document.hidden || actionPending.current) return
     if (shortcut ? !canCommand : !canSend) return
     actionPending.current = true
     setAction('send')
     setActionError(null)
-    // 与主聊天一致：普通消息发出即清空输入框，以记录末尾的占位显示发送中；未确认送达时放回原草稿。
-    const message = !shortcut && !command
-    let delivered = false
-    if (message) {
-      setDraft(() => emptyDraft)
-      jumpToLatest()
-    }
     try {
-      const text = shortcut ?? draft.text
-      const sent = shortcut || command
-        ? await current.send(text, undefined)
-        : await current.send(text, imagePaths.length ? imagePaths : undefined, () => {
-          // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
-          if (controller.current !== current) return
-          recordInput()
-          setDraft((latest) => latest === draft ? emptyDraft : latest)
-        })
+      const text = shortcut ?? message
+      const onLateConfirmation = () => {
+        // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
+        if (controller.current !== current) return
+        recordInput()
+        setDraft((latest) => latest === draft ? emptyDraft : latest)
+      }
+      const sending = shortcut || command ? current.send(text, undefined)
+        : draft.images.some(({ preview }) => preview)
+          ? current.send(text, imagePaths, onLateConfirmation, draft.images.map(({ path, preview }) => preview ?? path))
+          : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
+      const sent = await sending
       if (controller.current !== current) return
-      // 支持原生选择的服务会回读面板或命令结果，避免同时提示用户转去终端。
-      const inline = state?.commandPicker && (text.trim() === '/effort' || text.trim().startsWith('/model '))
-      if (sent && (shortcut || command) && !inline) toast(terminalCommandNotice(text))
-      delivered = sent
       if (sent && !shortcut) {
         if (!command) recordInput()
         // 即使新输入与已发送的文字相同，也只清除发送时的那一份草稿。
         setDraft((latest) => latest === draft ? emptyDraft : {
           ...latest, images: latest.images.filter((image) => !draft.images.includes(image)),
         })
-        jumpToLatest()
+        if (command) jumpToLatest()
       }
     } catch (error) {
       if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
     } finally {
       if (controller.current === current) setAction(null)
       actionPending.current = false
-      // 发送期间输入的新内容接在原草稿之后；原草稿对象不变，迟到的回执仍可识别并清除。
-      if (message && !delivered) setDraft((latest) => latest === emptyDraft ? draft : {
-        text: [draft.text, latest.text].filter(Boolean).join('\n'), images: [...draft.images, ...latest.images],
-      })
     }
   }
 
@@ -276,243 +278,141 @@ export function TerminalChat({
     }
   }
 
-  const mention = canInput && historyText !== draft.text && !composing && caret !== null ? mentionToken(draft.text, caret) : null
-  const suggestions = useFileSuggestions(project, mention?.query, selectFile, () => setCaret(null), desktopId)
-  const commands = useTerminalCommands(draft.text, slashDraft && canInput && !composing && historyText !== draft.text, state, (text) => {
-    setDraft((current) => ({ ...current, text }))
-    input.current?.focus()
-  })
-  const { input, onKeyDown } = useTerminalDraftInput(draft.text, visible, enterSends, async () => {
-    // Android 软键盘可能只发 beforeinput，不应在选候选项时提交草稿。
-    if (!composing && !suggestions.choose() && !commands.choose()) await submit()
-  })
-
-  function fillHistory(text: string) {
-    setCaret(null)
-    setHistoryText(text)
-    setDraft((current) => ({ ...current, text }))
-    input.current?.focus()
-    requestAnimationFrame(() => input.current?.setSelectionRange(text.length, text.length))
-  }
-
-  function selectFile(path: string) {
-    if (!mention) return
-    if (/[\x00-\x1f\x7f]/.test(path)) {
-      toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
-      return
+  const cwd = info.agentCwd ?? info.cwd
+  const fileActions = useMemo<FileActions>(() => {
+    const terminal = { targetId, cwd }
+    return {
+      cwd,
+      openFile: (location) => void useApp.getState().openFile(location, terminal),
+      openDiff: (path, diff) => void useApp.getState().openDiff({ path, diff }, terminal),
+      annotateDiff: quote,
     }
-    const next = applyMention(draft.text, mention, path)
-    setDraft((current) => ({ ...current, text: next.value }))
-    setCaret(null)
-    input.current?.focus()
-    requestAnimationFrame(() => input.current?.setSelectionRange(next.caret, next.caret))
-  }
+  }, [targetId, cwd, quote])
 
-  function quote(text: string) {
-    // 引文本身可能就是 /model 等命令，逐行标注，避免误当作本地命令提交。
-    const block = joinDraftQuotes([{ quote: text, comment: '' }], '', [])
-    setDraft((current) => ({ ...current, text: [block, current.text].filter(Boolean).join('\n\n') }))
-    input.current?.focus()
-  }
   const terminalMessage = terminalStatusLabel(info.status)
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
 
   return (
     <div ref={view} data-chat-find-scope="" className="qn-terminal-chat qn-chat-surface"
-      style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible ? undefined : ''}>
-      <ChatFind registerBackHandler={registerBackHandler} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
-        tools={visible && <>
-          {state?.history?.hasUser && (onFork || history.rewind) &&
-            <TerminalHistoryActions fork={onFork} rewind={history.rewind} registerBackHandler={registerBackHandler} />}
-          <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents} registerBackHandler={registerBackHandler}>
-            <MobileTaskLinks desktopId={desktopId} project={project} sessionId={sessionId} />
-          </TerminalTaskTree>
-        </>}
-        cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={jumpToEntry}>
-      <div ref={scrollRef} className="qn-body qn-scroll" aria-label={t('终端聊天')} onScroll={updateScroll}>
-        <div ref={contentRef} className="space-y-4">
-          {(firstVisible > 0 || hasEarlier) && <Button variant="ghost" className="mx-auto flex"
-            disabled={historyLoading || (!ready && firstVisible === 0)} onClick={() => void showEarlier()}>
-            {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-          </Button>}
-          {historyError && <Note message={historyError} tone="error" />}
-          {timeline.slice(firstVisible, lastVisible).map((entry, index) => {
-            const previous = timeline[firstVisible + index - 1]
-            const actions = entry.kind === 'item' ? history.message(entry.item) : undefined
-            return <div key={entry.key} data-chat-entry={entry.key}>
-              {entry.kind === 'work' ? <WorkGroup work={entry} onQuote={quote} />
-                : entry.kind === 'tools' ? <ToolGroup items={entry.items} onQuote={quote} />
-                  : <MessageItem item={entry.item} onQuote={quote} agentName={name}
-                    submission={entry.item.kind === 'user' && entry.item.pending ? {} : undefined}
-                    onResend={actions?.onEdit} resendNote={actions?.editNote} revisionScope={actions?.revisionScope}
-                    continueAction={actions?.continueAction}
-                    replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.key}
-                    showStreamingDots={entry.item.kind === 'agent' && entry.item.streaming} />}
-            </div>
-          })}
-          {lastVisible < timeline.length && <div className="flex justify-center gap-2">
-            <Button variant="ghost" onClick={showNewer}>{t('查看较新消息')}</Button>
-            <Button variant="ghost" aria-label={t('回到最新消息')} onClick={jumpToLatest}><ArrowDown size={18} aria-hidden /></Button>
-          </div>}
-          {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
-          {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}
-            onChoose={(index, panelText) => void controller.current?.choosePanel?.(index, panelText)}>
+      style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible || inline ? undefined : ''}>
+      <ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
+        cursor={state?.historyBefore} hasEarlier={hasEarlier} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
+        label={t('终端聊天')} onQuote={quote} status={<StatusButtons scrollRef={scrollRef} attention={attention} />}
+        empty={ready && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
+          !state.notice && !state.picker && !state.panel}>
+        <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
+          lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} messageOptions={(item) => {
+            const actions = history.message(item)
+            return {
+              onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
+              onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction,
+              submission: item.id === submittingId ? {} : undefined,
+              showStreamingDots: item.kind === 'agent' && item.streaming,
+            }
+          }}>
+          {visible && ready && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
+          {ready && lastVisible === timeline.length && <TerminalLive mobile state={state} onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
+            onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
+            onTerminal={onTerminal}>
             {progress && <ReplyProgress text={progress} />}
           </TerminalLive>}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
-          {ready && state && !state.loading && !items.length && !working && !blocked && !state.error && !state.notice && !state.picker && (
-            <p className="py-4 text-center text-sm text-qn-muted">{t('发送消息开始对话。')}</p>
-          )}
-        </div>
-      </div>
-      </ChatFind>
+        </TranscriptRows>
+      </ChatReadingArea>
       <footer>
-        {suggestions.menu}
         <TerminalDeliveryStatus state={state} />
-        {/* 队列行的图标按钮沿用桌面组件，需在提示层内渲染，否则手机端排队后整块报错。 */}
-        <TooltipProvider>
-          <TerminalQueue state={state} controller={controller} draft={draft.text}
-            hasAttachments={!!draft.images.length}
-            disabled={!canInput || uploading || composing || !!action}
-            setDraft={(text) => {
-              setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
-              input.current?.focus()
-            }} />
-        </TooltipProvider>
+        <TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls}
+          hasAttachments={!!draft.images.length}
+          disabled={!canInput || uploading || composing || !!action}
+          setDraft={(text) => {
+            setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
+            input.current?.focus()
+          }} />
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
         {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queuePaused &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
-        {blocked
-          ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal} />
-          : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />}
-        {unsupportedCommand && !commands.hasMatches && !composing && !state?.skillsLoading && !blocked && !state?.notice && <Note message={t('请在终端中输入命令。')}
-          actionLabel={t('转到终端')} onAction={onTerminal} />}
-        {commands.menu}
+        {!decision && (blocked
+          ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
+            extraAction={ready && terminalWritable && info.status?.kind !== 'auth' && <button type="button" className="qn-note-action" onClick={onInline}>{t('在此处理')}</button>} />
+          : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />)}
         {!blocked && <TerminalCommandPanel state={state} controller={controller}
           disabled={!canInput || uploading || composing || !!action} />}
-        <div className="qn-composer qn-terminal-chat-composer">
-          {draft.images.length > 0 && <ImagePreviewGroup>
-            <ul className="qn-composer-images" aria-label={t('图片附件')}>
-              {draft.images.map((image, index) => {
-                const name = basename(image.path)
-                return <li className="qn-composer-image" key={index + ':' + image.path}>
-                  {image.preview
-                    ? <ImageThumbnail src={image.preview} alt={name} className="qn-composer-image-img" />
-                    : <span className="block max-w-40 truncate px-2 py-3 text-sm">{name}</span>}
-                  <button type="button" className="qn-composer-image-remove" aria-label={t('移除图片 {name}', { name })}
-                    onClick={() => setDraft((current) => ({
-                      ...current, images: current.images.filter((item) => item !== image),
-                    }))}>
-                    <X size={12} strokeWidth={2.5} aria-hidden />
-                  </button>
-                </li>
-              })}
-            </ul>
-          </ImagePreviewGroup>}
-          <textarea ref={input} className="qn-textarea" rows={1} aria-label={t('消息')} placeholder={agentPlaceholder('claude')}
-            value={draft.text} enterKeyHint={enterSends ? 'send' : 'enter'}
-            onChange={(event) => {
-              const { value, selectionStart } = event.currentTarget
-              historyPosition.current = null
-              setHistoryText(null)
-              setCaret(selectionStart)
-              setDraft((current) => ({ ...current, text: value }))
-            }}
-            onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-            onBlur={() => { setCaret(null); setComposing(false) }}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            onKeyDown={(event) => {
-              if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return
-              if (suggestions.onKeyDown(event) || commands.onKeyDown(event)) return
-              const direction = inputHistoryDirection(event)
-              const field = event.currentTarget
-              if (direction && canInput && !action && !uploading && !state?.sending && !mention && !draft.images.length &&
-                field.selectionStart === draft.text.length && field.selectionEnd === draft.text.length) {
-                const next = stepInputHistory(historyEntries, historyPosition.current, draft.text, direction)
-                historyPosition.current = next?.position ?? null
-                if (next) {
-                  event.preventDefault()
-                  if (next.text !== draft.text) fillHistory(next.text)
-                  return
-                }
-              }
-              onKeyDown(event)
-            }} />
-          <div className="qn-composer-toolbar">
-            <div className="qn-composer-tools">
-              <AccessTrigger mode={state?.permissionMode} label={t('权限设置')} open={permissionsOpen}
-                description={state?.permissionMode && terminalPermissionLabel(state.permissionMode)}
-                disabled={!canCommand} onClick={() => setPermissionsOpen(true)} />
-              <ModelPicker targetId={targetId} agent="claude" terminal={{
-                model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
-                effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
-                fastMode: state?.fastMode, fastModeCommand: state?.fastModeCommand,
-                // 运行中仍可打开弹层查看当前设置，说明本轮结束后才能切换，避免按钮无反应。
-                disabled: !canCommand && !(working && canInput && state?.writable),
-                lockedReason: !canCommand && working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined,
-                send: submit,
-                setOption: async (setting) => {
-                  const current = controller.current
-                  if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
-                  setActionError(null)
-                  const sent = await current.setModelOption(state.model, setting)
-                  if (sent && 'fastMode' in setting && current === controller.current) toast(terminalCommandNotice('/fast'))
-                },
-              }} />
-            </div>
-            <div className="qn-composer-actions">
-              {visible && state?.tokenUsage !== undefined && <ContextUsage agent="claude" terminal={state} tokenUsage={state.tokenUsage} />}
-              {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>
-                <Paperclip size={18} aria-hidden />
-              </Button>}
-              {pickImages && <Button variant="ghost" className="qn-icon-button" aria-label={uploading ? t('正在上传附件…') : t('上传图片')}
-                aria-busy={uploading} disabled={!canInput || uploading} onClick={pickImages}>
-                {uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} aria-hidden />}
-              </Button>}
-              {working && !blocked && <Button variant="ghost" className="qn-stop-button" aria-label={t('停止运行')} disabled={!canInput || !!action} onClick={() => void stop()}>
-                {action === 'stop' ? <LoadingIcon size={16} /> : <Square size={16} fill="currentColor" aria-hidden />}
-              </Button>}
-              {/* 运行中有草稿时与停止键并列，点按排到本轮结束后发送，与普通对话的输入框一致。 */}
-              {(!working || blocked || hasDraft) && <Button variant="primary" className="qn-send-button"
-                aria-label={sendingMessage ? t('发送中') : working && !blocked ? t('排队') : t('发送')}
-                aria-busy={sendingMessage} disabled={working && !blocked ? !canQueue : !canSend} onClick={() => void submit()}>
-                {sendingMessage ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
-              </Button>}
-            </div>
-          </div>
-        </div>
-      </footer>
-      {closeHistory && historyEntries.length > 0 && <InputHistoryDialog entries={historyEntries} text={draft.text}
-        disabled={!!(action || state?.sending || uploading || composing)} onClose={closeHistory}
-        onFill={(value) => { historyPosition.current = null; fillHistory(value) }} />}
-      {permissionsOpen && canCommand && <Dialog title={t('权限设置')} onClose={() => setPermissionsOpen(false)}>
-        <div className="qn-sheet-options gap-2">
-          {state.canCyclePermission ? terminalPermissionModes.map((mode) => (
-            <AccessOptionRow key={mode} mode={mode} label={terminalPermissionLabel(mode)}
-              hint={terminalPermissionHint(mode)} selected={state.permissionMode === mode}
-              onClick={async () => {
-                setPermissionsOpen(false)
+        <Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
+          onChangeText={(text) => setDraft((current) => ({ ...current, text }))}
+          annotations={draft.annotations ?? []} quoteDraft={quoteDraft} onCancelQuote={() => quote(null)}
+          onConfirmQuote={(text, comment) => {
+            setDraft((current) => {
+              const annotations = current.annotations ?? []
+              const id = String(Number(annotations.at(-1)?.id ?? -1) + 1)
+              return { ...current, annotations: [...annotations, { id, quote: text, comment }] }
+            })
+            quote(null)
+          }}
+          onUpdateAnnotation={(id, comment) => setDraft((current) => ({
+            ...current, annotations: current.annotations?.map((item) => item.id === id ? { ...item, comment } : item),
+          }))}
+          onRemoveAnnotation={(id) => setDraft((current) => ({
+            ...current, annotations: current.annotations?.filter((item) => item.id !== id),
+          }))}
+          historyScope={historyScope} historyDialog={closeHistory ? { onClose: closeHistory } : undefined}
+          running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
+          continueAction={!hasDraft && !quoteDraft ? history.continueAction : undefined}
+          canSteer={canSteer}
+          terminal={{
+            input, desktopId, state, enterSends, onComposition: setComposing, available: canInput,
+            busy: !!action || !!state?.sending, canSend: working ? canQueue : !!canSend, canInsert,
+            submit: (mode) => working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit(),
+            images: draft.images.map((image) => ({
+              name: basename(image.path), preview: image.preview,
+              remove: () => setDraft((current) => ({ ...current, images: current.images.filter((item) => item !== image) })),
+            })),
+            pickImages, uploading,
+            commandNotice: unsupportedCommand && !state?.skillsLoading && !blocked && !state?.notice &&
+              <Note message={t('请在终端中输入命令。')} actionLabel={t('转到终端')} onAction={onTerminal} />,
+          }}
+          toolbar={<>
+            <AccessModePicker terminal mode={state?.permissionMode} supported={!!state?.canCyclePermission}
+              disabled={!canCommand} onTerminal={onTerminal} onManage={() => void submit('/permissions')}
+              onChange={async (mode) => {
                 const chat = controller.current
-                if (!chat || state.permissionMode === mode || actionPending.current) return
+                if (!chat || !canCommand || !state?.canCyclePermission || document.hidden || actionPending.current) return
                 setActionError(null)
                 if (await chat.setPermissionMode(mode) && controller.current === chat) {
                   toast(t('权限模式已切换为{mode}', { mode: terminalPermissionLabel(mode) }))
                 }
               }} />
-          )) : <SheetAction icon={SquareTerminal} onClick={() => {
-            setPermissionsOpen(false)
-            onTerminal()
-          }}>{t('请在终端中切换权限模式')}</SheetAction>}
-          <SheetAction icon={Settings2} onClick={() => {
-            setPermissionsOpen(false)
-            void submit('/permissions')
-          }}>{t('管理权限规则')}</SheetAction>
-        </div>
-      </Dialog>}
+            <ModelPicker targetId={targetId} agent="claude" terminal={{
+              model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
+              effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
+              fastMode: state?.fastMode, fastModeCommand: state?.fastModeCommand,
+              // 运行中仍可打开弹层查看当前设置，说明本轮结束后才能切换，避免按钮无反应。
+              disabled: !canCommand && !(working && canInput && state?.writable),
+              lockedReason: !canCommand && working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined,
+              send: submit,
+              setOption: async (setting) => {
+                const current = controller.current
+                if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
+                setActionError(null)
+                await current.setModelOption(state.model, setting)
+              },
+            }} />
+          </>}
+          trailing={<>
+            {visible && state?.tokenUsage !== undefined && (
+              <ContextUsage agent="claude" terminal={state} tokenUsage={state.tokenUsage} compact={{
+                busy: working && state.panel?.kind === 'compact',
+                blockedReason: compactBlocked,
+                onCompact: () => { if (!compactBlocked) void submit('/compact') },
+              }} />
+            )}
+            {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>
+              <Paperclip size={18} aria-hidden />
+            </Button>}
+          </>} />
+      </footer>
     </div>
   )
 }

@@ -26,7 +26,7 @@ import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
+import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
@@ -34,7 +34,7 @@ import { TurnProgress, TurnStopped } from './MessageItem'
 import { ModelPicker } from './ModelPicker'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
-import { SelectionLayer } from './SelectionLayer'
+import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
 import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
@@ -131,10 +131,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const historyCursor = side?.expired ? undefined : view?.historyCursor
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const loadSideHistory = useCallback((beforeApply: () => void) => loadEarlierHistory(beforeApply, ownerKey), [loadEarlierHistory, ownerKey])
-  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
-    jumpToEntry, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
-    flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, historyCursor, loadEarlierHistory: loadSideHistory,
+  const history = useChatHistory({
+    flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, hasEarlier: !!historyCursor, loadEarlierHistory: loadSideHistory,
   })
+  const { scrollRef, visibleFlow, jumpToEntry, scrollToBottom } = history
   const streamingId = running ? streamingReplyId(view) : undefined
   const interrupted = !side?.expired && !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
@@ -326,57 +326,39 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
           offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
       )}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <SelectionLayer
-          layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
-          containerRef={scrollRef}
-          className={`qn-scroll min-h-0 min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [scrollbar-gutter:stable_both-edges] ${SIDE_CHAT_CONTENT_PADDING_CLASS}${pinned ? ' [overflow-anchor:none]' : ''}`}
-          onScroll={onScroll}
-          showSideAction={false}
-          onSide={() => undefined}
-          onAdd={addSideAnnotation}
-        >
-          <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {!side.expired && targetState !== 'ready' && <ChatTargetNote key={sideTargetId} targetId={sideTargetId} onConnect={onConnect} />}
-            {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
-              <ErrorNote key={sessionId} className="mb-3" message={openError} />
-            )}
-            {showWelcome ? (
-              <div className="flex flex-1 items-center justify-center">
-                <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
-                  ? t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
-              </div>
-            ) : (
-              <div className="space-y-4 pt-4">
-                {(firstVisible > 0 || historyCursor) && (
-                  <ChatHistoryButton disabled={historyLoading} onClick={() => void showEarlier()}>
-                    {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-                  </ChatHistoryButton>
-                )}
-                {historyError && <ErrorNote key={`history:${chatKey}`} message={historyError} variant="compact" />}
-                <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-                  <SubagentAvatarsContext.Provider value={avatars}>
-                    <MessageFileContext.Provider value={attachmentContext}>
-                      <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
-                        replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
-                        messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
-                    </MessageFileContext.Provider>
-                  </SubagentAvatarsContext.Provider>
-                </SubagentRpcContext.Provider>
-                {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
-                {!hasNewer && interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
-                {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
-                  backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
-                {!hasNewer && chat && chatKey && <ChatApprovals chat={chat}
-                  chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
-                  respondApproval={respondApproval} respondUserInput={respondUserInput} />}
-              </div>
-            )}
-            {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
+      <ChatReadingArea history={history} contentWidthClassName={contentWidthClassName}
+        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={addSideAnnotation}>
+        {!side.expired && targetState !== 'ready' && <ChatTargetNote key={sideTargetId} targetId={sideTargetId} onConnect={onConnect} />}
+        {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
+          <ErrorNote key={sessionId} className="mb-3" message={openError} />
+        )}
+        {showWelcome ? (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
+              ? t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
           </div>
-        </SelectionLayer>
-        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
-      </div>
+        ) : (
+          <ChatHistoryWindow history={history} latest={<>
+            {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
+            {showProgress && <TurnProgress activity={running ? view.activity : undefined}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
+            {chat && chatKey && <ChatApprovals chat={chat}
+              chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
+              respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+          </>}>
+            <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
+              <SubagentAvatarsContext.Provider value={avatars}>
+                <MessageFileContext.Provider value={attachmentContext}>
+                  <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
+                    replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
+                    messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
+                </MessageFileContext.Provider>
+              </SubagentAvatarsContext.Provider>
+            </SubagentRpcContext.Provider>
+          </ChatHistoryWindow>
+        )}
+        {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
+      </ChatReadingArea>
       </ChatFind>
       <div className="shrink-0">
         {backgroundTasks && (

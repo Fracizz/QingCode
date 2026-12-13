@@ -91,7 +91,7 @@ export function MessageLink({ link, children, imageButton }: {
         target={native ? undefined : '_blank'} rel="noreferrer" {...trigger}>
         {children}
       </a>}
-    {menu && createPortal(<Dialog title={t('链接操作')} onClose={close}>
+    {menu && createPortal(<Dialog openedByLongPress title={t('链接操作')} onClose={close}>
       <div className="qn-sheet-actions">
         {link.kind === 'file' ? <>
           <SheetAction icon={FileText} onClick={() => { close(); link.open() }}>{t('打开文件')}</SheetAction>

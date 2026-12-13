@@ -1,0 +1,153 @@
+import { t, type TerminalDecisionView } from '@qn/codex-client'
+import { ChevronDown } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { ChatAnswerField, ChatApprovalDetail, ChatQuestionOption, ChatRequestButton, ChatRequestCard } from '../../components/ChatRequestCard'
+import { twoColumnOptions } from '../../components/userInputLayout'
+
+type Props = {
+  decision: TerminalDecisionView
+  busy: boolean
+  mobile?: boolean
+  onRespond: (value: string) => void
+  onTerminal: () => void
+}
+
+export function TerminalDecision(props: Props) {
+  // 新面板不能沿用上次的草稿和按键焦点。
+  const key = `${props.decision.revision}:${props.decision.screenSeq}`
+  if (props.mobile && props.decision.kind === 'permission' && !props.decision.confirm && props.decision.options.length >= 2) {
+    return <CompactTerminalApproval key={key} {...props} />
+  }
+  return <DecisionPanel key={key} {...props} />
+}
+
+function CompactTerminalApproval({ decision, busy, onRespond, onTerminal }: Props) {
+  const detailId = useId()
+  const choicesId = useId()
+  const detail = useRef<HTMLPreElement>(null)
+  const [showDetail, setShowDetail] = useState(false)
+  const [hasOverflow, setHasOverflow] = useState(false)
+  const [showChoices, setShowChoices] = useState(false)
+  useLayoutEffect(() => {
+    const node = detail.current
+    if (!node || showDetail) return
+    const measure = () => setHasOverflow(node.scrollHeight > node.clientHeight + 1)
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(node)
+    return () => observer?.disconnect()
+  }, [decision.detail, showDetail])
+
+  const renderOption = (option: TerminalDecisionView['options'][number], variant?: 'primary' | 'danger') =>
+    <ChatRequestButton key={option.value} mobile variant={variant} disabled={busy}
+      onClick={() => onRespond(option.value)}>
+      <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
+        {option.label}{option.description && <small className="block text-qn-muted">{option.description}</small>}
+      </span>
+    </ChatRequestButton>
+  const extras = decision.options.slice(1, -1)
+  return (
+    <ChatRequestCard mobile kind="approval" title={decision.title} status={busy ? t('正在提交') : undefined}
+      busy={busy} pending compact headingAction={hasOverflow && <ChatRequestButton mobile variant="ghost"
+        aria-expanded={showDetail} aria-controls={detailId} onClick={() => setShowDetail(!showDetail)}>
+        {showDetail ? t('收起') : t('详情')}<ChevronDown size={14} className={showDetail ? 'rotate-180' : undefined} aria-hidden />
+      </ChatRequestButton>}>
+      {decision.detail && <div className="qn-pre qn-compact-approval-body">
+        <pre id={detailId} ref={detail} className="qn-scroll qn-compact-approval-detail"
+          data-expanded={showDetail}>{decision.detail}</pre>
+      </div>}
+      <div className="grid grid-cols-2 gap-1.5">
+        {renderOption(decision.options[0]!, 'primary')}
+        {renderOption(decision.options.at(-1)!, 'danger')}
+      </div>
+      {extras.length > 0 && <div id={choicesId} hidden={!showChoices}>
+        <div className="mt-1.5 grid gap-1.5">{showChoices && extras.map((option) => renderOption(option))}</div>
+      </div>}
+      <div className="qn-compact-approval-footer">
+        {extras.length > 0 && <ChatRequestButton mobile variant="ghost" className="mr-auto" disabled={busy}
+          aria-expanded={showChoices} aria-controls={choicesId} onClick={() => setShowChoices(!showChoices)}>
+          {t('其他授权选项')}<ChevronDown size={14} className={showChoices ? 'rotate-180' : undefined} aria-hidden />
+        </ChatRequestButton>}
+        <ChatRequestButton mobile variant="ghost" disabled={busy} onClick={onTerminal}>{t('前往终端')}</ChatRequestButton>
+        {decision.cancel && <ChatRequestButton mobile variant="ghost" disabled={busy}
+          onClick={() => onRespond('cancel')}>{decision.cancel}</ChatRequestButton>}
+      </div>
+    </ChatRequestCard>
+  )
+}
+
+function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props) {
+  const [text, setText] = useState('')
+  const [selected, setSelected] = useState<string>()
+  const question = decision.kind === 'question'
+  const textReady = !!text.trim() && text.length <= 256
+  const submitText = () => {
+    if (textReady && !busy) onRespond('text:' + text.trim())
+  }
+  const binary = decision.kind === 'permission' && !!decision.confirm
+  const approvalActions = !question && !binary
+  const optionRole = decision.multi && !decision.custom ? 'checkbox' : binary || decision.singleChoice ? 'radio' : undefined
+  const status = busy ? mobile ? t('正在提交') : t('提交中…') : question ? t('等待回答') : t('待审批')
+  const repeatedStatus = !busy && (decision.title === status || decision.title === t('等待审批'))
+  // 授权范围可能带额外说明，用整行显示，避免和旁边的拒绝按钮等高拉伸。
+  const twoColumns = mobile && (approvalActions
+    ? !decision.options.some((option) => option.description)
+    : twoColumnOptions(decision.options))
+  const optionLayout = approvalActions && !mobile ? 'flex flex-wrap gap-2'
+    : twoColumns ? 'grid grid-cols-2 gap-2'
+    : 'flex flex-col gap-1.5'
+
+  return (
+    <ChatRequestCard mobile={mobile} kind={question ? 'question' : 'approval'} title={decision.title}
+      status={repeatedStatus ? undefined : status} busy={busy} pending>
+      {decision.detail && (question
+        ? <p className="mb-2 whitespace-pre-wrap wrap-anywhere text-sm">
+          {decision.detail}{decision.multi && !decision.detail.includes(t('（可多选）')) &&
+            <span className="ml-1 whitespace-nowrap text-xs text-qn-muted">{t('（可多选）')}</span>}
+        </p>
+        : <ChatApprovalDetail mobile={mobile}>{decision.detail}</ChatApprovalDetail>)}
+      {decision.options.length > 0 && <div className={`mb-2 ${optionLayout}`} role={optionRole === 'radio' ? 'radiogroup' : optionRole ? 'group' : undefined}>
+        {decision.options.map((option, index) => approvalActions
+          ? <ChatRequestButton key={option.value} mobile={mobile} disabled={busy}
+            variant={decision.kind === 'mode' ? 'default' : index === 0 ? 'primary' : index === decision.options.length - 1 ? 'danger' : 'default'}
+            className={twoColumns && index === 0 && decision.options.length % 2 === 1 ? 'col-span-2' : undefined}
+            onClick={() => onRespond(option.value)}>
+            <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
+              {option.label}{option.description && <small className="block text-qn-muted">{option.description}</small>}
+            </span>
+          </ChatRequestButton>
+          : <ChatQuestionOption key={option.value} mobile={mobile} role={option.other && decision.singleChoice ? undefined : optionRole} disabled={busy}
+            selected={decision.singleChoice ? selected === option.value : binary ? option.selected : option.checked}
+            label={option.label} description={option.description}
+            onClick={() => decision.singleChoice && !option.other ? setSelected(option.value) : onRespond(option.value)} />)}
+      </div>}
+      {decision.custom && <ChatAnswerField mobile={mobile} type="text" className="mb-2 w-full" aria-label={t('输入你的回答')}
+        placeholder={t('输入你的回答')} maxLength={256} autoComplete="off" enterKeyHint="done"
+        value={text} disabled={busy} onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return
+          event.stopPropagation()
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+          event.preventDefault()
+          if (!event.repeat) submitText()
+        }} />}
+      <div className="flex flex-wrap justify-end gap-2">
+        <ChatRequestButton mobile={mobile} className="mr-auto" disabled={busy}
+          onClick={onTerminal}>{t('前往终端')}</ChatRequestButton>
+        {decision.previous && <ChatRequestButton mobile={mobile} disabled={busy}
+          onClick={() => onRespond('previous')}>{t('上一题')}</ChatRequestButton>}
+        {decision.cancel && <ChatRequestButton mobile={mobile} disabled={busy}
+          onClick={() => onRespond('cancel')}>{decision.cancel}</ChatRequestButton>}
+        {decision.next && <ChatRequestButton mobile={mobile} variant="primary" disabled={busy}
+          onClick={() => onRespond('next')}>{t('下一题')}</ChatRequestButton>}
+        {decision.singleChoice && <ChatRequestButton mobile={mobile} variant="primary" disabled={busy || !selected}
+          onClick={() => { if (selected) onRespond(selected) }}>{decision.previous ? t('下一题') : t('提交回答')}</ChatRequestButton>}
+        {decision.custom && <ChatRequestButton mobile={mobile} variant="primary" disabled={busy || !textReady} onClick={submitText}>
+          {decision.multi ? t('加入选择') : t('提交回答')}
+        </ChatRequestButton>}
+        {decision.confirm && <ChatRequestButton mobile={mobile} variant="primary" disabled={busy}
+          onClick={() => onRespond('confirm')}>{decision.confirm}</ChatRequestButton>}
+      </div>
+    </ChatRequestCard>
+  )
+}

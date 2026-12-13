@@ -5,6 +5,7 @@ export default {
   '排队消息已变化，请刷新后重试。': 'The queue has changed. Refresh and try again.',
   '子代理记录已变化': 'The subagent transcript has changed.',
   '终端会话已变化，请重新连接': 'Terminal session changed. Reconnect to continue.',
+  '终端面板已变化，请重新查看': 'The terminal panel changed. Review the latest options.',
   '终端暂时无法输入，请切到终端检查': 'Input is unavailable. Check the terminal.',
   '终端聊天请求无效，请切到终端检查': 'Invalid terminal chat request. Check the terminal.',
   '请选择要安装项目 Skill 的 Agent。': 'Choose an agent for the project skill.',

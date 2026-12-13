@@ -31,7 +31,8 @@ export type FileAttachment = {
   id: string
   kind: 'file'
   name: string
-  size: number
+  /** 仅从路径恢复的草稿尚不知道文件大小。 */
+  size?: number
   /** 本机真实路径（粘贴/拖入本机文件时有）。 */
   localPath: string
   /** 目标机上的路径：本机目标即 localPath，远端目标为上传后的路径。 */

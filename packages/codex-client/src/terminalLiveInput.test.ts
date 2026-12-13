@@ -12,19 +12,25 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
   }
   const rule = '─'.repeat(50)
   let prompt = initial
+  let body = ''
+  let imageCount = 0
   let state!: TerminalChatState
   const calls: string[] = []
   const input = async (params: TerminalChatInputParams) => {
     expect(params.revision).toBe(page.revision)
     calls.push(params.action)
-    if (params.action === 'steer' || params.action === 'paste') prompt = params.text!
+    if (params.action === 'steer' || params.action === 'paste') {
+      body = params.text!
+      prompt += body.replaceAll('\n', '\n  ').replaceAll('\n  \n', '\n\n')
+    }
+    if (params.action === 'image') prompt += `[Image #${++imageCount}]`
     if (params.action === 'insert') page.insertId = params.sendId
     if (params.action === 'submit') {
       prompt = ''
       if (calls[0] === 'steer') page.steerId = params.sendId
       else {
         page.submitted = params.sendId
-        page.entries = [{ id: 'new', kind: 'user', text: '插入正文' }]
+        page.entries = [{ id: 'new', kind: 'user', text: body, imageCount }]
         page.after = 'sent'
       }
     }
@@ -70,6 +76,38 @@ it('引导直接开启新轮时必须同时核对新增正文和对应提交，�
   expect(await result).toBe(true)
   expect(state().delivery).toBe('verified')
   expect(calls).toEqual(['steer', 'submit'])
+  chat.dispose()
+})
+
+it.each([true, false])('收到工具更新后复核轮次再引导，仍为原轮：%s', async (sameTurn) => {
+  const { chat, page, calls } = await working()
+  page.revision = 'tool-update'
+  if (!sameTurn) page.queueTurn = 'another-turn'
+  const result = chat.steer?.('补充')
+  await vi.advanceTimersByTimeAsync(200)
+  page.after = 'queued'
+  page.enqueueDigest = 'digest'
+  await vi.advanceTimersByTimeAsync(350)
+  expect(await result).toBe(sameTurn)
+  expect(calls).toEqual(sameTurn ? ['steer', 'submit'] : [])
+  chat.dispose()
+})
+
+it.each(['截图 [image.png]', ''])('从队列插入指定图片消息 %j，核对送达后只移除该条', async (text) => {
+  const { chat, page, calls, state } = await working()
+  expect(chat.enqueue?.('保留')).toBe(true)
+  expect(chat.enqueue?.(text, ['/tmp/image.png'])).toBe(true)
+  expect(chat.sendQueuedItem?.(1, state().queueVersion!, 'steer')).toBe(false)
+  const result = chat.sendQueuedItem?.(1, state().queueVersion!, 'insert')
+  await vi.advanceTimersByTimeAsync(200)
+  expect(calls).toEqual(['insert'])
+  page.after = 'stopped'
+  page.entries = [{ kind: 'interruption', id: 'stop' }]
+  page.status = { state: 'idle', source: 'hook' }
+  await vi.advanceTimersByTimeAsync(1600)
+  expect(await result).toBe(true)
+  expect(calls).toEqual(text ? ['insert', 'image', 'paste', 'submit'] : ['insert', 'image', 'submit'])
+  expect(state().queueItems).toEqual([{ text: '保留', images: [] }])
   chat.dispose()
 })
 

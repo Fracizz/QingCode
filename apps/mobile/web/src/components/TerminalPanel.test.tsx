@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { projectRpc } from '../projectApi'
 import { useApp } from '../store'
+import { deliverTerminalEvent } from '../terminalEvents'
+import { useWorkspace } from '../workspace'
 import { TerminalPanel } from './TerminalPanel'
 
 vi.mock('../projectApi', () => ({ projectRpc: vi.fn() }))
@@ -426,6 +428,66 @@ it('接回新对话时原终端已关闭，不打开其他终端或重新启动 
   } finally {
     await act(() => root.unmount())
     useApp.setState(previous, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('从工作台打开 Claude 聊天后在终端里发首条消息，原地更新标题且不切换项目', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const project = { id: 'terminal', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const connection = { id: 'desktop', host: 'localhost', port: 38500, token: '', fp: 'test', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  const terminal: TermInfo = {
+    termId: 'pty', cwd: project.path, shell: 'claude', args: [], pid: 1, terminalChat: true,
+    backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+    agent: { kind: 'claude', newChat: true, sessionId: 'session' },
+  }
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method) => {
+    if (method === 'mobile.term.list') return { terminals: [terminal] }
+    if (method === 'mobile.term.attach') return { ...terminal, mode: 'replay', chunks: [] }
+    return { items: [] }
+  })
+  const thread = { id: 'session', agent: 'claude', title: '最近的代码修改', preview: '', updatedAt: 2,
+    targetId: project.targetId, projectId: project.id, cwd: project.path } as const
+  const discoverWorkspaceSessions = vi.fn(async () => [thread])
+  const refreshThreads = vi.fn()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: connection.id, connections: [connection], eventsConnected: true, page: 'workspace',
+        selectedProjectId: 'other', selectedTargetId: 'local', discoverWorkspaceSessions, refreshThreads,
+        agentSettings: { defaultAgent: 'claude', agents: { local: { claude: { enabled: true, terminalView: 'chat' } } } },
+      })
+      useWorkspace.setState({ tab: 'sessions', threads: {}, projects: {
+        desktop: { items: [project], loading: false, error: false, loaded: true },
+      } })
+      root.render(<TerminalPanel project={project} focus="pty" onClose={() => {}} />)
+    })
+    const picker = () => host.querySelector('.qn-terminal-picker')?.textContent
+    expect(picker()).toContain('新对话')
+    await act(() => host.querySelectorAll<HTMLButtonElement>('.qn-terminal-views button')[1]!.click())
+    const activity = (busy: boolean) => deliverTerminalEvent('desktop', {
+      targetId: project.targetId, projectId: project.id, name: 'term.activity',
+      payload: { termId: 'pty', busy, status: { state: busy ? 'working' : 'done', source: 'hook' } },
+    })
+    await act(() => activity(true))
+    expect(discoverWorkspaceSessions).toHaveBeenCalledWith([project], false, 'claude')
+    expect(picker()).toContain(thread.title)
+    await act(() => activity(false))
+    expect(useWorkspace.getState().threads.desktop).toEqual([thread])
+    expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(1)
+    expect(refreshThreads).not.toHaveBeenCalled()
+    expect(useApp.getState().selectedProjectId).toBe('other')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial, true)
+    useWorkspace.setState(workspace, true)
     request.mockReset()
     localStorage.clear()
     vi.unstubAllGlobals()

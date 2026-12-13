@@ -85,6 +85,7 @@ export function parseAgentLaunch(value: unknown, platform: NodeJS.Platform = pro
     }
     launch.effort = raw.effort
   }
+  if (raw.newChat === true && !launch.from && AGENT_CAPABILITIES[kind].terminalChat) launch.newChat = true
   return launch
 }
 

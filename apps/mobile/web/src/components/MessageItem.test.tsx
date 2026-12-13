@@ -112,7 +112,16 @@ it('手机版长按链接可复制路径，并可在新标签页打开网页', a
       press(file, 'pointerdown')
       vi.advanceTimersByTime(500)
     })
-    await act(() => action('复制路径').click())
+    await act(() => {
+      press(file, 'pointerup')
+      press(document.querySelector('dialog[open]')!, 'click')
+      press(action('复制路径'), 'click')
+    })
+    expect(copy).not.toHaveBeenCalled()
+    await act(() => {
+      press(action('复制路径'), 'pointerdown')
+      press(action('复制路径'), 'click')
+    })
     expect(copy).toHaveBeenCalledExactlyOnceWith('copy', '/repo/src/a.ts', null)
     expect(actions.openFile).not.toHaveBeenCalled()
     await act(() => file.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))

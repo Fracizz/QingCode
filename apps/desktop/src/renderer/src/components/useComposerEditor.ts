@@ -27,6 +27,9 @@ export type TerminalScope = {
   cwd: string
   canStop: boolean
   canQueue?: boolean
+  canSteer?: boolean
+  canInsert?: boolean
+  inPlanMode?: boolean
   inputRef: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -257,7 +260,7 @@ export function useComposerEditor({
   const queuedSaveShortcut = ctrlEnterNewline ? otherShortcut : 'Ctrl+Enter'
   const queuedSaveAriaKeys = ctrlEnterNewline ? 'Enter Control+Shift+Enter Meta+Shift+Enter' : 'Enter Control+Enter Meta+Enter'
   const runningSend = useRunningSend((state) => state.preference)
-  const defaultMode = terminalScope ? 'queue' : runningSendMode(runningSend)
+  const defaultMode = runningSendMode(runningSend)
   const otherMode = alternateSendMode(runningSend)
   const busy = running || compacting
   const commandDraft = useMemo(() => {
@@ -265,9 +268,11 @@ export function useComposerEditor({
     return isChatCommandDraft(agent, text)
   }, [agent, value, slash?.knownSkills])
   // 按钮与提示显示消息实际的去向，引导不可用时会转入排队。
-  const canSteer = !steerBlocked && !compacting && !commandDraft && !compactionStarting
+  const canSteer = !steerBlocked && !compacting && !commandDraft && !compactionStarting &&
+    (!terminalScope || !!terminalScope.canSteer)
+  const canInsert = !terminalScope || !!terminalScope.canInsert
   const actualMode = (mode: SendMode): SendMode =>
-    compactionStarting || (mode === 'steer' && !canSteer) ? 'queue' : mode
+    compactionStarting || (mode === 'steer' && !canSteer) || (mode === 'immediate' && !canInsert) ? 'queue' : mode
   const modeText: Record<SendMode, { label: string; hint: string }> = {
     steer: { label: t('引导'), hint: agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮') },
     queue: { label: t('排队'), hint: t('本轮结束后发送') },
@@ -282,7 +287,7 @@ export function useComposerEditor({
     : t('发送（{shortcut}）· 换行（{newline}）', { shortcut, newline: newlineShortcut })
   const hasDraft = value.trim() !== '' || hasAttachments || annotationCount > 0
   const canSend = !(terminalScope && running && !terminalScope.canQueue) && !disabled && !sending && !blocked && hasDraft
-  const stopInPrimarySlot = running && (!!terminalScope || (!hasDraft && !blocked))
+  const stopInPrimarySlot = running && !hasDraft && (!blocked || !!terminalScope)
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !value && !busy && !sending && !disabled &&
     !imeActive && !blocked && !hasAttachments && annotationCount === 0 && !inPlanMode ? promptSuggestion : undefined
 
@@ -315,7 +320,7 @@ export function useComposerEditor({
       return
     }
     if (!canSend) return
-    void sendText(value, mode)
+    void sendText(value, terminalScope ? actualMode(mode) : mode)
   }
 
   const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
@@ -518,10 +523,10 @@ export function useComposerEditor({
     if (enterShortcut === shortcut) {
       event.preventDefault()
       if (!terminalScope || !event.repeat) submit()
-    } else if (!terminalScope && running && enterShortcut === otherShortcut) {
+    } else if (running && enterShortcut === otherShortcut) {
       // 运行中用另一组组合键临时换一种发送方式。
       event.preventDefault()
-      submit(otherMode)
+      if (!terminalScope || !event.repeat) submit(otherMode)
     }
   }
 
@@ -630,7 +635,7 @@ export function useComposerEditor({
     areaRef, mirrorRef, syncCaret, onKeyDown, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
-    modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    modeText, sendHint, canSend, canSteer, canInsert, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   }
 }

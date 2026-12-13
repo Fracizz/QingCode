@@ -1,4 +1,5 @@
-import type { AgentKind } from '@qn/protocol'
+import type { AgentKind, TermAgentLaunch } from '@qn/protocol'
+import type { ClaudeRateLimitSnapshot } from '@qn/codex-client'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { transitionLayout } from '../../lib/viewTransition'
@@ -16,7 +17,7 @@ const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 /** draft：新终端对话打开后预填的输入框草稿，如从其他终端对话队列移来的消息。 */
-type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean }; draft?: string }
+type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string }
 /**
  * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
  * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
@@ -31,6 +32,14 @@ type TerminalOwners = Record<string, Record<string, string>>
  * 直接续接时用 resumeThreadId 在原行显示进度，新建和分支才需要占位行。
  */
 export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; resumeThreadId?: string; termId?: string; startedAt: number }
+type ActiveTerminalUsage = {
+  scope: string
+  targetId: string
+  termId: string
+  startedAt: number
+  agent: AgentKind
+  quota?: ClaudeRateLimitSnapshot
+}
 /** 兜底时长：启动后迟迟没有输出（或标签未挂载）时也不让动效一直挂着。 */
 export const TERMINAL_LAUNCH_TIMEOUT = 30_000
 
@@ -94,6 +103,8 @@ export const useTerminalDock = create<{
   newRequest: (TerminalProject & { scope: string; launchId?: string }) | null
   launches: readonly TerminalLaunch[]
   focusRequest: (TerminalFocusRequest & { scope: string }) | null
+  /** 最大化面板实际显示的 Agent 标签，随面板和焦点变化，供标题栏读取。 */
+  activeUsage: ActiveTerminalUsage | null
   /** 面板外（如侧栏）结束的终端，面板据此移除标签与分屏位置。 */
   dropped: { targetId: string; termId: string } | null
   openNew: (project: TerminalProject) => void
@@ -116,6 +127,7 @@ export const useTerminalDock = create<{
   newRequest: null,
   launches: [],
   focusRequest: null,
+  activeUsage: null,
   dropped: null,
   openNew: (project) => {
     const state = useCodex.getState()

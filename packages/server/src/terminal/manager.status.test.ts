@@ -10,7 +10,7 @@ import { TerminalManager } from './manager'
 import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
 import type { ClaudeHookChannel } from './claudeHookServer'
-import type { ClaudeHookEvent } from './claudeHookStatus'
+import { parseClaudeHookBody, type ClaudeHookEvent } from './claudeHookStatus'
 import type { PiSessionEvent } from './piSessionExtension'
 
 class FakePty implements PtyProcess {
@@ -317,7 +317,7 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager(options: { hibernateMs?: number; version?: string } = {}) {
+  function hookManager(options: { hibernateMs?: number; version?: string; sessionId?: string } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
     const versions: Array<string | undefined> = []
@@ -350,13 +350,58 @@ describe('Claude 状态 Hook', () => {
       checkCwd: async () => {},
       flushDelayMs: 5,
       now: () => clock,
-      agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => '/usr/bin/claude' },
+      agentLaunch: { newSessionId: () => options.sessionId ?? 'session-1', resolveExecutable: () => '/usr/bin/claude' },
       claudeHooks: channel,
       claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
       ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
     })
     return { manager, handlers, released, versions, piHandlers }
   }
+
+  it('终端聊天首次提交后去掉新对话标记，保留原终端和会话关联', async () => {
+    const { manager, handlers } = hookManager()
+    const client = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', newChat: true } }), client.ctx)
+    const hook = handlers[0]!
+    const sessionId = 'session-1'
+    hook({ name: 'SessionStart', source: 'startup', sessionId })
+    hook({ name: 'UserPromptSubmit', agentId: 'child', sessionId })
+    expect(manager.list().terminals[0]?.agent?.newChat).toBe(true)
+    expect((await manager.chatRead({ termId, sessionId })).newChat).toBe(true)
+    hook({ name: 'UserPromptSubmit', sessionId })
+    expect((await manager.chatRead({ termId, sessionId })).newChat).toBeUndefined()
+    const agent = { kind: 'claude', sessionId }
+    expect(client.activity().at(-1)?.agent).toEqual(agent)
+    hook({ name: 'Stop', sessionId })
+    expect(manager.list().terminals[0]?.agent).toEqual(agent)
+    expect(manager.list().terminals[0]).toMatchObject({ termId, terminalChat: true, alive: true })
+    manager.shutdown()
+  })
+
+  it('未收到提交事件时，读到首条用户历史也会结束新对话占位', async () => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-first-'))
+    const client = makeCtx(1)
+    try {
+      const { termId } = await manager.open(req({
+        agent: { kind: 'claude', newChat: true }, env: { CLAUDE_CONFIG_DIR: dir },
+      }), client.ctx)
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const file = path.join(project, sessionId + '.jsonl')
+      await writeFile(file, '')
+      await manager.chatRead({ termId, sessionId })
+      expect(manager.list().terminals[0]?.agent?.newChat).toBe(true)
+      await appendFile(file, JSON.stringify({ uuid: 'u', type: 'user', sessionId, message: { content: '最近的代码修改' } }) + '\n')
+      await manager.chatRead({ termId, sessionId })
+      expect(client.activity().at(-1)?.agent).toEqual({ kind: 'claude', sessionId })
+      expect(manager.list().terminals[0]?.agent?.newChat).toBeUndefined()
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('主记录和子目录变化均唤醒原订阅，补读沿用游标，脱离和换绑停止通知', async () => {
     vi.useRealTimers()
@@ -486,6 +531,70 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('终端聊天跨输入版本保留初始强度，主轮 Hook 更新实际档位，手动接管后失效', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const hook = handlers[0]!
+    hook({ name: 'SessionStart', sessionId, model: 'claude-opus-5-5' })
+    const start = await read()
+    hook({ name: 'UserPromptSubmit', sessionId })
+    const working = await read()
+    expect(working.revision).not.toBe(start.revision)
+    expect(working.effortRevision).toBe(start.effortRevision)
+    hook(parseClaudeHookBody('PreToolUse', JSON.stringify({ session_id: sessionId, effort: { level: 'high' } }), true))
+    expect((await read()).effort).toBe('high')
+    hook({ name: 'PostToolUse', agentId: 'child', sessionId, effort: 'max' })
+    expect((await read()).effort).toBe('high')
+    hook({ name: 'Stop', sessionId, effort: 'medium' })
+    const done = await read()
+    expect(done.effort).toBe('medium')
+    expect(ptys[0]!.written).toEqual([])
+    manager.write(termId, Buffer.from('/'))
+    const manual = await read()
+    expect(manual.effortRevision).not.toBe(done.effortRevision)
+    expect(manual.effort).toBeUndefined()
+    manager.shutdown()
+  })
+
+  it('审批需同一 Hook、输入版本和已渲染的输出序号。两端竞争、未刷出的新屏幕及手动接管后均不补发', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const hook = handlers[0]!
+    const pty = ptys[0]!
+    hook({ name: 'SessionStart', sessionId })
+    hook({ name: 'PermissionRequest', sessionId, toolName: 'Write' })
+    pty.emitData('Create file\rDo you want to create test.txt?\r❯ 1. Yes\r  2. No\rtab to amend · esc to cancel')
+    await vi.advanceTimersByTimeAsync(10)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const page = await read()
+    expect(page.decision?.kind).toBe('permission')
+    const p = { termId, sessionId, action: 'respond' as const, sendId: 'one', revision: page.revision, decisionSeq: page.decision!.seq, text: '2' }
+    for (const text of ['1\r', 'text:hello', 'confirm', '0', 'stay', 'submitText']) {
+      expect(() => manager.chatInput({ ...p, text })).toThrow()
+    }
+    pty.emitData('redraw')
+    expect(() => manager.chatInput(p)).toThrow()
+    const current = await read()
+    p.decisionSeq = current.decision!.seq
+    manager.chatInput(p)
+    expect(() => manager.chatInput({ ...p, sendId: 'two' })).toThrow()
+    expect(pty.written).toEqual(['2'])
+    expect((await read()).decision).toBeUndefined()
+    hook({ name: 'PreToolUse', sessionId, toolName: 'AskUserQuestion' })
+    pty.emitData('Ask · test')
+    await vi.advanceTimersByTimeAsync(10)
+    const question = await read()
+    expect(question.decision?.kind).toBe('question')
+    manager.write(termId, Buffer.from('1'))
+    expect(() => manager.chatInput({ ...p, revision: question.revision, decisionSeq: question.decision!.seq })).toThrow()
+    expect((await read()).decision).toBeUndefined()
+    expect(pty.written).toEqual(['2', '1'])
+    manager.shutdown()
+  })
+
   it('聊天面板只在原版本写入，OSC 报告审批即使同一块内已解除也会中断按键', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
@@ -546,6 +655,15 @@ describe('Claude 状态 Hook', () => {
     const submitted = manager.chatInput({ ...command, ...ack, action: 'submit' })
     manager.chatInput({ ...command, ...submitted, sendId: 'b', action: 'paste', text: 'hello' })
     expect(ptys[0]!.written).toEqual(['\x1b[200~/model Gateway/Model-V2[1m]\x1b[201~', '\r', '\x1b[200~hello\x1b[201~'])
+    manager.shutdown()
+  })
+
+  it.each([['2.1.303', undefined], ['2.1.304', true]] as const)('按 CLI %s 声明只读档位查询能力', async (version, enabled) => {
+    const { manager, handlers } = hookManager({ version })
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    expect((await manager.chatRead({ termId, sessionId })).effortStatus).toBe(enabled)
     manager.shutdown()
   })
 
@@ -656,7 +774,7 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
-  it('排队只跟随同一主轮，手动输入、子任务审批和中断都会让排队标识失效', async () => {
+  it('排队只跟随同一主轮，手动输入和中断让排队标识失效，审批后同一轮恢复原标识', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
     const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)

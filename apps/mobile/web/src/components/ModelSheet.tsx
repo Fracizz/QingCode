@@ -119,6 +119,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const loading = eventsConnected && (opening || list?.loading || (open && !error && (!opened || !list)))
   const efforts = choices?.efforts ?? selection.model?.efforts ?? []
   const currentEffort = terminal ? terminal.effort : selection.effort
+  const effortPending = choices?.canReadEffort && !currentEffort
   const speeds = choices?.speeds ?? modelSpeedOptions(agent, selection.model)
   const speedId = choices ? choices.speedId : selection.serviceTier
   const selectedSpeed = speeds.find((speed) => speed.id === speedId)
@@ -130,10 +131,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     void terminal.setOption(setting)
   }
   const { name, effort } = choices
-    ? { name: choices.label, effort: effortLabel(currentEffort) }
+    ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(currentEffort) }
     : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
-  const effortText = effort || (terminal?.model && terminal.effortPicker ? t('待识别') : '')
-  const modelDescription = [choices?.tooltip ?? name, effortText && `${t('推理强度')} · ${effortText}`, selectedSpeed?.label]
+  const modelDescription = [choices?.tooltip ?? name, effort && `${t('推理强度')} · ${effort}`, selectedSpeed?.label]
     .filter(Boolean).join(' · ')
   const close = () => {
     setOpen(false)
@@ -164,7 +164,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
         )}
         {/* 窄屏只截断模型名，推理强度始终可见。 */}
         <span className="min-w-0 truncate">{name}</span>
-        {effortText && <span className="qn-composer-effort" data-pending={effort ? undefined : true}>{effortText}</span>}
+        {effort && <span className="qn-composer-effort">{effort}</span>}
         <ChevronDown size={14} className="shrink-0" aria-hidden />
       </Button>
       {open && (
@@ -268,8 +268,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               {terminal && (
                 <div className="qn-sheet-options">
                   <SheetAction icon={SquareTerminal} disabled={locked} onClick={() => runTerminal('/model')}>{t('在终端中选择模型')}</SheetAction>
-                  {terminal.effortPicker && !efforts.length && <SheetAction icon={SlidersHorizontal} disabled={locked}
-                    onClick={() => runTerminal('/effort')}>{terminal.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度')}</SheetAction>}
+                  {terminal.effortPicker && (!efforts.length || effortPending) && <SheetAction icon={SlidersHorizontal} disabled={locked}
+                    onClick={() => runTerminal('/effort')}>{effortPending ? t('查看当前思考强度') :
+                      terminal.commandPicker ? t('调整思考强度') : t('在终端中调整思考强度')}</SheetAction>}
                 </div>
               )}
             </div>

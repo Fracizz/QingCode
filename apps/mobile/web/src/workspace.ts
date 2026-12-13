@@ -5,7 +5,7 @@ import { mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
-import { onServerEvt, onThreadArchived, onThreadForked, onWorkspaceActivity, useApp } from './store'
+import { onServerEvt, onThreadsRemoved, onThreadForked, onWorkspaceActivity, useApp } from './store'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from './terminalLaunch'
 import { observedFailureAt, startThreadAttention } from './threadAttention'
 import { toast } from './toast'
@@ -164,6 +164,14 @@ async function refreshWorkspaceSessions(connection: Connection, items: Project[]
     threads: { ...state.threads, [desktopId]: mergeThreads(desktopId, state.threads[desktopId] ?? [], current, app.archivedThreads) },
   }))
   persistWorkspace()
+}
+
+// 工作台的终端浮层不改变选中项目，首条消息需按终端所在项目补读标题。
+export function refreshTerminalWorkspace(desktopId: string, project: Project, agent: AgentKind): void {
+  const app = useApp.getState()
+  if (app.activeId !== desktopId || app.page !== 'workspace' || useWorkspace.getState().tab !== 'sessions') return
+  const connection = app.connections.find((item) => item.id === desktopId)
+  if (connection) void refreshWorkspaceSessions(connection, [project], false, agent).catch(() => undefined)
 }
 
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
@@ -592,15 +600,24 @@ export function startWorkspaceObserver(): () => void {
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
 
-  // 缓存合并只增不减；Claude/pi 归档后手机没有本地标记，需在此直接移除，否则首页仍显示该会话。
-  const stopArchive = onThreadArchived((desktopId, targetId, archived) => {
-    const threads = useWorkspace.getState().threads[desktopId]
-    const matches = (item: WorkspaceThread) => item.targetId === targetId && item.agent === archived.agent && item.id === archived.id
-    if (!threads?.some(matches)) return
-    useWorkspace.setState((state) => ({
-      threads: { ...state.threads, [desktopId]: (state.threads[desktopId] ?? []).filter((item) => !matches(item)) },
-    }))
-    persistWorkspace()
+  const stopRemoved = onThreadsRemoved((desktopId, targetId, agent, ids, reason) => {
+    const connection = useApp.getState().connections.find((item) => item.id === desktopId)
+    const remove = () => {
+      if (stop || (connection && !useApp.getState().connections.includes(connection))) return
+      const threads = useWorkspace.getState().threads[desktopId]
+      const retained = threads?.filter((item) => {
+        if (item.targetId !== targetId || item.agent !== agent || !ids.has(item.id)) return true
+        // 查询期间已经收到首条消息时保留新标题。旧缓存的占位可能来自另一种界面语言。
+        return reason === 'empty' && (Boolean(item.preview.trim()) ||
+          (item.title !== '未命名对话' && item.title !== 'Untitled session')) // i18n-ignore: 匹配两种语言写入的历史缓存占位值。
+      })
+      if (!retained || retained.length === threads?.length) return
+      useWorkspace.setState((state) => ({ threads: { ...state.threads, [desktopId]: retained } }))
+      persistWorkspace()
+    }
+    // 首次查询可能早于旧快照返回。
+    if (reason === 'empty') void storageRead.then(remove)
+    else remove()
   })
 
   const stopFork = onThreadForked((desktopId, thread) => changeThreadPreference(desktopId, thread, { forked: true }))
@@ -701,7 +718,7 @@ export function startWorkspaceObserver(): () => void {
     stop = true
     stopAttention()
     unsubscribe()
-    stopArchive()
+    stopRemoved()
     stopFork()
     stopServerEvt()
     stopActivity()

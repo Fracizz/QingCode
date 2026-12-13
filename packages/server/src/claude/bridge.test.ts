@@ -913,6 +913,65 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     h.bridge.shutdown()
   })
 
+  it('终端聊天只执行模型命令不占历史名额，出现正文后同一 ID 重新列出', async () => {
+    const latest = { sessionId: 'pending', summary: '/model', firstPrompt: '/model', lastModified: 2_001, fileSize: 500 }
+    const older = { sessionId: 'older', summary: '实际提问', lastModified: 1_000 }
+    const messages = [
+      '<local-command-caveat>ignore</local-command-caveat>',
+      '<command-name>/model</command-name><command-args>sonnet</command-args>',
+      '<local-command-stdout>Set model</local-command-stdout>',
+    ]
+    const read = vi.fn(async () => messages.map((content) => ({ message: { role: 'user', content } })))
+    const h = harness({ listSessions: async (options) => options?.offset ? [older] : [latest], getSessionMessages: read })
+    await h.bridge.open({})
+    try {
+      const params = { cwd: ['/work'], limit: 1 }
+      for (const id of ['first', 'refresh']) {
+        expect((await call(h, id, 'thread/list', params)).result).toMatchObject({
+          data: [{ id: 'older' }], emptySessionIds: ['pending'],
+        })
+      }
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(read).toHaveBeenCalledWith('pending', { dir: '/work' })
+      messages.push('第一条消息')
+      latest.lastModified++
+      const result = (await call(h, 'after', 'thread/list', params)).result
+      expect(result).toMatchObject({ data: [{ id: 'pending', preview: '第一条消息' }] })
+      expect(result).not.toHaveProperty('emptySessionIds')
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(h.queries).toHaveLength(0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('空历史和本地命令不进列表，已命名、图片、技能、回复和读取失败的会话保留', async () => {
+    const sessions = [
+      { sessionId: 'empty', summary: '  ' }, { sessionId: 'cd', summary: '/cd' },
+      { sessionId: 'effort', summary: '/effort' }, { sessionId: 'image' }, { sessionId: 'reply' },
+      { sessionId: 'named', customTitle: '检查' }, { sessionId: 'skill', summary: '/review' }, { sessionId: 'failed' },
+    ]
+    const read = vi.fn(async (id: string) => {
+      if (id === 'failed') throw new Error('unavailable')
+      if (id === 'empty') return []
+      if (id === 'reply') return [{ message: { role: 'assistant', content: '回复' } }]
+      const content = id === 'image' ? [{ type: 'image' }] : '/' + id
+      return [{ message: { role: 'user', content } }]
+    })
+    const h = harness({ listSessions: async () => sessions, getSessionMessages: read })
+    await h.bridge.open({})
+    try {
+      const result = (await call(h, 'list', 'thread/list', { cwd: '/work' })).result
+      expect(result).toMatchObject({
+        data: ['image', 'reply', 'named', 'skill', 'failed'].map((id) => ({ id })),
+        emptySessionIds: ['empty', 'cd', 'effort'],
+      })
+      expect(read.mock.calls.map(([id]) => id)).toEqual(['empty', 'cd', 'effort', 'image', 'reply', 'failed'])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('跨项目查询按更新时间合并，并保留原项目目录', async () => {
     const h = harness({ listSessions: async (options) => {
       expect(options).toMatchObject({ limit: 2, includeWorktrees: false })

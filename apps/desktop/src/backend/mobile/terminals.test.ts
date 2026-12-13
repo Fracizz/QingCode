@@ -138,6 +138,18 @@ describe('手机终端对话模式', () => {
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
   })
 
+  it('仅新建 Claude 聊天透传入口标记', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget({})
+    for (const agent of [{ kind: 'claude', newChat: true }, { kind: 'claude' }, { kind: 'claude', from: 'old', newChat: true }]) {
+      await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })
+    }
+    expect(calls[0]!.params.agent).toMatchObject({ newChat: true })
+    expect(calls[1]!.params.agent).not.toHaveProperty('newChat')
+    expect(calls[2]!.params.agent).not.toHaveProperty('newChat')
+  })
+
   it('已禁用的 Agent 不能在终端启动', async () => {
     const mobile = new MobileTerminals()
     mobile.setEnabled(true)
@@ -242,6 +254,9 @@ it('手机终端聊天沿用终端授权，项目路径和参数由网关限定'
   await expect(mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)).rejects.toMatchObject({ code: 'terminal_disabled' })
   mobile.setEnabled(true)
   await expect(mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, termId: 'unknown' })).rejects.toMatchObject({ code: 'forbidden' })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'respond', decisionSeq: 7, text: '2', revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'respond', decisionSeq: 7, text: '2', revision: 'r', sendId: 'u' } })
   await mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo' } })
@@ -268,4 +283,7 @@ it('手机共享终端队列沿用项目授权，不能覆盖主机、项目或�
   await mobile.run(invoke, 'a', 'mobile.term.chatQueue', raw)
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'replace', version: 'v', items } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, action: 'claimItem', index: 1 })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
+    params: expect.objectContaining({ termId: 'agent', projectRoot: '/work/demo', action: 'claimItem', index: 1 }) })
 })

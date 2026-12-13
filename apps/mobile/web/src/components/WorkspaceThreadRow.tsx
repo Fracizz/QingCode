@@ -1,7 +1,7 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Archive, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useTerminalThreadLink } from '../agentTerminals'
+import { archivePendingTerminal, useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
@@ -90,7 +90,8 @@ type WorkspaceThreadRowProps = {
 }
 
 export function WorkspaceThreadRow({ thread, onOpen, selected, project }: WorkspaceThreadRowProps) {
-  if (!thread.localDraftId) return <RemoteThreadRow thread={thread} onOpen={onOpen} selected={selected} project={project} />
+  // 占位行换成正式记录时，收起原终端的手势和确认框。
+  if (!thread.localDraftId) return <RemoteThreadRow key={thread.terminalOnlyId} thread={thread} onOpen={onOpen} selected={selected} project={project} />
   return (
     <div className="qn-thread-row">
       <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined} onClick={onOpen}>
@@ -135,21 +136,26 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const copyRetry = useRef<{ desktopId: string | null; from: HTMLDivElement; path: string } | null>(null)
   const archivePending = useRef(false)
   const [archiving, setArchiving] = useState(false)
+  const [confirmDesktop, setConfirmDesktop] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [menu, setMenu] = useState<'actions' | 'rename' | null>(null)
   const [name, setName] = useState(thread.title)
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
-  const swipe = useSwipeAction(thread.terminalOnlyId ? null : desktopId, () => { if (!opening) onOpen() }, archive)
+  const swipe = useSwipeAction(desktopId, () => { if (!opening && !archiving) onOpen() }, archive)
 
-  async function archive() {
+  async function archive(confirmed = false) {
     if (archivePending.current) return
     archivePending.current = true
     setArchiving(true)
     setArchiveError(null)
     try {
-      await archiveConversation(thread.targetId, thread)
+      if (thread.terminalOnlyId) {
+        if (desktopId && await archivePendingTerminal(desktopId, thread, confirmed) === 'confirm') setConfirmDesktop(desktopId)
+      } else {
+        await archiveConversation(thread.targetId, thread)
+      }
     } catch (err) {
       setArchiveError(t('归档失败。{message}', { message: translateMessage(friendlyError(err, t('请重试'))) }))
     } finally {
@@ -239,16 +245,25 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
               <span className="qn-unread-dot shrink-0" role="img" aria-label={sessionStatusLabels[status]} />
             ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
-          {!thread.terminalOnlyId && <button type="button" className="qn-thread-archive qn-archive-action"
+          <button type="button" className="qn-thread-archive qn-archive-action"
             aria-label={t('归档 {title}', { title: thread.title })}
             aria-disabled={archiving} aria-busy={archiving} {...swipe.actionProps}>
             {archiving ? t('归档中…') : t('归档')}
-          </button>}
+          </button>
         </div>
         {desktopId && !thread.terminalOnlyId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
           aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}
+      {confirmDesktop && confirmDesktop === desktopId && (
+        <Dialog title={t('归档对话')} onClose={() => setConfirmDesktop(null)}>
+          <p className="mb-3 text-sm text-qn-muted">{t('归档会关闭终端并中断当前任务。已发送过消息的对话仍会在历史同步后显示。')}</p>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirmDesktop(null)}>{t('取消')}</Button>
+            <Button variant="danger" onClick={() => { setConfirmDesktop(null); void archive(true) }}>{t('归档')}</Button>
+          </div>
+        </Dialog>
+      )}
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">

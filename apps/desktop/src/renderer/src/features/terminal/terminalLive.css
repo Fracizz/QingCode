@@ -25,6 +25,16 @@
   margin-bottom: 4px;
 }
 
+.qn-terminal-history-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-block: 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
 .qn-terminal-live-title button {
   padding-inline: 8px;
   min-height: 32px;
