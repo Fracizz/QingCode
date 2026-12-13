@@ -2,7 +2,7 @@ import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/proto
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
-import { AGENT_LABELS, getLocale, t, terminalForkRequest, translateMessage } from '@qn/codex-client'
+import { AGENT_LABELS, getLocale, saveTerminalDraft, t, terminalForkRequest, translateMessage } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
@@ -26,6 +26,7 @@ import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type Termi
 import { agentTerminalEntries, agentThreadKey, knownSessionId, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
+import { terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
 import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
@@ -162,7 +163,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   }, [targetId, ready, open])
 
   /** splitFrom 不为空时，新终端与该终端分屏并排。 */
-  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string) => {
+  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string) => {
     setBusy(true)
     setWarning(null)
     const dock = useTerminalDock.getState()
@@ -176,6 +177,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
       const launch = agent ? terminalAgentLaunch(useSettings.getState().settings, targetId, agent) : undefined
       const info = await serverCall(targetId, 'term.open', { cwd, ...(termId ? { termId } : {}), ...(launch ? { agent: launch } : {}) })
       changes.current++
+      // 聊天视图挂载前写入草稿，打开即显示在输入框中，由用户确认后发送。
+      if (draft && info.agent?.sessionId) {
+        saveTerminalDraft(terminalDraftKey(targetId, info.termId, info.agent.sessionId, info.startedAt), { text: draft, files: [] })
+      }
       if (launchId) dock.bindLaunch(launchId, info.termId)
       dock.remember(scope, { activeId: info.termId })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
@@ -212,7 +217,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     useTerminalDock.setState({ newRequest: null })
     if (!ready || unsupported) return dock.finishLaunch(newRequest.launchId)
     // 点击时侧栏可能还没有关联，面板读完 term.list 后再检查一次，避免重复启动同一会话。
-    const { agent, launchId } = newRequest
+    const { agent, launchId, draft } = newRequest
     if (agent?.from && !agent.fork) {
       const live = useAgentTerminals.getState()
       const link = live.links[targetId]?.[agentThreadKey(agent.kind, agent.from)]
@@ -222,7 +227,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         return
       }
     }
-    void create(agent, null, launchId)
+    void create(agent, null, launchId, draft)
   }, [open, newRequest, scope, ready, loading, busy, unsupported, create, targetId, cwd])
 
   useEffect(() => {

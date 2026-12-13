@@ -355,7 +355,8 @@ export function TerminalChat({
             <Button variant="ghost" aria-label={t('回到最新消息')} onClick={jumpToLatest}><ArrowDown size={18} aria-hidden /></Button>
           </div>}
           {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
-          {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}>
+          {ready && lastVisible === timeline.length && <TerminalLive state={state} onTerminal={onTerminal}
+            onChoose={(index, panelText) => void controller.current?.choosePanel?.(index, panelText)}>
             {progress && <ReplyProgress text={progress} />}
           </TerminalLive>}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (

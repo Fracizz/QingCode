@@ -34,6 +34,7 @@ import { TerminalAttachmentsButton } from './TerminalAttachmentsButton'
 import { TerminalFileLinkCard, useFileLinkHover } from './TerminalFileLinkCard'
 import { isHtmlPreviewLink, systemFileLinkAction, terminalFileLinkActions, type TerminalFileLinkAction } from './terminalFileLinkActions'
 import { runTerminalFileLinkAction } from './terminalFileLinkRun'
+import type { TerminalSideSeed } from './terminalSideChats'
 
 type TerminalViewMode = 'terminal' | 'chat' | 'split'
 
@@ -90,6 +91,9 @@ export default function TerminalView({
   actionsHost,
   status: statusSlot,
   welcome,
+  initialView,
+  chatSeed,
+  sideChat = true,
 }: {
   targetId: string
   cwd: string
@@ -105,6 +109,12 @@ export default function TerminalView({
   welcome?: WelcomeActions
   /** 单块显示时只在当前视图挂载一份目标状态，避免重复采样。 */
   status?: (placement: 'chat' | 'shortcut' | 'bar') => ReactNode
+  /** 未手动切换时的视图；侧边对话固定先显示聊天。 */
+  initialView?: TerminalViewMode
+  /** 填入聊天输入框的内容，按 id 消费一次。 */
+  chatSeed?: TerminalSideSeed
+  /** 侧边对话里不再嵌套侧聊。 */
+  sideChat?: boolean
 }) {
   const host = useRef<HTMLDivElement>(null)
   const rawPane = useRef<HTMLDivElement>(null)
@@ -123,7 +133,7 @@ export default function TerminalView({
   const preferredView = useSetting((settings) => agent ? agentPrefs(settings, targetId, agent.kind).terminalView ?? 'terminal' : 'terminal')
   const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
-  const selectedView = !chatKey ? 'terminal' : selection.view ?? (preferredView === 'chat' ? 'chat' : 'terminal')
+  const selectedView = !chatKey ? 'terminal' : selection.view ?? initialView ?? (preferredView === 'chat' ? 'chat' : 'terminal')
   const split = selectedView === 'split'
   const layout = useChatSplit(split)
   const chatVisible = visible && selectedView !== 'terminal'
@@ -544,6 +554,7 @@ export default function TerminalView({
             onFocusCapture={() => { if (split) setTerminalActive(false) }}>
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
+              seed={chatSeed} sideChat={sideChat && !split}
               ready={ready} ptyWritable={status.writable && !status.attaching}
               screen={readChatScreen} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />

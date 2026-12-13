@@ -14,8 +14,11 @@ type ChatBuffer = {
   } | undefined
 }
 
+/** suggestion：从提示符中移除的 CLI 灰显建议，聊天输入框可像主聊一样展示。 */
+export type TerminalScreenLines = string[] & { suggestion?: string }
+
 /** 只在当前单行提示符内排除灰显建议。保留历史、菜单、正常文字和任何混合输入。 */
-export function terminalChatScreen(buffer: ChatBuffer, rows: number): string[] {
+export function terminalChatScreen(buffer: ChatBuffer, rows: number): TerminalScreenLines {
   const lines = Array.from({ length: rows }, (_, row) =>
     buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
   const bottom = lines.findLastIndex((line) => /^\s*─{8}/u.test(line))
@@ -37,6 +40,8 @@ export function terminalChatScreen(buffer: ChatBuffer, rows: number): string[] {
     if (cell.isDim()) dim = true
     else if (x !== start || !inverse) return lines
   }
-  if (dim) lines[row] = prefix
-  return lines
+  if (!dim) return lines
+  lines[row] = prefix
+  const suggestion = text.slice(start).trim()
+  return suggestion ? Object.assign(lines, { suggestion }) : lines
 }

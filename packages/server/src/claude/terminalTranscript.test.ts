@@ -44,6 +44,21 @@ describe('Claude 终端历史', () => {
     expect(JSON.stringify(page.entries)).not.toContain('private')
   })
 
+  it('API 失败的合成回复作为错误条目，TodoWrite 带出任务清单', async () => {
+    await writeFile(file, jsonl(
+      assistant('todo', [{ type: 'tool_use', id: 'todo-1', name: 'TodoWrite', input: { todos: [
+        { content: '读代码', status: 'completed' }, { content: '改实现', status: 'in_progress' }, { content: '', status: 'pending' },
+      ] } }]),
+      { uuid: 'err', type: 'assistant', sessionId: SESSION, message: { model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 overloaded' }] } },
+      { uuid: 'other', type: 'assistant', sessionId: SESSION, message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } },
+    ))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.entries).toEqual([
+      expect.objectContaining({ kind: 'tool', name: 'TodoWrite', todos: [{ step: '读代码', status: 'completed' }, { step: '改实现', status: 'inProgress' }] }),
+      { id: 'err', kind: 'apiError', text: 'API Error: 529 overloaded' },
+    ])
+  })
+
   it('仅增量页提供当前主会话的唯一入队摘要，不生成重复用户气泡', async () => {
     const row = { type: 'queue-operation', operation: 'enqueue', sessionId: SESSION, content: '再检查一次' }
     await writeFile(file, jsonl(row))

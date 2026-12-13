@@ -218,6 +218,14 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
       tool.change = { path: file, kind: name === 'Write' ? 'add' : 'update', ...(diff ? { diff } : {}) }
     }
   }
+  if (name === 'TodoWrite' && Array.isArray(input?.todos)) {
+    tool.todos = input.todos.slice(0, 100).flatMap((raw) => {
+      const todo = record(raw)
+      const step = string(todo?.content)?.trim()
+      const status = todo?.status === 'completed' ? 'completed' as const : todo?.status === 'in_progress' ? 'inProgress' as const : 'pending' as const
+      return step ? [{ step: clip(step, 500), status }] : []
+    })
+  }
   return tool
 }
 
@@ -426,6 +434,11 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
         ...(images ? { images } : {}), ...(Number.isFinite(sentAt) ? { sentAt } : {}) })
     }
     return entries
+  }
+  if (row.type === 'assistant' && message?.model === '<synthetic>' && row.isMeta !== true) {
+    // 与 SDK 历史一致：API 失败只以合成回复记录，正文以 API Error 开头。
+    const text = content.map((block) => block.type === 'text' ? string(block.text) ?? '' : '').join('').trim()
+    return text.startsWith('API Error') ? [{ id, kind: 'apiError', text: clip(text, 2000) }] : []
   }
   if (row.type !== 'assistant' || row.isMeta === true || row.isSynthetic === true || message?.model === '<synthetic>') return []
   const messageId = identifier(message?.id)

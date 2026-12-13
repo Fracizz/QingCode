@@ -58,10 +58,11 @@ describe('终端聊天双端排队', () => {
     await a.q.replace([...a.state.queueItems!].reverse(), a.q.version)
     const send = vi.fn(async () => true)
     await a.q.send(send, 'turn')
-    expect(send).toHaveBeenCalledWith('第二张 [b.png]\n\n修改 [a.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [b.png]\n2. [a.png]',
-      expect.objectContaining({ images: ['/b.png', '/a.png'], turn: 'turn' }))
-    expect(a.delivered).toHaveBeenCalledExactlyOnceWith(['/b.png', '/a.png'])
-    expect(a.state.queued).toEqual([])
+    // 与主聊天一致，每条单独发送，正文和图片一起确认。
+    expect(send).toHaveBeenCalledExactlyOnceWith('第二张 [b.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [b.png]',
+      expect.objectContaining({ images: ['/b.png'], turn: 'turn' }))
+    expect(a.delivered).toHaveBeenCalledExactlyOnceWith(['/b.png'])
+    expect(a.state.queued).toEqual(['修改 [a.png]'])
   })
 
   it('编辑期间切换视图，取消也不会自动续发，过期编辑不能覆盖其他端的修改', async () => {
@@ -138,13 +139,14 @@ describe('终端聊天双端排队', () => {
     expect(again).toHaveBeenCalledOnce()
   })
 
-  it('技能单独成批，送达后剩余内容接到新一轮再发送', async () => {
+  it('每条排队消息单独一轮，送达后剩余内容接到新一轮再发送', async () => {
     const { a, queue } = pair()
     expect(isQueueMessage('/agent-cli-x 更新')).toBe(true)
     expect(isQueueMessage('/agent-cli-x 更新', ['/a.png'])).toBe(false)
     expect(isQueueMessage('/model opus')).toBe(false)
     expect(isQueueMessage('!ls')).toBe(false)
-    expect(nextQueueBatch([{ text: 'A', images: [] }, { text: 'B', images: [] }, { text: '/x', images: [] }])).toBe(2)
+    expect(nextQueueBatch([{ text: 'A', images: [] }, { text: 'B', images: [] }, { text: '/x', images: [] }])).toBe(1)
+    expect(nextQueueBatch([])).toBe(0)
     await a.q.add('/agent-cli-x 更新', [], 'turn')
     await a.q.add('然后检查', [], 'turn')
     await a.q.add('并汇报', [], 'turn')
@@ -159,7 +161,7 @@ describe('终端聊天双端排队', () => {
     expect(a.q.turn).toBe('next')
     expect(a.state.queuePaused).toBe(false)
     expect(await a.q.send(send, 'next')).toBe(true)
-    expect(send).toHaveBeenLastCalledWith('然后检查\n\n并汇报', expect.objectContaining({ skill: false }))
-    expect(a.state.queued).toEqual([])
+    expect(send).toHaveBeenLastCalledWith('然后检查', expect.objectContaining({ skill: false }))
+    expect(a.state.queued).toEqual(['并汇报'])
   })
 })

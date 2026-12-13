@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalChatSkill, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -37,7 +37,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   const binding = parseChatRead(p)
   const { action, revision, sendId, text } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
+      (action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && action !== 'choose' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
   return { ...binding, action, revision, sendId, text }
 }
@@ -68,6 +68,8 @@ export class ClaudeTerminalChat {
   private steerExpires = 0
   private queueTurn?: string
   private queueFinished = false
+  /** 本轮因审批或提问作废了排队标识；处理完后同一轮继续时换发新标识，旧排队仍需用户确认，新排队可正常绑定。 */
+  private reopenTurn = false
   private pending?: string
   confirmed?: string
   private fastMode: { enabled?: boolean; at: number } = { at: Date.now() }
@@ -151,6 +153,8 @@ export class ClaudeTerminalChat {
   }
 
   blockPicker(): void {
+    // CLI 自报等待审批或回答，与审批 Hook 相同：处理完后同一轮可换新标识恢复排队。
+    if (this.queueTurn) this.reopenTurn = true
     if (this.picker || this.command || this.queueTurn || this.insertId || this.steerId) this.invalidate()
   }
 
@@ -177,14 +181,23 @@ export class ClaudeTerminalChat {
   hook(event: ClaudeHookEvent): void {
     this.releaseStaleSteer()
     // 子任务也可能向用户提问。即使两次客户端轮询之间已处理完，也不能接着代发。
-    if (event.name === 'PermissionRequest' || event.name === 'Elicitation' ||
+    const decision = event.name === 'PermissionRequest' || event.name === 'Elicitation' ||
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
-        event.notificationType === 'elicitation_dialog') this.invalidate()
+        event.notificationType === 'elicitation_dialog'
+    if (decision) {
+      if (this.queueTurn) this.reopenTurn = true
+      this.invalidate()
+    }
     if (this.ended || event.agentId) return
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
        event.name === 'Notification' || event.name === 'Stop')
-    const turn = sameTurn ? this.queueTurn : undefined
+    // 审批或回答后主会话继续调用工具，说明仍是同一轮：换新标识恢复排队，否则本轮剩余时间都无法排队。
+    const reopened = sameTurn && !decision && !this.queueTurn && this.reopenTurn &&
+      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')
+    const turn = reopened ? randomUUID() : sameTurn ? this.queueTurn : undefined
+    if (reopened || event.name === 'UserPromptSubmit' || event.name === 'Stop' ||
+        event.name === 'SessionStart' || event.name === 'SessionEnd') this.reopenTurn = false
     // Esc 中断工具后会先收到工具结束事件，身份保留到确认空闲。引导只能在原轮继续。
     if (sameTurn && this.insertId && (event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')) return
     if (turn && this.steering && event.name !== 'Stop') return
@@ -215,8 +228,9 @@ export class ClaudeTerminalChat {
     this.queueTurn = event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
   }
 
-  input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void) {
+  input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void): TerminalChatInputResult {
     this.releaseStaleSteer()
+    if (p.action === 'choose') return this.choose(p, status, write)
     const insert = p.action === 'insert'
     const stop = p.action === 'stop' || insert
     const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
@@ -279,5 +293,19 @@ export class ClaudeTerminalChat {
       throw error
     }
     return (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+  }
+
+  /**
+   * 用户在聊天里点选审批或提问面板的选项：只在 Hook 确认的阻塞状态、原会话和最新输入版本下写入一个编号键。
+   * 每次点选只写一键，不自动选择、不连发；拒绝选项同样可点（R7 只禁止自动代答）。
+   */
+  private choose(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void): TerminalChatInputResult {
+    if (!AGENT_CAPABILITIES.claude.terminalChatApprovals || this.ended || this.confirmed !== p.sessionId ||
+      this.revision !== p.revision || this.owner || !status || status.source !== 'hook' || status.state !== 'blocked' ||
+      (status.kind !== 'permission' && status.kind !== 'question') || !/^[1-9]$/u.test(p.text ?? '')) invalid()
+    this.revision = randomUUID()
+    const revision = this.revision
+    write(Buffer.from(p.text!, 'utf8'))
+    return { revision }
   }
 }

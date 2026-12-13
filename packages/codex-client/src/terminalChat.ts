@@ -9,13 +9,15 @@ import type {
 } from '../../protocol/src/terminalChat'
 import type { TerminalSubagent, TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import type { ItemView } from './conversationState'
-import { matchesPromptBody, readTerminalPanel, replyFrame, stablePreview, type TerminalPanel } from './terminalLive'
+import { matchesPromptBody, readTerminalPanel, replyFrame, terminalPanelOptions, stablePreview, type TerminalPanel } from './terminalLive'
 import { groupTurns } from './turnGroups'
 import { terminalHistory, type TerminalHistory } from './terminalHistory'
-import { terminalTranscriptItems } from './terminalTranscript'
+import { terminalTranscriptItems, terminalTranscriptPlan } from './terminalTranscript'
+import type { PlanView } from './plan'
+import type { TerminalScreenLines } from './terminalChatScreen'
 import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery'
 import { isEffortRedrawing, terminalCommandPicker, terminalCommandResult, terminalEffortLevels, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
-import { terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
+import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
@@ -28,6 +30,10 @@ export type TerminalChatRpc = {
 }
 export type TerminalChatState = {
   tokenUsage?: TerminalChatReadResult['tokenUsage']
+  /** 最近一次 TodoWrite 的任务清单。 */
+  plan?: PlanView
+  /** 空闲时 CLI 输入框里的灰显建议。 */
+  promptSuggestion?: string
   skills?: readonly TerminalChatSkill[]
   skillsLoading?: boolean
   subagents?: TerminalSubagent[]
@@ -166,6 +172,8 @@ export type TerminalChatController = {
   insert?(text: string, onLateConfirmation?: () => void): Promise<boolean>
   setModelOption(model: string, setting: TerminalModelSetting): Promise<boolean>
   pickCommand(choice: string): Promise<boolean>
+  /** 用户点选审批或提问面板的编号选项；面板已变化或目标不支持时返回 false。 */
+  choosePanel?(index: number, panelText: string): Promise<boolean>
   setPermissionMode(mode: TerminalPermissionMode): Promise<boolean>
   stop(): Promise<void>
   earlier(): Promise<void>
@@ -249,6 +257,9 @@ export function createTerminalChat(
   let modelNotice: { text: string; expires: number } | undefined
   const queue = new ChatQueue(rpc, binding, update, () => !disposed && visible)
   function pauseQueue() { queue.pause() }
+  let choosing = false
+  // 读屏、回读或可见性的短暂变化不代表原轮已变，只挂起；轮次变化、审批与接管仍由目标作废排队标识。
+  function suspendQueue() { queue.suspend() }
   let reading: Promise<void> | undefined
   let state: TerminalChatState = {
     items: [], loading: true, hasEarlier: false, sending: false, working: false,
@@ -300,7 +311,7 @@ export function createTerminalChat(
     const panel = current?.text !== liveCommand?.prior ? current : undefined
     // CLI 的模式选择早于 PermissionRequest。看到完整面板就暂停排队，下一次回读再恢复可写性。
     const deciding = panel?.kind === 'mode' || panel?.kind === 'permission' || panel?.kind === 'question'
-    if (deciding) pauseQueue()
+    if (deciding) suspendQueue()
     update({ preview: deciding ? undefined : preview,
       panel: panel && panel.kind === state.panel?.kind && panel.text === state.panel.text ? state.panel : panel,
       ...(deciding ? { working: false, blocked: true, writable: false, canQueue: false, canSteer: false, canInsert: false } : {}) })
@@ -388,6 +399,10 @@ export function createTerminalChat(
           history = terminalHistory(entries)
         }
         if (replace || page.entries.length || subagents !== state.subagents) transcript = terminalTranscriptItems(entries, subagents)
+        if (replace || page.entries.length) {
+          const plan = terminalTranscriptPlan(entries)
+          if (JSON.stringify(plan) !== JSON.stringify(state.plan)) update({ plan })
+        }
         if (replace || earlier) before = page.before
         if (replace || !earlier) after = page.after
         // 记录里出现新的用户消息后改由记录显示，撤下本端的发送占位。
@@ -444,19 +459,24 @@ export function createTerminalChat(
       const notice = prompt || picker || modelNotice ? null : !blocked && !state.sending && !ready && !actionError
         ? t('请到终端检查提示或未发送的输入。')
         : page.unavailable ? t('尚未读到会话记录，可在终端查看实时输出。') : null
-      const screenMode = terminalPermissionMode(lines)
-      // 运行中底栏显示 esc to interrupt、弹出选择器等时读不到标记，沿用上次确认的档位，
-      // 避免置灰的按钮退回默认图标；切换仍只认屏幕上实时读到的标记。
-      const permissionMode = screenMode ?? state.permissionMode
-      const canCyclePermission = !!screenMode && !!page.permissionCycle && ready && idle
+      // 运行中底栏与 esc to interrupt 同行的标记仍用于展示当前档位；弹出选择器等读不到标记时沿用上次档位，
+      // 避免置灰的按钮退回默认图标。切换只认空闲时屏幕上实时读到的标记。
+      const footer = terminalPermissionFooter(lines)
+      const permissionMode = footer.mode ?? state.permissionMode
+      const canCyclePermission = !!footer.mode && !footer.busy && !!page.permissionCycle && ready && idle
       const canQueue = !!page.queueTurn && working && ready && page.status?.source === 'hook'
       // 运行中可能正在编辑原始终端草稿。没有可核对的空提示符和完整游标时，只提供普通排队。
       const canLive = canQueue && prompt === '' && !!page.deliveryCheck && !!after && !page.incompleteTail &&
         !page.unavailable && !page.reset && !unconfirmed
       queue.adopt(page.queueTurn, canQueue)
-      if (queue.turn && (queue.turn !== page.queueTurn || !ready || page.status?.source !== 'hook' ||
-          (!working && page.status.state !== 'done'))) pauseQueue()
-      update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
+      // 换轮、审批、推断状态或终端里留有草稿都需要用户核对；只有读屏暂缺或等待回执等短暂情况挂起后自动恢复。
+      const broken = page.status?.source !== 'hook' || (!working && (page.status.state !== 'done' || (!!lines && prompt !== '')))
+      if (queue.turn && (queue.turn !== page.queueTurn || broken)) pauseQueue()
+      else if (queue.turn && !ready) suspendQueue()
+      else queue.reconcile(page.queueTurn, ready, broken)
+      // 与主聊的建议回复一致：仅在空闲、可写且 CLI 输入框为空时展示灰显建议。
+      const promptSuggestion = ready && idle && prompt === '' ? (lines as TerminalScreenLines | null)?.suggestion : undefined
+      update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker, promptSuggestion,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
         commandNotice: modelNotice?.text, effort, canQueue, items, tokenUsage, subagents, model: page.model,
         canSteer: canLive && !!page.steer, canInsert: canLive && !!page.insert,
@@ -473,7 +493,7 @@ export function createTerminalChat(
       update({ canSteer: false, canInsert: false })
       if (includeSkills) update({ skills: undefined })
       pickerSession = modelNotice = undefined
-      pauseQueue()
+      suspendQueue()
       update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, loading: false, writable: false, canCyclePermission: false, error: t('读取终端聊天失败，正在重试。') })
     }
   }
@@ -873,7 +893,7 @@ export function createTerminalChat(
         clearLive()
         dirty = false
         subagentCursor = undefined
-        pauseQueue()
+        suspendQueue()
         pickerSession = modelNotice = undefined
         update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined })
       }
@@ -898,6 +918,32 @@ export function createTerminalChat(
       return submit(command, { setting })
     },
     pickCommand: (choice) => pickCommand(choice),
+    async choosePanel(index, panelText) {
+      // 只响应用户本次点选：核对目标能力、阻塞状态、面板原文和输入版本，一次只写一个编号键。
+      const page = latest
+      if (disposed || !visible || choosing || state.sending || !page?.panelChoices || !state.blocked) return false
+      const status = page.status
+      if (status?.source !== 'hook' || status.state !== 'blocked') return false
+      const lines = screen()
+      const current = lines ? readTerminalPanel(lines, status) : undefined
+      if (current?.text !== panelText || state.panel?.text !== panelText ||
+        !terminalPanelOptions(current).some((option) => option.index === index)) return false
+      choosing = true
+      update({ sending: true, error: null })
+      try {
+        await rpc.input({ ...binding, revision: page.revision, sendId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+          action: 'choose', text: String(index) })
+        return true
+      } catch {
+        actionError = t('未能提交选择，请切到终端检查。')
+        update({ error: actionError })
+        return false
+      } finally {
+        choosing = false
+        update({ sending: false })
+        if (!disposed && visible) void refresh()
+      }
+    },
     setPermissionMode: (mode) => submit('', { permission: mode }),
     async stop() { await submit('', { stop: true }) },
     earlier: () => refresh(true),

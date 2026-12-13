@@ -23,10 +23,9 @@ export function isQueueMessage(text: string, images: readonly string[] = []) {
 
 const isSkillItem = (item: TerminalQueueItem) => /^[\s\p{Cf}]*\//u.test(item.text)
 
-/** 下一批：开头的技能单独一批；否则合并到下一条技能之前。 */
+/** 下一批：与主聊天一致，每条排队消息单独开启一轮，本轮结束后再发下一条。 */
 export function nextQueueBatch(items: readonly TerminalQueueItem[]) {
-  const at = items.findIndex(isSkillItem)
-  return at === 0 ? 1 : at < 0 ? items.length : at
+  return items.length ? 1 : 0
 }
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
@@ -45,6 +44,8 @@ export class ChatQueue {
   private follow?: { epoch: number; after?: string; expires: number }
   /** 无共享队列的旧目标：上次回车可能已送达，用户改动正文前不能再发。 */
   private suspect = false
+  /** 读屏失败、切走视图等暂时不能核对时挂起的原轮，回到同一轮后自动恢复，不显示为暂停。 */
+  private suspended?: string
   turn?: string
 
   constructor(
@@ -60,9 +61,27 @@ export class ChatQueue {
 
   pause() {
     this.epoch++
+    const had = this.turn ?? this.suspended
+    this.turn = this.suspended = undefined
+    if (had) this.update({ queuePaused: !!this.items.length })
+  }
+
+  /** 暂时无法核对：作废进行中的领取，但保留原轮，之后由 reconcile 决定恢复或暂停。 */
+  suspend() {
+    this.epoch++
     if (!this.turn) return
+    this.suspended = this.turn
     this.turn = undefined
-    this.update({ queuePaused: !!this.items.length })
+  }
+
+  /** 回到同一轮且可以核对时恢复自动发送；轮次已变化则转为暂停，交给用户确认。 */
+  reconcile(turn: string | undefined, ready: boolean, broken = false) {
+    const saved = this.suspended
+    if (!saved) return
+    if (broken || turn !== saved) return this.pause()
+    if (!ready || this.busy || this.unverified || !this.items.length) return
+    this.suspended = undefined
+    this.turn = saved
   }
 
   /** 上一批已送达且还有剩余时，接到随后开始的新一轮，本轮结束再发下一批。 */
@@ -90,6 +109,7 @@ export class ChatQueue {
     if (this.hold && snapshot?.version !== this.hold && !snapshot?.unverified) this.hold = undefined
     this.snapshot = snapshot
     this.items = items
+    this.suspended = undefined
     this.turn = items.length && !this.unverified ? turn : undefined
     this.serial++
     this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
@@ -103,7 +123,7 @@ export class ChatQueue {
     return false
   }
 
-  replace(items: TerminalQueueItem[], version: string, turn = this.turn): boolean | Promise<boolean> {
+  replace(items: TerminalQueueItem[], version: string, turn = this.turn ?? this.suspended): boolean | Promise<boolean> {
     if (this.busy || !this.active() || version !== this.version) return false
     if (items.some(({ text, images }) => !isQueueMessage(text, images))) return false
     if (items.length > 64 || items.reduce((n, row) => n + row.images.length, 0) > 50 ||
@@ -131,7 +151,7 @@ export class ChatQueue {
 
   async beginEdit(version: string) {
     if (version !== this.version || this.busy) return
-    const turn = this.turn
+    const turn = this.turn ?? this.suspended
     this.pause()
     const epoch = this.epoch
     if (!await this.replace(this.items, version)) return

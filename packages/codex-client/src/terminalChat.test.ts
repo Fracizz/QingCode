@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult, TerminalChatInputParams } from '../../protocol/src/terminalChat'
 import { claudePrompt, createTerminalChat, terminalCommandNotice, terminalModelChoices, type TerminalChatState } from './terminalChat'
 import type { ModelOption } from './modelSelection'
-import { terminalPermissionMode } from './terminalPermissions'
+import { terminalPermissionFooter, terminalPermissionMode } from './terminalPermissions'
 
 const rule = '─'.repeat(50)
 const lines = (value = '') => ['❯ old', rule, '❯\u00a0' + value, rule, ' ? for shortcuts']
@@ -320,6 +320,19 @@ describe('Claude 终端权限模式', () => {
     expect(terminalPermissionMode([...lines(), manual])).toBe('default')
     expect(terminalPermissionMode([...lines(), '⏸️ plan mode on'])).toBe('plan')
     expect(terminalPermissionMode([...lines(), auto + ' · esc to interrupt'])).toBeUndefined()
+    expect(terminalPermissionFooter([...lines(), plan + ' · esc to interrupt'])).toEqual({ mode: 'plan', busy: true })
+    expect(terminalPermissionFooter([...lines(), plan])).toEqual({ mode: 'plan', busy: false })
+  })
+  it('运行中打开聊天时按底栏展示当前档位，但不允许切换', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.page.permissionCycle = true
+    f.page.status = { state: 'working', source: 'hook' }
+    f.show([...lines(), edits + ' · esc to interrupt'])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().permissionMode).toBe('acceptEdits')
+    expect(f.state().canCyclePermission).toBe(false)
+    f.chat.dispose()
   })
   it('底栏暂时读不到标记时沿用上次档位，但不允许切换', async () => {
     const { chat, show, state } = await setup()
@@ -749,7 +762,7 @@ describe('Claude 终端聊天下一轮排队', () => {
     return f
   }
 
-  it('仅显式排队的文本可合并，取回的消息不发，原轮结束后只提交一次', async () => {
+  it('排队消息逐条发送，取回的消息不发，原轮结束后只提交第一条', async () => {
     const { chat, page, input, state } = await working()
     expect(chat.enqueue?.(' /permissions')).toBe(false)
     expect(chat.enqueue?.('!command')).toBe(false)
@@ -762,17 +775,44 @@ describe('Claude 终端聊天下一轮排队', () => {
     page.status = { state: 'done', source: 'hook' }
     await vi.advanceTimersByTimeAsync(3000)
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
-    expect(input.mock.calls[0]?.[0].text).toBe('第一句\n\n第二句')
+    expect(input.mock.calls[0]?.[0].text).toBe('第一句')
+    expect(state().queued).toEqual(['第二句'])
+    chat.dispose()
+  })
+
+  it.each(['断线', '切视图'])('%s只暂时挂起，回到同一轮后照常发送一次', async (reason) => {
+    const { chat, page, state, read, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    if (reason === '断线') read.mockRejectedValueOnce(new Error('offline'))
+    if (reason === '切视图') { chat.setVisible?.(false); chat.setVisible?.(true) }
+    await vi.advanceTimersByTimeAsync(800)
+    expect(state().queuePaused).toBeFalsy()
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
     expect(state().queued).toEqual([])
     chat.dispose()
   })
 
-  it.each(['换轮', '断线', '切视图', '审批', '原终端接管', '推断完成', '提示符非空'])('%s后暂停，恢复正常也不补发', async (reason) => {
-    const { chat, page, state, read, input, show } = await working()
+  it('挂起期间换轮则转为暂停，不补发', async () => {
+    const { chat, page, state, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    chat.setVisible?.(false)
+    page.queueTurn = 'other'
+    chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(800)
+    page.status = { state: 'done', source: 'hook' }
+    page.queueTurn = 'current'
+    await vi.advanceTimersByTimeAsync(2400)
+    expect(state()).toMatchObject({ queued: ['待发送'], queuePaused: true })
+    expect(input).not.toHaveBeenCalled()
+    chat.dispose()
+  })
+
+  it.each(['换轮', '审批', '原终端接管', '推断完成', '提示符非空'])('%s后暂停，恢复正常也不补发', async (reason) => {
+    const { chat, page, state, input, show } = await working()
     expect(chat.enqueue?.('待发送')).toBe(true)
     if (reason === '换轮') page.queueTurn = 'other'
-    if (reason === '断线') read.mockRejectedValueOnce(new Error('offline'))
-    if (reason === '切视图') { chat.setVisible?.(false); chat.setVisible?.(true) }
     if (reason === '审批') page.status = { state: 'blocked', source: 'hook' }
     if (reason === '原终端接管') page.queueTurn = undefined
     if (reason === '推断完成') page.status = { state: 'done', source: 'output' }

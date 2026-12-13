@@ -8,7 +8,13 @@ export type TerminalChatAttachment = Attachment & { targetPath: string | null }
 export type TerminalChatDraft = {
   text: string
   attachments: TerminalChatAttachment[]
-  annotations?: (Annotation & { range: Range })[]
+  /** 聊天记录里划选的引用带 range 用于高亮；项目编辑器引用没有。 */
+  annotations?: (Annotation & { range?: Range })[]
+}
+
+/** 终端聊天草稿的存储键：同一终端换会话或重启后不沿用旧草稿。 */
+export function terminalDraftKey(targetId: string, termId: string, sessionId: string, startedAt: number): string {
+  return JSON.stringify([targetId, termId, sessionId, startedAt])
 }
 
 /** 等待上传或发送期间可能删除后重新添加同名文件，只清理本次涉及的标签。 */

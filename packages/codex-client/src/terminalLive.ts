@@ -108,6 +108,28 @@ function decision(lines: string[], kind: 'permission' | 'question'): TerminalPan
   if (text.length <= 4096 && /[?？]|Enter to (?:confirm|select|submit)/iu.test(text)) return { kind, text }
 }
 
+export type TerminalPanelOption = { index: number; label: string; selected: boolean }
+
+/**
+ * 审批和提问面板的编号选项，供聊天里点选。多选题（复选框）需要逐项切换再提交，
+ * 编号不能直接完成选择，返回空列表交给终端处理。
+ */
+export function terminalPanelOptions(panel: TerminalPanel | undefined): TerminalPanelOption[] {
+  if (!panel || (panel.kind !== 'permission' && panel.kind !== 'question')) return []
+  const lines = panel.text.split('\n')
+  if (lines.some((line) => /[☐☑☒◻◼]|\[[ x✓✔]\]/u.test(line))) return []
+  const options: TerminalPanelOption[] = []
+  for (const line of lines) {
+    const match = /^\s*(❯\s*)?([1-9])[.)]\s+(.+?)\s*$/u.exec(line)
+    if (!match) continue
+    const index = Number(match[2])
+    if (options.some((option) => option.index === index)) return []
+    options.push({ index, label: match[3]!, selected: !!match[1] })
+  }
+  // 编号须从 1 连续，否则可能是正文里的列表而非面板选项。
+  return options.length >= 2 && options.every((option, i) => option.index === i + 1) ? options : []
+}
+
 /** 只读当前面板。普通审批与提问需阻塞 Hook，Auto 模式的完整面板可能先于阻塞事件出现。 */
 export function readTerminalPanel(lines: string[], status?: TermAgentStatus, command?: string): TerminalPanel | undefined {
   if (status?.source === 'hook' && (status.state === 'working' || (status.state === 'blocked' && status.kind === 'permission'))) {

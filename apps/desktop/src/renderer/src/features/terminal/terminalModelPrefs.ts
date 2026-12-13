@@ -28,9 +28,11 @@ export function useTerminalModelKey(targetId: string | null): string {
     targetId ? state.lists[sessionKey(targetId, 'claude')]?.models.length ?? 0 : 0]))
 }
 
-/** 终端里确认提交的模型或强度切换，与主聊天发送后一样成为新会话的默认选择。 */
+/** 终端里确认提交的模型或强度切换，与主聊天发送后一样成为新会话的默认选择。
+ * 以新会话实际生效的选择为底；欢迎页草稿里的选择会盖过默认值，需一并更新，否则下次新建仍沿用旧草稿。 */
 export function rememberTerminalModel(targetId: string, sessionId: string, patch: Partial<Pick<ModelPrefs, 'model' | 'effort'>>): void {
   const state = useModels.getState()
-  const base = state.prefs.claude ?? EMPTY_PREFS
+  const base = prefsFor(state, targetId, 'claude', null)
   state.markThreadSent(targetId, 'claude', sessionId, { model: base.model, effort: base.effort, serviceTier: null, ...patch })
+  if (state.draftPrefs.claude) useModels.getState().setPrefs('claude', patch)
 }

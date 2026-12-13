@@ -847,7 +847,9 @@ it('双窗复用原终端，按焦点接收引用，调整大小和前往终端�
     expect(input.closest('[inert]')).toBeNull()
     expect(session.setInteractive).toHaveBeenLastCalledWith(true)
     await act(() => { addProjectTerminalQuote('host', '/work', '聊天引用') })
-    expect(input.value).toContain('聊天引用')
+    // 与主聊一致：聊天视图把项目引用作为输入框上方的引用条，而不是拼进正文。
+    expect(input.value).not.toContain('聊天引用')
+    expect(host.textContent).toContain('1 条注释')
     expect(session.fillText).not.toHaveBeenCalled()
 
     const handle = host.querySelector<HTMLElement>('[aria-label="调整分屏大小"]')!
@@ -876,7 +878,7 @@ it('双窗复用原终端，按焦点接收引用，调整大小和前往终端�
     expect(input.closest('[inert]')).not.toBeNull()
     await press('双窗')
     expect(document.activeElement).toBe(input)
-    expect(input.value).toContain('聊天引用')
+    expect(host.textContent).toContain('1 条注释')
     await press('聊天')
     expect(raw.closest('[inert]')).not.toBeNull()
     expect(handle.isConnected).toBe(false)

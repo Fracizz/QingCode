@@ -1,16 +1,25 @@
 import { basename, isQueueMessage, isTerminalLiveText, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
-import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, Image as ImageIcon, ListEnd, ListPlus, ListStart, MoreHorizontal, Pencil, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, GitBranch, Image as ImageIcon, ListEnd, ListPlus, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useState, type RefObject } from 'react'
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
 
 type Edit = { index: number; version: string; item: TerminalQueueItem }
 
+/** 与主聊天排队消息的「新对话开始 / 新对话继续 / 侧边栏继续」对齐：移出队列后在新终端对话或侧聊中预填。 */
+export type TerminalQueueNewThread = 'start' | 'continue' | 'side'
+
+const newThreadActions = {
+  start: { label: t('新对话开始'), Icon: MessageSquarePlus },
+  continue: { label: t('新对话继续'), Icon: GitBranch },
+  side: { label: t('侧边栏继续'), Icon: PanelRightOpen },
+}
+
 // 与主聊天发送队列保持同一套卡片和按钮样式。
 const actionClass = 'qn-press inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40 disabled:hover:bg-transparent'
 
-export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments, onSend, setDraft, disabled }: {
+export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments, onSend, setDraft, newThread, disabled }: {
   state: TerminalChatState | null
   controller: RefObject<TerminalChatController | null>
   draft: string
@@ -18,6 +27,8 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
   hasAttachments: boolean
   onSend: (mode: 'queue' | 'steer' | 'insert') => void
   setDraft: (text: string) => void
+  /** 可用的新对话方式；未提供的方式不显示。 */
+  newThread?: { modes: readonly TerminalQueueNewThread[]; open: (mode: TerminalQueueNewThread, text: string) => void }
   disabled: boolean
 }) {
   const [edit, setEdit] = useState<Edit>()
@@ -57,12 +68,13 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
   }
   const status = state?.queueUnverified ? t('上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。')
     : state?.queueBusy ? t('正在同步队列…') : state?.queuePaused
-    ? t('本端未安排发送，请核对终端。') : canAdd || items.length ? t('本轮结束后合并发送，离开聊天会暂停。') : null
+    ? t('本端未安排发送，请核对终端。') : null
   const warn = !!(state?.queueUnverified || state?.queuePaused)
 
   return (
     <section aria-label={t('发送队列')} className="mb-1.5 rounded-lg bg-qn-card px-3 pb-0.5 text-ui-sm shadow-(--qn-card-shadow)">
-      {!edit && <div className="flex min-h-8 flex-wrap items-center gap-x-1.5 gap-y-0.5 py-1 text-ui-xs">
+      {/* 与主聊天队列一致：标题只显示条数，正常排队不再常驻说明，仅在需核对或同步时提示。 */}
+      {!edit && <div className="flex min-h-7 flex-wrap items-center gap-x-1.5 gap-y-0.5 py-1 text-ui-xs">
         <ListEnd size={14} className="shrink-0 text-qn-muted" aria-hidden />
         {items.length > 0 && <span className="shrink-0 font-medium text-qn-muted">{t('排队消息（{count}）', { count: items.length })}</span>}
         <span role="status" className={cn('min-w-0 flex-[1_1_8rem] truncate', warn ? 'text-qn-warn' : 'text-qn-muted')}
@@ -75,7 +87,8 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
             data-qn-tip={t('补充到当前一轮')}><CornerDownRight size={12} aria-hidden />{t('引导')}</button>}
           {live && state?.canInsert && <button type="button" className={actionClass} disabled={locked} onClick={() => onSend('insert')}
             data-qn-tip={t('停止本轮后发送')}><ListStart size={12} aria-hidden />{t('插入')}</button>}
-          {canAdd && <button type="button" className={actionClass} disabled={locked} onClick={() => onSend('queue')}>
+          {canAdd && <button type="button" className={actionClass} disabled={locked} onClick={() => onSend('queue')}
+            data-qn-tip={t('本轮结束后发送')}>
             <ListPlus size={12} aria-hidden />{t('排队')}</button>}
         </div>
       </div>}
@@ -126,6 +139,18 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
                   onSelect={async () => {
                     if (await change(items.filter((_, i) => i !== index))) setDraft(text)
                   }}>{t('取回排队消息')}</MenuItem>}
+                {/* 新终端只能预填文字；带图片的消息仍需重新编辑或在原对话发送。 */}
+                {!images.length && newThread && newThread.modes.length > 0 && <>
+                  <MenuSeparator />
+                  {newThread.modes.map((mode) => {
+                    const { label, Icon } = newThreadActions[mode]
+                    return <MenuItem key={mode} icon={<Icon size={14} aria-hidden />}
+                      onSelect={async () => {
+                        if (await change(items.filter((_, i) => i !== index))) newThread.open(mode, text)
+                      }}>{label}</MenuItem>
+                  })}
+                  {items.length > 1 && <MenuSeparator />}
+                </>}
                 {items.length > 1 && <>
                   <MenuItem icon={<ArrowUp size={14} aria-hidden />} disabled={!index}
                     onSelect={() => move(index, index - 1)}>{t('上移排队消息')}</MenuItem>

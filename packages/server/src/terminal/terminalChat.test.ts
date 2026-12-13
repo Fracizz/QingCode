@@ -337,3 +337,49 @@ it('仅允许空闲主会话打开 /rewind，拒绝附加选择、二次提交�
   expect(() => send('command', { text: '/rewind' }, { state: 'done', source: 'output' })).toThrow()
   expect(written).toEqual(['\x1b[200~/rewind\x1b[201~', '\r'])
 })
+
+it('聊天点选审批只在阻塞 Hook 下写入一个编号键，版本过期或非阻塞时拒绝', () => {
+  const chat = new ClaudeTerminalChat()
+  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+  chat.hook({ name: 'SessionStart', sessionId })
+  chat.hook({ name: 'PermissionRequest', sessionId })
+  const written: string[] = []
+  const blocked: TermAgentStatus = { source: 'hook', state: 'blocked', kind: 'permission' }
+  const choose = (text: string, status: TermAgentStatus = blocked, revision = chat.revision) => chat.input(parseChatInput({
+    termId: 'term-1', sessionId, action: 'choose', sendId: 'pick', revision, text,
+  }), status, (bytes) => written.push(bytes.toString()))
+  expect(() => choose('2', { source: 'hook', state: 'working' })).toThrow()
+  expect(() => choose('2', { source: 'output', state: 'blocked', kind: 'permission' })).toThrow()
+  expect(() => choose('0')).toThrow()
+  expect(() => choose('12')).toThrow()
+  expect(() => choose('\r')).toThrow()
+  const stale = chat.revision
+  choose('2')
+  expect(written).toEqual(['2'])
+  expect(() => choose('1', blocked, stale)).toThrow()
+  expect(written).toEqual(['2'])
+})
+
+it('审批或提问作废排队标识，处理后同一轮继续调用工具时换发新标识', () => {
+  const chat = new ClaudeTerminalChat()
+  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+  const working: TermAgentStatus = { source: 'hook', state: 'working' }
+  chat.hook({ name: 'SessionStart', sessionId })
+  chat.hook({ name: 'UserPromptSubmit', sessionId })
+  const first = chat.queueBinding(working)
+  expect(first).toBeTruthy()
+  chat.hook({ name: 'PermissionRequest', sessionId, toolName: 'Bash' })
+  expect(chat.queueBinding(working)).toBeUndefined()
+  chat.hook({ name: 'Notification', sessionId, notificationType: 'permission_prompt' })
+  expect(chat.queueBinding(working)).toBeUndefined()
+  chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Bash' })
+  const reopened = chat.queueBinding(working)
+  expect(reopened).toBeTruthy()
+  expect(reopened).not.toBe(first)
+  chat.hook({ name: 'PreToolUse', sessionId, toolName: 'Read' })
+  expect(chat.queueBinding(working)).toBe(reopened)
+  // 没有审批时被接管不恢复。
+  chat.takeOver()
+  chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Read' })
+  expect(chat.queueBinding(working)).toBeUndefined()
+})

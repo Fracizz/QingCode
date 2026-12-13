@@ -672,11 +672,16 @@ describe('Claude 状态 Hook', () => {
     emit('Stop')
     expect((await read()).queueTurn).toBe(first)
     emit('UserPromptSubmit')
-    expect((await read()).queueTurn).not.toBe(first)
+    const second = (await read()).queueTurn
+    expect(second).not.toBe(first)
     handlers[0]!({ name: 'PermissionRequest', sessionId, agentId: 'child' })
+    expect((await read()).queueTurn).toBeUndefined()
+    // 审批处理后主会话继续，换发新标识：此前排队的内容不会接着代发，新排队可以绑定本轮。
     emit('PostToolUse')
     emit('Stop')
-    expect((await read()).queueTurn).toBeUndefined()
+    const reopened = (await read()).queueTurn
+    expect(reopened).toBeTruthy()
+    expect(reopened).not.toBe(second)
     emit('UserPromptSubmit')
     manager.write(termId, Buffer.from('draft'))
     emit('Stop')

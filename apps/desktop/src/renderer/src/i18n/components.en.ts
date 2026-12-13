@@ -719,6 +719,11 @@ export default {
   'Agent 默认权限': 'Agent default access',
   '在侧边栏发送': 'Send in side panel',
   '侧边栏继续': 'Continue in side chat',
+  '终端分支': 'Terminal branch',
+  '暂无可复制的回复': 'No reply to copy yet',
+  '正在创建分支对话…': 'Creating branch chat…',
+  '分支终端将关闭，分支会话保留在会话列表中，可之后继续。': 'The branch terminal will close. The branch stays in the chat list so you can continue later.',
+  '创建分支对话失败': 'Failed to create branch chat',
   '新建对话继续': 'Continue in new chat',
 
   // 消息、轮次导航与用量

@@ -839,6 +839,39 @@ it('Claude 和 pi 尚未就绪时先展示 Codex 的首批会话', async () => {
   expect(threadListFor(store(), scope.targetId, scope.cwd)).toMatchObject({ loading: false, error: null })
 })
 
+it('Codex 升级期间暂时不可用，装回后自动复查、补读列表并切回 Codex 草稿', async () => {
+  const scope = { targetId: 'local', cwd: '/work' }
+  let available = false
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (params?.method === 'codex.probe') return { available }
+    const msg = params?.msg
+    if (method === 'codex.send' && params?.agent === 'codex' && msg?.method === 'thread/list') {
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [{ id: 'restored', cwd: scope.cwd }] } }))
+      return {}
+    }
+    return fakeCall(method, params)
+  })
+  useTargets.setState({ states: { local: { state: 'ready' } } } as never)
+  const store = useCodex.getState
+  store().setContext(scope.targetId, scope.cwd)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await store().refreshThreads(scope)
+    expect(store().agents.local?.codex.state).toBe('unavailable')
+    expect(store().currentAgent).not.toBe('codex')
+    expect(threadListFor(store(), scope.targetId, scope.cwd)?.threads).toEqual([])
+
+    available = true
+    await vi.advanceTimersByTimeAsync(5_000)
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(threadListFor(store(), scope.targetId, scope.cwd)?.threads.map(({ id }) => id)).toEqual(['restored']))
+    expect(store().agents.local?.codex.state).toBe('ready')
+    expect(store().currentAgent).toBe('codex')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('%s 列表补页超时后保留缓存和已读页，重试成功后更新列表', async (agent) => {
   const store = useCodex.getState
   const scope = { targetId: 'local', cwd: '/work' }

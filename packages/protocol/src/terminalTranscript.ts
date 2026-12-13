@@ -14,7 +14,11 @@ export function withoutTerminalImageMarkers(body: string, images: number): strin
 export type TerminalTranscriptEntry = { id: string } & (
   | { kind: 'user'; text: string; imageCount?: number; images?: string[]; sentAt?: number; bodyDigest?: string }
   | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string; completedAtMs?: number }
-  | { kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange }
+  | {
+      kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange
+      /** TodoWrite 的完整清单，供聊天视图显示任务进度。 */
+      todos?: { step: string; status: 'pending' | 'inProgress' | 'completed' }[]
+    }
   | {
       kind: 'toolResult'
       toolId: string
@@ -30,6 +34,8 @@ export type TerminalTranscriptEntry = { id: string } & (
   | { kind: 'modelSwitch'; model: string }
   | { kind: 'effortSwitch'; effort: string }
   | { kind: 'compaction' | 'interruption' }
+  /** CLI 在 API 失败时写入的合成回复（以 API Error 开头）。 */
+  | { kind: 'apiError'; text: string }
 )
 
 /** 父子关系仅来自已绑定的 Claude 会话。工具发起记录和后台完成记录可以分批到达。 */

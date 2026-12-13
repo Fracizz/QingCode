@@ -1,4 +1,4 @@
-import { t, type TerminalChatState } from '@qn/codex-client'
+import { t, terminalPanelOptions, type TerminalChatState } from '@qn/codex-client'
 import { Check, SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import './terminalLive.css'
@@ -17,10 +17,29 @@ function WaitingForReply({ onTerminal, children }: { onTerminal: () => void; chi
   </div>
 }
 
+function PanelChoices({ panel, disabled, onChoose }: {
+  panel: NonNullable<TerminalChatState['panel']>
+  disabled: boolean
+  onChoose: (index: number, panelText: string) => void
+}) {
+  const options = terminalPanelOptions(panel)
+  if (!options.length) return null
+  return <div className="qn-terminal-panel-choices" role="group" aria-label={panel.kind === 'permission' ? t('审批选项') : t('回答选项')}>
+    {options.map((option) => (
+      <button key={option.index} type="button" disabled={disabled} aria-current={option.selected || undefined}
+        className={option.index === 1 ? 'qn-button' : 'qn-button-subtle'} onClick={() => onChoose(option.index, panel.text)}>
+        {option.selected && <Check size={14} aria-hidden />}<span>{option.index}. {option.label}</span>
+      </button>
+    ))}
+  </div>
+}
+
 /** 两端共享的瞬时内容，不写入会话历史，也不参与搜索。 */
-export function TerminalLive({ state, onTerminal, children }: {
+export function TerminalLive({ state, onTerminal, onChoose, children }: {
   state: TerminalChatState | null
   onTerminal: () => void
+  /** 与主聊审批卡片一致：用户点选面板选项，由控制器核对后写入同一终端。未提供时只能前往终端。 */
+  onChoose?: (index: number, panelText: string) => void
   children?: ReactNode
 }) {
   const [hidden, setHidden] = useState(false)
@@ -38,6 +57,7 @@ export function TerminalLive({ state, onTerminal, children }: {
         <button type="button" onClick={onTerminal}><SquareTerminal size={15} aria-hidden />{action}</button>
       </div>
       <div className="qn-terminal-panel-body">{panel.text}</div>
+      {onChoose && <PanelChoices panel={panel} disabled={state.sending} onChoose={onChoose} />}
     </section>
   }
   if (state.blocked || !state.working) return null

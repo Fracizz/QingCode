@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { describe, expect, it } from 'vitest'
 
 const rule = '─'.repeat(28)
+let suggestion: string | undefined
 
 async function prompt(text: string, tail = '\x1b[3;3H') {
   const terminal = new Terminal({ cols: 32, rows: 6, allowProposedApi: true })
@@ -11,6 +12,7 @@ async function prompt(text: string, tail = '\x1b[3;3H') {
     await new Promise<void>((resolve) => terminal.write(output, resolve))
     const lines = terminalChatScreen(terminal.buffer.active, terminal.rows)
     expect(lines[0]).toBe('❯ 旧消息')
+    suggestion = lines.suggestion
     return claudePrompt(lines)
   } finally {
     terminal.dispose()
@@ -20,7 +22,11 @@ async function prompt(text: string, tail = '\x1b[3;3H') {
 describe('终端聊天输入区', () => {
   it('行首光标和反色光标后的灰显建议不占用输入框', async () => {
     expect(await prompt('\x1b[2m继续工作')).toBe('')
+    expect(suggestion).toBe('继续工作')
     expect(await prompt('\x1b[7m继\x1b[0;2m续工作', '')).toBe('')
+    expect(suggestion).toBe('继续工作')
+    expect(await prompt('继续工作')).toBe('继续工作')
+    expect(suggestion).toBeUndefined()
   })
 
   it('保留草稿、部分输入、多行以及光标不在行首的文本，审批仍不可写', async () => {

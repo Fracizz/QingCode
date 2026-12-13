@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import { itemViewFromRaw } from './conversationItems'
 import { appendImageNote } from './attachmentText'
-import { terminalTranscriptItems } from './terminalTranscript'
+import { terminalTranscriptItems, terminalTranscriptPlan } from './terminalTranscript'
+import { terminalPanelOptions } from './terminalLive'
 
 describe('Claude 终端聊天条目', () => {
   it('AskUserQuestion 成功回执复用普通问答卡片，失败、中断和其他工具保留工具状态', () => {
@@ -108,5 +109,33 @@ describe('Claude 终端聊天条目', () => {
       { kind: 'command', id: 'pending', status: 'interrupted' },
       { kind: 'notice', id: 'marker', text: '本轮已中断', persistent: true },
     ])
+  })
+
+  it('API 错误显示为错误提示并结束未完成的工具，任务清单取最近一次成功的 TodoWrite', () => {
+    const entries: TerminalTranscriptEntry[] = [
+      { id: 'a', kind: 'tool', toolId: 't1', name: 'TodoWrite', todos: [{ step: '一', status: 'completed' }] },
+      { id: 'a-r', kind: 'toolResult', toolId: 't1', text: 'ok' },
+      { id: 'b', kind: 'tool', toolId: 't2', name: 'TodoWrite', todos: [{ step: '二', status: 'pending' }] },
+      { id: 'b-r', kind: 'toolResult', toolId: 't2', text: 'bad', failed: true },
+      { id: 'run', kind: 'tool', toolId: 't3', name: 'Bash', command: 'ls' },
+      { id: 'err', kind: 'apiError', text: 'API Error: 500' },
+    ]
+    expect(terminalTranscriptPlan(entries)).toEqual({ turnId: 't1', explanation: null, steps: [{ step: '一', status: 'completed' }] })
+    expect(terminalTranscriptItems(entries).slice(-2)).toMatchObject([
+      { kind: 'command', id: 'run', status: 'failed' },
+      { kind: 'notice', id: 'err', text: 'API Error: 500', tone: 'error' },
+    ])
+  })
+
+  it('审批和单选提问面板解析连续编号选项，多选和非面板列表不提供点选', () => {
+    const permission = { kind: 'permission' as const, text: 'Bash command\nnpm test\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don\'t ask again\n3. No, and tell Claude what to do differently (esc)' }
+    expect(terminalPanelOptions(permission)).toEqual([
+      { index: 1, label: 'Yes', selected: true },
+      { index: 2, label: "Yes, and don't ask again", selected: false },
+      { index: 3, label: 'No, and tell Claude what to do differently (esc)', selected: false },
+    ])
+    expect(terminalPanelOptions({ kind: 'question', text: '颜色？\n❯ 1. [ ] 红\n2. [ ] 绿\nEnter to submit' })).toEqual([])
+    expect(terminalPanelOptions({ kind: 'question', text: '颜色？\n❯ 1. 红\n3. 绿' })).toEqual([])
+    expect(terminalPanelOptions({ kind: 'usage', text: '1. a\n2. b' })).toEqual([])
   })
 })

@@ -16,7 +16,11 @@ let active: ({ targetId: string; root: string } & ProjectReceivers) | null = nul
  * 文件、引用和批注填进该 CLI 的输入框，不再写进被盖住的主对话草稿去抢窗口；
  * 主对话没有可用输入框（如终端对话只读）时也交给终端。fill 返回 false 表示终端无法输入，由终端自己提示。
  */
-type TerminalReceiver = { targetId: string; root: string; preferred: () => boolean; fill: (text: string) => boolean }
+type TerminalReceiver = {
+  targetId: string; root: string; preferred: () => boolean; fill: (text: string) => boolean
+  /** 终端聊天视图与主聊一致，把引用作为引用块和批注加入草稿；原始终端没有时按 Markdown 引用填入。 */
+  quote?: (text: string, comment?: string) => boolean
+}
 let terminal: TerminalReceiver | null = null
 
 export function receiveProjectMentions(targetId: string, root: string, receivers: ProjectReceivers) {
@@ -75,7 +79,7 @@ export function addProjectTerminalQuote(targetId: string, root: string, quote: s
   if (!quote.trim()) return false
   const cli = terminalReceiver(targetId, root)
   if (cli) {
-    cli.fill(terminalQuoteText(quote))
+    if (!cli.quote?.(quote)) cli.fill(terminalQuoteText(quote))
     return true
   }
   const receive = projectReceiver(targetId, root)?.quote
@@ -88,7 +92,7 @@ export function addProjectTerminalQuote(targetId: string, root: string, quote: s
 export function prepareProjectDiffAnnotation(targetId: string, root: string, draftKey: string, quote: string) {
   const receiver = () => {
     const cli = terminalReceiver(targetId, root)
-    if (cli) return (text: string, comment?: string) => { cli.fill(terminalQuoteText(text, comment)) }
+    if (cli) return (text: string, comment?: string) => { if (!cli.quote?.(text, comment)) cli.fill(terminalQuoteText(text, comment)) }
     const current = projectReceiver(targetId, root)
     return current?.quoteKey === draftKey ? current.quote : undefined
   }

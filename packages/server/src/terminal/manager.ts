@@ -443,6 +443,7 @@ export class TerminalManager {
     return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),
       model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
+      ...(AGENT_CAPABILITIES.claude.terminalChatApprovals ? { panelChoices: true as const } : {}),
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
@@ -458,7 +459,8 @@ export class TerminalManager {
   chatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
-    if (term.program.root?.state === 'blocked') {
+    // 审批与提问面板只接受用户在聊天里的显式点选，其余输入仍需等面板关闭。
+    if (term.program.root?.state === 'blocked' && params.action !== 'choose') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
     return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))

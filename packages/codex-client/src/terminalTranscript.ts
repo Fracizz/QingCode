@@ -4,6 +4,7 @@ import { terminalTaskCards } from './terminalTaskTree'
 import { effortLabel } from './modelText'
 import { stripUserAttachmentNotes } from './userText'
 import type { ItemView } from './conversationState'
+import type { PlanView } from './plan'
 
 type Tool = Extract<TerminalTranscriptEntry, { kind: 'tool' }>
 type ToolResult = Extract<TerminalTranscriptEntry, { kind: 'toolResult' }>
@@ -30,6 +31,17 @@ function toolItem(tool: Tool, result: ToolResult | undefined): ToolItem {
   return {
     kind: 'other', id: tool.id, type: 'dynamicToolCall', summary: tool.name, status,
     toolDetails: { name: tool.name, result: result?.text ?? '' },
+  }
+}
+
+/** 已加载记录中最近一次成功的 TodoWrite 清单，与主聊的任务清单面板一致。 */
+export function terminalTranscriptPlan(entries: readonly TerminalTranscriptEntry[]): PlanView | undefined {
+  const failed = new Set(entries.flatMap((entry) => entry.kind === 'toolResult' && (entry.failed || entry.interrupted) ? [entry.toolId] : []))
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]!
+    if (entry.kind === 'tool' && entry.todos && !failed.has(entry.toolId)) {
+      return { turnId: entry.toolId, explanation: null, steps: entry.todos }
+    }
   }
 }
 
@@ -127,6 +139,11 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         for (const item of pending) item.status = 'interrupted'
         pending.length = 0
         items.push({ kind: 'notice', id: entry.id, text: t('本轮已中断'), tone: 'info', persistent: true })
+        break
+      case 'apiError':
+        for (const item of pending) item.status = 'failed'
+        pending.length = 0
+        items.push({ kind: 'notice', id: entry.id, text: entry.text, tone: 'error', persistent: true })
         break
       case 'toolResult':
         break

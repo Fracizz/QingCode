@@ -13,7 +13,7 @@ import {
   effortLabel, t, terminalChatTimeline, terminalCommandNotice, terminalPermissionLabel, terminalPermissionModes, terminalModelChoices, translateMessage,
   type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
-import { ChevronDown, Settings2, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
+import { ChevronDown, PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AgentIcon } from '../../components/AgentIcon'
 import { AnnotationBar } from '../../components/AnnotationBar'
@@ -22,6 +22,8 @@ import { ContextUsagePopover } from '../../components/ContextUsageDetails'
 import { Composer } from '../../components/Composer'
 import { ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from '../../components/ChatTranscript'
 import { TurnProgress } from '../../components/MessageItem'
+import { PlanPanel } from '../../components/PlanPanel'
+import { TurnNavigation } from '../../components/TurnNavigation'
 import { ModelPickerPopover, ModelSettings, modelTriggerClass } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
 import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
@@ -45,14 +47,22 @@ import { attachmentsBlocking, filterSlashItems, uniqueImageName, type FileAttach
 import { CHAT_CONTENT_WIDTH_CLASS } from '../../lib/layout'
 import { useUi } from '../../store/ui'
 import { useComposerShortcuts } from '../composer/shortcuts'
-import { receiveTerminalProjectInput } from '../composer/projectMention'
-import { removeChatAttachments, terminalChatMessage, type TerminalChatAttachment, type TerminalChatDraft } from './terminalChatDraft'
+import { receiveTerminalProjectInput, terminalQuoteText } from '../composer/projectMention'
+import { removeChatAttachments, terminalChatMessage, terminalDraftKey, type TerminalChatAttachment, type TerminalChatDraft } from './terminalChatDraft'
 import { isTerminalDockExpanded } from './dockState'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { prepareTerminalAttachments } from './terminalAttachmentUpload'
 import { appendComposerSeed } from './terminalComposerModel'
 import { rememberTerminalModel } from './terminalModelPrefs'
+import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
+import { copyText } from '../../lib/clipboard'
+import { useDock } from '../../store/dock'
+import { TerminalSideChatPanel } from './TerminalSideChat'
+import { TerminalConversationMenu } from './TerminalConversationMenu'
+import { useTerminalSideChats, type TerminalSideSeed } from './terminalSideChats'
 import type { DraftClipboardAttachment } from '../composer/draftClipboard'
+
+const noFlow: ReturnType<typeof terminalChatTimeline> = []
 
 type Props = {
   agent: AgentKind
@@ -68,16 +78,20 @@ type Props = {
   onShowTerminal: () => void
   status?: ReactNode
   welcome?: WelcomeActions
+  /** 预填到输入框的内容（如从主聊天队列移来的消息），按 id 只追加一次。 */
+  seed?: TerminalSideSeed
+  /** 是否提供侧边对话；侧聊里不再嵌套。 */
+  sideChat?: boolean
 }
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status, welcome,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, onShowTerminal, status, welcome, seed, sideChat = false,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
   const [state, setState] = useState<TerminalChatState | null>(null)
   // 快捷标签可能在同一事件内先填入再发送，迟到回执必须核对填入后的那份草稿。
-  const draftKey = JSON.stringify([targetId, termId, sessionId, info.startedAt])
+  const draftKey = terminalDraftKey(targetId, termId, sessionId, info.startedAt)
   const [draft, renderDraft] = useState<TerminalChatDraft>(() => {
     const saved = loadTerminalDraft(draftKey)
     return {
@@ -88,6 +102,15 @@ export function TerminalChatPane({
     }
   })
   const draftRef = useRef(draft)
+  const seeded = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!seed || seeded.current === seed.id) return
+    seeded.current = seed.id
+    setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, seed.text) }))
+    textarea.current?.focus()
+    // setDraft 每次渲染重建，只按新的 id 触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed?.id])
   useEffect(() => {
     const persist = () => {
       const { text, annotations, attachments } = draftRef.current
@@ -121,7 +144,7 @@ export function TerminalChatPane({
     return () => { active = false }
   }, [draftKey])
   const { text, attachments, annotations = [] } = draft
-  const highlights = useMemo(() => draft.annotations?.map((item) => item.range), [draft.annotations])
+  const highlights = useMemo(() => draft.annotations?.flatMap((item) => item.range ? [item.range] : []), [draft.annotations])
   const [actionError, setActionError] = useState<string | null>(null)
   const controller = useRef<TerminalChatController | null>(null)
   const submitting = useRef(false)
@@ -198,6 +221,13 @@ export function TerminalChatPane({
         textarea.current?.focus()
         return true
       },
+      // 与主聊一致：编辑器和差异里的引用成为输入框上方的引用条，发送时拼成引用块。
+      quote: (quote, comment) => {
+        const item = { id: String(nextId.current++), quote, comment: comment ?? '' }
+        setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
+        textarea.current?.focus()
+        return true
+      },
     })
   }, [targetId, projectCwd, visible, focused])
 
@@ -244,17 +274,32 @@ export function TerminalChatPane({
     return () => observer.disconnect()
   }, [visible])
 
+  // 在终端原生面板等入口确认的强度切换同样记为新会话默认。只认会话内两次明确回报之间的变化，
+  // 打开旧会话时读到的初始强度不改动偏好。
+  const reportedEffort = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const previous = reportedEffort.current
+    reportedEffort.current = state?.effort
+    if (previous && state?.effort && previous !== state.effort) rememberTerminalModel(targetId, sessionId, { effort: state.effort })
+  }, [state?.effort, targetId, sessionId])
+  useEffect(() => () => { reportedEffort.current = undefined }, [targetId, sessionId])
+
   const writable = !!(visible && ready && ptyWritable && state?.writable && !state.blocked && !state.sending)
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
     scope: JSON.stringify(['terminal', targetId, termId, sessionId]),
     onSent: scrollToBottom, onTerminal: onShowTerminal, onError: setActionError,
   })
+  const forkTitle = () => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
+    .find((thread) => thread.id === sessionId && thread.agent === agent)?.title
   const fork = ready && AGENT_CAPABILITIES[agent].fork ? () => {
-    const title = threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
-      .find((thread) => thread.id === sessionId && thread.agent === agent)?.title
-    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, title)
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle())
   } : undefined
+  // 与主聊侧聊对齐：从当前会话分出 Claude 终端，在右侧以聊天视图打开。
+  const sideOwner = JSON.stringify([targetId, termId, sessionId])
+  const canSide = sideChat && agent === 'claude' && !!fork
+  const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
+  const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(), ...(draft ? { draft } : {}) })
   const pending = attachmentsBlocking(attachments)
   const slashDraft = text.trimStart().startsWith('/') && !attachments.length && !annotations.length
   const loadSkills = visible && ready && slashDraft && !state?.sending
@@ -263,12 +308,31 @@ export function TerminalChatPane({
   }, [loadSkills, targetId, termId, sessionId, cwd, screen])
   const knownSkills = useMemo(() => slashDraft
     ? state?.skills?.map(({ name }) => ({ name, path: '' })) ?? [] : [], [slashDraft, state?.skills])
-  const supportsCommand = (text: string) => isTerminalChatCommand(text.trim(), !!state?.modelIds, !!state?.effortPicker) ||
+  // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
+  const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
+  const localCommand = (text: string) => !attachments.length && !annotations.length
+    ? localCommands.find(({ name }) => text.trim() === '/' + name) : undefined
+  const runLocalCommand = (name: TerminalLocalCommand['name']) => {
+    const root = projectCwd || cwd
+    switch (name) {
+      case 'new': openAgentTerminal(targetId, root, { kind: agent }); return
+      case 'fork': fork?.(); return
+      case 'diff': useDock.getState().showTool('git'); return
+      case 'copy': {
+        const reply = state?.items.findLast((item) => item.kind === 'agent')
+        if (reply?.kind !== 'agent') { useCodex.setState({ notice: t('暂无可复制的回复') }); return }
+        void copyText(reply.text).then((ok) => useCodex.setState({ notice: ok ? t('已复制最近一条回复') : t('复制失败') }))
+      }
+    }
+  }
+  const supportsCommand = (text: string) => !!localCommand(text) || isTerminalChatCommand(text.trim(), !!state?.modelIds, !!state?.effortPicker) ||
     (!annotations.length && isTerminalChatSkill(text, state?.skills))
   const unsupported = /^[!/]/u.test(text.trimStart()) && (attachments.length > 0 || !supportsCommand(text))
   const canCommand = writable && !state?.working
-  const slashItems: SlashItem[] = terminalCommandOptions(state)
-    .map((item) => ({ ...item, id: item.name, kind: 'native' }))
+  const slashItems: SlashItem[] = [
+    ...localCommands.map((item) => ({ name: item.name, description: item.description, id: 'local:' + item.name, kind: 'native' as const })),
+    ...terminalCommandOptions(state).map((item) => ({ ...item, id: item.name, kind: 'native' as const })),
+  ]
   const choosingSkill = slashDraft && !/\s/u.test(text.trimStart())
   if (choosingSkill) {
     for (const item of state?.skills ?? []) slashItems.push({ ...item, id: 'skill:' + item.name, kind: 'skill' })
@@ -341,6 +405,17 @@ export function TerminalChatPane({
     }
   }
 
+  const jumpToEntry = (key: string) => {
+    const box = scroll.current
+    const row = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
+      .find((entry) => entry.dataset.chatEntry === key)
+    if (!box || !row) return
+    earlierAnchor.current = null
+    pinned.current = false
+    setShowJump(true)
+    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - 12
+  }
+
   const loadEarlier = async () => {
     const box = scroll.current
     const row = content.current?.querySelector<HTMLElement>('[data-chat-entry]')
@@ -400,6 +475,12 @@ export function TerminalChatPane({
   }
 
   const send = async (value: string) => {
+    const local = localCommand(value)
+    if (local) {
+      runLocalCommand(local.name)
+      setDraft((current) => current.text === value ? { ...current, text: '' } : current)
+      return true
+    }
     if (state?.working) return sendDuringTurn(value)
     if (!writable || pending || submitting.current) return false
     if (!attachments.length && supportsCommand(value)) {
@@ -448,29 +529,28 @@ export function TerminalChatPane({
   }
 
   return (
-    <div ref={pane} data-chat-find-scope="" inert={!visible}
-      className={cn('qn-scroll absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-y-auto bg-qn-bg [container-type:size]', !visible && 'invisible pointer-events-none')}>
+    <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
+    <div ref={pane} data-chat-find-scope=""
+      className="qn-scroll relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-qn-bg [container-type:size]">
       <ChatFind chatKey={sessionId} visible={visible} items={state?.items} entries={timeline} scrollRef={scroll}
         tools={visible && <>
           {state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
+          {canSide && <IconButton size="sm" label={sideOpen ? t('收起侧边对话') : t('开启侧边对话')} aria-pressed={sideOpen}
+            onClick={() => useTerminalSideChats.getState().toggle(sideOwner, sideRequest())}>
+            <PanelRightOpen size={14} aria-hidden />
+          </IconButton>}
+          {ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle} />}
           <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
             <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
           </TerminalTaskTree>
         </>}
-        cursor={state?.historyBefore} loadEarlier={loadEarlier} onJump={(key) => {
-          const box = scroll.current
-          const row = Array.from(content.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
-            .find((entry) => entry.dataset.chatEntry === key)
-          if (!box || !row) return
-          earlierAnchor.current = null
-          pinned.current = false
-          box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - 12
-        }}>
+        cursor={state?.historyBefore} loadEarlier={loadEarlier} onJump={jumpToEntry}>
       <div className="relative min-h-12 flex-1">
         <SelectionLayer containerRef={scroll} label={t('聊天记录')} layoutKey={visible ? width : undefined}
           className={cn('qn-scroll h-full overflow-y-auto px-6 pb-6 pt-2 [container-type:size] [scrollbar-gutter:stable_both-edges]',
             !showJump && '[overflow-anchor:none]')}
-          showSideAction={false} highlights={highlights}
+          showSideAction={canSide && ready} highlights={highlights}
+          onSide={(quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n'))}
           onAdd={(quote, comment, range) => {
             const item = { id: String(nextId.current++), quote, comment, range }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
@@ -493,9 +573,15 @@ export function TerminalChatPane({
             </MessageFileContext.Provider>
             {(state === null || state.loading) && ready && <Spinner label={t('正在读取聊天记录…')} />}
             {ready && outgoing && !state?.working && <TurnProgress backgroundLabel={t('正在发送…')} />}
-            {ready && <TerminalLive state={state} onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>}
+            {ready && <TerminalLive state={state} onTerminal={onShowTerminal}
+              onChoose={visible && ptyWritable ? (index, panelText) => void controller.current?.choosePanel?.(index, panelText) : undefined}>
+              <TurnProgress />
+            </TerminalLive>}
           </div>
         </SelectionLayer>
+        {/* 与主聊一致的轮次刻度，按已加载的记录定位。 */}
+        <TurnNavigation chatKey={visible ? sessionId : null} flow={visible && !showWelcome ? timeline : noFlow} firstVisible={0} hasNewer={false}
+          scrollRef={scroll} contentRef={content} onJump={jumpToEntry} />
         {showJump && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
       </ChatFind>
@@ -517,11 +603,21 @@ export function TerminalChatPane({
             </div>}
           </div>
         </div>
+        <PlanPanel key={`plan:${sessionId}`} plan={state?.plan} running={!!state?.working} contentWidthClassName={width} />
         <div className={cn('mx-auto px-6', width)}>
           <TerminalCommandPanel state={state} controller={controller} disabled={!visible || !ready || !ptyWritable} />
           <TerminalQueue state={state} controller={controller} draft={text} canAdd={canQueue}
             onSend={(mode) => void sendDuringTurn(text, mode)} hasAttachments={!!attachments.length || !!annotations.length}
             disabled={!visible || !ready || !ptyWritable}
+            newThread={{
+              modes: fork ? canSide ? ['start', 'continue', 'side'] : ['start', 'continue'] : ['start'],
+              open: (mode, value) => {
+                const root = projectCwd || cwd
+                if (mode === 'side') void useTerminalSideChats.getState().open(sideOwner, sideRequest(value))
+                else if (mode === 'start') openAgentTerminal(targetId, root, { kind: agent }, undefined, value)
+                else openAgentTerminal(targetId, root, { kind: agent, from: sessionId, fork: true }, forkTitle(), value)
+              },
+            }}
             setDraft={(value) => {
               setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
               textarea.current?.focus()
@@ -536,7 +632,8 @@ export function TerminalChatPane({
           value={text} annotationCount={annotations.length} onChange={(text) => setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}
-          running={!!state?.working} sending={!!state?.sending}
+          running={!!state?.working} sending={!!state?.sending} continueAction={history.continueAction}
+          promptSuggestion={state?.promptSuggestion}
           error={actionError} onClearError={() => setActionError(null)}
           onSend={send} onInterrupt={() => run((chat) => chat.stop(), t('停止失败'))}
           slash={{
@@ -602,6 +699,8 @@ export function TerminalChatPane({
           footer={status}
         />
       </div>
+    </div>
+    {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}
     </div>
   )
 }

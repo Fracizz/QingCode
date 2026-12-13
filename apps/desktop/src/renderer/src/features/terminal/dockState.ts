@@ -15,7 +15,8 @@ const PREFS_KEY = 'qn-terminal-layout'
 const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
-type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
+/** draft：新终端对话打开后预填的输入框草稿，如从其他终端对话队列移来的消息。 */
+type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean }; draft?: string }
 /**
  * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
  * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，

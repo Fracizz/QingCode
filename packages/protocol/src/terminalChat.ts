@@ -47,6 +47,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   modelIds?: boolean
   /** 目标支持在空闲的 Claude 输入框中逐次切换权限模式。 */
   permissionCycle?: boolean
+  /** 目标接受聊天里点选审批和提问面板的编号选项（choose）。 */
+  panelChoices?: true
   /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
   effortPicker?: boolean
   fastModeCommand?: boolean
@@ -85,7 +87,8 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */
 export type TerminalChatInputParams = Binding & {
   revision: string
-  action: 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'cyclePermission' | TerminalCommandPickerAction
+  /** choose：用户在聊天里点选当前审批或提问面板的编号选项，text 为 1～9 的编号。 */
+  action: 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'cyclePermission' | 'choose' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }

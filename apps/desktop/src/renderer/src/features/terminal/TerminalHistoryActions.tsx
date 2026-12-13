@@ -65,6 +65,10 @@ export function useTerminalHistory(options: HistoryOptions) {
     }
     return {
       message,
+      // 与主聊一致：中断后输入框为空时，发送键作为「继续」。
+      continueAction: history?.interruptedUserId && !state?.working ? {
+        disabled: !writable, onClick: () => { void submit(t('继续'), 'continue') },
+      } : undefined,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
   }, [history, scope, writable, state?.working, state?.rewindPicker])
