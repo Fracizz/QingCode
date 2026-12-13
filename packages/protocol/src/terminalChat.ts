@@ -54,6 +54,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   permissionCycle?: boolean
   /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
   effortPicker?: boolean
+  /** 当前 CLI 与目标服务支持只读的 /effort status。 */
+  effortStatus?: true
   fastModeCommand?: boolean
   /** 未收到本次会话的明确回执时留空。 */
   fastMode?: boolean
@@ -150,10 +152,11 @@ export function isTerminalModelLabel(value: string): boolean {
   return isTerminalModelId(value) || /^(?:Claude )?(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?$/u.test(value)
 }
 
-export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false, rewindPicker = false): boolean {
+export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false, rewindPicker = false, effortStatus = false): boolean {
   if (text === '/rewind') return rewindPicker
   if (text === '/fast on' || text === '/fast off') return fastModeCommand
   if (text === '/effort') return effortPicker
+  if (text === '/effort status') return effortStatus
   if (text.startsWith('/model ')) {
     const id = text.slice('/model '.length)
     return modelIds ? isTerminalModelId(id) : /^(?:sonnet|opus|haiku|default)$/u.test(id)

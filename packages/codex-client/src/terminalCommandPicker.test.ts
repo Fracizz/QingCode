@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatInputParams, TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { toModelOptions } from './modelSelection'
 import { createTerminalChat, terminalModelChoices, type TerminalChatState } from './terminalChat'
-import { terminalCommandPicker, terminalCommandResult, terminalScreenEffort } from './terminalCommandPicker'
+import { terminalCommandPicker, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort } from './terminalCommandPicker'
 
 const border = '▔'.repeat(46)
 const rule = '─'.repeat(46)
@@ -44,6 +44,8 @@ const effortPrompt = (level: string) => [
 ]
 const model = 'deepseek-v4-flash[1m]'
 const modelPrompt = ['❯ /model opus', '  ⎿  Set model to ' + model + ' and saved as your default for new sessions', ...prompt()]
+const effortStatusPrompt = ['❯ /effort status', '  ⎿  Current effort level: low (Quick,',
+  '     straightforward implementation with minimal overhead)', ...prompt()]
 
 describe('Claude CLI 原生选择区', () => {
   it.each(levels)('按光标实际位置读取 %s，兼容宽屏与手机窄屏', (level) => {
@@ -117,12 +119,17 @@ describe('Claude CLI 原生选择区', () => {
   it('按最近命令的实际回显读取结果', () => {
     expect(terminalCommandPicker(confirmation(true, 'Opus 5.5'), '/model opus')?.kind).toBe('confirm')
     expect(terminalCommandPicker(confirmation(true, 'unknown name'), '/model opus')).toBeUndefined()
-    expect(terminalCommandResult(modelPrompt, '/model opus')).toBe(model)
-    expect(terminalCommandResult(['❯ /model opus', ' ⎿  Kept model as ' + model, ...prompt()], '/model opus')).toBe(model)
-    expect(terminalCommandResult(['❯ /model opus', ' ⎿  Set model to Opus 5.5 and saved as', '  your default for new sessions', ...prompt()], '/model opus')).toBe('Opus 5.5')
-    expect(terminalCommandResult(['❯ /model opus', ' ⎿  Set model to deepseek-v4-', '  flash[1m]', ...prompt()], '/model opus')).toBeUndefined()
-    expect(terminalCommandResult([...modelPrompt, ...effortPrompt('high')], '/model opus')).toBeUndefined()
-    expect(terminalCommandResult(effortPrompt('medium'), '/effort')).toBe('medium')
+    expect(terminalModelResult(modelPrompt, '/model opus')).toEqual({ model, changed: true })
+    expect(terminalModelResult(['❯ /model opus', ' ⎿  Kept model as ' + model, ...prompt()], '/model opus')).toEqual({ model, changed: false })
+    expect(terminalModelResult(['❯ /model opus', ' ⎿  Set model to Opus 5.5 and saved as', '  your default for new sessions', ...prompt()], '/model opus')?.model).toBe('Opus 5.5')
+    expect(terminalModelResult(['❯ /model opus', ' ⎿  Set model to deepseek-v4-', '  flash[1m]', ...prompt()], '/model opus')).toBeUndefined()
+    expect(terminalModelResult([...modelPrompt, ...effortPrompt('high')], '/model opus')).toBeUndefined()
+    expect(terminalEffortResult(effortPrompt('medium'))).toBe('medium')
+    expect(terminalEffortStatus(effortStatusPrompt)).toBe('low')
+    expect(terminalEffortStatus(['❯ /effort status', ' ⎿ Effort level: auto (currently medium)', ...prompt()])).toBe('medium')
+    expect(terminalEffortStatus(['❯ /effort status', ' ⎿ Effort level: auto', ...prompt()])).toBe('auto')
+    expect(terminalEffortStatus([...effortStatusPrompt, ...modelPrompt])).toBeUndefined()
+    expect(terminalEffortStatus(['❯ /effort status', ' ⎿ Current effort level: low (Quick,', ...prompt()])).toBeUndefined()
   })
 
   it('46 列手机上尾注和警告分别折行', () => {
@@ -135,17 +142,24 @@ describe('Claude CLI 原生选择区', () => {
   })
 })
 
-function fixture(command = '/effort', supported = true, renderSlider = slider) {
+function fixture(command = '/effort', supported = true, renderSlider = slider, modelConfirm = true) {
   vi.useFakeTimers()
   const page: TerminalChatReadResult = { revision: '0', writable: true, entries: [], effortPicker: true, modelIds: true,
     commandPicker: supported, status: { state: 'done', source: 'hook' }, model: 'reported' }
   let rows: string[] | null = prompt()
   let state!: TerminalChatState
   let index = 2
+  let pasted: string | undefined
   const input = vi.fn(async (params: TerminalChatInputParams) => {
     expect(page.revision).toBe(params.revision)
-    if (params.action === 'command') rows = prompt(params.text)
-    if (params.action === 'submit') rows = command === '/effort' ? renderSlider(index) : confirmation(true, model)
+    if (params.action === 'command') {
+      pasted = params.text
+      rows = prompt(pasted)
+    }
+    if (params.action === 'submit') {
+      rows = pasted === '/effort status' ? effortStatusPrompt : command === '/effort' ? renderSlider(index)
+        : modelConfirm ? confirmation(true, model) : modelPrompt
+    }
     if (params.action === 'effortLeft') rows = renderSlider(--index)
     if (params.action === 'effortRight') rows = renderSlider(++index)
     if (params.action === 'effortSession') rows = confirmation(false, levels[index]!)
@@ -446,8 +460,46 @@ describe('本次聊天命令的交互归属', () => {
     f.chat.dispose()
   })
 
+  it.each([false, true])('切换成功后用只读命令核对新模型的档位（重读确认 %s）', async (confirmModel) => {
+    const f = fixture('/model opus', true, slider, confirmModel)
+    f.page.effortStatus = true
+    f.page.effortRevision = 1
+    f.page.effort = 'high'
+    await f.open()
+    if (confirmModel) {
+      expect(f.actions()).toEqual(['command', 'submit'])
+      expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
+    }
+    expect(f.input.mock.calls.filter(([params]) => params.action === 'command').map(([params]) => params.text))
+      .toEqual(['/model opus', '/effort status'])
+    expect(f.actions()).toEqual(['command', 'submit', ...(confirmModel ? ['confirmSwitch'] : []), 'command', 'submit'])
+    expect(f.state().effort).toBe('low')
+    f.page.model = 'actual'
+    f.page.effortRevision++
+    f.page.effort = undefined
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state()).toMatchObject({ model: 'actual', effort: 'low' })
+    f.page.revision = 'takeover'
+    f.page.effortRevision++
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBeUndefined()
+    f.chat.dispose()
+  })
+
+  it('切换回执出来前已被原终端接管时不查询档位', async () => {
+    const f = fixture('/model opus')
+    f.page.effortStatus = true
+    await f.open()
+    f.page.revision = 'takeover'
+    f.show(modelPrompt)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    f.chat.dispose()
+  })
+
   it('运行时禁止切换，正常结束后允许选择，取消时不提示切换成功', async () => {
     const f = fixture('/model opus')
+    f.page.effortStatus = true
     f.page.status = { state: 'working', source: 'hook' }
     await vi.advanceTimersByTimeAsync(1200)
     expect(await f.chat.send('/model opus')).toBe(false)
@@ -457,6 +509,7 @@ describe('本次聊天命令的交互归属', () => {
     await vi.advanceTimersByTimeAsync(1200)
     await f.open()
     expect(await f.run(f.chat.pickCommand('cancel'))).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit', 'cancelPicker'])
     expect(f.state().commandNotice).toBeUndefined()
     expect(f.state().items).toEqual([])
     expect(f.state().writable).toBe(true)

@@ -18,8 +18,8 @@ function confirm(model: boolean) {
   ].join('\r\n')
 }
 
-function setup(command: string, fastModeCommand = false, sideQuestion = false) {
-  const chat = new ClaudeTerminalChat(undefined, fastModeCommand, false, sideQuestion)
+function setup(command: string, fastModeCommand = false, sideQuestion = false, effortStatus = false) {
+  const chat = new ClaudeTerminalChat(undefined, fastModeCommand, false, sideQuestion, false, effortStatus)
   const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
   chat.hook({ name: 'SessionStart', sessionId })
   const written: string[] = []
@@ -53,6 +53,17 @@ it('只允许支持快速模式的终端发送明确的开关命令，接管后�
 })
 
 describe('Claude 会话级思考强度', () => {
+  it('只在支持查询且 Hook 确认空闲时接受只读档位命令', () => {
+    expect(() => setup('/effort status')).toThrow()
+    expect(() => setup('/effort high', false, false, true)).toThrow()
+    const { send, written } = setup('/effort status', false, false, true)
+    expect(written).toEqual(['\x1b[200~/effort status\x1b[201~', '\r'])
+    expect(() => send('command', { text: '/effort status' }, { source: 'output', state: 'idle' })).toThrow()
+    send('command', { text: '/effort status' })
+    expect(() => send('submit', {}, { source: 'hook', state: 'blocked' })).toThrow()
+    expect(written).toHaveLength(3)
+  })
+
   it('切模型清空旧档位，新模型的 Hook 优先于延迟到达的历史回执', () => {
     vi.useFakeTimers()
     const chat = new ClaudeTerminalChat()

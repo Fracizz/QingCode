@@ -447,6 +447,7 @@ export class TerminalManager {
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
+      ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
       decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
@@ -597,6 +598,7 @@ export class TerminalManager {
     const versionProbe = agent?.kind === 'claude' ? this.claudeVersion : this.piVersion
     const version = namedFork || (agent?.kind === 'claude' && this.claudeHooks)
       ? await versionProbe(executable).catch(() => undefined) : undefined
+    const effortStatusSince = AGENT_CAPABILITIES.claude.terminalEffortStatusSince
     // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
     let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
@@ -674,6 +676,7 @@ export class TerminalManager {
         claudeVersionReaches(version, '2.1.275') === true,
         AGENT_CAPABILITIES.claude.terminalSideQuestion && claudeVersionReaches(version, '2.1.331') === true,
         AGENT_CAPABILITIES.claude.terminalChatDecisions && claudeVersionReaches(version, '2.1.331') === true,
+        !!effortStatusSince && claudeVersionReaches(version, effortStatusSince) === true,
       ) } : {}),
       hookLease,
       statusKey: '',

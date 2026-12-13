@@ -658,6 +658,15 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it.each([['2.1.303', undefined], ['2.1.304', true]] as const)('按 CLI %s 声明只读档位查询能力', async (version, enabled) => {
+    const { manager, handlers } = hookManager({ version })
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    expect((await manager.chatRead({ termId, sessionId })).effortStatus).toBe(enabled)
+    manager.shutdown()
+  })
+
   it.each(['2.1.274', '2.1.341'])('CLI %s 引导只允许在原主轮提交普通文本，插入只发 Esc', async (version) => {
     const { manager, handlers } = hookManager({ version })
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

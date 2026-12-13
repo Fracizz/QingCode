@@ -47,7 +47,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   return { ...binding, action, revision, sendId, text }
 }
 
-function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean): Buffer {
+function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
   if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
   if (action === 'submit') return Buffer.from('\r')
@@ -55,7 +55,7 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
   if (action === 'command') {
     if (!(sideQuestion && isTerminalSideQuestion(body)) &&
-        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker)) invalid()
+        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus)) invalid()
   } else if (action === 'image') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && /^[\s\p{Cf}]*[!/]/u.test(body)) invalid()
@@ -84,13 +84,13 @@ export class ClaudeTerminalChat {
   private tail = ''
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
-  private command?: 'speed' | 'effort' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'other'
+  private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
   readonly decision?: ClaudeDecision
   constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false,
-    readonly sideQuestion = false, decisions = false) {
+    readonly sideQuestion = false, decisions = false, readonly effortStatus = false) {
     if (decisions) this.decision = new ClaudeDecision()
   }
 
@@ -281,8 +281,9 @@ export class ClaudeTerminalChat {
       const speed = (p.action === 'command' && p.text?.startsWith('/fast ')) || this.command === 'speed'
       const rewind = (p.action === 'command' && p.text === '/rewind') || this.command === 'rewind'
       const side = (p.action === 'command' && p.text?.startsWith('/btw ')) || this.command === 'sideQuestion'
-      if ((speed || rewind || side) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
-      bytes = inputBytes(p, this.fastModeCommand, this.sideQuestion)
+      const effortStatus = (p.action === 'command' && p.text === '/effort status') || this.command === 'effortStatus'
+      if ((speed || rewind || side || effortStatus) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
+      bytes = inputBytes(p, this.fastModeCommand, this.sideQuestion, this.effortStatus)
       // 切模型也可能关闭或恢复快速模式，不能沿用上一次回执。
       if (p.action === 'submit' && (speed || this.command === 'modelConfirm')) this.fastMode = { at: Date.now() }
       this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' || this.command === 'sideQuestion')
@@ -299,6 +300,7 @@ export class ClaudeTerminalChat {
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) this.pending = p.sendId
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
+      : p.text === '/effort status' ? 'effortStatus'
       : p.text?.startsWith('/btw ') ? 'sideQuestion'
       : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : 'other'
     const revision = this.revision

@@ -15,7 +15,7 @@ import { groupTurns } from './turnGroups'
 import { terminalHistory, type TerminalHistory } from './terminalHistory'
 import { terminalTranscriptItems } from './terminalTranscript'
 import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery'
-import { isEffortRedrawing, terminalCommandPicker, terminalCommandResult, terminalEffortLevels, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
+import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
 import { terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
@@ -144,6 +144,7 @@ type PickerSession = {
   sendId: string
   expires: number
   effortTarget?: string
+  resultUntil?: number
 }
 
 function samePicker(a: TerminalCommandPicker, b?: TerminalCommandPicker): boolean {
@@ -273,6 +274,8 @@ export function createTerminalChat(
     if (!disposed) deliveryTimer = setTimeout(() => update({ delivery: undefined }), 4000)
   }
   let pickerSession: PickerSession | undefined
+  let effortQueryRevision: string | undefined
+  let lastEffortStatus: { level: string; revision: string } | undefined
   let modelNotice: { text: string; expires: number } | undefined
   let allowEffortBanner = true
   const queue = new ChatQueue(rpc, binding, update, () => !disposed && visible)
@@ -457,7 +460,8 @@ export function createTerminalChat(
       const effortChanged = page.effortRevision === undefined
         ? revisionChanged && !samePickerInput : page.effortRevision !== latest?.effortRevision
       const modelChanged = page.model !== state.model
-      if ((modelChanged && state.model) || (!earlier && page.entries.some((entry) => entry.kind === 'modelSwitch'))) {
+      const switchedModel = !earlier && page.entries.some((entry) => entry.kind === 'modelSwitch')
+      if ((modelChanged && state.model) || switchedModel) {
         allowEffortBanner = false
       }
       let effort = effortChanged || modelChanged || page.effort !== latest?.effort
@@ -523,11 +527,18 @@ export function createTerminalChat(
       const working = page.status?.state === 'working'
       const blocked = page.status?.state === 'blocked'
       const lines = screen()
+      const prompt = claudePrompt(lines)
       let picker: TerminalCommandPicker | undefined
       const idle = page.status?.source === 'hook' && (page.status.state === 'idle' || page.status.state === 'done')
       const commandPicker = !!page.commandPicker && idle
+      // 两端可读取同一 PTY 的查询结果。接管后留在屏幕上的同一条结果不能恢复档位。
+      const statusEffort = lines && idle && prompt === '' ? terminalEffortStatus(lines) : undefined
+      if (statusEffort && (statusEffort !== lastEffortStatus?.level || page.revision === lastEffortStatus.revision)) {
+        lastEffortStatus = { level: statusEffort, revision: page.revision }
+        if (!page.effort || (pickerSession?.command === '/effort status' && pickerSession.revision === page.revision)) effort = statusEffort
+      } else if (!statusEffort && idle && prompt === '') lastEffortStatus = undefined
       // 聊天记录中的切换提示可随历史回看。只有回执尚未写入时才需要短暂显示终端回显。
-      const switched = !earlier && page.entries.some((entry) => entry.kind === 'modelSwitch' || entry.kind === 'effortSwitch')
+      const switched = switchedModel || (!earlier && page.entries.some((entry) => entry.kind === 'effortSwitch'))
       if (switched || revisionChanged || page.model !== state.model || (modelNotice && modelNotice.expires <= Date.now())) modelNotice = undefined
       if (pickerSession) {
         const active = pickerSession
@@ -540,27 +551,41 @@ export function createTerminalChat(
             effort = picker.selected
           }
           if (picker && state.picker && samePicker(state.picker, picker)) picker = state.picker
-          if (!picker && claudePrompt(lines) === '') {
-            const result = terminalCommandResult(lines, active.command)
+          if (!picker && prompt === '') {
+            let waitingForResult = false
             if (active.command === '/effort') {
-              const confirmed = result ?? terminalScreenEffort(lines, 'confirmation')
+              const confirmed = terminalEffortResult(lines) ?? terminalScreenEffort(lines, 'confirmation')
               if (active.effortTarget && confirmed === active.effortTarget) {
                 effort = confirmed
                 if (!switched) modelNotice = {
                   text: t('思考强度已切换为{effort}', { effort: effortLabel(confirmed) }), expires: Date.now() + 4500,
                 }
               }
-            } else if (!switched) {
-              const text = result ? t('当前终端模型为 {model}。', { model: result })
-                : t('已发送 {command}，会话确认后将更新模型名称。', { command: active.command })
-              modelNotice = { text, expires: Date.now() + 4500 }
+            } else if (active.command === '/effort status') {
+              waitingForResult = !statusEffort
+            } else {
+              const result = terminalModelResult(lines, active.command)
+              const changed = result?.changed ?? (modelChanged && switchedModel)
+              // 有些 CLI 先恢复空提示符，再绘制回执。只在本次切换成功后查询一次。
+              waitingForResult = !!page.effortStatus && !result && !changed && Date.now() < (active.resultUntil ?? 0)
+              if (changed) {
+                allowEffortBanner = false
+                if (page.effortStatus) {
+                  effortQueryRevision = page.revision
+                  effort = modelChanged || effortChanged ? page.effort : undefined
+                }
+              }
+              if (!switched && !waitingForResult) {
+                const text = result ? t('当前终端模型为 {model}。', { model: result.model })
+                  : t('已发送 {command}，会话确认后将更新模型名称。', { command: active.command })
+                modelNotice = { text, expires: Date.now() + 4500 }
+              }
             }
-            pickerSession = undefined
+            if (!waitingForResult) pickerSession = undefined
           }
         }
       }
       // 旧 daemon 的 writable 不含待确认状态。版本未改变时禁止重复提交或切权限。
-      const prompt = claudePrompt(lines)
       if (lines && prompt !== null && !effort && (idle || working)) {
         // 换过模型后，启动横幅只代表旧设置。新模型可从输入框旁的实时标记补读。
         effort = terminalScreenEffort(lines, idle && allowEffortBanner ? 'display' : 'confirmation')
@@ -610,7 +635,7 @@ export function createTerminalChat(
       latest = undefined
       update({ canSteer: false, canInsert: false })
       if (includeSkills) update({ skills: undefined })
-      pickerSession = modelNotice = undefined
+      pickerSession = modelNotice = effortQueryRevision = undefined
       pauseQueue()
       update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false,
         loading: false, writable: false, canCyclePermission: false, permissionMode: undefined, error: t('读取终端聊天失败，正在重试。') })
@@ -623,6 +648,12 @@ export function createTerminalChat(
     if (disposed || (earlier && !before)) return
     reading = read(earlier, includeSkills).finally(() => { reading = undefined })
     await reading
+    if (!effortQueryRevision || state.sending) return
+    const revision = effortQueryRevision
+    effortQueryRevision = undefined
+    if (visible && latest?.revision === revision && state.writable && state.commandPicker) {
+      void submit('/effort status', { effortStatus: true })
+    }
   }
   async function poll() {
     const current = generation
@@ -714,7 +745,7 @@ export function createTerminalChat(
         if (!next && claudePrompt(lines) !== '') throw new Error()
         if (!next && active.effortTarget && action !== 'cancelPicker') {
           // 退回输入框本身不代表保存成功。只认本次命令回执，终端太矮时核对输入框旁的真实档位。
-          const reported = terminalCommandResult(lines, active.command)
+          const reported = terminalEffortResult(lines)
           if (reported && reported !== active.effortTarget) throw new Error()
           if (!reported && terminalScreenEffort(lines, 'confirmation') !== active.effortTarget) continue
         }
@@ -737,6 +768,7 @@ export function createTerminalChat(
         return true
       } else if (picker.kind === 'confirm') {
         await write('confirmSwitch')
+        active.resultUntil = Date.now() + 5000
       } else {
         const levels = picker.levels
         let at = levels.indexOf(picker.selected)
@@ -768,7 +800,7 @@ export function createTerminalChat(
     }
   }
 
-  async function submit(text: string, { images = [], imagePreviews, stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live }: {
+  async function submit(text: string, { images = [], imagePreviews, stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false }: {
     live?: 'steer' | 'insert'
     images?: string[]
     imagePreviews?: string[]
@@ -778,6 +810,7 @@ export function createTerminalChat(
     onLateConfirmation?: () => void
     turn?: string
     setting?: TerminalModelSetting
+    effortStatus?: boolean
   }) {
     const running = stop || !!live
     const canLive = () => live === 'steer' ? state.canSteer : state.canInsert
@@ -795,7 +828,8 @@ export function createTerminalChat(
     if (speed && !state.fastModeCommand) return false
     const skill = !stop && !images.length && isTerminalChatSkill(text, state.skills)
     const side = !stop && !images.length && !!state.sideQuestion && isTerminalSideQuestion(text.trim())
-    const command = skill || side || !stop && !images.length && isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker)
+    const command = skill || side || !stop && !images.length &&
+      isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker, effortStatus && !!latest?.effortStatus)
     if (command) text = text.trim()
     if (!stop && !command && /^[!/]/u.test(text.trimStart())) {
       actionError = t('请在终端中输入命令。')
@@ -804,7 +838,8 @@ export function createTerminalChat(
     }
     if (!turn) pauseQueue()
     clearLive()
-    pickerSession = modelNotice = undefined
+    pickerSession = effortQueryRevision = undefined
+    if (!effortStatus) modelNotice = undefined
     const previous = latest
     // 切回终端即放弃未写出的按键，即便在一次 RPC 期间切走又切回也不能继续。
     const current = generation
@@ -842,7 +877,8 @@ export function createTerminalChat(
         return false
       }
       if (side && (!start.sideQuestion || !state.sideQuestion)) throw new Error()
-      if (command && !skill && !side && !isTerminalChatCommand(text, !!start.modelIds, !!start.effortPicker, speed, !!start.rewindPicker && !!state.rewindPicker)) throw new Error()
+      if (command && !skill && !side && !isTerminalChatCommand(text, !!start.modelIds, !!start.effortPicker, speed,
+        !!start.rewindPicker && !!state.rewindPicker, effortStatus && !!start.effortStatus && state.commandPicker)) throw new Error()
       let bodyDigest: string | undefined
       let revision = start.revision
       const write = async (action: TerminalChatInputParams['action'], body?: string) => {
@@ -944,8 +980,9 @@ export function createTerminalChat(
       }
       // 写入成功不代表选择或审批已经完成。
       if (command) {
-        if (!cancelled() && state.commandPicker && (text === '/effort' || text.startsWith('/model '))) {
-          pickerSession = { command: text, revision, sendId, expires: Date.now() + 120000 }
+        if (!cancelled() && state.commandPicker && (effortStatus || text === '/effort' || text.startsWith('/model '))) {
+          const now = Date.now()
+          pickerSession = { command: text, revision, sendId, expires: now + (effortStatus ? 5000 : 120_000), resultUntil: now + 5000 }
           // 刚写回车时屏幕可能仍是命令补全。稍等 CLI 重绘，再读最后一个面板。
           await delay(200)
           update({ writable: false, canCyclePermission: false })
@@ -976,6 +1013,7 @@ export function createTerminalChat(
       }
       throw new Error()
     } catch {
+      if (effortStatus) return false
       const result = attempted?.check.result(latest?.submitted) ?? 'sending'
       unconfirmed = result === 'sending' || result === 'submitted' ? attempted : undefined
       if (message && state.submission?.item.id === message.id) {
@@ -1014,7 +1052,7 @@ export function createTerminalChat(
         dirty = false
         subagentCursor = undefined
         pauseQueue()
-        pickerSession = modelNotice = undefined
+        pickerSession = modelNotice = effortQueryRevision = undefined
         update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined })
       }
       generation++
