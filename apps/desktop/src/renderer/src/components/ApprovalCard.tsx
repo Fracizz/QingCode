@@ -1,9 +1,10 @@
-import { ListTodo, ShieldAlert } from 'lucide-react'
+import { ListTodo } from 'lucide-react'
 import type { ApprovalDecision, ApprovalView } from '@qn/codex-client'
 import { t } from '@qn/codex-client'
 import { ReplyMarkdown } from './MessageItem'
 import { Badge } from './ui'
 import { UserInputCard } from './UserInputCard'
+import { ChatApprovalDetail, ChatRequestButton, ChatRequestCard } from './ChatRequestCard'
 
 export function ApprovalCard({
   approval,
@@ -52,30 +53,23 @@ export function ApprovalCard({
   }
   const allows = (decision: ApprovalDecision) => !approval.decisions || approval.decisions.includes(decision)
   return (
-    <div className="rounded-lg bg-qn-warn/10 p-3">
-      <div className="mb-2 flex items-center gap-2">
-        <ShieldAlert size={15} className="text-amber-300" />
-        <span className="text-ui-md font-medium">{approval.title}</span>
-        <Badge tone="warn">{submitting ? t('提交中…') : t('等待处理')}</Badge>
-      </div>
-      <pre className="qn-scroll mb-3 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-qn-inset p-2 font-mono text-ui-sm leading-5">
-        {approval.detail}
-      </pre>
-      <fieldset className="flex flex-wrap gap-2" disabled={submitting}>
+    <ChatRequestCard kind="approval" title={approval.title} status={submitting ? t('提交中…') : t('等待处理')} busy={submitting}>
+      <ChatApprovalDetail>{approval.detail}</ChatApprovalDetail>
+      <fieldset className="min-w-0 flex flex-wrap gap-2" disabled={submitting}>
         {allows('accept') && (
-          <button className="qn-button" onClick={() => onDecide('accept')}>
+          <ChatRequestButton variant="primary" onClick={() => onDecide('accept')}>
             {t('允许')}
-          </button>
+          </ChatRequestButton>
         )}
         {allows('acceptForSession') && (
-          <button className="qn-button-subtle" onClick={() => onDecide('acceptForSession')}>
+          <ChatRequestButton onClick={() => onDecide('acceptForSession')}>
             {t('本对话允许')}
-          </button>
+          </ChatRequestButton>
         )}
-        <button className="qn-button-subtle text-qn-danger" onClick={() => onDecide('decline')}>
+        <ChatRequestButton variant="danger" onClick={() => onDecide('decline')}>
           {t('拒绝')}
-        </button>
+        </ChatRequestButton>
       </fieldset>
-    </div>
+    </ChatRequestCard>
   )
 }

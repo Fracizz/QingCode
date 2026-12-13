@@ -1,39 +1,65 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
-  AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
+  AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
   insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
-  takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type UserInput,
+  takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type TerminalChatState, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
+import { useTerminalEnter } from './useTerminalDraftInput'
 import { useFileSuggestions } from './useFileSuggestions'
 import { friendlyError, type Annotation } from '../state'
 import type { SendMode } from '../store'
 import { matchingSkills, type SkillItem } from '../skills'
-import { matchingSlashCommands } from '../slashCommands'
+import { matchingSlashCommands, matchingTerminalCommands } from '../slashCommands'
 import type { AgentKind, Project } from '../types'
 import { InputHistoryDialog } from './InputHistoryDialog'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { Button, Dialog, LoadingIcon } from './ui'
 import { toast } from '../toast'
 
+/** 终端只接收已上传的图片路径，回执和草稿由 PTY 控制器管理。 */
+type TerminalComposer = {
+  input: RefObject<HTMLTextAreaElement | null>
+  desktopId: string
+  state: TerminalChatState | null
+  enterSends: boolean
+  onComposition: (active: boolean) => void
+  available: boolean
+  busy: boolean
+  canSend: boolean
+  canInsert: boolean
+  submit: (mode: SendMode) => Promise<void>
+  images: readonly { name: string; preview?: string; remove: () => void }[]
+  pickImages?: () => void
+  uploading: boolean
+  commandNotice?: ReactNode
+}
+
 export type ComposerProps = ({
+  terminal?: never
   queuedEdit?: undefined
   onSend: (text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>
   onInterrupt: () => void
 } | {
+  terminal?: never
   queuedEdit: { canSave: boolean; save: () => void; cancel: () => void }
   onSend?: never
   onInterrupt?: never
+} | {
+  terminal: TerminalComposer
+  queuedEdit?: never
+  onSend?: never
+  onInterrupt: () => void
 }) & {
   draftKey: string
   historyScope?: string | null
@@ -80,7 +106,7 @@ export type ComposerProps = ({
 }
 
 type SlashEntry = { kind: 'command'; id: ChatCommandId; name: string; description: string }
-  | { kind: 'native'; command: SlashCommandView }
+  | { kind: 'native'; command: SlashCommandView; badge?: string }
   | { kind: 'skill'; skill: SkillItem }
 
 const slashEntryName = (entry: SlashEntry): string =>
@@ -107,11 +133,12 @@ function fitTextarea(input: HTMLTextAreaElement) {
 
 export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
-  project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
+  project, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
-  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog,
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
 }: ComposerProps) {
-  const sendKey = useMobilePreferences((state) => state.sendKey)
+  const preferredSendKey = useMobilePreferences((state) => state.sendKey)
+  const enterSends = terminal?.enterSends ?? (preferredSendKey === 'send')
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const defaultMode = runningSendMode(useMobilePreferences((state) => state.runningSend))
   const [comment, setComment] = useState('')
@@ -119,13 +146,19 @@ export function Composer({
   const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
   const [caret, setCaret] = useState<number | null>(null)
-  const [dismissedHistoryText, setDismissedHistoryText] = useState<string | null>(null)
+  const [dismissedSuggestionsText, setDismissedSuggestionsText] = useState<string | null>(null)
   const historyPosition = useRef<InputHistoryPosition | null>(null)
   const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope))
   const [imeActive, setImeActive] = useState(false)
   const [activeCommand, setActiveCommand] = useState(0)
   const commandList = useRef<HTMLDivElement>(null)
-  const textarea = useRef<HTMLTextAreaElement>(null)
+  const localInput = useRef<HTMLTextAreaElement>(null)
+  const textarea = terminal?.input ?? localInput
+  const canEditHistory = !(disabled || sending || picking || terminal?.busy || terminal?.uploading)
+  function setComposing(active: boolean) {
+    setImeActive(active)
+    terminal?.onComposition(active)
+  }
   const imageInput = useRef<HTMLInputElement>(null)
   const imagePick = useRef<AbortController | null>(null)
   const latestImages = useRef(images)
@@ -144,18 +177,22 @@ export function Composer({
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   useLayoutEffect(() => {
     if (textarea.current && imagePattern) return bindImageSelection(textarea.current, imagePattern)
-  }, [imagePattern])
+  }, [imagePattern, textarea])
   const composing = useRef<ComposerComposition | null>(null)
   const syncMirror = useCallback((input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current), [])
   const mounted = useRef(true)
-  const suggestionsEnabled = !disabled && !imeActive && dismissedHistoryText !== text
-  const mention = project && suggestionsEnabled && caret !== null ? mentionAt(text, caret) : null
-  const suggestions = useFileSuggestions(project, mention?.query, selectFile, () => setCaret(null))
+  const suggestionsEnabled = !disabled && (!terminal || terminal.available) && !imeActive && dismissedSuggestionsText !== text
+  const mention = project && suggestionsEnabled && caret !== null ? (terminal ? mentionToken : mentionAt)(text, caret) : null
+  const suggestions = useFileSuggestions(project, mention?.query, selectFile, () => setCaret(null), terminal?.desktopId)
   const slashOpen = suggestionsEnabled && caret === text.length
   const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
   const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
-  const slashQuery = commandQuery ?? skillQuery
+  const terminalQuery = terminal && slashOpen && !terminal.images.length && !annotations.length
+    ? /^\s*\/(\S*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
+  const slashQuery = terminalQuery ?? commandQuery ?? skillQuery
   const commandMatches: SlashEntry[] = [
+    ...(terminalQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalQuery)
+      .map((command) => ({ kind: 'native' as const, command, badge: command.badge }))),
     ...(commandQuery === undefined ? [] : matchingChatCommands(commandQuery, agent)
       .filter(({ id }) => !commands?.hidden?.includes(id))
       .map(({ id, name, description }) => ({ kind: 'command' as const, id, name, description }))),
@@ -165,6 +202,14 @@ export function Composer({
       .filter((skill) => !hasSkillToken(text, skill.name) && (skill.name !== 'plan' || !commands || !exactChatCommand('/plan', agent)))
       .map((skill) => ({ kind: 'skill' as const, skill }))),
   ]
+  const selectedCommand = activeCommand < commandMatches.length ? activeCommand : 0
+  const terminalEnter = useTerminalEnter(textarea, !!terminal, !!terminal?.enterSends, async () => {
+    // 安卓软键盘可能只发 beforeinput，补全候选优先于发送。
+    if (composing.current || suggestions.choose()) return
+    const entry = commandMatches[selectedCommand]
+    if (entry) chooseSlash(entry)
+    else await submit()
+  })
   const commandMenu = commandQuery !== undefined
   const openMenu = useRef(onCommandMenuOpen)
   openMenu.current = onCommandMenuOpen
@@ -174,8 +219,8 @@ export function Composer({
 
   useEffect(() => setActiveCommand(0), [slashQuery])
   useEffect(() => {
-    commandList.current?.children[activeCommand]?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeCommand])
+    commandList.current?.children[selectedCommand]?.scrollIntoView?.({ block: 'nearest' })
+  }, [selectedCommand, slashQuery])
 
   useEffect(() => {
     mounted.current = true
@@ -190,7 +235,7 @@ export function Composer({
     if (!input) return
     // CodeMirror 自行排版，原生输入框只在兼容路径参与布局。
     if (!input.parentElement?.hasAttribute('data-atomic-composer')) fitTextarea(input)
-  }, [text])
+  }, [text, textarea])
   useLayoutEffect(() => {
     const input = textarea.current
     if (!input) return
@@ -199,7 +244,7 @@ export function Composer({
       pendingCaret.current = null
     }
     syncMirror(input)
-  }, [tokenParts, imeActive, syncMirror])
+  }, [tokenParts, imeActive, syncMirror, textarea])
   useLayoutEffect(() => {
     const input = textarea.current
     if (!input || input.parentElement?.hasAttribute('data-atomic-composer') || typeof ResizeObserver === 'undefined') return
@@ -225,7 +270,7 @@ export function Composer({
       observer.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
     }
-  }, [syncMirror])
+  }, [syncMirror, textarea])
 
   function updateSkills(next: SkillItem[]) {
     rememberSkills(draftKey, next)
@@ -293,7 +338,7 @@ export function Composer({
     }
   }
 
-  const canSend = (!disabled && !sending && !picking &&
+  const canSend = terminal?.canSend ?? (!disabled && !sending && !picking &&
     (!imageUnavailable || images.length === 0) && Boolean(text.trim() || images.length || annotations.length))
   const busy = running || !!compacting
   // 没有待发内容时才接管发送键，有草稿仍按正常发送。
@@ -305,9 +350,16 @@ export function Composer({
   const commandDraft = isChatCommandDraft(agent, draft.text)
   // 压缩刚发起、轮次事件还没到时（compacting 但未运行），任何方式都只能排队。
   const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || commandDraft))
+    || (defaultMode === 'immediate' && terminal && !terminal.canInsert)
     ? 'queue' : defaultMode
 
-  async function submit(mode: SendMode = running ? defaultMode : 'queue') {
+  async function submit(mode: SendMode = running ? (terminal ? actualMode : defaultMode) : 'queue') {
+    if (terminal) {
+      if (composing.current || !canSend) return
+      historyPosition.current = null
+      setCaret(null)
+      return terminal.submit(mode)
+    }
     const command = exactChatCommand(text, agent)
     if (commands && !disabled && !composing.current && command && !commands.hidden?.includes(command.id)) {
       chooseCommand(command.id)
@@ -336,12 +388,12 @@ export function Composer({
     const name = entry.kind === 'native' ? entry.command.name : entry.skill.name
     if (entry.kind === 'skill' && !pickedSkills.some((item) => item.name === name)) updateSkills([...pickedSkills, entry.skill])
     // 查询词里没有 /，最后一个 / 就是正在输入的片段开头。
-    const next = insertSkillToken(text, text.lastIndexOf('/'), text.length, name)
+    const next = insertSkillToken(text, terminal ? 0 : text.lastIndexOf('/'), text.length, name)
     onChangeText(next.text)
     setCaret(next.caret)
     requestAnimationFrame(() => {
       const input = textarea.current
-      if (!input) return
+      if (!input || input.value !== next.text) return
       input.focus()
       input.setSelectionRange(next.caret, next.caret)
       syncMirror(input)
@@ -359,7 +411,7 @@ export function Composer({
   function fillFromHistory(next: string) {
     pendingCaret.current = next.length
     setCaret(next.length)
-    setDismissedHistoryText(next)
+    setDismissedSuggestionsText(next)
     onChangeText(next)
   }
 
@@ -377,18 +429,20 @@ export function Composer({
     if (slashQuery !== undefined) {
       if (event.key === 'Escape') {
         event.preventDefault()
+        // 光标同步可能在下一帧触发选区事件。直到正文变化才重新打开建议。
+        setDismissedSuggestionsText(text)
         setCaret(null)
         return
       }
       if (commandMatches.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault()
         const delta = event.key === 'ArrowDown' ? 1 : -1
-        setActiveCommand((index) => (index + delta + commandMatches.length) % commandMatches.length)
+        setActiveCommand((selectedCommand + delta + commandMatches.length) % commandMatches.length)
         return
       }
       if (commandMatches.length && !event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) {
         event.preventDefault()
-        if (!event.repeat) chooseSlash(commandMatches[activeCommand] ?? commandMatches[0]!)
+        if (!event.repeat) chooseSlash(commandMatches[selectedCommand]!)
         return
       }
     }
@@ -398,7 +452,7 @@ export function Composer({
       return
     }
     const direction = inputHistoryDirection(event)
-    if (direction && !mention && slashQuery === undefined && !disabled && !sending && !picking && !images.length &&
+    if (direction && !mention && slashQuery === undefined && canEditHistory && (!terminal || terminal.available && !terminal.images.length) && !images.length &&
       !annotations.length && !quoteDraft) {
       const input = textarea.current
       const next = input?.selectionStart === text.length && input.selectionEnd === text.length
@@ -410,8 +464,9 @@ export function Composer({
         return
       }
     }
+    if (terminal) return terminalEnter(event)
     if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
-    if (!event.ctrlKey && !event.metaKey && sendKey !== 'send') return
+    if (!event.ctrlKey && !event.metaKey && !enterSends) return
     event.preventDefault()
     if (!event.repeat) void submit()
   }
@@ -429,8 +484,12 @@ export function Composer({
 
   function selectFile(path: string) {
     if (!mention) return
-    const next = insertFileMention(text, mention, path)
-    onChangeText(next.text)
+    if (terminal && /[\x00-\x1f\x7f]/.test(path)) {
+      toast(t('附件路径包含无法安全粘贴的字符'), { tone: 'error' })
+      return
+    }
+    const next = terminal ? applyMention(text, mention, path) : insertFileMention(text, mention, path)
+    onChangeText('value' in next ? next.value : next.text)
     setCaret(null)
     requestAnimationFrame(() => {
       textarea.current?.focus()
@@ -438,8 +497,13 @@ export function Composer({
     })
   }
 
+  const previews = terminal?.images ?? images.map((image) => ({
+    name: image.name, preview: image.dataUrl,
+    remove: () => onChangeText(removePlaceholder(text, image.name), images.filter((item) => item !== image)),
+  }))
+
   return (
-    <div className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
+    <div className={terminal || queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
       {quoteDraft && (
         <div className="qn-quote-draft">
           <div className="qn-quote-draft-text">{quoteDraft}</div>
@@ -491,13 +555,16 @@ export function Composer({
           )}
         </div>
       )}
-      {suggestions.menu && <div className="absolute inset-x-3 bottom-full z-10">{suggestions.menu}</div>}
+      {terminal && !commandMatches.length && !imeActive && terminal.commandNotice}
+      {terminal ? suggestions.menu : suggestions.menu && <div className="absolute inset-x-3 bottom-full z-10">{suggestions.menu}</div>}
       {commandMatches.length > 0 && (
         <div ref={commandList} role="group" aria-label={t('对话命令')}
-          className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-72 overflow-y-auto">
+          className={terminal ? 'qn-popover mb-1 max-h-[min(14rem,28dvh)] overflow-y-auto'
+            : 'qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-72 overflow-y-auto'}>
           {commandMatches.map((entry, index) => (
             <button key={`${entry.kind}:${slashEntryName(entry)}`} type="button"
-              aria-current={index === activeCommand ? true : undefined}
+              aria-label={terminal ? '/' + slashEntryName(entry) : undefined}
+              aria-current={index === selectedCommand ? true : undefined}
               className="qn-row qn-popover-row qn-slash-row"
               onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSlash(entry)}>
               <span className="min-w-0 flex-1">
@@ -510,9 +577,9 @@ export function Composer({
                     : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description}
                 </span>
               </span>
-              {entry.kind !== 'native' && (
+              {(entry.kind !== 'native' || entry.badge) && (
                 <span className="shrink-0 rounded-full bg-qn-text/10 px-2 text-xs leading-5 whitespace-nowrap text-qn-text/85">
-                  {entry.kind === 'skill' ? skillBadgeLabel(entry.skill.scope) : t('Agent内置')}
+                  {entry.kind === 'skill' ? skillBadgeLabel(entry.skill.scope) : entry.kind === 'native' ? entry.badge : t('Agent内置')}
                 </span>
               )}
             </button>
@@ -522,7 +589,7 @@ export function Composer({
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
-      <div className="qn-composer">
+      <div className={terminal ? 'qn-composer qn-terminal-chat-composer' : 'qn-composer'}>
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />
@@ -533,19 +600,19 @@ export function Composer({
           </div>
         )}
         {/* 附件放进输入框内：方形缩略图 + 右上角移除角标，与常见聊天应用一致。 */}
-        {images.length > 0 && (
+        {previews.length > 0 && (
           <ImagePreviewGroup key={draftKey}>
             <ul className="qn-composer-images" aria-label={t('图片附件')}>
-              {images.map((image) => (
-                <li className="qn-composer-image" key={image.name}>
-                  <ImageThumbnail src={image.dataUrl} alt={image.name} className="qn-composer-image-img" buttonRef={(button) => {
+              {previews.map((image, index) => (
+                <li className="qn-composer-image" key={terminal ? index : image.name}>
+                  {image.preview ? <ImageThumbnail src={image.preview} alt={image.name} className="qn-composer-image-img" buttonRef={(button) => {
                     const token = imagePlaceholder(image.name)
                     if (button) imagePreviewTriggers.current.set(token, button)
                     else imagePreviewTriggers.current.delete(token)
-                  }} />
-                  <button type="button" className="qn-composer-image-remove" disabled={disabled || sending || picking}
-                    onClick={() => onChangeText(removePlaceholder(text, image.name), images.filter((item) => item !== image))}
-                    aria-label={t('移除 {name}', { name: image.name })}>
+                  }} /> : <span className="block max-w-40 truncate px-2 py-3 text-sm">{image.name}</span>}
+                  <button type="button" className="qn-composer-image-remove" disabled={!terminal && (disabled || sending || picking)}
+                    onClick={image.remove}
+                    aria-label={terminal ? t('移除图片 {name}', { name: image.name }) : t('移除 {name}', { name: image.name })}>
                     <X size={12} strokeWidth={2.5} aria-hidden />
                   </button>
                 </li>
@@ -562,12 +629,12 @@ export function Composer({
             value={text}
             disabled={disabled}
             aria-label={queuedEdit ? t('排队消息正文') : t('消息')}
-            enterKeyHint={!queuedEdit && sendKey === 'send' ? 'send' : 'enter'}
+            enterKeyHint={!queuedEdit && enterSends ? 'send' : 'enter'}
             placeholder={suggestedText ? undefined : !busy ? placeholder : actualMode === 'steer' ? t('输入补充内容，发送后引导当前一轮')
               : actualMode === 'immediate' ? t('输入下一条，发送后打断本轮') : t('输入下一条，发送后排队')}
             onChange={(event) => {
               historyPosition.current = null
-              setDismissedHistoryText(null)
+              setDismissedSuggestionsText(null)
               onChangeText(event.target.value)
               setCaret(event.target.selectionStart)
             }}
@@ -579,19 +646,19 @@ export function Composer({
             onScroll={(event) => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop }}
             onBlur={(event) => {
               composing.current = null
-              setImeActive(false)
+              setComposing(false)
               syncMirror(event.currentTarget)
               if (!commandList.current?.contains(event.relatedTarget)) setCaret(null)
             }}
             onKeyDown={onKeyDown}
             onCompositionStart={({ currentTarget }) => {
               composing.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd }
-              setImeActive(true)
+              setComposing(true)
             }}
             onCompositionUpdate={({ data }) => {
               if (composing.current) composing.current.end = composing.current.start + data.length
             }}
-            onCompositionEnd={() => { composing.current = null; setImeActive(false) }}
+            onCompositionEnd={() => { composing.current = null; setComposing(false) }}
           />
           {/* 镜像层只让可打开的引用接收点击。 */}
           {highlightTokens && (
@@ -641,13 +708,17 @@ export function Composer({
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
             {trailing}
-            {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
+            {!terminal && browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
               onChange={(event) => {
                 const files = Array.from(event.currentTarget.files ?? [])
                 event.currentTarget.value = ''
                 if (files.length > 0) void pickImages(files)
               }} />}
-            <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
+            {terminal ? terminal.pickImages && <Button variant="ghost" className="qn-icon-button"
+              aria-label={terminal.uploading ? t('正在上传附件…') : t('上传图片')} aria-busy={terminal.uploading}
+              disabled={!terminal.available || terminal.uploading} onClick={terminal.pickImages}>
+              {terminal.uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} aria-hidden />}
+            </Button> : <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
               title={imageUnavailable ?? (images.length >= MAX_IMAGES ? t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }) : undefined)}
               onClick={() => {
                 // Safari 要求系统选图在用户点击产生的激活期间打开。
@@ -655,17 +726,17 @@ export function Composer({
                 else void pickImages()
               }} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
               <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-            </Button>
+            </Button>}
             {running && (
               <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
-                aria-busy={interrupting} disabled={interrupting} onClick={onInterrupt}>
+                aria-busy={interrupting} disabled={interrupting || (terminal && (!terminal.available || terminal.busy))} onClick={onInterrupt}>
                 {interrupting ? <LoadingIcon size={14} /> : <span className="size-[14px] rounded-[3px] bg-current" aria-hidden />}
               </Button>
             )}
-            {(!running || canSend || sending) && (
+            {(!running || canSend || sending || (terminal && (text.trim() || previews.length > 0 || annotations.length > 0))) && (
               <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
                 disabled={continuing ? continueAction!.disabled : !canSend}
-                canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint}
+                canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint} canInsert={terminal?.canInsert}
                 onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
@@ -674,7 +745,7 @@ export function Composer({
       </div>
       {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
       {historyDialog && historyEntries.length > 0 && !queuedEdit && (
-        <InputHistoryDialog entries={historyEntries} text={text} disabled={!!(disabled || sending || picking || imeActive)}
+        <InputHistoryDialog entries={historyEntries} text={text} disabled={!canEditHistory || imeActive}
           onClose={historyDialog.onClose} onFill={(value) => {
             historyPosition.current = null
             fillFromHistory(value)
@@ -696,7 +767,7 @@ const LONG_PRESS_MS = 450
 const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('插入') }
 
 /** 发送键：空闲时直接发送；运行中点按走设置里的“运行中发送”，长按（或右键）临时选择发送方式。 */
-function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, steerHint = t('补充到当前一轮'), onSend }: {
+function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, canInsert = true, steerHint = t('补充到当前一轮'), onSend }: {
   running: boolean
   /** 输入框为空且上一轮被停止：点按继续上一轮。 */
   continuing?: boolean
@@ -705,6 +776,7 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
   sending: boolean
   disabled: boolean
   canSteer: boolean
+  canInsert?: boolean
   steerHint?: string
   /** 不传方式表示按设置发送。 */
   onSend: (mode?: SendMode) => void
@@ -727,6 +799,7 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
   return (
     <>
       <Button variant="primary" className="qn-send-button"
+        aria-busy={sending}
         aria-label={sending ? t('发送中') : running ? MODE_LABELS[actualMode] : continuing ? t('继续') : t('发送')}
         title={running ? t('点按{action}，长按选择发送方式', { action: MODE_LABELS[actualMode] }) : undefined}
         aria-haspopup={running ? 'dialog' : undefined}
@@ -759,8 +832,8 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
           ? <Play size={16} strokeWidth={2.5} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
       </Button>
       {/* 发送键旁不再放下拉箭头：手机上几乎不用，还挤占输入区；其他发送方式靠长按发送键。 */}
-      {open && (
-        <Dialog title={t('发送方式')} onClose={() => setOpen(false)}>
+      {open && running && !disabled && (
+        <Dialog openedByLongPress title={t('发送方式')} onClose={() => setOpen(false)}>
           <div className="qn-sheet-options gap-2">
             <Button className="justify-between! text-left" onClick={() => select('queue')}>
               <span className="wrap-anywhere">{t('排队')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('本轮结束后发送')}</span>
@@ -768,7 +841,7 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
             <Button className="justify-between! text-left" disabled={!canSteer} onClick={() => select('steer')}>
               <span className="wrap-anywhere">{t('引导')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{canSteer ? steerHint : t('当前无法引导')}</span>
             </Button>
-            <Button className="justify-between! text-left" onClick={() => select('immediate')}>
+            <Button className="justify-between! text-left" disabled={!canInsert} onClick={() => select('immediate')}>
               <span className="wrap-anywhere">{MODE_LABELS.immediate}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('停止本轮后发送')}</span>
             </Button>
           </div>

@@ -1,5 +1,5 @@
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, turnRetryLabel, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
-import { useId, useMemo, useState } from 'react'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
+import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
 import { copyWithFeedback } from '../clipboard'
@@ -59,55 +59,34 @@ export function ChatTranscript({
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
-  const visible = timeline.slice(firstVisible, lastVisible)
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   return <>
-    <FileActionsContext.Provider key={chatKey} value={fileActions}>
-      {visible.map((entry, offset) => {
-        const index = firstVisible + offset
-        if (entry.kind === 'work') return <div key={entry.key} data-chat-entry={entry.key}><WorkGroup work={entry} onQuote={onQuote} /></div>
-        if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
-          current={entry.key === currentStopKey} />
-        if (entry.kind === 'turnError') return <div key={entry.key} data-chat-entry={entry.key} className="empty:hidden">
-          <TurnErrorCard message={entry.error} interrupted={entry.interrupted} />
-        </div>
-        const { block, trail, finalReply } = entry
-        const user = block.kind === 'item' && block.item.kind === 'user'
-        const questions = answerState && block.kind === 'item' && block.item.kind === 'agent'
-          ? block.item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
-          : undefined
-        const previous = offset > 0 ? timeline[index - 1] : undefined
-        return (
-          <div key={entry.key} data-chat-entry={entry.key} data-pending-card={answerState && questions?.length ? '' : undefined}
-            className={!user && index >= enterFrom ? 'qn-message-enter' : undefined}>
-            {answerState && questions?.length
-              ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
-                approval={{ title: t('Agent 需要你的回答'), questions }}
-                submitting={questions.some(({ id }) => answerState.pending.has(id))}
-                retained={questions.some(({ id }) => retainedAnswers.has(id))}
-                offline={replyOffline}
-                allowSkip={false}
-                onSubmit={(answers) => {
-                  const reply = asyncQuestionReply(questions, answers)
-                  if (reply) void send(reply, [], false, 'steer', { keepDraft: true })
-                }} />
-              : block.kind === 'item'
-              ? <MessageItem item={block.item} onQuote={onQuote} agentName={agentLabel(selectedAgent)}
-                active={active.has(block.item.id)}
-                showStreamingDots={block.item.id === streamingId}
-                showActions={finalReply}
-                replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
-                {...(user ? revisionFor(block.item.id) : {})}
-                submission={user && block.item.id === submittingId ? { onCancel: onCancelSubmit } : undefined}
-                continueAction={block.item.id === continueUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
-                onFork={finalReply ? forkAction(block.item.id) : undefined} />
-              : <ToolGroup items={block.items} onQuote={onQuote} />}
-            {trail && <ToolGroup trail items={trail} onQuote={onQuote} />}
-          </div>
-        )
+    <TranscriptRows chatKey={chatKey} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
+      lastVisible={lastVisible} enterFrom={enterFrom} currentStopKey={currentStopKey} agentName={agentLabel(selectedAgent)}
+      onQuote={onQuote} messageOptions={(item, finalReply) => ({
+        active: active.has(item.id),
+        showStreamingDots: item.id === streamingId,
+        showActions: finalReply,
+        ...(item.kind === 'user' ? revisionFor(item.id) : {}),
+        submission: item.kind === 'user' && item.id === submittingId ? { onCancel: onCancelSubmit } : undefined,
+        continueAction: item.id === continueUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined,
+        onFork: finalReply ? forkAction(item.id) : undefined,
       })}
-    </FileActionsContext.Provider>
+      renderQuestion={(item) => {
+        const questions = answerState && item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
+        if (!answerState || !questions?.length) return null
+        return <UserInputCard key={questions.map(({ id }) => id).join('\n')}
+          approval={{ title: t('Agent 需要你的回答'), questions }}
+          submitting={questions.some(({ id }) => answerState.pending.has(id))}
+          retained={questions.some(({ id }) => retainedAnswers.has(id))}
+          offline={replyOffline}
+          allowSkip={false}
+          onSubmit={(answers) => {
+            const reply = asyncQuestionReply(questions, answers)
+            if (reply) void send(reply, [], false, 'steer', { keepDraft: true })
+          }} />
+      }} />
     {progress && <ReplyProgress text={progress} />}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
@@ -129,6 +108,50 @@ export function ChatTranscript({
       </div>
     )}
   </>
+}
+
+/** 两种聊天共用消息行、工具分组、时间、文件操作和进场动画。各自决定可用的消息操作。 */
+export function TranscriptRows({
+  chatKey, timeline, firstVisible, lastVisible, enterFrom, currentStopKey, fileActions, agentName, onQuote, messageOptions, renderQuestion, children,
+}: Pick<ChatTranscriptProps, 'chatKey' | 'firstVisible' | 'lastVisible' | 'enterFrom' | 'fileActions' | 'onQuote'> & {
+  timeline: readonly (TimelineEntry | ReturnType<typeof terminalChatTimeline>[number])[]
+  currentStopKey?: string
+  agentName?: string
+  messageOptions: (item: ItemView, finalReply: boolean) => Omit<ComponentProps<typeof MessageItem>, 'item' | 'onQuote' | 'agentName' | 'replyTimeInSummary'>
+  renderQuestion?: (item: Extract<ItemView, { kind: 'agent' }>) => ReactNode
+  children?: ReactNode
+}) {
+  const visible = timeline.slice(firstVisible, lastVisible)
+  return (
+    <FileActionsContext.Provider key={chatKey} value={fileActions}>
+      {visible.map((entry, offset) => {
+        const index = firstVisible + offset
+        if (entry.kind === 'work') return <div key={entry.key} data-chat-entry={entry.key}><WorkGroup work={entry} onQuote={onQuote} /></div>
+        if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
+          current={entry.key === currentStopKey} />
+        if (entry.kind === 'turnError') return <div key={entry.key} data-chat-entry={entry.key} className="empty:hidden">
+          <TurnErrorCard message={entry.error} interrupted={entry.interrupted} />
+        </div>
+        const block = entry.kind === 'visible' ? entry.block : entry
+        const trail = entry.kind === 'visible' ? entry.trail : undefined
+        const user = block.kind === 'item' && block.item.kind === 'user'
+        const question = block.kind === 'item' && block.item.kind === 'agent' && renderQuestion?.(block.item)
+        const previous = offset > 0 ? timeline[index - 1] : undefined
+        return (
+          <div key={entry.key} data-chat-entry={entry.key} data-pending-card={question ? '' : undefined}
+            className={!user && index >= enterFrom ? 'qn-message-enter' : undefined}>
+            {question || (block.kind === 'item'
+              ? <MessageItem item={block.item} onQuote={onQuote} agentName={agentName}
+                replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
+                {...messageOptions(block.item, entry.kind === 'visible' ? entry.finalReply : true)} />
+              : <ToolGroup items={block.items} onQuote={onQuote} />)}
+            {trail && <ToolGroup trail items={trail} onQuote={onQuote} />}
+          </div>
+        )
+      })}
+      {children}
+    </FileActionsContext.Provider>
+  )
 }
 
 function TurnInterrupted({ current, entryKey }: { current: boolean; entryKey?: string }) {

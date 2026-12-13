@@ -187,6 +187,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     } finally {
       if (destination && (paths.length || images.length)) {
         destination.setDraft((current) => ({
+          ...current,
           // 文件引用可以作为首行，避免 POSIX 绝对路径被当成斜杠命令。
           text: [current.text, ...paths.map(formatMention)].filter(Boolean).join('\n'),
           // 只在内存中保留最近一组缩略图。恢复草稿时只用文件名，不从目标路径读取图片。
@@ -496,7 +497,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         {chat && (chatVisible || lastChat === chat.sessionId) && <TerminalChat key={chat.sessionId} desktopId={desktopId}
           project={project} info={info} sessionId={chat.sessionId} visible={chatActive} ready={ready}
           inline={inline} onInline={() => setInlineSession(chat.sessionId)}
-          historyScope={historyScope} historyEntries={historyEntries} openFind={openChatFind}
+          historyScope={historyScope} openFind={openChatFind}
           closeHistory={chatActive && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}

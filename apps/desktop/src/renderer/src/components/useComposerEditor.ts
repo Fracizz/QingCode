@@ -27,6 +27,7 @@ export type TerminalScope = {
   cwd: string
   canStop: boolean
   canQueue?: boolean
+  inPlanMode?: boolean
   inputRef: RefObject<HTMLTextAreaElement | null>
 }
 

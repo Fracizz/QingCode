@@ -1,5 +1,5 @@
 import type { UserInput } from '@qn/codex-client'
-import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
+import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, parseAsyncQuestionReply, splitUserText, t, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -19,7 +19,7 @@ import { MessageImage } from './MessageImage'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './primitives'
 import { Badge, IconButton, Modal } from './ui'
 
-const queueActionClass = 'qn-press inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40 aria-disabled:text-qn-muted'
+import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from './ChatQueue'
 
 function attachmentPreviews(input: readonly UserInput[], imageNames: readonly string[], targetId: string, cwd: string | null) {
   let imageCount = 0
@@ -169,114 +169,101 @@ export function SendQueue({
 
   return (
     <div className={`shrink-0 py-1.5 ${compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}`}>
-      <section
-        aria-label={t('发送队列')}
-        className={`mx-auto rounded-lg bg-qn-card px-3 pb-0.5 text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}
-      >
-        <div className="flex min-h-7 items-center gap-1.5 py-1 text-ui-xs font-medium text-qn-muted">
-          <ListEnd size={14} className="shrink-0" aria-hidden />
-          <span>{t('排队消息（{count}）', { count: pending.length })}</span>
-        </div>
-        <ul className="qn-scroll max-h-32 divide-y divide-qn-card-divider overflow-y-auto overscroll-contain border-t border-qn-card-divider">
-          {pending.map((item) => {
-            const editing = editingId === item.id
-            const replies = parseAsyncQuestionReply(item.text)
-            const showItemSteer = showSteer && !editing && !item.sending && !item.compact
-            const steerBlocked = showItemSteer && isChatCommandInput(agent, item.input)
-              ? t('此命令需在新一轮发送') : turnSteerHint
-            return (
-              <li key={item.id} aria-current={editing || undefined}>
-                <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5 py-1">
-                  <div className="min-w-0 flex-[1_1_8rem]">
-                    <QueueMessageContent text={replies ? formatAsyncQuestionReplies(replies) : item.text}
-                      input={item.input} targetId={chat.targetId} cwd={cwd} compact={item.compact} compactInstructions={item.compactInstructions} />
-                  </div>
-                  <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
-                    {editing && <Badge>{t('编辑中')}</Badge>}
-                    {item.sending && (
-                      <span role="status" className="inline-flex shrink-0 items-center gap-1 text-ui-xs text-qn-muted">
-                        <LoadingIcon />{t('发送中…')}
-                      </span>
-                    )}
-                    {!editing && item.error && (
-                      <button
-                        type="button"
-                        disabled={running || resumeDisabled || item.sending}
-                        className={queueActionClass}
-                        onClick={() => retry(chat)}
-                      >
-                        {t('继续发送')}
-                      </button>
-                    )}
-                    {showItemSteer && (
-                      <button
-                        type="button"
-                        className={queueActionClass}
-                        aria-disabled={!!steerBlocked}
-                        data-qn-tip={steerBlocked ?? (agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮'))}
-                        onClick={() => {
-                          if (steerBlocked) return
-                          onSteer?.()
-                          void steer(chat, item.id)
-                        }}
-                      >
-                        <CornerDownRight size={12} aria-hidden />{t('引导')}
-                      </button>
-                    )}
-                    {!editing && !item.sending && !item.compact && !replies && running && (
-                      <button
-                        type="button"
-                        className={queueActionClass}
-                        data-qn-tip={t('打断当前一轮后立即发送')}
-                        onClick={() => void insert(chat, item.id)}
-                      >
-                        <ListStart size={12} aria-hidden />{t('插入')}
-                      </button>
-                    )}
-                    {!editing && !item.sending && !item.compact && !replies && (
-                      <Menu>
-                        <MenuTrigger asChild>
-                          <IconButton label={t('更多操作')} size="sm" ref={(button) => {
-                            if (!button) return
-                            menuTriggers.current.set(item.id, button)
-                            return () => { menuTriggers.current.delete(item.id) }
-                          }}>
-                            <MoreHorizontal size={14} aria-hidden />
-                          </IconButton>
-                        </MenuTrigger>
-                        <MenuContent align="end" onCloseAutoFocus={(event) => {
-                          if (release.current || focusComposer.current) event.preventDefault()
-                          focusComposer.current = false
+      <ChatQueueCard count={pending.length} widthClass={contentWidthClassName}>
+        {pending.map((item) => {
+          const editing = editingId === item.id
+          const replies = parseAsyncQuestionReply(item.text)
+          const showItemSteer = showSteer && !editing && !item.sending && !item.compact
+          const steerBlocked = showItemSteer && isChatCommandInput(agent, item.input)
+            ? t('此命令需在新一轮发送') : turnSteerHint
+          return (
+            <ChatQueueRow key={item.id} editing={editing}
+              footer={item.error && <FeedbackRow message={item.error} className="pb-1 text-ui-xs text-qn-warn" />}
+              actions={<>
+                  {editing && <Badge>{t('编辑中')}</Badge>}
+                  {item.sending && (
+                    <span role="status" className="inline-flex shrink-0 items-center gap-1 text-ui-xs text-qn-muted">
+                      <LoadingIcon />{t('发送中…')}
+                    </span>
+                  )}
+                  {!editing && item.error && (
+                    <button
+                      type="button"
+                      disabled={running || resumeDisabled || item.sending}
+                      className={chatQueueActionClass}
+                      onClick={() => retry(chat)}
+                    >
+                      {t('继续发送')}
+                    </button>
+                  )}
+                  {showItemSteer && (
+                    <button
+                      type="button"
+                      className={chatQueueActionClass}
+                      aria-disabled={!!steerBlocked}
+                      data-qn-tip={steerBlocked ?? (agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮'))}
+                      onClick={() => {
+                        if (steerBlocked) return
+                        onSteer?.()
+                        void steer(chat, item.id)
+                      }}
+                    >
+                      <CornerDownRight size={12} aria-hidden />{t('引导')}
+                    </button>
+                  )}
+                  {!editing && !item.sending && !item.compact && !replies && running && (
+                    <button
+                      type="button"
+                      className={chatQueueActionClass}
+                      data-qn-tip={t('打断当前一轮后立即发送')}
+                      onClick={() => void insert(chat, item.id)}
+                    >
+                      <ListStart size={12} aria-hidden />{t('插入')}
+                    </button>
+                  )}
+                  {!editing && !item.sending && !item.compact && !replies && (
+                    <Menu>
+                      <MenuTrigger asChild>
+                        <IconButton label={t('更多操作')} size="sm" ref={(button) => {
+                          if (!button) return
+                          menuTriggers.current.set(item.id, button)
+                          return () => { menuTriggers.current.delete(item.id) }
                         }}>
-                          <MenuItem disabled={editingId !== undefined} icon={<Pencil size={14} aria-hidden />} onSelect={() => {
-                            focusComposer.current = onEdit(chat, item)
+                          <MoreHorizontal size={14} aria-hidden />
+                        </IconButton>
+                      </MenuTrigger>
+                      <MenuContent align="end" onCloseAutoFocus={(event) => {
+                        if (release.current || focusComposer.current) event.preventDefault()
+                        focusComposer.current = false
+                      }}>
+                        <MenuItem disabled={editingId !== undefined} icon={<Pencil size={14} aria-hidden />} onSelect={() => {
+                          focusComposer.current = onEdit(chat, item)
+                        }}>
+                          {t('重新编辑')}
+                        </MenuItem>
+                        {threadActions.length > 0 && <MenuSeparator />}
+                        {threadActions.map(({ mode, label, Icon }) => (
+                          <MenuItem key={mode} icon={<Icon size={14} aria-hidden />} onSelect={() => {
+                            if (holdItem(item.id)) setDestination({ id: item.id, mode })
                           }}>
-                            {t('重新编辑')}
+                            {label}
                           </MenuItem>
-                          {threadActions.length > 0 && <MenuSeparator />}
-                          {threadActions.map(({ mode, label, Icon }) => (
-                            <MenuItem key={mode} icon={<Icon size={14} aria-hidden />} onSelect={() => {
-                              if (holdItem(item.id)) setDestination({ id: item.id, mode })
-                            }}>
-                              {label}
-                            </MenuItem>
-                          ))}
-                        </MenuContent>
-                      </Menu>
-                    )}
-                    {!editing && (
-                      <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
-                        <X size={13} aria-hidden />
-                      </IconButton>
-                    )}
-                  </div>
-                </div>
-                {item.error && <FeedbackRow message={item.error} className="pb-1 text-ui-xs text-qn-warn" />}
-              </li>
-            )
-          })}
-        </ul>
-      </section>
+                        ))}
+                      </MenuContent>
+                    </Menu>
+                  )}
+                  {!editing && (
+                    <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
+                      <X size={13} aria-hidden />
+                    </IconButton>
+                  )}
+              </>}>
+              <QueueMessageContent text={replies ? formatAsyncQuestionReplies(replies) : item.text}
+                input={item.input} targetId={chat.targetId} cwd={cwd} compact={item.compact} compactInstructions={item.compactInstructions} />
+            </ChatQueueRow>
+          )
+        })}
+      </ChatQueueCard>
       {destination && (
         <Modal
           title={destinationText[destination.mode].title}

@@ -153,6 +153,7 @@ export function Composer({
   const accessAddress: AccessAddress | null = !terminalScope && !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
   const accessMode = useCodex((s) => !accessAddress ? 'inherit' : sideScope && threadId === null
     ? sideScope.draftAccess ?? 'inherit' : getAccessSelection(s.access, accessAddress))
+  const inPlanMode = terminalScope ? !!terminalScope.inPlanMode : accessMode === 'plan'
   const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
   const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
@@ -197,7 +198,7 @@ export function Composer({
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, terminalScope, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
@@ -455,12 +456,14 @@ export function Composer({
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
             <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
               {leading}
-              {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
-                // 计划模式改变发送效果，常驻标识并提供退出入口。
-                <span role="status" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 pr-1 text-ui-sm text-qn-text">
-                  <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />
+              {inPlanMode && (terminalScope || (accessAddress && !untrusted && !noApprovals)) && (
+                // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
+                <span role="status" className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 text-ui-sm text-qn-text',
+                  terminalScope ? 'pr-2.5 @max-[28rem]:sr-only' : 'pr-1')}>
+                  {!terminalScope && <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />}
                   {t('计划模式')}
-                  <button
+                  {/* CLI 只上报当前档位，退出时由用户在权限菜单明确选下一档。 */}
+                  {accessAddress && <button
                     type="button"
                     className="inline-flex size-5 items-center justify-center rounded-sm text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40"
                     aria-label={t('退出计划模式')}
@@ -468,7 +471,7 @@ export function Composer({
                     onClick={() => changeAccess(planReturn)}
                   >
                     <X size={12} aria-hidden />
-                  </button>
+                  </button>}
                 </span>
               )}
               {accessAddress && !noApprovals && (

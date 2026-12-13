@@ -1,5 +1,3 @@
-import { registerBackHandler } from '../workspace'
-import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
@@ -27,7 +25,7 @@ import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
-import { ChatFloatActions } from './ChatFloatActions'
+import { ChatReadingArea } from './ChatReadingArea'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { CodexThreadActions } from './CodexThreadActions'
@@ -38,7 +36,7 @@ import { FileActionsContext, MessageItem, type FileActions } from './MessageItem
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
-import { scrollToPendingCard, usePendingCardsInView } from './pendingCards'
+import { usePendingAttention } from './pendingCards'
 import { DownloadConfirm, ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
@@ -46,7 +44,7 @@ import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
-import { Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
+import { Button, Dialog, Header, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
@@ -96,7 +94,7 @@ export function ChatPage() {
   )
 }
 
-function ChatComposer(props: Omit<Extract<ComponentProps<typeof Composer>, { queuedEdit?: undefined }>, 'text' | 'images' | 'annotations'>) {
+function ChatComposer(props: Omit<Extract<ComponentProps<typeof Composer>, { queuedEdit?: undefined; terminal?: never }>, 'text' | 'images' | 'annotations'>) {
   const text = useApp((state) => state.draftText)
   const images = useApp((state) => state.draftImages)
   const annotations = useApp((state) => state.annotations)
@@ -307,8 +305,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
   const liveHistoryCursor = eventsConnected && !cached ? view?.historyCursor : null
-  const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
-    updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry } = useChatScroll({
+  const scroll = useChatScroll({
     chatKey, timeline, historyCursor: liveHistoryCursor, approvalCount: approvals.length,
     progress, interrupted, turnError: currentError, pendingSteerCount, loadEarlierHistory,
     readingPosition: cached?.position,
@@ -317,13 +314,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         { targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId }, position) }
       : undefined,
   })
-  const pendingCards = approvals.length + asyncQuestionCards
-  const pendingCardsInView = usePendingCardsInView(scrollRef, pendingCards)
-  const attention = pendingCards > 0 && !pendingCardsInView ? {
-    kind: approvals.every((item) => item.questions?.length) ? 'answer' as const : 'approval' as const,
-    count: pendingCards,
-    onClick: () => scrollToPendingCard(scrollRef.current, jumpToLatest),
-  } : null
+  const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
+  const attention = usePendingAttention(scrollRef, jumpToLatest, approvals.length + asyncQuestionCards,
+    approvals.every((item) => !!item.questions?.length))
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
 
   const project = projects.find((item) => item.id === selectedProjectId)
@@ -697,48 +690,30 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </div>
       )}
       <div className="qn-chat-surface" data-chat-find-scope="" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
-        <ChatFind registerBackHandler={registerBackHandler} chatKey={chatKey} items={items} entries={timeline} scrollRef={scrollRef}
-          cursor={liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
-            {!versionIncompatible && !syncing && session?.openError && !isMissingPiExecutable(session.openError) && (
-              <Note key={chatKey} message={session.openError} tone="error" actionLabel={t('重试')}
-                onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
-            )}
-            {!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
-            <div ref={contentRef} className="space-y-4">
-              {(firstVisible > 0 || liveHistoryCursor) && (
-                <Button variant="ghost" className="mx-auto flex" disabled={historyLoading} onClick={() => void showEarlier()}>
-                  {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-                </Button>
-              )}
-              {historyError && <Note key={chatKey} message={historyError} tone="error" />}
-              <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
-                view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
-                currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-                interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
-                submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
-                  ? () => void cancelLocalDraftSend() : undefined}
-                requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
-                onQuote={(text) => setQuote({ key: chatKey, text })}
-                revisionFor={revisionFor} forkAction={forkAction} />
-              {lastVisible < timeline.length && (
-                <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
-              )}
-            </div>
-          </div>
-          {reconnectPull.indicator}
-          {/* 右上角保留子代理记录入口，也会提示任务清单、后台任务和不在屏幕内的待回答、待审批。 */}
-          <FileActionsContext.Provider value={fileActions}>
+        <ChatReadingArea chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
+          cursor={liveHistoryCursor} hasEarlier={!!liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})}
+          onQuote={(text) => setQuote({ key: chatKey, text })}
+          empty={!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted}
+          notice={!versionIncompatible && !syncing && session?.openError && !isMissingPiExecutable(session.openError) && (
+            <Note key={chatKey} message={session.openError} tone="error" actionLabel={t('重试')}
+              onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
+          )}
+          status={<FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
               scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={relatedThreads}
               rpc={eventsConnected && session?.opened ? session.rpc : null} attention={attention}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
-          </FileActionsContext.Provider>
-          <ChatFloatActions key={chatKey} scrollRef={scrollRef} awayFromBottom={awayFromBottom} jumpToLatest={jumpToLatest}
-            onQuote={(text) => setQuote({ key: chatKey, text })} />
-        </div>
-        </ChatFind>
+          </FileActionsContext.Provider>}>
+          <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
+            view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
+            currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
+            interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
+            submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
+              ? () => void cancelLocalDraftSend() : undefined}
+            requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
+            onQuote={(text) => setQuote({ key: chatKey, text })}
+            revisionFor={revisionFor} forkAction={forkAction} />
+        </ChatReadingArea>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">

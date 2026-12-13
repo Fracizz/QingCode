@@ -24,7 +24,7 @@ import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
 const MODEL_LIST_RETRY_MS = 3_000
-export const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
+const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
@@ -127,32 +127,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     <ModelPickerPopover agent={agent} open={open} setOpen={setOpen} models={models}
       selectedModel={selection.model?.model} pick={pick} loading={list?.loading} error={list?.error}
       reload={(refresh) => void load(targetId, agent, rpc, true, refresh)}
-      trigger={(
-        <button
-          type="button"
-          className={modelTriggerClass}
-          aria-label={t('选择模型与推理强度')}
-          aria-description={selectedSpeed?.label}
-          data-qn-tip={open || !selection.model ? undefined : tooltip}
-          data-qn-tip-align="start"
-        >
-          {list?.loading && models.length === 0 ? (
-            <LoadingIcon size={13} />
-          ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
-            <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
-              {selectedSpeed.boltCount === 2 ? (
-                <svg className="qn-ultrafast-icon" width={15} height={13} viewBox="0 0 26 24" fill="none"
-                  stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  <path d={ULTRAFAST_BOLT_PATH} />
-                </svg>
-              ) : <Zap size={13} />}
-            </span>
-          )}
-          <span className="truncate">{name}</span>
-          {effort && <span className="shrink-0">· {effort}</span>}
-          <ChevronDown size={14} className="shrink-0" />
-        </button>
-      )}>
+      trigger={{ label: t('选择模型与推理强度'), name, effort, tooltip: selection.model ? tooltip : undefined, speed: selectedSpeed }}>
       {selection.model && <ModelSettings efforts={selection.model.efforts} selectedEffort={selection.effort}
         speeds={speeds} selectedSpeed={selection.serviceTier}
         onEffort={(effort) => pickPrefs({ effort })} onSpeed={(serviceTier) => pickPrefs({ serviceTier })} />}
@@ -160,11 +135,12 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   )
 }
 
-export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, children }: {
+export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, disabled, children }: {
   efforts: ModelOption['efforts']
   selectedEffort?: string | null
   speeds: ReturnType<typeof modelSpeedOptions>
   selectedSpeed?: string | null
+  disabled?: boolean
   onEffort: (value: string) => void
   onSpeed: (id: string | null) => void
   children?: ReactNode
@@ -190,6 +166,7 @@ export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, 
                   key={effort.value}
                   type="button"
                   role="radio"
+                  disabled={disabled}
                   aria-checked={active}
                   className={cn('h-8 flex-1 whitespace-nowrap text-ui-sm',
                     compactEfforts ? 'px-1 [&:lang(en)]:basis-1/5' : 'px-2.5')}
@@ -216,6 +193,7 @@ export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, 
           <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
             {speeds.map((speed) => (
               <button key={speed.id ?? ''} type="button" role="radio"
+                disabled={disabled}
                 aria-checked={selectedSpeed === speed.id}
                 data-qn-tip={speed.description || undefined}
                 className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
@@ -233,7 +211,7 @@ export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, 
 
 /** 共用列表、搜索和隐藏设置，底部控件由实际会话能力提供。 */
 export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel, pick, loading, error,
-  reload, source, trigger, actions, children }: {
+  reload, source, trigger, lockedReason, actions, children }: {
   agent: AgentKind
   open: boolean
   setOpen: (open: boolean) => void
@@ -245,9 +223,18 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
   reload: (refresh: boolean) => void
   source?: string
   actions?: ReactNode
-  trigger: ReactNode
+  lockedReason?: string
+  trigger: {
+    label: string
+    name: string
+    effort?: string
+    tooltip?: string
+    speed?: { label: string; boltCount: number }
+    disabled?: boolean
+  }
   children: ReactNode
 }) {
+  const { name, effort, tooltip, speed: selectedSpeed } = trigger
   const [query, setQuery] = useState('')
   // 管理模式：列出全部模型，点行切换隐藏；名单存在电脑设置里，手机经网关只读同一份。
   const [managing, setManaging] = useState(false)
@@ -276,7 +263,33 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
 
   return (
     <PopoverRoot open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={modelTriggerClass}
+          disabled={trigger.disabled}
+          aria-label={trigger.label}
+          aria-description={selectedSpeed?.label}
+          data-qn-tip={open ? undefined : tooltip}
+          data-qn-tip-align="start"
+        >
+          {loading && models.length === 0 ? (
+            <LoadingIcon size={13} />
+          ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
+            <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
+              {selectedSpeed.boltCount === 2 ? (
+                <svg className="qn-ultrafast-icon" width={15} height={13} viewBox="0 0 26 24" fill="none"
+                  stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <path d={ULTRAFAST_BOLT_PATH} />
+                </svg>
+              ) : <Zap size={13} />}
+            </span>
+          )}
+          <span className="truncate">{name}</span>
+          {effort && <span className="shrink-0">· {effort}</span>}
+          <ChevronDown size={14} className="shrink-0" aria-hidden />
+        </button>
+      </PopoverTrigger>
       <PopoverContent
         side="top"
         align="start"
@@ -303,13 +316,14 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && visible[0] && !managing) {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && visible[0] && !managing && !lockedReason) {
               event.preventDefault()
               pick(visible[0].model)
               setQuery('')
             }
           }}
         />
+        {lockedReason && <p role="status" className="shrink-0 px-3.5 pb-2 text-ui-sm text-qn-muted">{lockedReason}</p>}
         {models.length > 0 && (
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-qn-border px-3.5 py-1.5">
             <span className="min-w-0 truncate text-ui-sm text-qn-muted">
@@ -387,6 +401,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
               <ListOption
                 key={model.id}
                 selected={selected}
+                disabled={!!lockedReason}
                 data-qn-tip={model.resolvedModel ?? model.model}
                 className="px-3 py-2.5"
                 onClick={() => pick(model.model)}

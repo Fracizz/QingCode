@@ -299,6 +299,7 @@ export default {
   '有未保存的修改': 'Unsaved changes',
   '电脑需保持运行，手机才能连接。': 'Keep this computer running so your phone can connect.',
   '保存设置': 'Save settings',
+  'Claude 正在运行，本轮结束后可切换模型与思考强度。': 'Claude is running. You can change the model and effort after this turn.',
   '选择模型与推理强度': 'Select model and reasoning effort',
   '模型': 'Model',
   '搜索模型': 'Search models',

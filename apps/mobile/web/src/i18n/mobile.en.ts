@@ -933,6 +933,8 @@ export default {
   '关闭终端失败': 'Failed to close the terminal',
   '项目终端': 'Project terminal',
   '终端': 'Terminal',
+  '详情': 'Details',
+  '其他授权选项': 'Other scopes',
   '输入消息': 'Type a message',
   '请在终端处理等待中的操作。': 'Open the terminal to respond.',
   '移除图片 {name}': 'Remove image {name}',

@@ -18,7 +18,7 @@ import { useSkills } from '../store/skills'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
-import { ContextUsagePopover } from './ContextUsageDetails'
+import { ContextCompactAction, ContextUsagePopover } from './ContextUsageDetails'
 import { CodexThreadActions } from './CodexThreadActions'
 import { RateLimitDetails } from './RateLimitBadge'
 import { EmptyState, ErrorNote, Modal } from './ui'
@@ -242,21 +242,14 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
     <ContextUsagePopover agent={currentAgent} thread={view} interactive={!!currentThreadId}
       open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
       {currentThreadId && (
-        <div className="shrink-0 border-t border-qn-border px-3 py-2">
+        <ContextCompactAction blocked={compactBlocked} willQueue={compactWillQueue} compacting={compacting}
+          onConfirm={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
           {supportsInstructions && <label className="mb-2 block text-ui-xs text-qn-muted">
             {t('压缩时保留的重点（选填）')}
             <textarea rows={2} className="qn-input mt-1 w-full resize-y" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
               disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />
           </label>}
-          <div className="flex items-center justify-between gap-2.5">
-            <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
-              : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
-            <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!compactBlocked}
-              onClick={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
-              {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
-            </button>
-          </div>
-        </div>
+        </ContextCompactAction>
       )}
     </ContextUsagePopover>
   )

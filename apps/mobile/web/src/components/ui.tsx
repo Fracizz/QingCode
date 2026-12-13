@@ -163,6 +163,7 @@ export function Dialog({
   children,
   onClose,
   placement = 'bottom',
+  openedByLongPress = false,
   className = '',
 }: {
   title: string
@@ -172,9 +173,11 @@ export function Dialog({
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
+  openedByLongPress?: boolean
   className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const waitingForPress = useRef(openedByLongPress)
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose }, [onClose])
   useLayoutEffect(() => {
@@ -246,6 +249,14 @@ export function Dialog({
 
   return (
     <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={placement} aria-label={title}
+      // Chromium 长按松手后可能把合成点击投到刚打开的菜单或遮罩上，等下一次实际按下再接受触摸点击。
+      onPointerDownCapture={openedByLongPress ? () => { waitingForPress.current = false } : undefined}
+      onClickCapture={openedByLongPress ? (event) => {
+        if (waitingForPress.current && (event.nativeEvent as PointerEvent).pointerType === 'touch') {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      } : undefined}
       // 嵌套弹层（如设置页里的选项面板）取消时只关自己，不冒泡到外层。
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose() }}
       onClick={(event) => {

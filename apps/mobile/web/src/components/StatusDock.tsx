@@ -96,10 +96,6 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
 }) {
   const backgroundTasks = useBackgroundTasks()
   const { tasks } = backgroundTasks
-  const [expanded, setExpanded] = useState(false)
-  const collapse = useCallback(() => setExpanded(false), [])
-  const tucked = useTuckedWhileScrolling(scrollRef, collapse)
-
   // 历史记录里可能残留“已启动”，只认本轮运行中或子会话仍在跑的。
   const active = subagents.filter((entry) => {
     const tone = subagentStatusTone(entry.status)
@@ -145,6 +141,37 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   if (tasks.length) {
     entries.push({ sheet: 'tasks', icon: Layers, label: t('后台任务（{count}）', { count: tasks.length }), caption: tasks.length, tone: 'accent' })
   }
+  const close = () => onSheetChange(null)
+
+  return (
+    <>
+      <StatusButtons scrollRef={scrollRef} attention={attention} otherEntries={entries} sheet={sheet} onSheetChange={onSheetChange} />
+      {sheet === 'subagents' && (
+        <SubagentDialog entries={subagents} threads={threads} rpc={rpc} Markdown={Markdown} renderItem={renderItem} onClose={close} />
+      )}
+      {sheet === 'plan' && plan && progress && (
+        <Dialog title={planLabel(plan)} onClose={close}>
+          <PlanSteps plan={plan} running={running} />
+        </Dialog>
+      )}
+      {sheet === 'tasks' && <BackgroundTasksSheet state={backgroundTasks} onClose={close} />}
+    </>
+  )
+}
+
+/** 终端聊天也可只提供待处理入口，不订阅结构化对话的后台任务。 */
+export function StatusButtons({ scrollRef, attention, otherEntries, sheet, onSheetChange }: {
+  scrollRef: RefObject<HTMLElement | null>
+  attention?: DockAttention | null
+  otherEntries?: readonly DockEntry[]
+  sheet?: DockSheet | null
+  onSheetChange?: (sheet: DockSheet) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const collapse = useCallback(() => setExpanded(false), [])
+  const tucked = useTuckedWhileScrolling(scrollRef, collapse)
+
+  const entries = [...(otherEntries ?? [])]
   if (attention && attention.count > 0) {
     entries.push({ sheet: 'attention', icon: attention.kind === 'answer' ? MessageCircleQuestion : ShieldAlert,
       label: attentionLabel(attention), caption: attention.count, tone: 'warn' })
@@ -173,29 +200,15 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   // 等用户处理时不收起，避免提问入口藏进“对话状态”里。
   const collapsed = shown.length > 1 && !expanded && !waiting
   const primary = shown.find((entry) => entry.sheet === 'attention') ?? shown.find(urgent) ?? shown[0]
-  const close = () => onSheetChange(null)
-
+  if (!primary) return null
   return (
-    <>
-      {primary && (
-        <div {...handlers} className="qn-status-dock" role="group" aria-label={t('对话状态')} data-state={entries.length ? 'open' : 'closed'}
-          style={position ?? undefined} data-dragging={dragging || undefined}
-          data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
-          {collapsed
-            ? <DockButton entry={primary} collapsed onClick={() => setExpanded(true)} />
-            : shown.map((entry) => <DockButton key={entry.sheet} entry={entry}
-              onClick={() => entry.sheet === 'attention' ? attention?.onClick() : onSheetChange(entry.sheet)} />)}
-        </div>
-      )}
-      {sheet === 'subagents' && (
-        <SubagentDialog entries={subagents} threads={threads} rpc={rpc} Markdown={Markdown} renderItem={renderItem} onClose={close} />
-      )}
-      {sheet === 'plan' && plan && progress && (
-        <Dialog title={planLabel(plan)} onClose={close}>
-          <PlanSteps plan={plan} running={running} />
-        </Dialog>
-      )}
-      {sheet === 'tasks' && <BackgroundTasksSheet state={backgroundTasks} onClose={close} />}
-    </>
+    <div {...handlers} className="qn-status-dock" role="group" aria-label={t('对话状态')} data-state={entries.length ? 'open' : 'closed'}
+      style={position ?? undefined} data-dragging={dragging || undefined}
+      data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
+      {collapsed
+        ? <DockButton entry={primary} collapsed onClick={() => setExpanded(true)} />
+        : shown.map((entry) => <DockButton key={entry.sheet} entry={entry}
+          onClick={() => entry.sheet === 'attention' ? attention?.onClick() : onSheetChange?.(entry.sheet)} />)}
+    </div>
   )
 }

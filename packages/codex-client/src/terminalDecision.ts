@@ -4,10 +4,12 @@ import type { TerminalPanel } from './terminalLive'
 
 export type TerminalDecisionView = {
   revision: string
+  screenSeq?: number
   kind: 'permission' | 'question' | 'mode'
   title: string
   detail: string
-  options: { value: string; label: string; description?: string; checked?: boolean; selected?: boolean }[]
+  options: { value: string; label: string; description?: string; checked?: boolean; selected?: boolean; other?: boolean }[]
+  singleChoice?: boolean
   multi?: boolean
   custom?: boolean
   previous?: boolean
@@ -22,7 +24,7 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   const kind = panel.kind
   const gate = page.decision
   if (!gate || !page.writable || (kind !== 'question' && kind !== 'permission' && kind !== 'mode')) return
-  const base = { revision: page.revision, kind, cancel: t('取消') } as const
+  const base = { revision: page.revision, screenSeq: gate.seq, kind, cancel: t('取消') } as const
   const rows = panel.text.split('\n').map((row) => row.trimEnd()).filter(Boolean)
   if (kind === 'mode' && gate.kind === 'mode') {
     return { ...base, title: t('权限设置'), detail: panel.text, options: [
@@ -103,13 +105,14 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   const last = options.at(-1)!
   if (last.label === 'Type something else') {
     last.label = t('自定义回答')
+    last.other = true
     // 多选中数字只会勾选占位符。移动到自定义行后由 CLI 切换到文本输入。
     if (multi) {
       if (last.selected) return
       last.value = focusSubmit ? 'up' : 'focusOther:' + (options.length - Number(selected[0]!.value))
     }
   }
-  return { ...base, title, detail, options, multi, previous: tabs || focusSubmit,
+  return { ...base, title, detail, options, singleChoice: !multi, multi, previous: tabs || focusSubmit,
     next: multi && !focusSubmit && tabs, review: multi && !tabs && !focusSubmit,
     confirm: focusSubmit ? t('提交回答') : multi && !tabs ? t('核对选择') : undefined }
 }

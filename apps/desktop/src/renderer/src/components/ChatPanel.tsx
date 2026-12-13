@@ -27,7 +27,7 @@ import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { AnnotationBar } from './AnnotationBar'
-import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
+import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
@@ -40,7 +40,7 @@ import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
 import { ResizeHandle } from './ResizeHandle'
-import { SelectionLayer } from './SelectionLayer'
+import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
 import { TargetStatusItems } from './TargetStatusItems'
 import { MainHeader } from './shell/MainHeader'
@@ -48,7 +48,6 @@ import { RightPanelTabs } from './shell/RightPanelTabs'
 import { WelcomePane } from './shell/WelcomePane'
 import { SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
-import { TurnNavigation } from './TurnNavigation'
 import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
@@ -221,10 +220,10 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
-  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
-    jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
-    flow, chatKey, visible, animateFromThread: currentThreadId, historyCursor: view?.historyCursor, loadEarlierHistory,
+  const history = useChatHistory({
+    flow, chatKey, visible, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
   })
+  const { scrollRef, visibleFlow, jumpToEntry, jumpToAttention, scrollToBottom } = history
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
@@ -343,76 +342,56 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         </div>
       )}
 
-      <div ref={messageArea} className="relative flex min-h-12 flex-1">
-        <SelectionLayer
-          containerRef={scrollRef}
-          layoutKey={JSON.stringify([chatWidth, draftKey])}
-          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [container-type:size] [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
-          onScroll={onScroll}
-          highlights={highlightRanges}
-          onAdd={addAnnotation}
-          showSideAction={!!currentThreadId && !confirmingCurrentThread}
-          onSide={(text, itemId) => {
-            if (browserPreview) closeBrowserPreview()
-            openSideChat(sideChatExcerpt(items, { text, itemId }))
-          }}
-        >
-          <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {currentTargetId && showTargetNote && <ChatTargetNote key={currentTargetId} targetId={currentTargetId} onConnect={onConnect} />}
-            {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
-              <ErrorNote
-                key={sessionId}
-                className="mb-3"
-                message={openError}
-                onRetry={() => {
-                  if (currentTargetId) {
-                    void ensureOpen(currentTargetId, currentAgent).then(() => void refreshThreads())
-                  }
-                }}
-              />
-            )}
-            <MissingThreadNote />
-            {isDraft && empty ? (
-              <div className="flex flex-1 flex-col">
-                {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
-              </div>
-            ) : empty && !view?.historyCursor ? (
-              <div className="flex flex-1 items-center justify-center">
-                <EmptyState>{t('对话暂无消息，发送一条开始对话。')}</EmptyState>
-              </div>
-            ) : (
-              <div className="space-y-4 pt-4">
-                {(firstVisible > 0 || view?.historyCursor) && (
-                  <ChatHistoryButton disabled={historyLoading || confirmingCurrentThread} onClick={() => void showEarlier()}>
-                    {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-                  </ChatHistoryButton>
-                )}
-                {historyError && <ErrorNote key={chatKey} message={historyError} variant="compact" />}
-                <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
-                  replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
-                  messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
-                  messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
-                {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
-                {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
-                {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
-                  backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
-                {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
-                  submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
-              </div>
-            )}
-            {showCurrentError && (
-              <TurnErrorNote key={chatKey} attention error={turnError} retrying={running} retry={view?.retry} />
-            )}
-          </div>
-        </SelectionLayer>
-        {/* 常驻挂载：换对话或轮次不足时清空刻度而不是卸载，避免合成层残影留下点不动的刻度。 */}
-        <TurnNavigation chatKey={chatKey} flow={currentThreadId ? flow : noFlow} firstVisible={firstVisible} hasNewer={hasNewer}
-          scrollRef={scrollRef} contentRef={contentRef} onJump={jumpToTurn} />
-        {showDeliveryCard && (subagents
+      <ChatReadingArea history={history} areaRef={messageArea} turns={currentThreadId ? flow : noFlow}
+        layoutKey={JSON.stringify([chatWidth, draftKey])} contentWidthClassName={contentWidthClassName}
+        queued={queued} highlights={highlightRanges} onAdd={addAnnotation}
+        onSide={currentThreadId && !confirmingCurrentThread ? (text, itemId) => {
+          if (browserPreview) closeBrowserPreview()
+          openSideChat(sideChatExcerpt(items, { text, itemId }))
+        } : undefined}
+        overlay={showDeliveryCard && (subagents
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
-          : renderDeliveryCard())}
-        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
-      </div>
+          : renderDeliveryCard())}>
+        {currentTargetId && showTargetNote && <ChatTargetNote key={currentTargetId} targetId={currentTargetId} onConnect={onConnect} />}
+        {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
+          <ErrorNote
+            key={sessionId}
+            className="mb-3"
+            message={openError}
+            onRetry={() => {
+              if (currentTargetId) {
+                void ensureOpen(currentTargetId, currentAgent).then(() => void refreshThreads())
+              }
+            }}
+          />
+        )}
+        <MissingThreadNote />
+        {isDraft && empty ? (
+          <div className="flex flex-1 flex-col">
+            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
+          </div>
+        ) : empty && !view?.historyCursor ? (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState>{t('对话暂无消息，发送一条开始对话。')}</EmptyState>
+          </div>
+        ) : (
+          <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
+            {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
+            {showProgress && <TurnProgress activity={running ? view.activity : undefined}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
+            {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
+              submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
+          </>}>
+            <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
+              replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
+              messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
+              messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
+          </ChatHistoryWindow>
+        )}
+        {showCurrentError && (
+          <TurnErrorNote key={chatKey} attention error={turnError} retrying={running} retry={view?.retry} />
+        )}
+      </ChatReadingArea>
       </ChatFind>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}

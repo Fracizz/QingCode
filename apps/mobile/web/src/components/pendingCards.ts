@@ -65,3 +65,13 @@ export function scrollToPendingCard(scroll: HTMLElement | null, jumpToLatest: ()
   jumpToLatest()
   requestAnimationFrame(() => { reveal() })
 }
+
+/** 只在卡片离屏时给出入口，由用户决定是否离开正在阅读的消息。 */
+export function usePendingAttention(scrollRef: RefObject<HTMLElement | null>, jumpToLatest: () => void, count: number, questions: boolean) {
+  const inView = usePendingCardsInView(scrollRef, count)
+  return count > 0 && !inView ? {
+    kind: questions ? 'answer' as const : 'approval' as const,
+    count,
+    onClick: () => scrollToPendingCard(scrollRef.current, jumpToLatest),
+  } : null
+}

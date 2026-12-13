@@ -1,4 +1,4 @@
-import { loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, Ellipsis, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -218,12 +218,20 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
   const scope = chatKey && preferenceKey + ':' + selected?.startedAt + ':' + chatKey
   const restored = useMemo(() => {
     const saved = scope && loadTerminalDraft(scope)
-    return saved ? { text: saved.text, images: saved.files.map(({ path }) => ({ path })) } : undefined
+    if (!saved) return
+    const images = saved.files.map(({ path }) => ({ path }))
+    const { quotes, body } = splitDraftQuotes(saved.text, [])
+    // 只恢复可以无损还原的引用，手写的特殊格式保留原文。
+    if (!quotes.length || joinDraftQuotes(quotes, body, []) !== saved.text) return { text: saved.text, images }
+    return { text: body, annotations: quotes.map((item, index) => ({ ...item, id: String(index) })), images }
   }, [scope])
-  const activeDraft = chatKey ? chatDrafts[chatKey] ?? restored : undefined
+  const activeDraft: TerminalChatDraft | undefined = chatKey ? chatDrafts[chatKey] ?? restored : undefined
   useEffect(() => {
     if (!scope || !activeDraft) return
-    saveTerminalDraft(scope, { text: activeDraft.text, files: activeDraft.images.map(({ path }) => ({ name: '', path })) })
+    saveTerminalDraft(scope, {
+      text: joinDraftQuotes(activeDraft.annotations ?? [], activeDraft.text, []),
+      files: activeDraft.images.map(({ path }) => ({ name: '', path })),
+    })
   }, [scope, activeDraft])
   const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'

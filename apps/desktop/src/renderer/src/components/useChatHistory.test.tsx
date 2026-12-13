@@ -29,7 +29,7 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
     const [flow, setFlow] = useState(() => messages(0, 600))
     append = () => setFlow((existing) => [...existing, ...messages(600, 5)])
     history = useChatHistory({
-      flow, chatKey: 'history', visible, historyCursor: { turns: 'older' },
+      flow, chatKey: 'history', visible, hasEarlier: true,
       loadEarlierHistory: async (beforeApply) => {
         beforeApply()
         setFlow((existing) => [...messages(-100, 100), ...existing])

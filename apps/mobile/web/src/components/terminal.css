@@ -157,8 +157,12 @@
 .qn-terminal-chat {
   position: absolute;
   inset: 0;
+  /* 状态胶囊从右侧滑入，动画和滑动时的让位不能撑宽终端弹窗。 */
+  overflow-x: clip;
   background: var(--color-qn-bg);
 }
+
+.qn-terminal-chat .qn-status-dock[data-state="closed"] { transform: none; }
 
 /* xterm 保留布局与回放，聊天隐藏时也保留当前滚动位置。 */
 .qn-terminal-stage > [data-covered] {
@@ -181,7 +185,6 @@
 /* 键盘弹出时保持发送和停止按钮可滚动到达。纯终端仍用单行快捷输入。 */
 .qn-terminal-chat > footer { min-height: 0; overflow-y: auto; padding: 4px; }
 .qn-terminal-chat-composer { margin-bottom: var(--qn-corner-clearance); }
-.qn-terminal-chat-composer .qn-textarea { field-sizing: content; }
 /* 小屏同时显示档位和上传按钮时，给模型名留出空间，操作按钮可另起一行。 */
 .qn-terminal-chat-composer .qn-composer-toolbar { flex-wrap: wrap; }
 .qn-terminal-chat-composer .qn-composer-tools { flex-basis: 144px; }

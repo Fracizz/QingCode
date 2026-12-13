@@ -149,7 +149,8 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
     return () => { cancelled = true; clearTimeout(timer); clearTimeout(retry) }
   }, [visible, request, query, page, pause])
 
-  useEffect(() => {
+  // 跳转可能先切换历史窗口。绘制前提交新窗口，避免标记匹配项时读到上一页的 DOM。
+  useLayoutEffect(() => {
     const box = scrollRef.current
     if (!id || !box || !visible) return
     jump.current(id)

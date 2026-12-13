@@ -37,7 +37,8 @@ it('审批保留完整范围，拒绝选项、菜单底栏、目标能力或完�
 })
 
 it('交互式提问的选项和勾选状态以当前屏幕为准，下一题和最终提交必须分开', () => {
-  expect(view(question)?.options).toMatchObject([{ label: '苹果' }, { label: '梨' }, { label: '自定义回答' }])
+  expect(view(question)).toMatchObject({ singleChoice: true, screenSeq: 7,
+    options: [{ label: '苹果' }, { label: '梨' }, { label: '自定义回答', other: true }] })
   const multi = [divider, '  Ask  水果 ✔   季节   Submit', '  选择水果', '  ❯ 1. [ ] 苹果', '    2. [✔] 梨',
     '    3. [ ] Type something else', '       Next', '  space to toggle · esc to cancel']
   expect(view(multi)).toMatchObject({ multi: true, next: true, options: [{ checked: false }, { checked: true }, { checked: false }] })

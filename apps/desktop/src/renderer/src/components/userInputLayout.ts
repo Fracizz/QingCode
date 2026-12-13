@@ -1,4 +1,4 @@
-// 提问卡片选项排版的纯逻辑：短选项两列并排，省出高度；有一项偏长就整体单列，避免一行高一行矮。
+// 窄屏提问卡片的短选项并排，说明较长时使用单列。
 
 type OptionText = { label: string; description?: string }
 
