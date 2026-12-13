@@ -52,19 +52,21 @@ export function useTerminalHistory(options: HistoryOptions) {
         pending.current = false
       }
     }
+    const continueAction = history?.interruptedUserId && !state?.working ? {
+      disabled: !writable, onClick: () => { void submit(t('继续'), 'continue') },
+    } : undefined
     const message = (item: ItemView) => {
       if (item.kind !== 'user' || !history) return {}
       return {
         revisionScope: scope,
         onEdit: writable && history.editable.has(item.id) ? (text: string) => submit(text, 'edit', item.id) : undefined,
         editNote: t('修改后的消息将在当前对话开启新一轮。'),
-        continueAction: item.id === history.interruptedUserId && !state?.working ? {
-          disabled: !writable, onClick: () => { void submit(t('继续'), 'continue') },
-        } : undefined,
+        continueAction: item.id === history.interruptedUserId ? continueAction : undefined,
       }
     }
     return {
       message,
+      continueAction,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
   }, [history, scope, writable, state?.working, state?.rewindPicker])

@@ -4,13 +4,17 @@ import { ChatQueue } from './terminalQueue'
 import type { TerminalChatState } from './terminalChat'
 
 const binding = { termId: 'term', sessionId: 'session' }
-function pair() {
+function pair(itemDelivery?: true) {
   let next = 1
-  let snapshot: TerminalQueueSnapshot = { version: 'v1', items: [] }
+  let snapshot: TerminalQueueSnapshot = { version: 'v1', items: [], itemDelivery }
+  let claimed: number | undefined
   const queue = vi.fn(async (p: TerminalQueueParams) => {
-    if (p.version !== snapshot.version) throw new Error('stale')
-    const items = p.action === 'replace' ? p.items : p.action === 'complete' ? [] : snapshot.items
-    snapshot = { version: 'v' + ++next, items, busy: p.action === 'claim' }
+    const finishing = p.action === 'complete' || p.action === 'release'
+    if (p.version !== snapshot.version || !!snapshot.busy !== finishing) throw new Error('stale or busy')
+    const items = p.action === 'replace' ? p.items : p.action === 'complete'
+      ? (claimed === undefined ? [] : snapshot.items.filter((_, i) => i !== claimed)) : snapshot.items
+    claimed = p.action === 'claimItem' ? p.index : undefined
+    snapshot = { version: 'v' + ++next, items, itemDelivery, busy: p.action === 'claim' || p.action === 'claimItem' }
     return snapshot
   })
   function client() {
@@ -26,6 +30,44 @@ function pair() {
 }
 
 describe('终端聊天双端排队', () => {
+  it('插入选中的图文，迟到回执不删除邻近条目，期间另一端不能领取', async () => {
+    const { a, b, queue } = pair(true)
+    const text = '相同正文 [image.png]'
+    await a.q.add(text, [], 'turn')
+    await a.q.add(text, ['/test/image.png'], 'turn')
+    b.sync()
+    const submit = vi.fn()
+    expect(b.q.sendItem(1, b.q.version, 'steer', submit)).toBe(false)
+    expect(b.q.sendItem(1, 'stale', 'insert', submit)).toBe(false)
+    expect(submit).not.toHaveBeenCalled()
+    let late!: () => void
+    const insert = vi.fn<Parameters<ChatQueue['send']>[0]>(async (_, options) => {
+      options.onAttempt()
+      late = options.onLateConfirmation
+      return false
+    })
+    expect(await b.q.sendItem(1, b.q.version, 'insert', insert)).toBe(false)
+    expect(insert).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('1. [image.png]'), expect.objectContaining({ images: ['/test/image.png'] }))
+    a.sync()
+    expect(await a.q.send(submit)).toBe(false)
+    late()
+    await vi.waitFor(() => expect(b.state.queueItems).toEqual([{ text, images: [] }]))
+    expect(b.state).toMatchObject({ queuePaused: true, queueBusy: false, queueUnverified: false })
+    expect(queue.mock.calls.map(([p]) => p.action)).toEqual(['replace', 'replace', 'claimItem', 'complete'])
+  })
+
+  it('旧目标共享队列只有一条时可沿用原领取，多条时不领取整队', async () => {
+    const { a, queue } = pair()
+    await a.q.add('第一条', [], 'turn')
+    await a.q.add('第二条', [], 'turn')
+    const submit = vi.fn(async () => true)
+    expect(a.q.sendItem(0, a.q.version, 'steer', submit)).toBe(false)
+    expect(submit).not.toHaveBeenCalled()
+    await a.q.remove(1)
+    expect(await a.q.sendItem(0, a.q.version, 'steer', submit)).toBe(true)
+    expect(queue.mock.calls.map(([p]) => p.action).slice(-2)).toEqual(['claim', 'complete'])
+  })
+
   it('另一端修改后旧端无法领取，重连仅恢复暂停内容，重新确认后才可发送', async () => {
     const { a, b, client } = pair()
     expect(await a.q.add('原文', [], 'turn')).toBe(true)

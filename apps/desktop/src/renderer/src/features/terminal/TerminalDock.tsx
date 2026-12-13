@@ -2,7 +2,7 @@ import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/proto
 import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
-import { AGENT_LABELS, getLocale, t, terminalForkRequest, translateMessage } from '@qn/codex-client'
+import { AGENT_LABELS, getLocale, t, terminalForkRequest, translateMessage, type ClaudeRateLimitSnapshot } from '@qn/codex-client'
 import { AgentIcon } from '../../components/AgentIcon'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuItemContent, MenuSeparator, MenuTrigger } from '../../components/primitives'
@@ -305,6 +305,23 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const defaultAgent = useCodex((state) => state.defaultAgentFor(targetId))
   const quickAgent = launchable.includes(defaultAgent) ? defaultAgent : null
   const activeTab = tabs.find((tab) => tab.termId === activeId)
+  const activeAgent = activeTab?.agent?.kind
+  const activeStartedAt = activeTab?.startedAt
+  useLayoutEffect(() => {
+    if (!expanded || !activeId || !activeAgent || activeStartedAt === undefined) return
+    useTerminalDock.setState({ activeUsage: { scope, targetId, termId: activeId, startedAt: activeStartedAt, agent: activeAgent } })
+    return () => useTerminalDock.setState({ activeUsage: null })
+  }, [expanded, scope, targetId, activeId, activeAgent, activeStartedAt])
+  const reportQuota = useCallback((quota: ClaudeRateLimitSnapshot | undefined) => {
+    useTerminalDock.setState((state) => {
+      const current = state.activeUsage
+      if (!current || current.scope !== scope || current.targetId !== targetId || current.termId !== activeId ||
+          current.startedAt !== activeStartedAt || current.agent !== 'claude' ||
+          (current.quota?.primary?.usedPercent === quota?.primary?.usedPercent &&
+            current.quota?.secondary?.usedPercent === quota?.secondary?.usedPercent)) return state
+      return { activeUsage: { ...current, quota } }
+    })
+  }, [scope, targetId, activeId, activeStartedAt])
   // 运行中的 Agent 终端由侧栏对话列表切换，标签栏不再逐个列出。
   const agentEntries = useAgentTerminals((state) => state.entries[targetId])
   const listed = useMemo(() => new Set((agentEntries ?? []).map((entry) => entry.termId)), [agentEntries])
@@ -714,6 +731,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
               {pane && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-qn-accent" />}
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
                 visible={visible} focused={focused}
+                onQuota={expanded && focused && activeAgent === 'claude' ? reportQuota : undefined}
                 welcome={expanded && !activeGroup && focused ? welcome : undefined}
                 onFocusPane={() => focusPane(info.termId)} onFork={disabled ? undefined : forkAction(info)} actionsHost={actionsHost}
                 status={showsAgent && !activeGroup && focused && open ? renderStatus : undefined} />

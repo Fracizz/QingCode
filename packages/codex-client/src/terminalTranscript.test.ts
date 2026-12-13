@@ -2,9 +2,24 @@ import { describe, expect, it } from 'vitest'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import { itemViewFromRaw } from './conversationItems'
 import { appendImageNote } from './attachmentText'
+import { terminalChatTimeline } from './terminalChat'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 describe('Claude 终端聊天条目', () => {
+  it('翻页补齐提问时间后显示本轮耗时，忽略缺失或倒序时间及中间回复', () => {
+    const user = { kind: 'user', id: 'user', text: '看看', sentAt: 1000 } as const
+    const thinking = { kind: 'thinking', id: 'think', text: '先看看' } as const
+    const reply = { kind: 'assistant', id: 'reply', text: '完成', completedAtMs: 108_000 } as const
+    const tool = { kind: 'tool', id: 'tool', toolId: 'cmd', name: 'Bash', command: 'pwd' } as const
+    const work = (entries: TerminalTranscriptEntry[]) =>
+      terminalChatTimeline(terminalTranscriptItems(entries), false).find((entry) => entry.kind === 'work')
+    expect(work([thinking, reply])?.durationMs).toBeNull()
+    expect(work([user, thinking, reply])?.durationMs).toBe(107_000)
+    expect(work([user, thinking, { ...reply, completedAtMs: undefined }])?.durationMs).toBeNull()
+    expect(work([user, thinking, { ...reply, completedAtMs: 0 }])?.durationMs).toBeNull()
+    expect(work([user, thinking, reply, tool])?.durationMs).toBeNull()
+  })
+
   it('AskUserQuestion 成功回执复用普通问答卡片，失败、中断和其他工具保留工具状态', () => {
     const tool = { id: 'q', kind: 'tool', toolId: 'call1', name: 'AskUserQuestion' } as const
     const result: TerminalTranscriptEntry = {

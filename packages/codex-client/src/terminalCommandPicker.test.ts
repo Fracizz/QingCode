@@ -241,6 +241,40 @@ describe('终端模型菜单', () => {
     f.chat.dispose()
   })
 
+  it('换模型后忽略旧启动横幅，并显示新模型随后画出的实时档位', async () => {
+    const f = fixture()
+    f.page.effortRevision = 1
+    const banner = ['Claude Code v2.1.345', 'Sonnet 5.5 with high effort']
+    f.show([...banner, ...prompt()])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state().effort).toBe('high')
+    f.page.model = 'Opus 5.5'
+    f.page.effortRevision++
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBeUndefined()
+    f.show([...banner, '◐ medium ·', '/effort', ...prompt()])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state()).toMatchObject({ model: 'Opus 5.5', effort: 'medium' })
+    expect(f.input).not.toHaveBeenCalled()
+    f.chat.dispose()
+  })
+
+  it.each([undefined, 1])('换模型且缺少档位回报时，主动打开原生面板可读档位，取消后继续显示（档位版本 %s）', async (revision) => {
+    const f = fixture('/effort', true, estimatedSlider)
+    f.page.effortRevision = revision
+    await vi.advanceTimersByTimeAsync(0)
+    f.page.model = 'Opus 5.5'
+    f.page.effortRevision = revision === undefined ? undefined : revision + 1
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBeUndefined()
+    await f.open()
+    expect(f.state()).toMatchObject({ effort: 'high', picker: { kind: 'effort', selected: 'high' } })
+    expect(await f.run(f.chat.pickCommand('cancel'))).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit', 'cancelPicker'])
+    expect(f.state()).toMatchObject({ model: 'Opus 5.5', effort: 'high', picker: undefined, writable: true })
+    f.chat.dispose()
+  })
+
   it('点选档位后仅发送 /effort 和本次会话按键，重读历史仍须手动确认', async () => {
     const f = fixture()
     await vi.advanceTimersByTimeAsync(0)

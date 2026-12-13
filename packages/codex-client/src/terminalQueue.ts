@@ -1,6 +1,7 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
+import { isTerminalLiveText } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
@@ -15,6 +16,17 @@ type Submit = (text: string, options: {
 
 export function isQueueMessage(text: string, images: readonly string[] = []) {
   return (!!text.trim() || !!images.length) && !/^[\s\p{Cf}]*[!/]/u.test(text)
+}
+
+function queueMessage(items: readonly TerminalQueueItem[]) {
+  const images = items.flatMap((row) => row.images)
+  const body = items.map((row) => row.text).filter(Boolean).join('\n\n')
+  return { images, text: appendImageNote(body, images.map((file) => basename(file))) }
+}
+
+export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert') {
+  if (item.images.length && mode === 'insert' && !item.text.trim()) return true
+  return (mode === 'insert' || !item.images.length) && isTerminalLiveText(queueMessage([item]).text)
 }
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
@@ -43,6 +55,8 @@ export class ChatQueue {
   get busy() { return this.pending || !!this.snapshot?.busy }
   get version() { return this.snapshot?.version ?? String(this.serial) }
   get unverified() { return !!this.hold || this.suspect || !!this.snapshot?.unverified }
+  // 旧服务只能完成整队。只有队列恰好一条时可沿用原领取。
+  private get canDeliverItem() { return !this.snapshot || !!this.snapshot.itemDelivery || this.items.length === 1 }
 
   pause() {
     this.epoch++
@@ -66,6 +80,7 @@ export class ChatQueue {
     this.serial++
     this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
       queuePaused: !!items.length && !this.turn, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
+      queueItemDelivery: this.canDeliverItem,
       queueError: undefined })
   }
 
@@ -119,7 +134,7 @@ export class ChatQueue {
     return this.replace(items ?? this.items, version, resume)
   }
 
-  add(text: string, images: string[], turn: string) {
+  add(text: string, images: string[], turn?: string) {
     return this.replace([...this.items, { text, images }], this.version, turn)
   }
 
@@ -127,14 +142,19 @@ export class ChatQueue {
     return !!this.items[index] && this.replace(this.items.filter((_, i) => i !== index), this.version)
   }
 
-  async send(submit: Submit, turn?: string) {
+  sendItem(index: number, version: string, mode: 'steer' | 'insert', submit: Submit) {
+    const item = this.items[index]
+    if (!item || version !== this.version || !this.canDeliverItem || !canSendTerminalQueueItem(item, mode)) return false
+    return this.send(submit, undefined, index)
+  }
+
+  async send(submit: Submit, turn?: string, index?: number) {
     if (this.busy || this.unverified || !this.items.length || !this.active()) return false
     const batch = this.items
     this.turn = undefined
     const epoch = this.epoch
-    const images = batch.flatMap((row) => row.images)
-    const body = batch.map((row) => row.text).filter(Boolean).join('\n\n')
-    const text = appendImageNote(body, images.map((file) => basename(file)))
+    const { images, text } = queueMessage(index === undefined ? batch : [batch[index]!])
+    const remaining = index === undefined ? [] : batch.filter((_, i) => i !== index)
     this.pending = true
     this.update({ queueBusy: true })
     let attempted = false
@@ -146,14 +166,15 @@ export class ChatQueue {
     }
     try {
       const request = this.snapshot && this.rpc.queue
-      const claim = request && await request({ ...this.binding, action: 'claim', version: this.version })
+      const claim = request && await request({ ...this.binding, version: this.version,
+        ...(index !== undefined && this.snapshot?.itemDelivery ? { action: 'claimItem', index } : { action: 'claim' }) })
       if (this.active() && this.epoch === epoch) {
         const onAttempt = () => { attempted = true }
         if (await submit(text, { images, turn, onAttempt, onLateConfirmation: confirmed })) received = true
       }
       if (received || !attempted) {
         const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version })
-        this.apply(next?.items ?? (received ? [] : batch), next)
+        this.apply(next?.items ?? (received ? remaining : batch), next)
         if (received) this.rpc.queueDelivered?.(images)
         return received
       }
@@ -164,7 +185,7 @@ export class ChatQueue {
       this.apply(claim ? claim.items : batch, claim || undefined)
       late = () => {
         late = undefined
-        void this.confirmLate(batch, images)
+        void this.confirmLate(batch, images, remaining)
       }
       return false
     } catch {
@@ -175,7 +196,7 @@ export class ChatQueue {
     }
   }
 
-  private async confirmLate(batch: TerminalQueueItem[], images: string[]) {
+  private async confirmLate(batch: TerminalQueueItem[], images: string[], remaining: TerminalQueueItem[]) {
     const hold = this.hold
     if (hold && this.rpc.queue) {
       this.hold = undefined
@@ -195,7 +216,7 @@ export class ChatQueue {
     }
     if (this.suspect && sameItems(this.items, batch)) {
       this.suspect = false
-      this.apply([], undefined)
+      this.apply(remaining, undefined)
       this.rpc.queueDelivered?.(images)
     }
   }

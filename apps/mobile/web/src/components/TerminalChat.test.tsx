@@ -12,6 +12,7 @@ import { projectRpc, suggestFiles } from '../projectApi'
 import { useApp } from '../store'
 import { deliverTerminalEvent } from '../terminalEvents'
 import type { MobileTerminalLaunch } from '../terminalLaunch'
+import { useToasts } from '../toast'
 import { TerminalPanel } from './TerminalPanel'
 
 const { createChat, parsedWrites, openXterm } = vi.hoisted(() => ({
@@ -152,7 +153,8 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
   expect(progress()?.textContent).toBe('Claude 正在思考…')
   await act(() => publish({ ...busy, items: [user], preview: '预览内容' }))
   expect(progress()).toBeNull()
-  expect(host.textContent).toContain('预览内容')
+  expect(host.querySelector('.qn-markdown.qn-streaming p')?.textContent).toBe('预览内容')
+  expect(host.textContent).not.toContain('回复预览')
   await act(() => publish({ ...busy, items: [user], blocked: true, panel: { kind: 'permission', text: '需要确认' } }))
   expect(progress()).toBeNull()
   expect(host.textContent).toContain('在终端审批')
@@ -163,9 +165,10 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
 it('终端历史复用聊天缩略图和行内预览，工作过程仅在结束后折叠', async () => {
   const src = 'data:image/png;base64,iVBORw0KGgo='
   const items: TerminalChatState['items'] = [
-    { kind: 'user', id: 'u', text: '[image.png]为什么\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]', images: [src] },
+    { kind: 'user', id: 'u', text: '[image.png]为什么\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]',
+      images: [src], sentAt: Date.parse('2026-12-12T15:18:13Z') },
     { kind: 'reasoning', id: 'think', summary: '检查图片', streaming: false },
-    ...state.items,
+    { kind: 'agent', id: 'reply', text: '一条回复', streaming: false, completedAtMs: Date.parse('2026-12-12T15:20:00Z') },
   ]
   let publish!: (value: TerminalChatState) => void
   createChat.mockImplementation((_rpc, _screen, push) => {
@@ -182,7 +185,9 @@ it('终端历史复用聊天缩略图和行内预览，工作过程仅在结束�
   await act(() => publish({ ...state, items, blocked: true }))
   expect(host.querySelector('[data-chat-entry="think"]')).toBeTruthy()
   await act(() => publish({ ...state, items }))
-  expect(host.querySelector('.qn-work-group summary')?.textContent).toContain('工作过程')
+  const workSummary = host.querySelector('.qn-work-group summary')
+  expect(workSummary?.textContent).toContain('工作了 1m 47s')
+  expect(workSummary?.querySelector('svg + time')?.getAttribute('datetime')).toBe('2026-12-12T15:20:00.000Z')
   expect(host.querySelector('[data-chat-entry="reply"]')?.textContent).toContain('一条回复')
 })
 
@@ -380,7 +385,8 @@ it('在聊天内调整会话强度并确认或取消模型切换，保留草稿�
     await act(() => editMessage('保留草稿'))
     await act(() => button('切换模型').click())
     expect(host.textContent).toContain('当前终端模型为 vendor/custom-v2。')
-    await act(() => button('调整思考强度').click())
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('档位待确认')
+    await act(() => button('查看当前思考强度').click())
     expect(send).toHaveBeenCalledExactlyOnceWith('/effort', undefined)
     await act(() => publish({ ...ready, writable: false,
       picker: { kind: 'effort', levels: ['low', 'medium', 'high'], selected: 'high' },
@@ -465,15 +471,17 @@ it('终端聊天只补全当前会话技能，点选后允许带入参数并提�
   await act(() => button('/qn-package').click())
   expect(chatInput().value).toBe('/qn-package ')
   await act(() => editMessage('/qn-package all'))
+  const before = useToasts.getState().items
   await act(() => button('发送').click())
   expect(send).toHaveBeenCalledExactlyOnceWith('/qn-package all', undefined)
   expect(chatInput().value).toBe('')
+  expect(useToasts.getState().items).toBe(before)
   await act(() => editMessage('/login'))
   expect(button('发送').disabled).toBe(true)
 })
 
-it('手输模型命令失败时保留草稿，提交后清空草稿并继续聊天', async () => {
-  const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+it('手输模型命令失败时显示错误并保留草稿，提交后清空草稿并继续聊天', async () => {
+  const send = vi.fn().mockRejectedValueOnce(new Error('命令提交超时')).mockResolvedValueOnce(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({
     start: () => push(state), send, dispose() {},
   }))
@@ -482,11 +490,43 @@ it('手输模型命令失败时保留草稿，提交后清空草稿并继续聊�
   await act(() => editMessage(' /model opus '))
   await act(() => button('发送').click())
   expect(chatInput().value).toBe(' /model opus ')
+  expect(host.textContent).toContain('命令提交超时')
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
   await act(() => button('发送').click())
   expect(send).toHaveBeenCalledTimes(2)
   expect(chatInput().value).toBe('')
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
+})
+
+it('发送时立即绘制用户气泡，加载图标位于气泡下，收到正式回显后仅保留一条', async () => {
+  const item = { kind: 'user', id: 'pending-user', text: '立即显示的正文', pending: true } as const
+  let publish!: (value: TerminalChatState) => void
+  let finish!: (sent: boolean) => void
+  const send = vi.fn(() => new Promise<boolean>((resolve) => {
+    finish = resolve
+    publish({ ...state, submission: { item }, sending: true, delivery: 'sending' })
+  }))
+  createChat.mockImplementation((_rpc, _screen, push) => {
+    publish = push
+    return { start: () => push(state), send, dispose() {} }
+  })
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage(item.text))
+  await act(() => button('发送').click())
+  const row = host.querySelector('[data-chat-entry="pending-user"]')!
+  expect(row.querySelector('.qn-user-bubble')?.textContent).toContain(item.text)
+  expect(row.querySelector('.qn-user-actions [role="status"][aria-label="发送中"]')).toBeTruthy()
+  expect(button('发送').disabled).toBe(true)
+  expect(host.querySelector('.qn-terminal-chat footer')?.textContent).not.toContain('正在发送…')
+  await act(() => {
+    publish({ ...state, items: [...state.items, { ...item, id: 'confirmed-user', pending: false }], delivery: 'verified' })
+    finish(true)
+  })
+  expect(host.querySelector('[data-chat-entry="pending-user"]')).toBeNull()
+  expect(host.querySelector('[data-chat-entry="confirmed-user"] .qn-user-bubble')?.textContent).toContain(item.text)
+  expect(host.querySelector('[aria-label="发送中"]')).toBeNull()
+  expect(chatInput().value).toBe('')
 })
 
 it('权限切换显示目标并锁定发送，思考强度按服务能力展示，命令失败留在聊天', async () => {
@@ -577,8 +617,14 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   expect(chatInput().value).toBe('')
 
   await act(() => publish({ ...state, working: true, writable: false }))
+  let finishStop!: () => void
+  stop.mockImplementationOnce(() => new Promise<void>((resolve) => { finishStop = resolve }))
   await act(() => button('停止运行').click())
   expect(stop).toHaveBeenCalledOnce()
+  await act(() => publish({ ...state, working: true, writable: false, sending: true }))
+  expect(button('正在中断').disabled).toBe(true)
+  expect(button('发送中')).toBeUndefined()
+  await act(() => finishStop())
   await act(() => publish({ ...state, blocked: true }))
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
   expect(button('发送').disabled).toBe(true)
@@ -633,7 +679,8 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   expect(chatInput().value).toBe('@"/work/pasted files/a.txt"')
   expect(button('移除图片 a.png')).toBeDefined()
   await act(() => button('发送').click())
-  expect(send).toHaveBeenCalledWith('@"/work/pasted files/a.txt"', ['/work/pasted files/a.png'], expect.any(Function))
+  expect(send).toHaveBeenCalledWith('@"/work/pasted files/a.txt"', ['/work/pasted files/a.png'],
+    expect.any(Function), ['data:image/png;base64,eA=='])
   expect(button('移除图片 a.png')).toBeUndefined()
 })
 
@@ -892,7 +939,13 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
     }))
     await mount('chat')
     flushXterm()
+    const sendButton = () => host.querySelector<HTMLButtonElement>('.qn-terminal-chat .qn-send-button')!
+    expect(sendButton().ariaLabel).toBe('继续')
+    await act(() => sendButton().click())
+    expect(send).toHaveBeenCalledExactlyOnceWith('继续')
+    send.mockClear()
     await act(() => editMessage('未发送的草稿'))
+    expect(sendButton().ariaLabel).toBe('发送')
     await act(() => button('继续').click())
     expect(send).toHaveBeenCalledExactlyOnceWith('继续')
     await act(() => button('编辑消息').click())
@@ -967,6 +1020,7 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
   })
   try {
     const enqueue = vi.fn().mockResolvedValue(true)
+    const sendQueuedItem = vi.fn().mockResolvedValue(true)
     const beginQueueEdit = vi.fn().mockResolvedValue('v2')
     const finishQueueEdit = vi.fn().mockResolvedValue(true)
     const steer = vi.fn().mockResolvedValue(true)
@@ -975,7 +1029,7 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     let publish!: (value: TerminalChatState) => void
     createChat.mockImplementation((_rpc, _screen, push) => {
       publish = push
-      return { start: () => push(busy), enqueue, beginQueueEdit, finishQueueEdit, steer, insert, dispose() {} }
+      return { start: () => push(busy), enqueue, beginQueueEdit, finishQueueEdit, steer, insert, sendQueuedItem, dispose() {} }
     })
     await mount('chat')
     flushXterm()
@@ -986,12 +1040,18 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('第一条', [])
     expect(inputHistory.getEntries(JSON.stringify(['desktop', null, project.targetId, project.id]))[0]).toBe('第一条')
     expect(chatInput().value).toBe('')
-    await act(() => publish({ ...busy, queueItems: [{ text: '第一条', images: [] }], queueVersion: 'v1' }))
+    await act(() => publish({ ...busy, queueItems: [{ text: '第一条', images: [] }], queueVersion: 'v1', queueItemDelivery: true }))
     await act(() => editMessage('保留这条'))
     const queue = host.querySelector('[aria-label="发送队列"]')!
     expect(queue.querySelector('summary')?.textContent).toContain('1 条消息排队')
+    await act(() => button('引导').click())
+    expect(sendQueuedItem).toHaveBeenLastCalledWith(0, 'v1', 'steer')
     await act(() => queue.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click())
     expect(host.querySelector('dialog[aria-label="排队消息"] blockquote')?.textContent).toBe('第一条')
+    await act(() => button('插入').click())
+    expect(sendQueuedItem).toHaveBeenLastCalledWith(0, 'v1', 'insert')
+    expect(chatInput().value).toBe('保留这条')
+    await act(() => queue.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click())
     await act(() => publish({ ...busy, queueItems: [{ text: '第一条', images: [] }], queueVersion: 'v2' }))
     expect(host.querySelector('dialog[aria-label="排队消息"]')).toBeNull()
     expect(beginQueueEdit).not.toHaveBeenCalled()
@@ -1009,10 +1069,18 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     await act(() => button('保存').click())
     expect(finishQueueEdit).toHaveBeenCalledWith([{ text: '修订', images: [] }], 'v2')
     expect(chatInput().value).toBe('保留这条')
-    await act(() => button('引导').click())
+    const send = () => host.querySelector<HTMLButtonElement>('.qn-terminal-chat .qn-send-button')!
+    const chooseMode = async (label: string) => {
+      await act(() => send().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+      const menu = host.querySelector('dialog[aria-label="发送方式"]')!
+      const item = [...menu.querySelectorAll('button')].find((candidate) => candidate.textContent?.startsWith(label))
+      expect(item).toBeDefined()
+      await act(() => item!.click())
+    }
+    await chooseMode('引导')
     expect(steer).toHaveBeenCalledExactlyOnceWith('保留这条', expect.any(Function))
     await act(() => editMessage('换个方向'))
-    await act(() => button('插入').click())
+    await chooseMode('插入')
     expect(insert).toHaveBeenCalledExactlyOnceWith('换个方向', expect.any(Function))
     expect(chatInput().value).toBe('')
   } finally {
@@ -1393,6 +1461,14 @@ it('终端聊天使用主聊编辑器和运行中发送偏好，长按菜单可�
     expect(send().ariaLabel).toBe('排队')
     await act(() => send().click())
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('延后发送', [])
+
+    await act(() => publish({ ...running, writable: false, canAutoQueue: false, queuePaused: true }))
+    await attachPictures('image')
+    await act(() => editMessage('补充截图'))
+    expect(send().ariaLabel).toBe('排队')
+    expect(send().disabled).toBe(false)
+    await act(() => send().click())
+    expect(enqueue).toHaveBeenLastCalledWith('补充截图', ['/work/pasted files/image.png'])
   } finally {
     for (const method of methods) Reflect.deleteProperty(dialog, method)
   }

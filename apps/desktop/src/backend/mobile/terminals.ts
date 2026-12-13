@@ -243,8 +243,9 @@ export class MobileTerminals {
         return req('term.detach', { termId })
       case 'mobile.term.chatQueue': {
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
-        const { sessionId, action, version, items } = project.params
-        const result = await req('term.chatQueue', { termId, sessionId, projectRoot: project.root, action, version, items })
+        const { sessionId, action, version, items, index } = project.params
+        const result = await req('term.chatQueue', { termId, sessionId, projectRoot: project.root, action, version, items,
+          ...(action === 'claimItem' ? { index } : {}) })
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
         return result
       }

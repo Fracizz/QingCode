@@ -1,4 +1,4 @@
-import { TerminalDeliveryStatus, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
+import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
@@ -7,13 +7,13 @@ import { Composer } from './Composer'
 import {
   isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, createTerminalChat,
   inputHistory, splitDraftQuotes, isTerminalLiveText,
-  isQueueMessage, joinDraftQuotes, t, terminalChatTimeline, terminalCommandNotice, terminalStatusLabel,
-  terminalPermissionLabel,
+  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
+  terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
 import { Paperclip } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { basename } from '../fileLinks'
@@ -83,6 +83,9 @@ export function TerminalChat({
   const unsupported = useRef(onUnsupported)
   unsupported.current = onUnsupported
   const view = useRef<HTMLDivElement>(null)
+  const syncChatVisibility = useEffectEvent((chat: TerminalChatController) => {
+    chat.setVisible?.(visible && ready && !document.hidden)
+  })
 
   useEffect(() => {
     let active = true
@@ -105,6 +108,7 @@ export function TerminalChat({
     }
     const current = createTerminalChat(rpc, readScreen, (next) => { if (active) setState(next) }, { termId, sessionId })
     controller.current = current
+    syncChatVisibility(current)
     current.start()
     return () => {
       active = false
@@ -117,7 +121,7 @@ export function TerminalChat({
     const current = controller.current
     if (!current) return
     // 切换视图、退到后台或断线时暂停提交，保留同一控制器的历史和滚动位置。
-    const updateVisibility = () => current.setVisible?.(visible && ready && !document.hidden)
+    const updateVisibility = () => syncChatVisibility(current)
     updateVisibility()
     document.addEventListener('visibilitychange', updateVisibility)
     return () => document.removeEventListener('visibilitychange', updateVisibility)
@@ -128,7 +132,8 @@ export function TerminalChat({
     if (!visible && focused instanceof HTMLElement && view.current?.contains(focused)) focused.blur()
   }, [visible])
 
-  const items = state?.items ?? emptyItems
+  const items = useMemo(() => terminalChatItems(state?.items ?? emptyItems, state?.submission), [state?.items, state?.submission])
+  const submittingId = terminalSubmittingId(state)
   const active = !!(state?.working || state?.blocked || info.status?.state === 'blocked')
   const timeline = useMemo(() => terminalChatTimeline(items, active), [items, active])
   const firstId = timeline[0]?.key
@@ -137,7 +142,7 @@ export function TerminalChat({
   const blocked = state?.blocked || info.status?.state === 'blocked'
   const working = state?.working === true
   const name = info.agent ? agentLabel(info.agent.kind) : undefined
-  const progress = ready && working && !blocked && !state.error && !state.loading && !state.panel && !state.preview && name
+  const progress = ready && working && !blocked && !submittingId && !state.error && !state.loading && !state.panel && !state.preview && name
     ? terminalReplyProgress(name, items, hasEarlier) : null
   const scroll = useChatScroll({
     chatKey: sessionId, timeline, historyCursor, approvalCount: blocked ? 1 : 0,
@@ -149,6 +154,13 @@ export function TerminalChat({
     },
   })
   const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
+  const lastSubmission = useRef<string | undefined>(undefined)
+  const submissionId = state?.submission?.item.id
+  useLayoutEffect(() => {
+    if (!visible || !submittingId || submissionId === lastSubmission.current) return
+    lastSubmission.current = submissionId
+    jumpToLatest()
+  }, [visible, submissionId, submittingId, jumpToLatest])
   const decision = visible && ready && terminalWritable ? state?.decision : undefined
   const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, decision?.kind === 'question')
   const canInput = visible && ready && terminalWritable && !blocked
@@ -160,7 +172,7 @@ export function TerminalChat({
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
   const compactBlocked = working || state?.sending || state?.queueBusy || state?.queued?.length || state?.queueItems?.length || uploading || action
     ? t('请先等待当前操作结束') : !canCommand ? t('请到终端检查提示或未发送的输入。') : null
-  const sendingMessage = action === 'send' || (state?.sending && !state.permissionTarget)
+  const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   const message = joinDraftQuotes(draft.annotations ?? [], draft.text, [])
   const slashDraft = message.trimStart().startsWith('/') && !draft.images.length
@@ -173,10 +185,12 @@ export function TerminalChat({
   const unsupportedCommand = !command && /^[!/]/u.test(message.trimStart())
   const canSend = !unsupportedCommand && !composing && canInput && state?.writable && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
-  const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queuePaused &&
+  const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queueUnverified &&
     !state.sending && !action && !uploading && !composing && isQueueMessage(message, imagePaths))
 
-  const liveText = canQueue && !draft.images.length && isTerminalLiveText(message)
+  const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message)
+  const canSteer = liveText && !!state?.canSteer
+  const canInsert = liveText && !!state?.canInsert
   const hasDraft = Boolean(message.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
   const queueBlockedHint = !hasDraft ? undefined : /^[\s\p{Cf}]*[!/]/u.test(message)
@@ -194,6 +208,7 @@ export function TerminalChat({
   async function sendDuringTurn(mode: 'queue' | 'steer' | 'insert') {
     const current = controller.current
     if (!current || !canInput || !working || composing || document.hidden || actionPending.current || uploading) return
+    if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return
     const clear = () => {
       if (controller.current !== current) return
       recordInput()
@@ -201,9 +216,8 @@ export function TerminalChat({
     }
     actionPending.current = true
     try {
-      if (mode === 'steer' && !state?.canSteer || mode === 'insert' && !state?.canInsert) return
       const accepted = mode === 'queue' ? canQueue && await current.enqueue?.(message, imagePaths)
-        : !draft.images.length && await current[mode]?.(message, clear)
+        : await current[mode]?.(message, clear)
       if (accepted) clear()
     } finally {
       actionPending.current = false
@@ -220,25 +234,25 @@ export function TerminalChat({
     setActionError(null)
     try {
       const text = shortcut ?? message
-      const sent = shortcut || command
-        ? await current.send(text, undefined)
-        : await current.send(text, imagePaths.length ? imagePaths : undefined, () => {
-          // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
-          if (controller.current !== current) return
-          recordInput()
-          setDraft((latest) => latest === draft ? emptyDraft : latest)
-        })
+      const onLateConfirmation = () => {
+        // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
+        if (controller.current !== current) return
+        recordInput()
+        setDraft((latest) => latest === draft ? emptyDraft : latest)
+      }
+      const sending = shortcut || command ? current.send(text, undefined)
+        : draft.images.some(({ preview }) => preview)
+          ? current.send(text, imagePaths, onLateConfirmation, draft.images.map(({ path, preview }) => preview ?? path))
+          : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
+      const sent = await sending
       if (controller.current !== current) return
-      // 支持原生选择的服务会回读面板或命令结果，避免同时提示用户转去终端。
-      const inline = text.trim().startsWith('/btw ') || state?.commandPicker && (text.trim() === '/effort' || text.trim().startsWith('/model '))
-      if (sent && (shortcut || command) && !inline) toast(terminalCommandNotice(text))
       if (sent && !shortcut) {
         if (!command) recordInput()
         // 即使新输入与已发送的文字相同，也只清除发送时的那一份草稿。
         setDraft((latest) => latest === draft ? emptyDraft : {
           ...latest, images: latest.images.filter((image) => !draft.images.includes(image)),
         })
-        jumpToLatest()
+        if (command) jumpToLatest()
       }
     } catch (error) {
       if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
@@ -292,10 +306,11 @@ export function TerminalChat({
             return {
               onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
               onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction,
+              submission: item.id === submittingId ? {} : undefined,
               showStreamingDots: item.kind === 'agent' && item.streaming,
             }
           }}>
-          {ready && (!state || state.loading) && <Loading text={t('正在加载…')} />}
+          {visible && ready && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
           {ready && lastVisible === timeline.length && <TerminalLive mobile state={state} onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
             onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
             onTerminal={onTerminal}>
@@ -309,7 +324,7 @@ export function TerminalChat({
       <footer>
         <TerminalDeliveryStatus state={state} />
         <TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls}
-          canAdd={canQueue} onSend={(mode) => void sendDuringTurn(mode)} hasAttachments={!!draft.images.length}
+          hasAttachments={!!draft.images.length}
           disabled={!canInput || uploading || composing || !!action}
           setDraft={(text) => {
             setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
@@ -343,11 +358,12 @@ export function TerminalChat({
             ...current, annotations: current.annotations?.filter((item) => item.id !== id),
           }))}
           historyScope={historyScope} historyDialog={closeHistory ? { onClose: closeHistory } : undefined}
-          running={working && !blocked} sending={!!sendingMessage} interrupting={action === 'stop'} onInterrupt={() => void stop()}
-          canSteer={liveText && !!state?.canSteer}
+          running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
+          continueAction={!hasDraft && !quoteDraft ? history.continueAction : undefined}
+          canSteer={canSteer}
           terminal={{
             input, desktopId, state, enterSends, onComposition: setComposing, available: canInput,
-            busy: !!action || !!state?.sending, canSend: working ? canQueue : !!canSend, canInsert: liveText && !!state?.canInsert,
+            busy: !!action || !!state?.sending, canSend: working ? canQueue : !!canSend, canInsert,
             submit: (mode) => working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit(),
             images: draft.images.map((image) => ({
               name: basename(image.path), preview: image.preview,
@@ -380,8 +396,7 @@ export function TerminalChat({
                 const current = controller.current
                 if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
                 setActionError(null)
-                const sent = await current.setModelOption(state.model, setting)
-                if (sent && 'fastMode' in setting && current === controller.current) toast(terminalCommandNotice('/fast'))
+                await current.setModelOption(state.model, setting)
               },
             }} />
           </>}

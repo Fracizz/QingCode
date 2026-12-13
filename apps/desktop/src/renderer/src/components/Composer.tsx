@@ -194,7 +194,7 @@ export function Composer({
     areaRef, mirrorRef, syncCaret, onKeyDown, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
-    modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    modeText, sendHint, canSend, canSteer, canInsert, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
@@ -548,7 +548,7 @@ export function Composer({
                           onSelect={() => submit('steer')}>
                           {modeText.steer.label}
                         </ContextMenuItem>
-                        <ContextMenuItem hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
+                        <ContextMenuItem disabled={!canInsert} hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
                           {modeText.immediate.label}
                         </ContextMenuItem>
                       </ContextMenuContent>

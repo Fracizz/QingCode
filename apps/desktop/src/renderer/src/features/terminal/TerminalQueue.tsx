@@ -1,12 +1,12 @@
-import { basename, isQueueMessage, isTerminalLiveText, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
-import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListPlus, ListStart, MoreHorizontal, Pencil, X } from 'lucide-react'
+import { basename, canSendTerminalQueueItem, isQueueMessage, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
+import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListStart, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 
 type Edit = { index: number; version: string; item: TerminalQueueItem }
-type QueueAction = { label: string; Icon: typeof Pencil; onSelect(): void; disabled?: boolean }
+type QueueAction = { label: string; Icon: typeof Pencil; onSelect(): void; disabled?: boolean; hint?: string }
 
 type MoreProps = { preview: string; actions: QueueAction[] }
 
@@ -42,13 +42,11 @@ const desktopControls: TerminalQueueControls = {
   Editor: ({ children }) => <section className="p-2">{children}</section>,
 }
 
-export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments, onSend, setDraft, disabled, mobileControls }: {
+export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, disabled, mobileControls }: {
   state: TerminalChatState | null
   controller: RefObject<TerminalChatController | null>
   draft: string
-  canAdd: boolean
   hasAttachments: boolean
-  onSend: (mode: 'queue' | 'steer' | 'insert') => void
   setDraft: (text: string) => void
   disabled: boolean
   mobileControls?: TerminalQueueControls
@@ -61,8 +59,7 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
   const rowsLocked = locked || !version
   const mobile = !!mobileControls
   const { More, Remove, Editor } = mobileControls ?? desktopControls
-  const live = !hasAttachments && !disabled && isTerminalLiveText(draft) && (state?.canSteer || state?.canInsert)
-  if (!canAdd && !live && !items.length && !edit && !state?.queueError) return null
+  if (!items.length && !edit && !state?.queueError) return null
 
   const change = (next: TerminalQueueItem[]) => {
     if (!version || locked) return false
@@ -106,26 +103,32 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
     {state?.queueError && <p role="alert" className="w-full wrap-anywhere text-qn-warn">{state.queueError}</p>}
     {message && <span role="status" className="min-w-0 flex-1 wrap-anywhere">{message}</span>}
     {resume && <button type="button" className={mobile ? 'qn-button qn-button-ghost text-xs' : chatQueueActionClass}
-      disabled={locked || !state.writable || state.blocked || (state.working && !state.canQueue)}
+      disabled={locked || !state.writable || state.blocked || (state.working && !state.canAutoQueue)}
       onClick={() => void controller.current?.sendQueue?.()}>{state.working ? t('继续排队') : t('立即发送')}</button>}
   </div>
   const sendingActionClass = mobile ? 'qn-button qn-button-ghost text-xs' : chatQueueActionClass
 
   return (
     <>
-      {!edit && (canAdd || live) && <div className="flex flex-wrap justify-end gap-1 py-1">
-        {live && state?.canSteer && <button type="button" className={sendingActionClass} disabled={locked}
-          onClick={() => onSend('steer')}><CornerDownRight size={14} aria-hidden />{t('引导')}</button>}
-        {live && state?.canInsert && <button type="button" className={sendingActionClass} disabled={locked}
-          onClick={() => onSend('insert')} data-qn-tip={t('停止本轮后发送')}><ListStart size={14} aria-hidden />{t('插入')}</button>}
-        {canAdd && <button type="button" className={sendingActionClass} disabled={locked} onClick={() => onSend('queue')}>
-          <ListPlus size={14} aria-hidden />{t('排队')}</button>}
-      </div>}
       {!items.length && state?.queueError && queueStatus}
       {!!items.length && (!edit || mobile) && <ChatQueueCard count={items.length} mobile={mobile}
         paused={state?.queuePaused || state?.queueUnverified || !!state?.queueError} beforeList={queueStatus}>
-        {items.map(({ text, images }, index) => {
+        {items.map((item, index) => {
+          const { text, images } = item
           const preview = [text, ...images.map((file) => basename(file))].filter(Boolean).join(' · ')
+          const liveActions = state?.working && !edit ? (['steer', 'insert'] as const).map((mode): QueueAction => {
+            const steer = mode === 'steer'
+            const available = steer ? state.canSteer : state.canInsert
+            const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
+              : steer && images.length ? t('含图片的排队消息可用「插入」。') : undefined
+            const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available || !canSendTerminalQueueItem(item, mode)
+            const hint = restriction ?? (disabled ? (steer ? t('当前无法引导') : t('当前无法插入'))
+              : steer ? t('本轮结束时可能进入下一轮') : t('打断当前一轮后立即发送'))
+            return { label: steer ? t('引导') : t('插入'), Icon: steer ? CornerDownRight : ListStart, disabled, hint,
+              onSelect: () => {
+                if (version && !disabled) void controller.current?.sendQueuedItem?.(index, version, mode)
+              } }
+          }) : []
           const actions: QueueAction[] = [{ label: t('重新编辑'), Icon: Pencil, onSelect: () => void startEdit(index) }]
           if (!images.length) actions.push({
             label: t('取回排队消息'), Icon: CornerUpLeft, disabled: !!draft || hasAttachments,
@@ -137,7 +140,17 @@ export function TerminalQueue({ state, controller, draft, canAdd, hasAttachments
           if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => move(index, index + 1) })
           // 队列跨端更新后关掉旧菜单，避免原索引已指向另一条消息。
           return <ChatQueueRow key={JSON.stringify([version, index])} mobile={mobile} actions={<>
-            <More preview={preview} actions={actions.map((action) => ({ ...action, disabled: rowsLocked || !!edit || action.disabled }))} />
+            {(mobile ? liveActions.slice(0, 1) : liveActions).map(({ label, Icon, hint, disabled, onSelect }) => (
+              <button key={label} type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
+                disabled={mobile && disabled} aria-disabled={disabled} aria-description={mobile ? hint : undefined}
+                data-qn-tip={mobile ? undefined : hint} onClick={onSelect}>
+                {!mobile && <Icon size={12} aria-hidden />}{label}
+              </button>
+            ))}
+            <More preview={preview} actions={[
+              ...(mobile ? liveActions : []),
+              ...actions.map((action) => ({ ...action, disabled: rowsLocked || !!edit || action.disabled })),
+            ]} />
             <Remove index={index} disabled={rowsLocked || !!edit} onClick={() => void change(items.filter((_, i) => i !== index))} />
           </>}>
             <p className="min-w-0 flex-1 truncate" data-qn-tip={mobile ? undefined : preview} data-qn-tip-size="compact">{preview}</p>

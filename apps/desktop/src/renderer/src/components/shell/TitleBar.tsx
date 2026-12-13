@@ -1,6 +1,6 @@
 import { FolderOpen, MessageSquare, PanelLeft, Terminal } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { collapseTerminal, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
+import { collapseTerminal, currentTerminalScope, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
@@ -25,6 +25,9 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
   const agent = useCodex((s) => s.currentAgent)
   const terminalOpen = useTerminalDockOpen()
   const terminalExpanded = useTerminalDockExpanded()
+  const terminalScope = useCodex(currentTerminalScope)
+  const terminalUsage = useTerminalDock((state) =>
+    terminalExpanded && state.activeUsage?.scope === terminalScope ? state.activeUsage : null)
 
   const side = windowControlsSide(window.qn?.platform)
 
@@ -92,7 +95,8 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
 
       {showWorkspace && (
         <div className="flex shrink-0 items-center pr-2" data-no-drag>
-          <RateLimitBadge targetId={selectedId} agent={agent} />
+          <RateLimitBadge targetId={terminalUsage?.targetId ?? selectedId} agent={terminalUsage?.agent ?? agent}
+            terminalQuota={terminalUsage?.quota} />
         </div>
       )}
 

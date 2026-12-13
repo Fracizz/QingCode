@@ -1,4 +1,5 @@
 import type { AgentKind, TermAgentLaunch } from '@qn/protocol'
+import type { ClaudeRateLimitSnapshot } from '@qn/codex-client'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { transitionLayout } from '../../lib/viewTransition'
@@ -30,6 +31,14 @@ type TerminalOwners = Record<string, Record<string, string>>
  * 直接续接时用 resumeThreadId 在原行显示进度，新建和分支才需要占位行。
  */
 export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; resumeThreadId?: string; termId?: string; startedAt: number }
+type ActiveTerminalUsage = {
+  scope: string
+  targetId: string
+  termId: string
+  startedAt: number
+  agent: AgentKind
+  quota?: ClaudeRateLimitSnapshot
+}
 /** 兜底时长：启动后迟迟没有输出（或标签未挂载）时也不让动效一直挂着。 */
 export const TERMINAL_LAUNCH_TIMEOUT = 30_000
 
@@ -93,6 +102,8 @@ export const useTerminalDock = create<{
   newRequest: (TerminalProject & { scope: string; launchId?: string }) | null
   launches: readonly TerminalLaunch[]
   focusRequest: (TerminalFocusRequest & { scope: string }) | null
+  /** 最大化面板实际显示的 Agent 标签，随面板和焦点变化，供标题栏读取。 */
+  activeUsage: ActiveTerminalUsage | null
   /** 面板外（如侧栏）结束的终端，面板据此移除标签与分屏位置。 */
   dropped: { targetId: string; termId: string } | null
   openNew: (project: TerminalProject) => void
@@ -115,6 +126,7 @@ export const useTerminalDock = create<{
   newRequest: null,
   launches: [],
   focusRequest: null,
+  activeUsage: null,
   dropped: null,
   openNew: (project) => {
     const state = useCodex.getState()

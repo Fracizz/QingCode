@@ -4,7 +4,7 @@ import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_CAPABILITIES, t, type FileLocation } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, t, terminalClaudeQuota, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
@@ -85,6 +85,7 @@ export default function TerminalView({
   ready,
   visible,
   focused = visible,
+  onQuota,
   onFocusPane,
   onFork,
   actionsHost,
@@ -98,6 +99,7 @@ export default function TerminalView({
   visible: boolean
   /** 分屏时同时显示多块，只有当前块挂出操作按钮并获得键盘焦点 */
   focused?: boolean
+  onQuota?: (quota: ClaudeRateLimitSnapshot | undefined) => void
   /** 用户点进这一块时通知面板切换当前块 */
   onFocusPane?: () => void
   onFork?: () => void
@@ -146,6 +148,22 @@ export default function TerminalView({
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
   const gpuAcceleration = useSetting((settings) => resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration))
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
+  useEffect(() => {
+    if (!onQuota) return
+    if (!ready || !status.writable || status.exit) {
+      onQuota(undefined)
+      return
+    }
+    const sample = () => {
+      if (document.hidden) return
+      const lines = readChatScreen()
+      if (lines) onQuota(terminalClaudeQuota(lines))
+    }
+    // 只读当前前台终端已绘制的屏幕，不为额度查询增加目标机请求。
+    sample()
+    const timer = setInterval(sample, 1_000)
+    return () => clearInterval(timer)
+  }, [onQuota, readChatScreen, ready, status.writable, status.exit, sessionId])
   const statusRef = useRef(status)
   statusRef.current = status
   const [searchOpen, setSearchOpen] = useState(false)

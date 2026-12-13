@@ -1,8 +1,32 @@
 import { t, type TerminalChatState } from '@qn/codex-client'
-import { Check, SquareTerminal } from 'lucide-react'
+import { SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { LoadingIcon } from '../../components/LoadingIcon'
 import { TerminalDecision } from './TerminalDecision'
 import './terminalLive.css'
+
+/** 首次读取未立即完成时再展示，切走或收到记录后随界面卸载。 */
+export function TerminalHistoryLoading() {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const wait = () => {
+      clearTimeout(timer)
+      setShown(false)
+      if (!document.hidden) timer = setTimeout(() => setShown(true), 350)
+    }
+    wait()
+    document.addEventListener('visibilitychange', wait)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wait)
+    }
+  }, [])
+  if (!shown) return null
+  return <div className="qn-terminal-history-loading" role="status">
+    <LoadingIcon size={14} aria-hidden />{t('正在读取聊天记录…')}
+  </div>
+}
 
 // 按本端连续等待的时间提示，避免用远端时间戳或历史消息的时间推断卡住。
 function WaitingForReply({ onTerminal, children }: { onTerminal: () => void; children?: ReactNode }) {
@@ -27,7 +51,6 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
   mobile?: boolean
   children?: ReactNode
 }) {
-  const [hidden, setHidden] = useState(false)
   if (!state) return null
   const { preview, panel } = state
   if (state.decision && onRespond) return <TerminalDecision decision={state.decision} busy={state.sending} mobile={mobile}
@@ -49,30 +72,23 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
     </section>
   }
   if (state.blocked || !state.working) return null
-  if (!preview) {
+  if (!preview || state.items.findLast((item) => item.kind !== 'reasoning')?.kind !== 'user') {
     const last = state.items.at(-1)
     return last?.kind === 'user' && !state.error && !state.notice
       ? <WaitingForReply key={last.id} onTerminal={onTerminal}>{children}</WaitingForReply>
       : children
   }
-  return <section className="qn-terminal-live" aria-label={t('回复预览')}>
-    <div className="qn-terminal-live-title">
-      <span>{t('回复预览')}</span>
-      <button type="button" aria-expanded={!hidden} onClick={() => setHidden(!hidden)}>
-        {hidden ? t('显示预览') : t('收起预览')}
-      </button>
-    </div>
-    {!hidden && <div>{preview}</div>}
+  // PTY 里是已经排版的可见字符，沿用聊天正文的样式与流式指示，等转录到达再渲染 Markdown。
+  return <section aria-label={t('回复预览')}
+    className={`qn-markdown qn-streaming whitespace-pre-wrap break-words ${mobile ? 'text-sm'
+      : 'font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose'}`}>
+    <p>{preview}</p>
   </section>
 }
 
 export function TerminalDeliveryStatus({ state }: { state: TerminalChatState | null }) {
   const delivery = state?.delivery
-  const message = delivery === 'verified' ? t('已核对发送内容')
-    : delivery === 'queued' ? t('已进入 Claude 队列')
-    : delivery === 'accepted' ? t('已提交，暂无法核对正文')
-      : delivery === 'submitted' ? t('已提交，正在核对内容') : delivery === 'sending' ? t('正在发送…') : undefined
-  return message ? <p role="status" className="qn-terminal-delivery">
-    {delivery === 'verified' && <Check size={14} aria-hidden />}{message}
-  </p> : null
+  const message = delivery === 'queued' ? t('已进入 Claude 队列')
+    : delivery === 'accepted' ? t('已提交，暂无法核对正文') : undefined
+  return message ? <p role="status" className="qn-terminal-delivery">{message}</p> : null
 }
