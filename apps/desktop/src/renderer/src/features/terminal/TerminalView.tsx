@@ -251,6 +251,8 @@ export default function TerminalView({
   // 启动中的 Agent 终端在出现第一屏内容前显示启动动效；退出或出错时立即结束，露出原因。
   const launch = useTerminalLaunch(info.termId)
   const launchFailed = Boolean(status.exit || status.error || status.attachFailed)
+  // 单独显示聊天时由聊天自己决定是否盖住：续接的会话先显示已有记录，不等 CLI 画出第一屏。
+  const chatLaunch = launch && !launchFailed && chatKey && agent && sessionId && selectedView === 'chat' ? launch : undefined
   useEffect(() => {
     if (launch && launchFailed) finishLaunchOf(info.termId)
   }, [launch, launchFailed, info.termId])
@@ -376,7 +378,7 @@ export default function TerminalView({
   return (
     <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} inert={!visible} data-terminal-input
       onFocusCapture={() => { if (visible && !focused) onFocusPane?.() }}>
-      {launch && !launchFailed && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
+      {launch && !launchFailed && !chatLaunch && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
         {exitLabel && <span>{exitLabel}</span>}
         {status.attaching && <span>{t('正在接回终端…')}</span>}
@@ -584,7 +586,7 @@ export default function TerminalView({
             onFocusCapture={() => { if (split) setTerminalActive(false) }}>
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
-              seed={chatSeed} sideChat={sideChat && !split}
+              seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch}
               ready={ready} ptyWritable={status.writable && !status.attaching}
               screen={readChatScreen} screenSeq={screenSeq} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}

@@ -10,7 +10,7 @@ import { AGENT_CAPABILITIES, MAX_BASE64_READ_BYTES, type AgentKind, type TermInf
 import {
   imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
-  effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
+  agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
   terminalModelChoices, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
@@ -58,6 +58,7 @@ import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLoca
 import { copyText } from '../../lib/clipboard'
 import { useDock } from '../../store/dock'
 import { TerminalSideChatPanel } from './TerminalSideChat'
+import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { TerminalConversationMenu } from './TerminalConversationMenu'
 import { useTerminalSideChats, type TerminalSideSeed } from './terminalSideChats'
 
@@ -82,11 +83,13 @@ type Props = {
   seed?: TerminalSideSeed
   /** 是否提供侧边对话；侧聊里不再嵌套。 */
   sideChat?: boolean
+  /** CLI 仍在启动：没有可显示的记录时盖上启动动效，续接的会话直接显示已有记录。 */
+  launch?: { agent: AgentKind; startedAt: number }
 }
 
 export function TerminalChatPane({
   agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, onShowTerminal,
-  onHandleHere, temporaryTerminal, status, welcome, seed, sideChat = false,
+  onHandleHere, temporaryTerminal, status, welcome, seed, sideChat = false, launch,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
@@ -492,6 +495,12 @@ export function TerminalChatPane({
     if (!message || /^[!/]/u.test(message.text.trimStart())) return false
     submitting.current = true
     let sent = false
+    let delivered = false
+    // 与普通对话一致：消息立即移出输入框，由消息流里的待发送气泡展示进度；未确认送达时再放回空输入框。
+    const empty = { text: '', attachments: [] }
+    setDraft((current) => current === sentDraft ? empty : current)
+    const restore = () => setDraft((current) =>
+      !current.text && !current.attachments.length && !current.annotations?.length ? sentDraft : current)
     try {
       await run(async (chat) => {
         // 先展开草稿里的附件，再拼引用，避免把引文中的同名标签也展开成路径。
@@ -511,18 +520,13 @@ export function TerminalChatPane({
         const sending = previews.length
           ? chat.send(body, message.images, onLateConfirmation, previews)
           : chat.send(body, message.images.length ? message.images : undefined, onLateConfirmation)
-        if (!await sending || controller.current !== chat) return
-        sent = true
-        recordAttachments()
-        setDraft((current) => {
-          const remaining = removeChatAttachments(current, attachments)
-          return {
-            ...remaining,
-            text: current.text === value && !remaining.attachments.length ? '' : remaining.text,
-            annotations: current.annotations?.filter((item) => !annotations.includes(item)),
-          }
-        })
+        if (!await sending) return
+        // 延迟回执仍由 onLateConfirmation 按同一份草稿清除。
+        delivered = true
+        sent = controller.current === chat
+        if (sent) recordAttachments()
       }, t('终端输入发送失败'))
+      if (!delivered) restore()
       return sent
     } finally {
       submitting.current = false
@@ -664,6 +668,7 @@ export function TerminalChatPane({
               void run((chat) => chat.setModelOption(model, setting), t('终端输入发送失败'))
             }} />}
           trailing={<>
+            {state?.starting && !state.sending && <Spinner label={t('正在启动 {agent}', { agent: agentLabel(agent) })} />}
             {state?.sending && !interrupting && !submittingId && !state.permissionTarget && (!state.delivery || state.delivery === 'sending') &&
               <Spinner label={t('正在发送…')} />}
             {visible && state?.tokenUsage !== undefined && (
@@ -679,6 +684,7 @@ export function TerminalChatPane({
       </div>
     </div>
     {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}
+    {launch && !items.length && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
     </div>
   )
 }

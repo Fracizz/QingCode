@@ -20,7 +20,7 @@ export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendNote, revisionScope, submission, continueAction }: {
+export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendNote, revisionScope, submission, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
@@ -29,6 +29,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   revisionScope?: string
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
+  /** 发送失败（未写出回车）时原样重发。 */
+  retryAction?: ContinueAction
 }) {
   const [expanded, setExpanded] = useState(false)
   const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
@@ -161,9 +163,16 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
         </div>}
       </div>
       {item.sendError && (
-        <span role="status" className="mt-1 flex items-center gap-1.5 text-xs text-qn-danger">
-          <CircleAlert size={14} aria-hidden />
-          {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+        <span className="mt-1 flex items-center gap-1.5 text-xs text-qn-danger">
+          <span role="status" className="flex items-center gap-1.5">
+            <CircleAlert size={14} aria-hidden />
+            {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+          </span>
+          {retryAction && (
+            <Button variant="ghost" className="qn-user-action qn-send-retry" {...retryAction}>
+              <RotateCcw size={14} aria-hidden />{t('重新发送')}
+            </Button>
+          )}
         </span>
       )}
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}

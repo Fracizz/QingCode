@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { modelPickerLabels } from './modelText'
+import { claudeModelName, modelPickerLabels } from './modelText'
 
 describe('modelPickerLabels', () => {
   const opus = { model: 'opus', displayName: 'Opus' }
@@ -18,5 +18,15 @@ describe('modelPickerLabels', () => {
     const labels = modelPickerLabels(opus, ['opus'], '高')
     expect(labels.name).not.toBe('Opus')
     expect(labels.effort).toBe('高')
+  })
+})
+
+describe('claudeModelName', () => {
+  it('把完整模型 ID 转成简短名称，无法识别时原样返回', () => {
+    expect(claudeModelName('claude-opus-5-5')).toBe('Opus 5.5')
+    expect(claudeModelName('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5')
+    expect(claudeModelName('claude-opus-5[1m]')).toBe('Opus 5 (1M)')
+    expect(claudeModelName('Opus 5.5')).toBe('Opus 5.5')
+    expect(claudeModelName('gpt-5.5')).toBe('gpt-5.5')
   })
 })

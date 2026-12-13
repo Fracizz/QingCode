@@ -77,7 +77,7 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>)
+      root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>)
     })
     expect(pickerName()).toBe('sh 1')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
@@ -106,7 +106,7 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     await act(() => picker().click())
     await act(() => host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')[1]!.click())
     await act(() => root.render(null))
-    await act(() => root.render(<StrictMode><TerminalPanel project={project} onClose={() => {}} /></StrictMode>))
+    await act(() => root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>))
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(1)
     expect(pickerName()).toBe('sh 2')
   } finally {
@@ -150,7 +150,7 @@ it.each(['运行中', '已退出', '续接回包丢失'])('按最新终端列表
   try {
     await act(async () => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<StrictMode><TerminalPanel project={project} launch={launch} onClose={() => {}} /></StrictMode>)
+      root.render(<StrictMode><TerminalPanel project={project} launch={launch} /></StrictMode>)
     })
     if (status === '续接回包丢失') {
       const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === '重试')!
@@ -186,7 +186,7 @@ it.each([undefined, { kind: 'claude', from: 'source', fork: true }] as const)('�
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} launch={launch} onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} launch={launch} />)
     })
     expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
     const retry = () => [...host.querySelectorAll('button')].find((button) => button.textContent === '重试')!
@@ -223,7 +223,7 @@ it.each([
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} />)
     })
     expect(host.textContent).toContain(hint)
     expect(host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')?.disabled).toBe(true)
@@ -284,7 +284,7 @@ it('切换和管理列表左滑后点按直接关闭，批量与全部关闭仍�
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} />)
     })
     await openSwitch()
     expect(close()).toBeNull()
@@ -383,7 +383,7 @@ it.each(['claude', 'codex', 'pi'] as const)('全屏 %s 胶囊保留翻页，只�
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} />)
     })
     expect([...host.querySelectorAll('.qn-terminal-program-scroll button')].map((button) => button.getAttribute('aria-label')))
       .toEqual(['向上翻一页', '向下翻一页'])
@@ -421,7 +421,7 @@ it('接回新对话时原终端已关闭，不打开其他终端或重新启动 
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
-      root.render(<TerminalPanel project={project} focus="closed" onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} focus="closed" />)
     })
     expect(host.textContent).toContain('终端已退出')
     expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
@@ -467,7 +467,7 @@ it('从工作台打开 Claude 聊天后在终端里发首条消息，原地更�
       useWorkspace.setState({ tab: 'sessions', threads: {}, projects: {
         desktop: { items: [project], loading: false, error: false, loaded: true },
       } })
-      root.render(<TerminalPanel project={project} focus="pty" onClose={() => {}} />)
+      root.render(<TerminalPanel project={project} focus="pty" />)
     })
     const picker = () => host.querySelector('.qn-terminal-picker')?.textContent
     expect(picker()).toContain('新对话')

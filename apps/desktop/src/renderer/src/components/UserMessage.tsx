@@ -27,7 +27,7 @@ import { IconButton } from './ui'
 export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
@@ -38,6 +38,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   onRewind?: () => void
   onOpenRewindMenu?: () => void
   continueAction?: ContinueAction
+  /** 发送失败（未写出回车）时原样重发。 */
+  retryAction?: ContinueAction
 }) {
   const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
   const edit = onEdit || revisionDraft?.saving ? revisionDraft : null
@@ -310,9 +312,17 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
         </div>
       )}
       {item.sendError && (
-        <span role="status" className="flex items-center gap-1.5 text-ui-sm text-qn-danger">
-          <CircleAlert size={14} aria-hidden />
-          {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+        <span className="flex items-center gap-1.5 text-ui-sm text-qn-danger">
+          <span role="status" className="flex items-center gap-1.5">
+            <CircleAlert size={14} aria-hidden />
+            {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+          </span>
+          {retryAction && (
+            <button type="button" disabled={retryAction.disabled} onClick={retryAction.onClick}
+              className="qn-press inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40">
+              <RotateCcw size={13} aria-hidden />{t('重新发送')}
+            </button>
+          )}
         </span>
       )}
       {edit === null && (pendingSteerLabel || timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (

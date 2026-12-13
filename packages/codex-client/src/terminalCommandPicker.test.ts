@@ -206,6 +206,10 @@ describe('终端模型菜单', () => {
     expect(terminalModelChoices(models, 'opus', true, undefined)).toMatchObject({ efforts: [], speeds: [] })
     expect(terminalModelChoices(models, 'default', true, undefined, capabilities)).toMatchObject({ efforts: [], speeds: [] })
   })
+  it('模型列表未加载时按钮显示简短名称，提示保留完整 ID', () => {
+    expect(terminalModelChoices([], 'claude-opus-5-5', true, undefined, capabilities))
+      .toMatchObject({ label: 'Opus 5.5', tooltip: 'claude-opus-5-5' })
+  })
 
   it('从手机窄屏的档位提示读取当前强度，即使终端里有未发送的输入', async () => {
     const f = fixture()

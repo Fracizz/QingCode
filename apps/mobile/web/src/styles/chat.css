@@ -419,6 +419,15 @@
   font-size: var(--text-xs);
 }
 .qn-chat-surface .qn-body :is(.qn-thinking, .qn-turn-interrupted, .qn-fold-toggle) { font-size: var(--text-compact); }
+.qn-chat-surface .qn-body .qn-user-action.qn-send-retry {
+  flex-shrink: 0;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-lg);
+  font-size: 12px;
+  color: var(--color-qn-text);
+}
 .qn-chat-surface .qn-body .qn-user-action.qn-turn-continue {
   position: relative;
   flex-shrink: 0;

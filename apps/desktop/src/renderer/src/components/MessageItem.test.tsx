@@ -415,6 +415,26 @@ it('没有 onEdit 时不显示编辑按钮', async () => {
   }
 })
 
+it('发送失败的气泡可点「重新发送」，未确认送达不提供', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const retry = vi.fn()
+  const item = { kind: 'user', id: 'failed', text: '重发这条' } as const
+  try {
+    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'failed' }} retryAction={{ disabled: false, onClick: retry }} />))
+    const button = Array.from(host.querySelectorAll('button')).find((node) => node.textContent === '重新发送')
+    await act(() => button!.click())
+    expect(retry).toHaveBeenCalledOnce()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
+    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'unconfirmed' }} />))
+    expect(Array.from(host.querySelectorAll('button')).some((node) => node.textContent === '重新发送')).toBe(false)
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('不改内容也能直接重发原文和附件', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))

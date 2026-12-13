@@ -232,6 +232,13 @@ export function TerminalChat({
     actionPending.current = true
     setAction('send')
     setActionError(null)
+    // 与普通对话一致：普通消息立即移出输入框，由消息流里的待发送气泡展示进度；命令仍等执行结果。
+    const optimistic = !shortcut && !command
+    const restore = () => {
+      if (optimistic) setDraft((latest) => !latest.text && !latest.images.length && !latest.annotations?.length ? draft : latest)
+    }
+    if (optimistic) setDraft((latest) => latest === draft ? emptyDraft : latest)
+    let sent = false
     try {
       const text = shortcut ?? message
       const onLateConfirmation = () => {
@@ -244,7 +251,9 @@ export function TerminalChat({
         : draft.images.some(({ preview }) => preview)
           ? current.send(text, imagePaths, onLateConfirmation, draft.images.map(({ path, preview }) => preview ?? path))
           : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
-      const sent = await sending
+      sent = await sending
+      // 未确认时把原草稿放回空输入框；之后收到延迟回执，onLateConfirmation 仍按同一份草稿清除。
+      if (!sent) restore()
       if (controller.current !== current) return
       if (sent && !shortcut) {
         if (!command) recordInput()
@@ -255,6 +264,7 @@ export function TerminalChat({
         if (command) jumpToLatest()
       }
     } catch (error) {
+      if (!sent) restore()
       if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
     } finally {
       if (controller.current === current) setAction(null)
@@ -305,7 +315,7 @@ export function TerminalChat({
             const actions = history.message(item)
             return {
               onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
-              onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction,
+              onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
               submission: item.id === submittingId ? {} : undefined,
               showStreamingDots: item.kind === 'agent' && item.streaming,
             }

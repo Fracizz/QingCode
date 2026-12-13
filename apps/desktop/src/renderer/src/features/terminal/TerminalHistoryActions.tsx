@@ -55,9 +55,27 @@ export function useTerminalHistory(options: HistoryOptions) {
     const continueAction = history?.interruptedUserId && !state?.working ? {
       disabled: !writable, onClick: () => { void submit(t('继续'), 'continue') },
     } : undefined
+    // 发送失败的气泡可原样重发，与输入框草稿互不影响；成功后由原发送的回执清除同一份草稿。
+    const retry = async (id: string) => {
+      const { controller, pending, onError } = latest.current
+      const current = controller.current
+      if (!current?.retry || pending.current || document.hidden) return
+      pending.current = true
+      onError(null)
+      try {
+        if (await current.retry(id) && controller.current === current && latest.current.enabled) latest.current.onSent()
+      } catch {
+        if (controller.current === current) onError(t('发送失败'))
+      } finally {
+        pending.current = false
+      }
+    }
     const message = (item: ItemView) => {
-      if (item.kind !== 'user' || !history) return {}
+      const retryAction = item.kind === 'user' && item.sendError === 'failed' && state?.submission?.item.id === item.id
+        ? { disabled: !enabled || !state.canRetry || !!state.sending, onClick: () => { void retry(item.id) } } : undefined
+      if (item.kind !== 'user' || !history) return retryAction ? { retryAction } : {}
       return {
+        retryAction,
         revisionScope: scope,
         onEdit: writable && history.editable.has(item.id) ? (text: string) => submit(text, 'edit', item.id) : undefined,
         editNote: t('修改后的消息将在当前对话开启新一轮。'),
@@ -69,7 +87,7 @@ export function useTerminalHistory(options: HistoryOptions) {
       continueAction,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
-  }, [history, scope, writable, state?.working, state?.rewindPicker])
+  }, [history, scope, writable, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending])
 }
 
 export function TerminalHistoryActions({ fork, rewind, registerBackHandler }: {

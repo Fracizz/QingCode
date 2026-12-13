@@ -76,6 +76,7 @@ export function MessageItem({
   resendNote,
   submission,
   continueAction,
+  retryAction,
   onFork,
   showActions = true,
   replyTimeInSummary = false,
@@ -93,6 +94,7 @@ export function MessageItem({
   resendNote?: string
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
+  retryAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */
   onFork?: () => void
   /** 只在每轮最后一条回复下常驻操作入口；中间的过程说明不再逐条挂「⋯」。 */
@@ -103,7 +105,7 @@ export function MessageItem({
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
-        resendNote={resendNote} onOpenRewindMenu={onOpenRewindMenu} revisionScope={revisionScope} submission={submission} continueAction={continueAction} />
+        resendNote={resendNote} onOpenRewindMenu={onOpenRewindMenu} revisionScope={revisionScope} submission={submission} continueAction={continueAction} retryAction={retryAction} />
     case 'agent':
       return (
         <div className="px-1 py-1" aria-label={agentName}>

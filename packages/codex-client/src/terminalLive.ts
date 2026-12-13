@@ -8,26 +8,50 @@ const prompt = /^\s*❯(?:\s|$)/u
 const textOnly = (line: string) => line.replace(/^\s*│\s?|\s*│\s*$/gu, '').trimEnd()
 
 // Claude 自行排版输入区，xterm 的 isWrapped 不会标出这些折行。
-// 只在屏幕换行处匹配原文换行或行尾被裁掉的空格，正文中的空格和缩进必须一致。
+// 只在屏幕换行处匹配原文换行或断点处的空格，正文中的空格和缩进必须一致。
 export function matchesPromptBody(visible: string, text: string): boolean {
   const expected = text.replace(/\r\n?/gu, '\n').replace(/\t/gu, '    ').trimEnd()
   let offset = 0
+  // CLI 软折行不裁空格：断点处的连续空格可能留在上一行末（读屏时被裁掉）、独占一行，或折到下一行行首。
+  // slack 记录已在断点吸收、仍可对应下一行行首空格的数量。
+  let slack = 0
   const rows = visible.split('\n')
   for (const [index, row] of rows.entries()) {
+    let body = row
     if (index > 0) {
-      while (expected[offset] === ' ') offset++
-      // 空行可能完全没画，也可能只画了 CLI 的两格前缀。必须对应原文中的空行，不能当作软折行。
-      if (row === '' || row === '  ') {
-        if (expected[offset] !== '\n') return false
-        offset++
-        while (expected[offset] === ' ') offset++
-        if (expected[offset] !== '\n') return false
+      let spaces = 0
+      while (expected[offset + spaces] === ' ') spaces++
+      if (/^ *$/u.test(row)) {
+        // 空行可能完全没画，也可能只画了 CLI 的两格前缀。优先对应原文中的空行。
+        let at = offset + spaces
+        if (expected[at] === '\n') {
+          at++
+          while (expected[at] === ' ') at++
+          if (expected[at] === '\n') {
+            offset = at
+            slack = 0
+            continue
+          }
+        }
+        // 否则只能是软折行时独占一行的空格，原文此处必须有空格。
+        if (!spaces) return false
+        offset += spaces
+        slack += spaces
         continue
       }
       if (!row.startsWith('  ')) return false
-      if (expected[offset] === '\n') offset++
+      body = row.slice(2)
+      if (expected[offset + spaces] === '\n') {
+        // 原文换行：行尾空格已被裁掉，下一行的缩进必须原样一致。
+        offset += spaces + 1
+      } else {
+        const lead = /^ */u.exec(body)![0].length
+        if (lead > spaces + slack) return false
+        offset += spaces
+        body = body.slice(lead)
+      }
+      slack = 0
     }
-    const body = index ? row.slice(2) : row
     if (!expected.startsWith(body, offset)) return false
     offset += body.length
   }

@@ -24,7 +24,7 @@ import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, agentThreadKey, knownSessionId, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
-import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, type TerminalFocusRequest } from './dockState'
+import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
@@ -45,17 +45,22 @@ import {
   type SplitGroup,
 } from './terminalSplit'
 
-const TerminalView = lazy(() => import('./TerminalView'))
+const loadTerminalView = () => import('./TerminalView')
+const TerminalView = lazy(loadTerminalView)
 const DRAG_TYPE = 'application/x-qingcode-terminal-tab'
 
 function TerminalTab({ visible, ...props }: ComponentProps<typeof TerminalView>) {
   const [visited, setVisited] = useState(visible)
+  const launch = useTerminalLaunch(props.info.termId)
   useEffect(() => {
     if (visible) setVisited(true)
   }, [visible])
   if (!visible && !visited) return null
   return (
-    <Suspense fallback={visible && <div className="p-3"><Spinner label={t('正在加载终端…')} /></div>}>
+    // 首次加载终端模块时接着显示启动动效，避免动效中途换成加载提示。
+    <Suspense fallback={visible && (launch
+      ? <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" />
+      : <div className="p-3"><Spinner label={t('正在加载终端…')} /></div>)}>
       <TerminalView visible={visible} {...props} />
     </Suspense>
   )
@@ -111,6 +116,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
 
   useEffect(() => {
     mounted.current = true
+    // 面板一打开就预取终端模块，与 term.open 并行，不等终端返回后再加载。
+    void loadTerminalView()
     return () => { mounted.current = false }
   }, [])
 

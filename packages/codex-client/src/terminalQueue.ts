@@ -9,6 +9,7 @@ type Binding = { termId: string; sessionId: string }
 type Submit = (text: string, options: {
   images: string[]
   turn?: string
+  queued: true
   /** 即将写回车。此后即使返回 false，内容也可能已送达。 */
   onAttempt: () => void
   onLateConfirmation: () => void
@@ -45,6 +46,10 @@ export class ChatQueue {
   private suspect = false
   /** 审批、提问或回合收尾时目标暂时收回排队标识，挂起原轮；同一轮恢复后自动继续，不显示为暂停。 */
   private suspended?: string
+  /** 原轮内连续未能写入终端的次数。偶发的读屏或版本竞争自动重试，屡次失败再交给用户。 */
+  private retries = 0
+  /** 显式暂停的次数。发送期间被暂停（接管、换轮、编辑）就不再自动重试。 */
+  private pauses = 0
   turn?: string
 
   constructor(
@@ -62,6 +67,8 @@ export class ChatQueue {
 
   pause() {
     this.epoch++
+    this.pauses++
+    this.retries = 0
     if (!this.turn && !this.suspended) return
     this.turn = this.suspended = undefined
     this.update({ queuePaused: !!this.items.length })
@@ -178,6 +185,7 @@ export class ChatQueue {
     const batch = this.items
     this.turn = undefined
     const epoch = this.epoch
+    const pauses = this.pauses
     const { images, text } = queueMessage(index === undefined ? batch : [batch[index]!])
     const remaining = index === undefined ? [] : batch.filter((_, i) => i !== index)
     this.pending = true
@@ -195,12 +203,20 @@ export class ChatQueue {
         ...(index !== undefined && this.snapshot?.itemDelivery ? { action: 'claimItem', index } : { action: 'claim' }) })
       if (this.active() && this.epoch === epoch) {
         const onAttempt = () => { attempted = true }
-        if (await submit(text, { images, turn, onAttempt, onLateConfirmation: confirmed })) received = true
+        if (await submit(text, { images, turn, queued: true, onAttempt, onLateConfirmation: confirmed })) received = true
       }
       if (received || !attempted) {
         const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version })
         this.apply(next?.items ?? (received ? remaining : batch), next)
-        if (received) this.rpc.queueDelivered?.(images)
+        if (received) {
+          this.retries = 0
+          this.rpc.queueDelivered?.(images)
+        } else if (turn && pauses === this.pauses && this.items.length && !this.unverified && this.retries < 2) {
+          // 自动发送在写回车前放弃时先挂起原轮。目标的排队标识仍在（未写入任何内容）才由 reconcile 恢复重试；
+          // 已有输入写进终端时目标会换掉标识，届时转为暂停，交给用户核对。
+          this.retries++
+          this.suspended = turn
+        } else this.retries = 0
         return received
       }
       // 回车已写出但未确认。不释放领取，任何一端都不能马上重发。迟到回执由本端完成领取，
@@ -217,7 +233,7 @@ export class ChatQueue {
       return this.failed()
     } finally {
       this.pending = false
-      this.update({ queueBusy: this.busy, queuePaused: !!this.items.length })
+      this.update({ queueBusy: this.busy, queuePaused: !!this.items.length && !this.turn && !this.suspended })
     }
   }
 

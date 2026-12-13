@@ -21,6 +21,20 @@ export function modelPickerLabels(
   return { name, effort, tooltip: effort ? `${name} · ${effort}` : name }
 }
 
+const claudeModelId = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i
+
+/**
+ * Claude 完整模型 ID → 简短名称，如 claude-opus-5-5 → Opus 5.5。
+ * 终端聊天在模型列表加载前只有 CLI 回报的 ID，按钮不能直接露出原始 ID；无法识别时原样返回。
+ */
+export function claudeModelName(id: string): string {
+  const match = claudeModelId.exec(id.trim())
+  if (!match) return id
+  const [, family = '', major, minor, longContext] = match
+  const name = `${family.charAt(0).toUpperCase()}${family.slice(1).toLowerCase()} ${major}${minor ? '.' + minor : ''}`
+  return longContext ? `${name} (1M)` : name
+}
+
 export function modelDisplayFields(model: string, entry: Record<string, unknown>, agent?: AgentKind): {
   displayName: string
   resolvedModel?: string

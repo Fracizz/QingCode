@@ -819,8 +819,15 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     expect(button('发送').disabled).toBe(false)
     expect(send).not.toHaveBeenCalled()
     await type('具体原因')
+    let deliver!: (sent: boolean) => void
+    send.mockImplementationOnce(() => new Promise<boolean>((resolve) => { deliver = resolve }))
     await press('发送')
     expect(send).toHaveBeenCalledExactlyOnceWith('> 原文\n请解释\n\n具体原因', undefined, expect.any(Function))
+    // 与普通对话一致，发送中正文和注释立即移出输入框；未确认送达后放回。
+    expect(editor.state.doc.toString()).toBe('')
+    expect(host.textContent).not.toContain('1 条注释')
+    await act(() => deliver(false))
+    expect(editor.state.doc.toString()).toBe('具体原因')
     expect(host.textContent).toContain('1 条注释')
     await type('新草稿')
     await act(() => send.mock.calls[0]![2]!())

@@ -115,7 +115,7 @@ async function mount(preferred?: 'chat', launch?: MobileTerminalLaunch) {
       activeId: 'desktop', eventsConnected: true, eventsError: null,
       agentSettings: parseMobileAgents({ agentTerminals: true, agents: { local: { claude: { enabled: true, terminalView: preferred } } } }),
     })
-    root.render(<TerminalPanel project={project} launch={launch} onClose={() => {}} />)
+    root.render(<TerminalPanel project={project} launch={launch} />)
   })
 }
 
@@ -498,6 +498,19 @@ it('手输模型命令失败时显示错误并保留草稿，提交后清空草�
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
 })
 
+it('普通消息未确认送达时把草稿放回空输入框', async () => {
+  let finish!: (sent: boolean) => void
+  const send = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('未送达的正文'))
+  await act(() => button('发送').click())
+  expect(chatInput().value).toBe('')
+  await act(() => finish(false))
+  expect(chatInput().value).toBe('未送达的正文')
+})
+
 it('发送时立即绘制用户气泡，加载图标位于气泡下，收到正式回显后仅保留一条', async () => {
   const item = { kind: 'user', id: 'pending-user', text: '立即显示的正文', pending: true } as const
   let publish!: (value: TerminalChatState) => void
@@ -517,6 +530,8 @@ it('发送时立即绘制用户气泡，加载图标位于气泡下，收到正�
   const row = host.querySelector('[data-chat-entry="pending-user"]')!
   expect(row.querySelector('.qn-user-bubble')?.textContent).toContain(item.text)
   expect(row.querySelector('.qn-user-actions [role="status"][aria-label="发送中"]')).toBeTruthy()
+  // 与普通对话一致，正文立即移出输入框，发送状态只由气泡下的加载图标表示。
+  expect(chatInput().value).toBe('')
   expect(button('发送').disabled).toBe(true)
   expect(host.querySelector('.qn-terminal-chat footer')?.textContent).not.toContain('正在发送…')
   await act(() => {

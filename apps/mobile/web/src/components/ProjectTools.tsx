@@ -79,7 +79,7 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
       {tool === 'terminal' && (
         <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={() => setTool(null)}>
           <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
-            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} onClose={() => setTool(null)} />
+            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} />
           </Suspense>
         </Dialog>
       )}

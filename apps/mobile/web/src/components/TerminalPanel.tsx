@@ -1,5 +1,5 @@
 import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
-import { Check, ChevronDown, Ellipsis, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon, X } from 'lucide-react'
+import { Check, ChevronDown, Ellipsis, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals } from '../agentTerminals'
@@ -72,7 +72,7 @@ function TerminalOption({ item, title, shell, managing, checked, selected, busy,
 }
 
 /** 全屏终端页的内容：标题栏由本组件自绘，聊天与终端在标题栏内切换。 */
-export function TerminalPanel({ project, launch, focus, onClose }: { project: Project; launch?: MobileTerminalLaunch; focus?: string; onClose: () => void }) {
+export function TerminalPanel({ project, launch, focus }: { project: Project; launch?: MobileTerminalLaunch; focus?: string }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useApp((s) => s.eventsError)
@@ -391,7 +391,6 @@ export function TerminalPanel({ project, launch, focus, onClose }: { project: Pr
             onClick={() => launchable.length ? setSheet('new') : void open()}><Plus size={20} aria-hidden /></Button>
           {selected && <Button variant="ghost" className="qn-header-icon" aria-label={t('终端操作')}
             aria-haspopup="dialog" aria-expanded={sheet === 'actions'} onClick={() => setSheet('actions')}><Ellipsis size={20} aria-hidden /></Button>}
-          <Button variant="ghost" className="qn-header-icon" aria-label={t('关闭')} onClick={onClose}><X size={20} aria-hidden /></Button>
         </div>
       </div>
       {sheet === 'switch' && selected && <Dialog title={t('切换终端')} onClose={() => {
