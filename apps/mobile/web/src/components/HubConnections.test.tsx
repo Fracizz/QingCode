@@ -126,26 +126,46 @@ it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，�
 
 it('仅按电脑证书指纹重用已有配对，优先打开 Hub 地址', async () => {
   const native = mockHub(true)
-  const activate = vi.fn().mockResolvedValue(undefined)
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
   const openAddForm = vi.fn()
   const lanConnection: Connection = {
     id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
   }
   const hubConnection = { ...lanConnection, id: 'hub', host: desktop.host, port: desktop.port }
   const unrelated = { ...lanConnection, id: 'unrelated', name: laptop.name, host: laptop.host, port: laptop.port }
-  useApp.setState({ connections: [lanConnection, unrelated, hubConnection], activate, openAddForm })
+  useApp.setState({ connections: [lanConnection, unrelated, hubConnection], routeViaHub, openAddForm })
   await act(() => root.render(<ConnectionsPage />))
   expect(host.textContent).not.toContain('qnhub.invalid')
   await act(() => button('QingCode Hub').click())
   await act(() => button('连接 Work PC').click())
-  expect(activate).toHaveBeenCalledExactlyOnceWith('hub', 'targets')
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('hub', desktop.host, desktop.port)
+  expect(host.querySelector('dialog[open]')).toBeNull()
 
   await act(() => button('QingCode Hub').click())
   expect(host.textContent).toContain('生成一次性配对二维码')
   await act(() => button('扫码或手动添加', host.querySelector('dialog[open]')!).click())
-  expect(activate).toHaveBeenCalledTimes(1)
+  expect(routeViaHub).toHaveBeenCalledTimes(1)
   expect(openAddForm).toHaveBeenCalledOnce()
   expect(native.mock.calls.every(([method]) => method === 'hub.status' || method === 'hub.devices')).toBe(true)
+})
+
+it('只有局域网配对时也通过 Hub 连接，保存失败则留在弹窗里提示', async () => {
+  mockHub(true)
+  const routeViaHub = vi.fn().mockRejectedValueOnce(new Error('本地存储暂不可用')).mockResolvedValue(undefined)
+  const lanConnection: Connection = {
+    id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
+  }
+  useApp.setState({ connections: [lanConnection], routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  await act(() => button('连接 Work PC').click())
+  expect(routeViaHub).toHaveBeenCalledWith('lan', desktop.host, desktop.port)
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('本地存储暂不可用')
+
+  await act(() => button('连接 Work PC', dialog).click())
+  expect(routeViaHub).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('dialog[open]')).toBeNull()
 })
 
 it('浏览器构建不显示 Hub 入口，即使环境存在同名原生桥', async () => {

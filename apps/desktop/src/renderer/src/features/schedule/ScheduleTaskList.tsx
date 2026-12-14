@@ -6,7 +6,8 @@ import { effortLabel } from '../../lib/models'
 import { Modal } from '../../components/ui'
 import { defaultScheduleAccess } from '@qn/protocol'
 import {
-  accessLabels, AGENTS, formatTime, needsAttention, reasons, scheduleCall, scheduleError, statuses, type ScheduleProject,
+  accessLabels, AGENTS, formatTime, kindLabels, needsAttention, reasons, scheduleCall, scheduleError, statuses,
+  warmupText, type ScheduleProject,
 } from './scheduleApi'
 import { ScheduleEditor } from './ScheduleEditor'
 import { HistoryDialog } from './ScheduleHistory'
@@ -80,11 +81,16 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
             <div className="flex flex-wrap items-start justify-between gap-1">
               <h3 className="min-w-0 wrap-anywhere font-medium text-qn-text">{task.name}</h3>
               <span className="text-ui-sm text-qn-muted">
-                {AGENTS[task.agent]} · {task.threadId ? t('继续已有对话') : t('每次新建对话')}
-                {' · '}
-                <span className={accessOf(task) === 'fullAccess' ? 'text-qn-warn' : undefined}>
-                  {accessLabels[accessOf(task)]}
-                </span>
+                {AGENTS[task.agent]}
+                {task.kind === 'warmup'
+                  // 预热固定用临时对话和默认档位，不必再列对话方式与权限。
+                  ? <> · {kindLabels.warmup}</>
+                  : <>
+                    {' · '}{task.threadId ? t('继续已有对话') : t('每次新建对话')}{' · '}
+                    <span className={accessOf(task) === 'fullAccess' ? 'text-qn-warn' : undefined}>
+                      {accessLabels[accessOf(task)]}
+                    </span>
+                  </>}
               </span>
             </div>
             {showProject && <p className="wrap-anywhere text-ui-sm text-qn-muted">
@@ -92,6 +98,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                 ? <span data-qn-tip={project.path}>{project.name}</span>
                 : <><span className="text-qn-warn">{t('项目已移除')}</span> · {task.cwd}</>}
             </p>}
+            {task.autoRedeemResetCredit && <p className="text-ui-sm text-qn-muted">{t('额度耗尽时自动使用重置卡')}</p>}
             {task.model && <p className="wrap-anywhere text-ui-sm text-qn-muted">
               {task.effort ? t('{model} · 推理强度 {effort}', { model: task.model, effort: effortLabel(task.effort) }) : task.model}
             </p>}
@@ -104,6 +111,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
               {currentRun.status === 'running' && <LoadingIcon />}
               <span>{statuses[currentRun.status]}{currentRun.reason && <> · {reasons[currentRun.reason]}</>}</span>
             </p>}
+            {currentRun?.warmup && <p className="wrap-anywhere text-ui-sm text-qn-muted">{warmupText(currentRun.warmup)}</p>}
             {rateLimited && <p className="text-ui-sm text-qn-warn">
               {t('额度预计于 {time} 恢复', { time: formatTime(rateLimitedUntil, task.cadence.timeZone) })}
             </p>}
@@ -154,10 +162,16 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
       <p className="text-qn-text">{confirmation.task.name}</p>
       <p className="mt-2 text-qn-muted">{confirmation.action === 'delete'
         ? t('删除会移除任务及运行记录，已有 Agent 对话仍可在项目中查看。')
-        : confirmation.task.threadId
-          ? t('本次会向所选对话发送提示词，并消耗你的 Agent 额度。')
-          : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
-      {confirmation.action === 'runNow' && accessOf(confirmation.task) === 'fullAccess' && <p className="mt-2 text-qn-warn">
+        : confirmation.task.kind === 'warmup'
+          ? t('本次会新建一个临时对话发送最短提示词，启动额度窗口并消耗少量额度。')
+          : confirmation.task.threadId
+            ? t('本次会向所选对话发送提示词，并消耗你的 Agent 额度。')
+            : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
+      {confirmation.action === 'runNow' && confirmation.task.autoRedeemResetCredit && <p className="mt-2 text-qn-warn">
+        {t('额度耗尽时，这次运行会自动用掉一张重置卡。')}
+      </p>}
+      {confirmation.action === 'runNow' && confirmation.task.kind !== 'warmup'
+        && accessOf(confirmation.task) === 'fullAccess' && <p className="mt-2 text-qn-warn">
         {t('该任务使用完全访问，跳过审批直接改文件、运行命令并访问网络。')}
       </p>}
       {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</p>}

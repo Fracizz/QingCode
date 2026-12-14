@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
-  formatScheduleSkillTokens, isAgentKind, parseScheduleAccess, parseScheduleModel, scheduleSkillsInPrompt,
-  type AgentKind, type ScheduleAccessMode, type ScheduleInput, type ScheduleRun, type ScheduleRuntime, type ScheduleSummary,
+  defaultScheduleAccess, formatScheduleSkillTokens, isAgentKind, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
+  SCHEDULE_WARMUP_PROMPT, scheduleSkillsInPrompt, supportsAutoResetCredit,
+  type AgentKind, type ScheduleAccessMode, type ScheduleInput, type ScheduleKind, type ScheduleRun, type ScheduleRuntime,
+  type ScheduleSummary,
 } from '@qn/protocol'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { WorkspaceError } from '../workspace/index'
@@ -14,10 +16,16 @@ const MAX_TASKS = 100
 const KEEP_RUNS = 50
 const MAX_SLEEP = 60_000
 const LATE_GRACE = 90_000
+/** 自动兑换重置卡的最小间隔，等于一个五小时窗口：同一窗口最多用掉一张卡。 */
+const AUTO_REDEEM_INTERVAL = 5 * 60 * 60_000
+/** 兑换成功后重跑本次触发，留出额度刷新的时间。 */
+const REDEEM_RETRY_DELAY = 30_000
 
 type Json = Record<string, unknown>
-type Task = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'fullAccessAcknowledged' | 'threadId' | 'access'> & {
+type Task = Omit<ScheduleInput,
+  'id' | 'piAcknowledged' | 'fullAccessAcknowledged' | 'resetCreditAcknowledged' | 'threadId' | 'access'> & {
   id: string
+  kind: ScheduleKind
   access: ScheduleAccessMode
   threadId?: string
   realCwd: string
@@ -25,7 +33,13 @@ type Task = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'fullAccessAcknowledge
   nextRunAt: number | null
   runs: ScheduleRun[]
 }
-type Store = { version: 1 | 2; tasks: Task[]; blockedUntil: Partial<Record<AgentKind, number | null>> }
+type Store = {
+  version: 1 | 2
+  tasks: Task[]
+  blockedUntil: Partial<Record<AgentKind, number | null>>
+  /** 上次自动用掉重置卡的时间，按 Agent 记，用于限制同一窗口只兑换一次。 */
+  autoRedeemedAt?: Partial<Record<AgentKind, number>>
+}
 
 const asRecord = (value: unknown): Json =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
@@ -41,7 +55,7 @@ const validThreadId = (id: unknown): id is string =>
 
 export class ScheduleService {
   private readonly file: string
-  private data: Store = { version: 1, tasks: [], blockedUntil: {} }
+  private data: Store = { version: 1, tasks: [], blockedUntil: {}, autoRedeemedAt: {} }
   private timer?: ReturnType<typeof setTimeout>
   private stopped = false
   private storageFailed = false
@@ -70,7 +84,9 @@ export class ScheduleService {
   }
 
   request(method: string, params: Json): unknown {
-    if (method === 'schedule.capabilities') return { continueThread: true, listAll: true, skills: true }
+    if (method === 'schedule.capabilities') {
+      return { continueThread: true, listAll: true, skills: true, warmup: true, autoResetCredit: true }
+    }
     if (method === 'schedule.preview') {
       const cadence = parseCadence(params.cadence)
       if (!cadence) throw new WorkspaceError('params', '定时规则无效')
@@ -128,39 +144,54 @@ export class ScheduleService {
 
   private saveTask(cwd: string, params: Json, previous?: Task): ScheduleSummary {
     const name = typeof params.name === 'string' ? params.name.trim() : ''
-    const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : ''
     const cadence = parseCadence(params.cadence)
     const { agent, enabled } = params
-    if (!name || name.length > 120 || !prompt || prompt.length > 16_000 ||
-      !isAgentKind(agent) || !cadence || typeof enabled !== 'boolean') {
+    if (!name || name.length > 120 || !isAgentKind(agent) || !cadence || typeof enabled !== 'boolean') {
+      throw new WorkspaceError('params', '请填写有效的任务名称、Agent、提示词与定时规则')
+    }
+    // 预热不需要用户提示词：固定发送最小提示词，只为提前启动额度窗口。
+    const kind = parseScheduleKind(agent, params.kind ?? previous?.kind)
+    const warmup = kind === 'warmup'
+    const prompt = warmup ? SCHEDULE_WARMUP_PROMPT : typeof params.prompt === 'string' ? params.prompt.trim() : ''
+    if (!prompt || prompt.length > 16_000) {
       throw new WorkspaceError('params', '请填写有效的任务名称、Agent、提示词与定时规则')
     }
     if (agent === 'pi' && params.piAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认 pi 的工具执行权限')
     }
-    const access = parseScheduleAccess(agent, params.access)
-    const model = parseScheduleModel(params.model)
+    // 预热只发一句话，固定按该 Agent 的默认档位运行，也不选模型。
+    const access = warmup ? defaultScheduleAccess(agent) : parseScheduleAccess(agent, params.access)
+    const model = warmup ? null : parseScheduleModel(params.model)
     // 没选模型时思考程度无从校验，一并跟随 Agent 自身配置。
     const effort = model ? parseScheduleModel(params.effort) : null
     // 无人值守地跳过审批风险最大，每次保存都要重新确认。
     if (access === 'fullAccess' && params.fullAccessAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认定时任务使用完全访问')
     }
-    const selection = params.threadId === undefined ? previous?.threadId : params.threadId
+    const autoRedeemResetCredit = supportsAutoResetCredit(agent) && params.autoRedeemResetCredit === true
+    // 兑换会用掉账户里的重置卡，每次保存都要重新确认。
+    if (autoRedeemResetCredit && params.resetCreditAcknowledged !== true) {
+      throw new WorkspaceError('params', '请确认额度耗尽时自动使用重置卡')
+    }
+    // 预热每次都用临时对话，不占用项目里的会话。
+    const selection = warmup ? null : params.threadId === undefined ? previous?.threadId : params.threadId
     if ((selection != null && !validThreadId(selection)) ||
-      (params.threadId === undefined && previous?.threadId && previous.agent !== agent)) {
+      (!warmup && params.threadId === undefined && previous?.threadId && previous.agent !== agent)) {
       throw new WorkspaceError('params', '请选择此 Agent 的已有对话')
     }
     if (!previous && this.data.tasks.length >= MAX_TASKS) throw new WorkspaceError('conflict', '当前目标的定时任务已达上限')
     if (previous?.runs.some(unfinished)) throw new WorkspaceError('conflict', '任务正在运行，请等待结束后再编辑')
     const realCwd = resolveProject(cwd)
     const runtime = parseRuntime(agent, params.runtime)
-    const skills = scheduleSkillsInPrompt(prompt, params.skills ?? (previous?.agent === agent ? previous.skills : undefined))
+    const skills = warmup
+      ? []
+      : scheduleSkillsInPrompt(prompt, params.skills ?? (previous?.agent === agent ? previous.skills : undefined))
     const task: Task = {
-      id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, cadence, enabled, access,
+      id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, kind, cadence, enabled, access,
       prompt: formatScheduleSkillTokens(prompt, skills, '/'),
       model, effort,
       ...(skills.length ? { skills } : {}),
+      ...(autoRedeemResetCredit ? { autoRedeemResetCredit } : {}),
       threadId: selection ?? undefined, runtime, nextRunAt: null, runs: previous?.runs ?? [],
     }
     task.nextRunAt = enabled ? this.next(task) : null
@@ -172,6 +203,8 @@ export class ScheduleService {
     const { id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, runs } = task
     return {
       id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, access: parseScheduleAccess(agent, task.access),
+      kind: parseScheduleKind(agent, task.kind),
+      ...(task.autoRedeemResetCredit && supportsAutoResetCredit(agent) ? { autoRedeemResetCredit: true } : {}),
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       ...(task.skills?.length ? { skills: task.skills } : {}),
       rateLimitedUntil: this.blockedUntil(agent), requiresManualResume: this.data.blockedUntil[agent] === null,
@@ -216,17 +249,28 @@ export class ScheduleService {
     for (const [agent, until] of Object.entries(asRecord(parsed.blockedUntil))) {
       if (isAgentKind(agent) && (until === null || (typeof until === 'number' && Number.isFinite(until)))) blockedUntil[agent] = until
     }
-    this.data = { version: parsed.version, tasks: parsed.tasks, blockedUntil }
+    const autoRedeemedAt: NonNullable<Store['autoRedeemedAt']> = {}
+    for (const [agent, at] of Object.entries(asRecord(parsed.autoRedeemedAt))) {
+      if (isAgentKind(agent) && typeof at === 'number' && Number.isFinite(at)) autoRedeemedAt[agent] = at
+    }
+    this.data = { version: parsed.version, tasks: parsed.tasks, blockedUntil, autoRedeemedAt }
     const now = this.now()
     const recovered = this.data.tasks.map((task): Task => {
       const runs = task.runs.map((run): ScheduleRun => unfinished(run)
         ? { ...run, status: 'interrupted', reason: 'daemonRestarted', finishedAt: now }
         : run)
       const nextRunAt = task.enabled && task.nextRunAt !== null && task.nextRunAt <= now ? this.next(task) : task.nextRunAt
+      // 旧存储没有任务类型与兑换标记，按提示词任务和不自动兑换补齐。
+      const kind = parseScheduleKind(task.agent, task.kind)
       const missed = nextRunAt !== task.nextRunAt && task.nextRunAt !== null
-        ? [this.makeRun(task.agent, task.nextRunAt, 'missed')]
+        ? [this.makeRun(task.agent, kind, task.nextRunAt, 'missed')]
         : []
-      return { ...task, runs: [...missed, ...runs].slice(0, KEEP_RUNS), nextRunAt }
+      return {
+        ...task, kind,
+        ...(task.autoRedeemResetCredit === true && supportsAutoResetCredit(task.agent)
+          ? { autoRedeemResetCredit: true as const } : { autoRedeemResetCredit: undefined }),
+        runs: [...missed, ...runs].slice(0, KEEP_RUNS), nextRunAt,
+      }
     })
     this.write({ ...this.data, tasks: recovered })
   }
@@ -255,13 +299,13 @@ export class ScheduleService {
         this.put({ ...task, nextRunAt: this.next(task) })
       } else if (now - at > LATE_GRACE || this.runner.busy) {
         const status = now - at > LATE_GRACE ? 'missed' : 'skipped'
-        const run = this.makeRun(task.agent, at, status, status === 'skipped' ? 'busy' : undefined)
+        const run = this.makeRun(task.agent, task.kind, at, status, status === 'skipped' ? 'busy' : undefined)
         this.put({ ...this.withRun(task, run), nextRunAt: this.next(task) })
       } else {
         try {
           this.checkProject(task)
         } catch {
-          const run = this.makeRun(task.agent, at, 'failed', 'projectUnavailable')
+          const run = this.makeRun(task.agent, task.kind, at, 'failed', 'projectUnavailable')
           this.put({ ...this.withRun(task, run), enabled: false, nextRunAt: null })
           continue
         }
@@ -272,13 +316,15 @@ export class ScheduleService {
 
   private dispatch(task: Task, scheduledAt: number | null): string {
     const access = parseScheduleAccess(task.agent, task.access)
-    const run = { ...this.makeRun(task.agent, scheduledAt, 'running'), access }
+    const run = { ...this.makeRun(task.agent, task.kind, scheduledAt, 'running'), access }
     // 游标和运行记录先在同一原子写入里落盘，再调用 Agent。
     this.put({ ...this.withRun(task, run), nextRunAt: scheduledAt === null ? task.nextRunAt : this.next(task) })
     this.runner.start({
-      taskId: task.id, agent: task.agent, cwd: task.realCwd, continueThreadId: task.threadId,
+      taskId: task.id, agent: task.agent, kind: task.kind, cwd: task.realCwd, continueThreadId: task.threadId,
       prompt: task.prompt, skills: task.skills, runtime: task.runtime, access,
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
+      redeemResetCredit: task.autoRedeemResetCredit && supportsAutoResetCredit(task.agent)
+        ? () => this.allowAutoRedeem(task.agent) : undefined,
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false
         try {
@@ -287,7 +333,14 @@ export class ScheduleService {
           if (!current || !latest || !unfinished(latest)) return false
           const result = { ...latest, ...update, finishedAt: unfinished({ ...latest, ...update }) ? null : this.now() }
           const updated = { ...current, runs: current.runs.map((item) => item.id === run.id ? result : item) }
-          if (result.status === 'rateLimited') this.rateLimit(updated, resetAt)
+          if (result.status === 'rateLimited' && result.redeemedResetCredit) {
+            // 卡已用掉、额度随即重置：不停掉该 Agent 的定时活动，稍后重跑这次触发。
+            const retryAt = this.now() + REDEEM_RETRY_DELAY
+            this.put({
+              ...updated,
+              nextRunAt: updated.enabled ? Math.min(updated.nextRunAt ?? Infinity, retryAt) : updated.nextRunAt,
+            })
+          } else if (result.status === 'rateLimited') this.rateLimit(updated, resetAt)
           else this.put(updated)
           return true
         } catch {
@@ -297,6 +350,19 @@ export class ScheduleService {
       },
     })
     return run.id
+  }
+
+  /** 自动兑换按 Agent 节流：同一个五小时窗口最多用掉一张卡。调用即登记，避免反复兑换。 */
+  private allowAutoRedeem(agent: AgentKind): boolean {
+    const now = this.now()
+    const last = this.data.autoRedeemedAt?.[agent]
+    if (last !== undefined && now - last < AUTO_REDEEM_INTERVAL) return false
+    try {
+      this.write({ ...this.data, autoRedeemedAt: { ...this.data.autoRedeemedAt, [agent]: now } })
+    } catch {
+      return false
+    }
+    return true
   }
 
   private rateLimit(updated: Task, resetAt: number | null | undefined): void {
@@ -311,10 +377,15 @@ export class ScheduleService {
     this.commit({ ...this.data, blockedUntil, tasks }, ...new Set(tasks.filter(({ agent }) => agent === updated.agent).map(({ cwd }) => cwd)))
   }
 
-  private makeRun(agent: AgentKind, scheduledAt: number | null, status: ScheduleRun['status'], reason?: ScheduleRun['reason']): ScheduleRun {
+  private makeRun(
+    agent: AgentKind, kind: ScheduleKind, scheduledAt: number | null,
+    status: ScheduleRun['status'], reason?: ScheduleRun['reason'],
+  ): ScheduleRun {
     const now = this.now()
     return {
       id: randomUUID(), agent, scheduledAt, status, reason,
+      // 提示词任务不写该字段，旧记录也按提示词显示。
+      ...(kind === 'warmup' ? { kind } : {}),
       startedAt: status === 'running' ? now : null, finishedAt: status === 'running' ? null : now,
     }
   }

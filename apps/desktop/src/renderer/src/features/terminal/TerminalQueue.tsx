@@ -1,12 +1,12 @@
 import { basename, canSendTerminalQueueItem, isQueueMessage, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
-import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListStart, LoaderCircle, MoreHorizontal, Pencil, X } from 'lucide-react'
-import { useRef, useState, type ComponentType, type RefObject } from 'react'
+import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListStart, LoaderCircle, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { Badge, IconButton } from '../../components/ui'
 
 type Edit = { index: number; version: string; item: TerminalQueueItem; original: TerminalQueueItem }
-type QueueAction = { label: string; Icon: typeof Pencil; onSelect(): void; disabled?: boolean; hint?: string }
+type QueueAction = { label: string; Icon: typeof Pencil; onSelect(): void; disabled?: boolean; hint?: string; pending?: boolean }
 
 type MoreProps = { preview: string; actions: QueueAction[] }
 type EditorProps = {
@@ -50,12 +50,14 @@ const desktopControls: Omit<TerminalQueueControls, 'Editor'> = {
   </IconButton>,
 }
 
-export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, disabled, editor, mobileControls }: {
+export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, sideContinue, disabled, editor, mobileControls }: {
   state: TerminalChatState | null
   controller: RefObject<TerminalChatController | null>
   draft: string
   hasAttachments: boolean
   setDraft: (text: string) => void
+  /** 与主聊一致的「侧边栏继续」：出队后把正文交给侧边对话，没有侧聊能力时不提供。 */
+  sideContinue?: (text: string) => void
   disabled: boolean
   editor: ReturnType<typeof useTerminalQueueEdit>
   mobileControls?: TerminalQueueControls
@@ -68,7 +70,27 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
   const mobile = !!mobileControls
   const { More, Remove } = mobileControls ?? desktopControls
   const Editor = mobileControls?.Editor
+  // 引导和插入要等终端回显后才写回车，期间在原按钮上显示进度；不可用时点按给出原因。
+  const [delivering, setDelivering] = useState<{ index: number; mode: 'steer' | 'insert' }>()
+  const [notice, setNotice] = useState<{ index: number; text: string }>()
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(undefined), 5000)
+    return () => clearTimeout(timer)
+  }, [notice])
   if (!items.length && !state?.queueError && !edit) return null
+
+  const explain = (index: number, text: string) => setNotice({ index, text })
+  const deliver = async (index: number, queueVersion: string, mode: 'steer' | 'insert') => {
+    if (delivering) return
+    setNotice(undefined)
+    setDelivering({ index, mode })
+    try {
+      await controller.current?.sendQueuedItem?.(index, queueVersion, mode)
+    } finally {
+      setDelivering(undefined)
+    }
+  }
 
   const change = (next: TerminalQueueItem[]) => {
     if (!version || locked) return false
@@ -99,13 +121,21 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             const steer = mode === 'steer'
             const available = steer ? state.canSteer : state.canInsert
             const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
-              : steer && images.length ? t('含图片的排队消息可用「插入」。') : undefined
-            const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available || !canSendTerminalQueueItem(item, mode)
-            const hint = restriction ?? (disabled ? (steer ? t('当前无法引导') : t('当前无法插入'))
-              : steer ? t('本轮结束时可能进入下一轮') : t('打断当前一轮后立即发送'))
-            return { label: steer ? t('引导') : t('插入'), Icon: steer ? CornerDownRight : ListStart, disabled, hint,
+              : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。') : undefined
+            const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available ||
+              !canSendTerminalQueueItem(item, mode, !!state.steerImages)
+            const reason = restriction ?? (state.queueUnverified ? t('请先在终端核对上次排队消息。')
+              : rowsLocked ? t('队列正在同步，请稍候。')
+              : steer ? t('Claude 正在写入或等待操作，暂时无法引导。可稍后重试，或等本轮结束自动发送。') : t('当前无法插入'))
+            const hint = disabled ? reason
+              : steer ? t('补充到 Claude 正在进行的一轮；Claude 已在收尾时会进入下一轮') : t('打断当前一轮后立即发送')
+            const pending = delivering?.index === index && delivering.mode === mode
+            return { label: pending ? (steer ? t('正在引导…') : t('正在插入…')) : steer ? t('引导') : t('插入'),
+              Icon: pending ? LoaderCircle : steer ? CornerDownRight : ListStart, disabled, hint, pending,
               onSelect: () => {
-                if (version && !disabled) void controller.current?.sendQueuedItem?.(index, version, mode)
+                // 不可用时说明原因，避免点击后毫无反应。
+                if (disabled) return explain(index, reason)
+                if (version) void deliver(index, version, mode)
               } }
           }) : []
           const actions: QueueAction[] = [{ label: t('重新编辑'), Icon: Pencil, onSelect: () => void start(index) }]
@@ -115,18 +145,26 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
               if (await change(items.filter((_, i) => i !== index))) setDraft(text)
             },
           })
+          // 侧聊输入框是独立的，不受主草稿影响；图片无法随草稿带过去，与「取回排队消息」一样只对纯文本提供。
+          if (sideContinue && !images.length) actions.push({
+            label: t('侧边栏继续'), Icon: PanelRightOpen, hint: t('移到侧边对话的输入框，由你确认发送'),
+            onSelect: async () => {
+              if (await change(items.filter((_, i) => i !== index))) sideContinue(text)
+            },
+          })
           if (index > 0) actions.push({ label: t('上移排队消息'), Icon: ArrowUp, onSelect: () => move(index, index - 1) })
           if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => move(index, index + 1) })
           // 队列跨端更新后关掉旧菜单，避免原索引已指向另一条消息。
-          return <ChatQueueRow key={JSON.stringify([version, index])} mobile={mobile} editing={edit?.index === index && !editor.stale} actions={<>
+          return <ChatQueueRow key={JSON.stringify([version, index])} mobile={mobile} editing={edit?.index === index && !editor.stale}
+            footer={notice?.index === index && <p role="status" className="px-0.5 pb-1 text-ui-xs text-qn-warn wrap-anywhere">{notice.text}</p>} actions={<>
             {!mobile && edit?.index === index && !editor.stale && <Badge>{t('编辑中')}</Badge>}
             {index === 0 && canSendFirst && <button type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
               disabled={locked || !state.writable} onClick={() => void controller.current?.sendQueue?.()}>{t('立即发送')}</button>}
-            {(mobile ? liveActions.slice(0, 1) : liveActions).map(({ label, Icon, hint, disabled, onSelect }) => (
-              <button key={label} type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
-                disabled={mobile && disabled} aria-disabled={disabled} aria-description={mobile ? hint : undefined}
-                data-qn-tip={mobile ? undefined : hint} onClick={onSelect}>
-                {!mobile && <Icon size={12} aria-hidden />}{label}
+            {(mobile ? liveActions.slice(0, 1) : liveActions).map(({ label, Icon, hint, disabled, pending, onSelect }, order) => (
+              <button key={order} type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
+                disabled={mobile && disabled} aria-disabled={disabled} aria-busy={pending || undefined}
+                aria-description={mobile ? hint : undefined} data-qn-tip={mobile ? undefined : hint} onClick={onSelect}>
+                {!mobile && <Icon size={12} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden />}{label}
               </button>
             ))}
             <More preview={preview} actions={[

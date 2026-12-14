@@ -102,6 +102,18 @@ export function formatConnectionAddress(host: string, port: number): string {
   return formatAddress(hubIp && isValidHost(hubIp) ? hubIp : host, port)
 }
 
+/**
+ * 已配对的连接改走 Hub 地址。网关的设备令牌对局域网和 Hub 两条通道都有效，
+ * 因此无需重新配对；原来的私网地址保留为局域网候选，回到同一网络时仍优先直连。
+ */
+export function hubRoutedConnection<T extends { host: string; port: number; lan?: string }>(conn: T, host: string, port: number): T {
+  if (conn.host === host && conn.port === port) return conn
+  const previous = formatAddress(conn.host, conn.port)
+  const lan = parseLanEndpoint(previous) ? previous : conn.lan
+  const { lan: _lan, ...rest } = conn
+  return { ...rest, host, port, ...(lan ? { lan } : {}) } as T
+}
+
 /** 用户手动改地址时接受 "host:port" 或单独 host；port 为 null 表示沿用旧端口。 */
 export function parseAddress(raw: string): { host: string; port: number | null } | null {
   const text = raw.trim()

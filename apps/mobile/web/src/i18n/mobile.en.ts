@@ -299,6 +299,7 @@ export default {
   '按最近更新排序': 'Sort by recent activity',
   '按最新活动重新排序': 'Reorder by latest activity',
   '切回手动排序': 'Switch back to manual order',
+  '最近更新': 'Recently updated',
   '{count} 个项目': '{count} projects',
   '刷新项目': 'Refresh projects',
   '切换电脑': 'Switch computer',

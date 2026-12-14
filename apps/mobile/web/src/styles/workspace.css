@@ -316,7 +316,7 @@
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle, .qn-workspace-sort):focus {
   outline: none;
 }
-:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-workspace-sort:focus-visible, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-workspace-sort:focus-visible > .qn-workspace-sort-chip, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }
@@ -374,32 +374,52 @@
   color: color-mix(in srgb, var(--color-qn-muted), var(--color-qn-text));
 }
 
+/* 按钮本身保留 44px 触控区，只绘制内部与标题文字同高的胶囊，避免高亮时出现大方块。 */
 .qn-workspace-sort {
-  position: relative;
   display: grid;
   flex: none;
   place-items: center;
-  width: 44px;
+  min-width: 44px;
   height: 44px;
-  border-radius: var(--qn-radius);
+  margin-inline-start: -4px;
+  padding: 0;
+  background: transparent;
   color: var(--color-qn-muted);
 }
 
-.qn-workspace-sort[aria-pressed="true"] {
-  background: var(--color-qn-nav-selected);
-  color: var(--color-qn-accent);
+.qn-workspace-sort-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 28px;
+  padding-inline: 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.qn-workspace-sort:active { background: var(--color-qn-control-active); }
+.qn-workspace-sort[aria-pressed="true"] { color: var(--color-qn-accent); }
+.qn-workspace-sort[aria-pressed="true"] > .qn-workspace-sort-chip {
+  padding-inline: 8px 10px;
+  background: var(--color-qn-nav-selected);
+}
+
+.qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--color-qn-control-active); }
 
 .qn-workspace-sort-dot {
   position: absolute;
-  inset-block-start: 9px;
-  inset-inline-end: 9px;
-  width: 6px;
-  height: 6px;
+  inset-block-start: -1px;
+  inset-inline-end: -1px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--color-qn-accent);
+  box-shadow: 0 0 0 2px var(--color-qn-bg);
   pointer-events: none;
 }
 

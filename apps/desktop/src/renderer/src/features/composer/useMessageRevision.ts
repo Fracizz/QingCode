@@ -20,6 +20,20 @@ export function lateRevisionConfirmation(scope: string, itemId: string) {
   }, true)
 }
 
+/**
+ * 本作用域内是否有以 / 开头的编辑稿。终端聊天按需加载技能列表，编辑重发技能时也要拿到。
+ */
+export function useRevisionSlashDraft(scope: string | undefined): boolean {
+  const prefix = scope === undefined ? null : `[${JSON.stringify(scope)},`
+  return useRevisionDrafts((drafts) => {
+    if (prefix === null) return false
+    for (const [key, draft] of drafts) {
+      if (key.startsWith(prefix) && draft.body.trimStart().startsWith('/')) return true
+    }
+    return false
+  })
+}
+
 export function useMessageRevision(scope: string | undefined, itemId: string) {
   const key = scope === undefined ? null : JSON.stringify([scope, itemId])
   const saved = useRevisionDrafts((drafts) => key === null ? null : drafts.get(key) ?? null)

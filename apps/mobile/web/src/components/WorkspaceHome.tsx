@@ -360,8 +360,12 @@ export function WorkspaceHome() {
               else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
               else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
             }}>
-              <Clock size={16} aria-hidden />
-              {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
+              {/* 触控区保持 44px，可见部分收成与标题同高的胶囊；进入最近更新时带文字说明当前排序。 */}
+              <span className="qn-workspace-sort-chip">
+                <Clock size={15} aria-hidden />
+                {sortByRecentUpdate && <span aria-hidden>{t('最近更新')}</span>}
+                {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
+              </span>
             </button>}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">

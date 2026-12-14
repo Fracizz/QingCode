@@ -732,6 +732,7 @@ export default {
   'Agent 默认权限': 'Agent default access',
   '在侧边栏发送': 'Send in side panel',
   '侧边栏继续': 'Continue in side chat',
+  '移到侧边对话的输入框，由你确认发送': 'Moves it to the side chat composer; you confirm the send',
   '终端分支': 'Terminal branch',
   '暂无可复制的回复': 'No reply to copy yet',
   '正在创建分支对话…': 'Creating branch chat…',

@@ -389,6 +389,37 @@ describe('模拟网关全链路', () => {
     }
   })
 
+  it('局域网配对的电脑改走 Hub 时沿用授权，私网地址保留为候选线路', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const before = new Set(state().connections.map(({ id }) => id))
+    const pair = vi.spyOn(gateway, 'pair')
+    const hubHost = `${'a'.repeat(32)}.203.0.113.10.qnhub.invalid`
+    try {
+      state().openAddForm()
+      state().setFormPaste(buildConnectionInfo({ host: '192.168.1.20', port: 38500, name: '局域网电脑', fp: MOCK_FP, code: 'mock1234' }).text)
+      state().parsePaste()
+      await state().pairAndSave()
+      const conn = state().connections.find(({ id }) => !before.has(id))!
+      expect(conn).not.toHaveProperty('lan')
+
+      await state().routeViaHub(conn.id, hubHost, 16003)
+      const updated = state().connections.find(({ id }) => id === conn.id)!
+      expect(updated).toEqual({ ...conn, host: hubHost, port: 16003, lan: '192.168.1.20:38500' })
+      expect(parseConnections(await gateway.storageGet('connections'))).toContainEqual(updated)
+      expect(state().activeId).toBe(conn.id)
+      expect(pair).toHaveBeenCalledTimes(1)
+
+      // 再次点连接时地址已是 Hub，不再改写记录。
+      await state().routeViaHub(conn.id, hubHost, 16003)
+      expect(state().connections.find(({ id }) => id === conn.id)).toBe(updated)
+    } finally {
+      pair.mockRestore()
+      for (const { id } of state().connections) if (!before.has(id)) await state().removeConnection(id)
+    }
+  })
+
   it('从剪贴板导入到流式回复都能走通', async () => {
     let port!: MockNativePort
     const gateway = createGateway((hub) => port = new MockNativePort(hub))

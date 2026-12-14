@@ -56,6 +56,10 @@ export type TerminalChatState = {
   /** 仅普通消息可在发送前暂存 CLI 草稿，不开放命令、切档和自动队列。 */
   canStashPrompt?: boolean
   model?: string
+  /** 会话还没上报模型时，本次新会话的启动参数；只用于显示，不参与档位与速度判断。 */
+  launchModel?: string
+  /** CLI 画在输入框下方的原生提示，原文照搬。 */
+  inputHints?: readonly string[]
   modelIds?: boolean
   effortPicker?: boolean
   fastModeCommand?: boolean
@@ -74,6 +78,8 @@ export type TerminalChatState = {
   canQueue?: boolean
   canAutoQueue?: boolean
   canSteer?: boolean
+  /** 目标服务支持带图引导（逐张粘贴图片后再写正文）。 */
+  steerImages?: boolean
   canInsert?: boolean
   queued?: readonly string[]
   queueItems?: TerminalQueueItem[]
@@ -91,6 +97,8 @@ export type TerminalChatState = {
   sending: boolean
   working: boolean
   blocked: boolean
+  /** 本轮开始工作的本机时刻。终端没有轮次元数据，用它在对话中显示「工作了 1m 47s」。 */
+  workingSince?: number
   writable: boolean
   error: string | null
   notice: string | null
@@ -117,18 +125,24 @@ export function terminalCommandOptions(state: CommandCapabilities | null) {
   return options
 }
 
-/** 终端只标记当前会话上报过的模型，不能拿结构化对话的偏好或默认模型补选。 */
+/** 终端只标记当前会话上报过的模型，或本次会话确实的启动参数，不能拿结构化对话的偏好补选。 */
 export function terminalModelChoices(models: ModelOption[], model: string | undefined,
   modelIds: boolean, hidden: readonly string[] | undefined,
-  capabilities?: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode'>) {
+  capabilities?: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode' | 'launchModel'>) {
+  // CLI 还没上报模型时按本次启动参数显示：传了 --model 就是它，default 表示没传、等同列表里的默认模型。
+  // 档位与速度仍要等 CLI 自己回报，切换也以上报的模型为准，这里只补上名称。
+  const launched = model ? undefined : capabilities?.launchModel
+  const current = launched === 'default'
+    ? (models.find((item) => item.model === 'default') ?? models.find((item) => item.isDefault))?.model
+    : model ?? launched
   // /model 成功时可能只回报 “Opus 5.5”。仅接受唯一的完整名称，不按系列、前缀或列表顺序猜测。
-  const name = model?.replace(/^Claude /u, '')
+  const name = current?.replace(/^Claude /u, '')
   const named = models.filter((item) => item.model !== 'default' && item.displayName.replace(/^Claude /u, '') === name)
-  const selected = models.find((item) => item.model === model) ??
-    models.find((item) => item.model !== 'default' && model && item.resolvedModel === model) ??
+  const selected = models.find((item) => item.model === current) ??
+    models.find((item) => item.model !== 'default' && current && item.resolvedModel === current) ??
     (named.length === 1 ? named[0] : undefined)
-  const show = model && !selected?.hidden && !hidden?.includes(model) && !(selected && hidden?.includes(selected.model))
-  const effortPicker = !!(show && capabilities?.commandPicker && capabilities.effortPicker)
+  const show = current && !selected?.hidden && !hidden?.includes(current) && !(selected && hidden?.includes(selected.model))
+  const effortPicker = !!(show && !launched && capabilities?.commandPicker && capabilities.effortPicker)
   const efforts = effortPicker ? selected?.efforts.filter(({ value }) => terminalEffortLevels.includes(value)) ?? [] : []
   return {
     options: models.filter((item) => !item.hidden && isTerminalChatCommand('/model ' + item.model, modelIds)),
@@ -136,12 +150,12 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
     canReadEffort: effortPicker && (!selected || efforts.length > 0),
     efforts,
     speedId: capabilities?.fastMode === undefined ? undefined : capabilities.fastMode ? 'fast' : null,
-    speeds: show && capabilities?.fastModeCommand && selected?.supportsFastMode ? [
+    speeds: show && !launched && capabilities?.fastModeCommand && selected?.supportsFastMode ? [
       { id: null, label: t('标准'), description: terminalSpeedConfirmation(false), boltCount: 0 },
       { id: 'fast', label: t('快速'), description: terminalSpeedConfirmation(true), boltCount: 1 },
     ] : [],
-    label: show ? selected ? translateMessage(selected.displayName) : claudeModelName(model) : t('模型'),
-    tooltip: show ? model : undefined,
+    label: show ? selected ? translateMessage(selected.displayName) : claudeModelName(current) : t('模型'),
+    tooltip: show ? current : undefined,
   }
 }
 
@@ -322,6 +336,59 @@ function promptStashed(lines: string[] | null): boolean | undefined {
   return /\bdraft stashed\b/iu.test(lines[top - 1]!)
 }
 
+/** 单条提示的长度上限与条数上限：画面残留或异常重绘不能把底栏撑开。 */
+const HINT_LENGTH_LIMIT = 200
+const HINT_LIMIT = 3
+const NO_HINTS: readonly string[] = []
+
+/** 单个按键或组合键：`?`、`↑`、`esc`、`tab`、`shift+tab`、`ctrl+g` 等。
+ * 不收 up、down 这类普通英文词，避免把「Up to 5 …」当成按键；它们由 press 前缀的写法覆盖。 */
+const KEY = String.raw`(?:[?↑↓←→⇧⇥]|(?:shift|ctrl|control|alt|option|cmd|command|meta|fn)\s*\+\s*[\w?↑↓←→]+|esc(?:ape)?|tab|enter|return|space|backspace|delete)`
+/** 按键提示：`<按键>[/<按键>…] to|for …`，如 `? for shortcuts`、`↑/↓ to navigate`、`← for agents`、`Press up to …`。 */
+const KEY_HINT = new RegExp(String.raw`^(?:press\s+\S+|${KEY}(?:\s*[/+]\s*${KEY})*)\s+(?:to|for)\s+\S`, 'iu')
+
+/** 聊天里已有对应控件、或只能在终端里按的提示，不重复显示。 */
+const SKIPPED_HINTS = [
+  // 权限档位：聊天输入框左侧已有访问模式按钮。
+  /^(?:⏸|⏵⏵)\uFE0F?\s/u,
+  // 按键提示：聊天输入框里按这些键只会输入字符或移动光标，包括 `esc to interrupt`（聊天用停止按钮）。
+  KEY_HINT,
+  // Vim 模式标记。
+  /^--\s*\w+\s*--$/u,
+]
+
+/**
+ * 输入框下方 CLI 自己画的提示，如 `※ Tip:`、剩余上下文和排队消息提示。
+ * 只在能读到输入框时提供：命令补全和选择面板占用同一区域，那时不算提示。
+ * 原文照搬，不翻译也不改写，CLI 用 `·` 分段的提示按段拆开。
+ */
+export function terminalInputHints(lines: string[] | null): string[] {
+  if (!lines) return []
+  let bottom = -1
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/^\s*─{8}/u.test(lines[i]!)) continue
+    if (bottom < 0) {
+      bottom = i
+      continue
+    }
+    if (!/^❯(?:\s|$)/u.test(lines.slice(i + 1, bottom).join('\n').trim())) return []
+    const footer = lines.slice(bottom + 1)
+    if (footer.some((line) => line.includes('❯') || /enter to (?:select|confirm)|esc to cancel/iu.test(line))) return []
+    const hints: string[] = []
+    for (const line of footer) {
+      for (const part of line.split('·')) {
+        const text = part.trim()
+        if (!text || text.length > HINT_LENGTH_LIMIT || hints.includes(text)) continue
+        if (SKIPPED_HINTS.some((pattern) => pattern.test(text))) continue
+        hints.push(text)
+        if (hints.length === HINT_LIMIT) return hints
+      }
+    }
+    return hints
+  }
+  return []
+}
+
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 async function waitForSignal(ms: number, subscribe: (wake: () => void) => () => void) {
@@ -398,6 +465,8 @@ export function createTerminalChat(
   let sampleTimer: ReturnType<typeof setTimeout> | undefined
   let previousFrame: string | undefined
   let previewUser: string | undefined
+  // 底栏每帧都会重绘。内容没变时沿用同一个数组，避免无谓的界面刷新。
+  let inputHints: readonly string[] = NO_HINTS
   let pollGeneration: number | undefined
   let dirty = false
   let before = cached?.before
@@ -453,6 +522,10 @@ export function createTerminalChat(
   }
   function update(patch: Partial<TerminalChatState>) {
     if (disposed) return
+    // 等待审批也算本轮还在进行，计时不断；空闲后清掉，下一轮重新起算。
+    const busy = (patch.working ?? state.working) || (patch.blocked ?? state.blocked)
+    const workingSince = busy ? state.workingSince ?? Date.now() : undefined
+    if (workingSince !== state.workingSince) patch = { ...patch, workingSince }
     if ((Object.keys(patch) as (keyof TerminalChatState)[]).every((key) => state[key] === patch[key])) return
     state = { ...state, ...patch }
     onState(state)
@@ -462,7 +535,15 @@ export function createTerminalChat(
     const available = page.writable && page.status?.source === 'hook' && page.status.state === 'working' &&
       !!page.queueTurn && prompt === '' && !!page.deliveryCheck && !!after && !page.incompleteTail &&
       !page.unavailable && !page.reset && !unconfirmed
-    return { canSteer: available && !!page.steer, canInsert: available && !!page.insert }
+    return { canSteer: available && !!page.steer, steerImages: !!page.steerImages, canInsert: available && !!page.insert }
+  }
+
+  /** 底栏内容不变时返回同一个数组，让 update 的浅比较跳过这次刷新。 */
+  function readInputHints(lines: string[] | null): readonly string[] {
+    const next = terminalInputHints(lines)
+    if (!next.length) return (inputHints = NO_HINTS)
+    if (inputHints.length === next.length && inputHints.every((item, index) => item === next[index])) return inputHints
+    return (inputHints = next)
   }
 
   // 终端重绘只在本地采样，不能为每一帧向 SSH 目标发 RPC。
@@ -489,8 +570,11 @@ export function createTerminalChat(
     const samePanel = panel && panel.kind === state.panel?.kind && panel.text === state.panel.text
     const decision = deciding && latest?.decision && rpc.screenSeq?.() === latest.decision.seq
       ? terminalDecision(panel, latest) : undefined
-    update({ preview: deciding ? undefined : preview,
-      decision: samePanel && decision && decision.revision === state.decision?.revision ? state.decision : decision,
+    // 同一张面板只显示同一张卡片：CLI 重绘会推高帧号，残帧也可能一时解析不出选项，
+    // 不能因此在结构化卡片和原始面板之间来回切换。点选时由 respond 另行核对最新帧。
+    const keepDecision = !!samePanel && !!state.decision && state.decision.revision === latest?.revision
+    update({ preview: deciding ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
+      decision: keepDecision ? state.decision : decision,
       panel: samePanel ? state.panel : panel,
       ...(deciding ? { working: false, blocked: true, writable: false, canStashPrompt: false,
         canQueue: false, canAutoQueue: false, canSteer: false, canInsert: false }
@@ -510,12 +594,23 @@ export function createTerminalChat(
 
   async function respond(view: TerminalDecisionView, value: string) {
     if (disposed || !visible || state.sending || !state.blocked || state.decision !== view ||
-        !decisionValueAllowed(view, value) || !latest?.decision || latest.revision !== view.revision) return
-    const original = state.panel
+        !decisionValueAllowed(view, value)) return
     const current = generation
     const valid = () => !disposed && visible && generation === current
-    const status = latest.status
-    const gate = latest.decision
+    // 卡片在 CLI 重绘期间保持显示，这时上次回读拿到的帧号可能已经过期：先补读一次取本帧的新凭据，
+    // 面板内容没变就继续这次点选，真的变了再提示核对。
+    if (!latest?.decision || latest.revision !== view.revision || rpc.screenSeq?.() !== latest.decision.seq) {
+      await refresh()
+      if (!valid() || state.sending || !state.blocked || state.decision !== view) return
+    }
+    const original = state.panel
+    const status = latest?.status
+    const gate = latest?.decision
+    if (!gate || latest?.revision !== view.revision) {
+      actionError = t('未确认本次操作，请核对最新面板。')
+      await refresh()
+      return
+    }
     const sendId = crypto.getRandomValues(new Uint32Array(4)).join('-')
     const write = (text: string, revision: string, decisionSeq: number) =>
       rpc.input({ ...binding, action: 'respond', sendId, revision, decisionSeq, text })
@@ -582,7 +677,8 @@ export function createTerminalChat(
   function clearLive() {
     clearTimeout(sampleTimer)
     sampleTimer = previousFrame = previewUser = liveCommand = priorReply = undefined
-    update({ preview: undefined, panel: undefined, decision: undefined })
+    inputHints = NO_HINTS
+    update({ preview: undefined, panel: undefined, decision: undefined, inputHints })
   }
 
   function onEvent(name: string, payload: unknown) {
@@ -878,6 +974,7 @@ export function createTerminalChat(
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
         sideQuestion: !!page.sideQuestion && idle,
         commandNotice: modelNotice?.text, effort, canQueue, canAutoQueue, canRetry, resumeText, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, model: page.model,
+        launchModel: page.launchModel,
         ...liveInput(page, prompt),
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
         ...(includeSkills ? { skills: page.skills } : {}),
@@ -1123,7 +1220,8 @@ export function createTerminalChat(
     const draft = manualMessage && latest?.stashPrompt ? claudePrompt(screen()) : undefined
     const draftSeq = draft ? rpc.screenSeq?.() : undefined
     if (live) {
-      const imageOnly = live === 'insert' && images.length > 0 && !text.trim()
+      if (live === 'steer' && images.length && !state.steerImages) return false
+      const imageOnly = images.length > 0 && !text.trim()
       if (!canLive() || (!imageOnly && !isTerminalLiveText(text))) return false
     }
     if (!stop && !permission && !text.trim() && !images.length) return false
@@ -1322,7 +1420,7 @@ export function createTerminalChat(
         const before = expected
         const prompt = claudePrompt(await settledScreen(cancelled))
         if (cancelled() || state.blocked || prompt !== before) throw new Error()
-        await writeInput(live === 'steer' ? 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
+        await writeInput(live === 'steer' ? image ? 'steerImage' : 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
         const matches = (prompt: string | null) => prompt !== null && echoed(before, prompt, body, image)
         // 前面的每一段均已核对。最后一段即使回显迟到，也要与完整输入匹配才能补按回车。
         if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches, command: command ? text : undefined }
@@ -1632,7 +1730,7 @@ export function createTerminalChat(
       const turn = latest?.queueTurn
       if (state.sending || !turn || !(mode === 'steer' ? state.canSteer : state.canInsert)) return false
       return queue.sendItem(index, version, mode, (text, options) => latest?.queueTurn === turn
-        ? submit(text, { ...options, live: mode }) : Promise.resolve(false))
+        ? submit(text, { ...options, live: mode }) : Promise.resolve(false), !!state.steerImages)
     },
     removeQueued(index) {
       if (!state.sending) void queue.remove(index)

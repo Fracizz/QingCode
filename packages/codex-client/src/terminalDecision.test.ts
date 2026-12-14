@@ -109,6 +109,54 @@ it('卡片没有自动输入。屏幕变化、连续点击和旧卡片不会重�
   chat.dispose()
 })
 
+it('CLI 重绘推高帧号时保持同一张卡片，点选前自动补读本帧的凭据', async () => {
+  vi.useFakeTimers()
+  const input = vi.fn(async () => ({ revision: 'r1' }))
+  let current!: TerminalChatState
+  let seq = 7
+  // 服务端的凭据来自上一次回读时的帧号，重绘后会落后于屏幕。
+  let gateSeq = 7
+  const chat = createTerminalChat(
+    { input, read: async () => ({ ...page('question'), decision: { kind: 'question', seq: gateSeq } }), screenSeq: () => seq },
+    () => question, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(1500)
+  const card = current.decision!
+  expect(card.kind).toBe('question')
+  // 重绘：帧号推进、面板内容不变，卡片原样保留，不退回只读面板。
+  seq = 9
+  await vi.advanceTimersByTimeAsync(1300)
+  expect(current.decision).toBe(card)
+  expect(current.panel?.kind).toBe('question')
+  // 点选时服务端已能给出本帧凭据：自动补读后照常提交。
+  gateSeq = 9
+  const send = chat.respond!(card, '2')
+  await vi.advanceTimersByTimeAsync(300)
+  await send
+  expect(input).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ decisionSeq: 9, action: 'respond', text: '2' }))
+  chat.dispose()
+})
+
+it('补读后仍对不上本帧时不提交，提示用户核对', async () => {
+  vi.useFakeTimers()
+  const input = vi.fn(async () => ({ revision: 'r1' }))
+  let current!: TerminalChatState
+  let seq = 7
+  const chat = createTerminalChat(
+    { input, read: async () => ({ ...page('question'), decision: { kind: 'question', seq: 7 } }), screenSeq: () => seq },
+    () => question, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(1500)
+  const card = current.decision!
+  seq = 9
+  await vi.advanceTimersByTimeAsync(1300)
+  await chat.respond!(card, '2')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(input).not.toHaveBeenCalled()
+  expect(current.error).toBe('未确认本次操作，请核对最新面板。')
+  chat.dispose()
+})
+
 it('多选自定义答案先聚焦，输入后须完整回显并勾选，避免直接选择占位符', () => {
   const lines = [divider, '  Ask · 口味', '  选哪些？', '  ❯ 1. [✔] 苹果', '    2. [ ] 梨',
     '    3. [ ] Type something else', '       Submit', '  space to toggle · esc to cancel']

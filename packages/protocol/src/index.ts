@@ -146,12 +146,14 @@ export type { Locale, LocalePreference, MessageParams } from './i18n'
 export { redact } from './redact'
 
 export type {
-  ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
-  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSkill, ScheduleSummary,
+  ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleKind,
+  ScheduleMethods, ScheduleQuotaWindow, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime,
+  ScheduleSkill, ScheduleSummary, ScheduleWarmupResult,
 } from './schedule'
 export {
-  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleModel,
-  scheduleAccessModes, scheduleSkillsInPrompt, SCHEDULE_MODEL_MAX,
+  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
+  scheduleAccessModes, scheduleKinds, scheduleSkillsInPrompt, supportsAutoResetCredit,
+  SCHEDULE_MODEL_MAX, SCHEDULE_WARMUP_PROMPT,
 } from './schedule'
 
 export {
@@ -178,7 +180,7 @@ export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirs
 
 export type * from './terminalChat'
 export {
-  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalChatSkill, isTerminalSkillName, claudeSwitchPrompt, isTerminalChatCommand,
+  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalChatSkill, isTerminalSkillName, terminalSkillInvocation, claudeSwitchPrompt, isTerminalChatCommand,
   isTerminalLiveText, isTerminalModelId, isTerminalModelLabel,
 } from './terminalChat'
 export type * from './terminalTranscript'

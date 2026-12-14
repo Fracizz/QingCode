@@ -4,7 +4,7 @@ import type { StoreApi } from 'zustand'
 import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
-import { draftFromInfo, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
+import { draftFromInfo, hubRoutedConnection, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
@@ -97,6 +97,8 @@ export type DesktopConnectionActions = {
   testConnection: () => Promise<void>
   pairAndSave: () => Promise<void>
   saveEdit: () => Promise<void>
+  /** 已配对的电脑改走 Hub 地址并连接；保存失败时抛出，拨号在后台进行。 */
+  routeViaHub: (id: string, host: string, port: number) => Promise<void>
   closeForm: () => void
   removeConnection: (id: string) => Promise<void>
   activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
@@ -965,6 +967,51 @@ export function createDesktopConnection({
         await get().loadTargets()
       }
       void get().refreshStatuses('reuse')
+    },
+
+    routeViaHub: async (id, host, port) => {
+      const previous = get().connections.find((item) => item.id === id)
+      if (!previous) return
+      const updated = hubRoutedConnection(previous, host, port)
+      if (updated !== previous) {
+        const connections = get().connections.map((item) => (item.id === id ? updated : item))
+        const write = { id, resume: false }
+        endpointWrite = write
+        try {
+          await persistConnections(connections)
+        } catch (err) {
+          if (write.resume && !suspendedForBackground && activeConnection(get()) === previous && !get().needsRepair[id]) {
+            controller?.start(true)
+          }
+          throw err
+        } finally {
+          if (endpointWrite === write) endpointWrite = undefined
+        }
+        setVersionError(id)
+        set((state) => ({
+          connections: state.connections.map((item) => (item.id === id ? updated : item)),
+          connectionLatencyMs: { ...state.connectionLatencyMs, [id]: null },
+        }))
+      }
+      const state = get()
+      if (updated === previous || state.activeId !== id || !state.eventsConnected) {
+        void state.activate(id, 'targets')
+        return
+      }
+      // 正在使用的连接与 saveEdit 相同：暂停队列后从新地址重新拨号，避免请求落到旧事件流。
+      state.cancelPendingNavigation()
+      invalidateEventStream()
+      set({
+        page: 'targets', targetsReturnPage: 'connections',
+        eventsConnected: false, eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null, targets: [], error: null,
+      })
+      controller?.stop()
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      pauseQueues([id], '电脑连接已切换，队列已暂停')
+      void get().refreshStatuses('reuse')
+      if (suspendedForBackground) return
+      controller?.start(true)
+      if (routeAvailable !== false) void get().loadTargets()
     },
 
     closeForm: () => {

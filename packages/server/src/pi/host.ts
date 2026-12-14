@@ -29,6 +29,7 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { HistoryPageCache } from '../historyPages'
+import { HistoryMessageCache } from '../historyMessages'
 import type { ProjectExtraDirs } from '../projectDirs'
 import { piExtraDirsLaunchArgs } from './extraDirs'
 import { logId, redact } from '../log'
@@ -136,6 +137,7 @@ export class PiHost extends JsonRpcAgentHost {
   private readonly rpcProcesses = new Set<PiRpcProcess>()
   private readonly metas = new Map<string, PiSessionMeta>()
   private readonly historyPages = new HistoryPageCache()
+  private readonly historyMessages = new HistoryMessageCache()
   private readonly idleTimeoutMs: number
   private readonly steerHistory: SteerHistoryStore<UserMessageIdentity>
   private readonly archives: ArchiveStore
@@ -230,6 +232,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.opened = false
     this.models.close()
     this.historyPages.clear()
+    this.historyMessages.clear()
     for (const session of this.sessions.values()) {
       if (session.idleTimer) clearTimeout(session.idleTimer)
       this.closeRpc(session)
@@ -399,6 +402,7 @@ export class PiHost extends JsonRpcAgentHost {
     return readPiThread(method, params, threadId, meta, session, {
       ensureRpc: () => this.ensureRpc(session),
       pages: this.historyPages,
+      messages: this.historyMessages,
       reportContextUsage: (turnId) => this.reportContextUsage(session, turnId, null),
       touch: () => this.touch(session),
     })
@@ -521,6 +525,7 @@ export class PiHost extends JsonRpcAgentHost {
         throw new AgentRpcError(-32603, 'pi 未确认所选轮次已回退')
       }
       this.historyPages.clear(threadId)
+      this.historyMessages.clear(threadId)
       session.state = emptyMapState()
       delete session.promptSuggestion
       const beforeItemId = Array.isArray(turn.items) ? asRecord(turn.items[0])?.id : undefined
@@ -1024,6 +1029,7 @@ export class PiHost extends JsonRpcAgentHost {
         const item = piCustomMessage(asRecord(event.message))
         if (item) {
           this.historyPages.clear(session.meta.id)
+          this.historyMessages.clear(session.meta.id)
           this.notify(itemCompleted({ threadId: session.meta.id, turnId: '', cwd: session.meta.cwd }, item))
         }
       }
@@ -1068,6 +1074,7 @@ export class PiHost extends JsonRpcAgentHost {
       } else delete session.promptSuggestion
       delete session.pendingUserItem
       this.historyPages.clear(session.meta.id)
+      this.historyMessages.clear(session.meta.id)
       this.touch(session)
       this.reportContextUsage(session, ctx.turnId, session.state.totalUsage)
     }
@@ -1200,6 +1207,7 @@ export class PiHost extends JsonRpcAgentHost {
     delete session.pendingUserItem
     session.compacting = false
     this.historyPages.clear(session.meta.id)
+    this.historyMessages.clear(session.meta.id)
     this.touch(session)
     if (status !== 'completed') this.flushContextUsage(session)
   }
@@ -1393,6 +1401,7 @@ export class PiHost extends JsonRpcAgentHost {
 
   private forgetTemporary(threadId: string): void {
     this.historyPages.clear(threadId)
+    this.historyMessages.clear(threadId)
     this.sessions.delete(threadId)
     this.metas.delete(threadId)
     this.notify({ method: 'thread/closed', params: { threadId } })

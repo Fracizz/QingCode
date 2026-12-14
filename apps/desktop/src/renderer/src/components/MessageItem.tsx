@@ -8,6 +8,7 @@ import type { LinkContext } from '../features/files'
 import { FeedbackRow } from './FeedbackRow'
 import { LoadingIcon } from './LoadingIcon'
 import { ThinkingIndicator } from './ThinkingIndicator'
+import { useTurnElapsed } from './TurnElapsed'
 import { TerminalIcon } from './TerminalIcon'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup } from './ImagePreview'
@@ -41,13 +42,15 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, waitDeadline }: { activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number }) {
+export function TurnProgress({ activity, backgroundLabel, waitDeadline, startedAtMs }: { activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; startedAtMs?: number }) {
   const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
+  // 等待审批、等待输入也接着计时：用户问的是本轮一共花了多久。
+  const elapsed = useTurnElapsed(startedAtMs)
   const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : waiting ?? backgroundLabel ?? t('正在处理…')
   return (
     <FeedbackRow
-      message={message}
+      message={elapsed === null ? message : `${message} · ${elapsed}`}
       dismissible={false}
       icon={<ThinkingIndicator paused={activity === 'input' || activity === 'pending'} />}
       className="qn-message-activity text-ui leading-6 text-qn-muted"

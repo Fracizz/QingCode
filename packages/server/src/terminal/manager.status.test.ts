@@ -848,6 +848,30 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('带图引导由同一发送 ID 依次粘贴图片和正文后回车，其他发送不能插队', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    const params = { termId, sessionId, sendId: 'a' }
+    const page = await manager.chatRead(params)
+    expect(page.steerImages).toBe(true)
+    const image = path.resolve('shot.png')
+    expect(() => manager.chatInput(parseChatInput({ ...params, revision: page.revision, action: 'steerImage', text: 'shot.txt' }))).toThrow()
+    const first = manager.chatInput(parseChatInput({ ...params, revision: page.revision, action: 'steerImage', text: image }))
+    expect(first.bodyDigest).toBeUndefined()
+    expect(() => manager.chatInput({ ...params, sendId: 'b', revision: first.revision, action: 'steer', text: '插队' })).toThrow()
+    expect(() => manager.chatInput({ ...params, revision: first.revision, action: 'paste', text: '普通粘贴' })).toThrow()
+    const text = manager.chatInput({ ...params, revision: first.revision, action: 'steer', text: '看这张图' })
+    expect(text.bodyDigest).toBeTruthy()
+    manager.chatInput({ ...params, revision: text.revision, action: 'submit' })
+    expect(ptys[0]!.written).toEqual([`\x1b[200~${image}\x1b[201~`, '\x1b[200~看这张图\x1b[201~', '\r'])
+    expect((await manager.chatRead(params)).steerId).toBe('a')
+    manager.shutdown()
+  })
+
   it('引导粘贴后客户端放弃提交，归属超时释放，聊天仍能停止本轮', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

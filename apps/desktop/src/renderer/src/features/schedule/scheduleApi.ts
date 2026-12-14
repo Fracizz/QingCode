@@ -1,6 +1,7 @@
 import { t } from '@qn/codex-client'
 import type {
-  AgentKind, ScheduleAccessMode, ScheduleMethods, ScheduleRunReason, ScheduleRunStatus, ScheduleSummary,
+  AgentKind, ScheduleAccessMode, ScheduleKind, ScheduleMethods, ScheduleQuotaWindow, ScheduleRunReason,
+  ScheduleRunStatus, ScheduleSummary, ScheduleWarmupResult,
 } from '@qn/protocol'
 import type { Project } from '../../../../shared/backendApi'
 import { BackendCallError, call } from '../../lib/backend'
@@ -20,6 +21,38 @@ export const reasons: Record<ScheduleRunReason, string> = {
   timeout: t('运行超时'), agentExited: t('Agent 已退出'), daemonRestarted: t('目标服务已重启'),
   turnFailed: t('对话运行出错'), busy: t('目标上有另一项定时任务在运行'),
   threadBusy: t('所选对话正在运行'), threadUnavailable: t('所选对话不可用'),
+  resetCreditRedeemed: t('已自动使用一张重置卡，额度已重置'),
+  resetCreditUnavailable: t('没有可用的重置卡'),
+  quotaUnavailable: t('暂时读不到额度窗口'),
+}
+
+export const kindLabels: Record<ScheduleKind, string> = {
+  prompt: t('发送提示词'), warmup: t('额度预热'),
+}
+
+export function kindHint(agent: AgentKind, kind: ScheduleKind): string {
+  if (kind === 'prompt') return t('按设定的提示词运行任务。')
+  return agent === 'claude'
+    ? t('到点用临时对话发一句最短的提示词，让 Claude 的五小时窗口从这时开始计时。')
+    : t('到点用临时对话发一句最短的提示词，让 Codex 的五小时窗口从这时开始计时。')
+}
+
+/** 预热读到的窗口：按窗口时长命名，给出剩余额度与重置时间。 */
+export function warmupWindowText(window: ScheduleQuotaWindow | null, fallback: '5h' | 'week'): string | null {
+  if (!window) return null
+  const name = window.windowDurationMins === 10_080 || (window.windowDurationMins === null && fallback === 'week')
+    ? t('每周') : window.windowDurationMins !== null && window.windowDurationMins !== 300
+      ? t('{minutes} 分钟窗口', { minutes: window.windowDurationMins }) : t('5 小时')
+  const remaining = window.usedPercent === null ? null : Math.round(Math.min(100, Math.max(0, 100 - window.usedPercent)))
+  const reset = window.resetsAt === null ? null : formatTime(window.resetsAt * 1000)
+  if (remaining === null) return reset && t('{name} 窗口将于 {time} 重置', { name, time: reset })
+  if (!reset) return t('{name} 剩余 {percent}%', { name, percent: remaining })
+  return t('{name} 剩余 {percent}%，将于 {time} 重置', { name, percent: remaining, time: reset })
+}
+
+export function warmupText(warmup: ScheduleWarmupResult | undefined): string {
+  const parts = [warmupWindowText(warmup?.primary ?? null, '5h'), warmupWindowText(warmup?.secondary ?? null, 'week')]
+  return parts.filter((part): part is string => !!part).join(' · ')
 }
 
 export type ScheduleProject = Project & { targetName: string }

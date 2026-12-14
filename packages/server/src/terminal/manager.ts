@@ -32,6 +32,7 @@ import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
 import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
+import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import { terminalSkills } from '../claude/skills'
 import type { TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
@@ -50,6 +51,11 @@ import {
 } from './logic'
 import {
   PREWARM_TTL_MS,
+  ROAMING_BRANCH_COMMAND,
+  ROAMING_BRANCH_FIRST_VERSION,
+  ROAMING_BRANCH_QUIET_MS,
+  ROAMING_BRANCH_QUIET_TIMEOUT_MS,
+  ROAMING_BRANCH_TIMEOUT_MS,
   ROAMING_CD_TIMEOUT_MS,
   ROAMING_RESUME_TIMEOUT_MS,
   ROAMING_GRACE_MS,
@@ -104,10 +110,11 @@ interface PrewarmDeclaration {
   expireTimer: ReturnType<typeof setTimeout> | null
 }
 
-/** 续接原会话：切换目录后输入的命令与要等到的会话 id。 */
+/** 续接原会话：切换目录后输入的命令与要等到的会话 id；分支再在其上提交 `/branch`。 */
 interface RoamingResume {
   sessionId: string
   command: string
+  branch?: true
 }
 
 interface RoamingCandidate {
@@ -216,6 +223,8 @@ interface Terminal {
   hooks: ClaudeHookTracker
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
+  /** 本次启动探测到的 Claude CLI 版本；跨项目领取按它判断可用的斜杠命令 */
+  claudeVersion?: string
   chat?: ClaudeTerminalChat
   forkTranscript?: TerminalForkTranscript
   queue?: TerminalChatQueue
@@ -460,9 +469,12 @@ export class TerminalManager {
     const queueTurn = AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
+    const model = chat.currentModel(reportedModel)
+    const launchModel = chat.launchModelHint
     return { ...page, deliveryCheck: !inherited && AGENT_CAPABILITIES.claude.terminalDeliveryCheck,
       ...(inherited ? { inheritedHistory: true as const } : {}), ...(watching ? { chatEvents: true as const } : {}),
-      model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true,
+      model, ...(launchModel ? { launchModel } : {}),
+      effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
@@ -474,7 +486,7 @@ export class TerminalManager {
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.stashPrompt ? { stashPrompt: true as const } : {}),
-      ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),
+      ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerImages: true, steerId: chat.steerId } : {}),
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId, clearRestoredPrompt: true } : {}),
       queue: queue?.version === params.queueVersion ? undefined : queue,
       queuePendingTurn: !queueTurn && queue?.sharedTurn && current.writable ? chat.pendingQueueTurn : undefined,
@@ -703,9 +715,12 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalChatDecisions && claudeVersionReaches(version, '2.1.331') === true,
         !!effortStatusSince && claudeVersionReaches(version, effortStatusSince) === true,
         AGENT_CAPABILITIES.claude.terminalPromptStash && claudeVersionReaches(version, '2.1.331') === true,
+        // 续接或分支沿用原会话配置，只有新建会话才知道本次启动用的模型。
+        agent.from ? undefined : agent.model ?? CLAUDE_DEFAULT_MODEL,
       ) } : {}),
       forkTranscript,
       hookLease,
+      ...(version ? { claudeVersion: version } : {}),
       statusKey: '',
       lastActiveAt: this.now(),
       urls: new LocalUrlTracker(),
@@ -1494,9 +1509,19 @@ export class TerminalManager {
     if (!entry && (this.prewarmDeclarations.get(ROAMING_KEY) !== initializing ||
       !initializing?.plans.some((plan) => plan.spec === spec))) return null
     if (!resumeSpec || !req.agent?.from) return { entries, entry, spec, command }
-    // 续接要靠 SessionStart 确认换到了原会话；没登记它（旧版 CLI、Hook 不可用）就不领取，直接冷启动。
+    // 续接与分支都要靠 SessionStart 确认换了会话；没登记它（旧版 CLI、Hook 不可用）就不领取，直接冷启动。
     if (entry?.term && !entry.term.hookLease?.sessionStart) return null
-    return { entries, entry, spec, command, resume: { sessionId: req.agent.from, command: roamingResumeCommand(req.agent.from) } }
+    // 分支还要在原会话里提交 `/branch`；版本过低或未知的 CLI 没有该命令，仍按 --fork-session 冷启动。
+    if (req.agent.fork && entry?.term &&
+      claudeVersionReaches(entry.term.claudeVersion, ROAMING_BRANCH_FIRST_VERSION) !== true) return null
+    return {
+      entries, entry, spec, command,
+      resume: {
+        sessionId: req.agent.from,
+        command: roamingResumeCommand(req.agent.from),
+        ...(req.agent.fork ? { branch: true as const } : {}),
+      },
+    }
   }
 
   /** 跨项目条目仍在准备专用目录、启动或输出尚未静止。 */
@@ -1562,10 +1587,18 @@ export class TerminalManager {
   private async relocateOrSpawn(id: string, req: OpenRequest, reserved: ReservedRoaming): Promise<Terminal> {
     const { term, resume } = reserved
     let moved = false
+    let branched: string | null = null
+    let forkTranscript: TerminalForkTranscript | undefined
     try {
       moved = await this.relocate(term, reserved.command, req)
       // 续接：目录切换成功后再换到原会话；失败同样结束该进程、冷启动续接。
       if (moved && resume) moved = await this.resumeIn(term, resume)
+      if (moved && resume?.branch) {
+        // 与冷启动一致：分支前记下来源记录的末尾，首条新消息写出前用它补齐聊天历史。
+        forkTranscript = await captureTerminalForkTranscript(resume.sessionId, term.chat?.configDir).catch(() => undefined)
+        branched = await this.branchIn(term, resume.sessionId)
+        moved = branched !== null
+      }
     } catch {
       moved = false
     }
@@ -1577,8 +1610,18 @@ export class TerminalManager {
       term.cwd = req.cwd
       // 预热目录里上报的目录不属于目标项目；之后的 Hook 会带来切换后的目录。
       delete term.agentCwd
-      // 与冷启动 --resume 的元数据一致，客户端据 from 识别这是续接。
-      if (resume && req.agent) term.agent = { kind: req.agent.kind, sessionId: resume.sessionId, from: resume.sessionId }
+      // 与冷启动 --resume / --fork-session 的元数据一致，客户端据 from 与 fork 识别续接还是分支。
+      if (resume && req.agent) {
+        term.agent = {
+          kind: req.agent.kind,
+          sessionId: branched ?? resume.sessionId,
+          from: resume.sessionId,
+          ...(branched ? { fork: true as const } : {}),
+          ...(branched && req.agent.forkName ? { forkName: req.agent.forkName } : {}),
+        }
+        // 会话跟随时会清掉它，等分支确认后再记上。
+        if (branched && forkTranscript) term.forkTranscript = forkTranscript
+      }
       term.cols = req.cols
       term.rows = req.rows
       term.startedAt = this.now()
@@ -1621,6 +1664,70 @@ export class TerminalManager {
     if (!term.proc || term.closing) return false
     term.proc.write(Buffer.from('\r'))
     return confirmed
+  }
+
+  /**
+   * 在已续接原会话的 CLI 里输入 `/branch`，等 SessionStart 带回另一个会话 id；返回新会话 id，失败返回 null。
+   * `/branch` 不接受参数，新会话名由 CLI 自行按原标题加「(Branch)」生成。
+   */
+  private async branchIn(term: Terminal, from: string): Promise<string | null> {
+    if (!term.proc || term.closing) return null
+    // 刚换完会话，界面还在重绘；等输出静止再提交，免得命令落在重绘之间。
+    await this.waitQuiet(term, ROAMING_BRANCH_QUIET_MS, ROAMING_BRANCH_QUIET_TIMEOUT_MS)
+    if (!term.proc || term.closing) return null
+    const branched = new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), ROAMING_BRANCH_TIMEOUT_MS)
+      timer.unref?.()
+      const done = (id: string | null) => {
+        clearTimeout(timer)
+        resolve(id)
+      }
+      term.sessionWatcher = () => {
+        const id = term.agent?.sessionId
+        if (id && id !== from) done(id)
+      }
+      // 进程退出时 onExit 以空串调用 watcher。
+      term.watcher = () => {
+        if (!term.proc) done(null)
+      }
+    })
+    term.proc.write(Buffer.from(ROAMING_BRANCH_COMMAND))
+    await this.delay(ROAMING_SUBMIT_DELAY_MS)
+    if (!term.proc || term.closing) return null
+    term.proc.write(Buffer.from('\r'))
+    return branched
+  }
+
+  /** 等输出静止 quietMs（或到 timeoutMs 上限）；期间占用 watcher，进程退出立即返回。 */
+  private waitQuiet(term: Terminal, quietMs: number, timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      let quiet: ReturnType<typeof setTimeout>
+      const deadline = setTimeout(() => done(), timeoutMs)
+      deadline.unref?.()
+      const done = () => {
+        clearTimeout(deadline)
+        clearTimeout(quiet)
+        term.watcher = undefined
+        resolve()
+      }
+      const rearm = () => {
+        quiet = setTimeout(done, quietMs)
+        quiet.unref?.()
+      }
+      rearm()
+      term.watcher = () => {
+        if (!term.proc) return done()
+        clearTimeout(quiet)
+        rearm()
+      }
+    })
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms)
+      timer.unref?.()
+    })
   }
 
   private async relocate(term: Terminal, command: string, req: OpenRequest): Promise<boolean> {

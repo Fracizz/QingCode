@@ -32,7 +32,7 @@ function pairedConnection(device: HubDevice, connections: Connection[]): Connect
 
 export function HubConnections({ onClose }: { onClose: () => void }) {
   const connections = useApp((s) => s.connections)
-  const activate = useApp((s) => s.activate)
+  const routeViaHub = useApp((s) => s.routeViaHub)
   const openAddForm = useApp((s) => s.openAddForm)
   const [status, setStatus] = useState<HubStatus | null>(null)
   const [devices, setDevices] = useState<HubDevice[] | null>(null)
@@ -172,9 +172,16 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                         ) : (
                           <div className="mt-3 flex flex-wrap gap-2">
                             <Button disabled={pending} onClick={() => {
-                              onClose()
-                              if (connection) void activate(connection.id, 'targets')
-                              else openAddForm()
+                              if (!connection) {
+                                onClose()
+                                openAddForm()
+                                return
+                              }
+                              // 局域网配对的连接也可改走 Hub：令牌两条通道通用，原私网地址保留为候选线路。
+                              void perform(async () => {
+                                await routeViaHub(connection.id, device.host, device.port)
+                                onClose()
+                              }, t('保存连接失败'))
                             }}>{connection ? t('连接 {name}', { name }) : t('扫码或手动添加')}</Button>
                             <Button variant="ghost" className="text-qn-danger" disabled={pending}
                               aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(device.id)}>{t('撤销')}</Button>

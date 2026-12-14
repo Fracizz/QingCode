@@ -3,7 +3,7 @@ import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, us
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
-  currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t,
+  currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningTurnStartedAtMs, sessionAccessOptions, t,
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
@@ -34,6 +34,7 @@ import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
+import { TurnElapsed } from './TurnElapsed'
 import { FeedbackRow } from './FeedbackRow'
 import { MissingThreadNote } from './MissingThreadNote'
 import { ModelPicker } from './ModelPicker'
@@ -231,6 +232,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
     && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+  // 本轮计时起点；进度行被思考行占用时单独补一行，整轮都看得到用时。
+  const turnStartedAtMs = runningTurnStartedAtMs(view)
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
   const sendAndFollow = useCallback<typeof send>((text, options) => {
@@ -378,8 +381,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         ) : (
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
-            {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
+            {showProgress ? <TurnProgress activity={running ? view.activity : undefined}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} startedAtMs={turnStartedAtMs} />
+              : <TurnElapsed startedAtMs={turnStartedAtMs} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
           </>}>

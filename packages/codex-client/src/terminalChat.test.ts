@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalChatItems, terminalCommandOptions, terminalSubmittingId,
+import { claudePrompt, createTerminalChat, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
   type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
@@ -608,6 +608,51 @@ describe('Claude 终端投递核对', () => {
     expect(state().delivery).toBe('unknown')
     expect(clear).not.toHaveBeenCalled()
     chat.dispose()
+  })
+})
+
+describe('Claude 终端输入框提示', () => {
+  const tip = '※ Tip: Use /memory to edit CLAUDE.md'
+  it('读输入框下方的原生提示，按 · 拆分，去掉聊天已有的控件和终端按键帮助', () => {
+    expect(terminalInputHints([...lines(), tip])).toEqual([tip])
+    // lines() 自带的 “? for shortcuts” 不显示。
+    expect(terminalInputHints(lines())).toEqual([])
+    expect(terminalInputHints([...lines(),
+      '⏵⏵ accept edits on (shift+tab to cycle) · Context left until auto-compact: 23%']))
+      .toEqual(['Context left until auto-compact: 23%'])
+    expect(terminalInputHints([...lines(), '⏸ plan mode on · esc to interrupt'])).toEqual([])
+  })
+  it('按键提示只能在终端里按，一律不显示；正文里的按键说明照常显示', () => {
+    for (const hint of ['? for shortcuts', '← for agents', '↑/↓ to navigate', '↑ to edit queued messages',
+      'Press up to edit queued messages', 'ctrl+g to edit in Vim', 'shift+tab to cycle', '-- INSERT --']) {
+      expect(terminalInputHints([...lines(), hint])).toEqual([])
+    }
+    // 普通英文不能当成按键，提示正文里的按键说明也要留下。
+    expect(terminalInputHints([...lines(), 'Up to 5 files changed'])).toEqual(['Up to 5 files changed'])
+    expect(terminalInputHints([...lines(), '※ Tip: press ctrl+r to view full output']))
+      .toEqual(['※ Tip: press ctrl+r to view full output'])
+  })
+  it('补全列表、选择面板和读不到输入框时不取提示', () => {
+    expect(terminalInputHints([...lines('/mo'), '❯ /model'])).toEqual([])
+    expect(terminalInputHints([...lines(), tip, 'esc to cancel'])).toEqual([])
+    expect(terminalInputHints(['❯ old', rule, tip])).toEqual([])
+    expect(terminalInputHints(null)).toEqual([])
+  })
+  it('去重、限长、最多三条', () => {
+    expect(terminalInputHints([...lines(), [tip, tip, 'a', 'b', 'c'].join(' · ')])).toEqual([tip, 'a', 'b'])
+    expect(terminalInputHints([...lines(), 'x'.repeat(201)])).toEqual([])
+  })
+  it('随屏幕进入聊天状态，内容不变时不重建数组', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.show([...lines(), tip])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().inputHints).toEqual([tip])
+    const previous = f.state().inputHints
+    f.show([...lines(), tip])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().inputHints).toBe(previous)
+    f.chat.dispose()
   })
 })
 
@@ -1719,5 +1764,33 @@ it('临时提问只对支持的空闲目标开放，关闭前复核同一面板�
   expect(input.mock.calls.map(([call]) => call.action)).toEqual(['command', 'submit', 'cancelPicker'])
   expect(input.mock.calls[2]![0].sendId).toBe(input.mock.calls[0]![0].sendId)
   expect(state().panel).toBeUndefined()
+  chat.dispose()
+})
+
+it('终端聊天记录本轮开始工作的时刻，等待审批时继续计时，空闲后清除', async () => {
+  vi.useFakeTimers()
+  const { chat, page, state } = fixture(undefined, {
+    entries: [], writable: true, revision: '0', status: { source: 'hook', state: 'idle' },
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state().workingSince).toBeUndefined()
+
+  page.status = { source: 'hook', state: 'working' }
+  await vi.advanceTimersByTimeAsync(1300)
+  const since = state().workingSince
+  expect(state().working).toBe(true)
+  // 起点按本客户端首次看到运行状态的时刻记，落在本次轮询窗口内。
+  expect(typeof since).toBe('number')
+  expect(Date.now() - since!).toBeLessThanOrEqual(1300)
+
+  // 等待审批仍属同一轮，计时不重新开始。
+  page.status = { source: 'hook', state: 'blocked' }
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(state()).toMatchObject({ blocked: true, workingSince: since })
+
+  page.status = { source: 'hook', state: 'idle' }
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(state()).toMatchObject({ working: false, blocked: false })
+  expect(state().workingSince).toBeUndefined()
   chat.dispose()
 })

@@ -51,6 +51,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
   model?: string
+  /** 会话尚未上报模型时，本次新会话实际的启动参数：传了 `--model` 就是它，`default` 表示没传、由账号默认解析。 */
+  launchModel?: string
   /** 本次 CLI 主会话通过 Hook 或命令回执报告的思考强度。 */
   effort?: string
   /** 主会话回报或重置档位时更新。普通输入不会使已识别的档位失效。 */
@@ -82,6 +84,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   queuePendingTurn?: string
   /** 仅在支持运行中输入的终端会话中提供。 */
   steer?: true
+  /** 引导可带图片：目标接受 steerImage，并按开头图片占位核对入队正文。 */
+  steerImages?: true
   insert?: true
   /** 支持在插入中断后清除 CLI 回填的原题。 */
   clearRestoredPrompt?: true
@@ -111,7 +115,8 @@ export type TerminalChatInputParams = Binding & {
   decisionSeq?: number
   /** 清除回填或暂存草稿前客户端已解析的终端输出序号。 */
   screenSeq?: number
-  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'cyclePermission' | TerminalCommandPickerAction
+  /** steerImage：引导时先逐张粘贴的图片路径，同一发送 ID 再接 steer 正文或直接回车。 */
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }
@@ -142,13 +147,23 @@ export function isTerminalSkillName(name: string): boolean {
     !reservedCommands.has(name.toLowerCase())
 }
 
+/**
+ * 形如 `/技能名 单行参数` 的正文，返回技能名；保留名和嵌套指令一律不算。
+ * 只判断正文形状，是否真有这个技能由发送时按当前 PTY 的技能列表核对。
+ */
+export function terminalSkillInvocation(text: string): string | undefined {
+  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return undefined
+  const match = /^\/([^ ]+)(?: +(.+))?$/u.exec(text.trim())
+  if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '')) return undefined
+  const name = match[1]!
+  return isTerminalSkillName(name) ? name : undefined
+}
+
 /** 单次只提交当前 PTY 已发现的一个技能及单行参数，不能将任意 /命令包装成技能。 */
 export function isTerminalChatSkill(text: string, skills: readonly TerminalChatSkill[] | undefined): boolean {
-  if (!skills?.length || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return false
-  const match = /^\/([^ ]+)(?: +(.+))?$/u.exec(text.trim())
-  if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '')) return false
-  const name = match[1]!
-  return isTerminalSkillName(name) && skills.some((skill) => skill.name === name)
+  if (!skills?.length) return false
+  const name = terminalSkillInvocation(text)
+  return !!name && skills.some((skill) => skill.name === name)
 }
 
 /** 临时提问只允许单行正文，禁止控制字符和嵌套指令。 */
