@@ -1,6 +1,6 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { subscribeToElapsedTick, t, translateMessage, turnElapsedDuration } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
 import { registerToastHost } from '../toast'
@@ -294,8 +294,16 @@ export function ThinkingIndicator({ size = 14, className = '' }: { size?: number
   )
 }
 
-export function ReplyProgress({ text }: { text: string }) {
-  return <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{text}</div>
+export function ReplyProgress({ text, startedAtMs }: { text: string; startedAtMs?: number }) {
+  // 只有这一行订阅每秒心跳，长会话不会整屏重排。
+  const subscribe = useCallback(
+    (notify: () => void) => startedAtMs === undefined ? () => {} : subscribeToElapsedTick(notify),
+    [startedAtMs],
+  )
+  const elapsed = useSyncExternalStore(subscribe, () => turnElapsedDuration(startedAtMs))
+  return <div className="qn-thinking qn-replying" role="status">
+    <ThinkingIndicator />{elapsed === null ? text : `${text} · ${elapsed}`}
+  </div>
 }
 
 export function Loading({ text = t('正在加载…') }: { text?: string }) {

@@ -38,7 +38,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   const binding = parseChatRead(p)
   const { action, revision, sendId, text, decisionSeq, screenSeq } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'clearRestoredPrompt' && action !== 'stashPrompt' &&
+      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'steerImage' && action !== 'insert' && action !== 'clearRestoredPrompt' && action !== 'stashPrompt' &&
         action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' &&
         action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
@@ -64,7 +64,7 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
   if (action === 'command') {
     if (!(sideQuestion && isTerminalSideQuestion(body)) &&
         !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus)) invalid()
-  } else if (action === 'image') {
+  } else if (action === 'image' || action === 'steerImage') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && /^[\s\p{Cf}]*[!/]/u.test(body)) invalid()
   const bytes = Buffer.from('\x1b[200~' + body + '\x1b[201~')
@@ -100,9 +100,19 @@ export class ClaudeTerminalChat {
   private picker?: CommandPicker
 
   readonly decision?: ClaudeDecision
+  /** 本次 CLI 的启动模型参数：显式传了 `--model` 就是它，没传则为 default（由账号默认解析）。
+   * 只在 CLI 还没上报过模型时作为显示值；一旦收到真实上报就丢弃，避免 /clear、/resume 后沿用旧参数。 */
+  private launchModel?: string
   constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false,
-    readonly sideQuestion = false, decisions = false, readonly effortStatus = false, readonly stashPrompt = false) {
+    readonly sideQuestion = false, decisions = false, readonly effortStatus = false, readonly stashPrompt = false,
+    launchModel?: string) {
     if (decisions) this.decision = new ClaudeDecision()
+    this.launchModel = launchModel
+  }
+
+  /** 尚无上报模型时给客户端的启动参数占位。 */
+  get launchModelHint(): string | undefined {
+    return this.model ? undefined : this.launchModel
   }
 
   // 仅由管理器传入本次绑定目录扫描结果，不能信任客户端传入的技能名、路径或目录。
@@ -120,6 +130,7 @@ export class ClaudeTerminalChat {
     if (reported && (!this.model || reported.at >= this.model.at)) {
       if (this.model && reported.id !== this.model.id && reported.at > this.effort.at) this.setEffort(undefined, reported.at)
       this.model = reported
+      this.launchModel = undefined
     }
     return this.model?.id
   }
@@ -251,6 +262,7 @@ export class ClaudeTerminalChat {
     }
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
+      this.launchModel = undefined
     }
     if (event.name === 'SessionEnd') {
       this.confirmed = undefined
@@ -285,11 +297,14 @@ export class ClaudeTerminalChat {
       p.screenSeq !== seq || this.lastStashSeq === seq || status?.source !== 'hook' ||
       (status.state !== 'idle' && status.state !== 'done'))) invalid()
     const stop = p.action === 'stop' || insert
-    const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
+    // 带图引导由同一发送 ID 依次写入图片和正文，最后回车；中途不接受其他输入。
+    const steerPart = p.action === 'steer' || p.action === 'steerImage'
+    const continuing = steerPart && this.steering && this.owner === p.sendId
+    const steer = steerPart || (this.steering && p.action === 'submit')
     if (steer || insert) {
       if (!this.liveInput || !this.queueBinding(status) ||
         (insert ? !AGENT_CAPABILITIES.claude.terminalChatInsert : !AGENT_CAPABILITIES.claude.terminalChatSteer) ||
-        (p.action === 'submit' ? p.text !== undefined : !!this.owner) ||
+        (p.action === 'submit' ? p.text !== undefined : !!this.owner && !continuing) ||
         (insert && p.text !== undefined) ||
         (p.action === 'steer' && !isTerminalLiveText(p.text ?? ''))) invalid()
     }
@@ -299,7 +314,7 @@ export class ClaudeTerminalChat {
       this.insertId !== p.sendId || !seq || p.screenSeq !== seq || status?.source !== 'hook' || status.state !== 'idle')) invalid()
     if (this.pending || this.confirmed !== p.sessionId || this.revision !== p.revision || !status || status.state === 'blocked' ||
       (stop || steer) !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
-      (this.steering && p.action !== 'submit') ||
+      (this.steering && p.action !== 'submit' && !continuing) ||
       (this.owner && (p.action === 'command' || p.action === 'skill' || (this.command && p.action !== 'submit'))) ||
       (p.action === 'submit' && this.owner !== p.sendId)) invalid()
     // 选择器和 Shift+Tab 都只能在 Hook 确认空闲的主会话使用，禁止给审批框发按键。
@@ -331,7 +346,7 @@ export class ClaudeTerminalChat {
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
     if (!steer) this.queueTurn = this.reopenTurn = undefined
-    this.steering = p.action === 'steer'
+    this.steering = steerPart
     // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。
     if (this.steering) this.steerExpires = Date.now() + STEER_HOLD_MS
     this.steerId = steer && p.action === 'submit' ? p.sendId : undefined

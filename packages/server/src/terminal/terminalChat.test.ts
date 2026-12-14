@@ -83,6 +83,18 @@ describe('Claude 会话级思考强度', () => {
     expect(chat.currentEffort(old)).toBe('medium')
   })
 
+  it('会话未上报模型时给出启动参数，收到真实上报后不再沿用', () => {
+    const chat = new ClaudeTerminalChat(undefined, false, false, false, false, false, false, 'default')
+    expect(chat.launchModelHint).toBe('default')
+    expect(chat.currentModel()).toBeUndefined()
+    chat.currentModel({ id: 'opus', at: Date.now() })
+    expect(chat.launchModelHint).toBeUndefined()
+    // /clear 后换新会话，上报的模型作废，也不能回到启动参数。
+    chat.hook({ name: 'SessionEnd', reason: 'clear' })
+    expect(chat.currentModel()).toBeUndefined()
+    expect(chat.launchModelHint).toBeUndefined()
+  })
+
   it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {
     vi.useFakeTimers()
     const { chat, sessionId } = setup('/effort')

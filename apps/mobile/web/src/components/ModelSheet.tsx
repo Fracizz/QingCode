@@ -18,6 +18,8 @@ const SEARCH_THRESHOLD = 8
 export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChange, terminal }: {
   terminal?: {
     model?: string
+    /** 会话还没上报模型时的启动参数，只用于显示名称。 */
+    launchModel?: string
     modelIds: boolean
     effort?: string
     effortPicker: boolean

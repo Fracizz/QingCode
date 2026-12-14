@@ -356,8 +356,18 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   // 运行中提交的正文会先进入 CLI 队列，此时尚无 UserPromptSubmit。历史页和子任务不参与核对。
   if (row.type === 'queue-operation') {
     if (!backwards && row.operation === 'enqueue' && row.sessionId && !row.agentId && !row.isMeta && !row.isSynthetic) {
-      page.enqueueDigest = page.enqueueDigest === undefined && typeof row.content === 'string'
-        ? promptDigest(unwrapPasted(row.content)) : null
+      const first = page.enqueueDigest === undefined && typeof row.content === 'string'
+      page.enqueueDigest = first ? promptDigest(unwrapPasted(row.content as string)) : null
+      // 带图引导先逐张粘贴图片，CLI 把每张换成 `[Image #N]` 占位。序号随会话递增，只按开头的占位个数和其后的正文核对。
+      const leading = first ? /^(?:\s*\[Image #\d+\])+/u.exec(row.content as string)?.[0] : undefined
+      if (leading) {
+        const rest = unwrapPasted((row.content as string).slice(leading.length))
+        page.enqueueImages = leading.match(/\[Image #\d+\]/gu)!.length
+        page.enqueueTextDigest = rest.trim() ? promptDigest(rest) : null
+      } else {
+        delete page.enqueueImages
+        delete page.enqueueTextDigest
+      }
     }
     return []
   }
@@ -608,6 +618,8 @@ export async function readTerminalTranscript(
       delete page.reportedEffort
       delete page.reportedFastMode
       delete page.enqueueDigest
+      delete page.enqueueImages
+      delete page.enqueueTextDigest
     }
     if (children) {
       // 即使主记录没有新行，后台子任务也可能独立更新。版本绑定主文件身份，不接受客户端路径。

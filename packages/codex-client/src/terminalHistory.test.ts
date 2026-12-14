@@ -14,6 +14,21 @@ it('只允许完整的普通用户正文重发，恢复卡、截短正文和图�
   expect(history.interruptedUserId).toBeUndefined()
 })
 
+it('技能调用与主聊一致可改了重发，保留命令、嵌套指令和多行正文仍不可编辑', () => {
+  const history = terminalHistory([
+    { id: 'skill', kind: 'user', text: '/commit-push all' },
+    { id: 'bare', kind: 'user', text: '/commit-push' },
+    { id: 'scoped', kind: 'user', text: '/qn:package beta' },
+    { id: 'reserved', kind: 'user', text: '/rewind' },
+    { id: 'nested', kind: 'user', text: '/commit-push /login' },
+    { id: 'shellArg', kind: 'user', text: '/commit-push !ls' },
+    { id: 'multiline', kind: 'user', text: '/commit-push all\n再打包' },
+    { id: 'withImage', kind: 'user', text: '/commit-push all', imageCount: 1 },
+  ])
+  expect([...history.editable]).toEqual(['skill', 'bare', 'scoped'])
+  expect(history.interruptedUserId).toBeUndefined()
+})
+
 it('仅明确中断的最新提问可继续，后续回复或新的提问撤回旧入口', () => {
   const entries = [
     { id: 'first', kind: 'user', text: '原始问题' },

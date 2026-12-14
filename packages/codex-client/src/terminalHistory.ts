@@ -1,4 +1,4 @@
-import { isTerminalLiveText } from '../../protocol/src/terminalChat'
+import { isTerminalLiveText, terminalSkillInvocation } from '../../protocol/src/terminalChat'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 
 export type TerminalHistory = {
@@ -17,7 +17,9 @@ export function terminalHistory(entries: readonly TerminalTranscriptEntry[]): Te
       if (entry.steering) continue
       lastUser = entry.id
       interruptedUserId = undefined
-      if (!entry.imageCount && !entry.images?.length && !entry.bodyDigest && isTerminalLiveText(entry.text)) {
+      // 与主聊一致：技能调用也能改了重发。正文能否原样交回 CLI 看形状，具体技能是否存在由发送时核对。
+      if (!entry.imageCount && !entry.images?.length && !entry.bodyDigest &&
+        (isTerminalLiveText(entry.text) || !!terminalSkillInvocation(entry.text))) {
         editable.add(entry.id)
       }
     } else if (entry.kind === 'interruption') {

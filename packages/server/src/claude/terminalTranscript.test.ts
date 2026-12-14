@@ -72,6 +72,23 @@ describe('Claude 终端历史', () => {
     expect((await readTerminalTranscript(SESSION, config, { after: next.after })).enqueueDigest).toBeNull()
   })
 
+  it('带图入队正文报告开头的图片占位数和其后的正文摘要', async () => {
+    const row = { type: 'queue-operation', operation: 'enqueue', sessionId: SESSION, content: '[Image #7]  [Image #8]看这两张图' }
+    await writeFile(file, jsonl({ ...row, content: '起点' }))
+    const start = await readTerminalTranscript(SESSION, config)
+    await appendFile(file, jsonl(row))
+    const next = await readTerminalTranscript(SESSION, config, { after: start.after })
+    expect(next).toMatchObject({ enqueueDigest: promptDigest(row.content), enqueueImages: 2, enqueueTextDigest: promptDigest('看这两张图') })
+    await appendFile(file, jsonl({ ...row, content: '[Image #9]' }))
+    const imageOnly = await readTerminalTranscript(SESSION, config, { after: next.after })
+    expect(imageOnly).toMatchObject({ enqueueImages: 1, enqueueTextDigest: null })
+    // 正文中间的占位不按带图引导计数。
+    await appendFile(file, jsonl({ ...row, content: '参考[Image #10]' }))
+    const inline = await readTerminalTranscript(SESSION, config, { after: imageOnly.after })
+    expect(inline.enqueueDigest).toBe(promptDigest('参考[Image #10]'))
+    expect(inline).not.toHaveProperty('enqueueImages')
+  })
+
   it('同文的手动输入和 CLI 队列消息保留各自的来源供聊天核对', async () => {
     await writeFile(file, jsonl(
       { ...user('typed', '再检查一次'), promptSource: 'typed' },

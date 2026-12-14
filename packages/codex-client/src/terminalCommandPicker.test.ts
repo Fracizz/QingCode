@@ -206,6 +206,23 @@ describe('终端模型菜单', () => {
     expect(terminalModelChoices(models, 'opus', true, undefined)).toMatchObject({ efforts: [], speeds: [] })
     expect(terminalModelChoices(models, 'default', true, undefined, capabilities)).toMatchObject({ efforts: [], speeds: [] })
   })
+  it('会话还没上报模型时按启动参数显示，但不提供档位与速度', () => {
+    // 新建会话显式传了 --model：直接显示该模型。
+    expect(terminalModelChoices(models, undefined, true, undefined, { ...capabilities, launchModel: 'opus' }))
+      .toMatchObject({ selected: 'opus', label: 'Opus 5.5', efforts: [], speeds: [] })
+    // 没传 --model：等同列表里的默认项。
+    expect(terminalModelChoices(models, undefined, true, undefined, { ...capabilities, launchModel: 'default' }))
+      .toMatchObject({ selected: 'default', efforts: [], speeds: [] })
+    // 上报到来后以上报为准。
+    expect(terminalModelChoices(models, 'opus', true, undefined, { ...capabilities, launchModel: 'default' }))
+      .toMatchObject({ selected: 'opus', efforts: [{ value: 'low' }, { value: 'high' }] })
+    // 隐藏的模型仍不显示。
+    expect(terminalModelChoices(models, undefined, true, ['opus'], { ...capabilities, launchModel: 'opus' }))
+      .toMatchObject({ selected: undefined, label: '模型' })
+    // 列表还没加载时无法解析默认项，保持占位。
+    expect(terminalModelChoices([], undefined, true, undefined, { ...capabilities, launchModel: 'default' }))
+      .toMatchObject({ selected: undefined, label: '模型' })
+  })
   it('模型列表未加载时按钮显示简短名称，提示保留完整 ID', () => {
     expect(terminalModelChoices([], 'claude-opus-5-5', true, undefined, capabilities))
       .toMatchObject({ label: 'Opus 5.5', tooltip: 'claude-opus-5-5' })

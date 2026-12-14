@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ScheduleInput, ScheduleRun, ScheduleSummary } from '@qn/protocol'
+import { SCHEDULE_WARMUP_PROMPT, type ScheduleInput, type ScheduleRun, type ScheduleSummary } from '@qn/protocol'
 import type { ScheduledExecution } from './runner'
 import { ScheduleService } from './service'
 
@@ -152,7 +152,8 @@ describe('目标机定时任务', () => {
     const foreign = create({ cwd: other, name: 'Other project' })
     expect(list().map(({ id }) => id)).toEqual([own.id])
     expect((service.request('schedule.list', {}) as ScheduleSummary[]).map(({ id }) => id)).toEqual([own.id, foreign.id])
-    expect(service.request('schedule.capabilities', {})).toEqual({ continueThread: true, listAll: true, skills: true })
+    expect(service.request('schedule.capabilities', {}))
+      .toEqual({ continueThread: true, listAll: true, skills: true, warmup: true, autoResetCredit: true })
   })
 
   it('重启后保留提示词引用的技能，编辑删除标记后清除引用', () => {
@@ -193,4 +194,43 @@ describe('目标机定时任务', () => {
     ])
   })
 
+
+  it('预热任务固定提示词和默认档位，不继续已有对话', () => {
+    const task = create({ kind: 'warmup', prompt: '随便写的提示词', threadId: 'thread-1', access: 'fullAccess', model: 'gpt-5' })
+    expect(task).toMatchObject({ kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT, access: 'default', model: null })
+    expect(task.threadId).toBeUndefined()
+    // pi 没有官方额度接口，预热退回提示词任务。
+    expect(create({ name: 'pi 预热', kind: 'warmup', agent: 'pi', piAcknowledged: true, prompt: 'hi' }))
+      .toMatchObject({ kind: 'prompt', prompt: 'hi' })
+  })
+
+  it('自动使用重置卡需要确认，同一窗口只兑换一次，兑换后重跑本次触发', async () => {
+    expect(() => create({ autoRedeemResetCredit: true })).toThrow()
+    // Claude 没有重置卡，忽略该选项。
+    expect(create({ name: 'Claude', agent: 'claude', enabled: false, autoRedeemResetCredit: true, resetCreditAcknowledged: true })
+      .autoRedeemResetCredit).toBeUndefined()
+    const task = create({ autoRedeemResetCredit: true, resetCreditAcknowledged: true })
+    expect(task.autoRedeemResetCredit).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(running!.taskId).toBe(task.id)
+    expect(running!.redeemResetCredit!()).toBe(true)
+    expect(running!.redeemResetCredit!()).toBe(false)
+    running!.update({ status: 'rateLimited', redeemedResetCredit: true })
+    const updated = list().find(({ id }) => id === task.id)!
+    expect(updated).toMatchObject({ rateLimitedUntil: null, requiresManualResume: false })
+    expect(updated.nextRunAt).toBe(Date.now() + 30_000)
+    expect(history(task.id)[0]).toMatchObject({ status: 'rateLimited', redeemedResetCredit: true })
+  })
+
+  it('旧存储没有任务类型时按提示词任务恢复', () => {
+    const task = create()
+    service.stop()
+    const file = path.join(cwd, 'schedules.json')
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    delete stored.tasks[0].kind
+    fs.writeFileSync(file, JSON.stringify(stored))
+    service = new ScheduleService(cwd, runner, vi.fn(), vi.fn())
+    expect(list()).toMatchObject([{ id: task.id, kind: 'prompt' }])
+  })
 })

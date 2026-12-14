@@ -76,6 +76,10 @@ export type TerminalTranscriptPage = {
   } | null
   /** 增量页中的唯一入队正文摘要。多条或无法识别时为 null，不进入聊天记录。 */
   enqueueDigest?: string | null
+  /** 入队正文开头的 CLI 图片占位（`[Image #N]`）个数。仅在唯一入队正文以图片开头时提供。 */
+  enqueueImages?: number
+  /** 去掉开头图片占位后的正文摘要；只有图片时为 null。与 enqueueImages 同时出现。 */
+  enqueueTextDigest?: string | null
   /** after 尚未读到文件尾，或末尾有未完成的行，不能作为投递核对起点。 */
   incompleteTail?: true
   /** 子任务独立于主会话向前推进。版本相同时省略快照，变化时整组替换。 */

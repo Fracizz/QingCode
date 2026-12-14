@@ -32,6 +32,7 @@ import { WelcomePane, type WelcomeActions } from '../../components/shell/Welcome
 import { SessionStatusBadge } from '../../components/shell/SessionStatusBadge'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
+import { useRevisionSlashDraft } from '../composer/useMessageRevision'
 import { call, on } from '../../lib/backend'
 import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from './TerminalLive'
 import { cn } from '../../lib/cn'
@@ -314,9 +315,10 @@ export function TerminalChatPane({
   // 只有原样恢复的草稿可以补发回车，快捷操作、切档和新消息仍要求空提示符。
   const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !attachments.length &&
     state?.resumeText !== undefined && state.resumeText === (annotations.length ? buildAnnotatedMessage(annotations, text) : text)
+  const revisionScope = JSON.stringify(['terminal', targetId, termId, sessionId])
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
-    scope: JSON.stringify(['terminal', targetId, termId, sessionId]),
+    scope: revisionScope,
     onSent: scrollToBottom, onTerminal: handleHere, onError: setActionError,
   })
   const messageOptions = useMemo(() => (item: ItemView) => ({
@@ -338,6 +340,7 @@ export function TerminalChatPane({
   const sideOwner = JSON.stringify([targetId, termId, sessionId])
   const canSide = sideChat && agent === 'claude' && !!fork
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
+  const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
   const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(), ...(draft ? { draft } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
   const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
@@ -358,7 +361,9 @@ export function TerminalChatPane({
   }
   const pending = attachmentsBlocking(attachments)
   const slashDraft = text.trimStart().startsWith('/') && !attachments.length && !annotations.length
-  const loadSkills = visible && ready && slashDraft && !state?.sending
+  // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
+  const revisionSlash = useRevisionSlashDraft(revisionScope)
+  const loadSkills = visible && ready && (slashDraft || revisionSlash) && !state?.sending
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, targetId, termId, sessionId, cwd, screen])
@@ -370,6 +375,13 @@ export function TerminalChatPane({
   const canStash = connected && state?.canStashPrompt && !state.sending && !state.blocked && !state.working &&
     !slashDraft && !unsupported
   const canCommand = writable && !state?.working
+  // CLI 画在输入框下方的原生提示，排在目标状态之前，与终端里的位置一致。
+  const hints = state?.inputHints?.length ? state.inputHints.join(' · ') : null
+  // 紧凑侧聊没有底栏，提示改和其他说明一起显示在输入框上方。
+  const footer = !compact && (hints || status) ? <>
+    {hints && <span className="min-w-0 truncate" title={hints}>{hints}</span>}
+    {status}
+  </> : undefined
   const compactBlocked = state?.working || state?.sending || state?.queueBusy || state?.queueItems?.length || state?.queued?.length
     ? t('请先等待当前操作结束') : !writable ? t('请到终端检查提示或未发送的输入。') : null
   const slashItems: SlashItem[] = [
@@ -571,12 +583,14 @@ export function TerminalChatPane({
 
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
   const pendingCard = decision && { key: decision.revision, label: decision.kind === 'question' ? t('待回答') : t('待审批') }
-  const live = ready && <TerminalLive state={state} onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
+  const live = ready && <TerminalLive state={state} startedAtMs={state?.workingSince}
+    onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>
+    onTerminal={onShowTerminal}><TurnProgress startedAtMs={state?.workingSince} /></TerminalLive>
   const tools = visible && <>
-    {canSide && <IconButton size="sm" label={sideOpen ? t('收起侧边对话') : t('开启侧边对话')} aria-pressed={sideOpen}
-      onClick={() => useTerminalSideChats.getState().toggle(sideOwner, sideRequest())}>
+    {/* 与主聊一致：默认不占顶栏，从「对话操作」开启；侧聊已收起时才显示展开按钮，可见时由侧聊顶栏收起。 */}
+    {canSide && sideExists && !sideOpen && <IconButton size="sm" label={t('展开侧边对话')} tooltipSide="bottom" aria-expanded={false}
+      onClick={() => void useTerminalSideChats.getState().open(sideOwner, sideRequest())}>
       <PanelRightOpen size={14} aria-hidden />
     </IconButton>}
     {!compact && state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
@@ -584,7 +598,8 @@ export function TerminalChatPane({
       Markdown={ReplyMarkdown} renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />}
   </>
   const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle}
-    fork={compact && state?.history?.hasUser ? fork : undefined} rewind={compact ? history.rewind : undefined} />
+    fork={compact && state?.history?.hasUser ? fork : undefined} rewind={compact ? history.rewind : undefined}
+    side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
     : state?.working || submittingId ? 'running'
@@ -716,7 +731,7 @@ export function TerminalChatPane({
               </ContextUsagePopover>
             )}
           </>}
-          footer={status}
+          footer={footer}
         />}>
         <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}>
           <div className={cn('mx-auto space-y-1', width)}>
@@ -726,6 +741,7 @@ export function TerminalChatPane({
             )} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
             {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
+            {compact && hints && <p className="break-words text-ui-xs text-qn-muted">{hints}</p>}
             {state?.notice && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
               <span className="whitespace-pre-wrap break-words">{state.notice}</span>
               {!state.error && !state.writable && !state.blocked && !unsupported &&
@@ -745,6 +761,7 @@ export function TerminalChatPane({
             <div className="py-1.5 empty:hidden">
               <TerminalQueue state={state} controller={controller} editor={queueEdit} draft={text}
                 hasAttachments={!!attachments.length || !!annotations.length} disabled={!connected}
+                sideContinue={canSide ? (value) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(value)) : undefined}
                 setDraft={(value) => {
                   setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
                   textarea.current?.focus()

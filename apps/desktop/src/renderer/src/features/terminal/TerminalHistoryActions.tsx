@@ -1,5 +1,5 @@
 import {
-  isTerminalLiveText, t, type ItemView, type TerminalChatController, type TerminalChatState,
+  isTerminalChatSkill, isTerminalLiveText, t, type ItemView, type TerminalChatController, type TerminalChatState,
 } from '@qn/codex-client'
 import { GitBranch, History, RotateCcw, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -30,7 +30,8 @@ export function useTerminalHistory(options: HistoryOptions) {
       const { controller, pending, onError } = latest.current
       const current = controller.current
       if (!writable || !current || pending.current || document.hidden) return false
-      if (action === 'edit' && !isTerminalLiveText(text)) {
+      // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加单行参数。其余命令仍只能从输入框发起。
+      if (action === 'edit' && !isTerminalLiveText(text) && !isTerminalChatSkill(text, latest.current.state?.skills)) {
         onError(t('请在聊天输入框中单独发送命令或技能。'))
         return false
       }
@@ -87,7 +88,7 @@ export function useTerminalHistory(options: HistoryOptions) {
       continueAction,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
-  }, [history, scope, writable, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending])
+  }, [history, scope, writable, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending, state?.skills])
 }
 
 export function TerminalHistoryActions({ fork, rewind, registerBackHandler }: {

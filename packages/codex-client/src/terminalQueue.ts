@@ -25,9 +25,11 @@ function queueMessage(items: readonly TerminalQueueItem[]) {
   return { images, text: appendImageNote(body, images.map((file) => basename(file))) }
 }
 
-export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert') {
-  if (item.images.length && mode === 'insert' && !item.text.trim()) return true
-  return (mode === 'insert' || !item.images.length) && isTerminalLiveText(queueMessage([item]).text)
+/** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。 */
+export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert', steerImages = false) {
+  const images = mode === 'insert' || steerImages
+  if (item.images.length && images && !item.text.trim()) return true
+  return (images || !item.images.length) && isTerminalLiveText(queueMessage([item]).text)
 }
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
@@ -181,9 +183,9 @@ export class ChatQueue {
     return !!this.items[index] && this.replace(this.items.filter((_, i) => i !== index), this.version, this.scheduledTurn)
   }
 
-  sendItem(index: number, version: string, mode: 'steer' | 'insert', submit: Submit) {
+  sendItem(index: number, version: string, mode: 'steer' | 'insert', submit: Submit, steerImages = false) {
     const item = this.items[index]
-    if (!item || version !== this.version || !this.canDeliverItem || !canSendTerminalQueueItem(item, mode)) return false
+    if (!item || version !== this.version || !this.canDeliverItem || !canSendTerminalQueueItem(item, mode, steerImages)) return false
     return this.send(submit, undefined, index, mode)
   }
 

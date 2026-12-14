@@ -1,9 +1,9 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentKind } from '@qn/protocol'
+import { SCHEDULE_WARMUP_PROMPT, type AgentKind } from '@qn/protocol'
 import type { AgentHost } from '../agentHost'
-import { ScheduleRunner } from './runner'
+import { ScheduleRunner, warmupWindows, type ScheduledExecution } from './runner'
 
 const agents = ['codex', 'claude', 'pi'] as const
 const project = realpathSync.native(process.cwd())
@@ -27,14 +27,22 @@ function setup(agent: AgentKind, sandbox = 'readOnly', existing = { cwd: project
       runner.receiveResponse(agent, { id: msg.id, result: { turn: { id: turnId, status: 'inProgress' } } })
     } else if (msg.method === 'turn/interrupt') {
       runner.receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'interrupted' } } })
+    } else if (msg.method === 'account/rateLimits/read' || msg.method === 'qingcode/claude/quota/read') {
+      runner.receiveResponse(agent, { id: msg.id, result: { rateLimits: {
+        primary: { usedPercent: 3, resetsAt: 1_800_018_000, windowDurationMins: 300 },
+        secondary: { usedPercent: 41, resetsAt: 1_800_500_000, windowDurationMins: 10_080 },
+      } } })
+    } else if (msg.method === 'account/rateLimitResetCredit/consume') {
+      runner.receiveResponse(agent, { id: msg.id, result: { outcome: 'reset' } })
     }
   })
   const host = { open, handleClientMessage: send, detach: vi.fn() } as unknown as AgentHost
   const runner = new ScheduleRunner({ codex: host, claude: host, pi: host })
   return {
     runner, update, open, send, threadId, turnId, host,
-    start: (continueThreadId?: string) => runner.start({
-      taskId: 'task', agent, cwd: continueThreadId ? project : '/project', continueThreadId, prompt: 'Hello', runtime: {}, update,
+    start: (continueThreadId?: string, patch?: Partial<ScheduledExecution>) => runner.start({
+      taskId: 'task', agent, cwd: continueThreadId ? project : '/project', continueThreadId, prompt: 'Hello',
+      runtime: {}, update, ...patch,
     }),
   }
 }
@@ -196,6 +204,87 @@ describe('定时会话执行器', () => {
     await vi.advanceTimersByTimeAsync(15_000)
     expect(runner.busy).toBe(false)
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it.each(['codex', 'claude'] as const)('%s 预热用临时对话发最小提示词，并记录读到的窗口', async (agent) => {
+    const { runner, update, send, start, threadId, turnId } = setup(agent)
+    start(undefined, { kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[0]?.[1]).toMatchObject({ method: 'thread/start', params: { ephemeral: true } })
+    expect(send.mock.calls[1]?.[1].params).toMatchObject({ input: [{ type: 'text', text: SCHEDULE_WARMUP_PROMPT }] })
+
+    runner.receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+    await vi.waitFor(() => expect(update).toHaveBeenCalled())
+    // 轮次已经启动窗口，收尾时补读一次额度写进运行记录。
+    expect(send.mock.calls[2]?.[1].method).toBe(agent === 'claude' ? 'qingcode/claude/quota/read' : 'account/rateLimits/read')
+    expect(update).toHaveBeenLastCalledWith({
+      status: 'succeeded', threadId, reason: undefined, kind: 'warmup',
+      warmup: {
+        primary: { usedPercent: 3, resetsAt: 1_800_018_000, windowDurationMins: 300 },
+        secondary: { usedPercent: 41, resetsAt: 1_800_500_000, windowDurationMins: 10_080 },
+      },
+    }, undefined)
+  })
+
+  it('预热已经收到额度推送时不再补读', async () => {
+    const { runner, update, send, start, threadId, turnId } = setup('codex')
+    start(undefined, { kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    runner.receive('codex', { method: 'account/rateLimits/updated', params: { rateLimits: {
+      primary: { usedPercent: 1, resetsAt: 1_800_000_000, windowDurationMins: 300 },
+    } } })
+    runner.receive('codex', { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+    await vi.waitFor(() => expect(update).toHaveBeenCalled())
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+      status: 'succeeded', kind: 'warmup',
+      warmup: { primary: { usedPercent: 1, resetsAt: 1_800_000_000, windowDurationMins: 300 }, secondary: null },
+    }), undefined)
+  })
+
+  it('额度耗尽且已授权时用掉一张重置卡，不上报重置时间', async () => {
+    const redeemResetCredit = vi.fn(() => true)
+    const { runner, update, send, start, threadId } = setup('codex')
+    start(undefined, { redeemResetCredit })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    runner.receive('codex', { method: 'account/rateLimits/updated', params: { rateLimits: {
+      rateLimitReachedType: 'rate_limit_reached',
+      primary: { usedPercent: 100, resetsAt: Math.floor(Date.now() / 1000) + 3600, windowDurationMins: 300 },
+    } } })
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'rateLimited' }), undefined))
+    expect(redeemResetCredit).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls.map(([, msg]) => msg.method)).toContain('account/rateLimitResetCredit/consume')
+    expect(update).toHaveBeenLastCalledWith(
+      { status: 'rateLimited', threadId, reason: 'resetCreditRedeemed', redeemedResetCredit: true }, undefined)
+  })
+
+  it('没有可用重置卡时按普通限额收尾', async () => {
+    const { runner, update, send, start, threadId } = setup('codex')
+    const respond = send.getMockImplementation()!
+    send.mockImplementation((client, msg) => {
+      if (msg.method === 'account/rateLimitResetCredit/consume') {
+        runner.receiveResponse('codex', { id: msg.id, result: { outcome: 'noCredit' } })
+      } else respond(client, msg)
+    })
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600
+    start(undefined, { redeemResetCredit: () => true })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    runner.receive('codex', { method: 'account/rateLimits/updated', params: { rateLimits: {
+      rateLimitReachedType: 'rate_limit_reached',
+      primary: { usedPercent: 100, resetsAt, windowDurationMins: 300 },
+    } } })
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'rateLimited' }), resetsAt * 1000))
+    expect(update).toHaveBeenLastCalledWith(
+      { status: 'rateLimited', threadId, reason: 'resetCreditUnavailable' }, resetsAt * 1000)
+  })
+
+  it('额度窗口解析兼容读取响应与推送快照', () => {
+    expect(warmupWindows({ rateLimitsByLimitId: { codex: { primary: { usedPercent: 5 } } } }))
+      .toEqual({ primary: { usedPercent: 5, resetsAt: null, windowDurationMins: null }, secondary: null })
+    expect(warmupWindows({ secondary: { usedPercent: 10, resetsAt: 1, windowDurationMins: 10_080 } }))
+      .toEqual({ primary: null, secondary: { usedPercent: 10, resetsAt: 1, windowDurationMins: 10_080 } })
+    expect(warmupWindows({ rateLimits: { primary: { resetsAt: 1 }, secondary: null } })).toBeUndefined()
+    expect(warmupWindows(null)).toBeUndefined()
   })
 
   it('超时后只发送一次对本轮的中断', async () => {

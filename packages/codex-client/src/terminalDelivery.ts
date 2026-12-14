@@ -64,8 +64,16 @@ export class TerminalDeliveryCheck {
     this.cursor = page.after
     // 引导可在本轮内被消费，不一定产生新一轮的提交 Hook。只确认 CLI 入队，不宣称已回答。
     if (this.steering && page.enqueueDigest !== undefined) {
-      this.outcome = !page.enqueueDigest || page.after === after || !this.digest ? 'unknown'
-        : page.enqueueDigest === this.digest ? 'queued' : 'mismatch'
+      if (!page.enqueueDigest || page.after === after) this.outcome = 'unknown'
+      else if (this.images) {
+        // 带图引导：CLI 把开头的图片换成递增序号的占位，按张数和其后的正文核对。纯图片时正文必须为空。
+        const text = this.expected ? this.digest : null
+        this.outcome = page.enqueueImages === undefined ? 'mismatch'
+          : this.expected && !this.digest ? 'unknown'
+          : page.enqueueImages === this.images && page.enqueueTextDigest === text ? 'queued' : 'mismatch'
+      } else {
+        this.outcome = !this.digest ? 'unknown' : page.enqueueDigest === this.digest ? 'queued' : 'mismatch'
+      }
       return
     }
     const users = page.entries.filter((entry): entry is UserEntry => entry.kind === 'user' && (this.steering || !entry.steering))

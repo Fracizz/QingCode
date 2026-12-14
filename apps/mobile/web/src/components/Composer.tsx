@@ -555,6 +555,10 @@ export function Composer({
         </div>
       )}
       {terminal && !commandMatches.length && !imeActive && terminal.commandNotice}
+      {/* CLI 画在输入框下方的原生提示，位置与终端一致。 */}
+      {terminal && !commandMatches.length && !imeActive && !!terminal.state?.inputHints?.length && (
+        <p className="px-4 pt-1 text-xs text-qn-muted">{terminal.state.inputHints.join(' · ')}</p>
+      )}
       {suggestions.menu && <div className="absolute inset-x-3 bottom-full z-10">{suggestions.menu}</div>}
       {commandMatches.length > 0 && (
         <div ref={commandList} role="group" aria-label={t('对话命令')}

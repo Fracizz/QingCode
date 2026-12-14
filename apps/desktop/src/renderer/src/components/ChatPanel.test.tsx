@@ -1682,7 +1682,9 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
   const expectProgress = (...messages: string[]) => {
     for (const selector of ['main', 'aside[aria-label="侧边对话"]']) {
       const rows = host.querySelector(selector)!.querySelectorAll('.qn-message-activity')
-      const progress = Array.from(rows, (row) => row.textContent).filter((text) => text?.endsWith('…'))
+      // 进度行末尾会接本轮已用时（「正在处理… · 3s」），比对文案时去掉这段。
+      const progress = Array.from(rows, (row) => row.textContent?.replace(/ · \d+[hms].*$/u, ''))
+        .filter((text) => text?.endsWith('…'))
       expect(progress, selector).toEqual(messages)
     }
   }

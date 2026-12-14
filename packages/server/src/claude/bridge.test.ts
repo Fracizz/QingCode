@@ -266,6 +266,43 @@ it('Claude 存储路径优先使用会话 Hook，重启后仍能定位文件名�
   }
 })
 
+it('历史文件未变化时复用上一次读到的消息，文件变化后重新整份读取', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-history-cache-'))
+  const profile = path.join(root, 'profile')
+  const project = path.join(profile, 'projects', '-work')
+  const id = '00000000-0000-4000-8000-0000000000aa'
+  const transcript = path.join(project, `${id}.jsonl`)
+  const messages = vi.fn(async () => [
+    { message: { id: 'm1', role: 'user', content: [{ type: 'text', text: '历史问题' }] } },
+    { message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: '历史回答' }] } },
+  ])
+  const sessionReader = () => ({
+    listSessions: async () => [{ sessionId: id, cwd: '/work' }],
+    getSessionInfo: async (sessionId: string) => ({ sessionId, cwd: '/work' }),
+    getSessionMessages: messages,
+  })
+  const h = harness({ stateDir: root, sessionReader })
+  const read = async (requestId: string) => {
+    request(h, requestId, 'thread/read', { threadId: id, includeTurns: true })
+    return response(h, requestId)
+  }
+  try {
+    mkdirSync(project, { recursive: true })
+    writeFileSync(transcript, '{"a":1}\n')
+    await h.bridge.open({ claudeConfigDir: profile })
+    expect((await read('first')).result).toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+    expect(messages).toHaveBeenCalledTimes(1)
+    expect((await read('again')).result).toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+    expect(messages).toHaveBeenCalledTimes(1)
+    writeFileSync(transcript, '{"a":1}\n{"b":2}\n')
+    await read('changed')
+    expect(messages).toHaveBeenCalledTimes(2)
+  } finally {
+    h.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 it('Claude 历史只匹配当前配置的普通会话文件，重复文件和临时对话没有可用路径', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-transcript-lookup-'))
   const profile = path.join(root, 'current')

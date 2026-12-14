@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { t } from '@qn/codex-client'
 import {
-  defaultScheduleAccess, formatScheduleSkillTokens, scheduleAccessModes, scheduleSkillsInPrompt,
-  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleSkill, type ScheduleSummary,
+  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleKind, scheduleAccessModes, scheduleKinds,
+  scheduleSkillsInPrompt, supportsAutoResetCredit, SCHEDULE_WARMUP_PROMPT,
+  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleKind,
+  type ScheduleSkill, type ScheduleSummary,
 } from '@qn/protocol'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
@@ -13,7 +15,9 @@ import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { useSettings } from '../settings/settingsStore'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { AccessModeIcon } from '../access/accessIcons'
-import { accessHint, accessLabels, AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
+import {
+  accessHint, accessLabels, AGENTS, formatTime, kindHint, kindLabels, scheduleCall, scheduleError, type ScheduleProject,
+} from './scheduleApi'
 import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
 import { SchedulePrompt } from './SchedulePrompt'
@@ -34,7 +38,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   onSave: (project: ScheduleProject, input: ScheduleInput) => Promise<void>
 }) {
   const [name, setName] = useState(task?.name ?? '')
-  const [prompt, setPrompt] = useState(() => formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
+  // 预热任务存的是固定提示词，切回提示词任务时不该把它带进输入框。
+  const [prompt, setPrompt] = useState(() => task?.kind === 'warmup'
+    ? '' : formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
   const [pickedSkills, setPickedSkills] = useState<ScheduleSkill[]>(task?.skills ?? [])
   const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
   const project = projects.find(({ id }) => id === projectId)
@@ -45,6 +51,14 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     value, label: AGENTS[value], disabled: settings?.[value]?.enabled === false,
   }))
   const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
+  const [kindChoice, setKindChoice] = useState<ScheduleKind>(task?.kind ?? 'prompt')
+  // 切到没有额度窗口的 Agent 后回到提示词任务。
+  const kind = parseScheduleKind(agent, kindChoice)
+  const warmup = kind === 'warmup'
+  const kinds = scheduleKinds(agent)
+  const [autoRedeem, setAutoRedeem] = useState(task?.autoRedeemResetCredit === true)
+  const [resetCreditAcknowledged, setResetCreditAcknowledged] = useState(false)
+  const redeemable = supportsAutoResetCredit(agent)
   const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
   const [threadId, setThreadId] = useState(task?.threadId ?? '')
   const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
@@ -83,9 +97,10 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     if (!name.trim()) return t('请填写任务名称。')
     if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
     if (agent === 'pi' && !piAcknowledged) return t('请确认 Pi 的工具执行权限')
-    if (access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
-    if (continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
-    if (!prompt.trim()) return t('请填写每次运行时要发送的提示词。')
+    if (!warmup && access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
+    if (redeemable && autoRedeem && !resetCreditAcknowledged) return t('请确认额度耗尽时自动使用重置卡')
+    if (!warmup && continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
+    if (!warmup && !prompt.trim()) return t('请填写每次运行时要发送的提示词。')
     if (!cadence.time) return t('请填写运行时间。')
     if (!validTime) return t('请以 HH:MM 格式填写运行时间。')
     if (!cadence.timeZone) return t('请填写时区。')
@@ -131,10 +146,15 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     setError('')
     try {
       await onSave(project, {
-        id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null,
-        skills: scheduleSkillsInPrompt(prompt, pickedSkills),
-        cadence, enabled, access, model: model || null, effort: model && effort ? effort : null,
+        id: task?.id, cwd, name, agent, kind,
+        // 预热的提示词、对话、技能与模型都由目标机按最小开销固定。
+        prompt: warmup ? SCHEDULE_WARMUP_PROMPT : prompt,
+        threadId: warmup || !continuing ? null : threadId,
+        skills: warmup ? [] : scheduleSkillsInPrompt(prompt, pickedSkills),
+        cadence, enabled, access,
+        model: warmup ? null : model || null, effort: warmup ? null : model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
+        ...(redeemable ? { autoRedeemResetCredit: autoRedeem, resetCreditAcknowledged } : {}),
       })
     } catch (err) {
       setError(scheduleError(err))
@@ -180,13 +200,21 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           onValueChange={(value) => {
             setAgent(value as AgentKind); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
             setPiAcknowledged(false); setFullAccessAcknowledged(false)
+            setAutoRedeem(false); setResetCreditAcknowledged(false)
           }}
           options={agents} />
         {/* 有权限档位的 Agent 由下方「权限」说明；这里只提示没有档位的 pi。 */}
         {accessModes.length === 0 && <p className="text-qn-warn">{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</p>}
         {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      {kinds.length > 1 && <div className="space-y-1">
+        <span>{t('任务类型')}</span>
+        <Select aria-label={t('任务类型')} value={kind} className="w-full"
+          options={kinds.map((value) => ({ value, label: kindLabels[value] }))}
+          onValueChange={(value) => { setKindChoice(value as ScheduleKind); setFullAccessAcknowledged(false) }} />
+        <p className="text-qn-muted">{kindHint(agent, kind)}</p>
+      </div>}
+      {!warmup && <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <span>{t('模型')}</span>
           <Select aria-label={t('模型')} value={model} className="w-full"
@@ -217,8 +245,8 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
             ]}
             onValueChange={setEffort} />
         </div>
-      </div>
-      {accessModes.length > 0 && <div className="space-y-1">
+      </div>}
+      {!warmup && accessModes.length > 0 && <div className="space-y-1">
         <span>{t('权限')}</span>
         <Select aria-label={t('权限')} value={access} className="w-full"
           options={accessModes.map((mode) => ({
@@ -229,19 +257,30 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
         <p className={access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-muted'}>{accessHint(agent, access)}</p>
       </div>}
-      {access === 'fullAccess' && <Checkbox checked={fullAccessAcknowledged} onChange={setFullAccessAcknowledged}>
+      {!warmup && access === 'fullAccess' && <Checkbox checked={fullAccessAcknowledged} onChange={setFullAccessAcknowledged}>
         {t('我确认该任务每次运行都跳过审批，可访问本项目所在主机的文件、命令和网络')}
       </Checkbox>}
       {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
         {t('我确认允许 Pi 在此项目中按自身配置执行工具')}
       </Checkbox>}
-      <div className="space-y-1">
+      {redeemable && <div className="space-y-1">
+        <Checkbox checked={autoRedeem} onChange={(value) => { setAutoRedeem(value); setResetCreditAcknowledged(false) }}>
+          {t('额度耗尽时自动使用一张 Codex 重置卡')}
+        </Checkbox>
+        <p className={autoRedeem ? 'text-qn-warn' : 'text-qn-muted'}>
+          {t('同一个五小时窗口最多用掉一张卡；卡用完后任务按原来的限额规则暂停。')}
+        </p>
+      </div>}
+      {redeemable && autoRedeem && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
+        {t('我确认该任务无人值守时可以动用我账号里的重置卡')}
+      </Checkbox>}
+      {!warmup && <div className="space-y-1">
         <span>{t('对话方式')}</span>
         <Select aria-label={t('对话方式')} value={conversationMode} className="w-full"
           options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
           onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
-      </div>
-      {continuing && project && <div className="space-y-1">
+      </div>}
+      {!warmup && continuing && project && <div className="space-y-1">
         <span>{t('选择对话')}</span>
         <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
           className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
@@ -255,9 +294,11 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           ? <p className="text-qn-warn">{t('所选对话已不可用，请重新选择。')}</p>
           : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
       </div>}
-      <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
-        value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
-        onPick={(skill) => setPickedSkills((current) => [...current.filter(({ name }) => name !== skill.name), skill])} />
+      {warmup
+        ? <p className="text-qn-muted">{t('预热每次都新建一个临时对话，只发一句最短的提示词，不读写项目文件。')}</p>
+        : <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
+          value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
+          onPick={(skill) => setPickedSkills((current) => [...current.filter(({ name }) => name !== skill.name), skill])} />}
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <span>{t('频率')}</span>
@@ -279,7 +320,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
       {preview.length > 0 && <p className="text-ui-sm text-qn-muted">
         {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
       </p>}
-      <Checkbox checked={enabled} onChange={setEnabled}>{t('启用后，目标机将自动发送这段提示词')}</Checkbox>
+      <Checkbox checked={enabled} onChange={setEnabled}>
+        {warmup ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')}
+      </Checkbox>
     </form>
   </Modal>
 }

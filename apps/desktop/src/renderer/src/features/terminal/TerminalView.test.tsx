@@ -1143,6 +1143,34 @@ it('双窗复用原终端，按焦点接收引用，调整大小和前往终端�
   }
 })
 
+it.each([false, true])('CLI 原生提示在输入框附近显示（紧凑侧聊 %s）', async (compact) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'input-hints', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [{ kind: 'user', id: 'u', text: '问题' }], inputHints: ['※ Tip: 用 /memory 编辑 CLAUDE.md'],
+    loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: true,
+    error: null, notice: null,
+  }
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), dispose: vi.fn() }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={() => {}} compact={compact} />
+    </TooltipProvider>))
+    expect(host.textContent).toContain('※ Tip: 用 /memory 编辑 CLAUDE.md')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
 it('终端历史编辑和继续保留输入框，回退只打开菜单，分支从当前会话新建', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -1532,6 +1560,64 @@ it('终端聊天长记录按主聊窗口翻页，阅读旧页时可定位到最�
     expect(respond).not.toHaveBeenCalled()
     await press('提交回答')
     expect(respond).toHaveBeenCalledExactlyOnceWith(state.decision, 'second')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 CLI 回退菜单', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'history-skill', cwd: '/work', shell: '/bin/sh', args: [], pid: 5,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [{ kind: 'user', id: 'u', text: '/commit-push all' }], rewindPicker: true,
+    history: { hasUser: true, editable: new Set(['u']) },
+    skills: [{ name: 'commit-push', description: '提交并推送', scope: 'user' }],
+    loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: true,
+    error: null, notice: null,
+  }
+  const send = vi.fn().mockResolvedValue(true)
+  const onHandleHere = vi.fn()
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
+    start: () => receive(state), send, dispose: vi.fn(), loadSkills: vi.fn().mockResolvedValue(undefined),
+  }))
+  const bubble = (label: string) => host.querySelector<HTMLButtonElement>(`[data-chat-item="u"] button[aria-label="${label}"]`)
+  const press = (label: string) => act(() => [...document.querySelectorAll('button')]
+    .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)!.click())
+  const type = (field: HTMLTextAreaElement, text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const edit = () => host.querySelector<HTMLTextAreaElement>('[aria-label="编辑已发送的消息"]')
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} onHandleHere={onHandleHere} />
+    </TooltipProvider>))
+    // 与主聊同位置的回退入口：终端没有按轮回滚，点开的是 CLI 自己的回退菜单。
+    expect(bubble('打开回退菜单')).not.toBeNull()
+    await act(() => bubble('打开回退菜单')!.click())
+    expect(send).toHaveBeenLastCalledWith('/rewind')
+    expect(onHandleHere).toHaveBeenCalledOnce()
+    send.mockClear()
+    await press('编辑消息')
+    expect(edit()?.value).toBe('/commit-push all')
+    // 技能不在当前 PTY 的列表里就仍然拒绝，避免把任意命令包装成技能发出去。
+    await type(edit()!, '/deploy prod')
+    await press('重新发送')
+    expect(send).not.toHaveBeenCalled()
+    await type(edit()!, '/commit-push all 再打包')
+    await press('重新发送')
+    expect(send).toHaveBeenLastCalledWith('/commit-push all 再打包', undefined, expect.any(Function))
+    expect(edit()).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

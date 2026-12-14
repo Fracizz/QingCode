@@ -2,6 +2,7 @@ import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from '..
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue, useTerminalQueueEdit } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
+import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
@@ -176,9 +177,10 @@ export function TerminalChat({
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
   const queueEdit = useTerminalQueueEdit(state, controller, queueDisabled)
+  const revisionScope = JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId])
   const history = useTerminalHistory({
     state, controller, pending: actionPending, enabled: canInput && !uploading,
-    scope: JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId]),
+    scope: revisionScope,
     onSent: jumpToLatest, onTerminal: onInline, onError: setActionError,
   })
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
@@ -188,7 +190,9 @@ export function TerminalChat({
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   const message = joinDraftQuotes(draft.annotations ?? [], draft.text, [])
   const slashDraft = message.trimStart().startsWith('/') && !draft.images.length
-  const loadSkills = visible && ready && slashDraft && !state?.sending
+  // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
+  const revisionSlash = useRevisionSlashDraft(revisionScope)
+  const loadSkills = visible && ready && (slashDraft || revisionSlash) && !state?.sending
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, desktopId, id, targetId, termId, sessionId, info.agentCwd, readScreen])
@@ -349,10 +353,11 @@ export function TerminalChat({
           }}>
           {visible && ready && waitingForNewChat && <Loading text={t('新建等待中')} />}
           {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
-          {ready && lastVisible === timeline.length && <TerminalLive mobile state={state} onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
+          {ready && lastVisible === timeline.length && <TerminalLive mobile state={state} startedAtMs={state?.workingSince}
+            onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
             onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
             onTerminal={onTerminal}>
-            {progress && <ReplyProgress text={progress} />}
+            {progress && <ReplyProgress text={progress} startedAtMs={state?.workingSince} />}
           </TerminalLive>}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
@@ -421,7 +426,7 @@ export function TerminalChat({
               fullAccessAvailable={state?.fullAccessAvailable} disabled={!canCommand}
               onChange={setPermissionMode} />
             <ModelPicker targetId={targetId} agent="claude" terminal={{
-              model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
+              model: state?.model, launchModel: state?.launchModel, modelIds: !!state?.modelIds, effort: state?.effort,
               effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
               fastMode: state?.fastMode, fastModeCommand: state?.fastModeCommand,
               // 运行中仍可打开弹层查看当前设置，说明本轮结束后才能切换，避免按钮无反应。

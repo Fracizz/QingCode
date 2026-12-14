@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import {
   classifyJsonRpc, defaultScheduleAccess, formatScheduleSkillTokens, scheduleSkillsInPrompt,
-  type AgentKind, type JsonRpcId, type ScheduleAccessMode, type ScheduleRun, type ScheduleRuntime, type ScheduleSkill,
+  type AgentKind, type JsonRpcId, type ScheduleAccessMode, type ScheduleKind, type ScheduleQuotaWindow,
+  type ScheduleRun, type ScheduleRuntime, type ScheduleSkill, type ScheduleWarmupResult,
 } from '@qn/protocol'
 import type { TurnStartParams } from '../../../../vendor/codex-protocol/ts/v2/TurnStartParams'
 import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/ThreadStartParams'
@@ -20,10 +22,12 @@ const CONFLICTING_METHODS = new Set([
 ])
 
 type Json = Record<string, unknown>
-type RunUpdate = Pick<ScheduleRun, 'status' | 'reason' | 'threadId'>
+type RunUpdate = Pick<ScheduleRun, 'status' | 'reason' | 'threadId' | 'kind' | 'warmup' | 'redeemedResetCredit'>
 export type ScheduledExecution = {
   taskId: string
   agent: AgentKind
+  /** 省略时按提示词任务运行；warmup 只发最小提示词，用临时对话启动额度窗口。 */
+  kind?: ScheduleKind
   cwd: string
   continueThreadId?: string
   prompt: string
@@ -34,6 +38,11 @@ export type ScheduledExecution = {
   /** 模型与思考程度；为空时跟随 Agent 自身配置。 */
   model?: string | null
   effort?: string | null
+  /**
+   * 任务开启「额度耗尽时自动使用重置卡」后由服务提供。
+   * 返回 false 表示这个额度窗口已经兑换过，本次不再用卡。
+   */
+  redeemResetCredit?: () => boolean
   update: (patch: RunUpdate, resetAt?: number | null) => boolean
 }
 
@@ -45,6 +54,13 @@ type Active = ScheduledExecution & {
   uncertain?: boolean
   sending?: boolean
   resetAt?: number | null
+  /** 预热期间读到的额度窗口，推送与主动读取共用。 */
+  quota?: ScheduleWarmupResult
+  /** 已（乐观地）用掉一张重置卡；回包确认失败时改记 redeemFailed。 */
+  redeemed?: true
+  redeemFailed?: true
+  /** 兑换请求在途，限额收尾前先等它回包。 */
+  redeem?: Promise<void>
   deadline?: ReturnType<typeof setTimeout>
   earlyEvents: Json[]
   waiting: Set<JsonRpcId>
@@ -127,8 +143,11 @@ export class ScheduleRunner {
     const params = asRecord(msg.params)
     if (msg.method === 'account/rateLimits/updated') {
       const snapshot = asRecord(params.rateLimits)
+      // 预热靠轮次中的推送就能拿到窗口，拿不到时再主动读一次。
+      active.quota = warmupWindows(snapshot) ?? active.quota
       if (snapshot.rateLimitReachedType || snapshot.spendControlReached === true) {
         active.resetAt = limitReset(snapshot)
+        this.startRedeem(active)
         this.requestStop(active, 'rateLimited')
       }
       return
@@ -239,7 +258,7 @@ export class ScheduleRunner {
   private async createThread(active: Active): Promise<string | undefined> {
     const access = accessOf(active)
     const params: ThreadStartParams = {
-      cwd: active.cwd, ephemeral: false,
+      cwd: active.cwd, ephemeral: active.kind === 'warmup',
       ...(active.agent === 'codex'
         ? {
           sandbox: codexThreadSandbox(access),
@@ -326,8 +345,8 @@ export class ScheduleRunner {
       clearTimeout(active.deadline)
       active.deadline = setTimeout(() => {
         active.uncertain = true
-        active.update({ status: active.stop === 'rateLimited' ? 'rateLimited' : 'interrupted',
-          threadId: active.threadId, reason: 'timeout' }, active.resetAt)
+        const status = active.stop === 'rateLimited' ? 'rateLimited' : 'interrupted'
+        active.update(this.runUpdate(active, status, 'timeout'), active.redeemed ? undefined : active.resetAt)
         this.releaseWhenIdle(active)
       }, INTERRUPT_TIMEOUT).unref()
     }
@@ -349,21 +368,92 @@ export class ScheduleRunner {
   }
 
   private completeTurn(active: Active, turn: Json): void {
-    if (active.stop === 'rateLimited' || isRateLimited(turn.error)) this.finish(active, 'rateLimited')
-    else if (active.stop) this.finish(active, 'interrupted', active.stop === 'timeout' ? 'timeout' : undefined)
-    else if (turn.status === 'completed') this.finish(active, 'succeeded')
-    else if (turn.status === 'interrupted') this.finish(active, 'interrupted')
+    if (active.stop === 'rateLimited' || isRateLimited(turn.error)) {
+      this.startRedeem(active)
+      this.finish(active, 'rateLimited')
+    } else if (active.stop) this.finish(active, 'interrupted', active.stop === 'timeout' ? 'timeout' : undefined)
+    else if (turn.status === 'completed') {
+      if (active.kind === 'warmup') void this.finishWarmup(active)
+      else this.finish(active, 'succeeded')
+    } else if (turn.status === 'interrupted') this.finish(active, 'interrupted')
     else this.finish(active, 'failed', 'turnFailed')
   }
 
-  private finish(active: Active, status: ScheduleRun['status'], reason?: ScheduleRun['reason']): void {
+  /**
+   * 预热的轮次已经启动了额度窗口，这里只补一次额度读取，把对齐到的窗口写进运行记录。
+   * 读不到额度不影响预热本身，运行仍记为成功。
+   */
+  private async finishWarmup(active: Active): Promise<void> {
+    if (active.quota) {
+      this.finish(active, 'succeeded', undefined, active.quota)
+      return
+    }
+    clearTimeout(active.deadline)
+    try {
+      // Claude 的读取只回缓存快照，Codex 直接读账号限额；两者都不改变账户状态。
+      const response = await this.request(active, active.agent === 'claude'
+        ? 'qingcode/claude/quota/read' : 'account/rateLimits/read', active.agent === 'claude' ? { mode: 'detail' } : {})
+      active.quota = warmupWindows(asRecord(response).rateLimits ?? response) ?? active.quota
+    } catch {
+      // 读不到额度时只少一行窗口说明。
+    }
     if (this.active !== active) return
+    this.finish(active, 'succeeded', active.quota ? undefined : 'quotaUnavailable', active.quota)
+  }
+
+  /**
+   * 额度耗尽且任务开启了自动兑换时，用掉一张 Codex 重置卡。
+   * 先乐观记下已用卡：回包确认失败再改记未用，避免兑换在途时收尾丢掉标记。
+   */
+  private startRedeem(active: Active): void {
+    if (active.agent !== 'codex' || active.redeem || active.redeemed || active.redeemFailed) return
+    if (!active.redeemResetCredit?.()) return
+    active.redeemed = true
+    active.redeem = this.request(active, 'account/rateLimitResetCredit/consume', { idempotencyKey: randomUUID() })
+      .then((response) => {
+        const { outcome } = asRecord(response)
+        if (outcome === 'reset' || outcome === 'alreadyRedeemed') return
+        active.redeemed = undefined
+        active.redeemFailed = true
+      }, () => {
+        // 结果未知时按已用卡处理：服务稍后重跑一次，仍限额就按正常限额暂停。
+      })
+  }
+
+  private finish(
+    active: Active, status: ScheduleRun['status'], reason?: ScheduleRun['reason'], warmup?: ScheduleWarmupResult,
+  ): void {
+    if (this.active !== active) return
+    // 兑换在途时先等回包，拿到确切结果再写运行记录。请求自带超时，不会一直挂着。
+    if (status === 'rateLimited' && active.redeem) {
+      const pending = active.redeem
+      active.redeem = undefined
+      void pending.then(() => this.finish(active, status, reason, warmup))
+      return
+    }
     clearTimeout(active.deadline)
     this.active = undefined
     this.hosts[active.agent].detach(CLIENT_ID)
     for (const receive of this.requests.values()) receive(new RequestError())
-    if (!active.uncertain) active.update({ status, threadId: active.threadId, reason }, active.resetAt)
+    // 用掉重置卡后额度已重置，不再上报重置时间，由服务安排重跑。
+    if (!active.uncertain) {
+      active.update(this.runUpdate(active, status, reason, warmup), active.redeemed ? undefined : active.resetAt)
+    }
     this.onWorkEnded?.()
+  }
+
+  /** 运行记录的补充字段：任务类型、预热读到的窗口与重置卡结果。 */
+  private runUpdate(
+    active: Active, status: ScheduleRun['status'], reason?: ScheduleRun['reason'], warmup?: ScheduleWarmupResult,
+  ): RunUpdate {
+    const redeemReason: ScheduleRun['reason'] | undefined = status !== 'rateLimited' ? undefined
+      : active.redeemed ? 'resetCreditRedeemed' : active.redeemFailed ? 'resetCreditUnavailable' : undefined
+    return {
+      status, threadId: active.threadId, reason: redeemReason ?? reason,
+      ...(active.kind === 'warmup' ? { kind: 'warmup' as const } : {}),
+      ...(warmup ? { warmup } : {}),
+      ...(active.redeemed ? { redeemedResetCredit: true as const } : {}),
+    }
   }
 }
 
@@ -378,6 +468,29 @@ function isRateLimited(value: unknown): boolean {
   const info = fields.codexErrorInfo ?? asRecord(fields.data).codexErrorInfo
   if (typeof info === 'string' && /^(usageLimitExceeded|rateLimitExceeded|(?:apiKey|project|organization)SpendLimitExceeded)$/i.test(info)) return true
   return typeof fields.message === 'string' && /\b(?:429|rate.limit(?:ed| exceeded)?|usage limit|quota exceeded)\b/i.test(fields.message)
+}
+
+function quotaWindow(value: unknown): ScheduleQuotaWindow | null {
+  const window = asRecord(value)
+  const number = (raw: unknown): number | null => typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+  const usedPercent = number(window.usedPercent)
+  // 没有已用比例的稀疏窗口无法独立成立。
+  if (usedPercent === null) return null
+  return { usedPercent, resetsAt: number(window.resetsAt), windowDurationMins: number(window.windowDurationMins) }
+}
+
+/**
+ * 从额度读数或推送里取出五小时与每周窗口。读取响应按限额桶分组，推送是单个快照。
+ * 两个窗口都读不到时返回 undefined，调用方据此说明暂无窗口数据。
+ */
+export function warmupWindows(value: unknown): ScheduleWarmupResult | undefined {
+  const source = asRecord(value)
+  const byId = asRecord(source.rateLimitsByLimitId)
+  const snapshot = [byId.codex, byId.claude, source.rateLimits]
+    .map(asRecord).find((item) => item.primary || item.secondary) ?? source
+  const primary = quotaWindow(snapshot.primary)
+  const secondary = quotaWindow(snapshot.secondary)
+  return primary || secondary ? { primary, secondary } : undefined
 }
 
 function limitReset(snapshot: Json): number | null {
