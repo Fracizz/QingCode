@@ -473,6 +473,7 @@ export class TerminalManager {
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
+      ...(chat.stashPrompt ? { stashPrompt: true as const } : {}),
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId, clearRestoredPrompt: true } : {}),
       queue: queue?.version === params.queueVersion ? undefined : queue,
@@ -498,7 +499,7 @@ export class TerminalManager {
     if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
-    if (params.action === 'clearRestoredPrompt') this.flush(term)
+    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt') this.flush(term)
     return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
   }
 
@@ -701,6 +702,7 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalSideQuestion && claudeVersionReaches(version, '2.1.331') === true,
         AGENT_CAPABILITIES.claude.terminalChatDecisions && claudeVersionReaches(version, '2.1.331') === true,
         !!effortStatusSince && claudeVersionReaches(version, effortStatusSince) === true,
+        AGENT_CAPABILITIES.claude.terminalPromptStash && claudeVersionReaches(version, '2.1.331') === true,
       ) } : {}),
       forkTranscript,
       hookLease,

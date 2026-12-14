@@ -38,7 +38,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   const binding = parseChatRead(p)
   const { action, revision, sendId, text, decisionSeq, screenSeq } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'clearRestoredPrompt' &&
+      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'clearRestoredPrompt' && action !== 'stashPrompt' &&
         action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' &&
         action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
@@ -46,7 +46,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
     if (typeof decisionSeq !== 'number' || !Number.isSafeInteger(decisionSeq) || decisionSeq <= 0) invalid()
     return { ...binding, action, revision, sendId, text, decisionSeq }
   }
-  if (action === 'clearRestoredPrompt') {
+  if (action === 'clearRestoredPrompt' || action === 'stashPrompt') {
     if (typeof screenSeq !== 'number' || !Number.isSafeInteger(screenSeq) || screenSeq <= 0 || text !== undefined) invalid()
     return { ...binding, action, revision, sendId, screenSeq }
   }
@@ -56,6 +56,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
   if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
+  if (action === 'stashPrompt') return Buffer.from('\x13')
   if (action === 'clearRestoredPrompt') return Buffer.from('\x03')
   if (action === 'submit') return Buffer.from('\r')
   const body = text?.replace(/\r\n?/g, '\n')
@@ -93,13 +94,14 @@ export class ClaudeTerminalChat {
   private tail = ''
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
+  private lastStashSeq?: number
   private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
   readonly decision?: ClaudeDecision
   constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false,
-    readonly sideQuestion = false, decisions = false, readonly effortStatus = false) {
+    readonly sideQuestion = false, decisions = false, readonly effortStatus = false, readonly stashPrompt = false) {
     if (decisions) this.decision = new ClaudeDecision()
   }
 
@@ -277,6 +279,11 @@ export class ClaudeTerminalChat {
     this.releaseStaleSteer()
     const insert = p.action === 'insert'
     const clearRestored = p.action === 'clearRestoredPrompt'
+    const stash = p.action === 'stashPrompt'
+    // Ctrl+S 在空输入框中会恢复上一份草稿。同一帧只能用一次，不能碰其他客户端的粘贴。
+    if (stash && (!this.stashPrompt || !this.acceptsNewInput || p.text !== undefined || !seq ||
+      p.screenSeq !== seq || this.lastStashSeq === seq || status?.source !== 'hook' ||
+      (status.state !== 'idle' && status.state !== 'done'))) invalid()
     const stop = p.action === 'stop' || insert
     const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
     if (steer || insert) {
@@ -330,7 +337,8 @@ export class ClaudeTerminalChat {
     this.steerId = steer && p.action === 'submit' ? p.sendId : undefined
     this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()
-    this.owner = stop || clearRestored || cycle || picking || p.action === 'submit' ? undefined : p.sendId
+    if (stash) this.lastStashSeq = seq
+    this.owner = stop || clearRestored || stash || cycle || picking || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) this.pending = p.sendId
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'

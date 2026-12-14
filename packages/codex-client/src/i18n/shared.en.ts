@@ -111,6 +111,7 @@ export default {
   '输入消息…': 'Type a message…',
   '停止失败': 'Could not stop',
   '思考强度已切换为{effort}': 'Effort changed to {effort}',
+  '发送聊天消息时，Claude 会暂存终端草稿，提交后自动恢复。': 'Claude will stash the terminal draft when you send a chat message and restore it after submission.',
   '请到终端检查提示或未发送的输入。': 'Check the terminal for prompts or unsent input.',
   '终端输入框里保留了上一条消息，请先在终端处理。': 'Your previous message is still in the terminal input. Review it there first.',
   '尚未读到会话记录，可在终端查看实时输出。': 'No session history yet. Open the terminal to see live output.',

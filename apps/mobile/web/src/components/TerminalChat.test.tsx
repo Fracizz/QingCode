@@ -510,21 +510,23 @@ it('手输模型命令失败时显示错误并保留草稿，提交后清空草�
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
 })
 
-it('已粘贴的原文可以点发送，修改草稿或切换模型仍受限', async () => {
+it.each([false, true])('终端草稿可暂存时允许发送新消息，切换模型仍受限（手写 %s）', async (manual) => {
   const send = vi.fn().mockResolvedValue(true)
   const text = '> /branch 没有参数。\n按推荐实施'
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, writable: false, resumeText: text }), send, dispose() {},
+    start: () => push({ ...state, writable: false, resumeText: manual ? undefined : text, canStashPrompt: manual }), send, dispose() {},
   }))
   await mount('chat')
   flushXterm()
-  await act(() => editMessage(text + '改'))
+  await act(() => editMessage('/model opus'))
   expect(button('发送').disabled).toBe(true)
-  await act(() => editMessage(text))
+  await act(() => editMessage(text + '改'))
+  expect(button('发送').disabled).toBe(!manual)
+  if (!manual) await act(() => editMessage(text))
   expect(button('切换模型').disabled).toBe(true)
   expect(button('发送').disabled).toBe(false)
   await act(() => button('发送').click())
-  expect(send).toHaveBeenCalledExactlyOnceWith(text, undefined, expect.any(Function))
+  expect(send).toHaveBeenCalledExactlyOnceWith(manual ? text + '改' : text, undefined, expect.any(Function))
   expect(chatInput().value).toBe('')
 })
 

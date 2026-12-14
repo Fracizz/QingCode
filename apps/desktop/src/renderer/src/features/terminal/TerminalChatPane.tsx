@@ -367,6 +367,8 @@ export function TerminalChatPane({
   const supportsCommand = (text: string) => !!localCommand(text) || isTerminalComposerCommand(text.trim(), state) ||
     (!annotations.length && isTerminalChatSkill(text, state?.skills))
   const unsupported = /^[!/]/u.test(text.trimStart()) && (attachments.length > 0 || !supportsCommand(text))
+  const canStash = connected && state?.canStashPrompt && !state.sending && !state.blocked && !state.working &&
+    !slashDraft && !unsupported
   const canCommand = writable && !state?.working
   const compactBlocked = state?.working || state?.sending || state?.queueBusy || state?.queueItems?.length || state?.queued?.length
     ? t('请先等待当前操作结束') : !writable ? t('请到终端检查提示或未发送的输入。') : null
@@ -521,7 +523,7 @@ export function TerminalChatPane({
       return true
     }
     if (state?.working) return sendDuringTurn(value, mode === 'immediate' ? 'insert' : mode)
-    if ((!writable && (!canResume || value !== text)) || pending || submitting.current) return false
+    if ((!writable && ((!canResume && !canStash) || value !== text)) || pending || submitting.current) return false
     if (!attachments.length && supportsCommand(value)) {
       if (!await sendCommand(value)) return false
       setDraft((current) => current.text === value ? { ...current, text: '' } : current)
@@ -665,7 +667,7 @@ export function TerminalChatPane({
             }),
           } : {
             attachments: displayAttachments, imageSupport: { allowed: true, reason: null },
-            blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue && !canResume
+            blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue && !canResume && !canStash
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
             onRemoveAttachment: (id) => {

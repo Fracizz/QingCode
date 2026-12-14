@@ -302,6 +302,61 @@ describe('Claude 终端技能发送', () => {
   })
 })
 
+describe('Claude 终端手写草稿和聊天分别发送', () => {
+  it.each(['正常', '刚输入', '同文', '旧服务', '已暂存', '无回显', '过期画面', '接管', '审批', '另一端粘贴中'])('只提交聊天正文：%s', async (scenario) => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: 'initial', entries: [], writable: scenario !== '另一端粘贴中',
+      stashPrompt: scenario === '旧服务' ? undefined : true, status: { state: 'done', source: 'hook' } }
+    const terminal = '终端草稿'
+    const message = scenario === '同文' ? terminal : '聊天消息'
+    const stashed = (text = '') => ['● high · /effort · draft stashed', ...lines(text).slice(1)]
+    let frame = scenario === '已暂存' ? stashed(terminal) : lines(scenario === '刚输入' ? '' : terminal)
+    let seq = 8
+    let state!: TerminalChatState
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      if (p.action === 'stashPrompt') {
+        expect(p.screenSeq).toBe(seq)
+        expect(p.text).toBeUndefined()
+        frame = scenario === '无回显' ? lines() : stashed()
+        if (scenario !== '过期画面') seq++
+        if (scenario === '审批') page.status = { source: 'hook', state: 'blocked' }
+      }
+      if (p.action === 'paste') frame = stashed(p.text)
+      if (p.action === 'submit') {
+        page.submitted = p.sendId
+        frame = lines(terminal)
+      }
+      page.revision += '1'
+      return { revision: scenario === '接管' ? 'lost' : page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq },
+      () => frame, next => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    if (scenario === '刚输入') {
+      frame = lines(terminal)
+      page.revision = 'manual'
+    } else {
+      expect(state.writable).toBe(false)
+      expect(await chat.send('/model opus')).toBe(false)
+      expect(await chat.setPermissionMode?.('plan')).toBe(false)
+    }
+    const sent = chat.send(message)
+    await vi.advanceTimersByTimeAsync(4100)
+    const success = ['正常', '刚输入', '同文'].includes(scenario)
+    expect(await sent).toBe(success)
+    const actions = input.mock.calls.map(([p]) => p.action)
+    if (success) {
+      expect(actions).toEqual(['stashPrompt', 'paste', 'submit'])
+      expect(input.mock.calls[1]![0].text).toBe(message)
+      expect(claudePrompt(frame)).toBe(terminal)
+    } else if (['旧服务', '已暂存', '另一端粘贴中'].includes(scenario)) expect(actions).toEqual([])
+    else expect(actions).toEqual(['stashPrompt'])
+    chat.dispose()
+  })
+})
+
 describe('Claude 终端投递核对', () => {
   const user = { kind: 'user', id: 'new', text: '继续' } as const
   async function setup() {

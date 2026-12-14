@@ -196,7 +196,7 @@ export function TerminalChat({
     isTerminalChatSkill(message, state?.skills))
   const unsupportedCommand = !command && /^[!/]/u.test(message.trimStart())
   const canResume = !draft.images.length && state?.resumeText === message
-  const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
+  const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || (state?.canStashPrompt && !command)) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
   const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queueUnverified &&
     !state.sending && !action && !uploading && !composing && isQueueMessage(message, imagePaths))

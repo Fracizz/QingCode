@@ -762,6 +762,41 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it.each(['正常', '旧版本', '接管', '待刷出', '审批', '聊天粘贴中'])('保留终端草稿只允许在最新空闲画面暂存一次：%s', async (reason) => {
+    const { manager, handlers } = hookManager({ version: reason === '旧版本' ? '2.1.330' : '2.1.341' })
+    const c = makeCtx(1)
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const binding = { termId, sessionId, sendId: 'sender' }
+    const pty = ptys[0]!
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    manager.write(termId, Buffer.from('未发送'))
+    pty.emitData('❯ 未发送')
+    await vi.advanceTimersByTimeAsync(100)
+    const page = await manager.chatRead(binding)
+    expect(page.stashPrompt).toBe(reason === '旧版本' ? undefined : true)
+    const screenSeq = manager.attach(termId, 0, c.ctx).lastSeq
+    const stash = { ...binding, revision: page.revision, action: 'stashPrompt', screenSeq }
+    expect(() => parseChatInput({ ...stash, screenSeq: undefined })).toThrow()
+    expect(() => parseChatInput({ ...stash, text: '不接受正文' })).toThrow()
+    if (reason === '接管') manager.write(termId, Buffer.from('修改'))
+    if (reason === '待刷出') pty.emitData('新画面')
+    if (reason === '审批') handlers[0]!({ name: 'PermissionRequest', sessionId })
+    if (reason === '聊天粘贴中') {
+      stash.revision = manager.chatInput({ ...binding, revision: page.revision, action: 'paste', text: '发送中' }).revision
+    }
+    if (reason === '正常') {
+      const ack = manager.chatInput(parseChatInput(stash))
+      expect(() => manager.chatInput(parseChatInput({ ...stash, ...ack }))).toThrow()
+      expect((await manager.chatRead(binding)).writable).toBe(true)
+      expect(pty.written).toEqual(['未发送', '\x13'])
+    } else {
+      expect(() => manager.chatInput(parseChatInput(stash))).toThrow()
+      expect(pty.written).not.toContain('\x13')
+    }
+    manager.shutdown()
+  })
+
   it.each(['匹配', '接管', '待刷出的画面', '审批'])('只有原插入的当前空闲画面可清除回填：%s', async (reason) => {
     const { manager, handlers } = hookManager()
     const c = makeCtx(1)

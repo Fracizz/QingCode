@@ -85,6 +85,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   insert?: true
   /** 支持在插入中断后清除 CLI 回填的原题。 */
   clearRestoredPrompt?: true
+  /** 允许在空闲时使用 CLI 原生暂存保留未提交的终端草稿。 */
+  stashPrompt?: true
   /** 刚在原终端提交的引导，仍需按增量转录确认是否被 CLI 收到。 */
   steerId?: string
   /** 插入所发的中断请求，接管、审批或换轮即失效。 */
@@ -107,9 +109,9 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
 export type TerminalChatInputParams = Binding & {
   revision: string
   decisionSeq?: number
-  /** 清除回填前客户端已解析的终端输出序号。 */
+  /** 清除回填或暂存草稿前客户端已解析的终端输出序号。 */
   screenSeq?: number
-  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'clearRestoredPrompt' | 'cyclePermission' | TerminalCommandPickerAction
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }

@@ -53,6 +53,8 @@ export type TerminalChatState = {
   canRetry?: boolean
   /** 只有这份纯文本草稿可由发送按钮补按回车。其他操作仍受 writable 限制。 */
   resumeText?: string
+  /** 仅普通消息可在发送前暂存 CLI 草稿，不开放命令、切档和自动队列。 */
+  canStashPrompt?: boolean
   model?: string
   modelIds?: boolean
   effortPicker?: boolean
@@ -311,6 +313,15 @@ export function claudePrompt(lines: string[] | null, command?: string): string |
   return readClaudePrompt(lines, command) ?? null
 }
 
+// 暂存只有一个位置。只看输入框上方的 CLI 状态行，历史消息不能充当暂存成功的回显。
+function promptStashed(lines: string[] | null): boolean | undefined {
+  if (!lines) return
+  const bottom = lines.findLastIndex(line => /^\s*─{8}/u.test(line))
+  const top = lines.findLastIndex((line, index) => index < bottom && /^\s*─{8}/u.test(line))
+  if (top < 1) return
+  return /\bdraft stashed\b/iu.test(lines[top - 1]!)
+}
+
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 async function waitForSignal(ms: number, subscribe: (wake: () => void) => () => void) {
@@ -481,7 +492,7 @@ export function createTerminalChat(
     update({ preview: deciding ? undefined : preview,
       decision: samePanel && decision && decision.revision === state.decision?.revision ? state.decision : decision,
       panel: samePanel ? state.panel : panel,
-      ...(deciding ? { working: false, blocked: true, writable: false,
+      ...(deciding ? { working: false, blocked: true, writable: false, canStashPrompt: false,
         canQueue: false, canAutoQueue: false, canSteer: false, canInsert: false }
         : latest && lines && state.working && !state.blocked && !state.sending ? liveInput(latest, claudePrompt(lines)) : {}) })
     if (frame && frame !== preview) scheduleSample()
@@ -804,6 +815,8 @@ export function createTerminalChat(
       const awaitingHook = unconfirmed?.revision === page.revision && unconfirmed.check.sendId !== page.submitted &&
         !(working && unconfirmed.check.sendId === page.steerId)
       const inputReady = page.writable && !awaitingHook
+      const canStashPrompt = !!(inputReady && idle && page.stashPrompt && prompt && !unconfirmed &&
+        rpc.screenSeq?.() && promptStashed(lines) === false)
       const ready = inputReady && (working || prompt === '')
       if (ready) inputReadyOnce = true
       // CLI 通常在首发后才创建会话文件。不能据空列表推断是新对话，续接失败时仍需提示。
@@ -816,7 +829,8 @@ export function createTerminalChat(
         !state.sending && !actionError && matchesPromptBody(prompt, last.text)
       const starting = booting && !ready && !blocked && page.status?.state !== 'error' && !actionError
       let notice: string | null = null
-      if (restored) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
+      if (canStashPrompt && !state.sending && !actionError) notice = t('发送聊天消息时，Claude 会暂存终端草稿，提交后自动恢复。')
+      else if (restored) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
       else if (!prompt && !picker && !modelNotice && !readSidePanel(lines, page)) {
         if (!blocked && !state.sending && !ready && !actionError) notice = starting ? null : t('请到终端检查提示或未发送的输入。')
         else if (page.unavailable && !waitingForFirstMessage) notice = t('尚未读到会话记录，可在终端查看实时输出。')
@@ -863,7 +877,7 @@ export function createTerminalChat(
       update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
         sideQuestion: !!page.sideQuestion && idle,
-        commandNotice: modelNotice?.text, effort, canQueue, canAutoQueue, canRetry, resumeText, items, submission, confirmedSteers, tokenUsage, subagents, model: page.model,
+        commandNotice: modelNotice?.text, effort, canQueue, canAutoQueue, canRetry, resumeText, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, model: page.model,
         ...liveInput(page, prompt),
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
         ...(includeSkills ? { skills: page.skills } : {}),
@@ -889,7 +903,7 @@ export function createTerminalChat(
       if (readGeneration === generation) effortRecovery = undefined
       // 断线期间无法核对，只挂起。重连后排队标识未变（无人接管或换轮）即自动继续，与主聊一致不显示暂停。
       suspendQueue()
-      update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false, canRetry: false, resumeText: undefined,
+      update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false, canRetry: false, resumeText: undefined, canStashPrompt: false,
         loading: false, writable: false, canCyclePermission: false, permissionMode: undefined, starting: false, error: t('读取终端聊天失败，正在重试。') })
     }
   }
@@ -1085,7 +1099,8 @@ export function createTerminalChat(
     }
   }
 
-  async function submit(text: string, { images = [], imagePreviews, stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false, queued = false }: {
+  async function submit(text: string, { allowStash = false, images = [], imagePreviews, stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false, queued = false }: {
+    allowStash?: boolean
     live?: 'steer' | 'insert'
     /** 来自排队：失败时正文仍留在队列，不再另显示失败气泡。 */
     queued?: boolean
@@ -1101,7 +1116,12 @@ export function createTerminalChat(
   }) {
     const running = stop || !!live
     const canLive = () => live === 'steer' ? state.canSteer : state.canInsert
-    if (disposed || !visible || state.sending || !state.writable || state.working !== running) return false
+    const manualMessage = allowStash && !/^[\s\p{Cf}]*[!/]/u.test(text)
+    const canWrite = () => state.writable || (manualMessage && state.canStashPrompt && !state.blocked)
+    if (disposed || !visible || state.sending || !canWrite() || state.working !== running) return false
+    // 原终端按键会先改变版本，聊天轮询可能还未读到。只允许处理点击时已经显示的同一份草稿。
+    const draft = manualMessage && latest?.stashPrompt ? claudePrompt(screen()) : undefined
+    const draftSeq = draft ? rpc.screenSeq?.() : undefined
     if (live) {
       const imageOnly = live === 'insert' && images.length > 0 && !text.trim()
       if (!canLive() || (!imageOnly && !isTerminalLiveText(text))) return false
@@ -1159,14 +1179,15 @@ export function createTerminalChat(
       ...(message ? { submission: { item: message } } : {}), permissionTarget: permission, error: null })
     try {
       await refresh(false, skill)
-      if (cancelled() || !latest || !previous || !state.writable || state.working !== running ||
-        (!live && latest.revision !== previous.revision)) throw new Error()
+      if (cancelled() || !latest || !previous || !canWrite() || state.working !== running ||
+        (!live && latest.revision !== previous.revision && !(draftSeq && state.canStashPrompt && rpc.screenSeq?.() === draftSeq))) throw new Error()
+      const inputRevision = latest.revision
       if (live && (!canLive() || previous.queueTurn !== latest.queueTurn || !latest.after)) throw new Error()
       // 增量页可能停在条数或字节上限。先追读到文件末尾，以完整游标界定本次新增的用户记录。
       for (let i = 0; i < 8 && !command && !stop && !permission && latest?.deliveryCheck && latest.incompleteTail; i++) {
         if (!latest.entries.length) await delay(50)
         await refresh()
-        if (cancelled() || !latest || !state.writable || latest.revision !== previous.revision || state.working !== running) throw new Error()
+        if (cancelled() || !latest || !canWrite() || latest.revision !== inputRevision || state.working !== running) throw new Error()
       }
       if (!latest) throw new Error()
       let start = latest
@@ -1272,6 +1293,24 @@ export function createTerminalChat(
         }
         if (!readyToInsert || cancelled()) throw new Error()
         start = readyToInsert
+      }
+      if (draft && state.canStashPrompt) {
+        const frame = await settledScreen(cancelled)
+        const seq = rpc.screenSeq?.()
+        if (cancelled() || state.blocked || !seq || claudePrompt(frame) !== draft || promptStashed(frame) !== false) throw new Error()
+        await writeInput('stashPrompt', undefined, seq)
+        // CLI 负责保存并在提交后恢复原文和光标。不自行清空、重建草稿或重复按 Ctrl+S。
+        const deadline = Date.now() + 3000
+        while (!cancelled() && !state.blocked && Date.now() < deadline) {
+          const next = screen()
+          if ((rpc.screenSeq?.() ?? 0) > seq && claudePrompt(next) === '' && promptStashed(next)) break
+          await waitForScreen()
+        }
+        await refresh()
+        if (cancelled() || latest?.revision !== revision || !state.writable || latest.status?.source !== 'hook' ||
+          (latest.status.state !== 'idle' && latest.status.state !== 'done') ||
+          (rpc.screenSeq?.() ?? 0) <= seq || !promptStashed(screen())) throw new Error()
+        start = latest
       }
       const initial = screen() ?? []
       const panelCommand = side ? text : command && /^\/(?:usage|compact|context)(?: |$)/u.test(text) ? text.split(' ', 1)[0] : undefined
@@ -1496,6 +1535,11 @@ export function createTerminalChat(
       unsubscribeScreen = rpc.subscribeScreen?.(() => {
         screenWake?.()
         if (visible && state.starting && latest?.writable && claudePrompt(screen()) === '') scheduleRead(0)
+        // 空闲终端的手动输入不一定触发 Hook。输入框从空变为非空或清空时尽快刷新一次。
+        if (visible && latest?.stashPrompt && latest.writable && !state.sending && !state.working && !state.blocked) {
+          const prompt = claudePrompt(screen())
+          if (prompt !== null && (state.writable ? !!prompt : state.canStashPrompt && !prompt)) scheduleRead(50)
+        }
         // 画面已经解析，只需合并一帧内的连续输出。预览仍由两次采样确认。
         if (state.working || state.blocked || liveCommand) scheduleSample(16)
       })
@@ -1544,7 +1588,7 @@ export function createTerminalChat(
       if (state.resumeText !== undefined) {
         return failedSend && !images.length ? retry(failedSend.item.id, { text, confirm: onLateConfirmation }) : Promise.resolve(false)
       }
-      return submit(text, { images, onLateConfirmation, imagePreviews })
+      return submit(text, { allowStash: true, images, onLateConfirmation, imagePreviews })
     },
     retry,
     steer: (text, onLateConfirmation) => submit(text, { live: 'steer', onLateConfirmation }),

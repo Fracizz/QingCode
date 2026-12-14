@@ -807,7 +807,8 @@ it('在多个终端对话间切换，返回时立即显示原记录并按游标�
   }
 })
 
-it.each([false, true])('终端聊天只允许发送已粘贴的原文，侧聊 %s', async (compact) => {
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  '已粘贴的消息只允许继续原文，手写草稿可暂存后发送新消息（侧聊 %s，手写 %s）', async (compact, manual) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const host = document.body.appendChild(document.createElement('div'))
@@ -821,7 +822,7 @@ it.each([false, true])('终端聊天只允许发送已粘贴的原文，侧聊 %
   const send = vi.fn().mockResolvedValue(true)
   chat.create.mockImplementationOnce((_rpc, _screen, push) => ({
     start: () => push({ items: [], loading: false, hasEarlier: false, sending: false, working: false,
-      blocked: false, writable: false, error: null, notice: null, resumeText: text }),
+      blocked: false, writable: false, error: null, notice: null, resumeText: manual ? undefined : text, canStashPrompt: manual }),
     send, dispose() {},
   }))
   try {
@@ -835,12 +836,14 @@ it.each([false, true])('终端聊天只允许发送已粘贴的原文，侧聊 %
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
     const button = () => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!
-    await type(text + '改')
+    await type('/model opus')
     expect(button().disabled).toBe(true)
-    await type(text)
+    await type(text + '改')
+    expect(button().disabled).toBe(!manual)
+    if (!manual) await type(text)
     expect(button().disabled).toBe(false)
     await act(() => button().click())
-    expect(send).toHaveBeenCalledExactlyOnceWith(text, undefined, expect.any(Function))
+    expect(send).toHaveBeenCalledExactlyOnceWith(manual ? text + '改' : text, undefined, expect.any(Function))
     expect(field.value).toBe('')
   } finally {
     await act(() => root.unmount())
