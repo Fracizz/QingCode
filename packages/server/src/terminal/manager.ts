@@ -402,9 +402,10 @@ export class TerminalManager {
   }
 
   chatQueue(params: TerminalQueueParams) {
-    const { term } = this.chatTarget(params)
+    const { term, chat, writable } = this.chatTarget(params)
     if (!AGENT_CAPABILITIES.claude.terminalSharedQueue || !term.queue) throw termError('params', '终端会话已变化，请重新连接')
-    const queue = term.queue.change(params, this.now())
+    const turn = writable ? chat.pendingQueueTurn ?? chat.queueBinding(this.status(term)) : undefined
+    const queue = term.queue.change(params, this.now(), turn)
     this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
     return queue
   }
@@ -440,6 +441,7 @@ export class TerminalManager {
     }
     const status = this.status(term)
     chat.releaseStaleSteer()
+    const queueTurn = AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
     return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),
@@ -457,7 +459,8 @@ export class TerminalManager {
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId } : {}),
       queue: queue?.version === params.queueVersion ? undefined : queue,
-      queueTurn: AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined }
+      queuePendingTurn: !queueTurn && queue?.sharedTurn && current.writable ? chat.pendingQueueTurn : undefined,
+      queueTurn }
   }
 
   chatInput(params: TerminalChatInputParams) {

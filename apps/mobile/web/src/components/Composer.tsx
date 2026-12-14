@@ -32,7 +32,6 @@ type TerminalComposer = {
   input: RefObject<HTMLTextAreaElement | null>
   desktopId: string
   state: TerminalChatState | null
-  enterSends: boolean
   onComposition: (active: boolean) => void
   available: boolean
   busy: boolean
@@ -52,7 +51,7 @@ export type ComposerProps = ({
   onInterrupt: () => void
 } | {
   terminal?: never
-  queuedEdit: { canSave: boolean; save: () => void; cancel: () => void }
+  queuedEdit: { canSave: boolean; save: () => void; cancel: () => void; images?: TerminalComposer['images'] }
   onSend?: never
   onInterrupt?: never
 } | {
@@ -138,7 +137,7 @@ export function Composer({
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
 }: ComposerProps) {
   const preferredSendKey = useMobilePreferences((state) => state.sendKey)
-  const enterSends = terminal?.enterSends ?? (preferredSendKey === 'send')
+  const enterSends = preferredSendKey === 'send'
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const defaultMode = runningSendMode(useMobilePreferences((state) => state.runningSend))
   const [comment, setComment] = useState('')
@@ -203,7 +202,7 @@ export function Composer({
       .map((skill) => ({ kind: 'skill' as const, skill }))),
   ]
   const selectedCommand = activeCommand < commandMatches.length ? activeCommand : 0
-  const terminalEnter = useTerminalEnter(textarea, !!terminal, !!terminal?.enterSends, async () => {
+  const terminalEnter = useTerminalEnter(textarea, !!terminal, enterSends, async () => {
     // 安卓软键盘可能只发 beforeinput，补全候选优先于发送。
     if (composing.current || suggestions.choose()) return
     const entry = commandMatches[selectedCommand]
@@ -497,13 +496,13 @@ export function Composer({
     })
   }
 
-  const previews = terminal?.images ?? images.map((image) => ({
+  const previews = terminal?.images ?? queuedEdit?.images ?? images.map((image) => ({
     name: image.name, preview: image.dataUrl,
     remove: () => onChangeText(removePlaceholder(text, image.name), images.filter((item) => item !== image)),
   }))
 
   return (
-    <div className={terminal || queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
+    <div className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
       {quoteDraft && (
         <div className="qn-quote-draft">
           <div className="qn-quote-draft-text">{quoteDraft}</div>
@@ -556,11 +555,10 @@ export function Composer({
         </div>
       )}
       {terminal && !commandMatches.length && !imeActive && terminal.commandNotice}
-      {terminal ? suggestions.menu : suggestions.menu && <div className="absolute inset-x-3 bottom-full z-10">{suggestions.menu}</div>}
+      {suggestions.menu && <div className="absolute inset-x-3 bottom-full z-10">{suggestions.menu}</div>}
       {commandMatches.length > 0 && (
         <div ref={commandList} role="group" aria-label={t('对话命令')}
-          className={terminal ? 'qn-popover mb-1 max-h-[min(14rem,28dvh)] overflow-y-auto'
-            : 'qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-72 overflow-y-auto'}>
+          className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-[min(18rem,42cqh)] overflow-y-auto">
           {commandMatches.map((entry, index) => (
             <button key={`${entry.kind}:${slashEntryName(entry)}`} type="button"
               aria-label={terminal ? '/' + slashEntryName(entry) : undefined}
@@ -589,7 +587,7 @@ export function Composer({
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
-      <div className={terminal ? 'qn-composer qn-terminal-chat-composer' : 'qn-composer'}>
+      <div className="qn-composer">
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />
@@ -604,7 +602,7 @@ export function Composer({
           <ImagePreviewGroup key={draftKey}>
             <ul className="qn-composer-images" aria-label={t('图片附件')}>
               {previews.map((image, index) => (
-                <li className="qn-composer-image" key={terminal ? index : image.name}>
+                <li className="qn-composer-image" key={terminal || queuedEdit?.images ? index : image.name}>
                   {image.preview ? <ImageThumbnail src={image.preview} alt={image.name} className="qn-composer-image-img" buttonRef={(button) => {
                     const token = imagePlaceholder(image.name)
                     if (button) imagePreviewTriggers.current.set(token, button)
@@ -612,7 +610,7 @@ export function Composer({
                   }} /> : <span className="block max-w-40 truncate px-2 py-3 text-sm">{image.name}</span>}
                   <button type="button" className="qn-composer-image-remove" disabled={!terminal && (disabled || sending || picking)}
                     onClick={image.remove}
-                    aria-label={terminal ? t('移除图片 {name}', { name: image.name }) : t('移除 {name}', { name: image.name })}>
+                    aria-label={terminal || queuedEdit?.images ? t('移除图片 {name}', { name: image.name }) : t('移除 {name}', { name: image.name })}>
                     <X size={12} strokeWidth={2.5} aria-hidden />
                   </button>
                 </li>
@@ -715,9 +713,9 @@ export function Composer({
                 if (files.length > 0) void pickImages(files)
               }} />}
             {terminal ? terminal.pickImages && <Button variant="ghost" className="qn-icon-button"
-              aria-label={terminal.uploading ? t('正在上传附件…') : t('上传图片')} aria-busy={terminal.uploading}
+              aria-label={terminal.uploading ? t('正在上传附件…') : t('添加图片')} aria-busy={terminal.uploading}
               disabled={!terminal.available || terminal.uploading} onClick={terminal.pickImages}>
-              {terminal.uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} aria-hidden />}
+              {terminal.uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
             </Button> : <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
               title={imageUnavailable ?? (images.length >= MAX_IMAGES ? t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }) : undefined)}
               onClick={() => {

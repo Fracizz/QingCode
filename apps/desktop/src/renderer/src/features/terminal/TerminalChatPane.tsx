@@ -1,5 +1,5 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
-import { TerminalQueue } from './TerminalQueue'
+import { TerminalQueue, useTerminalQueueEdit } from './TerminalQueue'
 import { TerminalTaskTree } from './TerminalTaskTree'
 import { TerminalHistoryActions, useTerminalHistory } from './TerminalHistoryActions'
 import { openAgentTerminal } from './agentConversation'
@@ -8,17 +8,19 @@ import { DesktopTaskLinks } from './DesktopTaskLinks'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  basename, imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
   terminalModelChoices, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
-import { FolderGit2, PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
+import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
+import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
 import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
@@ -44,7 +46,7 @@ import { useSetting } from '../settings/settingsStore'
 import { buildAnnotatedMessage } from '../../lib/annotations'
 import { readImage } from '../../lib/attachmentIo'
 import { attachmentsBlocking, filterSlashItems, uniqueImageName, type FileAttachment, type ImageAttachment, type SlashItem } from '../../lib/attachments'
-import { CHAT_CONTENT_WIDTH_CLASS } from '../../lib/layout'
+import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../../lib/layout'
 import { useUi } from '../../store/ui'
 import { useComposerShortcuts } from '../composer/shortcuts'
 import { receiveTerminalProjectInput } from '../composer/projectMention'
@@ -84,6 +86,7 @@ type Props = {
   ptyWritable: boolean
   screen: () => string[] | null
   screenSeq: () => number
+  subscribeScreen?: TerminalChatRpc['subscribeScreen']
   onShowTerminal: () => void
   onHandleHere?: () => void
   temporaryTerminal?: boolean
@@ -94,13 +97,15 @@ type Props = {
   seed?: TerminalSideSeed
   /** 是否提供侧边对话；侧聊里不再嵌套。 */
   sideChat?: boolean
+  compact?: boolean
+  toolsHost?: HTMLDivElement | null
   /** CLI 仍在启动：没有可显示的记录时盖上启动动效，续接的会话直接显示已有记录。 */
   launch?: { agent: AgentKind; startedAt: number }
 }
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, onShowTerminal,
-  onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, launch,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, subscribeScreen, onShowTerminal,
+  onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, compact = false, toolsHost, launch,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
@@ -181,7 +186,6 @@ export function TerminalChatPane({
   const nextId = useRef(0)
   const pane = useRef<HTMLDivElement>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const bottom = useRef<HTMLDivElement>(null)
   const beforePage = useRef<{ cursor?: string; reveal: () => void } | null>(null)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const width = useUi((s) => CHAT_CONTENT_WIDTH_CLASS[s.chatWidth])
@@ -236,6 +240,7 @@ export function TerminalChatPane({
     // 与终端一样向当前目标转发，参数里的终端与会话身份由控制器绑定。
     const rpc: TerminalChatRpc = {
       screenSeq,
+      subscribeScreen,
       subscribe: (receive) => on('server.evt', (event) => {
         if (event.targetId === targetId && event.name.startsWith('term.')) receive(event.name, event.payload)
       }),
@@ -265,7 +270,7 @@ export function TerminalChatPane({
       controller.current = null
       chat.dispose()
     }
-  }, [targetId, termId, sessionId, screen, screenSeq])
+  }, [targetId, termId, sessionId, screen, screenSeq, subscribeScreen])
 
   useEffect(() => {
     // 即使迅速重连，也不能把断线前的剩余按键写入恢复后的终端。
@@ -293,19 +298,13 @@ export function TerminalChatPane({
     })
   }, [targetId, projectCwd, visible, focused])
 
-  // 分屏高度不足时允许整块滚动；附件和快捷标签撑高输入框后，发送键仍应可见。
-  useLayoutEffect(() => {
-    const box = pane.current
-    if (!visible || !box || !bottom.current || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (box.scrollHeight > box.clientHeight) box.scrollTop = box.scrollHeight
-    })
-    observer.observe(box)
-    observer.observe(bottom.current)
-    return () => observer.disconnect()
-  }, [visible])
-
   const connected = visible && ready && ptyWritable
+  const queueEdit = useTerminalQueueEdit(state, controller, !connected)
+  const editing = queueEdit.edit
+  const editingIndex = editing?.index
+  useLayoutEffect(() => {
+    if (editingIndex !== undefined && focused && visible) textarea.current?.focus()
+  }, [editingIndex, focused, visible])
   const writable = !!(connected && state?.writable && !state.blocked && !state.sending)
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
@@ -554,47 +553,43 @@ export function TerminalChatPane({
       onClick={() => useTerminalSideChats.getState().toggle(sideOwner, sideRequest())}>
       <PanelRightOpen size={14} aria-hidden />
     </IconButton>}
-    {state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
-    <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
+    {!compact && state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
+    {(!compact || !!state?.subagents?.length) && <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
       <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
-    </TerminalTaskTree>
+    </TerminalTaskTree>}
   </>
-  const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle} />
+  const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle}
+    fork={compact && state?.history?.hasUser ? fork : undefined} rewind={compact ? history.rewind : undefined} />
+  const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
     : state?.working || submittingId ? 'running'
       : terminalStatus?.state === 'done' ? 'completed' : terminalStatus?.state === 'error' ? 'failed' : null
   const conversationHeader = header && (
-    <div data-terminal-chat-header="" className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
-      {header.project && <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted"
-        data-qn-tip={`${header.project.name}\n${header.project.path}`}>
-        <FolderGit2 size={13} className="shrink-0" aria-hidden />
-        <span className="truncate @max-[32rem]:sr-only">{header.project.name}</span>
-      </span>}
+    <ChatMainHeaderFrame terminal project={header.project}>
       {header.onLocate ? <button type="button" onClick={header.onLocate}
         aria-label={t('{label}：{title}', { label: t('在侧栏定位当前对话'), title: header.title })}
         data-qn-tip={header.title} data-qn-tip-align="start"
-        className="min-w-0 max-w-[min(50%,40rem)] truncate rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
+        className={cn(CHAT_TITLE_CLASS, 'truncate rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover')}>
         {header.title}
-      </button> : <span className="min-w-0 max-w-[min(50%,40rem)] truncate font-medium text-qn-text">{header.title}</span>}
+      </button> : <span className={cn(CHAT_TITLE_CLASS, 'truncate font-medium text-qn-text')}>{header.title}</span>}
       {activity && <span role="status" className="shrink-0"><SessionStatusBadge status={activity} /></span>}
       <div className="flex-1" />
-      {header.viewActions}
-      <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
-        {tools}
+      {tools}
+      <ChatHeaderTools>
+        {header.viewActions}
         <ChatFindButton />
         {sessionMenu}
-      </div>
-    </div>
+      </ChatHeaderTools>
+    </ChatMainHeaderFrame>
   )
 
   return (
     <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
-    <div ref={pane} data-chat-find-scope=""
-      className="qn-scroll relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-qn-bg [container-type:size]">
+    <div ref={pane} data-chat-find-scope="" className={CHAT_SURFACE_CLASS}>
       <ChatFind chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
-        header={conversationHeader} tools={!header && visible && <>{tools}{sessionMenu}</>}
+        header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
-        <ChatReadingArea history={reading} turns={timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
+        <ChatReadingArea history={reading} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} highlights={highlights} pending={pendingCard}
           onSide={canSide && ready ? (quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n')) : undefined}
           onAdd={(quote, comment, range) => {
@@ -616,58 +611,36 @@ export function TerminalChatPane({
           )}
         </ChatReadingArea>
       </ChatFind>
-      <div ref={bottom} className="shrink-0">
-        <div className="qn-scroll max-h-24 overflow-y-auto px-6">
-          <div className={cn('mx-auto space-y-1', width)}>
-            <TerminalDeliveryStatus state={state} />
-            {state?.error && <ErrorNote message={state.error} actions={ready && ptyWritable && !state.writable && !waitingForUser && !showUnsupported && (
-              <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
-            )} />}
-            {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-            {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
-            {state?.notice && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
-              <span className="whitespace-pre-wrap break-words">{state.notice}</span>
-              {!state.error && !state.writable && !state.blocked && !unsupported &&
-                <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>}
-            </div>}
-            {(waitingForUser || showUnsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
-              <span>{waitingForUser ? t('终端正在等待审批或回答。') : t('请在终端中输入命令。')}</span>
-              {waitingForUser && onHandleHere && ready && ptyWritable &&
-                <button type="button" className="qn-button-subtle" onClick={handleHere}>{t('在此处理')}</button>}
-              <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
-            </div>}
-          </div>
-        </div>
-        <div className={cn('mx-auto px-6', width)}>
-          <TerminalCommandPanel state={state} controller={controller} disabled={!visible || !ready || !ptyWritable} />
-          <TerminalQueue state={state} controller={controller} draft={text} hasAttachments={!!attachments.length || !!annotations.length}
-            disabled={!visible || !ready || !ptyWritable}
-            setDraft={(value) => {
-              setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
-              textarea.current?.focus()
-            }} />
-        </div>
-        <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={(id) => {
-          setDraft((current) => ({ ...current, annotations: current.annotations?.filter((item) => item.id !== id) }))
-        }} />
-        <Composer
+      <ChatInputArea composer={<Composer
           agent={agent} terminalScope={{ targetId, cwd, canStop: writable, canQueue, canSteer, canInsert, inputRef: textarea,
             inPlanMode: state?.permissionMode === 'plan' }}
           contentWidthClassName={width} suggestionBoundaryRef={scroll}
-          value={text} annotationCount={annotations.length} onChange={(text) => setDraft((previous) => ({
+          compact={compact}
+          queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave, cancel: queueEdit.cancel,
+            remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}
+          value={editing?.item.text ?? text} annotationCount={editing ? 0 : annotations.length}
+          onChange={(text) => editing ? queueEdit.change({ ...editing.item, text }) : setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}
           running={!!state?.working} sending={!!state?.sending}
-          continueAction={history.continueAction}
-          error={actionError} onClearError={() => setActionError(null)}
+          continueAction={editing ? undefined : history.continueAction}
+          error={queueEdit.stale ? t('队列已变化，请保留修改并重新打开编辑。') : actionError} onClearError={() => setActionError(null)}
           onSend={send} onInterrupt={stop}
-          slash={{
+          slash={editing ? undefined : {
             items: slashItems,
             loading: state?.skillsLoading,
             skills: [], knownSkills, onSkillsChange: () => {}, onCommand: () => {},
           }}
-          shortcuts={{ entries: shortcuts, sendBlocked: !writable, queued: false }}
-          attach={{
+          shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: !writable, queued: false }}
+          attach={editing ? {
+            attachments: editing.item.images.map((path, index) => ({
+              kind: 'file', id: String(index), name: basename(path), status: 'ready', localPath: path, targetPath: path,
+            })),
+            imageSupport: { allowed: true, reason: null },
+            onRemoveAttachment: (id) => queueEdit.change({
+              ...editing.item, images: editing.item.images.filter((_, index) => String(index) !== id),
+            }),
+          } : {
             attachments: displayAttachments, imageSupport: { allowed: true, reason: null },
             blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue
               ? t('请到终端检查提示或未发送的输入。') : null),
@@ -719,8 +692,45 @@ export function TerminalChatPane({
             )}
           </>}
           footer={status}
-        />
-      </div>
+        />}>
+        <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}>
+          <div className={cn('mx-auto space-y-1', width)}>
+            <TerminalDeliveryStatus state={state} />
+            {state?.error && <ErrorNote message={state.error} actions={ready && ptyWritable && !state.writable && !waitingForUser && !showUnsupported && (
+              <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
+            )} />}
+            {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
+            {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
+            {state?.notice && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
+              <span className="whitespace-pre-wrap break-words">{state.notice}</span>
+              {!state.error && !state.writable && !state.blocked && !unsupported &&
+                <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>}
+            </div>}
+            {(waitingForUser || showUnsupported) && <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn" role="status">
+              <span>{waitingForUser ? t('终端正在等待审批或回答。') : t('请在终端中输入命令。')}</span>
+              {waitingForUser && onHandleHere && ready && ptyWritable &&
+                <button type="button" className="qn-button-subtle" onClick={handleHere}>{t('在此处理')}</button>}
+              <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
+            </div>}
+          </div>
+        </div>
+        <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}>
+          <div className={cn('mx-auto', width)}>
+            <TerminalCommandPanel state={state} controller={controller} disabled={!connected} />
+            <div className="py-1.5 empty:hidden">
+              <TerminalQueue state={state} controller={controller} editor={queueEdit} draft={text}
+                hasAttachments={!!attachments.length || !!annotations.length} disabled={!connected}
+                setDraft={(value) => {
+                  setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
+                  textarea.current?.focus()
+                }} />
+            </div>
+          </div>
+        </div>
+        {!editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={(id) => {
+          setDraft((current) => ({ ...current, annotations: current.annotations?.filter((item) => item.id !== id) }))
+        }} />}
+      </ChatInputArea>
     </div>
     {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}
     {launch && !items.length && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}

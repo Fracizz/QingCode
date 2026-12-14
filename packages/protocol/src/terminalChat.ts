@@ -9,14 +9,19 @@ export type TerminalQueueSnapshot = {
   items: TerminalQueueItem[]
   /** 支持单独领取和完成一条排队消息。 */
   itemDelivery?: true
+  /** 已安排在这个主轮正常结束后发送，可由另一端接回。 */
+  turn?: string
+  /** 目标能保存排队轮次，旧目标由当前客户端维持。 */
+  sharedTurn?: true
   busy?: boolean
   /** 领取方超时未报告结果，内容可能已送达。改动正文前不能再次领取。 */
   unverified?: true
 }
 export type TerminalQueueParams = Binding & { version: string } & (
-  | { action: 'replace'; items: TerminalQueueItem[] }
+  | { action: 'replace'; items: TerminalQueueItem[]; turn?: string }
   | { action: 'claimItem'; index: number }
-  | { action: 'claim' | 'release' | 'complete' }
+  | { action: 'claim' }
+  | { action: 'release' | 'complete'; turn?: string }
 )
 
 export type TerminalChatReadParams = Binding & {
@@ -71,6 +76,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   submitted?: string
   /** 仅关联当前已确认的提问与正常结束事件。接管、审批、中断和切会话时失效。 */
   queueTurn?: string
+  /** 审批或重绘暂时收回输入资格时，仍可识别同一主轮用于保存队列。 */
+  queuePendingTurn?: string
   /** 仅在支持运行中输入的终端会话中提供。 */
   steer?: true
   insert?: true

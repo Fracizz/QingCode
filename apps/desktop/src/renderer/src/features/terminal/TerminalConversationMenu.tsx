@@ -1,6 +1,6 @@
 import { AGENT_CAPABILITIES, type AgentKind } from '@qn/protocol'
 import { readConversationMarkdown, readConversationStoragePath, t } from '@qn/codex-client'
-import { Copy, FileText, MoreHorizontal } from 'lucide-react'
+import { Copy, FileText, GitBranch, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
@@ -10,11 +10,13 @@ import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 
 /** 与主聊「对话操作」一致的复制入口。只读会话记录和存储路径，不创建 SDK 对话。 */
-export function TerminalConversationMenu({ targetId, agent, sessionId, title }: {
+export function TerminalConversationMenu({ targetId, agent, sessionId, title, fork, rewind }: {
   targetId: string
   agent: AgentKind
   sessionId: string
   title: () => string | undefined
+  fork?: () => void
+  rewind?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const copy = async (format: 'markdown' | 'storagePath') => {
@@ -45,6 +47,8 @@ export function TerminalConversationMenu({ targetId, agent, sessionId, title }: 
       <IconButton size="sm" label={t('对话操作')}><MoreHorizontal size={14} aria-hidden /></IconButton>
     </MenuTrigger>
     <MenuContent align="end">
+      {fork && <MenuItem icon={<GitBranch size={14} />} onSelect={fork}>{t('创建分支对话')}</MenuItem>}
+      {rewind && <MenuItem icon={<RotateCcw size={14} />} onSelect={rewind}>{t('打开回退菜单')}</MenuItem>}
       <MenuItem icon={<Copy size={14} />} disabled={busy} onSelect={() => void copy('markdown')}>{t('复制完整对话为 Markdown')}</MenuItem>
       {AGENT_CAPABILITIES[agent].sessionStoragePath && <MenuItem icon={<FileText size={14} />} disabled={busy}
         onSelect={() => void copy('storagePath')}>{t('复制对话存储路径')}</MenuItem>}

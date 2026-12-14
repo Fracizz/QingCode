@@ -135,6 +135,7 @@ export class ClaudeTerminalChat {
 
   takeOver(): void {
     this.decision?.reset()
+    this.reopenTurn = undefined
     this.fastMode = { at: Date.now() }
     this.setEffort()
     this.invalidate()
@@ -144,6 +145,10 @@ export class ClaudeTerminalChat {
   queueBinding(status: TermAgentStatus | undefined): string | undefined {
     if (status?.source !== 'hook' || status.state !== (this.queueFinished ? 'done' : 'working')) return
     return this.queueTurn
+  }
+
+  get pendingQueueTurn() {
+    return this.queueFinished ? undefined : this.queueTurn ?? this.reopenTurn
   }
 
   invalidate(): void {
@@ -212,12 +217,14 @@ export class ClaudeTerminalChat {
     // 引导和插入时也会收到当前轮实际使用的档位，先于输入状态的提前返回处理。
     if (event.effort && event.sessionId && event.sessionId === this.confirmed &&
         event.name !== 'SessionStart' && event.name !== 'SessionEnd') this.setEffort(event.effort)
+    if (this.queueFinished && event.sessionId === this.confirmed && event.name === 'Notification' && !decision) return
+    const answering = event.name === 'ElicitationResult'
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
-       event.name === 'Notification' || event.name === 'Stop')
+       event.name === 'Notification' || event.name === 'Stop' || answering)
     // 审批或回答后主会话继续调用工具或正常结束，说明仍是同一轮：恢复原标识，与主聊一样接着排队，不要求用户重新确认。
     const reopened = sameTurn && !decision && !this.queueTurn && !!this.reopenTurn &&
-      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' || event.name === 'Stop')
+      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' || event.name === 'Stop' || answering)
     // 运行中引导的正文被 CLI 收下时可能补发提交 Hook，这仍是原轮的延续，排队消息继续等本轮结束。
     const steered = event.name === 'UserPromptSubmit' && !this.pending && !!this.steerId && !!this.queueTurn &&
       !this.queueFinished && !!event.sessionId && event.sessionId === this.confirmed
@@ -305,7 +312,7 @@ export class ClaudeTerminalChat {
       this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' || this.command === 'sideQuestion')
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
-    if (!steer) this.queueTurn = undefined
+    if (!steer) this.queueTurn = this.reopenTurn = undefined
     this.steering = p.action === 'steer'
     // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。
     if (this.steering) this.steerExpires = Date.now() + STEER_HOLD_MS

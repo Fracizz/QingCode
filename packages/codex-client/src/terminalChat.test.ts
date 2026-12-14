@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TerminalChatReadResult, TerminalChatInputParams } from '../../protocol/src/terminalChat'
+import type { TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import { claudePrompt, createTerminalChat, terminalChatItems, terminalCommandOptions, terminalSubmittingId,
-  type TerminalChatState } from './terminalChat'
+  type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
 const rule = '─'.repeat(50)
 const lines = (value = '') => ['❯ old', rule, '❯\u00a0' + value, rule, ' ? for shortcuts']
 
-function fixture(subscribe?: (listener: (name: string, payload: unknown) => void) => () => void, initial?: TerminalChatReadResult) {
+function fixture(subscribe?: TerminalChatRpc['subscribe'], initial?: TerminalChatReadResult,
+  subscribeScreen?: TerminalChatRpc['subscribeScreen'], queue?: TerminalChatRpc['queue']) {
   const page: TerminalChatReadResult = initial ?? { entries: [], after: 'end', before: 'first', writable: true, revision: '0' }
   let screen: string[] | null = lines()
   let state!: TerminalChatState
@@ -29,7 +30,7 @@ function fixture(subscribe?: (listener: (name: string, payload: unknown) => void
   })
   const read = vi.fn(async () => ({ ...page }))
   const readScreen = vi.fn(() => screen)
-  const chat = createTerminalChat({ input, read, subscribe }, readScreen, (s) => { state = s }, { termId: 't', sessionId: 's' })
+  const chat = createTerminalChat({ input, read, subscribe, subscribeScreen, queue }, readScreen, (s) => { state = s }, { termId: 't', sessionId: 's' })
   chat.start()
   return { chat, page, read, input, readScreen, state: () => state, show: (next: string[] | null) => { screen = next } }
 }
@@ -298,11 +299,29 @@ describe('Claude 终端投递核对', () => {
     const before = read.mock.calls.length
     for (let i = 0; i < 10; i++) emit('term.chatChanged', { termId: 't', sessionId: 's' })
     await vi.advanceTimersByTimeAsync(100)
-    expect(read.mock.calls).toHaveLength(before)
+    expect(read.mock.calls).toHaveLength(before + 2) // 合并到一次回读，成功后刷新一次可操作状态。
     await vi.advanceTimersByTimeAsync(300)
     expect(await result).toBe(true)
     expect(state().delivery).toBe('verified')
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['image', 'paste', 'submit'])
+    chat.dispose()
+  })
+  it('提交 Hook 先于转录时，事件触发的回读不会推迟轮询兜底', async () => {
+    vi.useFakeTimers()
+    let emit!: Parameters<NonNullable<TerminalChatRpc['subscribe']>>[0]
+    const { chat, page, state } = fixture((listener) => { emit = listener; return () => {} })
+    page.deliveryCheck = true
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    emit('term.activity', { termId: 't' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(state().delivery).toBe('submitted')
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(140)
+    expect(state().delivery).toBe('verified')
+    expect(await sent).toBe(true)
     chat.dispose()
   })
   it('正文不符时保持错误提示，允许显式提交修改后的草稿', async () => {
@@ -778,6 +797,47 @@ describe('终端聊天', () => {
     expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste', 'submit'])
     chat.dispose()
   })
+  it('完整的 xterm 回显和对应提交事件到达后，提前结束两段轮询等待', async () => {
+    vi.useFakeTimers()
+    let emit!: Parameters<NonNullable<TerminalChatRpc['subscribe']>>[0]
+    let parsed!: () => void
+    const unsubscribe = vi.fn()
+    const { chat, input, show, state, read } = fixture((listener) => {
+      emit = listener
+      return () => {}
+    }, undefined, (listener) => { parsed = listener; return unsubscribe })
+    await vi.advanceTimersByTimeAsync(0)
+    const write = input.getMockImplementation()!
+    input.mockImplementationOnce(async (params) => {
+      const result = await write(params)
+      show([rule, '❯\u00a0你'])
+      return result
+    })
+    const sent = chat.send('你好')
+    await vi.advanceTimersByTimeAsync(10)
+    parsed()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste'])
+    show(lines('你好'))
+    parsed()
+    await vi.advanceTimersByTimeAsync(99)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste', 'submit'])
+
+    const reads = read.mock.calls.length
+    emit('term.chatChanged', { termId: 't', sessionId: 'other' })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(read).toHaveBeenCalledTimes(reads)
+    emit('term.activity', { termId: 't' })
+    emit('term.chatChanged', { termId: 't', sessionId: 's' })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(state().delivery).toBe('accepted')
+    expect(await sent).toBe(true)
+    expect(input).toHaveBeenCalledTimes(2)
+    chat.dispose()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
   it('未确认提交锁住再次发送和切档，迟到的原回执仅通知一次', async () => {
     vi.useFakeTimers()
     const { chat, page, input, show, state } = fixture()
@@ -997,6 +1057,61 @@ describe('Claude 终端聊天下一轮排队', () => {
     await vi.advanceTimersByTimeAsync(1200)
     return f
   }
+
+  it('首条待发消息在暂时不可写时绑定原轮，重开聊天后逐条自动发送', async () => {
+    vi.useFakeTimers()
+    let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [], itemDelivery: true, sharedTurn: true }
+    let claimed = 0
+    const queue: NonNullable<TerminalChatRpc['queue']> = async (p) => {
+      expect(p.version).toBe(snapshot.version)
+      if (p.action === 'claimItem') claimed = p.index
+      const items = p.action === 'replace' ? p.items : p.action === 'complete'
+        ? snapshot.items.filter((_, index) => index !== claimed) : snapshot.items
+      snapshot = { ...snapshot, version: snapshot.version + '1', items, busy: p.action === 'claimItem',
+        turn: 'turn' in p && items.length ? p.turn : undefined }
+      return snapshot
+    }
+    const page: TerminalChatReadResult = { status: { state: 'working', source: 'hook' }, entries: [], after: 'end',
+      writable: false, revision: '0', queuePendingTurn: 'original', queue: snapshot }
+    const initial = fixture(undefined, page, undefined, queue)
+    const attach = (client: typeof initial) => client.read.mockImplementation(async () => ({ ...page, queue: snapshot }))
+    attach(initial)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await initial.chat.enqueue?.('第一条')).toBe(true)
+    expect(await initial.chat.enqueue?.('第二条')).toBe(true)
+    expect(snapshot.turn).toBe('original')
+    initial.chat.dispose()
+
+    page.queue = snapshot
+    const reopened = fixture(undefined, page, undefined, queue)
+    attach(reopened)
+    const input = reopened.input.getMockImplementation()!
+    reopened.input.mockImplementation(async (params) => {
+      const result = await input(params)
+      if (params.action === 'submit') {
+        page.status = { state: 'working', source: 'hook' }
+        page.queuePendingTurn = page.queueTurn = page.revision
+      }
+      return result
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(reopened.state().queuePaused).toBe(false)
+    expect(reopened.input).not.toHaveBeenCalled()
+    page.writable = true
+    page.status = { state: 'done', source: 'hook' }
+    page.queueTurn = 'original'
+    page.queuePendingTurn = undefined
+    await vi.advanceTimersByTimeAsync(2400)
+    expect(reopened.input.mock.calls.filter(([p]) => p.action === 'paste').map(([p]) => p.text)).toEqual(['第一条'])
+    expect(snapshot.items.map(({ text }) => text)).toEqual(['第二条'])
+    expect(snapshot.turn).toBe(page.queueTurn)
+    page.status = { state: 'done', source: 'hook' }
+    page.queuePendingTurn = undefined
+    await vi.advanceTimersByTimeAsync(2400)
+    expect(reopened.input.mock.calls.filter(([p]) => p.action === 'paste').map(([p]) => p.text)).toEqual(['第一条', '第二条'])
+    expect(snapshot.items).toEqual([])
+    reopened.chat.dispose()
+  })
 
   it('仅显式排队的文本可合并，取回的消息不发，原轮结束后只提交一次', async () => {
     const { chat, page, input, state } = await working()

@@ -20,6 +20,7 @@
 @import "./styles/chat.css" layer(components);
 @import "./styles/toasts-and-pairing.css" layer(components);
 @import "./styles/queue.css" layer(components);
+@import "./components/terminal.css";
 @import "./styles/usage.css";
 @import "./styles/session-switcher.css";
 @import "./styles/workspace-dialogs.css";

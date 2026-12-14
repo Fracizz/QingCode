@@ -60,6 +60,21 @@ it('客户端失联后解锁保留原文并标记待核对，不能直接再领�
   expect(queue.read('new-session', 130_005).items).toEqual([])
 })
 
+it('单条发送回执丢失后，编辑和重排邻项仍要核对原条目', () => {
+  const queue = new TerminalChatQueue()
+  const suspect = { text: '可能已送达', images: [] }
+  const initial = queue.change({ ...binding, version: queue.read(sessionId, 0).version, action: 'replace', items: [suspect, ...items] }, 1)
+  const lease = queue.change({ ...binding, version: initial.version, action: 'claimItem', index: 0 }, 2)
+  const expired = queue.read(sessionId, 130_000)
+  const reordered = queue.change({ ...binding, version: expired.version, action: 'replace', items: [...items, suspect] }, 130_001)
+  expect(reordered.unverified).toBe(true)
+  expect(() => queue.change({ ...binding, version: reordered.version, action: 'claimItem', index: 1 }, 130_002)).toThrow()
+  expect(() => queue.change({ ...binding, version: lease.version, action: 'complete' }, 130_003)).toThrow()
+  const verified = queue.change({ ...binding, version: reordered.version, action: 'replace', items }, 130_004)
+  expect(verified.unverified).toBeUndefined()
+  expect(verified.items).toEqual(items)
+})
+
 it('领取过期后原领取方迟到的完成回执只清除未被改动的内容', () => {
   const queue = new TerminalChatQueue()
   const next = queue.change({ ...binding, version: queue.read(sessionId, 0).version, action: 'replace', items }, 1)

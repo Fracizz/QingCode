@@ -37,6 +37,17 @@
 .qn-terminal-panel > * { flex-shrink: 0; }
 .qn-terminal-panel > .qn-note { margin-bottom: 0; }
 
+.qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel:has(> .qn-terminal-panel[data-chat]) {
+  overflow: clip;
+  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.qn-terminal-panel[data-chat] {
+  min-height: 0;
+  flex: 1 1 0;
+  gap: 0;
+}
+
 .qn-terminal-toolbar {
   display: flex;
   align-items: center;
@@ -145,8 +156,19 @@
   min-width: 0;
 }
 
-.qn-terminal-raw,
-.qn-terminal-chat {
+.qn-terminal-panel[data-chat] > .qn-terminal-stage {
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+.qn-terminal-stage > .qn-chat-header {
+  margin-top: calc(-1 * var(--qn-top));
+  padding-top: calc(6px + var(--qn-top));
+}
+
+.qn-terminal-raw {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -154,40 +176,27 @@
   min-width: 0;
 }
 
-.qn-terminal-chat {
+/* 隐藏的一侧保留尺寸和滚动位置，不参与当前聊天排版。 */
+.qn-terminal-stage > [data-covered] {
   position: absolute;
   inset: 0;
-  /* 状态胶囊从右侧滑入，动画和滑动时的让位不能撑宽终端弹窗。 */
-  overflow-x: clip;
-  background: var(--color-qn-bg);
-}
-
-.qn-terminal-chat .qn-status-dock[data-state="closed"] { transform: none; }
-
-/* xterm 保留布局与回放，聊天隐藏时也保留当前滚动位置。 */
-.qn-terminal-stage > [data-covered] {
   visibility: hidden;
   pointer-events: none;
 }
 
-/* 审批、回答与回退复用原终端，覆盖聊天下方，保留原消息区尺寸和阅读位置。 */
+/* 原生面板占用独立区域，键盘弹出时和聊天一起收缩。 */
 .qn-terminal-raw[data-inline] {
-  position: absolute;
-  z-index: 4;
-  inset: auto 0 0;
-  height: min(100%, max(70%, 680px));
+  order: 1;
+  flex: 0 1 min(62%, 680px);
+  min-height: 0;
   border-top: 1px solid var(--color-qn-divider);
   background: var(--color-qn-bg);
   box-shadow: var(--qn-float-shadow);
   overflow: hidden auto;
 }
-
-/* 键盘弹出时保持发送和停止按钮可滚动到达。纯终端仍用单行快捷输入。 */
-.qn-terminal-chat > footer { min-height: 0; overflow-y: auto; padding: 4px; }
-.qn-terminal-chat-composer { margin-bottom: var(--qn-corner-clearance); }
-/* 小屏同时显示档位和上传按钮时，给模型名留出空间，操作按钮可另起一行。 */
-.qn-terminal-chat-composer .qn-composer-toolbar { flex-wrap: wrap; }
-.qn-terminal-chat-composer .qn-composer-tools { flex-basis: 144px; }
+.qn-terminal-stage:has(> .qn-terminal-raw[data-inline]) > .qn-chat-surface > :is(.qn-queue, .qn-chat-notices, .qn-composer-footer) {
+  display: none;
+}
 .qn-terminal-raw > * { flex-shrink: 0; }
 
 .qn-terminal-surface {
@@ -446,16 +455,7 @@
   color: var(--color-qn-muted);
 }
 
-@media (max-width: 390px), (max-height: 420px) {
-  .qn-terminal-chat-composer .qn-composer-toolbar { padding-inline: 8px; gap: 2px; }
-  .qn-terminal-chat-composer .qn-composer-tools { flex-basis: 124px; }
-  .qn-terminal-chat-composer .qn-composer-actions { gap: 0; }
-  .qn-terminal-chat-composer .qn-composer-model > .qn-button { padding-inline: 6px; gap: 3px; }
-}
-
 @media (max-height: 420px) {
-  .qn-terminal-chat-composer .qn-textarea { min-height: 40px; padding-top: 8px; }
-
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
     padding-block-start: var(--qn-top);
     padding-block-end: max(8px, env(safe-area-inset-bottom), var(--qn-corner-clearance));

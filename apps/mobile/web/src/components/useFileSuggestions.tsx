@@ -61,7 +61,7 @@ export function useFileSuggestions(
   }
 
   const menu = query !== undefined && (
-    <div ref={list} className="qn-popover mb-2 max-h-[min(12rem,28dvh)] overflow-y-auto">
+    <div ref={list} className="qn-popover mb-2 max-h-[min(12rem,28cqh)] overflow-y-auto">
       {status !== '' && <div className="px-3 py-2 text-xs text-qn-muted" role="status">
         {status === null ? t('正在查找文件…') : translateMessage(status)}
       </div>}

@@ -469,16 +469,31 @@ it('从工作台打开 Claude 聊天后在终端里发首条消息，原地更�
       } })
       root.render(<TerminalPanel project={project} focus="pty" />)
     })
-    const picker = () => host.querySelector('.qn-terminal-picker')?.textContent
-    expect(picker()).toContain('新对话')
-    await act(() => host.querySelectorAll<HTMLButtonElement>('.qn-terminal-views button')[1]!.click())
+    const title = () => host.querySelector('.qn-chat-header .qn-title, .qn-terminal-picker')?.textContent
+    expect(title()).toContain('新对话')
+    const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+    const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close')
+    for (const method of ['showModal', 'close'] as const) Object.defineProperty(HTMLDialogElement.prototype, method, {
+      configurable: true, value(this: HTMLDialogElement) { this.open = method === 'showModal' },
+    })
+    try {
+      await act(() => host.querySelector<HTMLButtonElement>('.qn-chat-header button[aria-label="终端操作"]')!.click())
+      const actions = host.querySelector('dialog[aria-label="终端操作"]')!
+      const raw = [...actions.querySelectorAll('button')].find((item) => item.textContent === '转到终端')!
+      await act(() => raw.click())
+    } finally {
+      if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+      if (close) Object.defineProperty(HTMLDialogElement.prototype, 'close', close)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+    }
     const activity = (busy: boolean) => deliverTerminalEvent('desktop', {
       targetId: project.targetId, projectId: project.id, name: 'term.activity',
       payload: { termId: 'pty', busy, status: { state: busy ? 'working' : 'done', source: 'hook' } },
     })
     await act(() => activity(true))
     expect(discoverWorkspaceSessions).toHaveBeenCalledWith([project], false, 'claude')
-    expect(picker()).toContain(thread.title)
+    expect(title()).toContain(thread.title)
     await act(() => activity(false))
     expect(useWorkspace.getState().threads.desktop).toEqual([thread])
     expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(1)

@@ -53,21 +53,40 @@ it('用量、上下文及压缩只读主动发起的命令，排除其他设置�
   expect(readTerminalPanel(['✻ Compacting conversation…'], undefined, '/compact')?.kind).toBe('compact')
 })
 
-function fixture() {
+function fixture(useParsedScreen = false) {
   vi.useFakeTimers()
   let state!: TerminalChatState
   let notify!: (name: string, event: unknown) => void
+  let parsed: (() => void) | undefined
   const off = vi.fn()
   const page: TerminalChatReadResult = {
     chatEvents: true, entries: [user], after: '1', revision: 'r', writable: true, status: { state: 'working', source: 'hook' },
   }
   const read = vi.fn(async (_request: TerminalChatReadParams) => ({ ...page }))
   let buffer = lines
-  const chat = createTerminalChat({ read, input: vi.fn(), subscribe(cb) { notify = cb; return off } },
+  const chat = createTerminalChat({ read, input: vi.fn(), subscribe(cb) { notify = cb; return off },
+    ...(useParsedScreen ? { subscribeScreen(cb: () => void) { parsed = cb; return () => { parsed = undefined } } } : {}) },
     () => buffer, (s) => { state = s }, binding)
   chat.start()
-  return { chat, read, page, notify, off, state: () => state, show: (next: string[]) => { buffer = next } }
+  return { chat, read, page, notify, off, state: () => state, show: (next: string[]) => { buffer = next }, parsed: () => parsed?.() }
 }
+
+it('已解析的回复在本地提前采样，两次核对后才显示且无需补读历史', async () => {
+  const f = fixture(true)
+  f.show(prompt)
+  await vi.advanceTimersByTimeAsync(0)
+  f.notify('term.data', binding)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(f.state().preview).toBeUndefined()
+  f.show(lines)
+  f.parsed()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(f.state().preview).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(50)
+  expect(f.state().preview).toBe('回复\n● 正文列表')
+  expect(f.read).toHaveBeenCalledTimes(1)
+  f.chat.dispose()
+})
 
 it('实机 Auto 模式确认和无编号单次审批即使先于阻塞 Hook 也只读提示，不对历史或残片触发', async () => {
   const mode = [rule, "Auto mode can't check actions in this session",

@@ -352,8 +352,16 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  container-type: size;
   touch-action: pan-x pan-y;
 }
+
+.qn-chat-notices {
+  max-height: min(6rem, 22cqh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.qn-chat-notices:empty { display: none; }
 
 /* 对话区（气泡、工具步骤、审批与提问卡片、提示条、排队区、输入框、弹出列表）统一用进度胶囊的小圆角档。
    只改作用域内的圆角变量；顶部状态浮层和对话里打开的弹窗仍用全局圆角。 */

@@ -388,7 +388,7 @@
       padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
     }
 
-    /* 排队、引导区是对话页里独立的卡片，跟随阅读列对齐输入框。 */
+    /* 独立队列卡与输入框跟随同一阅读列。 */
     .qn-queue {
       margin-inline: max(12px, calc((100% - var(--qn-column)) / 2));
     }

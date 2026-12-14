@@ -84,6 +84,7 @@ export function mountTerminal(
   info: TermInfo,
   onStatus: (status: TerminalStatus) => void,
   onScroll: (state: TerminalScrollState) => void,
+  onScreenParsed?: () => void,
 ) {
   const terminal = new Terminal({
     cols: info.cols,
@@ -210,7 +211,11 @@ export function mountTerminal(
     const decoded = decodeTerminalOutput(data)
     screenWrites++
     try {
-      terminal.write(decoded, () => { screenWrites--; done?.() })
+      terminal.write(decoded, () => {
+        screenWrites--
+        done?.()
+        if (!disposed && !replaying && !screenWrites) onScreenParsed?.()
+      })
     } catch (error) {
       screenWrites--
       throw error
@@ -274,7 +279,9 @@ export function mountTerminal(
       }
       // 快照和历史输出都经 xterm 的异步解析队列，最后一个回调前不可据屏幕判断输入状态。
       if (replaying) terminal.write('', () => {
-        if (hasCurrentGeneration(current)) replaying = false
+        if (!hasCurrentGeneration(current)) return
+        replaying = false
+        if (!screenWrites) onScreenParsed?.()
       })
       const missing = overflow || replay.gap
       const exit = status.exit ?? result.exit

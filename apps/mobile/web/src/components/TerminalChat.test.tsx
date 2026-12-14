@@ -62,7 +62,7 @@ vi.mock('@xterm/xterm', () => ({
 
 const project = { id: 'chat-project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
 const initial = useApp.getState()
-const initialSendKey = useMobilePreferences.getState().terminalSendKey
+const { sendKey: initialSendKey, terminalSendKey: initialTerminalSendKey } = useMobilePreferences.getState()
 const initialRunningSend = useMobilePreferences.getState().runningSend
 const terminal = {
   termId: 'claude-pty', cwd: '/work', shell: 'claude', args: [], pid: 1,
@@ -82,6 +82,11 @@ let root: ReturnType<typeof createRoot>
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  for (const method of ['showModal', 'close'] as const) {
+    Object.defineProperty(HTMLDialogElement.prototype, method, {
+      configurable: true, value(this: HTMLDialogElement) { this.open = method === 'showModal' },
+    })
+  }
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
@@ -103,7 +108,7 @@ afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
   useApp.setState(initial, true)
-  useMobilePreferences.setState({ terminalSendKey: initialSendKey, runningSend: initialRunningSend })
+  useMobilePreferences.setState({ sendKey: initialSendKey, terminalSendKey: initialTerminalSendKey, runningSend: initialRunningSend })
   vi.unstubAllGlobals()
   createChat.mockReset()
   request.mockReset()
@@ -123,6 +128,15 @@ async function mount(preferred?: 'chat', launch?: MobileTerminalLaunch) {
 function button(name: string): HTMLButtonElement {
   return [...host.querySelectorAll('button')].find((item) =>
     item.getAttribute('aria-label') === name || item.textContent === name)!
+}
+
+async function terminalAction(name: string) {
+  await act(() => button('终端操作').click())
+  await act(() => {
+    const dialog = host.querySelector('dialog[aria-label="终端操作"]')!
+    const action = [...dialog.querySelectorAll('button')].find((item) => item.textContent === name)!
+    action.click()
+  })
 }
 
 const chatInput = () => host.querySelector<HTMLTextAreaElement>('.qn-terminal-chat textarea')!
@@ -530,7 +544,7 @@ it('发送时立即绘制用户气泡，加载图标位于气泡下，收到正�
   // 与普通对话一致，正文立即移出输入框，发送状态只由气泡下的加载图标表示。
   expect(chatInput().value).toBe('')
   expect(button('发送').disabled).toBe(true)
-  expect(host.querySelector('.qn-terminal-chat footer')?.textContent).not.toContain('正在发送…')
+  expect(host.querySelector('.qn-terminal-chat .qn-composer-footer')?.textContent).not.toContain('正在发送…')
   await act(() => {
     publish({ ...state, items: [...state.items, { ...item, id: 'confirmed-user', pending: false }], delivery: 'verified' })
     finish(true)
@@ -600,7 +614,7 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
     const scroll = host.querySelector<HTMLElement>('.qn-terminal-chat .qn-scroll')!
     scroll.scrollTop = 13
   })
-  await act(() => button('终端').click())
+  await terminalAction('转到终端')
   expect(document.activeElement).not.toBe(chatInput())
   expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(true)
   expect(setVisible).toHaveBeenLastCalledWith(false)
@@ -679,10 +693,10 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
     start: () => publish(state), send, dispose: vi.fn(),
   }))
   await mount('chat')
-  expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   flushXterm()
+  await terminalAction('上传文件')
   await act(async () => {
-    button('上传文件').click()
     const input = host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!
     Object.defineProperty(input, 'files', { value: [new File(['x'], 'a.txt'), new File(['x'], 'a.png', { type: 'image/png' })] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -715,7 +729,7 @@ it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历�
   expect(host.textContent).not.toContain(warning)
   await act(() => button('查看更早消息').click())
   expect(earlier).toHaveBeenCalledOnce()
-  await act(() => button('终端').click())
+  await terminalAction('转到终端')
   expect(host.textContent).toContain(warning)
   await act(() => button('聊天').click())
   expect(host.textContent).not.toContain(warning)
@@ -803,7 +817,8 @@ it.each([
 
   expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.attach').map(([, , params]) => params?.termId)).toEqual([created.termId])
   expect(createChat.mock.calls.map(([, , , binding]) => binding)).toEqual([{ termId: 'new-pty', sessionId: 'new-id' }])
-  expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('.qn-terminal-stage[data-chat] > .qn-chat-header')).not.toBeNull()
+  expect(host.querySelector('.qn-terminal-stage[data-chat] > .qn-chat-surface:not([data-covered])')).not.toBeNull()
   expect(chatInput().value).toBe('')
   expect(host.textContent).not.toContain('一条回复')
 })
@@ -852,7 +867,7 @@ it('退到终端时取消文件查找，未支持的命令保留草稿并提供�
   await act(async () => vi.waitFor(() => expect(suggestFiles).toHaveBeenCalledOnce()))
   expect(host.textContent).toContain('没有匹配的文件')
   const signal = vi.mocked(suggestFiles).mock.calls[0]![2]
-  await act(() => button('终端').click())
+  await terminalAction('转到终端')
   expect(signal?.aborted).toBe(true)
   await act(() => button('聊天').click())
   await act(() => editMessage('/unknown'))
@@ -903,7 +918,7 @@ it('引用斜杠命令时使用聊天引文格式，不调用终端命令', asyn
     expect(send).not.toHaveBeenCalled()
     await act(() => button('发送').click())
     expect(send).toHaveBeenCalledWith('> /permissions', undefined, expect.any(Function))
-    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   } finally {
     for (const method of methods) Reflect.deleteProperty(dialog, method)
   }
@@ -942,7 +957,7 @@ it('从终端操作触屏查找正文，切回终端只提供输出搜索，草�
     await act(() => button('查找对话正文').click())
     expect(host.querySelector('dialog')).toBeNull()
     expect(document.activeElement).toBe(host.querySelector('[role="search"] input'))
-    await act(() => button('终端').click())
+    await terminalAction('转到终端')
     await act(() => button('终端操作').click())
     expect(button('查找对话正文')).toBeUndefined()
     expect(button('搜索输出')).toBeDefined()
@@ -1073,6 +1088,8 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     await act(() => editMessage('保留这条'))
     const queue = host.querySelector('[aria-label="发送队列"]')!
     expect(queue.querySelector('summary')?.textContent).toContain('1 条消息排队')
+    expect(queue.parentElement).toBe(chatInput().closest('.qn-composer-footer')?.parentElement)
+    expect(queue.textContent).not.toMatch(/已暂停|继续排队|本端未安排发送/)
     await act(() => button('引导').click())
     expect(sendQueuedItem).toHaveBeenLastCalledWith(0, 'v1', 'steer')
     await act(() => queue.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click())
@@ -1088,6 +1105,7 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     await act(() => button('重新编辑').click())
     expect(beginQueueEdit).toHaveBeenCalledExactlyOnceWith('v2')
     const field = host.querySelector<HTMLTextAreaElement>('[aria-label="排队消息正文"]')!
+    expect(field.closest('.qn-composer')).not.toBeNull()
     expect(field.value).toBe('第一条')
     expect(button('引导')).toBeUndefined()
     expect(button('插入')).toBeUndefined()
@@ -1128,17 +1146,21 @@ it('手机上排队消息可能已送达时提示核对，不提供直接发送'
   await mount('chat')
   flushXterm()
   expect(button('立即发送')).toBeDefined()
+  expect(button('立即发送').closest('li')?.textContent).toContain('A')
+  await act(() => publish({ ...idle, working: true }))
+  expect(button('立即发送')).toBeUndefined()
+  expect(host.querySelector('[aria-label="发送队列"]')?.textContent).not.toMatch(/已暂停|继续排队|本端未安排发送/)
   await act(() => publish({ ...idle, queueUnverified: true }))
   expect(button('立即发送')).toBeUndefined()
   expect(host.textContent).toContain('上次排队消息可能已送达')
-  expect(host.querySelector('[aria-label="发送队列"] summary')?.textContent).toContain('已暂停')
+  expect(host.querySelector('[aria-label="发送队列"] summary')?.textContent).toContain('1 条消息排队')
   expect(button('移除排队消息 1').disabled).toBe(false)
   expect(sendQueue).not.toHaveBeenCalled()
 })
 
 async function attachPictures(...names: string[]) {
+  await terminalAction('上传文件')
   await act(async () => {
-    button('上传文件').click()
     const picker = host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!
     Object.defineProperty(picker, 'files', { value: names.map((name) => new File([name], name + '.png', { type: 'image/png' })) })
     picker.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1199,7 +1221,7 @@ it('终端操作里的输入历史与同项目主聊共用，保留附件和草�
     expect(chatInput().value).toBe('已有草稿\n\n主聊的输入')
     expect(button('移除图片 photo.png')).toBeDefined()
     expect(send).toHaveBeenCalledTimes(2)
-    await act(() => button('终端').click())
+    await terminalAction('转到终端')
     await act(() => button('终端操作').click())
     expect(button('输入历史')).toBeUndefined()
   } finally {
@@ -1244,7 +1266,7 @@ it('草稿图直接预览选中的本地图片，切换和移除不影响正文�
 
 it('斜杠菜单按说明过滤，实体键盘和软键盘先补全，选词不提交', async () => {
   const send = vi.fn()
-  useMobilePreferences.setState({ terminalSendKey: 'send' })
+  useMobilePreferences.setState({ sendKey: 'send', terminalSendKey: 'newline' })
   createChat.mockImplementation((_rpc, _screen, push) => ({
     start: () => push({ ...state, skills: [{ name: 'demo', scope: 'repo', description: '检查用量' }] }), send, dispose() {},
   }))
@@ -1392,7 +1414,7 @@ it.each(['permission', 'question'] as const)('用户主动在聊天内处理 %s�
   expect(raw.hasAttribute('inert')).toBe(false)
   expect(raw.hasAttribute('data-inline')).toBe(true)
   expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(true)
-  expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   expect(setVisible).toHaveBeenLastCalledWith(false)
   expect(openXterm).toHaveBeenCalledTimes(1)
   expect(writes).toEqual([])
@@ -1442,7 +1464,7 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
     expect(button('收起终端')).toBeUndefined()
     await act(() => button('打开回退菜单').click())
     expect(send.mock.calls).toEqual([['/rewind'], ['/rewind']])
-    expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
     expect(host.querySelector('.qn-revision-editor')).toBeNull()
     expect(openXterm).toHaveBeenCalledTimes(1)
     await act(() => button('收起终端').click())

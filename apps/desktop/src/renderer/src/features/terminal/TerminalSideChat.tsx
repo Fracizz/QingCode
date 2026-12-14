@@ -1,7 +1,8 @@
 import { t } from '@qn/codex-client'
-import { MessagesSquare, PanelRightClose, X } from 'lucide-react'
+import { PanelRightClose, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ResizeHandle } from '../../components/ResizeHandle'
+import { ChatSideHeader } from '../../components/ChatLayout'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../../lib/layout'
 import { useTargets } from '../../store/targets'
@@ -14,6 +15,7 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
   const ready = useTargets((state) => chat ? state.states[chat.targetId]?.state === 'ready' : false)
   const panelRef = useRef<HTMLElement>(null)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
+  const [chatToolsHost, setChatToolsHost] = useState<HTMLDivElement | null>(null)
   const [preferredWidth, setPreferredWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH)
   const [availableWidth, setAvailableWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH + 48)
   const [confirmEnd, setConfirmEnd] = useState(false)
@@ -55,33 +57,27 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
           onChange={setPreferredWidth} onReset={() => setPreferredWidth(SIDE_CHAT_DEFAULT_WIDTH)}
           label={t('调整侧边对话宽度（双击复位）')} className="absolute inset-y-0 -left-[5px]" />
       )}
-      <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
-        <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-        <div className="min-w-0 flex-1 leading-4">
-          <h2 className="truncate text-ui-md font-medium text-qn-text">{t('分支对话')}</h2>
-          <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
-            <span className="shrink-0">Claude</span>
-            <span aria-hidden>·</span>
-            <span className="truncate">{t('终端分支')}</span>
-          </div>
-        </div>
-        {/* 聊天 / 终端 / 双窗切换与终端操作由视图挂到这里。 */}
-        <div ref={setActionsHost} className="flex min-w-0 items-center gap-1 overflow-hidden" />
-        <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+      <ChatSideHeader title={t('分支对话')} subtitle={<>
+        <span className="shrink-0">Claude</span>
+        <span aria-hidden>·</span>
+        <span className="truncate">{t('分支对话')}</span>
+      </>} tools={<>
+          <div ref={setActionsHost} className="flex shrink-0 items-center empty:hidden" />
+          <div ref={setChatToolsHost} className="flex shrink-0 items-center empty:hidden" />
           <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={() => useTerminalSideChats.getState().collapse(owner)}>
             <PanelRightClose size={16} />
           </IconButton>
           <IconButton label={t('关闭分支对话')} tooltipSide="bottom" danger disabled={ending || chat.opening} onClick={() => setConfirmEnd(true)}>
             <X size={16} />
           </IconButton>
-        </div>
-      </header>
+      </>} />
       <div className="relative min-h-0 flex-1">
         {chat.opening && <div className="flex h-full items-center justify-center"><Spinner label={t('正在创建分支对话…')} /></div>}
         {chat.error && <ErrorNote className="m-4" message={chat.error} />}
         {chat.info && (
           <TerminalView key={chat.info.termId} targetId={chat.targetId} cwd={chat.cwd} info={chat.info} ready={ready}
-            visible={visible} focused={visible} actionsHost={actionsHost} initialView="chat" chatSeed={chat.seed} sideChat={false} />
+            visible={visible} focused={visible} actionsHost={actionsHost} chatToolsHost={chatToolsHost}
+            initialView="chat" chatSeed={chat.seed} sideChat={false} compactChat />
         )}
       </div>
       {confirmEnd && (

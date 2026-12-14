@@ -12,7 +12,7 @@ type Submit = (text: string, options: {
   queued: true
   /** 即将写回车。此后即使返回 false，内容也可能已送达。 */
   onAttempt: () => void
-  onLateConfirmation: () => void
+  onLateConfirmation: (nextTurn?: string) => void
 }) => Promise<boolean>
 
 export function isQueueMessage(text: string, images: readonly string[] = []) {
@@ -32,7 +32,7 @@ export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' 
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
 
-// 队列内容归终端，只有本次显式排队的可见控制器持有自动发送资格。其他设备或重连只读回暂停的副本。
+// 支持共享轮次的目标保存发送安排，可见客户端核对原轮后按版本领取。
 export class ChatQueue {
   private snapshot?: TerminalQueueSnapshot
   private items: TerminalQueueItem[] = []
@@ -60,6 +60,7 @@ export class ChatQueue {
   ) {}
 
   get busy() { return this.pending || !!this.snapshot?.busy }
+  get scheduledTurn() { return this.turn ?? this.suspended }
   get version() { return this.snapshot?.version ?? String(this.serial) }
   get unverified() { return !!this.hold || this.suspect || !!this.snapshot?.unverified }
   // 旧服务只能完成整队。只有队列恰好一条时可沿用原领取。
@@ -98,7 +99,7 @@ export class ChatQueue {
   observe(next: TerminalQueueSnapshot | undefined, atRead: string) {
     if (!this.rpc.queue || !next || this.pending || atRead !== this.version || next.version === this.snapshot?.version) return
     this.pause()
-    this.apply(next.items, next)
+    this.apply(next.items, next, next.turn)
   }
 
   private apply(items: TerminalQueueItem[], snapshot?: TerminalQueueSnapshot, turn?: string) {
@@ -107,8 +108,7 @@ export class ChatQueue {
     this.snapshot = snapshot
     this.items = items
     this.turn = items.length && !this.unverified ? turn : undefined
-    // 挂起的原轮在改动正文或排序后仍有效；队列清空或待核对时作废。
-    if (this.turn || !items.length || this.unverified) this.suspended = undefined
+    this.suspended = undefined
     this.serial++
     this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
       queuePaused: !!items.length && !this.turn && !this.suspended, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
@@ -122,7 +122,7 @@ export class ChatQueue {
     return false
   }
 
-  replace(items: TerminalQueueItem[], version: string, turn = this.turn): boolean | Promise<boolean> {
+  replace(items: TerminalQueueItem[], version: string, turn?: string): boolean | Promise<boolean> {
     if (this.busy || !this.active() || version !== this.version) return false
     if (items.some(({ text, images }) => !isQueueMessage(text, images))) return false
     if (items.length > 64 || items.reduce((n, row) => n + row.images.length, 0) > 50 ||
@@ -137,10 +137,17 @@ export class ChatQueue {
       return true
     }
     const epoch = this.epoch
+    const pauses = this.pauses
     this.pending = true
     this.update({ queueBusy: true })
-    return this.rpc.queue({ ...this.binding, version, action: 'replace', items }).then((next) => {
-      this.apply(next.items, next, epoch === this.epoch && this.active() ? turn : undefined)
+    return this.rpc.queue({ ...this.binding, version, action: 'replace', items,
+      ...(this.snapshot.sharedTurn && turn ? { turn } : {}) }).then((next) => {
+      const scheduled = next.sharedTurn ? next.turn : turn
+      this.apply(next.items, next, epoch === this.epoch && this.active() ? scheduled : undefined)
+      if (scheduled && !this.turn && pauses === this.pauses && !this.unverified) {
+        this.suspended = scheduled
+        this.update({ queuePaused: false })
+      }
       return true
     }).catch(() => this.failed()).finally(() => {
       this.pending = false
@@ -150,7 +157,7 @@ export class ChatQueue {
 
   async beginEdit(version: string) {
     if (version !== this.version || this.busy) return
-    const turn = this.turn
+    const turn = this.scheduledTurn
     this.pause()
     const epoch = this.epoch
     if (!await this.replace(this.items, version)) return
@@ -161,7 +168,7 @@ export class ChatQueue {
   finishEdit(items: TerminalQueueItem[] | undefined, version: string, currentTurn?: string) {
     const edit = this.editing
     if (!edit || edit.version !== version || this.version !== version) return false
-    // 仅恢复本端亲自排队的原轮。编辑期间若已完成、中断、切换视图或被其他客户端修改，保持暂停。
+    // 编辑期间原轮正常结束也可续发。中断、接管或队列版本变化时保留原消息。
     const resume = edit.epoch === this.epoch && edit.turn === currentTurn ? currentTurn : undefined
     return this.replace(items ?? this.items, version, resume)
   }
@@ -171,19 +178,24 @@ export class ChatQueue {
   }
 
   remove(index: number) {
-    return !!this.items[index] && this.replace(this.items.filter((_, i) => i !== index), this.version)
+    return !!this.items[index] && this.replace(this.items.filter((_, i) => i !== index), this.version, this.scheduledTurn)
   }
 
   sendItem(index: number, version: string, mode: 'steer' | 'insert', submit: Submit) {
     const item = this.items[index]
     if (!item || version !== this.version || !this.canDeliverItem || !canSendTerminalQueueItem(item, mode)) return false
-    return this.send(submit, undefined, index)
+    return this.send(submit, undefined, index, mode)
   }
 
-  async send(submit: Submit, turn?: string, index?: number) {
+  sendNext(submit: Submit, turn?: string) {
+    return this.send(submit, turn, this.snapshot?.sharedTurn && this.snapshot.itemDelivery ? 0 : undefined)
+  }
+
+  async send(submit: Submit, turn?: string, index?: number, mode?: 'steer' | 'insert') {
     if (this.busy || this.unverified || !this.items.length || !this.active()) return false
     const batch = this.items
-    this.turn = undefined
+    const scheduled = this.scheduledTurn
+    this.turn = this.suspended = undefined
     const epoch = this.epoch
     const pauses = this.pauses
     const { images, text } = queueMessage(index === undefined ? batch : [batch[index]!])
@@ -193,8 +205,10 @@ export class ChatQueue {
     let attempted = false
     let received = false
     let late: (() => void) | undefined
-    const confirmed = () => {
+    let deliveredTurn: string | undefined
+    const confirmed = (nextTurn?: string) => {
       received = true
+      deliveredTurn = mode === 'steer' ? scheduled : nextTurn
       late?.()
     }
     try {
@@ -206,17 +220,17 @@ export class ChatQueue {
         if (await submit(text, { images, turn, queued: true, onAttempt, onLateConfirmation: confirmed })) received = true
       }
       if (received || !attempted) {
-        const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version })
-        this.apply(next?.items ?? (received ? remaining : batch), next)
+        const retryTurn = !received && pauses === this.pauses && (!turn || this.retries < 2) ? scheduled : undefined
+        const nextTurn = received ? deliveredTurn ?? (mode === 'steer' ? scheduled : undefined) : retryTurn
+        const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version,
+          ...(claim.sharedTurn && nextTurn ? { turn: nextTurn } : {}) })
+        this.apply(next?.items ?? (received ? remaining : batch), next, next?.sharedTurn ? next.turn : nextTurn)
+        // 用下一次回读取证。重绘和短暂不可写会挂起，换轮或接管使旧轮次失效。
+        if (!received && this.scheduledTurn) this.suspend()
         if (received) {
           this.retries = 0
           this.rpc.queueDelivered?.(images)
-        } else if (turn && pauses === this.pauses && this.items.length && !this.unverified && this.retries < 2) {
-          // 自动发送在写回车前放弃时先挂起原轮。目标的排队标识仍在（未写入任何内容）才由 reconcile 恢复重试；
-          // 已有输入写进终端时目标会换掉标识，届时转为暂停，交给用户核对。
-          this.retries++
-          this.suspended = turn
-        } else this.retries = 0
+        } else this.retries = turn && this.scheduledTurn ? this.retries + 1 : 0
         return received
       }
       // 回车已写出但未确认。不释放领取，任何一端都不能马上重发。迟到回执由本端完成领取，
@@ -226,10 +240,15 @@ export class ChatQueue {
       this.apply(claim ? claim.items : batch, claim || undefined)
       late = () => {
         late = undefined
-        void this.confirmLate(batch, images, remaining)
+        void this.confirmLate(batch, images, remaining, deliveredTurn)
       }
       return false
     } catch {
+      if (!attempted && turn && pauses === this.pauses && this.retries < 2) {
+        this.suspended = turn
+        this.retries++
+        return false
+      }
       return this.failed()
     } finally {
       this.pending = false
@@ -237,15 +256,16 @@ export class ChatQueue {
     }
   }
 
-  private async confirmLate(batch: TerminalQueueItem[], images: string[], remaining: TerminalQueueItem[]) {
+  private async confirmLate(batch: TerminalQueueItem[], images: string[], remaining: TerminalQueueItem[], turn?: string) {
     const hold = this.hold
     if (hold && this.rpc.queue) {
       this.hold = undefined
       this.pending = true
       this.update({ queueBusy: true })
       try {
-        const next = await this.rpc.queue({ ...this.binding, action: 'complete', version: hold })
-        this.apply(next.items, next)
+        const next = await this.rpc.queue({ ...this.binding, action: 'complete', version: hold,
+          ...(this.snapshot?.sharedTurn && turn ? { turn } : {}) })
+        this.apply(next.items, next, next.sharedTurn ? next.turn : turn)
         this.rpc.queueDelivered?.(images)
       } catch {
         // 已有人改过队列，目标拒绝清除。保留当前内容和待核对提示。
@@ -257,7 +277,7 @@ export class ChatQueue {
     }
     if (this.suspect && sameItems(this.items, batch)) {
       this.suspect = false
-      this.apply(remaining, undefined)
+      this.apply(remaining, undefined, turn)
       this.rpc.queueDelivered?.(images)
     }
   }

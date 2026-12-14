@@ -48,6 +48,7 @@ export type TerminalSessionHooks = {
   onFileLinkSystemOpen?: (location: FileLocation) => void
   /** 屏幕上第一次出现可见字符（不只是控制序列）时通知一次，界面据此结束启动动效。 */
   onFirstContent?: () => void
+  onScreenParsed?: () => void
 }
 
 export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number; pinned?: boolean }
@@ -519,6 +520,7 @@ export function mountTerminalSession(
         renderedSeq = chunk.seq
         scheduleSnapshot()
         checkContent()
+        if (!status.attaching && renderedSeq === lastSeq) hooks.onScreenParsed?.()
       })
     }
     const onTerminalEvent = <T extends { termId: string }>(name: string, event: (payload: T) => void) =>
@@ -607,6 +609,7 @@ export function mountTerminalSession(
             renderedSeq = replayedThrough
             checkContent()
             update({ attaching: false, writable: result.alive && !status.exit })
+            if (renderedSeq === lastSeq) hooks.onScreenParsed?.()
             if (replay.historyLost && status.writable && status.supportsResize) repaint()
             else scheduleFit()
             scheduleSnapshot()

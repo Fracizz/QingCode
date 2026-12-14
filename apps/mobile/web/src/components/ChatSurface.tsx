@@ -1,0 +1,48 @@
+import { t } from '@qn/codex-client'
+import type { CSSProperties, ReactNode, Ref } from 'react'
+import { Button, Header } from './ui'
+
+export function ChatHeader({ title, project, agent, status, switchSession, actions }: {
+  title: string
+  project?: string
+  agent: string
+  status?: string | null
+  switchSession?: { label?: string; open: boolean; disabled?: boolean; onClick(): void }
+  actions?: ReactNode
+}) {
+  return <Header className="qn-chat-header" title={title}
+    icon={switchSession && <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0"
+      onClick={switchSession.onClick} disabled={switchSession.disabled} aria-label={switchSession.label ?? t('切换对话')}
+      title={switchSession.label ?? t('切换对话')} aria-haspopup="dialog" aria-expanded={switchSession.open}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <path d="M4 8h16M4 16h10" />
+      </svg>
+    </Button>}
+    subtitle={<span className="flex min-w-0 items-center gap-1">
+      {status && <span className="shrink-0">{status} ·</span>}
+      {project && <span className="min-w-0 truncate">{project}</span>}
+      <span className="shrink-0">{project ? '· ' : ''}{agent}</span>
+    </span>}
+    right={actions && <div className="qn-header-island">{actions}</div>} />
+}
+
+/** 队列与输入框和消息区是同级区域，输入框的浮层可以越过队列。 */
+export function ChatSurface({ surfaceRef, font, reading, queue, notices, composer, inert, covered, className }: {
+  surfaceRef?: Ref<HTMLDivElement>
+  font: number
+  reading: ReactNode
+  queue: ReactNode
+  notices?: ReactNode
+  composer: ReactNode
+  inert?: boolean
+  covered?: boolean
+  className?: string
+}) {
+  return <div ref={surfaceRef} className={className ? `qn-chat-surface ${className}` : 'qn-chat-surface'} data-chat-find-scope="" inert={inert}
+    data-covered={covered ? '' : undefined} style={{ '--chat-font': `${font}px` } as CSSProperties}>
+    {reading}
+    {queue}
+    {notices && <div className="qn-chat-notices qn-scroll">{notices}</div>}
+    {composer}
+  </div>
+}

@@ -628,7 +628,8 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   position: fixed;
   inset: 0;
   width: 100%;
-  height: 100%;
+  /* 浏览器键盘只收缩可视视口，全屏页和底部弹层跟随普通聊天使用同一高度。 */
+  height: var(--qn-viewport-height, 100dvh);
   max-width: none;
   max-height: none;
   margin: 0;

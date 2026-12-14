@@ -1,6 +1,6 @@
 import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
-import { TerminalQueue } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
+import { TerminalQueue, useTerminalQueueEdit } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
@@ -9,11 +9,10 @@ import {
   inputHistory, splitDraftQuotes, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
   terminalPermissionLabel, terminalSubmittingId,
-  type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState,
+  type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
-import { Paperclip } from 'lucide-react'
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { basename } from '../fileLinks'
@@ -22,6 +21,7 @@ import { errorCode, friendlyError, type Annotation } from '../state'
 import { AccessModePicker } from './AccessModePicker'
 import { mobileTerminalQueueControls } from './ChatQueueActions'
 import { ChatReadingArea } from './ChatReadingArea'
+import { ChatSurface } from './ChatSurface'
 import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
 import { useApp } from '../store'
@@ -31,7 +31,7 @@ import { TranscriptRows } from './ChatTranscript'
 import { StatusButtons } from './StatusDock'
 import { usePendingAttention } from './pendingCards'
 import type { FileActions } from './MessageItem'
-import { Button, Loading, Note, ReplyProgress } from './ui'
+import { Loading, Note, ReplyProgress } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 export type TerminalChatDraft = { text: string; annotations?: Annotation[]; images: { path: string; preview?: string }[] }
@@ -39,8 +39,8 @@ const emptyDraft: TerminalChatDraft = { text: '', images: [] }
 const emptyItems: ItemView[] = []
 
 export function TerminalChat({
-  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, draft = emptyDraft, setDraft,
-  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages, pickFiles, enterSends,
+  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -54,6 +54,7 @@ export function TerminalChat({
   terminalWritable: boolean
   readScreen: () => string[] | null
   screenSeq: () => number
+  subscribeScreen?: TerminalChatRpc['subscribeScreen']
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   inline: boolean
@@ -63,8 +64,6 @@ export function TerminalChat({
   onHistoryReady: (sessionId: string | undefined) => void
   uploading: boolean
   pickImages?: () => void
-  pickFiles?: () => void
-  enterSends: boolean
 }) {
   const { termId } = info
   const { id, targetId } = project
@@ -99,6 +98,7 @@ export function TerminalChat({
       })
     const rpc: TerminalChatRpc = {
       screenSeq,
+      subscribeScreen,
       subscribe: (receive) => subscribeTerminalEvents(desktopId, (event) => {
         if (event.targetId === targetId && event.projectId === id) receive(event.name, event.payload)
       }),
@@ -115,7 +115,7 @@ export function TerminalChat({
       controller.current = null
       current.dispose()
     }
-  }, [desktopId, id, targetId, termId, sessionId, readScreen, screenSeq])
+  }, [desktopId, id, targetId, termId, sessionId, readScreen, screenSeq, subscribeScreen])
 
   useEffect(() => {
     const current = controller.current
@@ -164,6 +164,8 @@ export function TerminalChat({
   const decision = visible && ready && terminalWritable ? state?.decision : undefined
   const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, decision?.kind === 'question')
   const canInput = visible && ready && terminalWritable && !blocked
+  const queueDisabled = !canInput || uploading || composing || !!action
+  const queueEdit = useTerminalQueueEdit(state, controller, queueDisabled)
   const history = useTerminalHistory({
     state, controller, pending: actionPending, enabled: canInput && !uploading,
     scope: JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId]),
@@ -288,6 +290,15 @@ export function TerminalChat({
     }
   }
 
+  async function setPermissionMode(mode: TerminalPermissionMode) {
+    const chat = controller.current
+    if (!chat || !canCommand || !state?.canCyclePermission || document.hidden || actionPending.current) return
+    setActionError(null)
+    if (await chat.setPermissionMode(mode) && controller.current === chat) {
+      toast(t('权限模式已切换为{mode}', { mode: terminalPermissionLabel(mode) }))
+    }
+  }
+
   const cwd = info.agentCwd ?? info.cwd
   const fileActions = useMemo<FileActions>(() => {
     const terminal = { targetId, cwd }
@@ -303,9 +314,8 @@ export function TerminalChat({
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
 
   return (
-    <div ref={view} data-chat-find-scope="" className="qn-terminal-chat qn-chat-surface"
-      style={{ '--chat-font': `${chatFont}px` } as CSSProperties} inert={!visible} data-covered={visible || inline ? undefined : ''}>
-      <ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
+    <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
+      reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
         label={t('终端聊天')} onQuote={quote} status={<StatusButtons scrollRef={scrollRef} attention={attention} />}
         empty={ready && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
@@ -330,18 +340,18 @@ export function TerminalChat({
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
         </TranscriptRows>
-      </ChatReadingArea>
-      <footer>
-        <TerminalDeliveryStatus state={state} />
-        <TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls}
-          hasAttachments={!!draft.images.length}
-          disabled={!canInput || uploading || composing || !!action}
+      </ChatReadingArea>}
+      queue={<TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls}
+          hasAttachments={!!draft.images.length} editor={queueEdit}
+          disabled={queueDisabled}
           setDraft={(text) => {
             setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
             input.current?.focus()
-          }} />
+          }} />}
+      notices={<>
+        <TerminalDeliveryStatus state={state} />
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-        {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queuePaused &&
+        {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
         {!decision && (blocked
@@ -350,7 +360,8 @@ export function TerminalChat({
           : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />)}
         {!blocked && <TerminalCommandPanel state={state} controller={controller}
           disabled={!canInput || uploading || composing || !!action} />}
-        <Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
+      </>}
+      composer={<Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
           onChangeText={(text) => setDraft((current) => ({ ...current, text }))}
           annotations={draft.annotations ?? []} quoteDraft={quoteDraft} onCancelQuote={() => quote(null)}
           onConfirmQuote={(text, comment) => {
@@ -371,8 +382,12 @@ export function TerminalChat({
           running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
           continueAction={!hasDraft && !quoteDraft ? history.continueAction : undefined}
           canSteer={canSteer}
+          planMode={state?.permissionMode === 'plan' ? {
+            disabled: !canCommand || !state.canCyclePermission,
+            onExit: () => void setPermissionMode('default'),
+          } : undefined}
           terminal={{
-            input, desktopId, state, enterSends, onComposition: setComposing, available: canInput,
+            input, desktopId, state, onComposition: setComposing, available: canInput,
             busy: !!action || !!state?.sending, canSend: working ? canQueue : !!canSend, canInsert,
             submit: (mode) => working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit(),
             images: draft.images.map((image) => ({
@@ -386,14 +401,7 @@ export function TerminalChat({
           toolbar={<>
             <AccessModePicker terminal mode={state?.permissionMode} supported={!!state?.canCyclePermission}
               fullAccessAvailable={state?.fullAccessAvailable} disabled={!canCommand}
-              onChange={async (mode) => {
-                const chat = controller.current
-                if (!chat || !canCommand || !state?.canCyclePermission || document.hidden || actionPending.current) return
-                setActionError(null)
-                if (await chat.setPermissionMode(mode) && controller.current === chat) {
-                  toast(t('权限模式已切换为{mode}', { mode: terminalPermissionLabel(mode) }))
-                }
-              }} />
+              onChange={setPermissionMode} />
             <ModelPicker targetId={targetId} agent="claude" terminal={{
               model: state?.model, modelIds: !!state?.modelIds, effort: state?.effort,
               effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
@@ -410,19 +418,12 @@ export function TerminalChat({
               },
             }} />
           </>}
-          trailing={<>
-            {visible && state?.tokenUsage !== undefined && (
+          trailing={visible && state?.tokenUsage !== undefined && (
               <ContextUsage agent="claude" terminal={state} tokenUsage={state.tokenUsage} compact={{
                 busy: working && state.panel?.kind === 'compact',
                 blockedReason: compactBlocked,
                 onCompact: () => { if (!compactBlocked) void submit('/compact') },
               }} />
-            )}
-            {pickFiles && <Button variant="ghost" className="qn-icon-button" aria-label={t('上传文件')} disabled={!canInput || uploading} onClick={pickFiles}>
-              <Paperclip size={18} aria-hidden />
-            </Button>}
-          </>} />
-      </footer>
-    </div>
+          )} />} />
   )
 }

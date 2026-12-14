@@ -42,6 +42,7 @@ import { RewindDialog } from './RewindDialog'
 import { ResizeHandle } from './ResizeHandle'
 import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
+import { CHAT_SURFACE_CLASS, ChatInputArea } from './ChatLayout'
 import { TargetStatusItems } from './TargetStatusItems'
 import { MainHeader } from './shell/MainHeader'
 import { RightPanelTabs } from './shell/RightPanelTabs'
@@ -329,7 +330,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
   return <>
     <main data-chat-find-scope=""
-      className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
+      className={`qn-enter qn-vt-chat ${CHAT_SURFACE_CLASS}`}
       style={{ ['--qn-enter-order' as string]: 2 }}
     >
       <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
@@ -394,35 +395,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       </ChatReadingArea>
       </ChatFind>
 
-      {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
-      <div className="qn-scroll min-h-0 overflow-y-auto" inert={confirmingCurrentThread}>
-        <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
-        {!showDeliveryCard && backgroundTasks && (
-          <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
-        )}
-        <SendQueue
-          key={chatKey}
-          targetId={currentTargetId}
-          agent={currentAgent}
-          threadId={currentThreadId}
-          running={running}
-          allowNewThread
-          editingId={editing?.id}
-          onEdit={queueEdit.begin}
-          onSteer={scrollToBottom}
-          contentWidthClassName={contentWidthClassName}
-        />
-        {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
-      </div>
-      {commandMessage && !activeCommand && (
-        <FeedbackRow key={`command:${draftKey}`} message={commandMessage} className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`} />
-      )}
-      {terminalLock && currentTargetId && currentCwd && currentThreadId && (
-        <div className={`mx-auto w-full ${contentWidthClassName} px-4`}>
-          <TerminalChatNote lock={terminalLock} targetId={currentTargetId} cwd={currentCwd} agent={currentAgent} threadId={currentThreadId} />
-        </div>
-      )}
-      <Composer
+      <ChatInputArea inert={confirmingCurrentThread} composer={<Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
@@ -480,7 +453,33 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }
-      />
+      />}>
+        <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
+        {!showDeliveryCard && backgroundTasks && (
+          <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
+        )}
+        <SendQueue
+          key={chatKey}
+          targetId={currentTargetId}
+          agent={currentAgent}
+          threadId={currentThreadId}
+          running={running}
+          allowNewThread
+          editingId={editing?.id}
+          onEdit={queueEdit.begin}
+          onSteer={scrollToBottom}
+          contentWidthClassName={contentWidthClassName}
+        />
+        {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
+      {commandMessage && !activeCommand && (
+        <FeedbackRow key={`command:${draftKey}`} message={commandMessage} className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`} />
+      )}
+      {terminalLock && currentTargetId && currentCwd && currentThreadId && (
+        <div className={`mx-auto w-full ${contentWidthClassName} px-4`}>
+          <TerminalChatNote lock={terminalLock} targetId={currentTargetId} cwd={currentCwd} agent={currentAgent} threadId={currentThreadId} />
+        </div>
+      )}
+      </ChatInputArea>
       <ChatCommandDialogs commands={commands} currentTargetId={currentTargetId} currentAgent={currentAgent} access={access} />
       {rewinding && rewinding.key === chatKey && messageChat && (
         <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />

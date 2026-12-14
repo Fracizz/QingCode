@@ -283,6 +283,9 @@ it('手机共享终端队列沿用项目授权，不能覆盖主机、项目或�
   await mobile.run(invoke, 'a', 'mobile.term.chatQueue', raw)
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'replace', version: 'v', items } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, turn: 'original-turn' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
+    params: expect.objectContaining({ projectRoot: '/work/demo', action: 'replace', turn: 'original-turn' }) })
   await mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, action: 'claimItem', index: 1 })
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
     params: expect.objectContaining({ termId: 'agent', projectRoot: '/work/demo', action: 'claimItem', index: 1 }) })

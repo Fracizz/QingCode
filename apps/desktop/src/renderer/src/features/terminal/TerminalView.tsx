@@ -5,7 +5,7 @@ import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_CAPABILITIES, t, terminalClaudeQuota, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
-import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
 import type { WelcomeActions } from '../../components/shell/WelcomePane'
@@ -96,6 +96,8 @@ export default function TerminalView({
   initialView,
   chatSeed,
   sideChat = true,
+  compactChat = false,
+  chatToolsHost,
 }: {
   targetId: string
   cwd: string
@@ -119,6 +121,8 @@ export default function TerminalView({
   chatSeed?: TerminalSideSeed
   /** 侧边对话里不再嵌套侧聊。 */
   sideChat?: boolean
+  compactChat?: boolean
+  chatToolsHost?: HTMLDivElement | null
 }) {
   const host = useRef<HTMLDivElement>(null)
   const rawPane = useRef<HTMLDivElement>(null)
@@ -159,6 +163,11 @@ export default function TerminalView({
   }, [chatVisible, selection.visited])
   const screenSeq = useCallback(() => session.current?.screenSeq?.() ?? 0, [])
   const readChatScreen = useCallback(() => session.current?.chatScreen() ?? null, [])
+  const screenParsed = useRef<(() => void) | null>(null)
+  const subscribeScreen = useCallback((listener: () => void) => {
+    screenParsed.current = listener
+    return () => { if (screenParsed.current === listener) screenParsed.current = null }
+  }, [])
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
   const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
   const gpuAcceleration = useSetting((settings) => resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration))
@@ -245,6 +254,7 @@ export default function TerminalView({
       onFileLinkHover: fileLink.onLinkHover,
       onFileLinkSystemOpen: (location) => runFileLinkAction(systemFileLinkAction(targetId === 'local'), location),
       onFirstContent: () => finishLaunchOf(termId),
+      onScreenParsed: () => screenParsed.current?.(),
     })
     session.current = mounted
     return () => {
@@ -392,7 +402,20 @@ export default function TerminalView({
       </div>
       {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
       {visible && focused && actionsTarget && createPortal(<>
-        {chatKey && agent && <ContextMenu.Root>
+        {chatKey && agent && (compactChat ? <Menu>
+          <MenuTrigger asChild><IconButton label={t('终端视图')} tooltipSide="bottom">
+            <SquareTerminal size={15} aria-hidden />
+          </IconButton></MenuTrigger>
+          <MenuContent align="end" className="qn-chat-float">
+            {([
+              ['chat', MessagesSquare, t('聊天')],
+              ['terminal', SquareTerminal, t('终端')],
+              ['split', Columns2, t('双窗')],
+            ] as const).map(([view, Icon, label]) => <MenuItem key={view} icon={<Icon size={14} aria-hidden />}
+              aria-current={view === selectedView || undefined} hint={view === selectedView ? <Check size={14} aria-hidden /> : undefined}
+              onSelect={() => showView(view)}>{label}</MenuItem>)}
+          </MenuContent>
+        </Menu> : <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
             <div className="qn-segment flex shrink-0 items-center gap-0.5 !p-0.5" role="group"
               aria-label={t('终端视图')} data-qn-tip={t('右键设置此目标机的默认视图')}>
@@ -421,7 +444,7 @@ export default function TerminalView({
               </ContextMenuItem>
             ))}
           </ContextMenuContent>
-        </ContextMenu.Root>}
+        </ContextMenu.Root>)}
         {terminalVisible && <>
           <TerminalAttachmentsButton key={attachmentKey} targetId={targetId} termKey={attachmentKey} canPaste={status.writable}
             onPreview={(path) => previewFile({ path })}
@@ -593,9 +616,10 @@ export default function TerminalView({
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               header={fullChat && { ...fullChat, viewActions: <div ref={setChatActionsHost} className="flex shrink-0 items-center empty:hidden" /> }}
-              seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch}
+              seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch} compact={compactChat} toolsHost={chatToolsHost}
               ready={ready} ptyWritable={status.writable && !status.attaching}
-              screen={readChatScreen} screenSeq={screenSeq} onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
+              screen={readChatScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
+              onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />
           </div>

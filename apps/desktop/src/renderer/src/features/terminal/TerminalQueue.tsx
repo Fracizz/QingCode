@@ -1,19 +1,28 @@
 import { basename, canSendTerminalQueueItem, isQueueMessage, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
-import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListStart, MoreHorizontal, Pencil, X } from 'lucide-react'
-import { useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
+import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListStart, LoaderCircle, MoreHorizontal, Pencil, X } from 'lucide-react'
+import { useRef, useState, type ComponentType, type RefObject } from 'react'
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
-import { IconButton } from '../../components/ui'
+import { Badge, IconButton } from '../../components/ui'
 
-type Edit = { index: number; version: string; item: TerminalQueueItem }
+type Edit = { index: number; version: string; item: TerminalQueueItem; original: TerminalQueueItem }
 type QueueAction = { label: string; Icon: typeof Pencil; onSelect(): void; disabled?: boolean; hint?: string }
 
 type MoreProps = { preview: string; actions: QueueAction[] }
+type EditorProps = {
+  item: TerminalQueueItem
+  busy: boolean
+  canSave: boolean
+  stale: boolean
+  onChange(item: TerminalQueueItem): void
+  onSave(): void
+  onClose(): void
+}
 
 export type TerminalQueueControls = {
   More: ComponentType<MoreProps>
   Remove: ComponentType<{ index: number; disabled: boolean; onClick(): void }>
-  Editor: ComponentType<{ busy: boolean; onClose(): void; children: ReactNode }>
+  Editor: ComponentType<EditorProps>
 }
 
 function DesktopMore({ actions }: MoreProps) {
@@ -33,33 +42,33 @@ function DesktopMore({ actions }: MoreProps) {
   )
 }
 
-const desktopControls: TerminalQueueControls = {
+const desktopControls: Omit<TerminalQueueControls, 'Editor'> = {
   More: DesktopMore,
   Remove: ({ disabled, onClick }) => <IconButton label={t('移除排队消息')} size="sm" disabled={disabled}
     tooltip={false} data-qn-tip={t('移除排队消息')} onClick={onClick}>
     <X size={13} aria-hidden />
   </IconButton>,
-  Editor: ({ children }) => <section className="p-2">{children}</section>,
 }
 
-export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, disabled, mobileControls }: {
+export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, disabled, editor, mobileControls }: {
   state: TerminalChatState | null
   controller: RefObject<TerminalChatController | null>
   draft: string
   hasAttachments: boolean
   setDraft: (text: string) => void
   disabled: boolean
+  editor: ReturnType<typeof useTerminalQueueEdit>
   mobileControls?: TerminalQueueControls
 }) {
-  const [edit, setEdit] = useState<Edit>()
-  const editing = useRef(false)
+  const { edit, start } = editor
   const items = state?.queueItems ?? []
   const version = state?.queueVersion
   const locked = !!(state?.sending || state?.queueBusy || disabled)
   const rowsLocked = locked || !version
   const mobile = !!mobileControls
-  const { More, Remove, Editor } = mobileControls ?? desktopControls
-  if (!items.length && !edit && !state?.queueError) return null
+  const { More, Remove } = mobileControls ?? desktopControls
+  const Editor = mobileControls?.Editor
+  if (!items.length && !state?.queueError && !edit) return null
 
   const change = (next: TerminalQueueItem[]) => {
     if (!version || locked) return false
@@ -70,49 +79,19 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
     next.splice(to, 0, ...next.splice(from, 1))
     void change(next)
   }
-  const startEdit = async (index: number) => {
-    if (!version || locked || editing.current) return
-    const current = controller.current
-    const item = items[index]
-    if (!current || !item) return
-    // 编辑前先锁定原队列，任一端打开编辑都能暂停本轮结束后的发送。
-    editing.current = true
-    try {
-      const reserved = await current.beginQueueEdit?.(version)
-      if (reserved && controller.current === current) setEdit({ index, version: reserved, item })
-    } finally {
-      editing.current = false
-    }
-  }
-  const stale = edit && edit.version !== version
-  const cancel = () => {
-    if (edit && !stale) void controller.current?.finishQueueEdit?.(undefined, edit.version)
-    setEdit(undefined)
-  }
-  const save = async () => {
-    if (!edit || stale || locked || !isQueueMessage(edit.item.text, edit.item.images)) return
-    const next = items.map((item, i) => i === edit.index ? edit.item : item)
-    if (await controller.current?.finishQueueEdit?.(next, edit.version)) setEdit(undefined)
-  }
-  const resume = state?.queuePaused && !state.queueUnverified && !edit && items.length > 0
-  const message = state?.queueUnverified ? t('上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。')
-    : state?.queueBusy ? t('正在同步队列…')
-    : state?.queuePaused ? t('本端未安排发送，请核对终端。')
-    : items.length ? t('本轮结束后合并发送，离开聊天会暂停。') : null
-  const queueStatus = <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-qn-muted">
+  const canSendFirst = state?.queuePaused && !state.working && !state.blocked && !state.queueUnverified && !edit
+  const queueStatus = (state?.queueError || state?.queueUnverified) && <div className="mb-1 space-y-1 py-1 text-xs text-qn-warn">
     {state?.queueError && <p role="alert" className="w-full wrap-anywhere text-qn-warn">{state.queueError}</p>}
-    {message && <span role="status" className="min-w-0 flex-1 wrap-anywhere">{message}</span>}
-    {resume && <button type="button" className={mobile ? 'qn-button qn-button-ghost text-xs' : chatQueueActionClass}
-      disabled={locked || !state.writable || state.blocked || (state.working && !state.canAutoQueue)}
-      onClick={() => void controller.current?.sendQueue?.()}>{state.working ? t('继续排队') : t('立即发送')}</button>}
+    {state?.queueUnverified && <p role="status" className="wrap-anywhere">{t('上次排队消息可能已送达。请先在终端核对，删除或修改后再发送。')}</p>}
   </div>
-  const sendingActionClass = mobile ? 'qn-button qn-button-ghost text-xs' : chatQueueActionClass
 
   return (
     <>
       {!items.length && state?.queueError && queueStatus}
-      {!!items.length && (!edit || mobile) && <ChatQueueCard count={items.length} mobile={mobile}
-        paused={state?.queuePaused || state?.queueUnverified || !!state?.queueError} beforeList={queueStatus}>
+      {!!items.length && <ChatQueueCard count={items.length} mobile={mobile}
+        status={state?.queueBusy && !state.queueUnverified && <span role="status" aria-label={t('正在同步队列…')}>
+          <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />
+        </span>} beforeList={queueStatus}>
         {items.map((item, index) => {
           const { text, images } = item
           const preview = [text, ...images.map((file) => basename(file))].filter(Boolean).join(' · ')
@@ -129,7 +108,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
                 if (version && !disabled) void controller.current?.sendQueuedItem?.(index, version, mode)
               } }
           }) : []
-          const actions: QueueAction[] = [{ label: t('重新编辑'), Icon: Pencil, onSelect: () => void startEdit(index) }]
+          const actions: QueueAction[] = [{ label: t('重新编辑'), Icon: Pencil, onSelect: () => void start(index) }]
           if (!images.length) actions.push({
             label: t('取回排队消息'), Icon: CornerUpLeft, disabled: !!draft || hasAttachments,
             onSelect: async () => {
@@ -139,7 +118,10 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
           if (index > 0) actions.push({ label: t('上移排队消息'), Icon: ArrowUp, onSelect: () => move(index, index - 1) })
           if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => move(index, index + 1) })
           // 队列跨端更新后关掉旧菜单，避免原索引已指向另一条消息。
-          return <ChatQueueRow key={JSON.stringify([version, index])} mobile={mobile} actions={<>
+          return <ChatQueueRow key={JSON.stringify([version, index])} mobile={mobile} editing={edit?.index === index && !editor.stale} actions={<>
+            {!mobile && edit?.index === index && !editor.stale && <Badge>{t('编辑中')}</Badge>}
+            {index === 0 && canSendFirst && <button type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
+              disabled={locked || !state.writable} onClick={() => void controller.current?.sendQueue?.()}>{t('立即发送')}</button>}
             {(mobile ? liveActions.slice(0, 1) : liveActions).map(({ label, Icon, hint, disabled, onSelect }) => (
               <button key={label} type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
                 disabled={mobile && disabled} aria-disabled={disabled} aria-description={mobile ? hint : undefined}
@@ -157,29 +139,58 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
           </ChatQueueRow>
         })}
       </ChatQueueCard>}
-      {edit && <Editor busy={!!state?.queueBusy} onClose={cancel}>
-        <div className="flex flex-wrap justify-end gap-1.5">
-          <textarea className="qn-input w-full resize-none px-2 py-1.5" autoFocus readOnly={state?.queueBusy} rows={3}
-            aria-label={t('排队消息正文')} value={edit.item.text}
-            onChange={(event) => setEdit({ ...edit, item: { ...edit.item, text: event.target.value } })}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return
-              if (event.key === 'Escape' && !locked) cancel()
-              if (event.key === 'Enter' && !event.shiftKey && !event.repeat) {
-                event.preventDefault()
-                void save()
-              }
-            }} />
-          {edit.item.images.map((file, i) => <button type="button" className={sendingActionClass}
-            key={i} disabled={state?.queueBusy} aria-label={t('移除图片 {name}', { name: basename(file) })}
-            onClick={() => setEdit({ ...edit, item: { ...edit.item, images: edit.item.images.filter((_, j) => j !== i) } })}>
-            {basename(file)}<X size={14} aria-hidden /></button>)}
-          {stale && <p className="w-full text-xs text-qn-warn" role="alert">{t('队列已变化，请保留修改并重新打开编辑。')}</p>}
-          <button className={mobile ? 'qn-button' : 'qn-button-subtle'} type="button" disabled={state?.queueBusy} onClick={cancel}>{t('取消')}</button>
-          <button className={mobile ? 'qn-button qn-button-primary' : 'qn-button'} type="button"
-            disabled={locked || stale || !isQueueMessage(edit.item.text, edit.item.images)} onClick={() => void save()}>{t('保存')}</button>
-        </div>
-      </Editor>}
+      {edit && Editor && <Editor item={edit.item} busy={!!state?.queueBusy} stale={editor.stale} canSave={editor.canSave}
+        onChange={editor.change} onSave={() => void editor.save()} onClose={editor.cancel} />}
     </>
   )
+}
+
+/** 移动端对话弹层和桌面原输入框用相同的版本锁与编辑内容。 */
+export function useTerminalQueueEdit(state: TerminalChatState | null, controller: RefObject<TerminalChatController | null>, disabled: boolean) {
+  const [edit, setEdit] = useState<Edit>()
+  const reserving = useRef(false)
+  const items = state?.queueItems ?? []
+  const version = state?.queueVersion
+  const locked = disabled || !!state?.sending || !!state?.queueBusy
+  const stale = !!edit && edit.version !== version
+  const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images) &&
+    (edit.item.text !== edit.original.text || edit.item.images.length !== edit.original.images.length))
+
+  async function start(index: number) {
+    const current = controller.current
+    const item = items[index]
+    if (!version || locked || edit || reserving.current || !current || !item) return
+    // 编辑前预留原版本，确认前保留用户正在写的主草稿。
+    reserving.current = true
+    try {
+      const reserved = await current.beginQueueEdit?.(version)
+      if (reserved && controller.current === current) setEdit({ index, version: reserved, item, original: item })
+    } finally {
+      reserving.current = false
+    }
+  }
+
+  function change(item: TerminalQueueItem) {
+    setEdit((current) => current && { ...current, item })
+  }
+
+  function cancel() {
+    if (state?.queueBusy) return
+    if (edit && !stale) void controller.current?.finishQueueEdit?.(undefined, edit.version)
+    setEdit(undefined)
+  }
+
+  async function save() {
+    if (!edit || !canSave) return
+    const next = items.map((item, index) => index === edit.index ? edit.item : item)
+    if (await controller.current?.finishQueueEdit?.(next, edit.version)) setEdit(undefined)
+  }
+
+  async function remove() {
+    if (!edit || stale || locked) return
+    const next = items.filter((_, index) => index !== edit.index)
+    if (await controller.current?.finishQueueEdit?.(next, edit.version)) setEdit(undefined)
+  }
+
+  return { edit, start, change, cancel, save, remove, canSave, stale }
 }

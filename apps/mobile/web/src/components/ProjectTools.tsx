@@ -16,7 +16,6 @@ import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
-import './terminal.css'
 
 const TerminalPanel = lazy(async () => ({ default: (await import('./TerminalPanel')).TerminalPanel }))
 
@@ -79,7 +78,7 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
       {tool === 'terminal' && (
         <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={() => setTool(null)}>
           <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
-            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} />
+            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} onClosePage={() => setTool(null)} />
           </Suspense>
         </Dialog>
       )}

@@ -22,6 +22,7 @@ export type { TerminalCommandPicker } from './terminalCommandPicker'
 
 export type TerminalChatRpc = {
   screenSeq?(): number
+  subscribeScreen?(listener: () => void): () => void
   queue?(params: TerminalQueueParams): Promise<TerminalQueueSnapshot>
   queueDelivered?(images: string[]): void
   subscribe?(listener: (name: string, payload: unknown) => void): () => void
@@ -251,6 +252,21 @@ export function claudePrompt(lines: string[] | null, command?: string): string |
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+async function waitForSignal(ms: number, subscribe: (wake: () => void) => () => void) {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let unsubscribe: (() => void) | undefined
+  try {
+    await new Promise<void>((resolve) => {
+      timeout = setTimeout(resolve, ms)
+      unsubscribe = subscribe(resolve)
+    })
+  } finally {
+    clearTimeout(timeout)
+    unsubscribe?.()
+  }
+}
+
 /** CLI 冷启动（含 SSH 目标）到首个 Hook 的常见上限。 */
 const STARTUP_GRACE_MS = 8_000
 function matchesTextEcho(before: string, next: string, text: string) {
@@ -277,6 +293,10 @@ export function createTerminalChat(
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let unsubscribe: (() => void) | undefined
+  let unsubscribeScreen: (() => void) | undefined
+  let screenWake: (() => void) | undefined
+  let deliveryWake: (() => void) | undefined
+  let deliveryDirty = false
   let subagentCursor: string | undefined
   let liveCommand: { name: string; expires: number; revision: string; sendId: string; prior?: string } | undefined
   let priorReply: string | undefined
@@ -317,12 +337,20 @@ export function createTerminalChat(
   function pauseQueue() { queue.pause() }
   // 审批、提问面板或回合收尾不代表原轮已变，只挂起；目标恢复原排队标识后自动继续。
   function suspendQueue() { queue.suspend() }
+
+  function waitForScreen() {
+    return rpc.subscribeScreen ? waitForSignal(80, (wake) => {
+      screenWake = wake
+      return () => { screenWake = undefined }
+    }) : delay(80)
+  }
+
   // xterm 正在写入或回放时读屏为空。回合收尾的重绘很密集，短暂等待新画面，不把它当成输入异常。
   async function settledScreen(cancelled: () => boolean, ms = 1500) {
     const deadline = Date.now() + ms
     let frame = screen()
     while (!frame && !cancelled() && !state.blocked && Date.now() < deadline) {
-      await delay(80)
+      await waitForScreen()
       frame = screen()
     }
     return frame
@@ -379,14 +407,14 @@ export function createTerminalChat(
     if (frame && frame !== preview) scheduleSample()
   }
 
-  function scheduleSample() {
+  function scheduleSample(ms = state.working ? 50 : 100) {
     if (sampleTimer || disposed || !visible) return
     sampleTimer = setTimeout(() => {
       sampleTimer = undefined
       // xterm 可能仍在写入当前帧，空读数不能当成 CLI 已撤下正文。下一次重绘或回读再核对。
       const lines = screen()
       if (lines) sample(lines)
-    }, state.working ? 50 : 100)
+    }, ms)
   }
 
   async function respond(view: TerminalDecisionView, value: string) {
@@ -471,13 +499,18 @@ export function createTerminalChat(
     const event = payload as { termId?: string; sessionId?: string }
     if (event.termId !== binding.termId) return
     if (name === 'term.data') {
-      if (state.working || state.blocked || liveCommand) scheduleSample()
+      if (!unsubscribeScreen && (state.working || state.blocked || liveCommand)) scheduleSample()
       return
     }
     if (name === 'term.chatChanged') {
       if (event.sessionId !== binding.sessionId) return
     } else if (name !== 'term.activity' && name !== 'term.exit') return
     if (name === 'term.exit') clearLive()
+    if (state.sending && unconfirmed) {
+      deliveryDirty = true
+      deliveryWake?.()
+      return
+    }
     // 合并同一批 Hook 和文件通知。读取过程中到来的变化保留一次补读。
     if (dirty) return
     dirty = true
@@ -683,8 +716,10 @@ export function createTerminalChat(
         (working || (page.status?.state === 'done' && (!lines || prompt === '')))
       // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
-      const broken = !hooked || page.reset || (!working && !blocked && (page.status?.state !== 'done' || (!!lines && prompt !== '')))
-      const waiting = hooked && (working || blocked) && !page.queueTurn
+      const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
+      const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && page.status?.state !== 'done'))) ||
+        (!working && !blocked && !!lines && prompt !== '')
+      const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
       else if (queue.turn && (!keepQueue || waiting)) suspendQueue()
       else queue.reconcile(hookTurn, keepQueue, broken, waiting)
@@ -744,16 +779,47 @@ export function createTerminalChat(
       void submit('/effort status', { effortStatus: true })
     }
   }
+
+  // 提交 Hook 与转录通知都只触发补读。合并同一批事件，旧服务和漏通知仍按原间隔回读。
+  async function waitForDelivery(pending: PendingSubmission) {
+    let nextFallback = Date.now() + 250
+    let fallbacks = 0
+    while (!disposed) {
+      if (!deliveryDirty) {
+        await waitForSignal(Math.max(0, nextFallback - Date.now()), (wake) => {
+          deliveryWake = wake
+          return () => { deliveryWake = undefined }
+        })
+      }
+      const timeToFallback = nextFallback - Date.now()
+      if (deliveryDirty && timeToFallback > 0) await delay(Math.min(50, timeToFallback))
+      if (disposed) return false
+      // Hook 可能先于转录写入。提前补读不能推迟原有的轮询时间。
+      const fallback = Date.now() >= nextFallback
+      deliveryDirty = false
+      await refresh()
+      if (!latest) return false
+      const result = pending.check.result(latest.submitted)
+      if (result === 'accepted' || result === 'verified' || result === 'queued') return true
+      if (result === 'unknown' || result === 'mismatch') return false
+      if (fallback) {
+        if (++fallbacks >= 12) return false
+        nextFallback = Date.now() + 250
+      }
+    }
+    return false
+  }
+
   async function poll() {
     const current = generation
     if (disposed || !visible || pollGeneration === current) return
     pollGeneration = current
     dirty = false
     if (!state.sending) await refresh()
-    // 只在可见界面、原轮正常结束且提示符为空时提交一次。先摘除自动触发标记，失败不重试。
+    // 只在可见界面、原轮正常结束且提示符为空时领取发送。写入前遇到重绘可再次核对原轮。
     if (!disposed && visible && generation === current && queue.turn && state.writable && !state.sending &&
         latest?.queueTurn === queue.turn && latest.status?.source === 'hook' && latest.status.state === 'done') {
-      await queue.send(submit, queue.turn)
+      await queue.sendNext(submit, queue.turn)
     }
     if (pollGeneration === current) pollGeneration = undefined
     if (disposed || !visible || generation !== current) return
@@ -900,7 +966,7 @@ export function createTerminalChat(
     stop?: boolean
     permission?: TerminalPermissionMode
     onAttempt?: () => void
-    onLateConfirmation?: () => void
+    onLateConfirmation?: (nextTurn?: string) => void
     turn?: string
     setting?: TerminalModelSetting
     effortStatus?: boolean
@@ -930,7 +996,15 @@ export function createTerminalChat(
       update({ error: actionError })
       return false
     }
-    // 引导留在原轮，排队照常；其他手动操作暂停自动发送。
+    // 从输入框成功插入后，其余消息跟随新轮。版本变化时交给最新队列的持有端。
+    const continueQueueVersion = live === 'insert' && !queued && queue.scheduledTurn ? queue.version : undefined
+    const confirm = (nextTurn?: string) => {
+      onLateConfirmation?.(nextTurn)
+      if (continueQueueVersion && nextTurn && state.queueItems?.length) {
+        void queue.replace(state.queueItems, continueQueueVersion, nextTurn)
+      }
+    }
+    // 引导留在原轮。其他手动操作由终端换掉原轮次标识。
     if (!turn && live !== 'steer') pauseQueue()
     clearLive()
     pickerSession = effortQueryRevision = undefined
@@ -1058,8 +1132,9 @@ export function createTerminalChat(
         if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches }
         // PTY 写入成功只代表排队。确认 xterm 已画出本次粘贴，再单独发回车。
         const deadline = Date.now() + 5000 + Math.min(20000, body.length / 32)
+        // 回显可能比写入 RPC 的响应先到。斜杠命令仍先等原生补全菜单稳定。
+        if (command || !rpc.subscribeScreen) await delay(80)
         do {
-          await delay(80)
           if (cancelled()) throw new Error()
           const next = claudePrompt(screen(), command ? text : undefined)
           if (next !== null && (command ? matchesPromptBody(next, body) : matches(next))) {
@@ -1067,6 +1142,8 @@ export function createTerminalChat(
             if (last && !image && !command) textPrefix = before
             return
           }
+          if (command) await delay(80)
+          else await waitForScreen()
         } while (Date.now() < deadline)
         throw new Error()
       }
@@ -1079,7 +1156,7 @@ export function createTerminalChat(
       let frame = screen()
       let prompt = readClaudePrompt(frame, command ? text : undefined)
       while (prompt === undefined && (!command || frame === null) && !cancelled() && !state.blocked && Date.now() < promptDeadline) {
-        await delay(80)
+        await waitForScreen()
         frame = screen()
         prompt = readClaudePrompt(frame, command ? text : undefined)
       }
@@ -1088,7 +1165,9 @@ export function createTerminalChat(
         (textPrefix === undefined || !matchesTextEcho(textPrefix, prompt, text)))) throw new Error()
       if (!command) {
         const check = new TerminalDeliveryCheck(sendId, start, text, images.length, bodyDigest, live === 'steer')
-        attempted = unconfirmed = { check, confirm: onLateConfirmation }
+        deliveryDirty = false
+        attempted = unconfirmed = { check, confirm: () => confirm(live !== 'steer' && latest?.submitted === sendId
+          ? latest.queueTurn ?? latest.queuePendingTurn : undefined) }
         if (message) submissionCheck = attempted
       }
       // 写回车的请求即使失败也可能已到达终端，调用方须按可能已送达处理。
@@ -1121,15 +1200,13 @@ export function createTerminalChat(
         }
         return true
       }
-      if (attempted) attempted.revision = revision
       // 只接受官方提交或本次引导的入队记录。回执丢失时保留草稿，禁止自动重发。
-      for (let i = 0; i < 12 && !disposed; i++) {
-        await delay(250)
-        await refresh()
-        if (!latest) break
-        const result = attempted?.check.result(latest.submitted)
-        if (result === 'accepted' || result === 'verified' || result === 'queued') return true
-        if (result === 'unknown' || result === 'mismatch') break
+      if (attempted) {
+        attempted.revision = revision
+        if (await waitForDelivery(attempted)) {
+          if (queued || continueQueueVersion) attempted.confirm?.()
+          return true
+        }
       }
       throw new Error()
     } catch {
@@ -1194,20 +1271,14 @@ export function createTerminalChat(
       const status = latest?.status
       if (cancelled() || latest?.revision !== resume.revision || status?.source !== 'hook' ||
           (status.state !== 'idle' && status.state !== 'done') || !resume.matches(claudePrompt(frame))) throw new Error()
+      deliveryDirty = false
       unconfirmed = submissionCheck = pending
       attempted = true
       const result = await rpc.input({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' })
       pending.revision = result.revision
-      for (let i = 0; i < 12 && !disposed; i++) {
-        await delay(250)
-        await refresh()
-        if (!latest) break
-        const outcome = pending.check.result(latest.submitted)
-        if (outcome === 'accepted' || outcome === 'verified' || outcome === 'queued') {
-          failed.confirm?.()
-          return true
-        }
-        if (outcome === 'unknown' || outcome === 'mismatch') break
+      if (await waitForDelivery(pending)) {
+        failed.confirm?.()
+        return true
       }
       throw new Error()
     } catch {
@@ -1234,6 +1305,11 @@ export function createTerminalChat(
       started = true
       startedAt = Date.now()
       unsubscribe = rpc.subscribe?.(onEvent)
+      unsubscribeScreen = rpc.subscribeScreen?.(() => {
+        screenWake?.()
+        // 画面已经解析，只需合并一帧内的连续输出。预览仍由两次采样确认。
+        if (state.working || state.blocked || liveCommand) scheduleSample(16)
+      })
       onState(state)
       if (visible) void poll()
     },
@@ -1254,12 +1330,16 @@ export function createTerminalChat(
         effortRecovery.expiresAt = Date.now() + 5000
       }
       generation++
+      screenWake?.()
       clearTimeout(timer)
       if (visible && started) void poll()
     },
     dispose() {
       disposed = true
       unsubscribe?.()
+      unsubscribeScreen?.()
+      screenWake?.()
+      deliveryWake?.()
       clearLive()
       clearTimeout(timer)
       clearTimeout(deliveryTimer)
@@ -1285,25 +1365,23 @@ export function createTerminalChat(
     },
     enqueue(text, images = []) {
       if (!state.canQueue || state.sending || queue.unverified) return false
-      const turn = state.canAutoQueue && !state.queuePaused ? latest?.queueTurn : undefined
+      // 新队列可绑定暂时不可写的原轮。已失去归属的旧消息等空闲后由用户确认发送。
+      const turn = state.queueItems?.length ? queue.scheduledTurn
+        : latest?.queuePendingTurn ?? (latest?.status?.source === 'hook' ? latest.queueTurn : undefined)
       return queue.add(text, images, turn)
     },
     replaceQueue(items, version) {
-      return !state.sending && queue.replace(items, version)
+      return !state.sending && queue.replace(items, version, queue.scheduledTurn)
     },
     async beginQueueEdit(version) {
       if (state.queueItems && !state.sending) return queue.beginEdit(version)
     },
     finishQueueEdit(items, version) {
-      return !state.sending && queue.finishEdit(items, version, state.canAutoQueue ? latest?.queueTurn : undefined)
+      return !state.sending && queue.finishEdit(items, version, latest?.queueTurn ?? latest?.queuePendingTurn)
     },
     async sendQueue() {
-      if (!state.queuePaused || state.queueUnverified || state.sending || state.blocked || !state.writable) return false
-      if (state.working) {
-        if (!state.canAutoQueue || !latest?.queueTurn || !state.queueItems) return false
-        return queue.replace(state.queueItems, queue.version, latest.queueTurn)
-      }
-      return queue.send(submit)
+      if (!state.queuePaused || state.queueUnverified || state.sending || state.working || state.blocked || !state.writable) return false
+      return queue.sendNext(submit)
     },
     sendQueuedItem(index, version, mode) {
       const turn = latest?.queueTurn

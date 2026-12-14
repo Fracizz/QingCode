@@ -789,11 +789,19 @@ describe('Claude 状态 Hook', () => {
     emit('PostToolUse')
     emit('Stop')
     expect((await read()).queueTurn).toBe(first)
+    handlers[0]!({ name: 'Notification', sessionId, notificationType: 'idle_prompt' })
+    expect((await read()).queueTurn).toBe(first)
     emit('UserPromptSubmit')
     const second = (await read()).queueTurn
     expect(second).not.toBe(first)
     handlers[0]!({ name: 'PermissionRequest', sessionId, agentId: 'child' })
     expect((await read()).queueTurn).toBeUndefined()
+    const queueBinding = { termId, sessionId, queueVersion: '0' }
+    const blocked = await manager.chatRead(queueBinding)
+    expect(blocked.queuePendingTurn).toBe(second)
+    const queued = manager.chatQueue({ termId, sessionId, action: 'replace', version: blocked.queue!.version,
+      items: [{ text: '等待审批结束', images: [] }], turn: second })
+    expect(queued.turn).toBe(second)
     // 审批处理后主会话继续，恢复原标识：此前排队的内容在本轮结束后照常发送。
     emit('PostToolUse')
     emit('Stop')
@@ -802,6 +810,8 @@ describe('Claude 状态 Hook', () => {
     manager.write(termId, Buffer.from('draft'))
     emit('Stop')
     expect((await read()).queueTurn).toBeUndefined()
+    const afterTakeover = manager.chatQueue({ termId, sessionId, action: 'replace', version: queued.version, items: queued.items, turn: second })
+    expect(afterTakeover.turn).toBeUndefined()
     emit('UserPromptSubmit')
     emit('StopFailure')
     expect((await read()).queueTurn).toBeUndefined()

@@ -26,6 +26,7 @@ import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatReadingArea } from './ChatReadingArea'
+import { ChatHeader, ChatSurface } from './ChatSurface'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { CodexThreadActions } from './CodexThreadActions'
@@ -44,7 +45,7 @@ import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
-import { Button, Dialog, Header, Note, SheetAction } from './ui'
+import { Button, Dialog, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
@@ -633,26 +634,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           }} />
         )
       )}
-      <Header
-        className="qn-chat-header"
-        title={threadTitle || project?.name || t('对话')}
-        icon={!wide && (
-          <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0" onClick={switchSession}
-            aria-label={t('切换对话')} title={t('切换对话')} aria-haspopup="dialog" aria-expanded={drawerOpen}>
-            <MenuLinesIcon />
-          </Button>
-        )}
-        subtitle={
-          // 项目名可能很长：只让项目名截断，状态与 Agent 始终可见。
-          <span className="flex min-w-0 items-center gap-1">
-            {statusLabel && <span className="shrink-0">{statusLabel} ·</span>}
-            {subtitleProject && <span className="min-w-0 truncate">{subtitleProject}</span>}
-            <span className="shrink-0">{subtitleProject ? '· ' : ''}{agentLabel(selectedAgent)}</span>
-          </span>
-        }
-        right={(!wide || project || conversationActions.length > 0) && (
-          // 右侧操作收进一个悬浮按钮组，与左侧会话切换按钮呼应，标题区不再被分隔线截断。
-          <div className="qn-header-island">
+      <ChatHeader title={threadTitle || project?.name || t('对话')} project={subtitleProject || undefined}
+        agent={agentLabel(selectedAgent)} status={statusLabel}
+        switchSession={!wide ? { onClick: switchSession, open: drawerOpen } : undefined}
+        actions={(!wide || project || conversationActions.length > 0) && (
+          <>
             {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
             {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
@@ -661,7 +647,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             {!project && conversationActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
               aria-label={t('对话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
               onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
-          </div>
+          </>
         )}
       />
       {!project && conversationMenu === chatKey && (
@@ -689,8 +675,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
-      <div className="qn-chat-surface" data-chat-find-scope="" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
-        <ChatReadingArea chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
+      <ChatSurface font={chatFont}
+        reading={<ChatReadingArea chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
           cursor={liveHistoryCursor} hasEarlier={!!liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})}
           onQuote={(text) => setQuote({ key: chatKey, text })}
           empty={!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted}
@@ -713,8 +699,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
             onQuote={(text) => setQuote({ key: chatKey, text })}
             revisionFor={revisionFor} forkAction={forkAction} />
-        </ChatReadingArea>
-        <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
+        </ChatReadingArea>}
+        queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
+        notices={<>
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
             <Note key={chatKey} tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
@@ -729,7 +716,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               onAction={() => focusTerminal(activeId, project, terminalLink.termId)} />
           </div>
         )}
-        <ChatComposer
+        </>}
+        composer={<ChatComposer
           key={chatKey}
           piExtensionUi={view?.piExtensionUi}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
@@ -800,8 +788,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 onCompact: (instructions) => void compactConversation(instructions),
               } : undefined} />
           }
-        />
-      </div>
+        />} />
       {activeCommand === 'help' && <Dialog title={t('对话命令')} onClose={closeCommand}>
         <ul className="space-y-2">{chatCommandsForAgent(selectedAgent).filter(({ id }) => !MOBILE_HIDDEN_COMMANDS.includes(id)).map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-sm text-qn-muted">{commandReason(id) ?? description}</span></li>
@@ -835,15 +822,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
     </SandboxImageLoaderContext.Provider>
-  )
-}
-
-/** 会话切换按钮：长短两道横线，比侧栏图标更轻，表达“打开会话列表”。 */
-function MenuLinesIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-      <path d="M4 8h16M4 16h10" />
-    </svg>
   )
 }
 

@@ -1,7 +1,7 @@
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ChevronDown, GitBranch, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { ChevronDown, GitBranch, ListChecks, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -36,6 +36,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
 import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
+import { ChatInputArea, ChatSideHeader } from './ChatLayout'
 import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
@@ -252,13 +253,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       ? t('请先等待当前操作结束') : null
 
   const header = (
-    <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
-      <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-      <div className="min-w-0 flex-1 leading-4">
-        <h2 className="truncate text-ui-md font-medium text-qn-text" data-qn-tip={chatTitle || undefined} data-qn-tip-align="start">
-          {chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))}
-        </h2>
-        <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
+    <ChatSideHeader title={chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))} subtitle={<>
           <span className="shrink-0">{agentLabel(agent)}</span>
           <span aria-hidden>·</span>
           {temporaryBranch && <span className="shrink-0">{t('临时分支')}</span>}
@@ -266,9 +261,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
             {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
           </span>
-        </div>
-      </div>
-      <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+      </>} tools={<>
         <ChatFindButton />
         {rpc && sideThreadId && !side.expired && (canFork || capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
           <Menu>
@@ -296,8 +289,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         <IconButton label={side.forked ? t('关闭分支对话') : t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
           <X size={16} />
         </IconButton>
-      </div>
-    </header>
+      </>} />
   )
 
   return (
@@ -360,27 +352,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
       </ChatReadingArea>
       </ChatFind>
-      <div className="shrink-0">
-        {backgroundTasks && (
-          <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />
-        )}
-        <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
-          <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
-            resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
-            onSteer={scrollToBottom} contentWidthClassName={contentWidthClassName} />
-          {side.expired && !side.restoring && (
-            <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
-              <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
-                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
-                  onClick={() => void useCodex.getState().restartSideChat()}>
-                  {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-        {commandMessage && !activeCommand && <div role="status" className={`${SIDE_CHAT_CONTENT_PADDING_CLASS} py-1 text-ui text-qn-muted`}>{commandMessage}</div>}
-        <Composer
+      <ChatInputArea composer={<Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}
           piExtensionUi={view?.piExtensionUi}
@@ -432,8 +404,25 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             draftSelection={draftModel && { prefs: draftModel, onChange: (prefs) =>
               updateSideDraft(ownerKey, side.draftId, (current) => current.busy ? {} : { draftModel: prefs }) }} />}
           trailing={<ChatContextUsage commands={commands} currentAgent={agent} currentThreadId={sideThreadId} compacting={compacting} view={view} />}
-        />
-      </div>
+        />}>
+        {backgroundTasks && (
+          <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />
+        )}
+          <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
+            resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
+            onSteer={scrollToBottom} contentWidthClassName={contentWidthClassName} />
+          {side.expired && !side.restoring && (
+            <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
+              <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
+                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
+                  onClick={() => void useCodex.getState().restartSideChat()}>
+                  {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
+                </button>
+              </div>
+            </div>
+          )}
+        {commandMessage && !activeCommand && <div role="status" className={`${SIDE_CHAT_CONTENT_PADDING_CLASS} py-1 text-ui text-qn-muted`}>{commandMessage}</div>}
+      </ChatInputArea>
       <ChatCommandDialogs commands={commands} currentTargetId={sideTargetId} currentAgent={agent} access={access} />
       {confirmEnd && (
         <Modal title={side.forked ? t('关闭分支对话？') : t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}

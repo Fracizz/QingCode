@@ -169,12 +169,12 @@ export function createSendQueue({
     void flushQueue(address)
   }
 
-  function retryQueueSoon(address: SendAddress, id: string): void {
+  function retryQueueSoon(address: SendAddress, id: string): boolean {
     const key = sendKey(address)
     const prior = queueRetries.get(key)
-    if (prior?.id === id) return
+    if (prior?.id === id) return false
     const head = get().queuedSends[key]?.[0]
-    if (head?.id !== id || head.error) return
+    if (head?.id !== id || head.error) return false
     clearTimeout(prior?.timer)
     const epoch = epochs.desktop
     const retry = { id, timer: setTimeout(() => {
@@ -183,6 +183,7 @@ export function createSendQueue({
       void flushQueue(address)
     }, QUEUE_RETRY_DELAY_MS) }
     queueRetries.set(key, retry)
+    return true
   }
 
   function trackSteer(
@@ -380,7 +381,7 @@ export function createSendQueue({
 
   async function startMessageTurn(
     session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
-    onSubmit?: () => void, preview?: PendingUser,
+    { onSubmit, preview, queuedId }: { onSubmit?: () => void; preview?: PendingUser; queuedId?: string } = {},
   ): Promise<void> {
     const { targetId, agent, threadId } = address
     const quotaCheck = confirmExpiredQuota(targetId, agent)
@@ -403,7 +404,7 @@ export function createSendQueue({
       throw new Error('消息和附件合计超过 1 MiB，请移除部分内容后再发送')
     }
     rememberLocalThread(address, input)
-    const pendingUser = preview ?? userItemFromInput(makeId(), input)
+    const pendingUser = preview ?? userItemFromInput(queuedId ?? makeId(), input)
     const clientUserMessageId = pendingUser.id
     // 与上一轮相比换了模型或强度时，在本轮消息前留一行提示（参考 Codex）。
     const models = get().models[session.key]?.models ?? []
@@ -543,7 +544,7 @@ export function createSendQueue({
     submitting.add(key)
     let preparing = false
     let submitted = false
-    let disconnected = false
+    let retryAfterDisconnect = false
     const readyToSend = (): boolean => {
       if ((manual && !manual.isCurrent()) || !get().eventsConnected || isCachedAddress(get(), address) || waitForRecovery(session.key) || !canSendInBackground()) return false
       const current = get().sessions[session.key]
@@ -585,7 +586,9 @@ export function createSendQueue({
           submitted = true
           await startQueuedCompaction(session, address, next.compactInstructions)
         } else {
-          await startMessageTurn(session, address, queuedInput(agent, next), next.overrides, mode, () => { submitted = true })
+          await startMessageTurn(session, address, queuedInput(agent, next), next.overrides, mode, {
+            queuedId: next.id, onSubmit: () => { submitted = true },
+          })
         }
         if (epoch === epochs.desktop) void dropQueuedSend(key, next.id)
       }
@@ -604,9 +607,8 @@ export function createSendQueue({
         }
         // not_connected 由 backend 在转发前返回，即使没有收到就绪事件也可以再试一次。
         if (isTargetDisconnected(err)) {
-          void settle(next.error)
-          disconnected = true
-          if (!manual) retryQueueSoon(address, next.id)
+          retryAfterDisconnect = manual ? !manual.repeated : retryQueueSoon(address, next.id)
+          void settle(retryAfterDisconnect ? next.error : message)
         } else {
           void settle(preparing && (streamChanged || linkInterrupted) ? next.error
             : submitted && (streamChanged || isRetryableSessionRecovery(err)) ? UNCONFIRMED_QUEUED_SEND : message)
@@ -615,8 +617,8 @@ export function createSendQueue({
     } finally {
       if (epoch === epochs.desktop) submitting.delete(key)
     }
-    if (disconnected) {
-      if (manual && !manual.repeated) {
+    if (retryAfterDisconnect) {
+      if (manual) {
         await new Promise<void>((resolve) => setTimeout(resolve, QUEUE_RETRY_DELAY_MS))
         if (get().queuedSends[key]?.[0]?.error === next.error) {
           await flushQueue(address, { ...manual, repeated: true })
@@ -782,7 +784,7 @@ export function createSendQueue({
           }), session)
         }
         if (!isCurrent()) throw switched()
-        await startMessageTurn(session, address, input, overrides, selection, didSubmit)
+        await startMessageTurn(session, address, input, overrides, selection, { onSubmit: didSubmit })
         return true
       } catch (err) {
         const message = friendlyError(err, t('发送修订失败'))
@@ -935,6 +937,7 @@ export function createSendQueue({
       const pendingUser = userItemFromInput(makeId(), input)
       let answerQueueId: string | undefined
       let previewKey = key
+      let sentDraftKey = key
       const setPreview = (item?: PendingUser) => {
         if (epoch !== epochs.desktop) return
         set((state) => {
@@ -973,7 +976,7 @@ export function createSendQueue({
       const enqueue = async (chat: SendAddress, sentDraftKey: string, error?: string, prepend = !!error) => {
         const chatKey = sendKey(chat)
         rememberPrefs(chat.threadId)
-        const item: QueuedSend = { ...message, id: answerQueueId ?? makeId(), overrides, saving: true, ...(error ? { error } : {}) }
+        const item: QueuedSend = { ...message, id: pendingUser.id, overrides, saving: true, ...(error ? { error } : {}) }
         if (!keepDraft) queueingDrafts.add(sentDraftKey)
         try {
           // 打断失败或已尝试但明确未转发的消息优先于随后入队的消息。
@@ -1057,7 +1060,6 @@ export function createSendQueue({
           }
         }
         let threadId = initial.selectedThreadId
-        let sentDraftKey = key
         if (!threadId) {
           const cwd = currentCwd(initial)
           const created = await startThread(session.rpc, cwd ? { cwd } : {})
@@ -1147,20 +1149,20 @@ export function createSendQueue({
             return await enqueue(address, sentDraftKey, '打断未成功，消息已保留在队列')
           }
         }
-        await startMessageTurn(session, address, input, overrides, accessSelection, onSubmit, pendingUser)
+        await startMessageTurn(session, address, input, overrides, accessSelection, { onSubmit, preview: pendingUser })
         if (epoch !== epochs.desktop) return true
         if (answerQueueId) void dropQueuedSend(queueKey, answerQueueId)
         answerQueueId = undefined
         clearSentDraft(sentDraftKey)
         return true
       } catch (err) {
-        if (epoch === epochs.desktop && address && initial.selectedThreadId && mode === 'queue'
+        if (epoch === epochs.desktop && address && mode === 'queue'
           && submitted && startingTurn && !isQuestionAnswer && isTargetDisconnected(err)) {
           const threadId = address.threadId
           patchSession(sessionId, (value) => ({
             ...value, state: dropOptimisticUsers(value.state, [threadId], pendingUser.id),
           }))
-          const queued = await enqueue(address, key, undefined, true)
+          const queued = await enqueue(address, sentDraftKey, undefined, true)
           const head = get().queuedSends[sendKey(address)]?.[0]
           if (queued && head) retryQueueSoon(address, head.id)
           return queued
@@ -1391,7 +1393,7 @@ export function createSendQueue({
           throw new Error('对话已开始另一轮，请检查后再发送')
         }
         stopped = true
-        await startMessageTurn(session, address, input, item.overrides, mode)
+        await startMessageTurn(session, address, input, item.overrides, mode, { queuedId: item.id })
         if (epoch === epochs.desktop) void dropQueuedSend(key, id)
         return true
       } catch (err) {
@@ -1585,6 +1587,12 @@ export function createSendQueue({
         }), session)
         reconcileQuestionAnswers(address)
         if (!sameSession()) return
+        if (first.error === UNCONFIRMED_QUEUED_SEND && thread.turns.some((turn) => turn.items.some((item) =>
+          item.type === 'userMessage' && (item.clientId === first.id || item.id === first.id)))) {
+          // 历史已确认原消息送达，继续处理剩余队列即可。
+          void updateQueue(key, (list) => list.filter(({ id }) => id !== first.id))
+          return
+        }
       } catch (err) {
         if (isCurrent()) {
           if (first.error !== UNCONFIRMED_QUEUED_SEND && isArchivedThreadError(err)) {

@@ -1201,6 +1201,8 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
   }
   const enqueue = vi.fn().mockResolvedValue(true)
   const sendQueuedItem = vi.fn().mockResolvedValue(true)
+  const finishQueueEdit = vi.fn().mockResolvedValue(true)
+  const queueItems = [{ text: '排队文本', images: [] }, { text: '排队图片', images: ['/work/image.png'] }]
   const send = vi.fn()
   const steer = vi.fn().mockResolvedValue(false)
   const insert = vi.fn().mockResolvedValue(true)
@@ -1210,7 +1212,11 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
   let publish!: (value: TerminalChatState) => void
   chat.create.mockImplementation((_rpc, _screen, receive) => {
     publish = receive
-    return { start: () => receive(state), send, steer, insert, enqueue, sendQueuedItem, dispose: vi.fn() }
+    return { start: () => receive(state), send, steer, insert, enqueue, sendQueuedItem, finishQueueEdit, dispose: vi.fn(),
+      beginQueueEdit: async () => {
+        publish({ ...state, queueVersion: 'queued-v2', queueItemDelivery: true, queueItems })
+        return 'queued-v2'
+      } }
   })
   const render = (id: string) => act(() => root.render(<TooltipProvider>
     <TerminalChatPane key={id} agent="claude" targetId="host" info={info} sessionId={id} projectCwd={info.cwd}
@@ -1264,8 +1270,7 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(enqueue).toHaveBeenLastCalledWith('[image.png] 补充', ['/work/image.png'])
     expect(input().value).toBe('')
 
-    await act(() => publish({ ...state, queueVersion: 'queued-v1', queueItemDelivery: true,
-      queueItems: [{ text: '排队文本', images: [] }, { text: '排队图片', images: ['/work/image.png'] }] }))
+    await act(() => publish({ ...state, queueVersion: 'queued-v1', queueItemDelivery: true, queueItems }))
     await type('保留输入框草稿')
     const rows = host.querySelectorAll('[aria-label="发送队列"] li')
     const action = (index: number, name: string) => [...rows[index]!.querySelectorAll('button')].find((button) => button.textContent === name)!
@@ -1274,6 +1279,18 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     await act(() => action(1, '引导').click())
     await act(() => action(1, '插入').click())
     expect(sendQueuedItem.mock.calls).toEqual([[0, 'queued-v1', 'steer'], [1, 'queued-v1', 'insert']])
+    expect(input().value).toBe('保留输入框草稿')
+    const more = rows[0]?.querySelector('[aria-label="更多操作"]')!
+    await act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    const edit = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === '重新编辑')!
+    await act(() => edit.click())
+    expect(input().getAttribute('aria-label')).toBe('排队消息正文')
+    expect(input().value).toBe('排队文本')
+    expect(input().closest('[data-chat-input-area]')).toBe(host.querySelector('[aria-label="发送队列"]')?.closest('[data-chat-input-area]'))
+    await type('修改排队文本')
+    const save = [...host.querySelectorAll('button')].find((item) => item.textContent === '保存')!
+    await act(() => save.click())
+    expect(finishQueueEdit).toHaveBeenCalledExactlyOnceWith([{ text: '修改排队文本', images: [] }, queueItems[1]], 'queued-v2')
     expect(input().value).toBe('保留输入框草稿')
   } finally {
     await act(() => root.unmount())

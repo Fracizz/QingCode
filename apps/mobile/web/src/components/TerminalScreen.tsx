@@ -1,7 +1,7 @@
 import { formatMention, inputHistory, t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, TextCursorInput, Type, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -50,7 +50,8 @@ type ChatView = {
   onUnsupported: () => void
 }
 
-export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onFork, onExit, busy, draft, setDraft, chat }: {
+export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onFork, onExit, busy, draft, setDraft, chat,
+  chatHeader, onClosePage }: {
   desktopId: string
   project: Project
   info: TermInfo
@@ -64,6 +65,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   draft: string
   setDraft: Dispatch<SetStateAction<string>>
   chat?: ChatView
+  chatHeader?: ReactNode
+  onClosePage?: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const rawView = useRef<HTMLDivElement>(null)
@@ -92,6 +95,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const imagePicker = useRef<HTMLInputElement>(null)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const enterSends = useMobilePreferences((state) => state.terminalSendKey) === 'send'
+  const chatEnterSends = useMobilePreferences((state) => state.sendKey) === 'send'
   const updatePreferences = useMobilePreferences((state) => state.update)
   const [composerPreferred, setComposerPreferred] = useState(readTerminalComposer)
   // 有未发送草稿（含刚上传的附件路径）时始终展开，避免内容被藏起来。
@@ -119,10 +123,16 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [historySession, setHistorySession] = useState<string>()
   useEffect(() => setHistorySession(undefined), [chatActive, chat?.sessionId, historyScope])
   const [lastChat, setLastChat] = useState<string>()
+  const screenParsed = useRef<(() => void) | null>(null)
+  const subscribeScreen = useCallback((listener: () => void) => {
+    screenParsed.current = listener
+    return () => { if (screenParsed.current === listener) screenParsed.current = null }
+  }, [])
 
   useEffect(() => {
     if (!host.current) return
-    const mounted = mountTerminal(host.current, desktopId, projectRef.current, infoRef.current, setStatus, setScroll)
+    const mounted = mountTerminal(host.current, desktopId, projectRef.current, infoRef.current,
+      setStatus, setScroll, () => screenParsed.current?.())
     controls.current = mounted.api
     mounted.api.setInteractive(!rawView.current?.hasAttribute('inert'))
     return () => { controls.current = null; mounted.dispose() }
@@ -306,27 +316,31 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
   const screenSeq = useCallback(() => controls.current?.screenSeq?.() ?? 0, [])
   const readScreen = useCallback(() => controls.current?.readScreen() ?? null, [])
+  const connectionFeedback = <>
+    {connected && !ready && (
+      <Note message={t('目标连接已中断。')} tone="warn"
+        actionLabel={targetState !== 'connecting' && targetState !== 'deploying' ? t('连接目标') : undefined}
+        onAction={() => requestConnect(project.targetId)} />
+    )}
+    {status.attaching && <Loading text={t('正在接回终端…')} />}
+    {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，会话已保存。')} />
+      : status.exit && <Note message={`${t('终端已退出')}${status.exit.signal ? ` · ${status.exit.signal}`
+      : status.exit.code !== null ? ` · ${t('退出码 {code}', { code: status.exit.code })}` : ''}`} />}
+    {/* 聊天从会话记录读取历史，原终端的回放提示留在终端视图。 */}
+    {status.historyLost && !chatVisible && !historyNoticeClosed && <Note tone="warn"
+      message={t('部分历史超出目标的输出缓冲，已显示剩余记录。')}
+      actionLabel={t('知道了')} onAction={() => setHistoryNoticeClosed(true)} />}
+    {status.error && <Note message={status.error} tone="error" actionLabel={ready ? t('重试接回') : undefined}
+      onAction={() => controls.current?.attach()} />}
+  </>
 
   return (
     <>
-      {connected && !ready && (
-        <Note message={t('目标连接已中断。')} tone="warn"
-          actionLabel={targetState !== 'connecting' && targetState !== 'deploying' ? t('连接目标') : undefined}
-          onAction={() => requestConnect(project.targetId)} />
-      )}
-      {status.attaching && <Loading text={t('正在接回终端…')} />}
-      {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，会话已保存。')} />
-        : status.exit && <Note message={`${t('终端已退出')}${status.exit.signal ? ` · ${status.exit.signal}`
-        : status.exit.code !== null ? ` · ${t('退出码 {code}', { code: status.exit.code })}` : ''}`} />}
-      {/* 只影响原始终端回放，聊天视图读取会话记录，不再占用顶部空间；用户可关闭。 */}
-      {status.historyLost && !chatVisible && !historyNoticeClosed && <Note tone="warn"
-        message={t('部分历史超出目标的输出缓冲，已显示剩余记录。')}
-        actionLabel={t('知道了')} onAction={() => setHistoryNoticeClosed(true)} />}
-      {status.error && <Note message={status.error} tone="error" actionLabel={ready ? t('重试接回') : undefined}
-        onAction={() => controls.current?.attach()} />}
+      {!chatVisible && connectionFeedback}
 
       {menu && <Dialog title={t('终端操作')} onClose={onCloseMenu}>
         <div className="qn-sheet-actions">
+          {chatVisible && <SheetAction icon={SquareTerminal} onClick={() => { onCloseMenu(); chat.onTerminal() }}>{t('转到终端')}</SheetAction>}
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
           {chatActive && <SheetAction icon={Search} onClick={() => { onCloseMenu(); openChatFind.current?.() }}>{t('查找对话正文')}</SheetAction>}
           {onFork && (!chatVisible || forkableSession === chat.sessionId) && <SheetAction icon={GitBranch} disabled={uploading || writing}
@@ -347,10 +361,11 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           </>}
           <SheetAction icon={CornerDownLeft} onClick={() => {
             onCloseMenu()
-            const next = enterSends ? 'newline' : 'send'
-            if (!updatePreferences({ terminalSendKey: next })) toast(t('无法保存到本机存储，重启后可能恢复到上次保存值。'), { tone: 'warn' })
+            const next = (chatVisible ? chatEnterSends : enterSends) ? 'newline' : 'send'
+            if (!updatePreferences(chatVisible ? { sendKey: next } : { terminalSendKey: next })) toast(t('无法保存到本机存储，重启后可能恢复到上次保存值。'), { tone: 'warn' })
             else toast(next === 'send' ? t('草稿框回车直接发送，Shift+Enter 换行') : t('草稿框回车换行，Ctrl 或 ⌘+Enter 发送'))
-          }}>{enterSends ? t('草稿回车改为换行') : t('草稿回车直接发送')}</SheetAction>
+          }}>{(chatVisible ? chatEnterSends : enterSends) ? t('草稿回车改为换行') : t('草稿回车直接发送')}</SheetAction>
+          {onClosePage && <SheetAction icon={X} onClick={onClosePage}>{t('返回')}</SheetAction>}
           <SheetAction icon={X} danger disabled={!connected || busy} onClick={onCloseTerminal}>{t('关闭终端')}</SheetAction>
         </div>
       </Dialog>}
@@ -364,7 +379,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         event.target.value = ''
         uploadImages(files, uploadDestination.current)
       }} />}
-      <div className="qn-terminal-stage">
+      <div className="qn-terminal-stage" data-chat={chatVisible ? '' : undefined}>
         <div ref={rawView} className="qn-terminal-raw" inert={chatActive} data-covered={chatActive ? '' : undefined}
           data-inline={inline ? '' : undefined}>
           {inline && <div className="flex items-center justify-between gap-2">
@@ -494,15 +509,17 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
             </div>
           </Dialog>}
         </div>
+        {chatVisible && chatHeader}
+        {chatVisible && connectionFeedback}
         {chat && (chatVisible || lastChat === chat.sessionId) && <TerminalChat key={chat.sessionId} desktopId={desktopId}
           project={project} info={info} sessionId={chat.sessionId} visible={chatActive} ready={ready}
           inline={inline} onInline={() => setInlineSession(chat.sessionId)}
           historyScope={historyScope} openFind={openChatFind}
           closeHistory={chatActive && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
-          terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} draft={chat.draft} setDraft={chat.setDraft}
+          terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
+          draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
-          pickImages={canUpload ? () => pickImages(chat) : undefined}
-          pickFiles={canUpload && browserBuild ? () => pickFiles(chat) : undefined} enterSends={enterSends} />}
+          pickImages={canUpload ? () => pickImages(chat) : undefined} />}
       </div>
     </>
   )

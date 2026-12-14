@@ -59,12 +59,11 @@
   position: relative;
   z-index: 1;
   flex-shrink: 0;
-  margin: 6px 12px 0;
+  margin: 6px 12px 4px;
   padding: 0 4px 0 12px;
 }
 /*
- * 排队卡片叠在输入框正上方（z-index 更高），共用的 24px 大投影会落到输入框顶部形成一道灰雾；
- * 改用贴边的短投影，两张卡读作一组，上下边界都干净。
+ * 队列与输入框各有自己的边界。短投影避免压住输入框顶部。
  */
 .qn-queue.qn-queue { box-shadow: 0 2px 10px var(--qn-composer-shadow); }
 .qn-queue-details > summary { min-height: 36px; font-size: 12.5px; }
@@ -83,7 +82,7 @@
 }
 /* 展开清单后当前步骤已在列表里，摘要行不再重复。 */
 .qn-queue-list {
-  max-height: min(26dvh, 9rem);
+  max-height: min(26cqh, 9rem);
   margin: 0;
   padding: 0 0 2px;
   overflow-y: auto;
