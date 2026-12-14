@@ -222,8 +222,8 @@ export type TerminalChatController = {
 }
 
 // 只查最后两条分隔线之间的输入区。上方的历史消息可能包含提示符和审批文案。
-export function claudePrompt(lines: string[] | null, command?: string): string | null {
-  if (!lines) return null
+function readClaudePrompt(lines: string[] | null, command?: string): string | null | undefined {
+  if (!lines) return undefined
   let bottom = -1
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!/^\s*─{8}/u.test(lines[i]!)) continue
@@ -232,7 +232,7 @@ export function claudePrompt(lines: string[] | null, command?: string): string |
       continue
     }
     const input = lines.slice(i + 1, bottom).join('\n').trim()
-    if (!/^❯(?:\s|$)/u.test(input)) return null
+    if (!/^❯(?:\s|$)/u.test(input)) return undefined
     // 只移除提示符和它自带的一格，保留首行缩进。
     const value = input.slice(2)
     const footer = lines.slice(bottom + 1)
@@ -243,18 +243,28 @@ export function claudePrompt(lines: string[] | null, command?: string): string |
       /^\s*❯\s+(\/\S+)(?:\s+[^❯]*)?$/u.exec(selected[0]!)?.[1] !== command)) return null
     return value
   }
-  return null
+  return undefined
+}
+
+export function claudePrompt(lines: string[] | null, command?: string): string | null {
+  return readClaudePrompt(lines, command) ?? null
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 /** CLI 冷启动（含 SSH 目标）到首个 Hook 的常见上限。 */
 const STARTUP_GRACE_MS = 8_000
+function matchesTextEcho(before: string, next: string, text: string) {
+  if (!next.startsWith(before) || next === before) return false
+  const added = next.slice(before.length)
+  return matchesPromptBody(added, text) || (!!before && added.startsWith(' ') && matchesPromptBody(added.slice(1), text))
+}
+
 function echoed(before: string, next: string, text: string, image: boolean) {
   if (!next.startsWith(before) || next === before) return false
   const added = next.slice(before.length)
   if (image) return /^\[Image #\d+\]$/u.test(added.trim())
   if (/^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/iu.test(added.trim())) return true
-  return matchesPromptBody(added, text) || (!!before && added.startsWith(' ') && matchesPromptBody(added.slice(1), text))
+  return matchesTextEcho(before, next, text)
 }
 
 export function createTerminalChat(
@@ -972,17 +982,20 @@ export function createTerminalChat(
         !!start.rewindPicker && !!state.rewindPicker, effortStatus && !!start.effortStatus && state.commandPicker)) throw new Error()
       let bodyDigest: string | undefined
       let revision = start.revision
-      const write = async (action: TerminalChatInputParams['action'], body?: string) => {
-        if (cancelled() || !(await settledScreen(cancelled)) || cancelled() || state.blocked) throw new Error()
+      const writeInput = async (action: TerminalChatInputParams['action'], body?: string) => {
         // 请求一旦发出，目标可能已写入终端。此后失败须让用户核对输入框，不能静默重试。
         wrote = true
         const result = await rpc.input({ ...binding, revision, sendId, action, text: body })
         if (action === 'paste' || action === 'steer') bodyDigest = result.bodyDigest
         revision = result.revision
       }
+      const writeKey = async (action: 'cyclePermission' | 'stop' | 'insert') => {
+        if (cancelled() || !(await settledScreen(cancelled)) || cancelled() || state.blocked) throw new Error()
+        await writeInput(action)
+      }
       if (permission) {
         if (!initialMode || !state.canCyclePermission || initialMode !== state.permissionMode) throw new Error()
-        const reached = await switchPermission(permission, initialMode, () => write('cyclePermission'), cancelled)
+        const reached = await switchPermission(permission, initialMode, () => writeKey('cyclePermission'), cancelled)
         // 最后一次按键后没有下一次写入校验版本，须排除另一端接管或 Hook 已变更的情况。
         await refresh()
         if (cancelled() || !latest || latest.revision !== revision || !state.canCyclePermission) throw new Error()
@@ -996,13 +1009,13 @@ export function createTerminalChat(
       }
       if (stop) {
         stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking')?.id
-        await write('stop')
+        await writeKey('stop')
         return true
       }
       if (live === 'insert') {
         // Esc 后工具可能先报失败，或 CLI 把上次问题放回输入框。只在新增中断记录和空闲状态都到达后发新消息。
         stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking')?.id
-        await write('insert')
+        await writeKey('insert')
         let interrupted = false
         for (let i = 0; i < 20 && !cancelled(); i++) {
           await delay(200)
@@ -1034,10 +1047,12 @@ export function createTerminalChat(
       const prior = panelCommand ? readTerminalPanel(initial, start.status, panelCommand)?.text : undefined
       if (!command) priorReply = replyFrame(initial, { kind: 'user', id: sendId, text, imageCount: images.length })
       let expected = ''
+      let textPrefix: string | undefined
       const paste = async (body: string, image: boolean, last: boolean) => {
         const before = expected
-        if (claudePrompt(await settledScreen(cancelled)) !== before) throw new Error()
-        await write(live === 'steer' ? 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
+        const prompt = claudePrompt(await settledScreen(cancelled))
+        if (cancelled() || state.blocked || prompt !== before) throw new Error()
+        await writeInput(live === 'steer' ? 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
         const matches = (prompt: string | null) => prompt !== null && echoed(before, prompt, body, image)
         // 前面的每一段均已核对。最后一段即使回显迟到，也要与完整输入匹配才能补按回车。
         if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches }
@@ -1049,6 +1064,7 @@ export function createTerminalChat(
           const next = claudePrompt(screen(), command ? text : undefined)
           if (next !== null && (command ? matchesPromptBody(next, body) : matches(next))) {
             expected = next
+            if (last && !image && !command) textPrefix = before
             return
           }
         } while (Date.now() < deadline)
@@ -1058,9 +1074,18 @@ export function createTerminalChat(
       for (const [index, image] of images.entries()) await paste(image, true, !hasText && index === images.length - 1)
       if (hasText) await paste(text, false, true)
       await delay(100)
-      // xterm 收到新输出但尚未绘制完成时暂不提供读屏。等新画面，再核对刚才的输入。
-      const frame = await settledScreen(cancelled)
-      if (cancelled() || state.blocked || claudePrompt(frame, command ? text : undefined) !== expected) throw new Error()
+      // xterm 可能已解析半帧，但 CLI 的输入区还没画完。等输入区恢复，再用同一帧复核并提交。
+      const promptDeadline = Date.now() + 1500
+      let frame = screen()
+      let prompt = readClaudePrompt(frame, command ? text : undefined)
+      while (prompt === undefined && (!command || frame === null) && !cancelled() && !state.blocked && Date.now() < promptDeadline) {
+        await delay(80)
+        frame = screen()
+        prompt = readClaudePrompt(frame, command ? text : undefined)
+      }
+      // 正文重新折行可以按原文复核。折叠文本或图片占位变化时仍要求完整回显一致。
+      if (cancelled() || state.blocked || prompt == null || (prompt !== expected &&
+        (textPrefix === undefined || !matchesTextEcho(textPrefix, prompt, text)))) throw new Error()
       if (!command) {
         const check = new TerminalDeliveryCheck(sendId, start, text, images.length, bodyDigest, live === 'steer')
         attempted = unconfirmed = { check, confirm: onLateConfirmation }
@@ -1068,7 +1093,7 @@ export function createTerminalChat(
       }
       // 写回车的请求即使失败也可能已到达终端，调用方须按可能已送达处理。
       onAttempt?.()
-      await write('submit')
+      await writeInput('submit')
       if (panelCommand && !cancelled()) {
         liveCommand = { name: panelCommand, expires: Date.now() + 120_000, prior, revision, sendId }
         scheduleSample()

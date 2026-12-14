@@ -28,9 +28,10 @@ function fixture(subscribe?: (listener: (name: string, payload: unknown) => void
     return { revision: page.revision }
   })
   const read = vi.fn(async () => ({ ...page }))
-  const chat = createTerminalChat({ input, read, subscribe }, () => screen, (s) => { state = s }, { termId: 't', sessionId: 's' })
+  const readScreen = vi.fn(() => screen)
+  const chat = createTerminalChat({ input, read, subscribe }, readScreen, (s) => { state = s }, { termId: 't', sessionId: 's' })
   chat.start()
-  return { chat, page, read, input, state: () => state, show: (next: string[] | null) => { screen = next } }
+  return { chat, page, read, input, readScreen, state: () => state, show: (next: string[] | null) => { screen = next } }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -748,6 +749,33 @@ describe('终端聊天', () => {
       await vi.advanceTimersByTimeAsync(1300)
       expect(state().writable).toBe(true)
     }
+    chat.dispose()
+  })
+  it('粘贴后等待输入区重绘，换行布局变化时仍按原正文只提交一次', async () => {
+    vi.useFakeTimers()
+    const { chat, input, show } = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = chat.send('请分析这段内容 并给出答案')
+    await vi.advanceTimersByTimeAsync(120)
+    show([rule, '❯\u00a0请分析这段内容'])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste'])
+    show(lines('请分析这段内容\n  并给出答案'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+  it('提交复核通过后直接写回车，不在同一次发送里再等一帧', async () => {
+    vi.useFakeTimers()
+    const { chat, input, readScreen } = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = chat.send('你好')
+    await vi.advanceTimersByTimeAsync(120)
+    readScreen.mockReturnValue(null).mockReturnValueOnce(lines('你好'))
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste', 'submit'])
     chat.dispose()
   })
   it('未确认提交锁住再次发送和切档，迟到的原回执仅通知一次', async () => {
