@@ -79,9 +79,9 @@ type AppSettingsPatch = {
 - renderer 经 `features/workspace/serverCall.ts` 的 `serverCall(targetId, 'agent.probe', { agent, path? })` 调用；目标 `target.state !== 'ready'` 时按钮禁用并显示「连接后检测」。
 - 「检测认证」单独调用 `agent.authStatus`，传入当前可执行路径、配置目录和适用的 pi 提供方。查询只显示认证状态，细节见 [Agent 适配规范 §7](../../../../../../../docs/agent-adapters.md#7-进程安装与探测)。
 
-## 手机连接 / 关于
+## 移动端访问 / 关于
 
-- 侧栏和命令面板的「手机连接」入口打开设置页的手机连接分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
+- 侧栏和命令面板的「移动端访问」入口打开设置页的移动端访问分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
 - 关于页写明「QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
 - 登录说明是静态文案。Codex 使用 `codex login`。Claude 在目标机上的官方 `claude` 中运行 `/login`。pi 在官方程序中完成提供方配置，且标注「pi 不经审批直接执行工具」。设置页不读取凭据或提供登录入口。
 

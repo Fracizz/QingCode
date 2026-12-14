@@ -30,7 +30,7 @@ On desktop, click the question mark at the bottom of the left sidebar and choose
 2. Open QingCode. The local target is available by default. Add remote machines from the sidebar or from **Settings → Connections**.
 3. Pick a target, click **Add project…**, and choose the project folder. Decide whether to trust the project when you first open it.
 4. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
-5. To continue on your phone, enable the gateway in **Settings → Mobile** and pair by scanning the QR code.
+5. To continue on your phone, enable the gateway in **Settings → Mobile access** and pair by scanning the QR code.
 
 ---
 
@@ -182,7 +182,7 @@ See [Scheduled tasks](docs/scheduled-tasks.md) (Chinese) for the detailed rules.
 ### Connect through a self-hosted Hub
 
 1. Follow the [Hub deployment guide](apps/hub/README.md) to set up a public server and issue a personal login code.
-2. Paste the login code in **Settings → Mobile → QingCode Hub** on your computer. Sign in and enable sharing. Direct access can stay off.
+2. Paste the login code in **Settings → Mobile access → QingCode Hub** on your computer. Sign in and enable sharing. Direct access can stay off.
 3. Generate pairing information and scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, sign in with your personal Hub login code on the connections page. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
 4. For Safari, install the web certificate on the computer first. Scan the web address QR code with the camera, then import the one-time pairing information on the page.
 
@@ -190,7 +190,7 @@ Keep QingCode running on the computer. Turning off Hub sharing disconnects the r
 
 ### Pair directly
 
-1. On the computer, open **Settings → Mobile**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
+1. On the computer, open **Settings → Mobile access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
 2. Install QingCode on the phone (Android 8.0 or later), choose **Scan QR code**, and scan the pairing QR code on the computer. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 
@@ -218,7 +218,7 @@ Regenerating the certificate unpairs every device, and saved phone connections m
 | Agent | Default agent for new sessions per target, enable or disable agents, detect versions, executable path (empty = auto-detect) |
 | Connections | Saved local and remote targets |
 | Plugins | Import and manage target-machine tools offline, such as `rg` |
-| Mobile | Mobile gateway, pairing, certificate, paired devices, and phone terminal permission |
+| Mobile access | Mobile gateway, pairing, certificate, paired devices, and phone terminal permission |
 | About | Version and third-party notices |
 
 The interface supports Simplified Chinese and English, follows the system language by default, and reloads after you switch.
@@ -275,4 +275,4 @@ The project is not trusted yet. Trust it from the project menu and try again.
 
 ### There is no terminal entry on the phone
 
-Tick the option that allows phones to open terminals under **Settings → Mobile** on the computer.
+Tick the option that allows phones to open terminals under **Settings → Mobile access** on the computer.

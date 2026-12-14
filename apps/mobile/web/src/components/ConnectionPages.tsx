@@ -116,7 +116,7 @@ export function ConnectionsPage() {
             <h1 className="qn-hero-title">QingCode</h1>
             <p className="qn-onboard-lead">{t('在手机上继续电脑里的 Agent 对话')}</p>
             <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('电脑端点侧栏底部「手机连接」并启用')}</li>
+              <li><span>1</span>{t('电脑端点侧栏底部「移动端访问」并启用')}</li>
               <li><span>2</span>{t('复制连接信息，或用手机扫码')}</li>
               <li><span>3</span>{t('回到这里导入，输入配对密码')}</li>
             </ol>
@@ -265,7 +265,7 @@ export function ConnectionFormPage() {
         )}
         {!isEdit && (!imported || reimport) && (
           <Card className="mb-3">
-            <p className="mb-3 text-sm">{t('在电脑端「手机连接」复制连接信息，再在这里导入。')}</p>
+            <p className="mb-3 text-sm">{t('在电脑端「移动端访问」复制连接信息，再在这里导入。')}</p>
             <Button className="w-full" onClick={() => { setReimport(false); void pasteFromClipboard() }}>
               {t('从剪贴板导入')}
             </Button>

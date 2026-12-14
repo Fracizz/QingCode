@@ -3,6 +3,7 @@ import type { MobileSettings } from '../../../shared/backendApi'
 import {
   buildAddressOptions,
   buildSettingsPatch,
+  buildWebLinkOptions,
   draftFromSettings,
   formatAddress,
   formatDeviceTime,
@@ -92,6 +93,23 @@ describe('地址选项', () => {
       { value: '192.168.1.2:38500', kind: 'lan' },
       { value: 'frp.example.com:7001', kind: 'public' },
     ])
+  })
+
+  it('多网卡时优先展示常用内网地址，保留其他网段、转发地址与 HTTPS 入口', () => {
+    const lan = ['172.17.48.1:38500', '172.18.0.1:38500', '192.168.10.25:38500']
+    const forwarded = 'example.com:16001'
+    const addresses = buildAddressOptions(lan, [forwarded])
+    const saved = settings({
+      webOrigin: 'https://example.com',
+      webHttpAddresses: [...lan, forwarded].map((address) => 'http://' + address + '/web/'),
+    })
+    const links = buildWebLinkOptions(saved, addresses)
+    expect(links.map((item) => item.value)).toEqual([
+      'http://192.168.10.25:38500/web/', 'http://172.17.48.1:38500/web/', 'http://172.18.0.1:38500/web/',
+      'http://example.com:16001/web/', 'https://example.com/web/',
+    ])
+    expect(buildWebLinkOptions({ ...saved, webOrigin: 'http://' + forwarded }, addresses)).toHaveLength(4)
+    expect(buildWebLinkOptions({ ...saved, running: false }, addresses)).toEqual([])
   })
 
   it('没有地址时返回空列表', () => {

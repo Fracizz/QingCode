@@ -42,7 +42,7 @@ export type DefaultCommandDeps<S extends string = string> = {
   addTarget?: () => void
   /** 导入旧版 QingCode 数据 */
   importLegacy?: () => void
-  /** 打开手机连接设置 */
+  /** 打开移动端访问设置 */
   openMobile?: () => void
   /** 重新进入首次使用引导的「检查 Agent」一步 */
   checkAgents?: () => void
@@ -197,9 +197,9 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
   push(
     deps.openMobile && {
       id: 'app.mobile',
-      title: t('手机连接'),
+      title: t('移动端访问'),
       category: t('应用'),
-      keywords: ['mobile', 'android', '配对', '手机连接', 'pairing', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      keywords: ['mobile', 'android', '配对', '手机连接', 'hub', '直连', '网页', '移动端访问', 'pairing', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       run: deps.openMobile,
     },
   )

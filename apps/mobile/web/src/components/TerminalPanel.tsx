@@ -187,7 +187,7 @@ export function TerminalPanel({ project, launch, focus, onClosePage }: {
       const code = errorCode(error)
       const message = friendlyError(error, t('读取终端失败'))
       if (code === 'terminal_disabled') {
-        setError({ message: t('请在电脑「设置 → 手机连接」中启用项目终端，然后重试。'), action: 'list' })
+        setError({ message: t('请在电脑「设置 → 移动端访问」中启用项目终端，然后重试。'), action: 'list' })
       } else if (code === 'method') {
         setError({ message: t('项目主机的服务版本不支持终端。请从电脑重新连接项目主机后重试。'), action: 'list' })
       } else if (code === 'forbidden' && (error instanceof Error && error.message.includes('网关白名单') || message === t('该方法不在手机网关白名单内'))) { // i18n-ignore: 子串用于匹配旧网关的固定错误文本。

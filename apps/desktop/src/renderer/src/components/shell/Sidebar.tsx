@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, RotateCw, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -182,10 +182,7 @@ export function Sidebar({
     })
     return orderChanged ? latestRecency : undefined
   })
-  const manualLabel = t('手动排序')
-  const recentLabel = t('最近更新')
-  const mode = recent ? recentLabel : manualLabel
-  const sortLabel = pendingRecency ? t('项目排序（{mode}，有新顺序）', { mode }) : t('项目排序（{mode}）', { mode })
+  const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : recent ? t('切回手动排序') : t('按最近更新排序')
   // 终端最大化时盖住主区，侧栏改由正在显示的终端会话行标为当前，顶部入口不再高亮。
   const terminalExpanded = useTerminalDockExpanded()
   const dockView = useDock((s) => s.view)
@@ -209,6 +206,12 @@ export function Sidebar({
       <MenuRadioGroup value={layout} onValueChange={(value) => changeLayout(value as WorkspaceLayout)}>
         <MenuRadioItem value="mixed" icon={<List size={14} />}>{t('按项目显示')}</MenuRadioItem>
         <MenuRadioItem value="grouped" icon={<ListTree size={14} />}>{t('按主机分组')}</MenuRadioItem>
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <MenuLabel>{t('排序')}</MenuLabel>
+      <MenuRadioGroup value={sort} onValueChange={(value) => changeSort(value as ProjectSort)}>
+        <MenuRadioItem value="manual" icon={<ArrowUpDown size={14} />}>{t('手动排序')}</MenuRadioItem>
+        <MenuRadioItem value="recent" icon={<Clock size={14} />}>{t('最近更新')}</MenuRadioItem>
       </MenuRadioGroup>
     </>
   )
@@ -362,30 +365,18 @@ export function Sidebar({
           >
             <Search size={15} aria-hidden />
           </IconButton>
-          <Menu>
-            <MenuTrigger asChild>
-              <IconButton label={sortLabel}
-                className={`${workspaceButtonClass} relative data-[state=open]:bg-qn-active data-[state=open]:text-qn-text data-[active=true]:text-qn-text`}
-                data-active={recent}>
-                <ArrowUpDown size={15} aria-hidden />
-                {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
-              </IconButton>
-            </MenuTrigger>
-            <MenuContent side="bottom" align="start">
-              <MenuLabel>{t('项目排序')}</MenuLabel>
-              <MenuRadioGroup value={sort} onValueChange={(value) => changeSort(value as ProjectSort)}>
-                <MenuRadioItem value="manual" icon={<ArrowUpDown size={14} aria-hidden />}>{manualLabel}</MenuRadioItem>
-                <MenuRadioItem value="recent" icon={<Clock size={14} aria-hidden />}>{recentLabel}</MenuRadioItem>
-              </MenuRadioGroup>
-              {pendingRecency && <>
-                <MenuSeparator />
-                <MenuItem icon={<RotateCw size={14} aria-hidden />}
-                  onSelect={() => useUi.setState({ recentProjectRecency: pendingRecency })}>
-                  {t('应用最新顺序')}
-                </MenuItem>
-              </>}
-            </MenuContent>
-          </Menu>
+          <IconButton
+            label={sortActionLabel}
+            className={`${workspaceButtonClass} relative data-[active=true]:bg-qn-active data-[active=true]:text-qn-text`}
+            data-active={recent}
+            onClick={() => {
+              if (pendingRecency) useUi.setState({ recentProjectRecency: pendingRecency })
+              else changeSort(recent ? 'manual' : 'recent')
+            }}
+          >
+            <Clock size={15} aria-hidden />
+            {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
+          </IconButton>
           <IconButton
             label={anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
             className={workspaceButtonClass}
@@ -538,7 +529,7 @@ export function Sidebar({
 
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5">
         <div className="flex max-w-full flex-wrap gap-0.5">
-          <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
+          <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>
           <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>

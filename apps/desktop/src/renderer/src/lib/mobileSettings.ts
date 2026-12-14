@@ -1,4 +1,4 @@
-// 手机连接面板的校验与展示纯逻辑；规则与 backend/mobile/link.ts、settings.ts 保持一致。
+// 移动端访问面板的校验与展示纯逻辑；规则与 backend/mobile/link.ts、settings.ts 保持一致。
 // 后端会再次校验，这里只做即时反馈，避免渲染层反向依赖 backend 目录。
 import { t, translateMessage } from '@qn/codex-client'
 import type { MobileSettings, MobileSettingsInput } from '../../../shared/backendApi'
@@ -135,8 +135,26 @@ export function buildAddressOptions(
     options.push({ value, kind })
   }
   for (const value of lanAddresses) add(value, 'lan')
+  // 多网卡时先展示常见的家庭局域网地址，其他网段保持检测顺序，均可手动选择。
+  options.sort((a, b) => Number(b.value.startsWith('192.168.')) - Number(a.value.startsWith('192.168.')))
   for (const value of publicAddresses) add(value, 'public')
   return options
+}
+
+export function buildWebLinkOptions(settings: MobileSettings | null, addresses: AddressOption[]): AddressOption[] {
+  if (!settings?.running) return []
+  const links = new Set(settings.webHttpAddresses ?? [])
+  const external = settings.webOrigin ? settings.webOrigin + '/web/' : ''
+  const result: AddressOption[] = []
+  for (const { value, kind } of addresses) {
+    const link = 'http://' + value + '/web/'
+    if (links.delete(link)) result.push({ value: link, kind })
+  }
+  for (const value of links) result.push({ value, kind: 'public' })
+  if (external && !result.some((item) => item.value === external)) {
+    result.push({ value: external, kind: 'public' })
+  }
+  return result
 }
 
 export function draftFromSettings(settings: MobileSettings): SettingsDraft {
@@ -197,7 +215,7 @@ export function formatDeviceTime(timestamp: number): string {
 }
 
 export function gatewayStatus(settings: MobileSettings | null): GatewayStatus {
-  if (!settings) return { label: t('加载中'), tone: 'muted', detail: t('正在读取手机连接设置…') }
+  if (!settings) return { label: t('加载中'), tone: 'muted', detail: t('正在读取移动端访问设置…') }
   if (settings.error) return { label: t('启动失败'), tone: 'danger', detail: translateMessage(settings.error) }
   if (!settings.enabled) return { label: t('已停用'), tone: 'muted', detail: t('局域网和手动转发连接已停用。') }
   if (settings.running) return { label: t('运行中'), tone: 'ok', detail: '' }

@@ -2,7 +2,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { closeTopSheet } from '../backStack'
 import { createGateway, setGateway } from '../client'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
@@ -35,28 +34,9 @@ let host: HTMLDivElement
 let root: Root
 const initialApp = useApp.getState()
 const initialWorkspace = useWorkspace.getState()
-const dialogPrototype = HTMLDialogElement.prototype
-const dialogMethods = {
-  showModal(this: HTMLDialogElement) { this.open = true },
-  close(this: HTMLDialogElement) { this.open = false },
-}
-const originalDialog = Object.getOwnPropertyDescriptors(dialogPrototype)
-
-const sortButton = () => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!
-const sortLabel = () => sortButton().getAttribute('aria-label')
-const sortMenu = () => host.querySelector<HTMLElement>('.qn-workspace-sort-menu[role="menu"]')
-const sortOption = (label: string) => [...sortMenu()!.querySelectorAll('button')].find((button) => button.textContent === label)
-const openProjectSort = () => act(() => sortButton().click())
-async function chooseProjectSort(label: string) {
-  await openProjectSort()
-  await act(() => sortOption(label)!.click())
-}
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  for (const [name, value] of Object.entries(dialogMethods)) {
-    Object.defineProperty(dialogPrototype, name, { configurable: true, value })
-  }
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -68,11 +48,6 @@ afterEach(async () => {
   useApp.setState(initialApp)
   useWorkspace.setState(initialWorkspace)
   clearToasts()
-  for (const name of Object.keys(dialogMethods)) {
-    const original = originalDialog[name as keyof typeof dialogMethods]
-    if (original) Object.defineProperty(dialogPrototype, name, original)
-    else Reflect.deleteProperty(dialogPrototype, name)
-  }
   vi.unstubAllGlobals()
 })
 
@@ -346,7 +321,7 @@ it('对话页的项目标题和计数均在原地展开或收起，从项目页�
   expect(host.textContent).toContain('甲的测试对话')
 })
 
-it('排序入口始终打开菜单，可应用最新顺序、切回手动排序或下拉重排', async () => {
+it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排', async () => {
   const desktopId = 'recent-update-desktop'
   const connection: Connection = {
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
@@ -374,27 +349,21 @@ it('排序入口始终打开菜单，可应用最新顺序、切回手动排序�
     threads: { [desktopId]: [...rows, { ...rows[2]!, id: 'newer', title: '最新记录', activity: 'idle', updatedAt: 3_000 }] },
   })
   const order = () => [...host.querySelectorAll('.qn-group-title h2')].map((heading) => heading.textContent)
-  const pending = () => sortButton().querySelector('.qn-workspace-sort-dot')
+  const clock = () => host.querySelector<HTMLButtonElement>('button.qn-workspace-sort')!
+  const pending = () => clock().querySelector('.qn-workspace-sort-dot')
 
   await act(() => root.render(<WorkspaceHome />))
-  expect(sortLabel()).toBe('项目排序（手动排序）')
+  expect(clock().previousElementSibling).toBe(host.querySelector('.qn-thread-list-toggle'))
+  expect(clock().getAttribute('aria-pressed')).toBe('false')
+  expect(clock().getAttribute('aria-label')).toBe('按最近更新排序')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
-  await openProjectSort()
-  expect(sortButton().getAttribute('aria-expanded')).toBe('true')
-  expect(sortOption('手动排序')?.getAttribute('aria-checked')).toBe('true')
-  expect(sortOption('最近更新')?.getAttribute('aria-checked')).toBe('false')
-  expect(document.activeElement).toBe(sortOption('手动排序'))
-  await act(() => sortOption('手动排序')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-  expect(document.activeElement).toBe(sortOption('最近更新'))
-  expect(sortOption('应用最新顺序')).toBeUndefined()
-  expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
-  await act(() => sortOption('最近更新')!.click())
-  expect(sortMenu()).toBeNull()
+  await act(() => clock().click())
+  expect(clock().getAttribute('aria-pressed')).toBe('true')
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
   expect(pending()).toBeNull()
-  expect(sortLabel()).toBe('项目排序（最近更新）')
+  expect(clock().getAttribute('aria-label')).toBe('切回手动排序')
 
-  // 更新时间变动但项目相对位置不变，排序入口不显示提示点。
+  // 更新时间变动但项目相对位置不变，时钟不显示提示点。
   await act(() => useWorkspace.setState(({ threads }) => ({
     threads: { [desktopId]: threads[desktopId]!.map((thread) => thread.id === '0' ? { ...thread, updatedAt: 2_500 } : thread) },
   })))
@@ -413,15 +382,9 @@ it('排序入口始终打开菜单，可应用最新顺序、切回手动排序�
   await act(() => setQuery(''))
 
   const refreshed = rows.map((thread) => ({ ...thread, updatedAt: thread.id === '2' ? 1_000 : 4_000 })).reverse()
-  await openProjectSort()
-  expect(sortOption('最近更新')?.getAttribute('aria-checked')).toBe('true')
   await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
-  await act(() => { expect(closeTopSheet()).toBe(true) })
-  expect(sortMenu()).toBeNull()
-  expect(document.activeElement).toBe(sortButton())
-  expect(sortLabel()).toBe('项目排序（最近更新，有新顺序）')
-  expect(sortButton().getAttribute('aria-haspopup')).toBe('menu')
+  expect(clock().getAttribute('aria-label')).toBe('按最新活动重新排序')
   expect(pending()).not.toBeNull()
   await act(() => root.render(null))
   await act(() => root.render(<WorkspaceHome />))
@@ -430,13 +393,9 @@ it('排序入口始终打开菜单，可应用最新顺序、切回手动排序�
 
   // 时间相同沿用手动顺序，应用新顺序后继续保持最近更新模式。
   loadProjects.mockClear()
-  await openProjectSort()
-  expect(sortOption('最近更新')?.getAttribute('aria-checked')).toBe('true')
-  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
-  await act(() => sortOption('应用最新顺序')!.click())
-  expect(sortMenu()).toBeNull()
+  await act(() => clock().click())
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
-  expect(sortLabel()).toBe('项目排序（最近更新）')
+  expect(clock().getAttribute('aria-pressed')).toBe('true')
   expect(pending()).toBeNull()
   expect(loadProjects).not.toHaveBeenCalled()
 
@@ -446,16 +405,13 @@ it('排序入口始终打开菜单，可应用最新顺序、切回手动排序�
   expect(order()).toEqual(['置顶项目', '新结果项目', '平时项目', '运行项目'])
   expect(pending()).toBeNull()
 
-  await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
-  expect(pending()).not.toBeNull()
-  await chooseProjectSort('手动排序')
-  expect(sortLabel()).toBe('项目排序（手动排序）')
-  expect(pending()).toBeNull()
+  await act(() => clock().click())
+  expect(clock().getAttribute('aria-pressed')).toBe('false')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   expect(useWorkspace.getState().preferences[desktopId]).toBe(preferences)
 })
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手机排序入口显示待重排提示点', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手机时钟显示待重排提示点', async (agent) => {
   const desktopId = `activity-desktop-${agent}`
   const connection: Connection = {
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
@@ -490,7 +446,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
   setGateway(createGateway())
   const stop = startWorkspaceObserver()
   const projectOrder = () => [...host.querySelectorAll('.qn-group-title h2')].map((heading) => heading.textContent)
-  const dot = () => sortButton().querySelector('.qn-workspace-sort-dot')
+  const dot = () => host.querySelector('.qn-workspace-sort .qn-workspace-sort-dot')
   const complete = (seq: number, replay: boolean) => useApp.getState().handleGatewayEvent({
     name: 'codex.recv', payload: {
       targetId: 'remote', ...(agent === 'codex' ? {} : { agent }), seq, replay,
@@ -511,8 +467,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
     expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(2)
     expect(dot()).not.toBeNull()
     expect(projectOrder()).toEqual(['本机会话', '远程会话'])
-    await chooseProjectSort('应用最新顺序')
-    expect(sortMenu()).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!.click())
     expect(projectOrder()).toEqual(['远程会话', '本机会话'])
     expect(dot()).toBeNull()
   } finally {
@@ -521,7 +476,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
   }
 })
 
-it('工作台缓存写入失败时仍立即记住排序模式和顺序，冷启动与切换对话沿用同一顺序', async () => {
+it('工作台缓存写入失败时仍立即记住时钟模式和顺序，冷启动与切换对话沿用同一顺序', async () => {
   const desktopId = 'workspace-sort-reopen'
   const connection: Connection = {
     id: desktopId, host: 'localhost', port: 38500, name: '电脑', desktopName: '电脑', fp: 'first', createdAt: 0,
@@ -536,6 +491,7 @@ it('工作台缓存写入失败时仍立即记住排序模式和顺序，冷启�
   vi.spyOn(gateway, 'storageGet').mockImplementation(async (key) => key === 'workspace.sessions' ? saved : null)
   vi.spyOn(gateway, 'storageSet').mockRejectedValue(new Error('cache unavailable'))
   setGateway(gateway)
+  const clock = () => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!
   const order = () => [...host.querySelectorAll('.qn-group-title h2, .qn-switcher-list h3')].map((node) => node.textContent)
   useApp.setState({ page: 'workspace', activeId: desktopId, connections: [connection], eventsConnected: false,
     projects: items, targets: [{ id: 'local', name: '本机', kind: 'local' }] })
@@ -553,26 +509,27 @@ it('工作台缓存写入失败时仍立即记住排序模式和顺序，冷启�
   try {
     await act(() => root.render(<WorkspaceHome />))
     expect(order()).toEqual(['甲', '乙'])
-    await chooseProjectSort('最近更新')
+    await act(() => clock().click())
     expect(order()).toEqual(['乙', '甲'])
     await restart(false)
-    expect(sortLabel()).toBe('项目排序（最近更新）')
+    expect(clock().getAttribute('aria-pressed')).toBe('true')
     expect(order()).toEqual(['乙', '甲'])
     await act(() => root.render(<SessionSwitcher sidebar onClose={() => {}} />))
     expect(order()).toEqual(['乙', '甲'])
     await act(() => root.render(<WorkspaceHome />))
     await act(() => useWorkspace.setState({ threads: { [desktopId]: [{ ...rows[0]!, updatedAt: 500 }, rows[1]!] } }))
-    await chooseProjectSort('应用最新顺序')
+    await act(() => clock().click())
     await restart(true)
     expect(order()).toEqual(['甲', '乙'])
-    expect(sortLabel()).toBe('项目排序（最近更新，有新顺序）')
-    await chooseProjectSort('手动排序')
+    expect(clock().getAttribute('aria-label')).toBe('按最新活动重新排序')
+    await act(() => clock().click())
+    await act(() => clock().click())
     await restart(false)
-    expect(sortLabel()).toBe('项目排序（手动排序）')
+    expect(clock().getAttribute('aria-pressed')).toBe('false')
     expect(order()).toEqual(['甲', '乙'])
-    await chooseProjectSort('最近更新')
+    await act(() => clock().click())
     await act(() => useApp.setState({ connections: [{ ...connection, fp: 'replacement' }] }))
-    expect(sortLabel()).toBe('项目排序（手动排序）')
+    expect(clock().getAttribute('aria-pressed')).toBe('false')
   } finally {
     stop()
     setGateway(null)
