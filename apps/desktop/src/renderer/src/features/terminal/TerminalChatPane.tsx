@@ -9,8 +9,8 @@ import {
   basename, imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
-  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, translateMessage,
-  type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
+  takeTerminalDraft, terminalForkReplyId, terminalModelStaging, terminalSubagentEntries, terminalSubmittingId, translateMessage,
+  type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, type TerminalModelStage, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -480,6 +480,13 @@ export function TerminalChatPane({
     }
   }
 
+  const setModelOption = (setting: TerminalModelSetting) => {
+    const model = state?.model
+    if (!canCommand || submitting.current || !model) return false
+    void run((chat) => chat.setModelOption(model, setting), t('终端输入发送失败'))
+    return true
+  }
+
   const stop = async () => {
     if (!writable || !state?.working || submitting.current || document.hidden) return
     submitting.current = true
@@ -714,11 +721,7 @@ export function TerminalChatPane({
             </AccessMenu>
           </>}
           model={<TerminalModelMenu targetId={targetId} disabled={!writable} state={state} sendCommand={sendCommand}
-            setOption={(setting) => {
-              const model = state?.model
-              if (!canCommand || submitting.current || !model) return
-              void run((chat) => chat.setModelOption(model, setting), t('终端输入发送失败'))
-            }} />}
+            setOption={setModelOption} />}
           trailing={<>
             {state?.starting && !launch?.newChat && !state.sending && <Spinner label={t('正在启动 {agent}', { agent: agentLabel(agent) })} />}
             {state?.sending && !interrupting && !submittingId && !state.permissionTarget && (!state.delivery || state.delivery === 'sending') &&
@@ -786,7 +789,8 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
   disabled: boolean
   state: TerminalChatState | null
   sendCommand: (text: string) => Promise<boolean>
-  setOption: (setting: TerminalModelSetting) => void
+  /** 返回是否已交给终端执行；终端忙时返回 false，由调用方稍后重试。 */
+  setOption: (setting: TerminalModelSetting) => boolean
 }) {
   const { model, effort, fastMode, effortPicker, commandPicker } = state ?? {}
   const key = sessionKey(targetId, 'claude')
@@ -794,19 +798,46 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
   const hidden = useSetting((settings) => settings.general.hiddenModels?.claude)
   const models = list?.models ?? []
   const [open, setOpen] = useState(false)
-  const choices = terminalModelChoices(models, model, !!state?.modelIds, hidden, state ?? undefined)
+  // 与主聊一致：点模型和强度只改暂选，弹窗保持打开；确认后再依次写入终端。
+  const [stage, setStage] = useState<TerminalModelStage>({})
+  const staging = terminalModelStaging(models, model, !!state?.modelIds, hidden, state ?? undefined, stage)
+  const { choices } = staging
   const effortPending = choices.canReadEffort && !effort
   // 运行中可以查看和搜索。变更仍需 CLI 空闲，不能将选择作为下一轮偏好写入。
   const locked = !!state?.working
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
+  // 换模型后 CLI 回报新模型才能调强度，期间记下待补的档位。
+  const [follow, setFollow] = useState<{ model: string; effort: string }>()
   useEffect(() => { setPendingSpeed(undefined) }, [open, locked, model, fastMode, choices.speeds.length])
+  useEffect(() => { setStage({}) }, [open, locked, model])
   const inline = choices.efforts.length > 0
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+  useEffect(() => {
+    if (!follow) return
+    // 新模型迟迟未回报时放弃补调，避免很久之后突然改动强度。
+    const timer = setTimeout(() => setFollow(undefined), 20_000)
+    return () => clearTimeout(timer)
+  }, [follow])
+  useEffect(() => {
+    if (!follow || choices.selected !== follow.model || disabled || locked || state?.sending) return
+    if (!choices.efforts.some(({ value }) => value === follow.effort)) return setFollow(undefined)
+    if (follow.effort === effort || setOption({ effort: follow.effort })) setFollow(undefined)
+  }, [follow, choices.selected, choices.efforts, disabled, locked, state?.sending, effort, setOption])
+
   const apply = (setting: TerminalModelSetting) => {
     if (disabled || locked) return
     setOpen(false)
     setOption(setting)
   }
-  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+  const confirm = () => {
+    const { model: nextModel, effort: nextEffort } = staging
+    if (disabled || locked || !staging.changed) return
+    setOpen(false)
+    if (nextModel) {
+      setFollow(nextEffort ? { model: nextModel, effort: nextEffort } : undefined)
+      void sendCommand('/model ' + nextModel)
+    } else if (nextEffort) setOption({ effort: nextEffort })
+  }
 
   // 复用目标连接预取的列表。首次打开或读取失败时补查元数据，不创建 SDK 对话。
   const load = async (refresh = false) => {
@@ -826,9 +857,10 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
     <ModelPickerPopover agent="claude" open={open} setOpen={(next) => {
       setOpen(next)
       if (next) void load()
-    }} models={choices.options} selectedModel={choices.selected} loading={list?.loading} error={list?.error}
+    }} models={choices.options} selectedModel={staging.selectedModel} loading={list?.loading} error={list?.error}
       source={state?.modelIds ? choices.options[0]?.aliasFallback ? t('模型别名') : t('目标机模型缓存') : undefined}
-      pick={(id) => run('/model ' + id)} reload={() => void load(true)}
+      pick={(id) => { if (!disabled && !locked) setStage((current) => ({ ...current, model: id })) }}
+      reload={() => void load(true)}
       lockedReason={locked ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined}
       actions={inline && <IconButton disabled={locked} size="sm" label={t('在终端中选择模型')} onClick={() => run('/model')}>
         <SquareTerminal size={14} aria-hidden />
@@ -836,9 +868,9 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
       trigger={{ label: t('切换模型'), name: choices.label, tooltip: choices.tooltip, disabled,
         effort: effortPending ? t('档位待确认') : effortLabel(effort),
         speed: fastMode ? { label: t('快速'), boltCount: 1 } : undefined }}>
-      <ModelSettings disabled={locked} efforts={choices.efforts} selectedEffort={effort} speeds={choices.speeds}
-        selectedSpeed={choices.speedId}
-        onEffort={(value) => { if (value !== effort) apply({ effort: value }) }}
+      <ModelSettings disabled={locked} efforts={staging.efforts} selectedEffort={staging.selectedEffort}
+        speeds={staging.speeds} selectedSpeed={choices.speedId}
+        onEffort={(value) => { if (!disabled && !locked) setStage((current) => ({ ...current, effort: value })) }}
         onSpeed={(id) => setPendingSpeed(id === choices.speedId ? undefined : id === 'fast')}>
         {!locked && pendingSpeed !== undefined && choices.speeds.length > 0 && (
           <div className="space-y-2">
@@ -850,6 +882,12 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
           </div>
         )}
       </ModelSettings>
+      {!locked && staging.changed && (
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-qn-border px-3.5 py-3">
+          <button type="button" className="qn-button-subtle" onClick={() => setStage({})}>{t('取消')}</button>
+          <button type="button" className="qn-button" disabled={disabled} onClick={confirm}>{t('确认切换')}</button>
+        </div>
+      )}
       {(!inline || effortPending) && <div className="shrink-0 border-t border-qn-border p-1.5">
         {!inline && <button type="button" disabled={locked} className={cn(menuItemClass, 'w-full text-qn-text hover:bg-qn-hover focus-visible:bg-qn-hover')} onClick={() => run('/model')}>
           <SquareTerminal size={16} className="text-qn-muted" aria-hidden />{t('在终端中选择模型')}

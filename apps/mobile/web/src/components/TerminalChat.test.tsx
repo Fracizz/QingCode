@@ -365,8 +365,10 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
     const options = host.querySelectorAll<HTMLElement>('[role="option"]')
     expect(options).toHaveLength(1)
     expect(options[0]?.getAttribute('aria-selected')).toBe('true')
+    // 点当前模型不算改动，不发命令也不出现确认按钮。
     await act(() => options[0]!.click())
-    expect(send).toHaveBeenLastCalledWith('/model vendor/V2', undefined)
+    expect(send).not.toHaveBeenCalled()
+    expect(button('确认切换')).toBeUndefined()
     expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
     expect(chatInput().value).toBe('保留草稿')
     await act(() => button('切换模型').click())
@@ -458,7 +460,11 @@ it('模型弹层在当前会话直接选强度，快速模式先确认，取消�
     expect(host.textContent).toContain('额外计费')
     await act(() => button('取消').click())
     expect(setModelOption).not.toHaveBeenCalled()
+    // 与主聊一致：点强度只暂选，弹层保持打开，确认后才写入终端。
     await act(() => button('中').click())
+    expect(setModelOption).not.toHaveBeenCalled()
+    expect(button('中').getAttribute('aria-checked')).toBe('true')
+    await act(() => button('确认切换').click())
     expect(setModelOption).toHaveBeenCalledExactlyOnceWith('Opus 5.5', { effort: 'medium' })
     expect(chatInput().value).toBe('保留草稿')
   } finally {

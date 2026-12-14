@@ -556,8 +556,13 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(modelOptions().map((item) => item.textContent)).toEqual(['工作模型'])
+    // 点当前模型不算改动，弹窗保持打开且不发命令。
+    const beforeSame = chat.send.mock.calls.length
     await act(() => modelOptions()[0]!.click())
-    expect(chat.send).toHaveBeenLastCalledWith('/model Gateway/Model-V2[1m]')
+    expect(chat.send.mock.calls).toHaveLength(beforeSame)
+    expect(modelAction('确认切换')).toBeUndefined()
+    await act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expectChatOnly()
     expect(input().value).toBe('检查改动')
     await act(() => chat.state?.(state))
@@ -566,7 +571,12 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(modelOptions().map((item) => item.textContent)).toEqual(['Sonnet'])
     const model = modelOptions()[0]
     const noticeBeforeModel = useCodex.getState().notice
+    const beforePick = chat.send.mock.calls.length
     await act(() => model!.click())
+    // 与主聊一致：选模型只暂选，确认后才写入终端。
+    expect(chat.send.mock.calls).toHaveLength(beforePick)
+    expect(model!.getAttribute('aria-selected')).toBe('true')
+    await act(() => modelAction('确认切换').click())
     expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
     expectChatOnly()
     expect(button('切换模型').textContent).toBe('模型')
@@ -646,6 +656,9 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await openModels()
     expect(modelAction('快速').getAttribute('aria-checked')).toBe('true')
     await act(() => modelAction('中').click())
+    expect(chat.setModelOption).toHaveBeenCalledTimes(1)
+    expect(modelAction('中').getAttribute('aria-checked')).toBe('true')
+    await act(() => modelAction('确认切换').click())
     expect(chat.setModelOption).toHaveBeenLastCalledWith('Opus 5.5', { effort: 'medium' })
     expect(input().value).toBe('检查改动')
     expect(button('切换模型').textContent).toContain('· 高')
@@ -657,6 +670,29 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.send).toHaveBeenLastCalledWith('/effort')
     await act(() => chat.state?.({ ...opus, effort: 'medium' }))
     expect(button('切换模型').textContent).toContain('· 中')
+    // 模型和强度可以一起暂选，确认后先切模型，CLI 回报新模型后再补调强度。
+    await act(() => {
+      useModels.setState({ lists: {
+        'claude:host': { loading: false, error: null, models: toModelOptions([
+          { model: 'opus', displayName: 'Opus 5.5', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }] },
+          { model: 'sonnet', displayName: 'Sonnet 5.5', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] },
+        ], 'claude') },
+      } })
+    })
+    await openModels()
+    await act(() => modelOptions().find((item) => item.textContent?.includes('Sonnet'))!.click())
+    expect(modelAction('低')).toBeTruthy()
+    expect(modelAction('中')).toBeUndefined()
+    await act(() => modelAction('高').click())
+    const optionCalls = chat.setModelOption.mock.calls.length
+    await act(() => modelAction('确认切换').click())
+    expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
+    expect(chat.setModelOption.mock.calls).toHaveLength(optionCalls)
+    await act(() => chat.state?.({ ...opus, model: 'sonnet', effort: 'medium' }))
+    expect(chat.setModelOption).toHaveBeenLastCalledWith('sonnet', { effort: 'high' })
+    expect(chat.setModelOption.mock.calls).toHaveLength(optionCalls + 1)
+    await act(() => chat.state?.({ ...opus, model: 'sonnet', effort: 'high' }))
+    expect(chat.setModelOption.mock.calls).toHaveLength(optionCalls + 1)
     expect(input().value).toBe('检查改动')
     expectChatOnly()
     await act(() => chat.state?.({ ...state, permissionMode: 'auto', canCyclePermission: true }))

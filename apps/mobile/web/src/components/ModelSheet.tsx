@@ -1,5 +1,5 @@
 import { Check, ChevronDown, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
-import { modelPickerLabels, modelSpeedOptions, terminalModelChoices, terminalSpeedConfirmation, type TerminalModelSetting, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { modelPickerLabels, modelSpeedOptions, terminalModelStaging, terminalSpeedConfirmation, type TerminalModelSetting, type TerminalModelStage, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, visibleModels, type ModelPrefs } from '../models'
@@ -26,7 +26,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     commandPicker: boolean
     fastMode?: boolean
     fastModeCommand?: boolean
-    setOption: (setting: TerminalModelSetting) => Promise<void>
+    /** 返回是否已交给终端执行；终端忙时返回 false，由调用方稍后重试。 */
+    setOption: (setting: TerminalModelSetting) => boolean
     disabled: boolean
     /** 运行中暂不能切换：仍可打开弹层查看当前设置，并说明原因。 */
     lockedReason?: string
@@ -110,30 +111,56 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   const models = list?.models ?? []
   const locked = !!terminal?.lockedReason
-  const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, hidden, terminal)
+  // 与主聊一致：终端的模型和强度先暂选，确认后再依次写入终端。
+  const [stage, setStage] = useState<TerminalModelStage>({})
+  const staging = terminal && terminalModelStaging(models, terminal.model, terminal.modelIds, hidden, terminal, stage)
+  const choices = staging?.choices
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const selectedModel = choices ? choices.selected : selection.model?.model
+  const selectedModel = staging ? staging.selectedModel : selection.model?.model
   const offered = choices?.options ?? models
   const options = withoutHiddenModels(visibleModels(offered, selectedModel, query), hidden)
   const searchable = withoutHiddenModels(offered, hidden).length > SEARCH_THRESHOLD || query !== ''
 
   const error = opened ? list?.error : openError
   const loading = eventsConnected && (opening || list?.loading || (open && !error && (!opened || !list)))
-  const efforts = choices?.efforts ?? selection.model?.efforts ?? []
-  const currentEffort = terminal ? terminal.effort : selection.effort
-  const effortPending = choices?.canReadEffort && !currentEffort
-  const speeds = choices?.speeds ?? modelSpeedOptions(agent, selection.model)
+  const efforts = staging?.efforts ?? selection.model?.efforts ?? []
+  const currentEffort = staging ? staging.selectedEffort : selection.effort
+  const effortPending = choices?.canReadEffort && !terminal?.effort
+  const speeds = staging?.speeds ?? modelSpeedOptions(agent, selection.model)
   const speedId = choices ? choices.speedId : selection.serviceTier
   const selectedSpeed = speeds.find((speed) => speed.id === speedId)
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
   useEffect(() => { setPendingSpeed(undefined) }, [open, terminal?.model, terminal?.fastMode, speeds.length])
+  useEffect(() => { setStage({}) }, [open, locked, terminal?.model])
+  // 换模型后 CLI 回报新模型才能调强度，期间记下待补的档位。
+  const [follow, setFollow] = useState<{ model: string; effort: string }>()
+  useEffect(() => {
+    if (!follow) return
+    // 新模型迟迟未回报时放弃补调，避免很久之后突然改动强度。
+    const timer = setTimeout(() => setFollow(undefined), 20_000)
+    return () => clearTimeout(timer)
+  }, [follow])
+  useEffect(() => {
+    if (!follow || !terminal || !choices || choices.selected !== follow.model || terminal.disabled || locked) return
+    if (!choices.efforts.some(({ value }) => value === follow.effort)) return setFollow(undefined)
+    if (follow.effort === terminal.effort || terminal.setOption({ effort: follow.effort })) setFollow(undefined)
+  }, [follow, terminal, choices, locked])
   function apply(setting: TerminalModelSetting) {
     if (!terminal || terminal.disabled || locked) return
     close()
-    void terminal.setOption(setting)
+    terminal.setOption(setting)
+  }
+  function confirmTerminal() {
+    if (!terminal || !staging?.changed || terminal.disabled || locked) return
+    const { model: nextModel, effort: nextEffort } = staging
+    close()
+    if (nextModel) {
+      setFollow(nextEffort ? { model: nextModel, effort: nextEffort } : undefined)
+      void terminal.send('/model ' + nextModel)
+    } else if (nextEffort) terminal.setOption({ effort: nextEffort })
   }
   const { name, effort } = choices
-    ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(currentEffort) }
+    ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(terminal?.effort) }
     : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
   const modelDescription = [choices?.tooltip ?? name, effort && `${t('推理强度')} · ${effort}`, selectedSpeed?.label]
     .filter(Boolean).join(' · ')
@@ -196,7 +223,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                           disabled={locked}
                           onClick={() => {
                             if (!terminal) setPrefs(targetId, agent, { ...prefs, effort: effort.value })
-                            else if (!active) apply({ effort: effort.value })
+                            else setStage((current) => ({ ...current, effort: effort.value }))
                           }}
                         >
                           {effortLabel(effort.value)}
@@ -232,7 +259,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         aria-selected={selected}
                         disabled={locked}
                         className="qn-row px-3 py-2 active:bg-qn-raised focus-visible:outline-offset-[-2px]"
-                        onClick={() => terminal ? runTerminal('/model ' + model.model)
+                        onClick={() => terminal ? setStage((current) => ({ ...current, model: model.model }))
                           : setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
                       >
                         <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
@@ -281,9 +308,16 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
             <p className="qn-model-scroll-hint" aria-hidden={!hasMoreBelow}>
               {t('滑动查看更多')} <ChevronDown size={14} aria-hidden />
             </p>
-            <Button variant="primary" className="w-full" onClick={close}>
-              {t('完成')}
-            </Button>
+            {staging?.changed && !locked ? (
+              <div className="flex gap-2">
+                <Button variant="ghost" className="flex-1" onClick={() => setStage({})}>{t('取消')}</Button>
+                <Button variant="primary" className="flex-1" disabled={terminal?.disabled} onClick={confirmTerminal}>{t('确认切换')}</Button>
+              </div>
+            ) : (
+              <Button variant="primary" className="w-full" onClick={close}>
+                {t('完成')}
+              </Button>
+            )}
           </div>
         </Dialog>
       )}

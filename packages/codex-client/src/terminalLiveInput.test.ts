@@ -15,6 +15,7 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
   let seq = 1
   let body = ''
   let imageCount = 0
+  let footer: string[] = []
   let state!: TerminalChatState
   const calls: string[] = []
   const input = async (params: TerminalChatInputParams) => {
@@ -43,10 +44,11 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
     return { revision: page.revision, bodyDigest: 'digest' }
   }
   const chat = createTerminalChat({ read: async () => ({ ...page }), input, screenSeq: () => seq },
-    () => [rule, '❯ ' + prompt, rule], (next) => { state = next }, { termId: 't', sessionId: 's' }, historyKey)
+    () => [rule, '❯ ' + prompt, rule, ...footer], (next) => { state = next }, { termId: 't', sessionId: 's' }, historyKey)
   chat.start()
   await vi.advanceTimersByTimeAsync(0)
-  return { chat, page, calls, state: () => state, draft: (text: string) => { prompt = text; seq++ } }
+  return { chat, page, calls, state: () => state, draft: (text: string) => { prompt = text; seq++ },
+    footer: (lines: string[]) => { footer = lines; seq++ } }
 }
 
 it('没有原轮、完整游标或空提示符时不能引导或插入，旧目标不尝试发送', async () => {
@@ -62,6 +64,21 @@ it('没有原轮、完整游标或空提示符时不能引导或插入，旧目�
   expect(state()).toMatchObject({ canSteer: false, canInsert: false, canQueue: true })
   expect(await chat.insert?.('插入')).toBe(false)
   expect(calls).toEqual([])
+  chat.dispose()
+})
+
+it('输入框短暂读不出时引导和插入保持可用，持续读不出才不可用', async () => {
+  const { chat, state, footer } = await working()
+  expect(state()).toMatchObject({ canSteer: true, canInsert: true })
+  // CLI 重绘时输入框下方临时出现选择提示，这一帧读不出输入框。
+  footer(['esc to cancel'])
+  await vi.advanceTimersByTimeAsync(600)
+  expect(state()).toMatchObject({ canSteer: true, canInsert: true })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(state()).toMatchObject({ canSteer: false, canInsert: false })
+  footer([])
+  await vi.advanceTimersByTimeAsync(600)
+  expect(state()).toMatchObject({ canSteer: true, canInsert: true })
   chat.dispose()
 })
 

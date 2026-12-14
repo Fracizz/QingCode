@@ -161,6 +161,41 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
 
 export type TerminalModelSetting = { effort: string } | { fastMode: boolean }
 
+/** 输入框短暂读不出时沿用上次读数的时长。 */
+const LIVE_PROMPT_GRACE_MS = 1500
+
+/** 模型选择器里暂选、尚未写入终端的模型与思考强度。 */
+export type TerminalModelStage = { model?: string; effort?: string }
+
+/**
+ * 与主聊一致，先暂选模型和思考强度，确认后再写入终端。
+ * 暂选模型时按新模型列出强度；强度不被新模型支持时丢弃。速度要等新模型回报后再切换，暂选期间不提供。
+ */
+export function terminalModelStaging(models: ModelOption[], model: string | undefined, modelIds: boolean,
+  hidden: readonly string[] | undefined,
+  capabilities: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode' | 'launchModel' | 'effort'> | undefined,
+  stage: TerminalModelStage) {
+  const choices = terminalModelChoices(models, model, modelIds, hidden, capabilities)
+  const stagedModel = stage.model && stage.model !== choices.selected &&
+    choices.options.some((item) => item.model === stage.model) ? stage.model : undefined
+  const target = stagedModel ? terminalModelChoices(models, stagedModel, modelIds, hidden, capabilities) : choices
+  const supports = (value: string | undefined) => !!value && target.efforts.some((item) => item.value === value)
+  const currentEffort = supports(capabilities?.effort) ? capabilities?.effort : undefined
+  const stagedEffort = supports(stage.effort) ? stage.effort : undefined
+  // 换模型后 CLI 可能沿用原档位，仍要按用户选的档位补调一次。
+  const effort = stagedEffort && (stagedModel || stagedEffort !== capabilities?.effort) ? stagedEffort : undefined
+  return {
+    choices,
+    model: stagedModel,
+    efforts: target.efforts,
+    selectedModel: stagedModel ?? choices.selected,
+    selectedEffort: stagedEffort ?? currentEffort,
+    speeds: stagedModel ? [] : choices.speeds,
+    effort,
+    changed: !!(stagedModel || effort),
+  }
+}
+
 export function terminalSpeedConfirmation(fast: boolean) {
   return fast
     ? t('开启快速模式可能额外计费，Claude 可能切换模型并记住此设置。')
@@ -520,6 +555,7 @@ export function createTerminalChat(
     items: [], loading: !cached?.view.items.length, hasEarlier: !!before, historyBefore: before, sending: false, working: false,
     blocked: false, writable: false, error: null, notice: null, confirmedSteers, ...cached?.view,
   }
+  let livePrompt: { value: string; at: number } | undefined
   function update(patch: Partial<TerminalChatState>) {
     if (disposed) return
     // 等待审批也算本轮还在进行，计时不断；空闲后清掉，下一轮重新起算。
@@ -532,8 +568,13 @@ export function createTerminalChat(
   }
 
   function liveInput(page: TerminalChatReadResult, prompt: string | null) {
+    // 工作中 CLI 每帧重绘，残帧或下方的临时提示会让输入框短暂读不出，引导和插入随之闪成不可用，点击就落空。
+    // 短时间内沿用上次读到的输入框；真正写入前 paste 仍会在稳定画面上核对输入框为空。
+    const now = Date.now()
+    if (prompt !== null) livePrompt = { value: prompt, at: now }
+    const current = prompt ?? (livePrompt && now - livePrompt.at < LIVE_PROMPT_GRACE_MS ? livePrompt.value : null)
     const available = page.writable && page.status?.source === 'hook' && page.status.state === 'working' &&
-      !!page.queueTurn && prompt === '' && !!page.deliveryCheck && !!after && !page.incompleteTail &&
+      !!page.queueTurn && current === '' && !!page.deliveryCheck && !!after && !page.incompleteTail &&
       !page.unavailable && !page.reset && !unconfirmed
     return { canSteer: available && !!page.steer, steerImages: !!page.steerImages, canInsert: available && !!page.insert }
   }

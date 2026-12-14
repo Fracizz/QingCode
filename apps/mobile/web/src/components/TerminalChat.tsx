@@ -433,11 +433,12 @@ export function TerminalChat({
               disabled: !canCommand && !(working && canInput && state?.writable),
               lockedReason: !canCommand && working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined,
               send: submit,
-              setOption: async (setting) => {
+              setOption: (setting) => {
                 const current = controller.current
-                if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
+                if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return false
                 setActionError(null)
-                await current.setModelOption(state.model, setting)
+                void current.setModelOption(state.model, setting)
+                return true
               },
             }} />
           </>}
