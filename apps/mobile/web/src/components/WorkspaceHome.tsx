@@ -1,5 +1,5 @@
 import { projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
@@ -40,6 +40,7 @@ import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
 import { ThreadAttentionDialog } from './ThreadAttentionDialog'
+import { WorkspaceProjectSort } from './WorkspaceProjectSort'
 import { ProjectRunningDot, ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 
 export { WorkspaceThreadRow } from './WorkspaceThreadRow'
@@ -303,7 +304,6 @@ export function WorkspaceHome() {
     const latestOrder = sortProjectsByRecency(manualGroups, latestRecency, pinned ?? [], workspaceGroupKey)
     return latestOrder.some((group, index) => group !== orderedGroups[index]) ? latestRecency : undefined
   }, [appliedRecency, latestRecency, manualGroups, orderedGroups, pinned])
-  const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : sortByRecentUpdate ? t('切回手动排序') : t('按最近更新排序')
   const searching = query.trim().length > 0
   const groups = useMemo(() => searching
     ? applyGroupOrder(groupWorkspaceThreads(visibleThreads, projects, query, preferences), orderedGroups.map(workspaceGroupKey))
@@ -355,17 +355,10 @@ export function WorkspaceHome() {
           {isSessions && <div className="qn-list-label qn-session-toolbar">
             <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
               controls={threadListId} onToggle={toggleThreadList} />
-            {desktopId && <Button className="qn-workspace-sort" data-active={sortByRecentUpdate} aria-pressed={sortByRecentUpdate} onClick={() => {
-              if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
-              else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
-              else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
-            }}>
-              <span className="qn-workspace-sort-clock" aria-hidden>
-                <Clock size={17} />
-                {pendingRecency && <span className="qn-workspace-sort-dot" />}
-              </span>
-              {sortActionLabel}
-            </Button>}
+            {desktopId && <WorkspaceProjectSort key={desktopId} recent={sortByRecentUpdate}
+              onChange={(recent) => setWorkspaceSortByRecentUpdate(desktopId, recent,
+                recent && allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)}
+              onApplyLatest={pendingRecency ? () => refreshWorkspaceProjectOrder(desktopId, pendingRecency) : undefined} />}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
             {showSearch && <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')}
