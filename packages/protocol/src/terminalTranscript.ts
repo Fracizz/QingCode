@@ -10,6 +10,11 @@ export function withoutTerminalImageMarkers(body: string, images: number): strin
   return body.slice(marker.lastIndex)
 }
 
+// Claude CLI 2.1.341 粘贴时会去掉零宽空格。短消息核对与目标机的长消息摘要须采用同一规则。
+export function normalizeTerminalPrompt(text: string): string {
+  return text.replace(/\r\n?/gu, '\n').replaceAll('\u200b', '').trim()
+}
+
 /** Claude 终端聊天视图所需的数据。每条 id 在同一份记录中稳定，工具结果以 toolId 配对。 */
 export type TerminalTranscriptEntry = { id: string } & (
   | {

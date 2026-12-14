@@ -312,13 +312,13 @@ describe('Claude 终端历史', () => {
   })
 
   it('长粘贴在去除 CLI 包装后与发送摘要核对，能识别显示范围外的截断', async () => {
-    const body = '中英文 123\r\n'.repeat(3000) + '结尾'
+    const body = '中英文\u200b 123\r\n'.repeat(3000) + '结尾'
     const chat = new ClaudeTerminalChat(config)
     chat.hook({ name: 'SessionStart', sessionId: SESSION })
     const sent = chat.input({ termId: 'term', sessionId: SESSION, revision: chat.revision, sendId: 'send',
       action: 'paste', text: body }, { source: 'hook', state: 'idle' }, () => {})
     expect(sent).toMatchObject({ bodyDigest: expect.stringMatching(/^[\w-]{43}$/) })
-    const text = body.replaceAll('\r\n', '\n')
+    const text = body.replaceAll('\r\n', '\n').replaceAll('\u200b', '')
     await writeFile(file, jsonl(user('ok', [
       { type: 'image', source: { type: 'base64', data: '不能包含图片原文' } },
       { type: 'text', text: '<system-reminder>不能包含注入说明</system-reminder>' },

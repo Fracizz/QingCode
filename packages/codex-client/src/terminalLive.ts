@@ -20,13 +20,14 @@ export function matchesPromptBody(visible: string, text: string): boolean {
     let body = row
     if (index > 0) {
       let spaces = 0
-      while (expected[offset + spaces] === ' ') spaces++
+      // CLI 折行时可能省略引用里的不换行空格。行内仍逐字核对。
+      while (expected[offset + spaces] === ' ' || expected[offset + spaces] === '\u00a0') spaces++
       if (/^ *$/u.test(row)) {
         // 空行可能完全没画，也可能只画了 CLI 的两格前缀。优先对应原文中的空行。
         let at = offset + spaces
         if (expected[at] === '\n') {
           at++
-          while (expected[at] === ' ') at++
+          while (expected[at] === ' ' || expected[at] === '\u00a0') at++
           if (expected[at] === '\n') {
             offset = at
             slack = 0
@@ -45,7 +46,7 @@ export function matchesPromptBody(visible: string, text: string): boolean {
         // 原文换行：行尾空格已被裁掉，下一行的缩进必须原样一致。
         offset += spaces + 1
       } else {
-        const lead = /^ */u.exec(body)![0].length
+        const lead = /^[ \u00a0]*/u.exec(body)![0].length
         if (lead > spaces + slack) return false
         offset += spaces
         body = body.slice(lead)

@@ -311,6 +311,9 @@ export function TerminalChatPane({
     if (editingIndex !== undefined && focused && visible) textarea.current?.focus()
   }, [editingIndex, focused, visible])
   const writable = !!(connected && state?.writable && !state.blocked && !state.sending)
+  // 只有原样恢复的草稿可以补发回车，快捷操作、切档和新消息仍要求空提示符。
+  const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !attachments.length &&
+    state?.resumeText !== undefined && state.resumeText === (annotations.length ? buildAnnotatedMessage(annotations, text) : text)
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
     scope: JSON.stringify(['terminal', targetId, termId, sessionId]),
@@ -518,7 +521,7 @@ export function TerminalChatPane({
       return true
     }
     if (state?.working) return sendDuringTurn(value, mode === 'immediate' ? 'insert' : mode)
-    if (!writable || pending || submitting.current) return false
+    if ((!writable && (!canResume || value !== text)) || pending || submitting.current) return false
     if (!attachments.length && supportsCommand(value)) {
       if (!await sendCommand(value)) return false
       setDraft((current) => current.text === value ? { ...current, text: '' } : current)
@@ -662,7 +665,7 @@ export function TerminalChatPane({
             }),
           } : {
             attachments: displayAttachments, imageSupport: { allowed: true, reason: null },
-            blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue
+            blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue && !canResume
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
             onRemoveAttachment: (id) => {

@@ -1,9 +1,8 @@
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
-import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { normalizeTerminalPrompt, withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 
 export type TerminalDelivery = 'sending' | 'submitted' | 'queued' | 'verified' | 'accepted' | 'mismatch' | 'unknown'
 
-const normalize = (text: string) => text.replace(/\r\n?/gu, '\n').trim()
 type UserEntry = Extract<TerminalTranscriptEntry, { kind: 'user' }>
 
 /** 只消费本次提交之后的增量页。回执和转录可能以任意顺序到达。 */
@@ -26,7 +25,7 @@ export class TerminalDeliveryCheck {
     this.cursor = start.after
     this.inheritedCursor = start.inheritedHistory ? start.after : undefined
     this.previousSend = start.submitted
-    this.expected = normalize(text)
+    this.expected = normalizeTerminalPrompt(text)
     // 旧 daemon、首次启动还没有转录文件，或发送前 CLI 正在写半行而无法界定新记录时，沿用本次发送 ID 的
     // Hook 确认，不宣称核对过完整内容。调用方发送前已追读到文件末尾，这里的未完成尾行只剩半行一种情况。
     this.outcome = !start.deliveryCheck || start.unavailable || start.incompleteTail ? 'accepted'
@@ -86,8 +85,8 @@ export class TerminalDeliveryCheck {
   matchesUser(row: UserEntry): boolean {
     const same = row.bodyDigest
       ? row.bodyDigest === this.digest
-      : normalize(row.text) === this.expected ||
-        (this.images > 0 && normalize(withoutTerminalImageMarkers(row.text, this.images)) === this.expected)
+      : normalizeTerminalPrompt(row.text) === this.expected ||
+        (this.images > 0 && normalizeTerminalPrompt(withoutTerminalImageMarkers(row.text, this.images)) === this.expected)
     return same && (row.imageCount ?? 0) === this.images
   }
 

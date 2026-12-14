@@ -807,6 +807,48 @@ it('在多个终端对话间切换，返回时立即显示原记录并按游标�
   }
 })
 
+it.each([false, true])('终端聊天只允许发送已粘贴的原文，侧聊 %s', async (compact) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'pasted', cwd: '/work', shell: 'claude', args: [], pid: 4, backend: 'python',
+    supportsResize: true, alive: true, lastSeq: 0, cols: 104, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'pasted' }, terminalChat: true,
+  }
+  const text = '> /branch 没有参数。\n按推荐实施'
+  const send = vi.fn().mockResolvedValue(true)
+  chat.create.mockImplementationOnce((_rpc, _screen, push) => ({
+    start: () => push({ items: [], loading: false, hasEarlier: false, sending: false, working: false,
+      blocked: false, writable: false, error: null, notice: null, resumeText: text }),
+    send, dispose() {},
+  }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="pasted" projectCwd={info.cwd}
+        compact={compact} visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
+    </TooltipProvider>))
+    const field = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const button = () => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!
+    await type(text + '改')
+    expect(button().disabled).toBe(true)
+    await type(text)
+    expect(button().disabled).toBe(false)
+    await act(() => button().click())
+    expect(send).toHaveBeenCalledExactlyOnceWith(text, undefined, expect.any(Function))
+    expect(field.value).toBe('')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息发送，迟到回执不覆盖新草稿', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

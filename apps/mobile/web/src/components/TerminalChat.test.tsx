@@ -510,6 +510,24 @@ it('手输模型命令失败时显示错误并保留草稿，提交后清空草�
   expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
 })
 
+it('已粘贴的原文可以点发送，修改草稿或切换模型仍受限', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  const text = '> /branch 没有参数。\n按推荐实施'
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, writable: false, resumeText: text }), send, dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage(text + '改'))
+  expect(button('发送').disabled).toBe(true)
+  await act(() => editMessage(text))
+  expect(button('切换模型').disabled).toBe(true)
+  expect(button('发送').disabled).toBe(false)
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledExactlyOnceWith(text, undefined, expect.any(Function))
+  expect(chatInput().value).toBe('')
+})
+
 it('普通消息未确认送达时把草稿放回空输入框', async () => {
   let finish!: (sent: boolean) => void
   const send = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))

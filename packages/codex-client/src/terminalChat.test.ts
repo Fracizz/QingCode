@@ -311,6 +311,23 @@ describe('Claude 终端投递核对', () => {
     await vi.advanceTimersByTimeAsync(0)
     return f
   }
+  it('粘贴保留原文，CLI 从回显和转录去掉零宽空格后仍能确认同一条消息', async () => {
+    const { chat, page, input, show, state } = await setup()
+    const original = '> /branch\u200b 没有参数。\n按推荐实施'
+    const result = chat.send(original)
+    await vi.advanceTimersByTimeAsync(10)
+    show(lines('> /branch 没有参数。\n  按推荐实施'))
+    await vi.advanceTimersByTimeAsync(200)
+    page.after = 'new'
+    page.entries = [{ ...user, text: original.replace('\u200b', '') }]
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await result).toBe(true)
+    expect(input.mock.calls[0]![0].text).toBe(original)
+    expect(state().delivery).toBe('verified')
+    expect(state().submission).toBeUndefined()
+    chat.dispose()
+  })
+
   it('相同旧正文不算新回执，超时后只清一次迟到回执对应的原稿', async () => {
     const { chat, page, input, state } = await setup()
     page.entries = [{ ...user, id: 'old' }]
@@ -852,6 +869,9 @@ describe('终端聊天', () => {
   })
   it.each([
     ['a b', 'ab'],
+    ['a\u00a0b', 'ab'],
+    ['a\u200b b', 'ab'],
+    ['> /branch\u200b  说明', '> /branch 说明'],
     ['a  b', 'a b'],
     ['  indented', 'indented'],
     ['a\n    b', 'a\n    b'], // 屏幕续行含两格 CLI 前缀，实际只回显了两格缩进。
@@ -874,6 +894,9 @@ describe('终端聊天', () => {
   })
   it.each([
     ['a b', 'a b '],
+    ['> /branch\u200b 没有参数，也没有 /rename。\n按推荐实施', '> /branch 没有参数，也没有\n  /rename。\n  按推荐实施'],
+    ['> 原标题\u00a0(Branch)\n按推荐实施', '> 原标题\n  (Branch)\n  按推荐实施'],
+    ['> 原标题\u00a0(Branch)', '> 原标题\n  \u00a0(Branch)'],
     ['a\n\nb', 'a\n  \n  b'],
     ['a\n\n\n  b', 'a\n\n\n    b'],
     ['  a \n  b\n  c', '  a\n    b\n    c'],
@@ -1147,6 +1170,74 @@ describe('Claude 终端聊天失败重发', () => {
     expect(confirm).toHaveBeenCalledOnce()
     expect(state().submission?.item.sendError).toBeUndefined()
     expect(state().canRetry).toBe(false)
+    chat.dispose()
+  })
+
+  it.each(['原窗口', '重新打开', '另一目标', '终端接管', '原生菜单', '已提交', '点击前改画', '点击后接管'])('粘贴后中断，发送按钮仅能继续同一份完整草稿（%s）', async (scenario) => {
+    vi.useFakeTimers()
+    const text = '> /branch 没有参数，也没有 /rename。\n按推荐实施'
+    const key = 'recover-' + scenario
+    const binding = { termId: 't', sessionId: 's' }
+    let frame = lines()
+    let state!: TerminalChatState
+    const page: TerminalChatReadResult = { revision: 'empty', entries: [], writable: true, status: { source: 'hook', state: 'done' } }
+    const read = async () => ({ ...page })
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      if (p.action === 'paste') {
+        page.writable = false
+        frame = lines('> /branch')
+        page.revision = 'pasted'
+      } else {
+        page.submitted = p.sendId
+        frame = lines()
+        page.revision = 'submitted'
+      }
+      return { revision: page.revision }
+    })
+    const open = (scope: string) => {
+      const chat = createTerminalChat({ input, read }, () => frame, next => { state = next }, binding, scope)
+      chat.start()
+      return chat
+    }
+    let chat = open(key)
+    await vi.advanceTimersByTimeAsync(0)
+    const sending = chat.send(text)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(await sending).toBe(false)
+    expect(state.resumeText).toBeUndefined()
+    frame = lines('> /branch 没有参数，也没有\n  /rename。\n  按推荐实施')
+    if (scenario !== '原窗口') {
+      chat.dispose()
+      if (scenario === '终端接管') page.revision = 'manual'
+      if (scenario === '原生菜单') frame.push('❯ 1. Yes', 'Enter to confirm')
+      if (scenario === '已提交') page.submitted = input.mock.calls[0]![0].sendId
+      chat = open(scenario === '另一目标' ? 'other' : key)
+    }
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(input).toHaveBeenCalledOnce()
+    expect(state.writable).toBe(false)
+    expect(await chat.send(text + '改')).toBe(false)
+    expect(await chat.send(text, ['/tmp/image.png'])).toBe(false)
+    if (scenario === '原窗口' || scenario === '重新打开') {
+      expect(state.resumeText).toBe(text)
+      const sent = chat.send(text)
+      expect(await chat.send(text)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(await sent).toBe(true)
+      expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+      expect(input.mock.calls[1]![0].sendId).toBe(input.mock.calls[0]![0].sendId)
+      expect(state.resumeText).toBeUndefined()
+    } else if (scenario === '点击前改画' || scenario === '点击后接管') {
+      expect(state.resumeText).toBe(text)
+      if (scenario === '点击前改画') frame = lines('> /branch 已改变')
+      else page.revision = 'manual'
+      expect(await chat.send(text)).toBe(false)
+      expect(input).toHaveBeenCalledOnce()
+    } else {
+      expect(state.resumeText).toBeUndefined()
+      expect(await chat.send(text)).toBe(false)
+      expect(input).toHaveBeenCalledOnce()
+    }
     chat.dispose()
   })
 
