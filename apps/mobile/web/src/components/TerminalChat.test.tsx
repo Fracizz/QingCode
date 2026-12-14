@@ -1129,7 +1129,11 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     const sendQueuedItem = vi.fn().mockResolvedValue(true)
     const beginQueueEdit = vi.fn().mockResolvedValue('v2')
     const finishQueueEdit = vi.fn().mockResolvedValue(true)
-    const steer = vi.fn().mockResolvedValue(true)
+    let finishSteer!: (sent: boolean) => void
+    const steer = vi.fn((text: string) => {
+      publish({ ...busy, sending: true, delivery: 'sending', submission: { item: { kind: 'user', id: 'direct-steer', text, pending: true } } })
+      return new Promise<boolean>((resolve) => { finishSteer = resolve })
+    })
     const insert = vi.fn().mockResolvedValue(true)
     const busy = { ...state, working: true, canQueue: true, canSteer: true, canInsert: true }
     let publish!: (value: TerminalChatState) => void
@@ -1198,6 +1202,10 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     }
     await chooseMode('引导')
     expect(steer).toHaveBeenCalledExactlyOnceWith('保留这条', expect.any(Function))
+    expect(host.querySelector('[data-chat-entry="direct-steer"] .qn-user-bubble')?.textContent).toContain('保留这条')
+    expect(chatInput().value).toBe('')
+    await act(() => { publish(busy); finishSteer(false) })
+    expect(chatInput().value).toBe('保留这条')
     await act(() => editMessage('换个方向'))
     await chooseMode('插入')
     expect(insert).toHaveBeenCalledExactlyOnceWith('换个方向', expect.any(Function))

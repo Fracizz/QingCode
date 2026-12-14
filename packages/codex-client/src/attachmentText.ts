@@ -118,6 +118,31 @@ export function stripAttachmentPlaceholders(value: string, attachments: readonly
   return value
 }
 
+/** 发送失败时合并原稿和等待期间的新输入，避免同名附件指向错误的文件。 */
+export function mergeDraftInput<T extends { name: string }>(
+  earlier: { text: string; attachments: readonly T[] }, later: { text: string; attachments: readonly T[] },
+) {
+  const labels = new Set(earlier.attachments.map(({ name }) => imagePlaceholder(name)))
+  const names = [...earlier.attachments, ...later.attachments].map(({ name }) => name)
+  const renamed = new Map<string, string>()
+  const attachments = [...earlier.attachments]
+  for (const item of later.attachments) {
+    if (earlier.attachments.includes(item)) continue
+    const label = imagePlaceholder(item.name)
+    if (!labels.has(label)) {
+      attachments.push(item)
+      continue
+    }
+    const name = uniqueImageName(item.name, names)
+    names.push(name)
+    renamed.set(label, imagePlaceholder(name))
+    attachments.push({ ...item, name })
+  }
+  const pattern = attachmentTextPattern(renamed.keys())
+  const text = pattern ? later.text.replace(new RegExp(pattern.source, 'g'), (token) => renamed.get(token) ?? token) : later.text
+  return { text: [earlier.text, text].filter(Boolean).join('\n\n'), attachments }
+}
+
 export function attachmentTextPattern(tokens: Iterable<string>): RegExp | null {
   const escaped = [...tokens].sort((a, b) => b.length - a.length)
     .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))

@@ -1467,7 +1467,7 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     store().setSideDraft('首条追问')
     const side = () => store().sideChats[currentChatKey(store())]
     const sending = store().sendSide('首条追问', 'queue')
-    expect(side()).toMatchObject({ threadId: null, initialSend: { text: '首条追问', pending: true } })
+    expect(side()).toMatchObject({ threadId: null, draft: '', initialSend: { text: '首条追问', pending: true } })
     failOpen(new Error('无法启动 Agent'))
     await sending
     expect(side()).toMatchObject({

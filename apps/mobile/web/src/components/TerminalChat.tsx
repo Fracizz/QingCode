@@ -8,7 +8,7 @@ import {
   isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, createTerminalChat,
   inputHistory, splitDraftQuotes, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
-  terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
+  takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
@@ -220,18 +220,25 @@ export function TerminalChat({
   async function sendDuringTurn(mode: 'queue' | 'steer' | 'insert') {
     const current = controller.current
     if (!current || !canInput || !working || composing || document.hidden || actionPending.current || uploading) return
+    if (mode === 'queue' && !canQueue) return
     if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return
+    const pendingDraft = mode === 'queue' ? undefined : takeTerminalDraft(draft, emptyDraft, setDraft)
     const clear = () => {
       if (controller.current !== current) return
       recordInput()
-      setDraft((latest) => latest === draft ? emptyDraft : latest)
+      if (pendingDraft) pendingDraft.confirm()
+      else setDraft((latest) => latest === draft ? emptyDraft : latest)
     }
     actionPending.current = true
+    setActionError(null)
+    let accepted = false
     try {
-      const accepted = mode === 'queue' ? canQueue && await current.enqueue?.(message, imagePaths)
-        : await current[mode]?.(message, clear)
+      accepted = !!(mode === 'queue' ? await current.enqueue?.(message, imagePaths) : await current[mode]?.(message, clear))
       if (accepted) clear()
+    } catch (error) {
+      if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
     } finally {
+      if (!accepted) pendingDraft?.restore()
       actionPending.current = false
     }
   }
@@ -245,11 +252,7 @@ export function TerminalChat({
     setAction('send')
     setActionError(null)
     // 与普通对话一致：普通消息立即移出输入框，由消息流里的待发送气泡展示进度；命令仍等执行结果。
-    const optimistic = !shortcut && !command
-    const restore = () => {
-      if (optimistic) setDraft((latest) => !latest.text && !latest.images.length && !latest.annotations?.length ? draft : latest)
-    }
-    if (optimistic) setDraft((latest) => latest === draft ? emptyDraft : latest)
+    const pendingDraft = !shortcut && !command ? takeTerminalDraft(draft, emptyDraft, setDraft) : undefined
     let sent = false
     try {
       const text = shortcut ?? message
@@ -257,7 +260,7 @@ export function TerminalChat({
         // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
         if (controller.current !== current) return
         recordInput()
-        setDraft((latest) => latest === draft ? emptyDraft : latest)
+        pendingDraft?.confirm()
       }
       const sending = shortcut || command ? current.send(text, undefined)
         : draft.images.some(({ preview }) => preview)
@@ -265,20 +268,20 @@ export function TerminalChat({
           : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
       sent = await sending
       // 未确认时把原草稿放回空输入框；之后收到延迟回执，onLateConfirmation 仍按同一份草稿清除。
-      if (!sent) restore()
       if (controller.current !== current) return
       if (sent && !shortcut) {
-        if (!command) recordInput()
-        // 即使新输入与已发送的文字相同，也只清除发送时的那一份草稿。
-        setDraft((latest) => latest === draft ? emptyDraft : {
-          ...latest, images: latest.images.filter((image) => !draft.images.includes(image)),
-        })
-        if (command) jumpToLatest()
+        if (command) {
+          setDraft((latest) => latest === draft ? emptyDraft : latest)
+          jumpToLatest()
+        } else {
+          pendingDraft?.confirm()
+          recordInput()
+        }
       }
     } catch (error) {
-      if (!sent) restore()
       if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
     } finally {
+      if (!sent) pendingDraft?.restore()
       if (controller.current === current) setAction(null)
       actionPending.current = false
     }

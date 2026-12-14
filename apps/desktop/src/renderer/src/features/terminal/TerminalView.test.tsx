@@ -1336,7 +1336,11 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
   const finishQueueEdit = vi.fn().mockResolvedValue(true)
   const queueItems = [{ text: '排队文本', images: [] }, { text: '排队图片', images: ['/work/image.png'] }]
   const send = vi.fn()
-  const steer = vi.fn().mockResolvedValue(false)
+  let finishSteer!: (sent: boolean) => void
+  const steer = vi.fn((text: string) => {
+    publish({ ...state, sending: true, delivery: 'sending', submission: { item: { kind: 'user', id: 'guide', text, pending: true } } })
+    return new Promise<boolean>((resolve) => { finishSteer = resolve })
+  })
   const insert = vi.fn().mockResolvedValue(true)
   const initialMode = useRunningSend.getState().preference
   useRunningSend.setState({ preference: 'queue' })
@@ -1374,6 +1378,9 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(steerItem).toBeDefined()
     await act(() => steerItem!.click())
     expect(steer).toHaveBeenCalledWith('待确认', expect.any(Function))
+    expect(host.querySelector('[data-chat-entry="guide"]')?.textContent).toContain('待确认')
+    expect(input().value).toBe('')
+    await act(() => { publish(state); finishSteer(false) })
     expect(input().value).toBe('待确认')
     await render('two')
     expect(input().value).toBe('')

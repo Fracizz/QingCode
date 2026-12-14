@@ -1432,10 +1432,15 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
     expect(area().value).toBe(draft)
     expect(host.querySelector('[aria-label="预览 diagram.png"]')).toBeTruthy()
 
-    await act(() => sendButton().click())
+    await act(() => {
+      sendButton().click()
+      sendButton().click()
+    })
     expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('还没写完'), expect.objectContaining({
       input: expect.arrayContaining([{ type: 'image', url: dataUrl }]),
     }))
+    expect(area().value).toBe('')
+    expect(host.querySelector('.qn-composer [aria-label="预览 diagram.png"]')).toBeNull()
     await act(() => chat().setContext(targetId, '/other'))
     expect(area().value).toBe('')
     await act(() => type('别的项目草稿'))
@@ -1499,7 +1504,7 @@ it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签
       shortcut.click()
       if (initialMode !== 'disconnected') shortcut.click()
     })
-    expect(area.value).toBe(body)
+    expect(area.value).toBe(initialMode === 'disconnected' ? body : '')
     if (initialMode === 'disconnected') {
       expect(send).not.toHaveBeenCalled()
       return
@@ -1508,8 +1513,12 @@ it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签
     expect(send).toHaveBeenCalledExactlyOnceWith(body, expect.objectContaining({ mode: 'queue', input: [
       { type: 'text', text: body, text_elements: [] },
     ] }))
+    if (initialMode === 'running') await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, body)
+      area.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
     await act(() => finish(initialMode === 'running'))
-    expect(area.value).toBe(initialMode === 'running' ? '' : body)
+    expect(area.value).toBe(body)
     expect(shortcut.disabled).toBe(false)
   } finally {
     await act(() => root.unmount())

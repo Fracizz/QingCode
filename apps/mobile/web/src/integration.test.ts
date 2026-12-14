@@ -60,10 +60,12 @@ describe('模拟网关全链路', () => {
       await state().selectProject('p-local')
       useApp.setState({ page: 'chat', selectedAgent: agent, selectedThreadId: null })
       const png = 'data:image/png;base64,QUJD'
+      state().setDraftText('第一条')
       const sending = state().send('第一条', [{ type: 'image', url: png }])
       const key = draftKey(conn.id, 'local', 'p-local', agent, null, conn.fp)
       const preview = state().sendPreviews[key]
       expect(preview).toMatchObject({ text: '第一条', pending: true, images: [png] })
+      expect(state().draftText).toBe('')
       expect(state().selectedThreadId).toBeNull()
 
       releaseStart()
@@ -75,8 +77,11 @@ describe('模拟网关全链路', () => {
 
       rejectTurn = true
       state().setDraftText('第二条')
-      await expect(state().send('第二条')).resolves.toBe(false)
-      expect(state().draftText).toBe('第二条')
+      const second = state().send('第二条')
+      expect(state().draftText).toBe('')
+      state().setDraftText('同时写的下一条')
+      await expect(second).resolves.toBe(false)
+      expect(state().draftText).toBe('第二条\n\n同时写的下一条')
       expect(users()).toMatchObject([
         { id: preview?.id, text: '第一条' },
         { text: '第二条', sendError: 'unconfirmed' },

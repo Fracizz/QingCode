@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
+import { mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
 import {
@@ -41,7 +41,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   sideDraft?: { id: symbol; model?: ModelPrefs; follow: () => void }
 }) {
   const annotationCounter = useRef(0)
-  const sendingDraftKey = useRef<string | null>(null)
+  const sendingDraftKeys = useRef(new Set<string>())
   const [readingImages, setReadingImages] = useState(0)
   const attachmentReads = useRef(new Map<string | symbol, Map<string, PendingImage>>())
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -134,11 +134,23 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     const { skills: used } = takeSkillTokens(text, knownSkills)
     const message = buildAnnotatedMessage(annotations, composeMessageText(text, attachments))
     const input = buildUserInput(message, attachments, used)
-    const newDraft = currentThreadId === null
-    if (input.length === 0 || (newDraft && sendingDraftKey.current)) return false
+    if (input.length === 0 || sendingDraftKeys.current.has(draftKey)) return false
+    const sent: Draft = { text, annotations, attachments, skills: { [currentAgent]: skills } }
+    const merge = (earlier: Draft, later: Draft): Draft => ({
+      ...mergeDraftInput(earlier, later),
+      annotations: [...earlier.annotations, ...later.annotations],
+      skills: { ...earlier.skills, ...later.skills,
+        [currentAgent]: [...new Set([...(earlier.skills[currentAgent] ?? []), ...(later.skills[currentAgent] ?? [])])] },
+    })
     let createdKey: string | null = null
     let accepted = false
-    if (newDraft) sendingDraftKey.current = draftKey
+    sendingDraftKeys.current.add(draftKey)
+    updateDraft((current) => ({
+      text: current.text === text ? '' : stripAttachmentPlaceholders(current.text, attachments),
+      annotations: current.annotations.filter((item) => !annotations.includes(item)),
+      attachments: current.attachments.filter((item) => !attachments.includes(item)),
+      skills: { ...current.skills, [currentAgent]: current.skills[currentAgent]?.filter((item) => !skills.includes(item)) },
+    }))
     try {
       accepted = await sendAndFollow(message, { input, mode, onThreadCreated: (threadId) => {
         createdKey = JSON.stringify([currentTargetId, currentCwd, currentAgent, threadId])
@@ -149,35 +161,20 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
         useCodex.setState({ error: friendlyError(error, t('发送消息失败')) })
       }
     } finally {
-      if (newDraft) sendingDraftKey.current = null
+      sendingDraftKeys.current.delete(draftKey)
     }
     // 新草稿的第一轮可能在建会话后发送失败，重试内容要留在已创建的会话里。
     setDrafts((previous) => {
-      const source = previous[draftKey]
-      if (!source) return previous
+      if (accepted && (!createdKey || !previous[draftKey])) return previous
+      const source = previous[draftKey] ?? emptyDraft
+      const unsent = accepted ? source : merge(sent, source)
       const next = { ...previous }
       delete next[draftKey]
-      const unsent = accepted ? {
-        text: source.text === text ? '' : stripAttachmentPlaceholders(source.text, attachments),
-        annotations: source.annotations.filter((item) => !annotations.includes(item)),
-        attachments: source.attachments.filter((item) => !attachments.includes(item)),
-        skills: {
-          ...source.skills,
-          [currentAgent]: source.skills[currentAgent]?.filter((item) => !skills.includes(item)),
-        },
-      } : source
       const remaining = createdKey ? { ...unsent, skills: { [currentAgent]: unsent.skills[currentAgent] } } : unsent
       if (hasDraft(remaining)) {
         const key = createdKey ?? draftKey
         const dest = next[key]
-        next[key] = dest ? {
-          text: [remaining.text, dest.text].filter(Boolean).join('\n\n'),
-          annotations: [...remaining.annotations, ...dest.annotations],
-          attachments: [...remaining.attachments, ...dest.attachments],
-          skills: {
-            [currentAgent]: [...new Set([...(remaining.skills[currentAgent] ?? []), ...(dest.skills[currentAgent] ?? [])])],
-          },
-        } : remaining
+        next[key] = dest ? merge(remaining, dest) : remaining
       }
       return next
     })
@@ -193,7 +190,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     setAttachments((prev) => prev.map((item) => (item.id === id ? ({ ...item, ...patch } as Attachment) : item)))
 
   const addAttachments = (sources: DraftClipboardAttachment[], fromTarget?: string): Pick<Attachment, 'id' | 'name'>[] => {
-    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKey.current)) {
+    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKeys.current.has(draftKey))) {
       if (fromTarget) notify(t('正在发送另一条消息，请稍后重试'))
       return []
     }
@@ -295,7 +292,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }
 
   const addBrowserAnnotation = (quote: string, comment: string, screenshot?: File): boolean => {
-    if (!quote.trim() || !isCurrentDraft() || sending || sendingDraftKey.current) return false
+    if (!quote.trim() || !isCurrentDraft() || sending || sendingDraftKeys.current.has(draftKey)) return false
     const attachment = screenshot && imageSupport.allowed ? addAttachments([{ file: screenshot, name: screenshot.name }])[0] : undefined
     if (attachment) {
       updateDraft((item) => ({

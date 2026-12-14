@@ -231,6 +231,21 @@ export function terminalSubmittingId(state: TerminalChatState | null): string | 
   }
 }
 
+/** 正文交给待发气泡，只恢复到本次腾空的输入框，只清除本次恢复的草稿。 */
+export function takeTerminalDraft<D>(draft: D, empty: D, update: (change: (current: D) => D) => void) {
+  let confirmed = false
+  update((current) => current === draft ? empty : current)
+  return {
+    confirm() {
+      confirmed = true
+      update((current) => current === draft ? empty : current)
+    },
+    restore() {
+      if (!confirmed) update((current) => current === empty ? draft : current)
+    },
+  }
+}
+
 export type TerminalChatController = {
   start(): void
   setVisible?(visible: boolean): void

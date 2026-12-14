@@ -11,7 +11,7 @@ import {
   basename, imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
-  terminalForkReplyId, terminalModelChoices, terminalSubmittingId, translateMessage,
+  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -484,16 +484,22 @@ export function TerminalChatPane({
     if (!message) return false
     const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
     if (!isQueueMessage(body, message.images)) return false
+    const pendingDraft = mode === 'queue' ? undefined : takeTerminalDraft(original, { text: '', attachments: [] }, setDraft)
     const clear = () => {
-      if (controller.current === chat) setDraft((latest) => latest === original ? { text: '', attachments: [] } : latest)
+      if (controller.current !== chat) return
+      if (pendingDraft) pendingDraft.confirm()
+      else setDraft((latest) => latest === original ? { text: '', attachments: [] } : latest)
     }
     submitting.current = true
+    let accepted = false
     try {
-      const accepted = mode === 'queue' ? await chat.enqueue?.(body, message.images)
-        : await chat[mode]?.(body, clear)
+      await run(async () => {
+        accepted = !!(mode === 'queue' ? await chat.enqueue?.(body, message.images) : await chat[mode]?.(body, clear))
+      }, t('终端输入发送失败'))
       if (accepted) clear()
-      return !!accepted
+      return accepted
     } finally {
+      if (!accepted) pendingDraft?.restore()
       submitting.current = false
     }
   }
@@ -519,10 +525,7 @@ export function TerminalChatPane({
     let sent = false
     let delivered = false
     // 与普通对话一致：消息立即移出输入框，由消息流里的待发送气泡展示进度；未确认送达时再放回空输入框。
-    const empty = { text: '', attachments: [] }
-    setDraft((current) => current === sentDraft ? empty : current)
-    const restore = () => setDraft((current) =>
-      !current.text && !current.attachments.length && !current.annotations?.length ? sentDraft : current)
+    const pendingDraft = takeTerminalDraft(sentDraft, { text: '', attachments: [] }, setDraft)
     try {
       await run(async (chat) => {
         // 先展开草稿里的附件，再拼引用，避免把引文中的同名标签也展开成路径。
@@ -535,7 +538,7 @@ export function TerminalChatPane({
         const onLateConfirmation = () => {
           if (controller.current !== chat) return
           recordAttachments()
-          setDraft((current) => current === sentDraft ? { text: '', attachments: [] } : current)
+          pendingDraft.confirm()
         }
         const previews = displayAttachments.flatMap((item) => item.targetPath && isImagePath(item.targetPath)
           ? [item.kind === 'image' ? item.dataUrl : item.targetPath] : [])
@@ -548,7 +551,7 @@ export function TerminalChatPane({
         sent = controller.current === chat
         if (sent) recordAttachments()
       }, t('终端输入发送失败'))
-      if (!delivered) restore()
+      if (!delivered) pendingDraft.restore()
       return sent
     } finally {
       submitting.current = false

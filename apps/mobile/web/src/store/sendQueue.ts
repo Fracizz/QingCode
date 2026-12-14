@@ -4,7 +4,7 @@ import {
   dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
   messageRevisionModes, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
-  STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, truncateThreadHistory,
+  STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, t, translateMessage, turnModelNote, truncateThreadHistory,
   userItemFromInput,
   type ItemView, type MessageRevisionMode, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
@@ -77,6 +77,9 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
     key: (state?: AppState) => string | null
     get: (key: string) => ComposerDraft | undefined
     save: (key: string, draft: ComposerDraft) => void
+    hide: (key: string, draft: ComposerDraft) => void
+    finish: (key: string, draft: ComposerDraft, accepted: boolean) => void
+    show: () => void
     saveActiveChat: () => void
   }
   patchSession: (key: string, update: (session: AgentSession) => AgentSession, source?: AgentSession) => void
@@ -948,21 +951,12 @@ export function createSendQueue({
           return { sendPreviews }
         })
       }
-      const clearSentDraft = (sentDraftKey: string) => {
+      const hideDraft = () => {
         if (keepDraft) return
-        const current = drafts.get(sentDraftKey)
-        if (!current) return
-        if (current.text === draft.text && current.annotations === draft.annotations && (!images.length || current.images === images)) {
-          drafts.save(sentDraftKey, { text: '', annotations: [] })
-        } else if (images.length && current.images?.some((image) => images.includes(image))) {
-          const sent = current.images.filter((image) => images.includes(image))
-          drafts.save(sentDraftKey, {
-            text: stripAttachmentPlaceholders(current.text, sent),
-            annotations: current.annotations,
-            images: current.images.filter((image) => !images.includes(image)),
-          })
-        }
+        drafts.save(key, draft)
+        drafts.hide(key, draft)
       }
+      const finishDraft = (accepted: boolean) => { if (!keepDraft) drafts.finish(sentDraftKey, draft, accepted) }
       // 发送（含排队）时把实际使用的选择固定到会话上，之后改默认不会再影响它。
       const rememberPrefs = (threadId: string) => {
         if (epoch !== epochs.desktop) return
@@ -993,7 +987,7 @@ export function createSendQueue({
         }
         void updateQueue(chatKey, (list) => list.map((entry) => entry.id === item.id ? { ...entry, saving: undefined } : entry), false)
         setPreview()
-        clearSentDraft(sentDraftKey)
+        finishDraft(true)
         void flushQueue(chat)
         return true
       }
@@ -1010,13 +1004,13 @@ export function createSendQueue({
         if (cached || compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
           (isQuestionAnswer && relay.ownsOrIsTakingQueue(address.desktopId, queueKey)) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) {
-          if (!keepDraft) drafts.save(key, draft)
+          hideDraft()
           set({ error: null })
-          return enqueue(address, key)
+          try { return await enqueue(address, key) } finally { finishDraft(false) }
         }
       }
       if (initial.sending || (queueKey && submitting.has(queueKey))) return false
-      if (!keepDraft) drafts.save(key, draft)
+      hideDraft()
       setPreview(plan?.route === 'steer' && !isQuestionAnswer ? pendingSteerItem(agent, pendingUser.id, input) : pendingUser)
       set({ sending: true, error: null })
       if (queueKey) submitting.add(queueKey)
@@ -1048,7 +1042,7 @@ export function createSendQueue({
           (prefs.model || prefs.effort || prefs.serviceTier) ? get().loadModels(targetId, agent) : undefined
         const session = await withSession(targetId, agent, navigation)
         if (!session || epoch !== epochs.desktop || navigation !== epochs.navigation) return false
-        if (address && session.linkInterrupted && mode !== 'immediate') return enqueue(address, key)
+        if (address && session.linkInterrupted && mode !== 'immediate') return await enqueue(address, key)
         if (modelsReady) {
           await modelsReady
           if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false
@@ -1072,13 +1066,18 @@ export function createSendQueue({
           rememberFreshThread(queueKey, cwd || created.thread.cwd || '')
           if (agent === 'codex') session.resumedCodexThreads.add(threadId)
           sentDraftKey = draftKey(conn.id, targetId, initial.selectedProjectId, agent, threadId, conn.fp)
+          const moved = drafts.get(key) ?? draft
+          drafts.hide(sentDraftKey, draft)
+          drafts.save(sentDraftKey, moved)
+          drafts.finish(key, draft, true)
+          if (drafts.get(key)) drafts.save(key, { text: '', annotations: [] })
           set((state) => {
             const { [previewKey]: preview, ...sendPreviews } = state.sendPreviews
             return { selectedThreadId: threadId, sendPreviews: { ...sendPreviews, [sentDraftKey]: preview ?? pendingUser } }
           })
           previewKey = sentDraftKey
-          drafts.save(sentDraftKey, drafts.get(key) ?? draft)
-          drafts.save(key, { text: '', annotations: [] })
+          // 切换到实际会话后同步输入框，新草稿可见，发送中的原稿仍隐藏。
+          drafts.show()
           drafts.saveActiveChat()
           void get().refreshThreads({ skipFailed: true })
         } else if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
@@ -1100,8 +1099,8 @@ export function createSendQueue({
             onSubmit()
             try {
               await steerTurn(session.rpc, threadId, latest.turnId, input, steerId)
+              finishDraft(true)
               if (epoch === epochs.desktop) {
-                clearSentDraft(sentDraftKey)
                 waitingForAnswerEcho = !!answerQueueId
                 acceptSteer(record)
               }
@@ -1109,7 +1108,7 @@ export function createSendQueue({
             } catch (err) {
               if (epoch === epochs.desktop) {
                 if (!steers.delete(steerId)) {
-                  clearSentDraft(sentDraftKey)
+                  finishDraft(true)
                   return true
                 }
               }
@@ -1150,10 +1149,10 @@ export function createSendQueue({
           }
         }
         await startMessageTurn(session, address, input, overrides, accessSelection, { onSubmit, preview: pendingUser })
+        finishDraft(true)
         if (epoch !== epochs.desktop) return true
         if (answerQueueId) void dropQueuedSend(queueKey, answerQueueId)
         answerQueueId = undefined
-        clearSentDraft(sentDraftKey)
         return true
       } catch (err) {
         if (epoch === epochs.desktop && address && mode === 'queue'
@@ -1187,6 +1186,7 @@ export function createSendQueue({
         }
         return false
       } finally {
+        finishDraft(false)
         if (epoch === epochs.desktop) {
           const preview = get().sendPreviews[previewKey]
           if (preview?.id === pendingUser.id) {

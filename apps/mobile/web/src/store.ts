@@ -3,6 +3,7 @@ import {
   chatUnavailableMessage,
   agentPresetModelAvailable,
   readAgentAuthStatus,
+  mergeDraftInput,
   type AgentAuthReadings,
   piModelProvider,
   type AgentPreset,
@@ -481,6 +482,7 @@ export const useApp = create<AppState>((set, get, api) => {
     return navigation
   }
   let drafts: Record<string, ComposerDraft> = {}
+  const sendingDrafts = new Map<string, ComposerDraft>()
   const photoDraftKeys = new Set<string>()
   const noImages: readonly DraftImage[] = []
   let savedChats: Record<string, SavedChat> = {}
@@ -546,16 +548,21 @@ export const useApp = create<AppState>((set, get, api) => {
       : null
   }
 
+  const composerFields = (key: string | null) => {
+    const current = key ? drafts[key] : undefined
+    const visible = key && current === sendingDrafts.get(key) ? undefined : current
+    return { draftText: visible?.text ?? '', draftImages: visible?.images ?? noImages, annotations: visible?.annotations ?? [] }
+  }
+
   const showDraft = (): void => {
     const state = get()
     const key = currentDraftKey(state)
-    const value = key ? drafts[key] : undefined
     const session = state.selectedTargetId && state.sessions[sessionKey(state.selectedTargetId, state.selectedAgent)]
     const flights = session ? approvalFlights.get(session.transport) : undefined
     const approvalSubmitting = Object.fromEntries([...(flights ?? [])]
       .filter(([, flight]) => flight.threadId === state.selectedThreadId)
       .map(([requestId]) => [String(requestId), true]))
-    set({ draftText: value?.text ?? '', draftImages: value?.images ?? noImages, annotations: value?.annotations ?? [], approvalSubmitting })
+    set({ ...composerFields(key), approvalSubmitting })
   }
 
   let draftTimer: ReturnType<typeof setTimeout> | undefined
@@ -616,7 +623,28 @@ export const useApp = create<AppState>((set, get, api) => {
       photoDraftKeys.delete(oldest)
     }
     persistDrafts(defer, evictPhotoDraft || existed !== Object.hasOwn(drafts, key))
-    if (currentDraftKey() === key) set({ draftText: draft.text, draftImages: draft.images ?? noImages, annotations: draft.annotations })
+    if (currentDraftKey() === key) set(composerFields(key))
+  }
+
+  // 等回执时只从编辑器移走原稿，磁盘上的草稿等送达或入队确认后再清理。
+  const hideSendingDraft = (key: string, draft: ComposerDraft): void => {
+    sendingDrafts.set(key, draft)
+    if (currentDraftKey() === key) set(composerFields(key))
+  }
+
+  const finishSendingDraft = (key: string, draft: ComposerDraft, accepted: boolean): void => {
+    if (sendingDrafts.get(key) !== draft) return
+    sendingDrafts.delete(key)
+    const current = drafts[key]
+    if (accepted && current === draft) saveDraft(key, { text: '', annotations: [] })
+    else if (!accepted && current !== draft) {
+      if (!current) saveDraft(key, draft)
+      else {
+        const merged = mergeDraftInput({ text: draft.text, attachments: draft.images ?? [] },
+          { text: current.text, attachments: current.images ?? [] })
+        saveDraft(key, { text: merged.text, images: merged.attachments, annotations: [...draft.annotations, ...current.annotations] })
+      }
+    } else if (currentDraftKey() === key) set(composerFields(key))
   }
 
   const saveActiveChat = (): void => {
@@ -1026,6 +1054,7 @@ export const useApp = create<AppState>((set, get, api) => {
     void changeLocalDrafts((drafts) => Object.fromEntries(Object.entries(drafts).filter(([, item]) => item.desktopId !== id)))
     delete savedChats[id]
     delete desktopModelPrefs[id]
+    for (const key of sendingDrafts.keys()) if (key.startsWith(`[${JSON.stringify(id)},`)) sendingDrafts.delete(key)
     for (const key of Object.keys(drafts)) {
       if (!key.startsWith(`[${JSON.stringify(id)},`)) continue
       delete drafts[key]
@@ -1532,7 +1561,8 @@ export const useApp = create<AppState>((set, get, api) => {
     inBackground: () => desktopConnection.inBackground(),
     reconnecting: () => desktopConnection.reconnectTask !== null,
     queueStorageWrite,
-    drafts: { key: currentDraftKey, get: (key) => drafts[key], save: saveDraft, saveActiveChat },
+    drafts: { key: currentDraftKey, get: (key) => drafts[key], save: saveDraft,
+      hide: hideSendingDraft, finish: finishSendingDraft, show: showDraft, saveActiveChat },
     patchSession,
     withSession: (targetId, agent, nav, waitFor) => agentSessions.withSession(targetId, agent, nav, waitFor),
     waitForEvents: (desktopId, isCurrent) => desktopConnection.waitForEvents(desktopId, isCurrent),
@@ -2994,13 +3024,17 @@ export const useApp = create<AppState>((set, get, api) => {
         return false
       }
       draftSaves.add(item.id)
-      const draft = drafts[key]
+      const draft = drafts[key] ?? { text: initial.draftText || text, images: initial.draftImages, annotations: initial.annotations }
+      if (!drafts[key]) saveDraft(key, draft)
+      hideSendingDraft(key, draft)
       const preview = userItemFromInput(pending.sendId, input)
       set((state) => ({ sendPreviews: { ...state.sendPreviews, [key]: preview }, error: null }))
+      let accepted = false
       try {
         await setPendingDraft(item, pending)
         if (get().localDrafts[item.id]?.pending !== pending) return false
-        if (drafts[key] === draft) saveDraft(key, { text: '', annotations: [] })
+        accepted = true
+        finishSendingDraft(key, draft, true)
         if (localSelectionMatches(item)) set({ error: null })
         resumeLocalDrafts()
         return true
@@ -3008,6 +3042,7 @@ export const useApp = create<AppState>((set, get, api) => {
         if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') })
         return false
       } finally {
+        if (!accepted) finishSendingDraft(key, draft, false)
         set((state) => {
           if (state.sendPreviews[key] !== preview) return state
           const sendPreviews = { ...state.sendPreviews }
