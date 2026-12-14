@@ -1151,18 +1151,19 @@ export function createTerminalChat(
       for (const [index, image] of images.entries()) await paste(image, true, !hasText && index === images.length - 1)
       if (hasText) await paste(text, false, true)
       await delay(100)
-      // xterm 可能已解析半帧，但 CLI 的输入区还没画完。等输入区恢复，再用同一帧复核并提交。
+      // 重绘时分隔线可能先于正文出现。空白或不完整的提示符也要等完整回显，原生菜单则立即停止。
+      const matchesSubmission = (prompt: string | null | undefined) => prompt != null && (prompt === expected ||
+        (textPrefix !== undefined && matchesTextEcho(textPrefix, prompt, text)))
       const promptDeadline = Date.now() + 1500
       let frame = screen()
       let prompt = readClaudePrompt(frame, command ? text : undefined)
-      while (prompt === undefined && (!command || frame === null) && !cancelled() && !state.blocked && Date.now() < promptDeadline) {
+      while (!matchesSubmission(prompt) && prompt !== null && (!command || frame === null) &&
+        !cancelled() && !state.blocked && Date.now() < promptDeadline) {
         await waitForScreen()
         frame = screen()
         prompt = readClaudePrompt(frame, command ? text : undefined)
       }
-      // 正文重新折行可以按原文复核。折叠文本或图片占位变化时仍要求完整回显一致。
-      if (cancelled() || state.blocked || prompt == null || (prompt !== expected &&
-        (textPrefix === undefined || !matchesTextEcho(textPrefix, prompt, text)))) throw new Error()
+      if (cancelled() || state.blocked || !matchesSubmission(prompt)) throw new Error()
       if (!command) {
         const check = new TerminalDeliveryCheck(sendId, start, text, images.length, bodyDigest, live === 'steer')
         deliveryDirty = false

@@ -72,7 +72,7 @@ function TerminalOption({ item, title, shell, managing, checked, selected, busy,
   )
 }
 
-/** 全屏终端页的内容：标题栏由本组件自绘，聊天与终端在标题栏内切换。 */
+/** 全屏项目终端在聊天和原始终端的顶栏复用同一组视图切换按钮。 */
 export function TerminalPanel({ project, launch, focus, onClosePage }: {
   project: Project; launch?: MobileTerminalLaunch; focus?: string; onClosePage?: () => void
 }) {
@@ -373,13 +373,24 @@ export function TerminalPanel({ project, launch, focus, onClosePage }: {
   const visibleIds = visibleTerms.map(({ item }) => item.termId)
   const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.includes(id))
   const newTerminal = () => { if (launchable.length) setSheet('new'); else void open() }
+  const viewSwitch = chatKey && chatView !== 'unsupported'
+    ? <div className="qn-terminal-views" role="group" aria-label={t('终端视图')}>
+      <Button variant="ghost" aria-pressed={showChat} onClick={() => chooseView('chat')}>
+        <MessagesSquare size={15} aria-hidden />{t('聊天')}
+      </Button>
+      <Button variant="ghost" aria-pressed={!showChat} onClick={() => chooseView('terminal')}>
+        <TerminalIcon size={15} aria-hidden />{t('终端')}
+      </Button>
+    </div>
+    : undefined
   const chatHeader = showChat && selected && <ChatHeader title={label(selected, selectedIndex)} project={project.name}
     agent={agentLabel('claude')} status={termStatusText(selected)}
     switchSession={{ label: t('切换终端'), open: sheet === 'switch', disabled: busy, onClick: openSwitch }}
+    viewSwitch={viewSwitch}
     actions={<>
-      <Button variant="ghost" className="qn-header-icon h-[44px] w-[50px] shrink-0" aria-label={t('新建终端')}
+      <Button variant="ghost" className="qn-header-icon size-[44px] shrink-0 min-[461px]:w-[50px]" aria-label={t('新建终端')}
         disabled={!canOpen} onClick={newTerminal}><MessageCirclePlus aria-hidden /></Button>
-      <Button variant="ghost" className="qn-header-icon h-[44px] w-[50px] shrink-0" aria-label={t('终端操作')}
+      <Button variant="ghost" className="qn-header-icon size-[44px] shrink-0 min-[461px]:w-[50px]" aria-label={t('终端操作')}
         aria-haspopup="dialog" aria-expanded={sheet === 'actions'} onClick={() => setSheet('actions')}><Ellipsis aria-hidden /></Button>
     </>} />
 
@@ -398,14 +409,7 @@ export function TerminalPanel({ project, launch, focus, onClosePage }: {
             <ChevronDown size={14} aria-hidden />
           </Button>
           : <h2 className="qn-title min-w-0 flex-1 truncate">{t('终端 · {name}', { name: project.name })}</h2>}
-        {chatKey && chatView !== 'unsupported' && <div className="qn-terminal-views" role="group" aria-label={t('终端视图')}>
-          <Button variant="ghost" aria-pressed={showChat} onClick={() => chooseView('chat')}>
-            <MessagesSquare size={15} aria-hidden />{t('聊天')}
-          </Button>
-          <Button variant="ghost" aria-pressed={!showChat} onClick={() => chooseView('terminal')}>
-            <TerminalIcon size={15} aria-hidden />{t('终端')}
-          </Button>
-        </div>}
+        {viewSwitch}
         <div className="qn-terminal-actions">
           <Button variant="ghost" className="qn-header-icon" aria-label={t('新建终端')} disabled={!canOpen}
             onClick={newTerminal}><Plus size={20} aria-hidden /></Button>

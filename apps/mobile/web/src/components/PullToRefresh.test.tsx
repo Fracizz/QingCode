@@ -342,7 +342,7 @@ it('对话页的项目标题和计数均在原地展开或收起，从项目页�
   expect(host.textContent).toContain('甲的测试对话')
 })
 
-it('排序入口显示当前模式，菜单可独立切换模式或应用新顺序', async () => {
+it('排序入口有新顺序时点击直接应用，其余时候打开排序选择', async () => {
   const desktopId = 'recent-update-desktop'
   const connection: Connection = {
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
@@ -406,19 +406,15 @@ it('排序入口显示当前模式，菜单可独立切换模式或应用新顺�
   await act(() => setQuery(''))
 
   const refreshed = rows.map((thread) => ({ ...thread, updatedAt: thread.id === '2' ? 1_000 : 4_000 })).reverse()
-  await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
-  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
-  expect(sortButton().textContent).toBe('最近更新')
-  expect(sortButton().getAttribute('aria-label')).toBe('项目排序（最近更新，有新顺序）')
-  expect(pending()).not.toBeNull()
   await openProjectSort()
   expect(sortOption('最近更新')?.getAttribute('aria-pressed')).toBe('true')
-  expect(sortOption('应用最新顺序')).toBeDefined()
+  await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
+  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
   await act(() => sortDialog()!.dispatchEvent(new Event('cancel', { cancelable: true })))
   expect(sortDialog()).toBeNull()
-  expect(pending()).not.toBeNull()
-  await chooseProjectSort('最近更新')
-  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
+  expect(sortButton().textContent).toBe('最近更新')
+  expect(sortButton().getAttribute('aria-label')).toBe('应用最新顺序')
+  expect(sortButton().hasAttribute('aria-haspopup')).toBe(false)
   expect(pending()).not.toBeNull()
   await act(() => root.render(null))
   await act(() => root.render(<WorkspaceHome />))
@@ -427,7 +423,8 @@ it('排序入口显示当前模式，菜单可独立切换模式或应用新顺�
 
   // 时间相同沿用手动顺序，应用新顺序后继续保持最近更新模式。
   loadProjects.mockClear()
-  await chooseProjectSort('应用最新顺序')
+  await act(() => sortButton().click())
+  expect(sortDialog()).toBeNull()
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   expect(sortButton().textContent).toBe('最近更新')
   expect(pending()).toBeNull()
@@ -441,6 +438,8 @@ it('排序入口显示当前模式，菜单可独立切换模式或应用新顺�
 
   await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
   expect(pending()).not.toBeNull()
+  await act(() => sortButton().click())
+  expect(sortDialog()).toBeNull()
   await chooseProjectSort('手动排序')
   expect(sortButton().textContent).toBe('手动排序')
   expect(pending()).toBeNull()
@@ -504,7 +503,8 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
     expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(2)
     expect(dot()).not.toBeNull()
     expect(projectOrder()).toEqual(['本机会话', '远程会话'])
-    await chooseProjectSort('应用最新顺序')
+    await act(() => sortButton().click())
+    expect(sortDialog()).toBeNull()
     expect(projectOrder()).toEqual(['远程会话', '本机会话'])
     expect(dot()).toBeNull()
   } finally {
@@ -554,10 +554,12 @@ it('工作台缓存写入失败时仍立即记住排序模式和顺序，冷启�
     expect(order()).toEqual(['乙', '甲'])
     await act(() => root.render(<WorkspaceHome />))
     await act(() => useWorkspace.setState({ threads: { [desktopId]: [{ ...rows[0]!, updatedAt: 500 }, rows[1]!] } }))
-    await chooseProjectSort('应用最新顺序')
+    await act(() => sortButton().click())
     await restart(true)
     expect(order()).toEqual(['甲', '乙'])
-    expect(sortButton().getAttribute('aria-label')).toBe('项目排序（最近更新，有新顺序）')
+    expect(sortButton().getAttribute('aria-label')).toBe('应用最新顺序')
+    await act(() => sortButton().click())
+    expect(sortDialog()).toBeNull()
     await chooseProjectSort('手动排序')
     await restart(false)
     expect(sortButton().textContent).toBe('手动排序')

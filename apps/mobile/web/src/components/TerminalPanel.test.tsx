@@ -80,6 +80,7 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
       root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>)
     })
     expect(pickerName()).toBe('sh 1')
+    expect(host.querySelector('[aria-label="终端视图"]')).toBeNull()
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(0)
 

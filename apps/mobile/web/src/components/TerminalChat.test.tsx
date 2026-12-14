@@ -595,6 +595,8 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   const rawInput = host.querySelector<HTMLTextAreaElement>('.qn-terminal-host textarea')!
   rawInput.focus()
   await act(() => button('聊天').click())
+  expect(host.querySelectorAll('[role="group"][aria-label="终端视图"]')).toHaveLength(1)
+  expect(host.querySelector('.qn-chat-header [aria-label="终端视图"] button[aria-pressed="true"]')?.textContent).toBe('聊天')
   expect(document.activeElement).not.toBe(rawInput)
   expect(createChat.mock.calls[0]?.[3]).toEqual({ termId: terminal.termId, sessionId: 'session-a' })
   const screen = createChat.mock.calls[0]![1]
@@ -614,7 +616,8 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
     const scroll = host.querySelector<HTMLElement>('.qn-terminal-chat .qn-scroll')!
     scroll.scrollTop = 13
   })
-  await terminalAction('转到终端')
+  await act(() => button('终端').click())
+  expect(host.querySelector('.qn-terminal-toolbar [aria-label="终端视图"] button[aria-pressed="true"]')?.textContent).toBe('终端')
   expect(document.activeElement).not.toBe(chatInput())
   expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(true)
   expect(setVisible).toHaveBeenLastCalledWith(false)

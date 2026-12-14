@@ -2,12 +2,13 @@ import { t } from '@qn/codex-client'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { Button, Header } from './ui'
 
-export function ChatHeader({ title, project, agent, status, switchSession, actions }: {
+export function ChatHeader({ title, project, agent, status, switchSession, viewSwitch, actions }: {
   title: string
   project?: string
   agent: string
   status?: string | null
   switchSession?: { label?: string; open: boolean; disabled?: boolean; onClick(): void }
+  viewSwitch?: ReactNode
   actions?: ReactNode
 }) {
   return <Header className="qn-chat-header" title={title}
@@ -23,7 +24,7 @@ export function ChatHeader({ title, project, agent, status, switchSession, actio
       {project && <span className="min-w-0 truncate">{project}</span>}
       <span className="shrink-0">{project ? '· ' : ''}{agent}</span>
     </span>}
-    right={actions && <div className="qn-header-island">{actions}</div>} />
+    right={<>{viewSwitch}{actions && <div className="qn-header-island">{actions}</div>}</>} />
 }
 
 /** 队列与输入框和消息区是同级区域，输入框的浮层可以越过队列。 */

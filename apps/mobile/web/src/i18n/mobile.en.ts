@@ -284,7 +284,6 @@ export default {
   '最近更新': 'Recently updated',
   '项目排序': 'Project order',
   '项目排序（{mode}）': 'Project order ({mode})',
-  '项目排序（{mode}，有新顺序）': 'Project order ({mode}, new order available)',
   '应用最新顺序': 'Apply latest order',
   '{count} 个项目': '{count} projects',
   '刷新项目': 'Refresh projects',

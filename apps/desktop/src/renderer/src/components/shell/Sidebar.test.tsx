@@ -672,7 +672,7 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
   }
 })
 
-it('工作区排序菜单显示当前模式，可独立切换模式或应用新顺序', async () => {
+it('工作区排序按钮有新顺序时直接应用，其余时候打开排序菜单', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
   const originalProjects = useProjects.getState()
@@ -747,12 +747,13 @@ it('工作区排序菜单显示当前模式，可独立切换模式或应用新�
     await updateActivity(100)
     expect(projectOrder()).toEqual([third.id, second.id, first.id])
     expect(pendingDot()).not.toBeNull()
-    expect(sortLabel()).toBe('项目排序（最近更新，有新顺序）')
-    await openSort()
-    expect(sortItem('最近更新')?.getAttribute('aria-checked')).toBe('true')
-    expect(sortItem('应用最新顺序')).toBeDefined()
+    expect(sortLabel()).toBe('应用最新顺序')
+    expect(recent.hasAttribute('aria-haspopup')).toBe(false)
+    await act(() => recent.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true })))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(projectOrder()).toEqual([third.id, second.id, first.id])
-    await selectSort('应用最新顺序')
+    await act(() => recent.click())
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(projectOrder()).toEqual([first.id, third.id, second.id])
     expect(pendingDot()).toBeNull()
     expect(recent.dataset.active).toBe('true')
@@ -766,6 +767,10 @@ it('工作区排序菜单显示当前模式，可独立切换模式或应用新�
         threads: [{ ...threads[0]!, id: 'second-project-thread', cwd: second.path, updatedAt: 120 }] },
     } })))
     expect(pendingDot()).not.toBeNull()
+    await act(() => recent.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(projectOrder()).toEqual([second.id, first.id, third.id])
+    expect(pendingDot()).toBeNull()
     await chooseSort('手动排序')
     expect(pendingDot()).toBeNull()
     expect(recent.dataset.active).toBe('false')

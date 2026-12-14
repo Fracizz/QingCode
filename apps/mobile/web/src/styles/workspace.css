@@ -267,9 +267,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.qn-thread-list-toggle {
+.qn-thread-list-toggle,
+.qn-workspace-sort {
   display: inline-flex;
-  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   min-width: 44px;
@@ -280,10 +280,15 @@
   color: var(--color-qn-text);
   font-size: 13px;
   font-weight: 600;
+}
+
+.qn-thread-list-toggle {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
-.qn-thread-list-toggle > svg { color: var(--color-qn-muted); }
+.qn-thread-list-toggle > svg,
+.qn-workspace-sort-icon { color: var(--color-qn-muted); }
 
 .qn-project-thread-count {
   display: inline-flex;
@@ -310,10 +315,10 @@
 }
 
 .qn-thread-list-toggle:active { background: var(--color-qn-control-active); }
-:is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus {
+:is(.qn-thread-list-toggle, .qn-project-thread-toggle, .qn-workspace-sort):focus {
   outline: none;
 }
-:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-workspace-sort:focus-visible, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }
@@ -362,13 +367,39 @@
 .qn-session-toolbar {
   flex-wrap: wrap;
   align-items: center;
-  margin-inline-start: 0;
+  margin-inline: 0;
 }
 
-.qn-session-toolbar .qn-thread-list-toggle { padding-inline-start: 0; }
+.qn-session-toolbar :is(.qn-thread-list-toggle, .qn-workspace-sort) { padding-inline: 0; }
 .qn-session-toolbar .qn-thread-list-toggle:active { background: transparent; }
-.qn-session-toolbar .qn-thread-list-toggle:active > svg {
+.qn-session-toolbar :is(.qn-thread-list-toggle:active > svg, .qn-workspace-sort:active > .qn-workspace-sort-icon:not([data-pending="true"])) {
   color: color-mix(in srgb, var(--color-qn-muted), var(--color-qn-text));
+}
+
+.qn-workspace-sort {
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.qn-workspace-sort-icon {
+  position: relative;
+  flex: none;
+}
+
+.qn-workspace-sort-icon[data-pending="true"] { color: var(--color-qn-accent); }
+
+.qn-workspace-sort-dot {
+  position: absolute;
+  inset-block-start: -3px;
+  inset-inline-end: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  pointer-events: none;
 }
 
 .qn-workspace-search {
@@ -761,40 +792,43 @@
   font-weight: 600;
 }
 
-.qn-button.qn-workspace-sort {
-  min-height: 44px;
-  max-width: 100%;
-  margin-inline-start: auto;
-  padding-inline: 10px;
-  font-size: var(--text-compact);
+.qn-workspace-sort-dialog > .qn-dialog-panel { max-width: 440px; }
+
+.qn-workspace-sort-options {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--qn-float-radius);
+  background: var(--color-qn-card);
 }
 
-.qn-workspace-sort-icon {
-  position: relative;
+.qn-sheet-action.qn-workspace-sort-option {
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 12px;
+  font-weight: 500;
+}
+
+.qn-workspace-sort-option > .qn-sheet-action-icon { border-radius: var(--qn-radius); }
+
+.qn-workspace-sort-option[aria-pressed="true"] {
+  background: var(--color-qn-nav-selected);
+  font-weight: 600;
+}
+
+.qn-workspace-sort-option[aria-pressed="true"] > .qn-sheet-action-icon,
+.qn-workspace-sort-check {
+  background: var(--qn-accent-surface);
+  color: var(--color-qn-accent);
+}
+
+.qn-workspace-sort-check {
+  display: grid;
   flex: none;
-}
-
-.qn-workspace-sort-dot {
-  position: absolute;
-  inset-block-start: -3px;
-  inset-inline-end: -3px;
-  width: 7px;
-  height: 7px;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  background: var(--color-qn-accent);
-  pointer-events: none;
-}
-
-.qn-sheet-actions.qn-workspace-sort-options { width: 100%; }
-
-.qn-workspace-sort-options > .qn-sheet-action[aria-pressed="true"] {
-  background: var(--color-qn-control-active);
-}
-
-.qn-workspace-sort-apply {
-  margin-block-start: 4px;
-  padding-block-start: 4px;
-  border-block-start: 1px solid var(--color-qn-outline);
 }
 
 .qn-hint {

@@ -770,13 +770,17 @@ describe('终端聊天', () => {
     }
     chat.dispose()
   })
-  it('粘贴后等待输入区重绘，换行布局变化时仍按原正文只提交一次', async () => {
+  it.each([
+    ['分隔线未画完', [rule, '❯\u00a0请分析这段内容']],
+    ['完整边框内暂时为空', lines()],
+    ['完整边框内只画出部分正文', lines('请分析这段内容')],
+  ])('粘贴后重绘期间%s，等待完整回显再提交一次', async (_, frame) => {
     vi.useFakeTimers()
     const { chat, input, show } = fixture()
     await vi.advanceTimersByTimeAsync(0)
     const sent = chat.send('请分析这段内容 并给出答案')
     await vi.advanceTimersByTimeAsync(120)
-    show([rule, '❯\u00a0请分析这段内容'])
+    show(frame)
     await vi.advanceTimersByTimeAsync(300)
     expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste'])
     show(lines('请分析这段内容\n  并给出答案'))

@@ -138,6 +138,10 @@
 
 /* 窄屏保留两个文字标签和项目名，去掉重复的终端图标。 */
 @media (max-width: 460px) {
+  .qn-terminal-stage > .qn-chat-header:has(> .qn-terminal-views) {
+    gap: 4px;
+    padding-inline: 8px;
+  }
   .qn-terminal-toolbar:has(.qn-terminal-views) { gap: 2px; }
   .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker {
     padding-inline: 4px;
@@ -145,6 +149,7 @@
   }
   .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker > svg:first-child,
   .qn-terminal-views svg { display: none; }
+  .qn-terminal-views { grid-template-columns: repeat(2, auto); }
   .qn-terminal-views .qn-button { padding-inline: 5px; }
 }
 
