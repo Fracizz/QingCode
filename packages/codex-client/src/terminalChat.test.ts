@@ -364,6 +364,7 @@ describe('Claude 终端权限模式', () => {
   const manual = '⏸ manual mode on · ← for agents'
   const edits = '⏵⏵ accept edits on (shift+tab to cycle)'
   const plan = '⏸ plan mode on (shift+tab to cycle)'
+  const fullAccess = '⏵⏵ bypass permissions on (shift+tab to cycle)'
   async function setup() {
     vi.useFakeTimers()
     const f = fixture()
@@ -377,10 +378,41 @@ describe('Claude 终端权限模式', () => {
   it('只读底栏，不从历史、重复标记或未知模式推断', () => {
     expect(terminalPermissionMode([auto, ...lines()])).toBeUndefined()
     expect(terminalPermissionMode([...lines(), auto, plan])).toBeUndefined()
-    expect(terminalPermissionMode([...lines(), '⏵⏵ bypass permissions on'])).toBeUndefined()
+    expect(terminalPermissionMode([...lines(), fullAccess])).toBe('fullAccess')
+    expect(terminalPermissionMode([...lines(), "⏵⏵ don't ask on"])).toBeUndefined()
     expect(terminalPermissionMode([...lines(), manual])).toBe('default')
     expect(terminalPermissionMode([...lines(), '⏸️ plan mode on'])).toBe('plan')
     expect(terminalPermissionMode([...lines(), auto + ' · esc to interrupt'])).toBeUndefined()
+  })
+  it.each([true, false])('完全访问只认 CLI 原生回显（可用 %s）', async (available) => {
+    const { chat, input, show, state } = await setup()
+    const result = chat.setPermissionMode('fullAccess')
+    await vi.advanceTimersByTimeAsync(10)
+    for (const footer of [manual, edits, plan, available ? fullAccess : auto]) {
+      show([...lines(), footer])
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(await result).toBe(available)
+    expect(state().permissionMode).toBe(available ? 'fullAccess' : 'auto')
+    expect(state().fullAccessAvailable).toBe(available)
+    expect(input).toHaveBeenCalledTimes(4)
+    if (!available) {
+      expect(state().error).toContain('当前会话未提供「完全访问」')
+      expect(await chat.setPermissionMode('fullAccess')).toBe(false)
+      expect(input).toHaveBeenCalledTimes(4)
+    }
+    chat.dispose()
+  })
+  it('已知计划模式之后是完全访问时，切换替我批准不代为经过完全访问', async () => {
+    const { chat, input, show, state } = await setup()
+    show([...lines(), fullAccess])
+    await vi.advanceTimersByTimeAsync(1200)
+    show([...lines(), plan])
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await chat.setPermissionMode('auto')).toBe(false)
+    expect(state().permissionMode).toBe('plan')
+    expect(input).not.toHaveBeenCalled()
+    chat.dispose()
   })
   it('逐次等待真实模式回显，已选中和连点不重复写入', async () => {
     const { chat, input, show, state } = await setup()

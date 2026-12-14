@@ -1,8 +1,8 @@
-import { accessOptions, planAccessOption, terminalPermissionHint, terminalPermissionLabel, terminalPermissionModes, type AccessMode, type SessionAccessMode, type SessionAccessSelection, type TerminalPermissionMode, t } from '@qn/codex-client'
-import { Check, FilePenLine, ListTodo, Shield, ShieldCheck, ShieldOff, Settings2, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { accessOptions, planAccessOption, terminalPermissionHint, terminalPermissionLabel, type AccessMode, type SessionAccessMode, type SessionAccessSelection, type TerminalPermissionMode, t } from '@qn/codex-client'
+import { Check, FilePenLine, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentKind } from '../types'
-import { Button, Dialog, SheetAction } from './ui'
+import { Button, Dialog } from './ui'
 
 // 三档各用一个盾牌图标：输入框里只放图标省出宽度，文字只在切换弹窗中显示。
 // 完全访问用「盾牌划掉」，与电脑端一致。
@@ -66,10 +66,9 @@ type AccessPickerProps = {
   terminal: true
   mode?: TerminalPermissionMode
   supported: boolean
+  fullAccessAvailable?: boolean
   disabled: boolean
   onChange: (mode: TerminalPermissionMode) => void
-  onTerminal: () => void
-  onManage: () => void
 }
 
 type AccessChoice = {
@@ -84,10 +83,16 @@ type AccessChoice = {
 // 结构化对话的总控继承、完全访问确认与 CLI 原生档位分别处理；弹层只渲染当前可用的选择。
 function pickerChoices(props: AccessPickerProps): AccessChoice[] {
   if (props.terminal) {
-    return props.supported ? terminalPermissionModes.map((mode) => ({
-      mode, label: terminalPermissionLabel(mode), hint: terminalPermissionHint(mode),
-      select: () => { if (mode !== props.mode) props.onChange(mode) },
-    })) : []
+    return accessOptions.claude.map((option) => {
+      const unavailable = option.mode === 'fullAccess' && props.fullAccessAvailable === false
+      return {
+        ...option,
+        hint: unavailable ? t('当前 Claude 会话未开放完全访问。') : terminalPermissionHint(option.mode),
+        disabled: !props.supported || unavailable,
+        warning: option.mode !== props.mode ? option.warning : undefined,
+        select: () => { if (option.mode !== props.mode) props.onChange(option.mode) },
+      }
+    })
   }
   return accessOptions[props.agent].map((option) => {
     // 与总控相同的档位恢复跟随；总控未知时保持显式选择。
@@ -131,10 +136,11 @@ export function AccessModePicker(props: AccessPickerProps) {
         description={props.terminal && props.mode ? terminalPermissionLabel(props.mode) : undefined}
         disabled={disabled} onClick={() => setOpen(true)} />
       {open && !disabled && (
-        <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : props.terminal ? label : t('访问模式')} onClose={close}>
+        <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : t('访问模式')} onClose={close}>
           {pending ? (
             <>
               <p className="mb-4 text-sm">{pending.warning} {deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}</p>
+              {props.terminal && <p className="mb-4 text-sm text-qn-muted">{t('此模式需要在 Claude CLI 启动时已开放。')}</p>}
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setConfirm(null)}>{t('取消')}</Button>
                 <Button
@@ -147,20 +153,15 @@ export function AccessModePicker(props: AccessPickerProps) {
             </>
           ) : (
             <div className="space-y-2">
+              {props.terminal && !props.supported && <p className="text-xs text-qn-muted">{t('请在终端中切换权限模式')}</p>}
               {!props.terminal && !props.supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持对话权限覆盖。')}</p>}
               {deferred && <p className="text-xs text-qn-muted">{t('本轮仍在运行，修改从下一轮开始生效。')}</p>}
-              <div className="qn-sheet-options gap-2">
+              <div className="qn-sheet-options w-full max-w-[280px] gap-2">
                 {available.map((option) => (
                   <AccessOptionRow key={option.mode} mode={option.mode} label={option.label} hint={option.hint}
                     selected={option.mode === mode} disabled={disabled || option.disabled}
                     onClick={() => option.warning ? setConfirm(option.mode) : select(option.select)} />
                 ))}
-                {props.terminal && <>
-                  {!props.supported && <SheetAction icon={SquareTerminal} onClick={() => select(props.onTerminal)}>
-                    {t('请在终端中切换权限模式')}
-                  </SheetAction>}
-                  <SheetAction icon={Settings2} onClick={() => select(props.onManage)}>{t('管理权限规则')}</SheetAction>
-                </>}
               </div>
             </div>
           )}

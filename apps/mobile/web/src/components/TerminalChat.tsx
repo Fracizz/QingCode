@@ -385,7 +385,7 @@ export function TerminalChat({
           }}
           toolbar={<>
             <AccessModePicker terminal mode={state?.permissionMode} supported={!!state?.canCyclePermission}
-              disabled={!canCommand} onTerminal={onTerminal} onManage={() => void submit('/permissions')}
+              fullAccessAvailable={state?.fullAccessAvailable} disabled={!canCommand}
               onChange={async (mode) => {
                 const chat = controller.current
                 if (!chat || !canCommand || !state?.canCyclePermission || document.hidden || actionPending.current) return

@@ -16,7 +16,7 @@ import { terminalHistory, type TerminalHistory } from './terminalHistory'
 import { terminalTranscriptItems } from './terminalTranscript'
 import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery'
 import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
-import { terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
+import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
@@ -60,6 +60,7 @@ export type TerminalChatState = {
   permissionMode?: TerminalPermissionMode
   permissionTarget?: TerminalPermissionMode
   canCyclePermission?: boolean
+  fullAccessAvailable?: boolean
   canQueue?: boolean
   canAutoQueue?: boolean
   canSteer?: boolean
@@ -663,8 +664,8 @@ export function createTerminalChat(
         if (!blocked && !state.sending && !ready && !actionError) notice = starting ? null : t('请到终端检查提示或未发送的输入。')
         else if (page.unavailable && !waitingForFirstMessage) notice = t('尚未读到会话记录，可在终端查看实时输出。')
       }
-      const permissionMode = terminalPermissionMode(lines)
-      const canCyclePermission = !!permissionMode && !!page.permissionCycle && ready && idle
+      const { mode: permissionMode, busy: permissionBusy } = terminalPermissionFooter(lines)
+      const canCyclePermission = !!permissionMode && !permissionBusy && !!page.permissionCycle && ready && idle
       // 排队只保存待发消息。自动发送仍须由 Hook 确认原轮，并在结束时核对空提示符。
       const hooked = page.status?.source === 'hook'
       const hookTurn = hooked ? page.queueTurn : undefined
@@ -693,6 +694,7 @@ export function createTerminalChat(
         ...liveInput(page, prompt),
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
         ...(includeSkills ? { skills: page.skills } : {}),
+        ...(permissionMode === 'fullAccess' ? { fullAccessAvailable: true } : {}),
         modelIds: page.modelIds, effortPicker: page.effortPicker, permissionMode, canCyclePermission,
         loading: false, hasEarlier: !!before, historyBefore: before, working, blocked, writable: ready && !blocked, error: actionError, notice, starting })
       if (page.reset) clearLive()
@@ -761,6 +763,8 @@ export function createTerminalChat(
       const lines = screen()
       if (cancelled() || claudePrompt(lines) !== '' || terminalPermissionMode(lines) !== mode) throw new Error()
       if (visited.has(mode)) return false
+      // 已确认 CLI 在计划之后提供完全访问时，普通权限切换不能替用户经过放权档位。
+      if (target !== 'fullAccess' && mode === 'plan' && state.fullAccessAvailable) throw new Error()
       visited.add(mode)
       await cycle()
       const deadline = Date.now() + 3000
@@ -900,7 +904,8 @@ export function createTerminalChat(
     }
     if (!stop && !permission && !text.trim() && !images.length) return false
     const initialMode = state.permissionMode
-    if (permission && (!state.canCyclePermission || !terminalPermissionModes.includes(permission))) return false
+    if (permission && (!state.canCyclePermission || (permission === 'fullAccess'
+      ? state.fullAccessAvailable === false : !terminalPermissionModes.includes(permission)))) return false
     const speed = setting && 'fastMode' in setting
     const effort = setting && 'effort' in setting ? setting.effort : undefined
     if (effort !== undefined && (!state.commandPicker || !state.effortPicker || !terminalEffortLevels.includes(effort))) return false
@@ -982,6 +987,7 @@ export function createTerminalChat(
         await refresh()
         if (cancelled() || !latest || latest.revision !== revision || !state.canCyclePermission) throw new Error()
         if (!reached) {
+          if (permission === 'fullAccess') update({ fullAccessAvailable: false })
           actionError = t('当前会话未提供「{mode}」，已停止切换。', { mode: terminalPermissionLabel(permission) })
           return false
         }

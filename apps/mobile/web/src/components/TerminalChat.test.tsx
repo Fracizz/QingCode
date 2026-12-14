@@ -12,6 +12,7 @@ import { projectRpc, suggestFiles } from '../projectApi'
 import { useApp } from '../store'
 import { deliverTerminalEvent } from '../terminalEvents'
 import type { MobileTerminalLaunch } from '../terminalLaunch'
+import { saveTerminalPreferences } from '../terminalPreferences'
 import { useToasts } from '../toast'
 import { TerminalPanel } from './TerminalPanel'
 
@@ -273,9 +274,9 @@ it('权限弹层直接切换当前会话的模式，保留草稿和聊天视图'
     expect(button('替我批准').getAttribute('aria-pressed')).toBe('true')
     expect(button('替我批准').querySelector('.text-qn-warn')).toBeTruthy()
     expect(button('替我批准').querySelector('.text-qn-accent')).toBeTruthy()
-    expect(button('计划模式').getAttribute('aria-pressed')).toBe('false')
-    await act(() => button('计划模式').click())
-    expect(setPermissionMode).toHaveBeenCalledExactlyOnceWith('plan')
+    expect(button('请求批准').getAttribute('aria-pressed')).toBe('false')
+    await act(() => button('请求批准').click())
+    expect(setPermissionMode).toHaveBeenCalledExactlyOnceWith('default')
     expect(send).not.toHaveBeenCalled()
     expect(chatInput().value).toBe('草稿')
     expect(host.querySelector('.qn-terminal-chat')?.hasAttribute('inert')).toBe(false)
@@ -357,10 +358,6 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
     await act(() => button('切换模型').click())
     await act(() => button('在终端中调整思考强度').click())
     expect(send).toHaveBeenLastCalledWith('/effort', undefined)
-    expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
-    await act(() => button('权限设置').click())
-    await act(() => button('管理权限规则').click())
-    expect(send).toHaveBeenLastCalledWith('/permissions', undefined)
     expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
     expect(chatInput().value).toBe('保留草稿')
   } finally {
@@ -770,28 +767,45 @@ it.each(['旧网关没有标记', '旧网关拒绝聊天 RPC'])('%s 时保留普
 })
 
 it.each([
-  { label: '新建对话', launch: { kind: 'claude' } },
-  { label: '新建分支', launch: { kind: 'claude', from: 'session-a', fork: true, forkName: '原对话（分支）' } },
-] as const)('$label 不接管已有会话，按默认偏好打开新终端聊天', async ({ launch }) => {
+  { label: '新建对话', launch: { kind: 'claude' }, saved: false },
+  { label: '新建分支', launch: { kind: 'claude', from: 'session-a', fork: true, forkName: '原对话（分支）' }, saved: true },
+] as const)('$label 等待目标终端时不接回或显示已有聊天', async ({ launch, saved }) => {
   const created = { ...terminal, termId: 'new-pty', agent: { ...launch, sessionId: 'new-id' } }
+  const opening = Promise.withResolvers<typeof created>()
+  const refreshing = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  let listResponse: Promise<{ terminals: TermInfo[] }> | undefined
+  if (saved) saveTerminalPreferences(`qn.mobile.terminals:${JSON.stringify(['desktop', project.targetId, project.id, project.path])}`,
+    { selectedId: terminal.termId, names: {} })
   const previous = request.getMockImplementation()!
   request.mockImplementation(async (...args) => {
-    if (args[1] === 'mobile.term.open') return { ...created, created: true }
+    if (args[1] === 'mobile.term.list' && listResponse) return listResponse
+    if (args[1] === 'mobile.term.open') return opening.promise
     if (args[1] === 'mobile.term.attach' && args[2]?.termId === created.termId) {
       return { ...created, mode: 'replay', chunks: [] }
     }
     return previous(...args)
   })
-  createChat.mockImplementation((_rpc: TerminalChatRpc, _screen: () => string[] | null, publish: (value: TerminalChatState) => void) => ({
-    start: () => publish(state), dispose: vi.fn(),
+  createChat.mockImplementation((_rpc, _screen, publish, { sessionId }) => ({
+    start: () => publish(sessionId === created.agent.sessionId ? { ...state, items: [] } : state), dispose: vi.fn(),
   }))
   await mount('chat', launch)
-  const opens = request.mock.calls.filter(([, method]) => method === 'mobile.term.open')
-  expect(opens).toHaveLength(1)
-  expect(opens[0]?.[2]?.agent).toEqual(launch)
-  expect(createChat.mock.calls.at(-1)?.[3]).toEqual({ termId: 'new-pty', sessionId: 'new-id' })
+  expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open').map(([, , params]) => params?.agent)).toEqual([launch])
+  expect(host.textContent).toContain('正在新建终端…')
+  expect(host.textContent).not.toContain('一条回复')
+  expect(createChat).not.toHaveBeenCalled()
+  expect(request.mock.calls.some(([, method]) => method === 'mobile.term.attach')).toBe(false)
+
+  await act(() => useApp.setState({ eventsConnected: false }))
+  listResponse = refreshing.promise
+  await act(() => useApp.setState({ eventsConnected: true }))
+  await act(() => opening.resolve(created))
+  await act(() => refreshing.resolve({ terminals: [{ ...terminal, args: [] }] }))
+
+  expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.attach').map(([, , params]) => params?.termId)).toEqual([created.termId])
+  expect(createChat.mock.calls.map(([, , , binding]) => binding)).toEqual([{ termId: 'new-pty', sessionId: 'new-id' }])
   expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
   expect(chatInput().value).toBe('')
+  expect(host.textContent).not.toContain('一条回复')
 })
 
 it('手机聊天复用项目文件搜索，触摸与键盘选中后按 CLI 规则引用，不直接提交', async () => {

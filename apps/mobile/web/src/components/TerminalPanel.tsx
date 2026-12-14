@@ -80,7 +80,8 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
   const preferenceKey = `qn.mobile.terminals:${JSON.stringify([desktopId, project.targetId, project.id, project.path])}`
   const [preferences] = useState(() => readTerminalPreferences(preferenceKey))
   const [list, setList] = useState<TermInfo[] | null>(null)
-  const [termId, setTermId] = useState<string | null>(focus ?? preferences.selectedId ?? null)
+  // undefined 表示等待显式启动的终端，null 表示项目当前没有选中的终端。
+  const [termId, setTermId] = useState<string | null | undefined>(focus ?? (launch ? undefined : preferences.selectedId ?? null))
   const [names, setNames] = useState(preferences.names)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   // 手动选择与草稿跟随终端里的会话，/clear 或 /resume 后不能沿用上个会话的输入。
@@ -98,6 +99,7 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
   const launchable = agentSettings?.agentTerminals ? enabledAgents(agentSettings, project.targetId) : []
   const pendingLaunch = useRef(launch)
   const pendingFocus = useRef(focus)
+  const openRevision = useRef(0)
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
   // 待确认关闭的终端；从切换列表发起时取消后回到列表，保留批量勾选。
@@ -106,7 +108,9 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
   const [managing, setManaging] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
 
-  useEffect(() => saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names }), [preferenceKey, termId, names])
+  useEffect(() => {
+    if (termId !== undefined) saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names })
+  }, [preferenceKey, termId, names])
   // 新建、关闭或读到列表后同步对话列表里的终端关联，不必等下一次轮询。
   useEffect(() => { if (desktopId && list) publishProjectTerminals(desktopId, project, list) }, [desktopId, project, list])
 
@@ -117,6 +121,7 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
       // 只传 Agent 类型与续接会话；程序路径与配置目录由电脑按自己的设置补齐。
       const terminal = await projectRpc<TermOpenResult>(project, 'mobile.term.open', { cols: 80, rows: 20, ...(agent ? { agent } : {}) }, desktopId)
       if (!terminal.termId) throw new Error(t('电脑返回了无效的终端信息'))
+      openRevision.current += 1
       setList((items) => [...(items ?? []).filter((item) => item.termId !== terminal.termId), terminal])
       setTermId(terminal.termId)
     } catch (error) {
@@ -129,9 +134,11 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
   useEffect(() => {
     if (!desktopId || !connected) return
     let current = true
+    const revision = openRevision.current
     setLoadingList(true)
     void projectRpc<{ terminals: TermInfo[] }>(project, 'mobile.term.list', {}, desktopId).then((result) => {
-      if (!current) return
+      // 重连时可能同时查列表和启动终端。较早的列表不能覆盖已打开的新终端。
+      if (!current || revision !== openRevision.current) return
       if (!Array.isArray(result?.terminals)) throw new Error(t('当前电脑版本不支持手机终端，请更新电脑端。'))
       setError(null)
       const terminals = [...result.terminals].sort((a, b) => a.startedAt - b.startedAt)
@@ -153,13 +160,13 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
         if (terminal) {
           pendingLaunch.current = undefined
           setTermId(terminal.termId)
-        } else setTermId(null)
+        }
         return
       }
       const defaultId = terminals.find((item) => item.alive)?.termId ?? terminals[0]?.termId ?? null
-      setTermId((id) => terminals.some((item) => item.termId === id) ? id : defaultId)
+      setTermId((id) => id === undefined || terminals.some((item) => item.termId === id) ? id : defaultId)
     }).catch((error: unknown) => {
-      if (!current) return
+      if (!current || revision !== openRevision.current) return
       const code = errorCode(error)
       const message = friendlyError(error, t('读取终端失败'))
       if (code === 'terminal_disabled') {
@@ -470,9 +477,9 @@ export function TerminalPanel({ project, launch, focus }: { project: Project; la
       </Dialog>}
       {error && !((sheet === 'close' || sheet === 'switch') && error.action === 'close') && <Note message={error.message} tone="error" actionLabel={needsTarget ? t('连接目标') : t('重试')} onAction={retry} />}
       {list === null && connected && <Loading text={t('正在读取可接回的项目终端…')} />}
-      {list !== null && !selected && busy && <Loading text={t('正在新建终端…')} />}
+      {list !== null && !selected && (busy || (termId === undefined && connected && !error)) && <Loading text={t('正在新建终端…')} />}
       {!connected && connectionWarning && <Note message={connectionWarning} tone="warn" />}
-      {list?.length === 0 && !error && !busy && <div className="grid justify-items-center gap-3 py-5">
+      {list?.length === 0 && termId !== undefined && !error && !busy && <div className="grid justify-items-center gap-3 py-5">
         <p className="text-center text-sm text-qn-muted">{t('该项目还没有手机终端。')}</p>
         <Button variant="primary" className="min-h-[44px] rounded-full" disabled={!canOpen}
           onClick={() => launchable.length ? setSheet('new') : void open()}><Plus size={18} aria-hidden />{t('新建终端')}</Button>
