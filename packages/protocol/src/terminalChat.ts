@@ -45,6 +45,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   skills?: TerminalChatSkill[]
   /** 支持在提交后比对主转录的新增用户消息和粘贴正文摘要。 */
   deliveryCheck?: boolean
+  /** 分支自己的记录写出前，临时返回创建分支时继承的历史。 */
+  inheritedHistory?: true
   chatEvents?: true
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
@@ -81,6 +83,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 仅在支持运行中输入的终端会话中提供。 */
   steer?: true
   insert?: true
+  /** 支持在插入中断后清除 CLI 回填的原题。 */
+  clearRestoredPrompt?: true
   /** 刚在原终端提交的引导，仍需按增量转录确认是否被 CLI 收到。 */
   steerId?: string
   /** 插入所发的中断请求，接管、审批或换轮即失效。 */
@@ -103,7 +107,9 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
 export type TerminalChatInputParams = Binding & {
   revision: string
   decisionSeq?: number
-  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'cyclePermission' | TerminalCommandPickerAction
+  /** 清除回填前客户端已解析的终端输出序号。 */
+  screenSeq?: number
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'insert' | 'clearRestoredPrompt' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }

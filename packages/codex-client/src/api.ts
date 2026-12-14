@@ -338,7 +338,7 @@ export async function readThreadHistoryPage(
   const cursor = earlier?.turns ?? null
   let page: ThreadTurnsListResponse
   try {
-    page = await fitHistoryPage(8, (limit) => rpc.request('thread/turns/list', {
+    page = await fitHistoryPage(32, (limit) => rpc.request('thread/turns/list', {
       threadId, cursor, limit, sortDirection: 'desc', itemsView: 'full',
     }), isCurrent)
   } catch (error) {

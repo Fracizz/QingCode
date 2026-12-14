@@ -1636,7 +1636,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect(calls).toEqual([
         { targetId: 'local', agent: 'codex', method: 'thread/resume', params: { threadId: params.threadId, excludeTurns: true } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: 'newest', limit: 8, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: 'newest', limit: 32, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       calls.length = 0
@@ -1648,7 +1648,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect(calls).toEqual([
         { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: null, limit: 32, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       expect((await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: {} }, token)).status).toBe(400)

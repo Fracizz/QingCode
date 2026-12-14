@@ -470,6 +470,7 @@ export default {
   '最近更新': 'Recently updated',
   '项目排序': 'Project order',
   '项目排序（{mode}）': 'Project order ({mode})',
+  '项目排序（{mode}，有新顺序）': 'Project order ({mode}, new order available)',
   '应用最新顺序': 'Apply latest order',
   '编辑连接': 'Edit connection',
   '忘记已保存的密码': 'Forget saved password',

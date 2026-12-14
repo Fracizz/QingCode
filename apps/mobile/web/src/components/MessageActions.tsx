@@ -1,7 +1,7 @@
 import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Split } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { t } from '@qn/codex-client'
+import { claudeModelName, t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { Button, Dialog, SheetAction } from './ui'
 
@@ -51,7 +51,7 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
       </>}
       {open && (
         <Dialog title={t('消息操作')} onClose={() => setOpen(false)}>
-          {model && <p className="mb-2 break-all text-center text-sm text-qn-muted" dir="ltr">{t('回复模型：{model}', { model })}</p>}
+          {model && <p className="mb-2 break-words text-center text-sm text-qn-muted" dir="ltr">{t('回复模型：{model}', { model: claudeModelName(model) })}</p>}
           <div className="qn-sheet-actions">
             {hasText && <SheetAction icon={Copy} onClick={() => copy(getPlainText ? getPlainText() : text)}>{getPlainText ? t('复制纯文本') : t('复制文本')}</SheetAction>}
             {hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>}

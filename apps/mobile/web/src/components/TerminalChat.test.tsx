@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { inputHistory, type TerminalChatRpc, type TerminalChatState } from '@qn/codex-client'
+import { inputHistory, type TerminalChatReadResult, type TerminalChatRpc, type TerminalChatState } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -316,7 +316,7 @@ it('终端聊天使用普通对话字号，回复模型只在消息操作中显�
     expect(surface.textContent).toContain('历史回复')
     expect(surface.textContent).not.toContain('claude-opus-5-5')
     await act(() => button('消息操作').click())
-    expect(host.querySelector('dialog')?.textContent).toContain('回复模型：claude-opus-5-5')
+    expect(host.querySelector('dialog')?.textContent).toContain('回复模型：Opus 5.5')
   } finally {
     await act(() => root.render(null))
     for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
@@ -784,13 +784,14 @@ it.each(['旧网关没有标记', '旧网关拒绝聊天 RPC'])('%s 时保留普
 })
 
 it.each([
-  { label: '新建对话', launch: { kind: 'claude' }, saved: false },
+  { label: '新建对话', launch: { kind: 'claude', newChat: true }, saved: false },
   { label: '新建分支', launch: { kind: 'claude', from: 'session-a', fork: true, forkName: '原对话（分支）' }, saved: true },
 ] as const)('$label 等待目标终端时不接回或显示已有聊天', async ({ launch, saved }) => {
-  const created = { ...terminal, termId: 'new-pty', agent: { ...launch, sessionId: 'new-id' } }
+  const created: TermInfo = { ...terminal, args: [], termId: 'new-pty', agent: { ...launch, sessionId: 'new-id' } }
+  const newChat = 'newChat' in launch
   const opening = Promise.withResolvers<typeof created>()
   const refreshing = Promise.withResolvers<{ terminals: TermInfo[] }>()
-  let listResponse: Promise<{ terminals: TermInfo[] }> | undefined
+  let listResponse = newChat ? refreshing.promise : undefined
   if (saved) saveTerminalPreferences(`qn.mobile.terminals:${JSON.stringify(['desktop', project.targetId, project.id, project.path])}`,
     { selectedId: terminal.termId, names: {} })
   const previous = request.getMockImplementation()!
@@ -798,16 +799,20 @@ it.each([
     if (args[1] === 'mobile.term.list' && listResponse) return listResponse
     if (args[1] === 'mobile.term.open') return opening.promise
     if (args[1] === 'mobile.term.attach' && args[2]?.termId === created.termId) {
-      return { ...created, mode: 'replay', chunks: [] }
+      return { ...created, mode: 'replay', chunks: [{ seq: 1, data: btoa('abc') }] }
     }
     return previous(...args)
   })
-  createChat.mockImplementation((_rpc, _screen, publish, { sessionId }) => ({
-    start: () => publish(sessionId === created.agent.sessionId ? { ...state, items: [] } : state), dispose: vi.fn(),
-  }))
+  let publishChat: ((state: TerminalChatState) => void) | undefined
+  const blank = { ...state, items: [], hasEarlier: false }
+  createChat.mockImplementation((_rpc, _screen, publish) => {
+    publishChat = publish
+    return { start: () => publish(newChat ? { ...blank, writable: false, starting: true } : blank), dispose: vi.fn() }
+  })
   await mount('chat', launch)
   expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open').map(([, , params]) => params?.agent)).toEqual([launch])
-  expect(host.textContent).toContain('正在新建终端…')
+  expect(host.textContent).toContain(newChat ? '新建等待中' : '正在新建终端…')
+  expect(host.textContent).not.toContain('正在读取可接回的项目终端…')
   expect(host.textContent).not.toContain('一条回复')
   expect(createChat).not.toHaveBeenCalled()
   expect(request.mock.calls.some(([, method]) => method === 'mobile.term.attach')).toBe(false)
@@ -816,6 +821,7 @@ it.each([
   listResponse = refreshing.promise
   await act(() => useApp.setState({ eventsConnected: true }))
   await act(() => opening.resolve(created))
+  if (newChat) listResponse = Promise.resolve({ terminals: [{ ...terminal, args: [] }, created] })
   await act(() => refreshing.resolve({ terminals: [{ ...terminal, args: [] }] }))
 
   expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.attach').map(([, , params]) => params?.termId)).toEqual([created.termId])
@@ -824,6 +830,12 @@ it.each([
   expect(host.querySelector('.qn-terminal-stage[data-chat] > .qn-chat-surface:not([data-covered])')).not.toBeNull()
   expect(chatInput().value).toBe('')
   expect(host.textContent).not.toContain('一条回复')
+  if (newChat) {
+    expect(host.textContent?.match(/新建等待中/g)).toHaveLength(1)
+    expect(host.textContent).not.toContain('正在接回终端…')
+    await act(() => { flushXterm(); publishChat?.(blank) })
+    expect(host.textContent).not.toContain('新建等待中')
+  }
 })
 
 it('手机聊天复用项目文件搜索，触摸与键盘选中后按 CLI 规则引用，不直接提交', async () => {
@@ -1014,7 +1026,49 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
   }
 })
 
-it('手机从「终端操作」新开分支终端，切回来源会话还能继续原草稿', async () => {
+it('手机切回已读的终端对话时保留原记录，后台只读取新增消息', async () => {
+  const { createTerminalChat } = await vi.importActual<typeof import('@qn/codex-client')>('@qn/codex-client')
+  createChat.mockImplementation(createTerminalChat)
+  const a = { ...terminal, termId: 'history-pty-a', agent: { kind: 'claude', sessionId: 'history-a' } }
+  const b = { ...a, termId: 'history-pty-b', agent: { kind: 'claude', sessionId: 'history-b' } }
+  let finishRead!: (page: TerminalChatReadResult) => void
+  const pending = new Promise<TerminalChatReadResult>((resolve) => { finishRead = resolve })
+  request.mockImplementation(async (_project, method, params) => {
+    if (method === 'mobile.term.list') return { terminals: [a, b] }
+    if (method === 'mobile.term.attach') return { ...(params?.termId === a.termId ? a : b), mode: 'replay', chunks: [] }
+    if (method === 'mobile.term.chatRead') {
+      if (params?.after) return pending
+      const session = params?.sessionId
+      return {
+        entries: [{ kind: 'user', id: session, text: '手机正文 ' + session }],
+        after: session + '-cursor', writable: false, revision: '0',
+      }
+    }
+    return {}
+  })
+  const switchTerminal = async () => {
+    await act(() => button('切换终端').click())
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-terminal-option button[aria-pressed="false"]')!.click())
+  }
+  await mount('chat')
+  expect(host.textContent).toContain('手机正文 history-a')
+  await switchTerminal()
+  expect(host.textContent).toContain('手机正文 history-b')
+  expect(host.textContent).not.toContain('手机正文 history-a')
+  await switchTerminal()
+  expect(host.textContent).toContain('手机正文 history-a')
+  expect(host.textContent).not.toContain('手机正文 history-b')
+  expect(request).toHaveBeenCalledWith({ id: project.id, targetId: project.targetId }, 'mobile.term.chatRead',
+    expect.objectContaining({ sessionId: 'history-a', after: 'history-a-cursor' }), 'desktop')
+  await act(() => finishRead({
+    entries: [{ kind: 'assistant', id: 'history-a-new', text: '手机补读的回复' }],
+    after: 'new-cursor', writable: false, revision: '1',
+  }))
+  expect(host.textContent).toContain('手机正文 history-a')
+  expect(host.textContent).toContain('手机补读的回复')
+})
+
+it.each(['终端操作', '消息操作'])('手机从「%s」新开分支终端，切回来源会话还能继续原草稿', async (entry) => {
   const created = { ...terminal, termId: 'forked-pty', agent: { kind: 'claude', from: 'session-a', fork: true, sessionId: 'session-b' } }
   const previous = request.getMockImplementation()!
   let opened = false
@@ -1030,9 +1084,13 @@ it('手机从「终端操作」新开分支终端，切回来源会话还能继�
     return previous(...args)
   })
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, working: true, history: { hasUser: true, editable: new Set() } }), dispose() {},
+    start: () => push({ ...state, working: true, history: { hasUser: true, editable: new Set() }, items: [
+      { kind: 'user', id: 'u1', text: '第一个问题' }, ...state.items,
+      { kind: 'user', id: 'u2', text: '正在处理的问题' },
+    ] }), dispose() {},
   }))
-  await mount('chat')
+  await mount(entry === '终端操作' ? 'chat' : undefined)
+  if (entry === '消息操作') await act(() => button('聊天').click())
   flushXterm()
   await act(() => editMessage('来源草稿'))
   const methods = ['showModal', 'close'] as const
@@ -1040,8 +1098,9 @@ it('手机从「终端操作」新开分支终端，切回来源会话还能继�
     configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
   })
   try {
-    await act(() => button('终端操作').click())
-    const fork = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === '创建分支对话')!
+    await act(() => button(entry).click())
+    const action = entry === '消息操作' ? '新建对话继续' : '创建分支对话'
+    const fork = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === action)!
     await act(() => fork.click())
     expect(host.querySelector('dialog')).toBeNull()
     expect(request.mock.calls.some(([, method]) => method === 'mobile.term.close')).toBe(false)
@@ -1095,6 +1154,16 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     expect(queue.textContent).not.toMatch(/已暂停|继续排队|本端未安排发送/)
     await act(() => button('引导').click())
     expect(sendQueuedItem).toHaveBeenLastCalledWith(0, 'v1', 'steer')
+    const item = { kind: 'user', id: 'steer-preview', text: '第一条', pending: true } as const
+    const queueState = { ...busy, queueItems: [{ text: '第一条', images: [] }], queueVersion: 'v1', queueItemDelivery: true as const }
+    await act(() => publish({ ...queueState, sending: true, delivery: 'sending', submission: { item } }))
+    expect(host.querySelector('[data-chat-entry="steer-preview"] [aria-label="发送中"]')).toBeTruthy()
+    await act(() => publish({ ...queueState, confirmedSteers: [{ item: { ...item, pending: false } }], delivery: 'queued' }))
+    expect(host.querySelector('[data-chat-entry="steer-preview"] .qn-user-bubble')?.textContent).toContain(item.text)
+    expect(host.querySelector('[data-chat-entry="steer-preview"] [aria-label="发送中"]')).toBeNull()
+    await act(() => publish({ ...queueState, items: [{ ...item, id: 'steer-echo', pending: false }] }))
+    expect(host.querySelector('[data-chat-entry="steer-preview"]')).toBeNull()
+    expect(host.querySelector('[data-chat-entry="steer-echo"] .qn-user-bubble')?.textContent).toContain(item.text)
     await act(() => queue.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click())
     expect(host.querySelector('dialog[aria-label="排队消息"] blockquote')?.textContent).toBe('第一条')
     await act(() => button('插入').click())

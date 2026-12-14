@@ -17,7 +17,7 @@ const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 /** draft：新终端对话打开后预填的输入框草稿，如从其他终端对话队列移来的消息。 */
-type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string }
+type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string; initialView?: 'chat' }
 /**
  * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
  * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
@@ -31,7 +31,7 @@ type TerminalOwners = Record<string, Record<string, string>>
  * 正在启动的 Agent 终端。term.open 返回前 termId 为空。
  * 直接续接时用 resumeThreadId 在原行显示进度，新建和分支才需要占位行。
  */
-export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; resumeThreadId?: string; termId?: string; startedAt: number }
+export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; resumeThreadId?: string; termId?: string; startedAt: number; newChat?: true }
 type ActiveTerminalUsage = {
   scope: string
   targetId: string
@@ -140,7 +140,7 @@ export const useTerminalDock = create<{
     // 被新请求顶掉、尚未执行的旧请求不会再启动，一并结束它的动效。
     get().finishLaunch(get().newRequest?.launchId)
     const launchId = project.agent
-      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind, resumeThreadId }) : undefined
+      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind, resumeThreadId, newChat: project.agent.newChat }) : undefined
     const update = () => {
       if (project.agent) showConversationView()
       if (project.agent) get().remember(scope, { expanded: true })
@@ -259,8 +259,8 @@ export function useTerminalLaunch(termId: string): TerminalLaunch | null {
   return useTerminalDock((state) => state.launches.find((launch) => launch.termId === termId) ?? null)
 }
 
-/** 仅新建和分支需要侧栏占位行，拿到 termId 后由终端占位行接续。 */
+/** 新终端聊天在主区显示等待，终端建好后再显示侧栏占位行。 */
 export function useProjectLaunches(targetId: string, cwd: string): readonly TerminalLaunch[] {
   return useTerminalDock(useShallow((state) => state.launches.filter((launch) =>
-    launch.targetId === targetId && launch.cwd === cwd && !launch.termId && !launch.resumeThreadId)))
+    launch.targetId === targetId && launch.cwd === cwd && !launch.termId && !launch.resumeThreadId && !launch.newChat)))
 }

@@ -51,7 +51,7 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
       if (pending || isDisabled() || !atTop() || event.touches.length !== 1 || !touch) return
       const target = event.target
       if (target instanceof Element
-        && target.closest('dialog, input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+        && target.closest('dialog, [role="menu"], input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
       gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, pulling: false }
     }
 

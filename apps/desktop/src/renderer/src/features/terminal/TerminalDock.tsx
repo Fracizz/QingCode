@@ -59,7 +59,7 @@ function TerminalTab({ visible, ...props }: ComponentProps<typeof TerminalView>)
   return (
     // 首次加载终端模块时接着显示启动动效，避免动效中途换成加载提示。
     <Suspense fallback={visible && (launch
-      ? <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" />
+      ? <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} newChat={launch.newChat} phase="booting" />
       : <div className="p-3"><Spinner label={t('正在加载终端…')} /></div>)}>
       <TerminalView visible={visible} {...props} />
     </Suspense>
@@ -78,6 +78,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const rememberedTab = useTerminalDock((state) => state.preferences[scope]?.activeId)
   const order = useTerminalDock((state) => state.preferences[scope]?.order)
   const [terminals, setTerminals] = useState<TermInfo[]>([])
+  const [initialChatViews, setInitialChatViews] = useState<ReadonlySet<string>>(() => new Set())
   const { tabs, activeId } = restoreTerminalTabs(
     terminals.filter(({ termId }) => (owners?.[termId] ?? projectScope) === scope
       || (scope === projectScope && termId === rememberedTab)), cwd, rememberedTab ?? null, order,
@@ -170,12 +171,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   }, [targetId, ready, open])
 
   /** splitFrom 不为空时，新终端与该终端分屏并排。 */
-  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string) => {
+  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string, initialView?: 'chat') => {
     setBusy(true)
     setWarning(null)
     const dock = useTerminalDock.getState()
     // Agent CLI 冷启动较慢：从这里到终端出现第一屏内容之间显示启动动效。
-    const launchId = requestLaunchId ?? (agent ? dock.startLaunch({ targetId, cwd, scope, agent: agent.kind }) : undefined)
+    const launchId = requestLaunchId ?? (agent ? dock.startLaunch({ targetId, cwd, scope, agent: agent.kind, newChat: agent.newChat }) : undefined)
     const termId = scope === projectScope ? undefined : crypto.randomUUID()
     // 先登记归属，切换对话后并行返回的 term.list 也能正确识别新标签。
     if (termId) dock.rememberOwner(targetId, termId, scope)
@@ -205,7 +206,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         if (next) dock.remember(scope, { splits: next })
       }
       if (mounted.current) {
+        if (initialView === 'chat') setInitialChatViews((previous) => new Set(previous).add(info.termId))
         setTerminals((previous) => [...previous.filter((tab) => tab.termId !== info.termId), info])
+        // 并行读取的旧列表可能没有新终端，之后再同步完整列表。
+        if (agent?.newChat && listing.current) setReload((value) => value + 1)
       }
     } catch (err) {
       dock.finishLaunch(launchId)
@@ -217,14 +221,14 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
 
   useEffect(() => {
     if (!open || newRequest?.scope !== scope) return
-    if (ready && (listing.current || loading || busy)) return
+    if (ready && (busy || (!newRequest.agent?.newChat && (listing.current || loading)))) return
     // 先消费请求，避免同一次点击在重新运行 effect 时重复建终端。
     const dock = useTerminalDock.getState()
     if (dock.newRequest !== newRequest) return
     useTerminalDock.setState({ newRequest: null })
-    if (!ready || unsupported) return dock.finishLaunch(newRequest.launchId)
+    if (!ready || (unsupported && !newRequest.agent?.newChat)) return dock.finishLaunch(newRequest.launchId)
     // 点击时侧栏可能还没有关联，面板读完 term.list 后再检查一次，避免重复启动同一会话。
-    const { agent, launchId, draft } = newRequest
+    const { agent, launchId, draft, initialView } = newRequest
     if (agent?.from && !agent.fork) {
       const live = useAgentTerminals.getState()
       const link = live.links[targetId]?.[agentThreadKey(agent.kind, agent.from)]
@@ -234,7 +238,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         return
       }
     }
-    void create(agent, null, launchId, draft)
+    void create(agent, null, launchId, draft, initialView)
   }, [open, newRequest, scope, ready, loading, busy, unsupported, create, targetId, cwd])
 
   useEffect(() => {
@@ -280,6 +284,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     if (group) dock.remember(scope, { splits: removeSplitPane(layout, termId) })
     if (mounted.current) {
       if (activeId === termId && neighbor) useTerminalDock.getState().remember(scope, { activeId: neighbor })
+      if (initialChatViews.has(termId)) setInitialChatViews((previous) => new Set([...previous].filter((id) => id !== termId)))
       setTerminals((previous) => previous.filter((tab) => tab.termId !== termId))
     }
     useTerminalDock.getState().rememberOwner(targetId, termId)
@@ -725,7 +730,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
       <div ref={setPaneBox} className="relative min-h-0 flex-1">
         {pendingLaunch ? (
           // term.open 返回前盖住旧标签与空状态，点击后立即看到正在启动的 Agent。
-          <TerminalLaunchOverlay agent={pendingLaunch.agent} startedAt={pendingLaunch.startedAt} phase="connecting" className="z-30" />
+          <TerminalLaunchOverlay agent={pendingLaunch.agent} startedAt={pendingLaunch.startedAt} newChat={pendingLaunch.newChat} phase="connecting" className="z-30" />
         ) : ready && loading && !tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
         {!tabs.length && !(ready && loading) && !unsupported && !pendingLaunch && (
           <EmptyState>{ready ? t('点击新建终端，在当前项目中启动 shell。') : t('连接目标后可打开终端。')}</EmptyState>
@@ -733,7 +738,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         {tabs.map((info) => {
           const pane = paneLayout.get(info.termId)
           const focused = info.termId === activeId
-          const visible = open && (pane !== undefined || focused)
+          const visible = open && !pendingLaunch?.newChat && (pane !== undefined || focused)
           return (
             <div key={`${info.termId}:${info.startedAt}`} style={pane?.style}
               ref={(node) => { if (node) paneNodes.current.set(info.termId, node); else paneNodes.current.delete(info.termId) }}
@@ -742,6 +747,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
                 && (activeGroup?.direction === 'row' ? 'border-l border-qn-border' : 'border-t border-qn-border'))}>
               {pane && focused && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-qn-accent" />}
               <TerminalTab targetId={targetId} cwd={cwd} info={info} ready={ready}
+                initialView={initialChatViews.has(info.termId) ? 'chat' : undefined}
                 visible={visible} focused={focused}
                 onQuota={expanded && focused && activeAgent === 'claude' ? reportQuota : undefined}
                 welcome={expanded && !activeGroup && focused ? welcome : undefined}

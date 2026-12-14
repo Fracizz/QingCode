@@ -8,7 +8,7 @@ import {
   isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, createTerminalChat,
   inputHistory, splitDraftQuotes, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
-  terminalPermissionLabel, terminalSubmittingId,
+  terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
@@ -40,7 +40,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft,
-  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, uploading, pickImages,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, onStartupSettled, uploading, pickImages,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -62,13 +62,21 @@ export function TerminalChat({
   onTerminal: () => void
   onUnsupported: () => void
   onHistoryReady: (sessionId: string | undefined) => void
+  onContinueInNewChat?: () => void
+  onStartupSettled?: () => void
   uploading: boolean
   pickImages?: () => void
 }) {
   const { termId } = info
   const { id, targetId } = project
+  const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === desktopId)?.fp)
+  const historyKey = JSON.stringify([desktopId, fingerprint, targetId, id, termId, sessionId, info.startedAt])
   const [chatFont] = useState(readChatFont)
   const [state, setState] = useState<TerminalChatState | null>(null)
+  const waitingForNewChat = !!onStartupSettled && (!state || state.loading || state.starting)
+  useEffect(() => {
+    if (onStartupSettled && !waitingForNewChat) onStartupSettled()
+  }, [onStartupSettled, waitingForNewChat])
   const hasUser = state?.history?.hasUser
   useEffect(() => { onHistoryReady(hasUser ? sessionId : undefined) }, [hasUser, sessionId, onHistoryReady])
   const [action, setAction] = useState<'send' | 'stop' | null>(null)
@@ -106,7 +114,7 @@ export function TerminalChat({
       read: (params) => request('mobile.term.chatRead', params),
       input: (params) => request('mobile.term.chatInput', params),
     }
-    const current = createTerminalChat(rpc, readScreen, (next) => { if (active) setState(next) }, { termId, sessionId })
+    const current = createTerminalChat(rpc, readScreen, (next) => { if (active) setState(next) }, { termId, sessionId }, historyKey)
     controller.current = current
     syncChatVisibility(current)
     current.start()
@@ -115,7 +123,7 @@ export function TerminalChat({
       controller.current = null
       current.dispose()
     }
-  }, [desktopId, id, targetId, termId, sessionId, readScreen, screenSeq, subscribeScreen])
+  }, [desktopId, id, targetId, termId, sessionId, historyKey, readScreen, screenSeq, subscribeScreen])
 
   useEffect(() => {
     const current = controller.current
@@ -132,10 +140,12 @@ export function TerminalChat({
     if (!visible && focused instanceof HTMLElement && view.current?.contains(focused)) focused.blur()
   }, [visible])
 
-  const items = useMemo(() => terminalChatItems(state?.items ?? emptyItems, state?.submission), [state?.items, state?.submission])
+  const items = useMemo(() => terminalChatItems(state?.items ?? emptyItems, state?.submission, state?.confirmedSteers),
+    [state?.items, state?.submission, state?.confirmedSteers])
   const submittingId = terminalSubmittingId(state)
   const active = !!(state?.working || state?.blocked || info.status?.state === 'blocked')
   const timeline = useMemo(() => terminalChatTimeline(items, active), [items, active])
+  const forkReplyId = onContinueInNewChat && ready ? terminalForkReplyId(state) : undefined
   const firstId = timeline[0]?.key
   const hasEarlier = state?.hasEarlier === true
   const historyCursor = useMemo(() => hasEarlier ? { turns: firstId ?? sessionId } : null, [hasEarlier, firstId, sessionId])
@@ -318,7 +328,7 @@ export function TerminalChat({
       reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
         label={t('终端聊天')} onQuote={quote} status={<StatusButtons scrollRef={scrollRef} attention={attention} />}
-        empty={ready && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
+        empty={ready && !waitingForNewChat && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
           !state.notice && !state.picker && !state.panel}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
           lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} messageOptions={(item) => {
@@ -327,10 +337,12 @@ export function TerminalChat({
               onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
               onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
               submission: item.id === submittingId ? {} : undefined,
+              onFork: item.id === forkReplyId ? onContinueInNewChat : undefined,
               showStreamingDots: item.kind === 'agent' && item.streaming,
             }
           }}>
-          {visible && ready && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
+          {visible && ready && waitingForNewChat && <Loading text={t('新建等待中')} />}
+          {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
           {ready && lastVisible === timeline.length && <TerminalLive mobile state={state} onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
             onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
             onTerminal={onTerminal}>

@@ -36,13 +36,19 @@ export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParam
 
 export function parseChatInput(p: Record<string, unknown>): TerminalChatInputParams {
   const binding = parseChatRead(p)
-  const { action, revision, sendId, text, decisionSeq } = p
+  const { action, revision, sendId, text, decisionSeq, screenSeq } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' && action !== 'cyclePermission' && !isPickerAction(action)) ||
+      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'insert' && action !== 'clearRestoredPrompt' &&
+        action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' &&
+        action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
   if (action === 'respond') {
     if (typeof decisionSeq !== 'number' || !Number.isSafeInteger(decisionSeq) || decisionSeq <= 0) invalid()
     return { ...binding, action, revision, sendId, text, decisionSeq }
+  }
+  if (action === 'clearRestoredPrompt') {
+    if (typeof screenSeq !== 'number' || !Number.isSafeInteger(screenSeq) || screenSeq <= 0 || text !== undefined) invalid()
+    return { ...binding, action, revision, sendId, screenSeq }
   }
   return { ...binding, action, revision, sendId, text }
 }
@@ -50,6 +56,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
   if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
+  if (action === 'clearRestoredPrompt') return Buffer.from('\x03')
   if (action === 'submit') return Buffer.from('\r')
   const body = text?.replace(/\r\n?/g, '\n')
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
@@ -269,6 +276,7 @@ export class ClaudeTerminalChat {
     }
     this.releaseStaleSteer()
     const insert = p.action === 'insert'
+    const clearRestored = p.action === 'clearRestoredPrompt'
     const stop = p.action === 'stop' || insert
     const steer = p.action === 'steer' || (this.steering && p.action === 'submit')
     if (steer || insert) {
@@ -279,6 +287,9 @@ export class ClaudeTerminalChat {
         (p.action === 'steer' && !isTerminalLiveText(p.text ?? ''))) invalid()
     }
     const cycle = p.action === 'cyclePermission'
+    // Ctrl+C 只消费本次插入的一次空闲画面。终端接管、输出更新或重复清除都不能再发此键。
+    if (clearRestored && (!this.liveInput || !AGENT_CAPABILITIES.claude.terminalChatInsert || p.text !== undefined ||
+      this.insertId !== p.sendId || !seq || p.screenSeq !== seq || status?.source !== 'hook' || status.state !== 'idle')) invalid()
     if (this.pending || this.confirmed !== p.sessionId || this.revision !== p.revision || !status || status.state === 'blocked' ||
       (stop || steer) !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
       (this.steering && p.action !== 'submit') ||
@@ -319,7 +330,7 @@ export class ClaudeTerminalChat {
     this.steerId = steer && p.action === 'submit' ? p.sendId : undefined
     this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()
-    this.owner = stop || cycle || picking || p.action === 'submit' ? undefined : p.sendId
+    this.owner = stop || clearRestored || cycle || picking || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) this.pending = p.sendId
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'

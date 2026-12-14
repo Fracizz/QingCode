@@ -6,16 +6,16 @@ import { openAgentTerminal } from './agentConversation'
 import { threadListFor } from '../../store/codexState'
 import { DesktopTaskLinks } from './DesktopTaskLinks'
 import { ChatFind } from '../../components/ChatFind'
-import { AGENT_CAPABILITIES, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   basename, imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
-  terminalModelChoices, terminalSubmittingId, translateMessage,
+  terminalForkReplyId, terminalModelChoices, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
@@ -100,16 +100,21 @@ type Props = {
   compact?: boolean
   toolsHost?: HTMLDivElement | null
   /** CLI 仍在启动：没有可显示的记录时盖上启动动效，续接的会话直接显示已有记录。 */
-  launch?: { agent: AgentKind; startedAt: number }
+  launch?: { agent: AgentKind; startedAt: number; newChat?: true }
+  onLaunchSettled?: () => void
 }
 
 export function TerminalChatPane({
   agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, subscribeScreen, onShowTerminal,
-  onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, compact = false, toolsHost, launch,
+  onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, compact = false, toolsHost, launch, onLaunchSettled,
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
   const [state, setState] = useState<TerminalChatState | null>(null)
+  const waitingForNewChat = launch?.newChat && (!state || state.loading || state.starting)
+  useEffect(() => {
+    if (launch?.newChat && !waitingForNewChat) onLaunchSettled?.()
+  }, [launch, waitingForNewChat, onLaunchSettled])
   const terminalStatus = useTerminalStatus(targetId, header ? termId : undefined)
   // 快捷标签可能在同一事件内先填入再发送，迟到回执必须核对填入后的那份草稿。
   const draftKey = terminalDraftKey(targetId, termId, sessionId, info.startedAt)
@@ -189,9 +194,10 @@ export function TerminalChatPane({
   const beforePage = useRef<{ cursor?: string; reveal: () => void } | null>(null)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const width = useUi((s) => CHAT_CONTENT_WIDTH_CLASS[s.chatWidth])
-  const showWelcome = welcome && ready && !info.agent?.from && state && !state.loading && !state.error
+  const showWelcome = welcome && ready && !waitingForNewChat && !info.agent?.from && state && !state.loading && !state.error
     && !state.items.length && !state.hasEarlier && !state.working && !state.blocked && !state.sending && !state.panel
-  const items = useMemo(() => terminalChatItems(state?.items ?? [], state?.submission), [state?.items, state?.submission])
+  const items = useMemo(() => terminalChatItems(state?.items ?? [], state?.submission, state?.confirmedSteers),
+    [state?.items, state?.submission, state?.confirmedSteers])
   const timeline = useMemo(() => terminalChatTimeline(items, !!(state?.working || state?.blocked)),
     [items, state?.working, state?.blocked])
   const submittingId = terminalSubmittingId(state)
@@ -261,7 +267,7 @@ export function TerminalChatPane({
         page.reveal()
       }
       setState(next)
-    }, { termId, sessionId })
+    }, { termId, sessionId }, draftKey)
     controller.current = chat
     syncChatVisibility(chat)
     chat.start()
@@ -270,7 +276,7 @@ export function TerminalChatPane({
       controller.current = null
       chat.dispose()
     }
-  }, [targetId, termId, sessionId, screen, screenSeq, subscribeScreen])
+  }, [targetId, termId, sessionId, draftKey, screen, screenSeq, subscribeScreen])
 
   useEffect(() => {
     // 即使迅速重连，也不能把断线前的剩余按键写入恢复后的终端。
@@ -316,11 +322,16 @@ export function TerminalChatPane({
   }), [history])
   const decision = visible && ready && ptyWritable ? state?.decision : undefined
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
-  const forkTitle = () => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
-    .find((thread) => thread.id === sessionId && thread.agent === agent)?.title
-  const fork = ready && AGENT_CAPABILITIES[agent].fork ? () => {
-    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle())
-  } : undefined
+  const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
+    .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
+  const openFork = useCallback((initialView?: 'chat') => {
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle(), initialView ? { initialView } : undefined)
+  }, [targetId, projectCwd, cwd, agent, sessionId, forkTitle])
+  const fork = ready && AGENT_CAPABILITIES[agent].fork && isAgentSessionId(sessionId) ? () => openFork() : undefined
+  const forkReplyId = fork && terminalForkReplyId(state)
+  const forkFromMessage = useCallback((id: string) => {
+    if (id === forkReplyId) return () => openFork('chat')
+  }, [forkReplyId, openFork])
   // 与主聊侧聊对齐：从当前会话分出 Claude 终端，在右侧以聊天视图打开。
   const sideOwner = JSON.stringify([targetId, termId, sessionId])
   const canSide = sideChat && agent === 'claude' && !!fork
@@ -599,13 +610,13 @@ export function TerminalChatPane({
           }}>
           {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
             <ChatHistoryWindow history={reading} disabled={!ready || state?.loading} latest={<>
-              {visible && ready && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
+              {visible && ready && !launch?.newChat && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
               {submittingId && !state?.working && !state?.blocked && <TurnProgress />}
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}
             </>}>
               <MessageFileContext.Provider value={context}>
                 {state && <ChatTranscript entries={reading.visibleFlow} items={items} messageKeyPrefix={sessionId}
-                  anchoredUsers messageOptions={messageOptions} />}
+                  anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}
@@ -680,7 +691,7 @@ export function TerminalChatPane({
               void run((chat) => chat.setModelOption(model, setting), t('终端输入发送失败'))
             }} />}
           trailing={<>
-            {state?.starting && !state.sending && <Spinner label={t('正在启动 {agent}', { agent: agentLabel(agent) })} />}
+            {state?.starting && !launch?.newChat && !state.sending && <Spinner label={t('正在启动 {agent}', { agent: agentLabel(agent) })} />}
             {state?.sending && !interrupting && !submittingId && !state.permissionTarget && (!state.delivery || state.delivery === 'sending') &&
               <Spinner label={t('正在发送…')} />}
             {visible && state?.tokenUsage !== undefined && (
@@ -733,7 +744,8 @@ export function TerminalChatPane({
       </ChatInputArea>
     </div>
     {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}
-    {launch && !items.length && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
+    {launch && (launch.newChat ? waitingForNewChat : !items.length) &&
+      <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} newChat={launch.newChat} phase="booting" className="z-20" />}
     </div>
   )
 }

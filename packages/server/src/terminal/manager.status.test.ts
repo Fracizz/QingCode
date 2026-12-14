@@ -11,6 +11,7 @@ import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
 import type { ClaudeHookChannel } from './claudeHookServer'
 import { parseClaudeHookBody, type ClaudeHookEvent } from './claudeHookStatus'
+import { parseChatInput } from './terminalChat'
 import type { PiSessionEvent } from './piSessionExtension'
 
 class FakePty implements PtyProcess {
@@ -458,6 +459,57 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('Claude 分支首发前可翻阅来源历史，首发后切换到分支记录且消息不重复', async () => {
+    const from = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c93'
+    const { manager, handlers } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-branch-history-'))
+    const project = path.join(dir, 'projects', '-work')
+    const sourceFile = path.join(project, `${from}.jsonl`)
+    const branchFile = path.join(project, `${sessionId}.jsonl`)
+    const rows = Array.from({ length: 450 }, (_, i) => ({ uuid: `u${i}`, type: 'user', message: { content: `历史 ${i}` } }))
+    const jsonl = (id: string, messages: typeof rows) => messages.map((row) => JSON.stringify({ ...row, sessionId: id }) + '\n').join('')
+    const later = { uuid: 'source-only', type: 'user', message: { content: '只在来源发送' } }
+    try {
+      await mkdir(project, { recursive: true })
+      const unfinished = jsonl(from, [later]).slice(0, -1)
+      await writeFile(sourceFile, jsonl(from, rows) + unfinished)
+      const { termId } = await manager.open(req({
+        agent: { kind: 'claude', from, fork: true }, env: { CLAUDE_CONFIG_DIR: dir },
+      }), makeCtx(1).ctx)
+      const binding = { termId, sessionId }
+      expect(await manager.chatRead(binding)).toMatchObject({ unavailable: true, entries: [] })
+      await appendFile(sourceFile, '\n')
+      handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId })
+      const first = await manager.chatRead(binding)
+      expect(first).toMatchObject({ writable: true, deliveryCheck: false, inheritedHistory: true, after: expect.any(String), before: expect.any(String) })
+      expect(first.incompleteTail).toBeUndefined()
+      expect(first.entries.length).toBeGreaterThan(0)
+      expect(first.entries.map(({ id }) => id)).toEqual(rows.slice(-first.entries.length).map(({ uuid }) => uuid))
+
+      // --name 可提前创建只有元数据的分支文件，聊天仍展示继承的历史。
+      await writeFile(branchFile, JSON.stringify({ type: 'custom-title', sessionId, customTitle: '历史（分支）' }) + '\n')
+      expect(await manager.chatRead({ ...binding, after: first.after })).toMatchObject({ entries: [], after: first.after })
+      const older = await manager.chatRead({ ...binding, before: first.before })
+      expect(older.entries.length).toBeGreaterThan(0)
+      expect(older.entries.map(({ id }) => id))
+        .toEqual(rows.slice(-first.entries.length - older.entries.length, -first.entries.length).map(({ uuid }) => uuid))
+      manager.attach(termId, 0, makeCtx(2).ctx)
+      expect((await manager.chatRead({ ...binding, projectRoot: '/work' })).entries).toEqual(first.entries)
+
+      const own = { uuid: 'branch-only', type: 'user', message: { content: '分支首发' } }
+      await appendFile(branchFile, jsonl(sessionId, [...rows, own]))
+      const updated = await manager.chatRead({ ...binding, after: first.after })
+      expect(updated).toMatchObject({ reset: true, deliveryCheck: true })
+      expect(updated.inheritedHistory).toBeUndefined()
+      expect(updated.entries.map(({ id }) => id)).toEqual([...rows, own].slice(-updated.entries.length).map(({ uuid }) => uuid))
+      expect(await manager.chatRead({ ...binding, after: updated.after })).toMatchObject({ entries: [], after: updated.after })
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('技能仅按绑定项目和配置目录发现，隐藏同名禁用项、认证与保留命令，接管后旧清单失效', async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skills-'))
     const config = path.join(cwd, 'custom')
@@ -706,6 +758,38 @@ describe('Claude 状态 Hook', () => {
       expect(ptys[0]!.written).toEqual(['\x1b[200~普通正文\x1b[201~', '\r', '\x1b'])
       manager.write(termId, Buffer.from('draft'))
       expect((await read()).insertId).toBeUndefined()
+    }
+    manager.shutdown()
+  })
+
+  it.each(['匹配', '接管', '待刷出的画面', '审批'])('只有原插入的当前空闲画面可清除回填：%s', async (reason) => {
+    const { manager, handlers } = hookManager()
+    const c = makeCtx(1)
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const binding = { termId, sessionId, sendId: 'insert' }
+    const pty = ptys[0]!
+    handlers[0]!({ name: 'UserPromptSubmit', sessionId })
+    pty.emitData('\x1b]0;◐ hi\x07')
+    const start = await manager.chatRead(binding)
+    expect(start.clearRestoredPrompt).toBe(true)
+    const { revision } = manager.chatInput({ ...binding, revision: start.revision, action: 'insert' })
+    pty.emitData('\x1b]0;✳ hi\x07')
+    await vi.advanceTimersByTimeAsync(100)
+    const screenSeq = manager.attach(termId, 0, c.ctx).lastSeq
+    const clear = { ...binding, revision, action: 'clearRestoredPrompt', screenSeq }
+    expect(() => parseChatInput({ ...clear, screenSeq: undefined })).toThrow()
+    expect(() => manager.chatInput(parseChatInput({ ...clear, sendId: 'other' }))).toThrow()
+    if (reason === '接管') manager.write(termId, Buffer.from('手写草稿'))
+    if (reason === '待刷出的画面') pty.emitData('新画面')
+    if (reason === '审批') handlers[0]!({ name: 'PermissionRequest', sessionId })
+    if (reason === '匹配') {
+      const next = manager.chatInput(parseChatInput(clear))
+      expect(() => manager.chatInput(parseChatInput({ ...clear, revision: next.revision }))).toThrow()
+      expect(ptys[0]!.written).toEqual(['\x1b', '\x03'])
+    } else {
+      expect(() => manager.chatInput(parseChatInput(clear))).toThrow()
+      expect(ptys[0]!.written).not.toContain('\x03')
     }
     manager.shutdown()
   })

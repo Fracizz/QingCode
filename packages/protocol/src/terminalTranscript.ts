@@ -12,7 +12,12 @@ export function withoutTerminalImageMarkers(body: string, images: number): strin
 
 /** Claude 终端聊天视图所需的数据。每条 id 在同一份记录中稳定，工具结果以 toolId 配对。 */
 export type TerminalTranscriptEntry = { id: string } & (
-  | { kind: 'user'; text: string; imageCount?: number; images?: string[]; sentAt?: number; bodyDigest?: string }
+  | {
+      kind: 'user'; text: string; imageCount?: number; images?: string[]; sentAt?: number; bodyDigest?: string
+      promptSource?: 'queued' | 'typed'
+      /** Claude 把这条输入交给了进行中的轮次。 */
+      steering?: 'currentTurn'
+    }
   | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string; completedAtMs?: number }
   | {
       kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange

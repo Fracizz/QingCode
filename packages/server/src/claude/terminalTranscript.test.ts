@@ -72,15 +72,43 @@ describe('Claude 终端历史', () => {
     expect((await readTerminalTranscript(SESSION, config, { after: next.after })).enqueueDigest).toBeNull()
   })
 
+  it('同文的手动输入和 CLI 队列消息保留各自的来源供聊天核对', async () => {
+    await writeFile(file, jsonl(
+      { ...user('typed', '再检查一次'), promptSource: 'typed' },
+      { ...user('queued', '再检查一次'), promptSource: 'queued' },
+    ))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([
+      { id: 'typed', kind: 'user', text: '再检查一次', promptSource: 'typed' },
+      { id: 'queued', kind: 'user', text: '再检查一次', promptSource: 'queued' },
+    ])
+  })
+
+  it('从主会话的 CLI 附件还原本轮已读取的引导，过滤后台消息和模型提示', async () => {
+    const timestamp = '2026-12-14T09:44:17.765Z'
+    const attachment = { type: 'queued_command', commandMode: 'prompt', humanTurn: true, origin: { kind: 'human' },
+      prompt: '优化平台侧', source_uuid: 'steer', timestamp }
+    const row = { type: 'attachment', uuid: 'row-steer', sessionId: SESSION, attachment,
+      rendered: [{ content: '模型收到的内部提示' }] }
+    await writeFile(file, jsonl(user('original', '原问题')))
+    const start = await readTerminalTranscript(SESSION, config)
+    await appendFile(file, jsonl({ ...row, sessionId: OTHER }, { ...row, agentId: 'subagent' }, { ...row, isSidechain: true },
+      { ...row, attachment: { ...attachment, origin: { kind: 'task-notification' } } },
+      { ...row, attachment: { ...attachment, humanTurn: false } }, row, assistant('reply', '已检查')))
+    const message = { id: 'steer', kind: 'user', text: '优化平台侧', promptSource: 'queued', steering: 'currentTurn', sentAt: Date.parse(timestamp) }
+    const next = await readTerminalTranscript(SESSION, config, { after: start.after })
+    expect(next.entries).toEqual([message, expect.objectContaining({ kind: 'assistant', text: '已检查' })])
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([...start.entries, ...next.entries])
+  })
+
   it('从文件尾读取，向前分页按原顺序返回，并可用原增量游标补读', async () => {
-    const rows = Array.from({ length: 215 }, (_, i) => user(`u${i}`, `正文 👋 ${i}`))
+    const rows = Array.from({ length: 815 }, (_, i) => user(`u${i}`, `正文 👋 ${i}`))
     await writeFile(file, jsonl(...rows))
     vi.stubEnv('CLAUDE_CONFIG_DIR', config)
     const latest = await readTerminalTranscript(SESSION)
     const middle = await readTerminalTranscript(SESSION, config, { before: latest.before })
     const first = await readTerminalTranscript(SESSION, config, { before: middle.before })
-    expect(latest.entries).toHaveLength(100)
-    expect(middle.entries).toHaveLength(100)
+    expect(latest.entries).toHaveLength(400)
+    expect(middle.entries).toHaveLength(400)
     expect(first.before).toBeUndefined()
     expect(middle.after).toBeUndefined()
     expect([...first.entries, ...middle.entries, ...latest.entries]).toEqual(rows.map(({ uuid }, i) => ({
@@ -91,6 +119,21 @@ describe('Claude 终端历史', () => {
     const next = await readTerminalTranscript(SESSION, config, { after: latest.after })
     expect(next).toEqual({ entries: [{ id: 'next', kind: 'user', text: '追加' }], after: expect.any(String) })
     expect(await readTerminalTranscript(SESSION, config, { after: next.after })).toEqual({ entries: [], after: next.after })
+  })
+
+  it('最近一轮包含大量工具记录时，初次读取也能显示前几轮的对话', async () => {
+    const turns = Array.from({ length: 6 }, (_, i) => [user(`u${i}`, `问题 ${i}`), assistant(`a${i}`, `回复 ${i}`)]).flat()
+    const calls = Array.from({ length: 115 }, (_, i) => [
+      assistant(`call${i}`, [{ type: 'tool_use', id: `tool${i}`, name: 'Bash', input: { command: 'pwd' } }]),
+      { ...user(`result${i}`, [{ type: 'tool_result', tool_use_id: `tool${i}`, content: '输出'.repeat(1_000) }]),
+        extra: 'x'.repeat(35_000) },
+    ]).flat()
+    await writeFile(file, jsonl(...turns, user('current', '最新问题'), ...calls, assistant('answer', '最新回复')))
+    const latest = await readTerminalTranscript(SESSION, config)
+    expect(latest.before).toBeUndefined()
+    expect(latest.entries.filter(({ kind }) => kind === 'user').map(({ id }) => id))
+      .toEqual(['u0', 'u1', 'u2', 'u3', 'u4', 'u5', 'current'])
+    expect(latest.entries.at(-1)).toMatchObject({ kind: 'assistant', text: '最新回复' })
   })
 
   it('还原技能名称和参数，过滤展开提示与本地命令', async () => {
@@ -109,7 +152,7 @@ describe('Claude 终端历史', () => {
         input_tokens: input, cache_read_input_tokens: 100, cache_creation_input_tokens: 50, output_tokens: 20,
       } },
     })
-    await writeFile(file, jsonl(reply(1), ...Array.from({ length: 101 }, (_, i) => user(String(i), 'a')),
+    await writeFile(file, jsonl(reply(1), ...Array.from({ length: 401 }, (_, i) => user(String(i), 'a')),
       reply(2), reply(30), { ...reply(3), isSidechain: true }, { ...reply(4), agentId: 'child' },
       { ...reply(5), sessionId: OTHER }, reply(6, '<synthetic>'), reply(-1)))
     const latest = await readTerminalTranscript(SESSION, config)
@@ -129,7 +172,7 @@ describe('Claude 终端历史', () => {
   it('快照和增量只取主会话最后确认的模型，翻旧页不回退', async () => {
     const reply = (model: string) => ({ ...assistant(model, 'ok'), message: { model, content: 'ok' } })
     const timestamp = '2026-12-11T10:00:00.000Z'
-    await writeFile(file, jsonl(reply('old'), ...Array.from({ length: 102 }, (_, i) => user(String(i), 'a')),
+    await writeFile(file, jsonl(reply('old'), ...Array.from({ length: 402 }, (_, i) => user(String(i), 'a')),
       reply('first'), { ...reply('Gateway/v2'), timestamp }, reply('<synthetic>'),
       { ...reply('other'), sessionId: OTHER }, { ...reply('side'), isSidechain: true }))
     const latest = await readTerminalTranscript(SESSION, config)
@@ -172,7 +215,7 @@ describe('Claude 终端历史', () => {
     await writeFile(file, jsonl(
       result('m', 'Set model to Sonnet 5.5'),
       result('e', 'Set effort level to high (this session only)'),
-      ...Array.from({ length: 100 }, (_, i) => user(String(i), '正文')),
+      ...Array.from({ length: 400 }, (_, i) => user(String(i), '正文')),
     ))
     const page = await readTerminalTranscript(SESSION, config)
     const older = await readTerminalTranscript(SESSION, config, { before: page.before })
@@ -321,7 +364,7 @@ describe('Claude 终端历史', () => {
   })
 
   it('响应达到字节上限时从实际返回的位置接着读取', async () => {
-    const rows = Array.from({ length: 12 }, (_, i) => user(`large${i}`, '汉字'.repeat(9_000)))
+    const rows = Array.from({ length: 48 }, (_, i) => user(`large${i}`, '汉字'.repeat(9_000)))
     await writeFile(file, jsonl(...rows))
     const latest = await readTerminalTranscript(SESSION, config)
     expect(latest.entries.length).toBeLessThan(rows.length)
@@ -331,8 +374,8 @@ describe('Claude 终端历史', () => {
   })
 
   it.each([
-    ['条目数', Array.from({ length: 215 }, (_, i) => ({ type: 'text', text: `内容 ${i}` }))],
-    ['字节数', Array.from({ length: 32 }, (_, i) => ({ type: 'text', text: `${i} ${'汉字'.repeat(7_000)}` }))],
+    ['条目数', Array.from({ length: 415 }, (_, i) => ({ type: 'text', text: `内容 ${i}` }))],
+    ['字节数', Array.from({ length: 64 }, (_, i) => ({ type: 'text', text: `${i} ${'汉字'.repeat(7_000)}` }))],
   ])('一条记录达到分页%s上限时，从行内位置双向续读', async (_limit, content) => {
     await writeFile(file, '')
     const empty = await readTerminalTranscript(SESSION, config)

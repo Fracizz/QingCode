@@ -2,7 +2,7 @@ import { t } from '@qn/codex-client'
 import { lazy, Suspense } from 'react'
 import { useApp } from '../store'
 import { closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
-import { Dialog } from './ui'
+import { Dialog, Loading } from './ui'
 
 const TerminalPanel = lazy(async () => ({ default: (await import('./TerminalPanel')).TerminalPanel }))
 
@@ -14,7 +14,7 @@ export function TerminalLauncher() {
   const { project } = request
   return (
     <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={closeTerminalLaunch}>
-      <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
+      <Suspense fallback={<Loading text={request.launch?.newChat ? t('新建等待中') : t('正在加载终端…')} />}>
         <TerminalPanel key={`${request.desktopId}:${project.id}:${request.id}`} project={project} launch={request.launch} focus={request.focus}
           onClosePage={closeTerminalLaunch} />
       </Suspense>

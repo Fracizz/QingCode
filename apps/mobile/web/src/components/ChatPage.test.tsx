@@ -1395,7 +1395,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(dialog()?.querySelector('[aria-label="子代理详情"] svg')?.getAttribute('class')).toBe(icons[1])
     expect(historyReads()).toEqual([['thread/read', { threadId: 'child', includeTurns: false }]])
     expect(historyPages()).toEqual([['thread/turns/list', {
-      threadId: 'child', cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
+      threadId: 'child', cursor: null, limit: 32, sortDirection: 'desc', itemsView: 'full',
     }]])
     expect(dialog()?.querySelector('strong')?.textContent).toBe('检查模块边界')
     expect(dialog()?.querySelector('ul li code')?.textContent).toBe('src/chat.ts')

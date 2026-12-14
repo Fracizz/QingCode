@@ -185,9 +185,7 @@ export function Sidebar({
   const manualLabel = t('手动排序')
   const recentLabel = t('最近更新')
   const mode = recent ? recentLabel : manualLabel
-  const sortLabel = pendingRecency ? t('应用最新顺序') : t('项目排序（{mode}）', { mode })
-  const [sortMenuOpen, setSortMenuOpen] = useState(false)
-  const applyLatestOrder = pendingRecency ? () => useUi.setState({ recentProjectRecency: pendingRecency }) : undefined
+  const sortLabel = pendingRecency ? t('项目排序（{mode}，有新顺序）', { mode }) : t('项目排序（{mode}）', { mode })
   // 终端最大化时盖住主区，侧栏改由正在显示的终端会话行标为当前，顶部入口不再高亮。
   const terminalExpanded = useTerminalDockExpanded()
   const dockView = useDock((s) => s.view)
@@ -364,22 +362,12 @@ export function Sidebar({
           >
             <Search size={15} aria-hidden />
           </IconButton>
-          <Menu open={sortMenuOpen} onOpenChange={(open) => {
-            if (open && applyLatestOrder) applyLatestOrder()
-            else setSortMenuOpen(open)
-          }}>
+          <Menu>
             <MenuTrigger asChild>
               <IconButton label={sortLabel}
-                className={`${workspaceButtonClass} relative aria-expanded:bg-qn-active data-[active=true]:text-qn-text`}
-                data-active={recent}
-                aria-haspopup={applyLatestOrder && !sortMenuOpen ? undefined : 'menu'}
-                aria-expanded={applyLatestOrder && !sortMenuOpen ? undefined : sortMenuOpen}
-                onPointerDown={applyLatestOrder ? (event) => {
-                  // 待重排时由点击应用，按下时跳过 Radix 的菜单触发。
-                  event.preventDefault()
-                } : undefined}
-                onClick={applyLatestOrder}>
-                {pendingRecency ? <RotateCw size={15} aria-hidden /> : <ArrowUpDown size={15} aria-hidden />}
+                className={`${workspaceButtonClass} relative data-[state=open]:bg-qn-active data-[state=open]:text-qn-text data-[active=true]:text-qn-text`}
+                data-active={recent}>
+                <ArrowUpDown size={15} aria-hidden />
                 {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
               </IconButton>
             </MenuTrigger>
@@ -389,6 +377,13 @@ export function Sidebar({
                 <MenuRadioItem value="manual" icon={<ArrowUpDown size={14} aria-hidden />}>{manualLabel}</MenuRadioItem>
                 <MenuRadioItem value="recent" icon={<Clock size={14} aria-hidden />}>{recentLabel}</MenuRadioItem>
               </MenuRadioGroup>
+              {pendingRecency && <>
+                <MenuSeparator />
+                <MenuItem icon={<RotateCw size={14} aria-hidden />}
+                  onSelect={() => useUi.setState({ recentProjectRecency: pendingRecency })}>
+                  {t('应用最新顺序')}
+                </MenuItem>
+              </>}
             </MenuContent>
           </Menu>
           <IconButton

@@ -31,7 +31,7 @@ import { createTerminalVersionProbe } from './agentVersion'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
-import { readTerminalTranscript } from '../claude/terminalTranscript'
+import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
 import { terminalSkills } from '../claude/skills'
 import type { TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
@@ -217,6 +217,7 @@ interface Terminal {
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
   chat?: ClaudeTerminalChat
+  forkTranscript?: TerminalForkTranscript
   queue?: TerminalChatQueue
   chatWatch?: TranscriptWatch
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
@@ -417,15 +418,30 @@ export class TerminalManager {
       ? await terminalSkills(cwd, chat.configDir) : undefined
     let file: string | undefined
     let children: string | undefined
-    const { reportedModel, reportedEffort, reportedFastMode, ...page } = await readTerminalTranscript(
-      params.sessionId, chat.configDir, params, (main, dir) => { file = main; children = dir },
-    )
+    const readOwnTranscript = () => {
+      file = children = undefined
+      return readTerminalTranscript(params.sessionId, chat.configDir, params, (main, dir) => { file = main; children = dir })
+    }
+    let transcript = await readOwnTranscript()
+    let inherited = false
+    const fork = term.forkTranscript
+    // CLI 确认接入新会话后，等到分支写出正文前，用来源的开分支时刻记录补齐聊天。
+    if (fork && !transcript.entries.length && !term.sessionStale && chat.confirmed === params.sessionId) {
+      const history = await readTerminalTranscript(params.sessionId, chat.configDir, params, undefined, fork)
+      if (term.forkTranscript !== fork) transcript = await readOwnTranscript()
+      else if (!history.unavailable && !term.sessionStale && chat.confirmed === params.sessionId) {
+        transcript = history
+        inherited = true
+      }
+    }
+    const { reportedModel, reportedEffort, reportedFastMode, ...page } = transcript
     // 新建会话尚未写入第一条记录时也提供用量入口。增量缺省表示沿用上次读数。
     if (AGENT_CAPABILITIES.claude.terminalChatUsage && (page.reset || (!params.before && !params.after))) {
       page.tokenUsage ??= null
     }
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
+    if (!inherited && page.entries.length) delete term.forkTranscript
     // 旧版 CLI 或丢失提交事件时，用已确认属于当前会话的用户记录兜底。
     if (term.agent?.newChat && page.entries.some((entry) => entry.kind === 'user')) this.finishNewChat(term)
     if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0
@@ -444,7 +460,8 @@ export class TerminalManager {
     const queueTurn = AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
-    return { ...page, deliveryCheck: AGENT_CAPABILITIES.claude.terminalDeliveryCheck, ...(watching ? { chatEvents: true as const } : {}),
+    return { ...page, deliveryCheck: !inherited && AGENT_CAPABILITIES.claude.terminalDeliveryCheck,
+      ...(inherited ? { inheritedHistory: true as const } : {}), ...(watching ? { chatEvents: true as const } : {}),
       model: chat.currentModel(reportedModel), effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
@@ -457,7 +474,7 @@ export class TerminalManager {
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerId: chat.steerId } : {}),
-      ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId } : {}),
+      ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId, clearRestoredPrompt: true } : {}),
       queue: queue?.version === params.queueVersion ? undefined : queue,
       queuePendingTurn: !queueTurn && queue?.sharedTurn && current.writable ? chat.pendingQueueTurn : undefined,
       queueTurn }
@@ -481,7 +498,8 @@ export class TerminalManager {
     if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
-    return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false))
+    if (params.action === 'clearRestoredPrompt') this.flush(term)
+    return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
   }
 
   private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
@@ -625,6 +643,9 @@ export class TerminalManager {
     }
     const shell = plan?.shell ?? req.shell ?? defaultShell(this.env)
     const args = plan?.args ?? req.args
+    const claudeConfigDir = plan?.env.CLAUDE_CONFIG_DIR ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR
+    const forkTranscript = agent?.kind === 'claude' && agent.fork && agent.from
+      ? await captureTerminalForkTranscript(agent.from, claudeConfigDir) : undefined
     let proc: PtyProcess
     try {
       proc = await backend.spawn({
@@ -673,7 +694,7 @@ export class TerminalManager {
       program: new ProgramStatusTracker(),
       hooks: new ClaudeHookTracker(),
       ...(agent?.kind === 'claude' ? { chat: new ClaudeTerminalChat(
-        plan?.env.CLAUDE_CONFIG_DIR ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR,
+        claudeConfigDir,
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
         // 运行中发送采用具备原生队列操作的 CLI 版本，版本未知只提供本地排队。
         claudeVersionReaches(version, '2.1.275') === true,
@@ -681,6 +702,7 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalChatDecisions && claudeVersionReaches(version, '2.1.331') === true,
         !!effortStatusSince && claudeVersionReaches(version, effortStatusSince) === true,
       ) } : {}),
+      forkTranscript,
       hookLease,
       statusKey: '',
       lastActiveAt: this.now(),
@@ -818,6 +840,7 @@ export class TerminalManager {
     const forkName = startup && !term.agent.sessionId ? term.agent.forkName : undefined
     term.chatWatch?.close()
     term.chatWatch = undefined
+    delete term.forkTranscript
     term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
@@ -1485,6 +1508,8 @@ export class TerminalManager {
     if (!candidate || this.roamingWaiters.has(candidate.spec)) return this.spawn(id, req)
     const reserved = this.reserveRoaming(candidate)
     if (reserved) return this.relocateOrSpawn(id, req, reserved)
+    // 新终端聊天直接启动项目里的 CLI，避免等跨项目预热超时后才启动。
+    if (req.agent?.newChat && !req.agent.from) return this.spawn(id, req)
 
     const { spec } = candidate
     this.roamingWaiters.add(spec)

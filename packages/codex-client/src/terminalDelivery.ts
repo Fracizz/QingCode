@@ -12,6 +12,7 @@ export class TerminalDeliveryCheck {
   private cursor?: string
   private readonly expected: string
   private readonly previousSend?: string
+  private readonly inheritedCursor?: string
   echoedId?: string
 
   constructor(
@@ -23,6 +24,7 @@ export class TerminalDeliveryCheck {
     private readonly steering = false,
   ) {
     this.cursor = start.after
+    this.inheritedCursor = start.inheritedHistory ? start.after : undefined
     this.previousSend = start.submitted
     this.expected = normalize(text)
     // 旧 daemon、首次启动还没有转录文件，或发送前 CLI 正在写半行而无法界定新记录时，沿用本次发送 ID 的
@@ -37,18 +39,21 @@ export class TerminalDeliveryCheck {
     const owned = this.steering && page.steerId === this.sendId
     const takenOver = this.steering ? !owned && page.submitted !== this.sendId
       : revision && page.revision !== revision && page.writable && page.submitted !== this.sendId
-    const lostBinding = page.reset || takenOver ||
+    const lostBinding = takenOver ||
       (page.submitted && page.submitted !== this.previousSend && page.submitted !== this.sendId)
     if (this.outcome === 'accepted') {
       // 降级提交只由 Hook 确认。这里识别回显用于替换本地气泡，不改变提交结果。
-      if (this.echoedId || lostBinding || earlier || page.unavailable || !page.after || page.after === after) return
-      const users = page.entries.filter((entry) => entry.kind === 'user')
-        .filter((entry) => !existing.some(({ id }) => id === entry.id))
+      // 分支首次写出转录时会替换继承的快照，真正的回显仍可能先于 Hook 到达。
+      const forkHandoff = page.reset && this.inheritedCursor && after === this.inheritedCursor && page.deliveryCheck
+      if (this.echoedId || lostBinding || ((page.reset || earlier) && !forkHandoff) ||
+        page.unavailable || !page.after || page.after === after) return
+      const users = page.entries.filter((entry): entry is UserEntry =>
+        entry.kind === 'user' && !entry.steering && !existing.some(({ id }) => id === entry.id))
       const row = users[0]
       if (users.length === 1 && row && this.matchesUser(row)) this.echoedId = row.id
       return
     }
-    if (lostBinding) {
+    if (page.reset || lostBinding) {
       this.outcome = 'unknown'
       return
     }
@@ -64,7 +69,7 @@ export class TerminalDeliveryCheck {
         : page.enqueueDigest === this.digest ? 'queued' : 'mismatch'
       return
     }
-    const users = page.entries.filter((entry) => entry.kind === 'user')
+    const users = page.entries.filter((entry): entry is UserEntry => entry.kind === 'user' && (this.steering || !entry.steering))
     const row = users[0]
     if (!row) return
     // 连续同文只认唯一的新记录。翻页、重放、同一批多条输入均不能替用户清稿。
@@ -78,7 +83,7 @@ export class TerminalDeliveryCheck {
     if (same) this.echoedId = row.id
   }
 
-  private matchesUser(row: UserEntry): boolean {
+  matchesUser(row: UserEntry): boolean {
     const same = row.bodyDigest
       ? row.bodyDigest === this.digest
       : normalize(row.text) === this.expected ||

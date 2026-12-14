@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TerminalChatInputParams, TerminalChatReadResult } from '../../protocol/src/terminalChat'
-import { createTerminalChat, type TerminalChatState } from './terminalChat'
+import { createTerminalChat, terminalChatItems, terminalSubmittingId, type TerminalChatState } from './terminalChat'
 
 afterEach(() => vi.useRealTimers())
 
-async function working(patch: Partial<TerminalChatReadResult> = {}, initial = '') {
+async function working(patch: Partial<TerminalChatReadResult> = {}, initial = '', historyKey?: string) {
   vi.useFakeTimers()
   const page: TerminalChatReadResult = {
     entries: [], after: 'start', writable: true, revision: '0', status: { state: 'working', source: 'hook' },
@@ -12,6 +12,7 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
   }
   const rule = '─'.repeat(50)
   let prompt = initial
+  let seq = 1
   let body = ''
   let imageCount = 0
   let state!: TerminalChatState
@@ -25,6 +26,10 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
     }
     if (params.action === 'image') prompt += `[Image #${++imageCount}]`
     if (params.action === 'insert') page.insertId = params.sendId
+    if (params.action === 'clearRestoredPrompt') {
+      expect(params.screenSeq).toBe(seq)
+      page.insertId = undefined
+    }
     if (params.action === 'submit') {
       prompt = ''
       if (calls[0] === 'steer') page.steerId = params.sendId
@@ -37,11 +42,11 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
     page.revision += '1'
     return { revision: page.revision, bodyDigest: 'digest' }
   }
-  const chat = createTerminalChat({ read: async () => ({ ...page }), input },
-    () => [rule, '❯ ' + prompt, rule], (next) => { state = next }, { termId: 't', sessionId: 's' })
+  const chat = createTerminalChat({ read: async () => ({ ...page }), input, screenSeq: () => seq },
+    () => [rule, '❯ ' + prompt, rule], (next) => { state = next }, { termId: 't', sessionId: 's' }, historyKey)
   chat.start()
   await vi.advanceTimersByTimeAsync(0)
-  return { chat, page, calls, state: () => state, draft: (text: string) => { prompt = text } }
+  return { chat, page, calls, state: () => state, draft: (text: string) => { prompt = text; seq++ } }
 }
 
 it('没有原轮、完整游标或空提示符时不能引导或插入，旧目标不尝试发送', async () => {
@@ -93,6 +98,68 @@ it.each([true, false])('收到工具更新后复核轮次再引导，仍为原�
   chat.dispose()
 })
 
+it('队列行引导立即显示正文，确认后保留气泡和相邻队列，正式回显替换气泡', async () => {
+  const { chat, page, state } = await working({ entries: [{ kind: 'user', id: 'original', text: '原问题' }] })
+  const shown = () => terminalChatItems(state().items, state().submission, state().confirmedSteers)
+  expect(chat.enqueue?.('继续排队')).toBe(true)
+  expect(chat.enqueue?.('优化平台侧')).toBe(true)
+  const sent = chat.sendQueuedItem?.(1, state().queueVersion!, 'steer')
+  const id = terminalSubmittingId(state())
+  expect(id).toBeTruthy()
+  expect(shown().at(-1)).toMatchObject({ id, text: '优化平台侧', pending: true })
+  await vi.advanceTimersByTimeAsync(200)
+  page.after = 'enqueue'
+  page.entries = []
+  page.enqueueDigest = 'digest'
+  await vi.advanceTimersByTimeAsync(350)
+  expect(await sent).toBe(true)
+  expect(state().queueItems?.map(({ text }) => text)).toEqual(['继续排队'])
+  expect(terminalSubmittingId(state())).toBeUndefined()
+  expect(shown().map((item) => item.id)).toEqual(['original', id])
+
+  page.after = 'typed-and-tool'
+  page.enqueueDigest = undefined
+  page.entries = [{ id: 'typed', kind: 'user', text: '优化平台侧', promptSource: 'typed' },
+    { id: 'tool', kind: 'tool', toolId: 'tool', name: 'Read' }]
+  await vi.advanceTimersByTimeAsync(600)
+  expect(shown().map((item) => item.id)).toEqual(['original', id, 'typed', 'tool'])
+
+  page.after = 'echo'
+  page.entries = [{ id: 'echo', kind: 'user', text: '优化平台侧', promptSource: 'queued', steering: 'currentTurn' },
+    { id: 'reply', kind: 'assistant', text: '已检查' }]
+  await vi.advanceTimersByTimeAsync(600)
+  expect(shown().map((item) => item.id)).toEqual(['original', 'typed', 'tool', 'echo', 'reply'])
+  expect(shown().find((item) => item.id === 'echo')).toMatchObject({ steering: 'currentTurn' })
+  expect(state().history?.editable.has('echo')).toBe(false)
+  chat.dispose()
+})
+
+it('切回时恢复已确认的引导，每条正式回显只替换一个同文气泡', async () => {
+  const historyKey = 'confirmed-steers'
+  const { chat, page, state } = await working({}, '', historyKey)
+  for (const after of ['first', 'second']) {
+    const sent = chat.steer?.('同文')
+    await vi.advanceTimersByTimeAsync(200)
+    page.after = after
+    page.enqueueDigest = 'digest'
+    await vi.advanceTimersByTimeAsync(350)
+    expect(await sent).toBe(true)
+    page.enqueueDigest = undefined
+  }
+  const ids = state().confirmedSteers?.map(({ item }) => item.id)
+  expect(ids).toHaveLength(2)
+  chat.dispose()
+
+  const reopened = await working({ after: 'echo-one', entries: [{ kind: 'user', id: 'one', text: '同文' }] }, '', historyKey)
+  const shown = () => terminalChatItems(reopened.state().items, reopened.state().submission, reopened.state().confirmedSteers)
+  expect(shown().map((item) => item.id)).toEqual(['one', ids?.[1]])
+  reopened.page.after = 'echo-two'
+  reopened.page.entries = [{ kind: 'user', id: 'one', text: '同文' }, { kind: 'user', id: 'two', text: '同文' }]
+  await vi.advanceTimersByTimeAsync(600)
+  expect(shown().map((item) => item.id)).toEqual(['one', 'two'])
+  reopened.chat.dispose()
+})
+
 it.each(['截图 [image.png]', ''])('从队列插入指定图片消息 %j，核对送达后只移除该条', async (text) => {
   const { chat, page, calls, state } = await working()
   expect(chat.enqueue?.('保留')).toBe(true)
@@ -126,23 +193,52 @@ it.each(['匹配', '重复', '不符', '重放', '接管', '重置', '超时'])(
   if (reason !== '超时') page.enqueueDigest = reason === '重复' ? null : reason === '不符' ? 'other' : 'digest'
   await vi.advanceTimersByTimeAsync(3100)
   expect(await result).toBe(reason === '匹配')
-  if (reason === '匹配') expect(state().delivery).toBe('queued')
-  else expect(state().error).toBeTruthy()
+  if (reason === '匹配') expect(state()).toMatchObject({ delivery: 'queued', confirmedSteers: [{ item: { text: '引导' } }] })
+  else expect(state()).toMatchObject({ error: expect.any(String), submission: { item: { text: '引导', sendError: 'unconfirmed' } } })
   if (reason === '超时') expect(state()).toMatchObject({ writable: true, canSteer: false, canInsert: false })
   page.after = 'late'
   page.enqueueDigest = 'digest'
   await vi.advanceTimersByTimeAsync(2500)
   expect(confirm).toHaveBeenCalledTimes(reason === '超时' ? 1 : 0)
+  if (reason === '超时') expect(state().confirmedSteers).toMatchObject([{ item: { text: '引导', pending: false } }])
   expect(calls).toEqual(['steer', 'submit'])
   chat.dispose()
 })
 
-it('中断后 CLI 回填原问题且未写中断记录时立即保留两份输入，后来清空也不再发送', async () => {
-  const { chat, page, calls, draft, state } = await working()
+it.each([true, false])('匹配中断后的回填并确认清空，转录在中断后到达：%s', async (late) => {
+  const original = { kind: 'user', id: 'original', text: '原问题有两行\n再补一行' } as const
+  const { chat, page, calls, draft, state } = await working({ clearRestoredPrompt: true, entries: late ? [] : [original] })
+  expect(chat.enqueue?.('插入正文')).toBe(true)
+  expect(chat.enqueue?.('下一条')).toBe(true)
+  const result = chat.sendQueuedItem?.(0, state().queueVersion!, 'insert')
+  await vi.advanceTimersByTimeAsync(200)
+  page.status = { state: 'idle', source: 'hook' }
+  page.entries = late ? [original] : []
+  if (late) page.after = 'original-recorded'
+  draft('原问题有两行\n  再补一行')
+  await vi.advanceTimersByTimeAsync(250)
+  expect(calls).toEqual(['insert', 'clearRestoredPrompt'])
+  page.entries = []
+  draft('原问题有两行\n  再补一行')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(calls).toEqual(['insert', 'clearRestoredPrompt'])
+  draft('')
+  await vi.advanceTimersByTimeAsync(1600)
+  expect(await result).toBe(true)
+  expect(calls).toEqual(['insert', 'clearRestoredPrompt', 'paste', 'submit'])
+  expect(state().error).toBeNull()
+  expect(state().queueItems).toEqual([{ text: '下一条', images: [] }])
+  chat.dispose()
+})
+
+it.each([true, false])('手写内容或旧目标的原问题回填仍保留，后来清空也不再发送：%s', async (enableClear) => {
+  const { chat, page, calls, draft, state } = await working({ clearRestoredPrompt: enableClear ? true : undefined,
+    entries: [{ kind: 'user', id: 'original', text: '原始问题' }] })
   const result = chat.insert?.('插入正文')
   await vi.advanceTimersByTimeAsync(200)
   page.status = { state: 'idle', source: 'hook' }
-  draft('原始问题')
+  page.entries = []
+  draft(enableClear ? '手工输入' : '原始问题')
   await vi.advanceTimersByTimeAsync(250)
   expect(state().sending).toBe(false)
   expect(state().submission).toBeUndefined()

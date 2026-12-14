@@ -14,6 +14,7 @@ export function terminalHistory(entries: readonly TerminalTranscriptEntry[]): Te
   let interruptedUserId: string | undefined
   for (const entry of entries) {
     if (entry.kind === 'user') {
+      if (entry.steering) continue
       lastUser = entry.id
       interruptedUserId = undefined
       if (!entry.imageCount && !entry.images?.length && !entry.bodyDigest && isTerminalLiveText(entry.text)) {

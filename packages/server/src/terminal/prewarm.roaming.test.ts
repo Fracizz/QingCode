@@ -235,6 +235,20 @@ describe('TerminalManager 跨项目预热', () => {
     expect(m.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'existing' })
   })
 
+  it('新建终端聊天不等待尚未就绪的跨项目预热进程', async () => {
+    const m = makeManager(undefined, undefined, true)
+    m.prewarm({ scope: 'connection', shell: false, agents: [{ kind: 'claude' }] })
+    await advance(0)
+    expect(ptys.map((pty) => pty.options.cwd)).toEqual([DIR])
+    const result = vi.fn()
+    const opened = m.open(req({ cwd: '/a', agent: { kind: 'claude', newChat: true } }), makeCtx()).then(result)
+    await advance(0)
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/a', agent: expect.objectContaining({ newChat: true }) }))
+    expect(ptys.map((pty) => pty.options.cwd)).toEqual([DIR, '/a'])
+    expect(ptys[0]?.written).toEqual([])
+    await opened
+  })
+
   it('ConPTY 未收到会话确认时仍等待输出静止，不向刷新中的界面发送命令', async () => {
     const m = makeManager(undefined, undefined, true)
     m.prewarm(declare())

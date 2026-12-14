@@ -115,6 +115,7 @@ export default {
   '终端输入框里保留了上一条消息，请先在终端处理。': 'Your previous message is still in the terminal input. Review it there first.',
   '尚未读到会话记录，可在终端查看实时输出。': 'No session history yet. Open the terminal to see live output.',
   '读取终端聊天失败，正在重试。': 'Could not load terminal chat. Retrying…',
+  '新建等待中': 'Starting new chat…',
   '技能已不可用，请重新选择或前往终端。': 'This skill is unavailable. Select it again or use the terminal.',
   '请在终端中输入命令。': 'Enter commands in the terminal.',
   '无法确认停止，请切到终端检查。': 'Could not confirm the interruption. Check the terminal.',

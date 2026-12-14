@@ -48,6 +48,8 @@ type ChatView = {
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   onTerminal: () => void
   onUnsupported: () => void
+  onContinueInNewChat?: () => void
+  onStartupSettled?: () => void
 }
 
 export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onFork, onExit, busy, draft, setDraft, chat,
@@ -105,6 +107,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const canUpload = useApp((s) => !!s.agentSettings?.agentTerminals)
   const desktopKeys = useApp((s) => s.agentSettings?.terminalKeys) ?? []
   const chatVisible = chat?.visible === true
+  const onStartupSettled = chat?.onStartupSettled
+  useEffect(() => {
+    if (!chatVisible || status.exit || status.error) onStartupSettled?.()
+  }, [chatVisible, status.exit, status.error, onStartupSettled])
   // 临时面板只改变原 xterm 的布局。按会话绑定，切换、断线后不自动交还键盘。
   const [inlineSession, setInlineSession] = useState<string>()
   const inline = chatVisible && inlineSession === chat.sessionId && ready && status.writable
@@ -322,7 +328,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         actionLabel={targetState !== 'connecting' && targetState !== 'deploying' ? t('连接目标') : undefined}
         onAction={() => requestConnect(project.targetId)} />
     )}
-    {status.attaching && <Loading text={t('正在接回终端…')} />}
+    {status.attaching && !onStartupSettled && <Loading text={t('正在接回终端…')} />}
     {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，会话已保存。')} />
       : status.exit && <Note message={`${t('终端已退出')}${status.exit.signal ? ` · ${status.exit.signal}`
       : status.exit.code !== null ? ` · ${t('退出码 {code}', { code: status.exit.code })}` : ''}`} />}
@@ -519,6 +525,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
           draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
+          onContinueInNewChat={chat.onContinueInNewChat}
+          onStartupSettled={onStartupSettled}
           pickImages={canUpload ? () => pickImages(chat) : undefined} />}
       </div>
     </>

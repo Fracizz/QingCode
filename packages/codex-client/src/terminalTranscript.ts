@@ -66,7 +66,7 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
     seenRows.add(entry.id)
     switch (entry.kind) {
       case 'user': {
-        pending.length = 0
+        if (!entry.steering) pending.length = 0
         const count = entry.imageCount ?? 0
         const body = withoutTerminalImageMarkers(entry.text, count)
         // 保留附图说明供两端 UserMessage 还原文件名、缩略图与行内预览入口。
@@ -77,7 +77,7 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         const text = count
           ? [stripUserAttachmentNotes(body), t('图片附件（{count}）', { count })].filter(Boolean).join('\n\n')
           : body
-        if (text) items.push({ kind: 'user', id: entry.id, text, sentAt: entry.sentAt })
+        if (text) items.push({ kind: 'user', id: entry.id, text, sentAt: entry.sentAt, ...(entry.steering ? { steering: entry.steering } : {}) })
         break
       }
       case 'assistant':

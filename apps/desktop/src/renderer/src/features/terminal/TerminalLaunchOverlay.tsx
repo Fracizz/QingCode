@@ -20,31 +20,33 @@ export function launchElapsedSeconds(startedAt: number, now: number): number | n
  * 两个阶段共用同一外观，切换阶段时只换说明文字，看起来是一个连续过程。
  * 不拦截指针，终端就绪前的点击与按键仍落到终端上。
  */
-export function TerminalLaunchOverlay({ agent, startedAt, phase, className }: {
+export function TerminalLaunchOverlay({ agent, startedAt, phase, newChat, className }: {
   agent: AgentKind
   startedAt: number
   phase: TerminalLaunchPhase
+  newChat?: true
   className?: string
 }) {
   // 只有刚点击时才淡入；从上一阶段接续时直接显示，避免闪一下。
-  const [fresh] = useState(() => Date.now() - startedAt < 200)
+  const [fresh] = useState(() => (!newChat || phase === 'connecting') && Date.now() - startedAt < 200)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (newChat) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [newChat])
   const seconds = launchElapsedSeconds(startedAt, now)
   const name = agentLabel(agent)
   return (
     <div role="status" aria-live="polite"
       className={cn('qn-launch pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-qn-bg', fresh && 'qn-launch-fresh', className)}>
       <AgentIcon agent={agent} size={28} />
-      <span className="mt-1 text-ui text-qn-text">{t('正在启动 {agent}', { agent: name })}</span>
+      <span className="mt-1 text-ui text-qn-text">{newChat ? t('新建等待中') : t('正在启动 {agent}', { agent: name })}</span>
       <span aria-hidden className="qn-launch-bar relative h-0.5 w-40 overflow-hidden rounded-full"><span /></span>
-      <span className="text-ui-xs text-qn-muted">
+      {!newChat && <span className="text-ui-xs text-qn-muted">
         {phase === 'connecting' ? t('正在创建终端') : t('等待 {agent} 就绪', { agent: name })}
         {seconds !== null && ` · ${t('已等待 {seconds} 秒', { seconds })}`}
-      </span>
+      </span>}
     </div>
   )
 }

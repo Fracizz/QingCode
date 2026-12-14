@@ -86,9 +86,11 @@ export function terminalResumeRequest(
 }
 
 /** 打开终端面板并在其中启动 Agent；终端全屏界面较大，默认最大化面板，用户可以还原。 */
-export function openAgentTerminal(targetId: string, cwd: string, agent: TerminalAgentRequest, sourceTitle?: string, draft?: string): void {
+export function openAgentTerminal(
+  targetId: string, cwd: string, agent: TerminalAgentRequest, sourceTitle?: string, options?: { draft?: string; initialView?: 'chat' },
+): void {
   const forkName = agent.fork && AGENT_CAPABILITIES[agent.kind].terminalForkNameSince ? terminalForkTitle(sourceTitle) : undefined
-  useTerminalDock.getState().openNew({ targetId, cwd, agent: forkName ? { ...agent, forkName } : agent, ...(draft ? { draft } : {}) })
+  useTerminalDock.getState().openNew({ targetId, cwd, agent: forkName ? { ...agent, forkName } : agent, ...options })
 }
 
 /**

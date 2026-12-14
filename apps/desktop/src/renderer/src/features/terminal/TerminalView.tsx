@@ -142,6 +142,10 @@ export default function TerminalView({
   const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean; temporary?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
   const selectedView = !chatKey ? 'terminal' : selection.view ?? initialView ?? (preferredView === 'chat' ? 'chat' : 'terminal')
+  const launch = useTerminalLaunch(termId)
+  const finishLaunch = useCallback(() => finishLaunchOf(termId), [termId])
+  const waitForNewChat = useRef(false)
+  waitForNewChat.current = !!launch?.newChat && selectedView === 'chat'
   const [chatActionsHost, setChatActionsHost] = useState<HTMLDivElement | null>(null)
   const fullChat = visible && focused && selectedView === 'chat' ? chatHeader : undefined
   const actionsTarget = fullChat ? chatActionsHost : actionsHost
@@ -155,6 +159,7 @@ export default function TerminalView({
   const terminalFocused = focused && terminalVisible && (!split || terminalActive)
   const chatFocused = focused && chatVisible && (!split || !terminalActive)
   const showView = (view: TerminalViewMode) => {
+    if (view !== 'chat' && waitForNewChat.current) finishLaunch()
     if (view === 'split') setTerminalActive(false)
     setSelection({ key: chatKey, view, visited: selection.visited || view !== 'terminal' })
   }
@@ -253,7 +258,7 @@ export default function TerminalView({
       customKey: (event) => terminalKeyForEvent(event),
       onFileLinkHover: fileLink.onLinkHover,
       onFileLinkSystemOpen: (location) => runFileLinkAction(systemFileLinkAction(targetId === 'local'), location),
-      onFirstContent: () => finishLaunchOf(termId),
+      onFirstContent: () => { if (!waitForNewChat.current) finishLaunch() },
       onScreenParsed: () => screenParsed.current?.(),
     })
     session.current = mounted
@@ -264,7 +269,6 @@ export default function TerminalView({
   }, [targetId, termId])
   useLayoutEffect(() => session.current?.setReady(ready), [ready, targetId, termId])
   // 启动中的 Agent 终端在出现第一屏内容前显示启动动效；退出或出错时立即结束，露出原因。
-  const launch = useTerminalLaunch(info.termId)
   const launchFailed = Boolean(status.exit || status.error || status.attachFailed)
   // 单独显示聊天时由聊天自己决定是否盖住：续接的会话先显示已有记录，不等 CLI 画出第一屏。
   const chatLaunch = launch && !launchFailed && chatKey && agent && sessionId && selectedView === 'chat' ? launch : undefined
@@ -393,10 +397,10 @@ export default function TerminalView({
   return (
     <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} inert={!visible} data-terminal-input
       onFocusCapture={() => { if (visible && !focused) onFocusPane?.() }}>
-      {launch && !launchFailed && !chatLaunch && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} phase="booting" className="z-20" />}
+      {launch && !launchFailed && !chatLaunch && <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} newChat={launch.newChat} phase="booting" className="z-20" />}
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
         {exitLabel && <span>{exitLabel}</span>}
-        {status.attaching && <span>{t('正在接回终端…')}</span>}
+        {status.attaching && !launch?.newChat && <span>{t('正在接回终端…')}</span>}
         {terminalVisible && status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
         {terminalVisible && !status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
@@ -616,7 +620,7 @@ export default function TerminalView({
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               header={fullChat && { ...fullChat, viewActions: <div ref={setChatActionsHost} className="flex shrink-0 items-center empty:hidden" /> }}
-              seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch} compact={compactChat} toolsHost={chatToolsHost}
+              seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch} onLaunchSettled={finishLaunch} compact={compactChat} toolsHost={chatToolsHost}
               ready={ready} ptyWritable={status.writable && !status.attaching}
               screen={readChatScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
               onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}

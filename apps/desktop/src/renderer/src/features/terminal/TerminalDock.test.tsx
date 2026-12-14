@@ -88,6 +88,68 @@ it('标题栏用量跟随最大化终端的实际标签和目标，收起后回�
   }
 })
 
+it('新 Claude 终端聊天直接创建，PTY 就绪前始终只显示同一等待提示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const agents = useAgentTerminals.getState()
+  const settings = useSettings.getState()
+  const targetId = 'host'
+  const cwd = '/work'
+  const scope = terminalScope(targetId, cwd)
+  const info: TermInfo = {
+    termId: 'fresh-chat', cwd, shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: true,
+    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, terminalChat: true,
+    agent: { kind: 'claude', sessionId: 'new-session', newChat: true },
+  }
+  const list = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  const open = Promise.withResolvers<TermInfo>()
+  const read = Promise.withResolvers<{ entries: []; writable: true; revision: '0'; newChat: true }>()
+  request.mockImplementation(async (_target, method) => {
+    if (method === 'term.list') return list.promise
+    if (method === 'term.open') return open.promise
+    return {}
+  })
+  const rpc = vi.spyOn(backend, 'call').mockImplementation(async (method, params) => {
+    if (method === 'server.req' && params && 'method' in params && params.method === 'term.chatRead') return read.promise
+    return {} as never
+  })
+  const rule = '─'.repeat(80)
+  screen.mockReturnValue([rule, '❯ ', rule])
+  useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useSettings.setState({ settings: { ...settings.settings, agents: { [targetId]: { claude: { enabled: true, terminalView: 'chat' } } } } })
+  useTerminalDock.setState({ openScopes: new Set([scope]) })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const waiting = () => host.textContent?.match(/新建等待中/g)
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => dock.openNew({ targetId, cwd, agent: { kind: 'claude', newChat: true } }))
+    expect(request).toHaveBeenCalledWith(targetId, 'term.open', expect.objectContaining({ agent: expect.objectContaining({ newChat: true }) }))
+    expect(waiting()).toHaveLength(1)
+    await act(() => list.resolve({ terminals: [] }))
+    await act(() => open.resolve(info))
+    await act(() => vi.dynamicImportSettled())
+    expect(waiting()).toHaveLength(1)
+    expect(host.textContent).not.toMatch(/正在接回终端|正在启动 Claude|正在创建终端/)
+    await act(() => read.resolve({ entries: [], writable: true, revision: '0', newChat: true }))
+    expect(waiting()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agents, true)
+    useSettings.setState(settings, true)
+    request.mockReset()
+    rpc.mockRestore()
+    screen.mockReset().mockReturnValue(null)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('终端标签支持新建、直接关闭及收起后接回', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const codex = useCodex.getState()

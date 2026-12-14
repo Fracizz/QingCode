@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from '@codemirror/view'
 import type { TermInfo } from '@qn/protocol'
-import { loadTerminalDraft, saveTerminalDraft, type TerminalChatState } from '@qn/codex-client'
+import { loadTerminalDraft, saveTerminalDraft, type TerminalChatReadResult, type TerminalChatState } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -324,7 +324,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(button('聊天').getAttribute('aria-pressed')).toBe('true')
     expect(chat.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(Function), expect.any(Function), {
       termId: info.termId, sessionId: 'one',
-    })
+    }, JSON.stringify(['host', info.termId, 'one', info.startedAt]))
     expect(chat.start).toHaveBeenCalledOnce()
     expect(chat.setVisible).toHaveBeenLastCalledWith(true)
     const screen = chat.create.mock.calls[0]![1] as () => string[] | null
@@ -715,7 +715,8 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       termId: info.termId, cwd: info.cwd, windows: false, kind: 'claude', sessionId: 'two', startedAt: info.startedAt,
     }] } }))
     expect(chat.dispose).toHaveBeenCalledOnce()
-    expect(chat.create).toHaveBeenLastCalledWith(expect.anything(), expect.any(Function), expect.any(Function), { termId: info.termId, sessionId: 'two' })
+    expect(chat.create).toHaveBeenLastCalledWith(expect.anything(), expect.any(Function), expect.any(Function),
+      { termId: info.termId, sessionId: 'two' }, JSON.stringify(['host', info.termId, 'two', info.startedAt]))
     expect(screen()).toBeNull()
     await act(() => previousState?.(state))
     expect(host.querySelector('strong')).toBeNull()
@@ -734,6 +735,73 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     useComposerShortcuts.setState({ shortcuts })
     host.remove()
     actions.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('在多个终端对话间切换，返回时立即显示原记录并按游标补读', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const { createTerminalChat } = await vi.importActual<typeof import('@qn/codex-client')>('@qn/codex-client')
+  chat.create.mockImplementationOnce(createTerminalChat).mockImplementationOnce(createTerminalChat)
+    .mockImplementationOnce(createTerminalChat).mockImplementationOnce(createTerminalChat)
+  let finishRead!: (page: TerminalChatReadResult) => void
+  const pending = new Promise<TerminalChatReadResult>((resolve) => { finishRead = resolve })
+  const call = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
+    if (!params || !('method' in params) || params.method !== 'term.chatRead') return {}
+    const request = params.params as { sessionId: string; after?: string }
+    if (request.after) return pending
+    return {
+      entries: [{ kind: 'user', id: request.sessionId, text: '正文 ' + request.sessionId }],
+      after: request.sessionId + '-cursor', writable: false, revision: '0',
+    }
+  })
+  const screen = () => []
+  const screenSeq = () => 0
+  const showTerminal = () => {}
+  const render = (id: string) => {
+    const info: TermInfo = {
+      termId: id + '-pty', cwd: '/' + id, shell: 'claude', args: [], pid: 4, backend: 'python',
+      supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+      agent: { kind: 'claude', sessionId: id }, terminalChat: true,
+    }
+    return act(() => root.render(<TooltipProvider>
+      <TerminalChatPane key={id} agent="claude" targetId="host" info={info} sessionId={id} projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={screenSeq} screen={screen} onShowTerminal={showTerminal} />
+    </TooltipProvider>))
+  }
+  try {
+    await render('review-a')
+    expect(host.textContent).toContain('正文 review-a')
+    await render('review-b')
+    expect(host.textContent).toContain('正文 review-b')
+    expect(host.textContent).not.toContain('正文 review-a')
+    await render('review-c')
+    expect(host.textContent).toContain('正文 review-c')
+    expect(host.textContent).not.toContain('正文 review-b')
+
+    await render('review-a')
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(host.textContent).toContain('正文 review-a')
+    expect(host.textContent).not.toMatch(/正文 review-[bc]/)
+    expect(host.querySelector('.qn-terminal-history-loading')).toBeNull()
+    expect(call).toHaveBeenCalledWith('server.req', expect.objectContaining({
+      method: 'term.chatRead', params: expect.objectContaining({ sessionId: 'review-a', after: 'review-a-cursor' }),
+    }))
+    await act(() => finishRead({
+      entries: [{ kind: 'assistant', id: 'reply-a', text: '返回后的回复' }],
+      after: 'reply-a-cursor', writable: false, revision: '1',
+    }))
+    expect(host.textContent).toContain('正文 review-a')
+    expect(host.textContent).toContain('返回后的回复')
+  } finally {
+    await act(() => root.unmount())
+    call.mockRestore()
+    host.remove()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })
@@ -988,6 +1056,19 @@ it('双窗复用原终端，按焦点接收引用，调整大小和前往终端�
     expect(handle.getAttribute('aria-orientation')).toBe('horizontal')
     expect(handle.getAttribute('aria-valuenow')).toBe('350')
 
+    const guiding: TerminalChatState = { items: [], loading: false, hasEarlier: false, sending: false,
+      working: true, blocked: false, writable: true, error: null, notice: null }
+    const steer = { kind: 'user', id: 'steer-preview', text: '优化平台侧', pending: true } as const
+    const steerRow = () => host.querySelector('[data-chat-entry="steer-preview"]')
+    await act(() => chat.state?.({ ...guiding, sending: true, delivery: 'sending', submission: { item: steer } }))
+    expect(steerRow()?.textContent).toContain(steer.text)
+    await act(() => chat.state?.({ ...guiding, delivery: 'queued', confirmedSteers: [{ item: { ...steer, pending: false } }] }))
+    expect(steerRow()?.textContent).toContain(steer.text)
+    expect(raw.closest('[inert]')).toBeNull()
+    await act(() => chat.state?.({ ...guiding, items: [{ ...steer, id: 'steer-echo', pending: false }] }))
+    expect(steerRow()).toBeNull()
+    expect(host.querySelector('[data-chat-entry="steer-echo"]')?.textContent).toContain(steer.text)
+
     await act(() => chat.state?.({
       items: [], loading: false, hasEarlier: false, sending: false, working: true, blocked: true,
       writable: true, error: null, notice: null,
@@ -1093,6 +1174,57 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
     await press('分支与回退')
     await press('从当前对话创建分支')
     expect(open).toHaveBeenCalledExactlyOnceWith({ targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'one', fork: true } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    open.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([false, true])('终端聊天从最近已完成回复继续到新分支（紧凑视图 %s）', async (compact) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'reply-actions', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'source' }, terminalChat: true,
+  }
+  const open = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
+    start: () => receive({
+      items: [
+        { kind: 'user', id: 'u1', text: '旧问题' }, { kind: 'agent', id: 'a1', text: '旧回复' },
+        { kind: 'user', id: 'u2', text: '问题' }, { kind: 'agent', id: 'a2', text: '最近完成的回复', model: 'claude-opus-5-5' },
+        { kind: 'user', id: 'u3', text: '新问题' }, { kind: 'agent', id: 'a3', text: '运行中的进度说明' },
+      ],
+      history: { hasUser: true, editable: new Set() }, loading: false, hasEarlier: false, sending: false,
+      working: true, blocked: false, writable: true, error: null, notice: null,
+    }),
+    dispose: vi.fn(),
+  }))
+  const openMenu = (id: string) => act(() => host.querySelector(`[data-chat-item="${id}"] button[aria-label="更多操作"]`)!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  const action = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((item) => item.textContent === '新建对话继续')
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="source" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={() => {}} compact={compact} />
+    </TooltipProvider>))
+    for (const id of ['a1', 'a3']) {
+      await openMenu(id)
+      expect(action()).toBeUndefined()
+      await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    }
+    await openMenu('a2')
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('回复模型：Opus 5.5')
+    await act(() => action()!.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'source', fork: true }, initialView: 'chat',
+    })
   } finally {
     await act(() => root.unmount())
     host.remove()

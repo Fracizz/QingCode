@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { closeTopSheet } from '../backStack'
 import { createGateway, setGateway } from '../client'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
@@ -42,8 +43,9 @@ const dialogMethods = {
 const originalDialog = Object.getOwnPropertyDescriptors(dialogPrototype)
 
 const sortButton = () => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!
-const sortDialog = () => host.querySelector<HTMLDialogElement>('dialog[aria-label="项目排序"]')
-const sortOption = (label: string) => [...sortDialog()!.querySelectorAll('button')].find((button) => button.textContent === label)
+const sortLabel = () => sortButton().getAttribute('aria-label')
+const sortMenu = () => host.querySelector<HTMLElement>('.qn-workspace-sort-menu[role="menu"]')
+const sortOption = (label: string) => [...sortMenu()!.querySelectorAll('button')].find((button) => button.textContent === label)
 const openProjectSort = () => act(() => sortButton().click())
 async function chooseProjectSort(label: string) {
   await openProjectSort()
@@ -95,12 +97,13 @@ describe('下拉刷新手势', () => {
     expect(host.querySelector('[role="status"]')).toBeNull()
   })
 
-  it('普通滚动、横滑、输入、弹层和取消的触摸不刷新', async () => {
+  it('普通滚动、横滑、输入、浮层和取消的触摸不刷新', async () => {
     const refresh = vi.fn().mockResolvedValue(undefined)
     await act(() => root.render(
       <PullToRefresh label="列表" className="qn-body" onRefresh={refresh}>
         <input type="search" />
         <dialog open><p>弹层内容</p></dialog>
+        <div role="menu"><button role="menuitem">菜单项</button></div>
       </PullToRefresh>,
     ))
     const main = host.querySelector('main')!
@@ -111,6 +114,7 @@ describe('下拉刷新手势', () => {
       pull(main, { ...start, clientY: 80 })
       pull(host.querySelector('input')!)
       pull(host.querySelector('dialog p')!)
+      pull(host.querySelector('[role="menuitem"]')!)
       touch(main, 'touchstart', start)
       expect(touch(main, 'touchmove', { ...start, clientX: 15 }).defaultPrevented).toBe(false)
       touch(main, 'touchmove', down)
@@ -342,7 +346,7 @@ it('对话页的项目标题和计数均在原地展开或收起，从项目页�
   expect(host.textContent).toContain('甲的测试对话')
 })
 
-it('排序入口有新顺序时点击直接应用，其余时候打开排序选择', async () => {
+it('排序入口始终打开菜单，可应用最新顺序、切回手动排序或下拉重排', async () => {
   const desktopId = 'recent-update-desktop'
   const connection: Connection = {
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
@@ -373,19 +377,22 @@ it('排序入口有新顺序时点击直接应用，其余时候打开排序选�
   const pending = () => sortButton().querySelector('.qn-workspace-sort-dot')
 
   await act(() => root.render(<WorkspaceHome />))
-  expect(sortButton().textContent).toBe('手动排序')
+  expect(sortLabel()).toBe('项目排序（手动排序）')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   await openProjectSort()
   expect(sortButton().getAttribute('aria-expanded')).toBe('true')
-  expect(sortOption('手动排序')?.getAttribute('aria-pressed')).toBe('true')
-  expect(sortOption('最近更新')?.getAttribute('aria-pressed')).toBe('false')
+  expect(sortOption('手动排序')?.getAttribute('aria-checked')).toBe('true')
+  expect(sortOption('最近更新')?.getAttribute('aria-checked')).toBe('false')
+  expect(document.activeElement).toBe(sortOption('手动排序'))
+  await act(() => sortOption('手动排序')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  expect(document.activeElement).toBe(sortOption('最近更新'))
   expect(sortOption('应用最新顺序')).toBeUndefined()
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   await act(() => sortOption('最近更新')!.click())
-  expect(sortDialog()).toBeNull()
+  expect(sortMenu()).toBeNull()
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
   expect(pending()).toBeNull()
-  expect(sortButton().textContent).toBe('最近更新')
+  expect(sortLabel()).toBe('项目排序（最近更新）')
 
   // 更新时间变动但项目相对位置不变，排序入口不显示提示点。
   await act(() => useWorkspace.setState(({ threads }) => ({
@@ -407,14 +414,14 @@ it('排序入口有新顺序时点击直接应用，其余时候打开排序选�
 
   const refreshed = rows.map((thread) => ({ ...thread, updatedAt: thread.id === '2' ? 1_000 : 4_000 })).reverse()
   await openProjectSort()
-  expect(sortOption('最近更新')?.getAttribute('aria-pressed')).toBe('true')
+  expect(sortOption('最近更新')?.getAttribute('aria-checked')).toBe('true')
   await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
-  await act(() => sortDialog()!.dispatchEvent(new Event('cancel', { cancelable: true })))
-  expect(sortDialog()).toBeNull()
-  expect(sortButton().textContent).toBe('最近更新')
-  expect(sortButton().getAttribute('aria-label')).toBe('应用最新顺序')
-  expect(sortButton().hasAttribute('aria-haspopup')).toBe(false)
+  await act(() => { expect(closeTopSheet()).toBe(true) })
+  expect(sortMenu()).toBeNull()
+  expect(document.activeElement).toBe(sortButton())
+  expect(sortLabel()).toBe('项目排序（最近更新，有新顺序）')
+  expect(sortButton().getAttribute('aria-haspopup')).toBe('menu')
   expect(pending()).not.toBeNull()
   await act(() => root.render(null))
   await act(() => root.render(<WorkspaceHome />))
@@ -423,10 +430,13 @@ it('排序入口有新顺序时点击直接应用，其余时候打开排序选�
 
   // 时间相同沿用手动顺序，应用新顺序后继续保持最近更新模式。
   loadProjects.mockClear()
-  await act(() => sortButton().click())
-  expect(sortDialog()).toBeNull()
+  await openProjectSort()
+  expect(sortOption('最近更新')?.getAttribute('aria-checked')).toBe('true')
+  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
+  await act(() => sortOption('应用最新顺序')!.click())
+  expect(sortMenu()).toBeNull()
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
-  expect(sortButton().textContent).toBe('最近更新')
+  expect(sortLabel()).toBe('项目排序（最近更新）')
   expect(pending()).toBeNull()
   expect(loadProjects).not.toHaveBeenCalled()
 
@@ -438,10 +448,8 @@ it('排序入口有新顺序时点击直接应用，其余时候打开排序选�
 
   await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
   expect(pending()).not.toBeNull()
-  await act(() => sortButton().click())
-  expect(sortDialog()).toBeNull()
   await chooseProjectSort('手动排序')
-  expect(sortButton().textContent).toBe('手动排序')
+  expect(sortLabel()).toBe('项目排序（手动排序）')
   expect(pending()).toBeNull()
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   expect(useWorkspace.getState().preferences[desktopId]).toBe(preferences)
@@ -503,8 +511,8 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
     expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(2)
     expect(dot()).not.toBeNull()
     expect(projectOrder()).toEqual(['本机会话', '远程会话'])
-    await act(() => sortButton().click())
-    expect(sortDialog()).toBeNull()
+    await chooseProjectSort('应用最新顺序')
+    expect(sortMenu()).toBeNull()
     expect(projectOrder()).toEqual(['远程会话', '本机会话'])
     expect(dot()).toBeNull()
   } finally {
@@ -548,25 +556,23 @@ it('工作台缓存写入失败时仍立即记住排序模式和顺序，冷启�
     await chooseProjectSort('最近更新')
     expect(order()).toEqual(['乙', '甲'])
     await restart(false)
-    expect(sortButton().textContent).toBe('最近更新')
+    expect(sortLabel()).toBe('项目排序（最近更新）')
     expect(order()).toEqual(['乙', '甲'])
     await act(() => root.render(<SessionSwitcher sidebar onClose={() => {}} />))
     expect(order()).toEqual(['乙', '甲'])
     await act(() => root.render(<WorkspaceHome />))
     await act(() => useWorkspace.setState({ threads: { [desktopId]: [{ ...rows[0]!, updatedAt: 500 }, rows[1]!] } }))
-    await act(() => sortButton().click())
+    await chooseProjectSort('应用最新顺序')
     await restart(true)
     expect(order()).toEqual(['甲', '乙'])
-    expect(sortButton().getAttribute('aria-label')).toBe('应用最新顺序')
-    await act(() => sortButton().click())
-    expect(sortDialog()).toBeNull()
+    expect(sortLabel()).toBe('项目排序（最近更新，有新顺序）')
     await chooseProjectSort('手动排序')
     await restart(false)
-    expect(sortButton().textContent).toBe('手动排序')
+    expect(sortLabel()).toBe('项目排序（手动排序）')
     expect(order()).toEqual(['甲', '乙'])
     await chooseProjectSort('最近更新')
     await act(() => useApp.setState({ connections: [{ ...connection, fp: 'replacement' }] }))
-    expect(sortButton().textContent).toBe('手动排序')
+    expect(sortLabel()).toBe('项目排序（手动排序）')
   } finally {
     stop()
     setGateway(null)

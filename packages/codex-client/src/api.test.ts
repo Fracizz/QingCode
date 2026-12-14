@@ -168,23 +168,24 @@ describe('codex api', () => {
 
   it('先读取最近一页，只有用户继续查看才请求早期轮次', async () => {
     const calls: Call[] = []
+    const turns = Array.from({ length: 40 }, (_, index) => ({ id: `turn-${index + 1}` }))
     const rpc = {
-      request: async (method: string, params: { cursor?: string }) => {
+      request: async (method: string, params: { cursor?: string; limit: number }) => {
         calls.push({ method, params })
         if (method === 'thread/resume') return { thread: { id: 'long', turns: [] }, turnsBackwardsCursor: 'latest' }
         return params.cursor === 'latest'
-          ? { data: [{ id: 'newest' }, { id: 'recent' }], nextCursor: 'older' }
-          : { data: [{ id: 'older' }, { id: 'first' }], nextCursor: null }
+          ? { data: turns.slice(-params.limit).reverse(), nextCursor: 'older' }
+          : { data: turns.slice(0, 8).reverse(), nextCursor: null }
       },
     } as unknown as CodexRpcLike
     const result = await openThreadHistory(rpc, 'long', 'resume')
-    expect(result.thread.turns.map(({ id }) => id)).toEqual(['recent', 'newest'])
+    expect(result.thread.turns).toEqual(turns.slice(8))
     expect(calls).toEqual([
       { method: 'thread/resume', params: { threadId: 'long', excludeTurns: true } },
-      { method: 'thread/turns/list', params: { threadId: 'long', cursor: 'latest', limit: 8, sortDirection: 'desc', itemsView: 'full' } },
+      { method: 'thread/turns/list', params: { threadId: 'long', cursor: 'latest', limit: 32, sortDirection: 'desc', itemsView: 'full' } },
     ])
     const earlier = await readThreadHistoryPage(rpc, 'long', result.earlier)
-    expect(earlier).toEqual({ turns: [{ id: 'first' }, { id: 'older' }], earlier: null })
+    expect(earlier).toEqual({ turns: turns.slice(0, 8), earlier: null })
     expect(calls.at(-1)).toMatchObject({ params: { cursor: 'older' } })
   })
 
@@ -231,7 +232,7 @@ describe('codex api', () => {
     } as unknown as CodexRpcLike
     const page = await readThreadHistoryPage(rpc, 'long', null)
     expect(page.turns).toMatchObject([{ id: 'huge', items: [{ id: 'middle' }, { id: 'last', completedAtMs: 1_796_000_000_000 }] }])
-    expect(calls.map(({ params }) => (params as { limit: number }).limit)).toEqual([8, 4, 2, 1, 1, 24])
+    expect(calls.map(({ params }) => (params as { limit: number }).limit)).toEqual([32, 16, 8, 4, 2, 1, 1, 24])
     const more = await readThreadHistoryPage(rpc, 'long', page.earlier)
     expect(more).toMatchObject({ turns: [{ items: [{ id: 'first' }] }], earlier: { turns: 'previous-turn' } })
     await expect(readThreadHistoryPage(rpc, 'long', more.earlier)).resolves.toEqual({ turns: [{ id: 'previous' }], earlier: null })

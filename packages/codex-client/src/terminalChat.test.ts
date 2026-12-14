@@ -65,6 +65,59 @@ it('后台创建聊天时先等可见再读，切换回来沿用当前记录和�
   chat.dispose()
 })
 
+it('重新挂载先恢复同一终端的记录，补读失效游标时替换缓存，旧回包不会改写新记录', async () => {
+  vi.useFakeTimers()
+  const binding = { termId: 't', sessionId: 's' }
+  const key = 'resume-history'
+  const user = { kind: 'user', id: 'first', text: '已有消息' } as const
+  const latestUser = { ...user, id: 'latest', text: '替换后的新记录' } as const
+  const read = vi.fn<TerminalChatRpc['read']>()
+  const input = vi.fn<TerminalChatRpc['input']>()
+  const publish = vi.fn<(state: TerminalChatState) => void>()
+  const page = { revision: '0', writable: true, entries: [user], before: 'older', after: 'end' }
+  read.mockResolvedValueOnce(page)
+  const first = createTerminalChat({ read, input }, () => lines(), publish, binding, key)
+  first.start()
+  await vi.advanceTimersByTimeAsync(0)
+  first.dispose()
+
+  let finishLate!: (page: TerminalChatReadResult) => void
+  read.mockReturnValueOnce(new Promise((resolve) => { finishLate = resolve }))
+  const reopening = createTerminalChat({ read, input }, () => lines(), publish, binding, key)
+  reopening.start()
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    loading: false, items: [expect.objectContaining(user)], hasEarlier: true, historyBefore: 'older', writable: false,
+  }))
+  expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ after: 'end' }))
+  expect(await reopening.send('等终端确认')).toBe(false)
+  expect(input).not.toHaveBeenCalled()
+  reopening.dispose()
+
+  read.mockResolvedValueOnce({ ...page, reset: true, before: undefined, after: 'new-end', entries: [latestUser] })
+  const current = createTerminalChat({ read, input }, () => lines(), publish, binding, key)
+  current.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    items: [expect.objectContaining(latestUser)], hasEarlier: false, writable: true,
+  }))
+  current.dispose()
+
+  finishLate({ ...page, reset: true, entries: [] })
+  await vi.advanceTimersByTimeAsync(0)
+  const other = createTerminalChat({ read, input }, () => lines(), publish, binding, 'another-target')
+  other.setVisible?.(false)
+  other.start()
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ items: [], loading: true }))
+  other.dispose()
+  const restored = createTerminalChat({ read, input }, () => lines(), publish, binding, key)
+  restored.setVisible?.(false)
+  restored.start()
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    items: [expect.objectContaining(latestUser)], loading: false, writable: false,
+  }))
+  restored.dispose()
+})
+
 it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不可输入和既有会话提示', async () => {
   vi.useFakeTimers()
   const { chat, page, state } = fixture(undefined, {
@@ -110,6 +163,29 @@ it('CLI 启动中尚无 Hook 时显示启动中而非到终端检查，就绪后
   expect(stuck.state()).toMatchObject({ starting: false })
   expect(stuck.state().notice).toContain('请到终端检查')
   stuck.chat.dispose()
+})
+
+it('新聊天先收到启动 Hook 时继续等待，PTY 画出输入框后立即确认就绪', async () => {
+  vi.useFakeTimers()
+  let parsed: (() => void) | undefined
+  const { chat, read, state, show } = fixture(undefined, {
+    entries: [], writable: true, revision: '0', status: { source: 'hook', state: 'idle' }, unavailable: true, newChat: true,
+  }, (listener) => { parsed = listener; return () => { parsed = undefined } })
+  show(null)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state()).toMatchObject({ starting: true, writable: false, notice: null })
+  expect(read).toHaveBeenCalledOnce()
+  parsed?.()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read).toHaveBeenCalledOnce()
+
+  show(lines())
+  parsed?.()
+  parsed?.()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(state()).toMatchObject({ starting: false, writable: true, notice: null })
+  chat.dispose()
 })
 
 it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', async () => {
@@ -283,6 +359,32 @@ describe('Claude 终端投递核对', () => {
     await vi.advanceTimersByTimeAsync(1500)
     expect(terminalChatItems(state().items, state().submission)).toMatchObject([{ id: user.id, text: user.text }])
     expect(state().submission).toBeUndefined()
+    chat.dispose()
+  })
+  it('分支首次写出转录早于提交 Hook 时，继承历史和新消息各显示一次', async () => {
+    vi.useFakeTimers()
+    const old = { ...user, id: 'inherited', text: '分支来源的消息' }
+    const { chat, page, state } = fixture(undefined, {
+      entries: [old], writable: true, revision: '0', after: 'inherited', inheritedHistory: true, deliveryCheck: false,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().items).toMatchObject([old])
+    page.entries = []
+    const sending = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    const submitted = page.submitted
+    expect(submitted).toBeDefined()
+    Object.assign(page, { submitted: undefined, after: 'branch', entries: [old, user], reset: true, deliveryCheck: true })
+    delete page.inheritedHistory
+    await vi.advanceTimersByTimeAsync(250)
+    expect(terminalChatItems(state().items, state().submission)).toMatchObject([old, user])
+    expect(state().delivery).toBe('sending')
+
+    Object.assign(page, { submitted, entries: [], reset: false })
+    await vi.advanceTimersByTimeAsync(350)
+    expect(await sending).toBe(true)
+    expect(state()).toMatchObject({ delivery: 'accepted', error: null, submission: undefined })
+    expect(state().items).toMatchObject([old, user])
     chat.dispose()
   })
   it('终端事件抢先到达也不吞掉回执，真实图片数决定可移除的前缀数量', async () => {
