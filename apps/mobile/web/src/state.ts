@@ -1,6 +1,6 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
 import { ELICITATION_METHOD, approvalResponse, chatUnavailableMessage, describeThreadError, isChatUnavailableError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
-import { isValidHost, normalizeFingerprint, parsePort } from './link'
+import { formatAddress, isValidHost, normalizeFingerprint, parseLanEndpoint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
 type JsonRecord = Record<string, unknown>
@@ -263,6 +263,7 @@ export function parseConnections(raw: string | null): Connection[] {
     const host = text(entry.host)
     const port = parsePort(entry.port)
     if (!id || !token || !fp || !isValidHost(host) || port === null) continue
+    const lan = parseLanEndpoint(entry.lan)
     connections.push({
       id,
       name: text(entry.name) || host,
@@ -273,6 +274,7 @@ export function parseConnections(raw: string | null): Connection[] {
       desktopName: text(entry.desktopName),
       createdAt: number(entry.createdAt, 0),
       ...(text(entry.pairingId) ? { pairingId: text(entry.pairingId) } : {}),
+      ...(lan ? { lan: formatAddress(lan.host, lan.port) } : {}),
     })
   }
   return connections

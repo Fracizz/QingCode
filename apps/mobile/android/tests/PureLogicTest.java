@@ -38,6 +38,7 @@ public final class PureLogicTest {
     check(Fingerprints.normalize("zz") == null, "reject invalid fp");
     check(Fingerprints.normalize(null) == null, "reject null fp");
     verifyPairingLinks();
+    verifyHubLogin();
     verifyDownloadInputs();
     verifyApkSigners();
     verifyReleaseUrls();
@@ -73,6 +74,36 @@ public final class PureLogicTest {
     check(NativeFileRules.pairingLink("qingcode-next://pair?v=1#fragment") == null, "rejects fragments");
     check(NativeFileRules.pairingLink("qingcode-next://pair") == null, "requires pairing fields");
     check(NativeFileRules.pairingLink("qingcode-next://pair?") == null, "rejects empty query");
+  }
+
+  private static void verifyHubLogin() throws BridgeException {
+    String host = "203.0.113.24";
+    String fingerprint = "a".repeat(64);
+    String key = "k".repeat(43);
+    String code = "qnhub://login?fp=" + fingerprint + "&host=" + host + "&key=" + key + "&port=16003";
+    HubLogin login = HubLogin.parse("\uFEFF  " + code + "\n");
+    check("203.0.113.24:16003".equals(login.endpoint()), "IP Hub login on shared port");
+    check(fingerprint.equals(login.fingerprint) && key.equals(login.key), "Hub credentials retained in native parser");
+    check("hub.example:16003".equals(HubLogin.parse(code.replace(host, "hub.example")).endpoint()), "DNS Hub login");
+    check("[::1]:16003".equals(HubLogin.parse(code.replace(host, "%5B%3A%3A1%5D")).endpoint()), "encoded IPv6 Hub login");
+    check("[::ffff:192.0.2.1]:16003".equals(HubLogin.parse(code.replace(host, "::ffff:192.0.2.1")).endpoint()),
+      "IPv4-mapped IPv6 Hub login");
+    check(login.endpoint().equals(HubLogin.parse(code.replace("port=16003", "port=%2016003%20")).endpoint()),
+      "port whitespace matches desktop URL params");
+    for (String invalid : new String[] {
+      code + "&host=other.example", code + "&debug=1", code + "#fragment", code.replace("qnhub", "https"),
+      code.replace(host, "203.0.113.256"), code.replace(host, "example.com%40127.0.0.1"),
+      code.replace(host, "example.com%2Fpath"), code.replace(host, key), code.replace(host, "127.0.0.1:16003"),
+      code.replace(host, "%20" + host), code.replace(host, "::ffff:192.00.2.1"),
+      code.replace("16003", "65536"), code.replace(fingerprint, "A".repeat(64)), code.replace(key, "abc")
+    }) {
+      try {
+        HubLogin.parse(invalid);
+        throw new AssertionError("accepted malformed Hub login");
+      } catch (BridgeException error) {
+        check("bad_request".equals(error.code) && !error.getMessage().contains(key), "Hub error omits credentials");
+      }
+    }
   }
 
   private static void verifyDownloadInputs() throws BridgeException {

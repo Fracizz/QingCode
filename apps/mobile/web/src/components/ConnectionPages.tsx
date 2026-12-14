@@ -1,9 +1,9 @@
 import { t } from '@qn/codex-client'
-import { Check, KeyRound, LogOut, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
+import { Check, KeyRound, LogOut, Network, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { callDevice, getGateway } from '../client'
-import { formatAddress, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
+import { formatConnectionAddress, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
 import { connectionName, pageName } from '../names'
 import { getWindowNativePort } from '../native'
 import { errorCode, friendlyError } from '../state'
@@ -12,6 +12,7 @@ import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
+import { HubConnections } from './HubConnections'
 import { MobileSettings } from './MobileSettings'
 import { PullToRefresh } from './PullToRefresh'
 import { Badge, Button, Card, Dialog, Field, Header, Loading, Note, SheetAction, StatusDot } from './ui'
@@ -54,6 +55,8 @@ export function ConnectionsPage() {
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [showHub, setShowHub] = useState(false)
+  const nativeHub = !browserBuild && Boolean(getWindowNativePort())
   const webRepair = browserBuild && activeId !== null && Boolean(needsRepair[activeId])
   useEffect(() => {
     if (!booting && connections.length) void refreshStatuses('reuse')
@@ -143,7 +146,7 @@ export function ConnectionsPage() {
                       </span>
                       <span className="qn-row-copy qn-connection-details">
                         <span className="qn-list-primary qn-clamp-2">{connectionName(conn.name)}</span>
-                        <span className="qn-subtitle qn-connection-address">{current ? t('当前电脑 · ') : ''}{formatAddress(conn.host, conn.port)}</span>
+                        <span className="qn-subtitle qn-connection-address">{current ? t('当前电脑 · ') : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
                         <span className="qn-connection-status">
                           <Badge tone={tone}>{label}</Badge>
                           {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
@@ -164,12 +167,16 @@ export function ConnectionsPage() {
             </Button>}
           </>
         )}
+        {nativeHub && !booting && <Button variant="ghost" className="qn-connection-add" aria-haspopup="dialog" onClick={() => setShowHub(true)}>
+          <Network size={17} aria-hidden />QingCode Hub
+        </Button>}
         {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>
+      {nativeHub && showHub && <HubConnections onClose={() => setShowHub(false)} />}
       {settings && <MobileSettings onClose={() => setSettings(false)} />}
       {selected && (
         <Dialog title={connectionName(selected.name)} onClose={() => setMenu(null)}>
-          <p className="mb-3 text-xs text-qn-muted">{formatAddress(selected.host, selected.port)}</p>
+          <p className="mb-3 text-xs text-qn-muted">{formatConnectionAddress(selected.host, selected.port)}</p>
           <div className="qn-sheet-actions">
             {!browserBuild && <>
               <SheetAction icon={Pencil} onClick={() => { setMenu(null); openEditForm(selected.id) }}>{t('编辑连接')}</SheetAction>
@@ -284,7 +291,7 @@ export function ConnectionFormPage() {
               <input className="qn-input" value={connectionName(form.draft.name)} placeholder={t('例如：工作电脑')}
                 onChange={(event) => updateDraft('name', event.target.value)} />
             </Field>
-            <p className="qn-subtitle qn-mono mb-1">{formatAddress(form.draft.host, Number(form.draft.port))}</p>
+            <p className="qn-subtitle qn-mono mb-1">{formatConnectionAddress(form.draft.host, Number(form.draft.port))}</p>
             <details className="qn-details" open={isEdit || undefined}>
               <summary>{t('地址、端口和证书指纹')}</summary>
               <Field label={t('主机')} hint={t('IPv4、IPv6 或域名，也可输入 host:port')}>

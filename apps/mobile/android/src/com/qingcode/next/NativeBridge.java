@@ -76,6 +76,9 @@ public final class NativeBridge {
     }
   };
 
+  // 按请求顺序读写同一份 Hub 登录，即使 WebView 在请求过程中重建也保持顺序。
+  private static final ExecutorService HUB_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
+
   private final Activity activity;
   private final Context appContext;
   private final Callback callback;
@@ -85,6 +88,7 @@ public final class NativeBridge {
   private final AppUpdates updates;
   private final SecureStorage storage;
   private final String storageError;
+  private final NativeHub hub;
   private final ExecutorService executor;
   private final ScheduledExecutorService watchdog;
   private final ConcurrentHashMap<String, EventStream> streams = new ConcurrentHashMap<>();
@@ -147,6 +151,7 @@ public final class NativeBridge {
     }
     this.storage = created;
     this.storageError = error;
+    this.hub = created == null ? null : new NativeHub(created);
     this.executor = Executors.newCachedThreadPool(THREAD_FACTORY);
     this.watchdog = Executors.newSingleThreadScheduledExecutor(THREAD_FACTORY);
     this.watchdog.scheduleAtFixedRate(new Runnable() {
@@ -189,8 +194,9 @@ public final class NativeBridge {
     }
     final JSONObject finalParams = params;
     final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
+    final boolean hubMethod = method.startsWith("hub.");
     try {
-      executor.execute(new Runnable() {
+      (hubMethod ? HUB_EXECUTOR : executor).execute(new Runnable() {
         @Override public void run() {
           try {
             if (dial != null) openEvents(requestId, finalParams, dial);
@@ -348,7 +354,20 @@ public final class NativeBridge {
     if ("updates.install".equals(method)) return updates.install(params);
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);
+    if (method.startsWith("hub.")) return dispatchHub(method, params);
     throw new BridgeException("unsupported", "不支持的原生方法");
+  }
+
+  private JSONObject dispatchHub(String method, JSONObject params) throws Exception {
+    if (hub == null) throw new BridgeException("storage", "无法从系统凭据存储读取已保存的 Hub 登录信息。");
+    switch (method) {
+      case "hub.login": return hub.login(params.opt("code"));
+      case "hub.status": return hub.status();
+      case "hub.logout": return hub.logout();
+      case "hub.devices": return hub.devices();
+      case "hub.revoke": return hub.revoke(params.opt("id"));
+      default: throw new BridgeException("unsupported", "不支持的原生方法");
+    }
   }
 
   /**

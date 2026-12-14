@@ -1887,4 +1887,53 @@ describe('手机网关 HTTPS 集成', () => {
       gateway?.setTerminalEnabled(false)
     }
   }, 20_000)
+
+  it('Hub 独立监听只接受原生 TLS，临时码轮换、超时和并发消费不影响局域网', async () => {
+    const current = gateway!
+    const hubPort = await current.openHubListener(certificate!)
+    const hub = (path: string, body?: unknown, token?: string) =>
+      requestJson(path, body === undefined ? 'GET' : 'POST', body, token, {}, undefined, hubPort)
+    const pair = (code: string) => hub('/pair', { code, deviceName: 'Hub' })
+    try {
+      expect(await current.openHubListener(certificate!)).toBe(hubPort)
+      expect(hubPort).not.toBe(port)
+      expect((await hub('/probe')).json()).toMatchObject({ fingerprint: certificate!.fingerprint })
+      current.setWebOrigin('https://qingcode.example.test')
+      current.configureWebHttp(true)
+      expect((await requestJson('/web/probe', 'GET', undefined, undefined,
+        { Host: 'qingcode.example.test' }, undefined, hubPort)).status).toBe(404)
+      await expect(requestJson('/web/', 'GET', undefined, undefined, {}, hubPort)).rejects.toThrow()
+      expect((await pair(PAIR_CODE)).status).toBe(401)
+      const expired = current.issueHubCode()
+      now += 300_000
+      expect((await pair(expired)).status).toBe(401)
+      const replaced = current.issueHubCode()
+      const code = current.issueHubCode()
+      expect(code).toMatch(/^[a-zA-Z0-9_-]{20}$/)
+      expect((await pair(replaced)).status).toBe(401)
+      expect((await requestJson('/pair', 'POST', { code })).status).toBe(401)
+      for (let i = 0; i < 9; i++) await pair('invalid')
+      expect((await pair('invalid')).status).toBe(429)
+      const results = await Promise.all([pair(code), pair(code)])
+      expect(results.map((item) => item.status).sort()).toEqual([200, 401])
+      const { token } = results.find((item) => item.status === 200)!.json() as { token: string }
+      const list = { method: 'targets.list', params: {} }
+      expect((await hub('/rpc', list, token)).status).toBe(200)
+      expect((await deviceStore.list()).find((item) => item.name === 'Hub')?.lastIp).toBe('hub')
+      expect((await requestJson('/rpc', 'POST', list, token)).status).toBe(200)
+      await current.stop()
+      expect((await hub('/rpc', list, token)).status).toBe(200)
+      const old = current.issueHubCode()
+      await current.closeHubListener()
+      expect(() => current.issueHubCode()).toThrow()
+      const newPort = await current.openHubListener(certificate!)
+      expect((await requestJson('/pair', 'POST', { code: old }, undefined, {}, undefined, newPort)).status).toBe(401)
+    } finally {
+      await current.closeHubListener()
+      current.setWebOrigin('')
+      current.configureWebHttp(false)
+      await current.start(port, certificate!)
+    }
+    expect((await requestJson('/probe', 'GET')).status).toBe(200)
+  })
 })

@@ -52,6 +52,13 @@ export function registerMobileMethods(router: BackendRouter): void {
   })
   router.register('mobile.regenerateCert', () => current.regenerateCert())
 
-  startup = ready.then(() => current.start()).catch(() => undefined)
-  void startup
+  const currentStartup = ready.then(() => current.start()).catch(() => undefined)
+  startup = currentStartup
+  router.register('mobile.hubStatus', () => currentStartup.then(() => ({ ...current.hub.status(), web: current.hubWeb() ?? undefined })))
+  router.register('mobile.hubLogin', (params) => currentStartup.then(() => current.hub.login(params?.code)))
+  router.register('mobile.hubDevices', () => currentStartup.then(() => current.hub.devices()))
+  router.register('mobile.hubSetEnabled', (params) => currentStartup.then(() => current.hub.setEnabled(params?.enabled)))
+  router.register('mobile.hubRevoke', (params) => currentStartup.then(() => current.hub.revoke(params?.id)))
+  router.register('mobile.hubLogout', () => currentStartup.then(() => current.hub.logout()))
+  router.register('mobile.hubPairingInfo', () => currentStartup.then(() => current.getHubPairingInfo()))
 }

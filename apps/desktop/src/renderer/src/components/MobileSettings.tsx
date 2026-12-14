@@ -18,6 +18,8 @@ import {
 import { useMobile } from '../store/mobile'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
+import { ConnectionQr } from './ConnectionQr'
+import { HubSettings } from './HubSettings'
 import { Select, TabsContent, TabsList, TabsRoot, TabsTrigger } from './primitives'
 import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
@@ -30,15 +32,6 @@ function Section({ title, action, children }: { title: ReactNode; action?: React
       </div>
       {children}
     </section>
-  )
-}
-
-function ConnectionQr({ label, rows }: { label: string; rows: string[] }) {
-  return (
-    <svg role="img" aria-label={label} viewBox={`-4 -4 ${rows.length + 8} ${rows.length + 8}`}
-      className="h-52 w-52 bg-white" shapeRendering="crispEdges">
-      <path fill="#000" d={rows.map((row, y) => Array.from(row, (module, x) => module === '1' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} />
-    </svg>
   )
 }
 
@@ -188,7 +181,7 @@ export function MobileSettings() {
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-qn-inset px-3 py-2">
         <Smartphone size={16} className="shrink-0 text-qn-accent" />
-        <span className="text-ui">{t('手机网关')}</span>
+        <span className="text-ui">{t('手机直连网关')}</span>
         <Badge tone={status.tone}>{status.label}</Badge>
         <span className="font-mono text-ui-sm text-qn-muted">0.0.0.0:{settings?.port ?? 38500}</span>
         <span className="min-w-0 flex-1" />
@@ -216,11 +209,12 @@ export function MobileSettings() {
             <TabsTrigger value="addresses">{t('连接地址')}</TabsTrigger>
             <TabsTrigger value="devices">{t('已配对设备（{count}）', { count: devices.length })}</TabsTrigger>
             <TabsTrigger value="security">{t('安全')}</TabsTrigger>
+            <TabsTrigger value="hub">QingCode Hub</TabsTrigger>
           </TabsList>
 
           <TabsContent value="settings" className="space-y-4">
             <Checkbox checked={draft?.enabled ?? false} onChange={(value) => patch({ enabled: value })}>
-              {t('启用手机连接（关闭后手机无法连接这台电脑）')}
+              {t('启用手机直连（局域网或手动转发）')}
             </Checkbox>
             <Checkbox checked={draft?.terminalEnabled ?? false} onChange={(value) => patch({ terminalEnabled: value })}>
               {t('允许本人已配对的手机在项目中打开终端')}
@@ -237,7 +231,7 @@ export function MobileSettings() {
                   />
                 )}
               </FormField>
-              <FormField label={t('配对密码')} hint={t('6–20 位、区分大小写；用本机系统加密保存，不会写进日志。')} error={passwordError}>
+              <FormField label={t('直连配对密码')} hint={t('6–20 位、区分大小写；用本机系统加密保存，不会写进日志。')} error={passwordError}>
                 {(control) => (
                   <div className="flex gap-1.5">
                     <input
@@ -504,15 +498,20 @@ export function MobileSettings() {
               )}
             </Section>
           </TabsContent>
+          <TabsContent value="hub">
+            {tab === 'hub' && <HubSettings />}
+          </TabsContent>
         </TabsRoot>
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-qn-border pt-4">
-          <span className="text-ui-sm text-qn-muted" role="status">
-            {dirty ? t('有未保存的修改') : t('电脑需保持运行，手机才能连接。')}
-          </span>
-          <button className="qn-button shrink-0" type="submit" disabled={!draft || busy !== null}>
-            {t('保存设置')}
-          </button>
-        </div>
+        {tab !== 'hub' && (
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-qn-border pt-4">
+            <span className="text-ui-sm text-qn-muted" role="status">
+              {dirty ? t('有未保存的修改') : t('电脑需保持运行，手机才能连接。')}
+            </span>
+            <button className="qn-button shrink-0" type="submit" disabled={!draft || busy !== null}>
+              {t('保存设置')}
+            </button>
+          </div>
+        )}
       </form>
     </div>
   )

@@ -1,0 +1,194 @@
+import { getLocale, t } from '@qn/codex-client'
+import { RefreshCw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { callDevice } from '../client'
+import { formatConnectionAddress, normalizeFingerprint } from '../link'
+import { connectionName } from '../names'
+import { friendlyError } from '../state'
+import { useApp } from '../store'
+import type { Connection } from '../types'
+import { formatBytes } from '../viewer'
+import { Badge, Button, Card, Dialog, Field, Loading, Note } from './ui'
+
+type HubStatus = { endpoint?: string }
+type HubDevice = {
+  id: string
+  name: string
+  host: string
+  port: number
+  fingerprint: string
+  online: boolean
+  lastSeenAt: number
+  bytes: number
+  user?: string
+}
+
+function pairedConnection(device: HubDevice, connections: Connection[]): Connection | undefined {
+  const fingerprint = normalizeFingerprint(device.fingerprint)
+  if (!fingerprint) return undefined
+  const matches = connections.filter((connection) => normalizeFingerprint(connection.fp) === fingerprint)
+  return matches.find(({ host, port }) => host === device.host && port === device.port) ?? matches[0]
+}
+
+export function HubConnections({ onClose }: { onClose: () => void }) {
+  const connections = useApp((s) => s.connections)
+  const activate = useApp((s) => s.activate)
+  const openAddForm = useApp((s) => s.openAddForm)
+  const [status, setStatus] = useState<HubStatus | null>(null)
+  const [devices, setDevices] = useState<HubDevice[] | null>(null)
+  const [code, setCode] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [refreshId, setRefreshId] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
+
+  useEffect(() => {
+    let disposed = false
+    async function load() {
+      try {
+        const next = await callDevice<HubStatus>('hub.status', {})
+        if (disposed) return
+        setStatus(next)
+        const list = next.endpoint ? (await callDevice<{ devices: HubDevice[] }>('hub.devices', {})).devices : null
+        if (!disposed) setDevices(list)
+      } catch (err) {
+        if (!disposed) setError(friendlyError(err, t('读取 Hub 设备失败。')))
+      } finally {
+        if (!disposed) setLoading(false)
+      }
+    }
+    void load()
+    return () => { disposed = true }
+  }, [refreshId])
+
+  const pending = loading || busy
+
+  function refresh() {
+    setError(null)
+    setLoading(true)
+    setRefreshId((id) => id + 1)
+  }
+
+  async function perform(action: () => Promise<void>, fallback: string) {
+    if (pending) return
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+    } catch (err) {
+      setError(friendlyError(err, fallback))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function login() {
+    if (!code.trim()) return
+    void perform(async () => {
+      setStatus(await callDevice<HubStatus>('hub.login', { code: code.trim() }))
+      setCode('')
+      refresh()
+    }, t('登录失败'))
+  }
+
+  function logout() {
+    void perform(async () => {
+      setStatus(await callDevice<HubStatus>('hub.logout', {}))
+      setDevices(null)
+      setConfirmRevoke(null)
+    }, t('退出登录失败'))
+  }
+
+  function revoke(id: string) {
+    void perform(async () => {
+      await callDevice('hub.revoke', { id })
+      setDevices((list) => list?.filter((item) => item.id !== id) ?? null)
+      setConfirmRevoke(null)
+    }, t('撤销 Hub 共享失败。'))
+  }
+
+  return (
+    <Dialog title="QingCode Hub" onClose={onClose}>
+      <div className="space-y-3" aria-busy={pending}>
+        {error && <div role="alert"><Note message={error} tone="error" onClose={() => setError(null)} /></div>}
+        {loading && !status && <Loading text={t('正在读取 Hub 状态…')} />}
+        {!loading && !status && <Button onClick={refresh}>{t('刷新')}</Button>}
+        {status && !status.endpoint && (
+          <form onSubmit={(event) => { event.preventDefault(); login() }}>
+            <Field label={t('Hub 登录码')} hint={t('粘贴自托管 QingCode Hub 提供的登录码。')}>
+              <input className="qn-input qn-mono" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off"
+                spellCheck={false} placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={pending}
+                onChange={(event) => setCode(event.target.value)} />
+            </Field>
+            <Button type="submit" variant="primary" className="w-full" disabled={pending || !code.trim()}>
+              {busy ? t('正在登录…') : t('登录')}
+            </Button>
+          </form>
+        )}
+        {status?.endpoint && (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="qn-mono min-w-0 flex-1 break-all text-qn-muted">{status.endpoint}</span>
+              <Button disabled={pending} onClick={logout}>{t('退出登录')}</Button>
+            </div>
+            <section aria-label={t('Hub 设备')}>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="qn-label">{t('Hub 设备')}</h3>
+                <Button variant="ghost" className="qn-header-icon" aria-label={t('刷新 Hub 设备')} disabled={pending} onClick={refresh}>
+                  <RefreshCw size={18} aria-hidden />
+                </Button>
+              </div>
+              {loading && !devices && <Loading text={t('正在读取 Hub 设备…')} />}
+              {devices?.length === 0 && <p className="text-sm text-qn-muted">{t('此 Hub 账号还没有注册电脑。')}</p>}
+              {!!devices?.length && <ul className="space-y-2">
+                {devices.map((device) => {
+                  const name = connectionName(device.name)
+                  const connection = pairedConnection(device, connections)
+                  return (
+                    <li key={device.id}>
+                      <Card>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 break-words">
+                            <h4 className="font-medium">{name}</h4>
+                            <p className="qn-mono break-all text-xs text-qn-muted">{formatConnectionAddress(device.host, device.port)}</p>
+                            {device.user && <p className="text-xs text-qn-muted">@{device.user}</p>}
+                            <p className="mt-1 text-xs text-qn-muted">{t('已传输 {size}', { size: formatBytes(device.bytes) })}</p>
+                            {device.lastSeenAt > 0 && <p className="text-xs text-qn-muted">{t('最近在线 {time}', {
+                              time: new Date(device.lastSeenAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN'),
+                            })}</p>}
+                          </div>
+                          <Badge tone={device.online ? 'ok' : 'muted'}>{device.online ? t('在线') : t('离线')}</Badge>
+                        </div>
+                        {!connection && <p className="mt-3 text-sm text-qn-muted">{t('请在这台电脑的 Hub 设置生成一次性配对二维码，然后扫码导入。')}</p>}
+                        {confirmRevoke === device.id ? (
+                          <div className="mt-3 space-y-2">
+                            <p className="text-sm text-qn-muted">{t('撤销后会断开通过 Hub 访问这台电脑的连接。')}</p>
+                            <div className="flex flex-wrap gap-2">
+                              <Button disabled={pending} onClick={() => setConfirmRevoke(null)}>{t('取消')}</Button>
+                              <Button variant="danger" disabled={pending} onClick={() => revoke(device.id)}>{t('确认撤销')}</Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button disabled={pending} onClick={() => {
+                              onClose()
+                              if (connection) void activate(connection.id, 'targets')
+                              else openAddForm()
+                            }}>{connection ? t('连接 {name}', { name }) : t('扫码或手动添加')}</Button>
+                            <Button variant="ghost" className="text-qn-danger" disabled={pending}
+                              aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(device.id)}>{t('撤销')}</Button>
+                          </div>
+                        )}
+                      </Card>
+                    </li>
+                  )
+                })}
+              </ul>}
+            </section>
+          </>
+        )}
+      </div>
+    </Dialog>
+  )
+}

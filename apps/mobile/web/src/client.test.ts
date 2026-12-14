@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createGateway, GatewayClient, setGateway, unwrapRpcResult } from './client'
+import { createGateway, deviceConnectionParams, GatewayClient, setGateway, unwrapRpcResult } from './client'
 import { copyWithFeedback } from './clipboard'
 import { NativeRequestError } from './native'
 import { clearToasts, useToasts } from './toast'
@@ -18,6 +18,9 @@ const CONN: Connection = {
   desktopName: 'PC',
   createdAt: 0,
 }
+
+const LAN_CONN = { ...CONN, lan: '192.168.1.23:38500' }
+const LAN = { host: '192.168.1.23', port: 38500 }
 
 describe('unwrapRpcResult', () => {
   it('裸结果原样返回，{ok,result} 信封再解一层，错误信封抛错', () => {
@@ -205,6 +208,91 @@ describe('GatewayClient', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('配对用公网地址，重连选中局域网后 RPC 和下载跟随，写入失败不重发', async () => {
+    const call = vi.fn(async (method: string, _params: unknown, _timeoutMs?: number) => {
+      if (method === 'probe') return { fingerprint: CONN.fp }
+      if (method === 'pair') return { token: CONN.token }
+      if (method === 'events.open') return 'lan-stream'
+      if (method === 'rpc') throw new NativeRequestError('连接中断', 'network')
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+
+    await gateway.pair({ ...LAN_CONN, code: 'pair-code' }, 'Android')
+    expect(call.mock.calls.map(([, params]) => params)).toEqual([
+      { host: CONN.host, port: CONN.port },
+      expect.objectContaining({ host: CONN.host, code: 'pair-code' }),
+    ])
+    call.mockClear()
+    const stream = gateway.openEvents(LAN_CONN)
+    const send = gateway.rpc(LAN_CONN, 'codex.send', { msg: { id: 1 } })
+    await expect(stream).resolves.toBe('lan-stream')
+    await expect(send).rejects.toMatchObject({ code: 'network' })
+    setGateway(gateway)
+    try {
+      await expect(deviceConnectionParams(LAN_CONN)).resolves.toEqual({ ...LAN, fp: CONN.fp, token: CONN.token })
+    } finally {
+      setGateway(null)
+    }
+    expect(call.mock.calls).toEqual([
+      ['probe', LAN, 800],
+      ['events.open', { ...LAN, fp: CONN.fp, token: CONN.token }],
+      ['rpc', { ...LAN, fp: CONN.fp, token: CONN.token, method: 'codex.send', params: { msg: { id: 1 } } }],
+    ])
+    expect(LAN_CONN).toMatchObject({ host: CONN.host, port: CONN.port })
+  })
+
+  it.each(['timeout', 'network', 'fingerprint'])('局域网探测遇到 %s 时仅向公网主地址发送令牌', async (failure) => {
+    const call = vi.fn(async (method: string, params: { host: string }) => {
+      if (method === 'probe') {
+        if (params.host !== LAN.host) return { fingerprint: CONN.fp }
+        if (failure === 'fingerprint') return { fingerprint: 'aa'.repeat(32) }
+        throw new NativeRequestError('局域网不可达', failure)
+      }
+      if (method === 'events.open') return 'public-stream'
+      if (method === 'rpc') return []
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+
+    await expect(Promise.all([gateway.openEvents(LAN_CONN), gateway.rpc(LAN_CONN, 'targets.list')]))
+      .resolves.toEqual(['public-stream', []])
+    expect(call.mock.calls.map(([method, params]) => [method, params.host])).toEqual([
+      ['probe', LAN.host], ['probe', CONN.host], ['events.open', CONN.host], ['rpc', CONN.host],
+    ])
+    expect(call.mock.calls[0]?.[1]).toEqual(LAN)
+  })
+
+  it.each(['network', 'fingerprint', 'unauthorized'])('局域网事件流拨号失败 %s 按错误类型处理', async (failure) => {
+    const call = vi.fn(async (method: string, params: { host: string }) => {
+      if (method === 'probe') return { fingerprint: CONN.fp }
+      if (method === 'events.open') {
+        if (params.host === LAN.host) throw new NativeRequestError('建立事件流失败', failure)
+        return 'public-stream'
+      }
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    const opened = gateway.openEvents(LAN_CONN)
+    if (failure === 'unauthorized') {
+      await expect(opened).rejects.toMatchObject({ code: failure })
+      expect(call.mock.calls.map(([, params]) => params.host)).toEqual([LAN.host, LAN.host])
+    } else {
+      await expect(opened).resolves.toBe('public-stream')
+      expect(call.mock.calls.map(([, params]) => params.host)).toEqual([LAN.host, LAN.host, CONN.host, CONN.host])
+    }
+  })
+
+  it('换网后忽略上一次探测的迟到结果', async () => {
+    const call = vi.fn(async (_method: string, _params: unknown, _timeoutMs?: number) => ({ fingerprint: CONN.fp }))
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    const controller = new AbortController()
+    const opened = gateway.openEvents(LAN_CONN, controller.signal)
+    controller.abort()
+    await expect(opened).rejects.toMatchObject({ name: 'AbortError' })
+    expect(call.mock.calls).toEqual([['probe', LAN, 800]])
   })
 })
 

@@ -13,7 +13,19 @@ export class HttpGatewayError extends Error {
   }
 }
 
+// 仅由专用监听器标记，忽略客户端提供的转发头。避免把隧道流量记为本机访问。
+const hubRequests = new WeakSet<IncomingMessage>()
+
+export function markHubRequest(req: IncomingMessage): void {
+  hubRequests.add(req)
+}
+
+export function isHubRequest(req: IncomingMessage): boolean {
+  return hubRequests.has(req)
+}
+
 export function clientIp(req: IncomingMessage): string {
+  if (hubRequests.has(req)) return 'hub'
   return req.socket.remoteAddress || 'unknown'
 }
 

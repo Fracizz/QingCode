@@ -189,6 +189,28 @@ export type MobileDevice = {
 export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }
 export type MobileRegenerateResult = { fingerprint: string }
+export type HubDevice = {
+  user?: string
+  id: string
+  name: string
+  host: string
+  port: number
+  fingerprint: string
+  online: boolean
+  lastSeenAt: number
+  bytes: number
+}
+export type HubWebStatus = { origin: string; certFile: string; keyFile: string; ready: boolean }
+export type HubStatus = {
+  web?: HubWebStatus
+  endpoint?: string
+  deviceId?: string
+  address?: string
+  enabled: boolean
+  connection: 'disabled' | 'connecting' | 'online' | 'offline' | 'revoked'
+  error?: string
+}
+export type HubPairingInfo = MobileConnectionInfo & { rows: string[] }
 
 // 明文只存在于内存与 safeStorage 密文之间，禁止写入日志或普通 JSON。
 export type SavedSecret = {
@@ -419,6 +441,13 @@ export interface BackendMethods {
   'mobile.devices': { params: void; result: MobileDevice[] }
   'mobile.revokeDevice': { params: { id: string }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }
+  'mobile.hubStatus': { params: void; result: HubStatus }
+  'mobile.hubLogin': { params: { code: string }; result: HubStatus }
+  'mobile.hubDevices': { params: void; result: HubDevice[] }
+  'mobile.hubSetEnabled': { params: { enabled: boolean }; result: HubStatus }
+  'mobile.hubRevoke': { params: { id: string }; result: HubStatus }
+  'mobile.hubLogout': { params: void; result: HubStatus }
+  'mobile.hubPairingInfo': { params: void; result: HubPairingInfo }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
   'app.info': { params: void; result: AppInfo }

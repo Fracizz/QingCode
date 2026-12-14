@@ -360,6 +360,35 @@ describe('模拟网关全链路', () => {
     }
   })
 
+  it('导入局域网候选后保留公网主地址，手工改地址仍沿用现有授权', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const before = new Set(state().connections.map(({ id }) => id))
+    const pairing = { host: 'hub.example.com', port: 9101, lan: '10.20.30.40:38500', name: 'Hub 电脑', fp: MOCK_FP, code: 'mock1234' }
+    const pair = vi.spyOn(gateway, 'pair')
+    try {
+      state().openAddForm()
+      state().setFormPaste(buildConnectionInfo(pairing).text)
+      state().parsePaste()
+      await state().pairAndSave()
+      const conn = state().connections.find(({ id }) => !before.has(id))!
+      expect(conn).toMatchObject({ host: pairing.host, port: pairing.port, lan: pairing.lan })
+      expect(parseConnections(await gateway.storageGet('connections'))).toContainEqual(conn)
+
+      state().openEditForm(conn.id)
+      state().updateDraft('port', '9102')
+      await state().saveEdit()
+      const updated = state().connections.find(({ id }) => id === conn.id)
+      expect(updated).toMatchObject({ host: pairing.host, port: 9102, token: conn.token })
+      expect(updated).not.toHaveProperty('lan')
+      expect(pair).toHaveBeenCalledTimes(1)
+    } finally {
+      pair.mockRestore()
+      for (const { id } of state().connections) if (!before.has(id)) await state().removeConnection(id)
+    }
+  })
+
   it('从剪贴板导入到流式回复都能走通', async () => {
     let port!: MockNativePort
     const gateway = createGateway((hub) => port = new MockNativePort(hub))

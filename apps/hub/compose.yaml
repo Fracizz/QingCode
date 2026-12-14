@@ -1,0 +1,19 @@
+services:
+  hub:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - -host
+      - ${HUB_HOST:?Set HUB_HOST to the public IP}
+      - -listen
+      - :16003
+      - -data
+      - /data
+    ports:
+      - "16003:16003"
+    volumes:
+      - ./hub-data:/data

@@ -5,6 +5,7 @@ export type PairingInfo = {
   fp: string
   name: string
   code: string
+  lan?: string
 }
 
 export type ConnectionInfo = { text: string; link: string }
@@ -15,6 +16,7 @@ export type PairingDraft = {
   port: number
   fp: string
   code: string
+  lan?: string
 }
 
 export const PAIR_SCHEME = 'qingcode-next://pair'
@@ -40,6 +42,19 @@ export function parsePort(raw: unknown): number | null {
   if (!/^\d{1,5}$/.test(text)) return null
   const port = Number(text)
   return port >= 1 && port <= 65535 ? port : null
+}
+
+/** LAN 提示限 RFC 1918 IPv4 字面地址，避免 DNS 和非标准数字写法。 */
+export function parseLanEndpoint(value: unknown): { host: string; port: number } | null {
+  if (typeof value !== 'string' || value !== value.trim()) return null
+  const match = /^((?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}):(\d{1,5})$/.exec(value)
+  if (!match) return null
+  const host = match[1]!
+  const octets = host.split('.').map(Number)
+  const [first, second] = octets as [number, number, number, number]
+  const isPrivate = first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
+  const port = parsePort(match[2])
+  return isPrivate && octets.every((octet) => octet <= 255) && port !== null ? { host, port } : null
 }
 
 function isIpv6(host: string): boolean {
@@ -81,6 +96,12 @@ export function formatAddress(host: string, port?: number | null): string {
   return `${value}${suffix}`
 }
 
+/** Hub 的保留主机名用于路由，界面显示实际拨号地址。 */
+export function formatConnectionAddress(host: string, port: number): string {
+  const hubIp = /^[0-9a-f]{32}\.(\d{1,3}(?:\.\d{1,3}){3})\.qnhub\.invalid$/i.exec(host)?.[1]
+  return formatAddress(hubIp && isValidHost(hubIp) ? hubIp : host, port)
+}
+
 /** 用户手动改地址时接受 "host:port" 或单独 host；port 为 null 表示沿用旧端口。 */
 export function parseAddress(raw: string): { host: string; port: number | null } | null {
   const text = raw.trim()
@@ -112,6 +133,7 @@ function encodeParam(value: string): string {
 }
 
 export function buildPairingLink(info: PairingInfo): string {
+  const lan = parseLanEndpoint(info.lan)
   const query = [
     'v=1',
     `host=${encodeParam(info.host.trim())}`,
@@ -119,6 +141,7 @@ export function buildPairingLink(info: PairingInfo): string {
     `fp=${encodeParam(normalizeFingerprint(info.fp) ?? info.fp.trim())}`,
     `name=${encodeParam(info.name.trim())}`,
     `code=${encodeParam(info.code)}`,
+    ...(lan ? [`lan=${encodeParam(formatAddress(lan.host, lan.port))}`] : []),
   ].join('&')
   return `${PAIR_SCHEME}?${query}`
 }
@@ -156,7 +179,9 @@ function parseCandidate(link: string): PairingInfo | null {
   const code = params.get('code')?.trim() ?? ''
   if (!code || code.length > 128 || /[\u0000-\u001f\u007f]/.test(code)) return null
   const name = params.get('name')?.trim() || '未命名电脑' // i18n-ignore: 默认名按原文保存，展示时翻译
-  return { host, port, fp, name, code }
+  const hints = params.getAll('lan')
+  const lan = version === '1' && hints.length === 1 ? parseLanEndpoint(hints[0]) : null
+  return { host, port, fp, name, code, ...(lan ? { lan: formatAddress(lan.host, lan.port) } : {}) }
 }
 
 /** 从聊天软件转发的任意文本里提取第一条连接信息；链接之后的文字不能污染字段。 */
@@ -184,5 +209,6 @@ export function isValidPairingCode(code: string): boolean {
 }
 
 export function draftFromInfo(info: PairingInfo): PairingDraft {
-  return { name: info.name, host: info.host, port: info.port, fp: info.fp, code: info.code }
+  const { name, host, port, fp, code, lan } = info
+  return { name, host, port, fp, code, ...(lan ? { lan } : {}) }
 }

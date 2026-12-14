@@ -179,9 +179,18 @@ See [Scheduled tasks](docs/scheduled-tasks.md) (Chinese) for the detailed rules.
 
 ## Mobile (Android)
 
-### Pairing
+### Connect through a self-hosted Hub
 
-1. On the computer, open **Settings → Mobile**, enable mobile access, set a pairing password of 6–20 characters with no whitespace, and save.
+1. Follow the [Hub deployment guide](apps/hub/README.md) to set up a public server and issue a personal login code.
+2. Paste the login code in **Settings → Mobile → QingCode Hub** on your computer. Sign in and enable sharing. Direct access can stay off.
+3. Generate pairing information and scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, sign in with your personal Hub login code on the connections page. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
+4. For Safari, install the web certificate on the computer first. Scan the web address QR code with the camera, then import the one-time pairing information on the page.
+
+Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, remove it under **Paired devices**.
+
+### Pair directly
+
+1. On the computer, open **Settings → Mobile**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
 2. Install QingCode on the phone (Android 8.0 or later), choose **Scan QR code**, and scan the pairing QR code on the computer. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 

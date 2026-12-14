@@ -22,6 +22,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class SecureStorage {
   private static final String PREFS_NAME = "qingcode_next_native";
   private static final String VALUE_PREFIX = "enc_";
+  private static final String HUB_LOGIN = "native_hub_login_v1";
   private static final String KEY_ALIAS = "qingcode_next_storage_key";
   private static final String PROVIDER = "AndroidKeyStore";
   private static final String TRANSFORMATION = "AES/GCM/NoPadding";
@@ -87,6 +88,19 @@ final class SecureStorage {
     } else {
       editor.putString(VALUE_PREFIX + key, encrypt(value, null));
     }
+    if (!editor.commit()) throw new IOException("本地存储写入失败");
+  }
+
+  String getHubLogin() throws Exception {
+    // 只在原生管理层读取，以独立的存储键和认证上下文与 storage.* 隔离。
+    String stored = preferences.getString(HUB_LOGIN, null);
+    return stored == null ? null : decrypt(stored, HUB_LOGIN);
+  }
+
+  void setHubLogin(String value) throws Exception {
+    SharedPreferences.Editor editor = preferences.edit();
+    if (value == null) editor.remove(HUB_LOGIN);
+    else editor.putString(HUB_LOGIN, encrypt(value, HUB_LOGIN));
     if (!editor.commit()) throw new IOException("本地存储写入失败");
   }
 

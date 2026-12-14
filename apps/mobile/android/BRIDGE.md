@@ -48,6 +48,11 @@
 | `rpc` | `{host, port?, fp, token, method, params?, agent?}` | 透传电脑网关 `/rpc` 的 `result`；`token` 只放 `Authorization` 头。同时带本 WebView 的 `X-QingCode-Event-Client` 编号 |
 | `events.open` | `{host, port?, fp, token}` | 字符串 stream id，例如 `"s1"`。成功回包先于该流的事件或断开回调。请求带与 `rpc` 相同的 `X-QingCode-Event-Client` 编号，网关只向这条流补发 `codex.attach` 回放；后台连接服务的流不带编号 |
 | `events.close` | `{stream}` | `{closed:true}`；`stream` 也接受 `{stream:"s1"}` |
+| `hub.login` | `{code}` | `{endpoint}`；先通过证书指纹和设备列表检查登录码，再保存到本机 |
+| `hub.status` | `{}` | `{endpoint?}`；读取本机保存的登录状态 |
+| `hub.logout` | `{}` | `{}`；清除本机保存的登录信息 |
+| `hub.devices` | `{}` | `{devices:[{id,name,host,port,fingerprint,online,lastSeenAt,bytes,user?}]}`；列出当前 Hub 账号可管理的电脑 |
+| `hub.revoke` | `{id}` | `{ok:true}`；撤销 Hub 中的设备注册 |
 | `background.get` | `{}` | 本机后台保持连接开关，默认 `true` |
 | `background.set` | `{enabled}` | 保存并返回开关值 |
 | `background.connection` | `{active}` | 同步当前是否有选中的电脑，返回 `active`。开关开启且有电脑时，由前台 Activity 启动连接服务。 |
@@ -75,6 +80,8 @@
 `port` 缺省为 38500；`host` 支持域名、IPv4、裸 IPv6 或 `[IPv6]`（不支持 IPv6 zone id），也可内嵌端口；同时提供 `port` 参数时以该参数为准。`fp` 接受 64 位十六进制，可带冒号、大小写；`SHA256:` base64 形式不接受。HTTPS 的 `HostnameVerifier` 一律放行，身份只由证书指纹保证，以兼容 frp / IP / 域名。连接超时 8 秒；普通 JSON 请求读超时 30 秒；events 使用同一读超时，另外由 20 秒心跳与 60 秒无数据看门狗检查。已交给 WebView 但页面未执行完的回调超过约 24M 字符时，原生层丢弃该流后续的帧并断开，页面重连后按游标补齐。开启后台连接时，界面事件流断开后前台服务可按相同的证书指纹在后台重拨。返回前台后界面重新接入并补齐事件。关闭开关后，Activity 切后台会关闭原生事件流。
 
 `storage.*` 的值用 Android Keystore AES/GCM 密钥加密后存 SharedPreferences；`token` 不会写入日志、URL 或错误正文。
+
+Hub 登录信息使用原生专属的加密存储，登录、状态和退出只返回管理端点。设备管理的原生请求固定为 `GET /v1/devices` 和 `POST /v1/revoke`，账号密钥只经通过指纹校验的 HTTPS 请求头发送。要建立手机对话连接，仍需使用电脑生成的配对信息。
 
 系统选择器可等待最多五分钟。图片仅访问系统选择器返回的内容 URI。更新服务器使用系统 HTTPS 证书验证，地址由用户配置，重定向会提示填写直达地址。授权安装前会打开 Android 对应设置，用户返回后可重试。
 

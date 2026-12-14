@@ -178,10 +178,9 @@ final class PinnedHttps {
 
   private static HttpsURLConnection open(URL target, X509TrustManager trustManager, String token,
     String method, boolean events, String eventClient) throws Exception {
-    HttpsURLConnection connection = (HttpsURLConnection) target.openConnection();
     SSLContext context = SSLContext.getInstance("TLS");
     context.init(null, new TrustManager[] { trustManager }, null);
-    connection.setSSLSocketFactory(context.getSocketFactory());
+    HttpsURLConnection connection = HubIpRoute.open(target, context.getSocketFactory());
     connection.setHostnameVerifier(ANY_HOST);
     connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
     // 网关每 20 秒发心跳，事件流也应有读超时，避免握手卡住或换网后一直等不到数据。

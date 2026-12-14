@@ -1,6 +1,6 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
 import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
-import { normalizeFingerprint } from './link'
+import { normalizeFingerprint, parseLanEndpoint } from './link'
 import {
   getWindowNativePort,
   installWindowCallbacks,
@@ -11,7 +11,7 @@ import {
   type NativeStreamClosed,
   type NativeStreamEvent,
 } from './native'
-import { makeId } from './state'
+import { errorCode, makeId } from './state'
 import type {
   AgentKind,
   Connection,
@@ -85,6 +85,7 @@ export interface Gateway {
     downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
   }
   probe(host: string, port: number, fingerprint?: string): Promise<ProbeResult>
+  probeConnection?(conn: Connection): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
@@ -104,19 +105,29 @@ type NativeCaller = {
   onStream(cb: StreamMessageHandler): () => void
 }
 
-function connectionParams(conn: Connection): JsonRecord {
-  return { host: conn.host, port: conn.port, fp: conn.fp, token: conn.token }
+type GatewayEndpoint = Pick<Connection, 'host' | 'port'>
+
+function connectionParams(conn: Connection, endpoint: GatewayEndpoint = conn): JsonRecord {
+  return { host: endpoint.host, port: endpoint.port, fp: conn.fp, token: conn.token }
+}
+
+function sameConnection(left: Connection, right: Connection): boolean {
+  return left.id === right.id && left.host === right.host && left.port === right.port && left.lan === right.lan &&
+    left.fp === right.fp && left.token === right.token
 }
 
 const endpointKey = (host: string, port: number, fingerprint: string) => JSON.stringify([host, port, fingerprint])
 const SUPPORTED_GATEWAY_PROTOCOL = 1
 const GATEWAY_PREFLIGHT_TIMEOUT_MS = 5_000
+const LAN_PROBE_TIMEOUT_MS = 800
 
 export class GatewayClient implements Gateway {
   private androidVersion: Promise<string | null> | undefined
   private readonly protocolChecks = new WeakMap<Connection, Promise<void>>()
   private readonly checkedProtocols = new WeakSet<Connection>()
   private readonly protocolErrors = new Map<string, Promise<NativeRequestError>>()
+  private routeDial: { conn: Connection; opened: Promise<string> } | undefined
+  private lanRoute: { conn: Connection; endpoint: GatewayEndpoint; stream: string } | undefined
 
   constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
@@ -131,6 +142,19 @@ export class GatewayClient implements Gateway {
       await this.requireSupportedProtocol(result, endpointKey(host, port, fingerprint))
     }
     return result
+  }
+
+  async probeConnection(conn: Connection): Promise<ProbeResult> {
+    const { host, port } = await this.routedEndpoint(conn).catch(() => conn)
+    return this.probe(host, port, conn.fp)
+  }
+
+  async routedEndpoint(conn: Connection): Promise<GatewayEndpoint> {
+    const dial = this.routeDial
+    // 等事件流选好地址，RPC 回放与实时事件始终使用同一条流。
+    if (dial && sameConnection(dial.conn, conn)) await dial.opened
+    const route = this.lanRoute
+    return route && sameConnection(route.conn, conn) ? route.endpoint : conn
   }
 
   private readAndroidVersion(): Promise<string | null> {
@@ -207,8 +231,9 @@ export class GatewayClient implements Gateway {
     agent?: AgentKind,
     timeoutMs?: number,
   ): Promise<T> {
-    if (this.checkGatewayProtocol) await this.verifyConnection(conn)
-    const request: JsonRecord = { ...connectionParams(conn), method, params }
+    const endpoint = conn.lan ? await this.routedEndpoint(conn) : conn
+    if (this.checkGatewayProtocol && endpoint === conn) await this.verifyConnection(conn)
+    const request: JsonRecord = { ...connectionParams(conn, endpoint), method, params }
     if (agent) request.agent = agent
     const result =
       timeoutMs === undefined
@@ -219,16 +244,54 @@ export class GatewayClient implements Gateway {
 
   async openEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
+    const lan = this.checkGatewayProtocol && conn.token ? parseLanEndpoint(conn.lan) : null
+    if (!lan || (lan.host === conn.host && lan.port === conn.port)) return this.openPrimaryEvents(conn, signal)
+    const attempt = { conn, opened: this.openRoutedEvents(conn, lan, signal) }
+    this.routeDial = attempt
+    try {
+      return await attempt.opened
+    } finally {
+      if (this.routeDial === attempt) this.routeDial = undefined
+    }
+  }
+
+  private async openRoutedEvents(conn: Connection, lan: GatewayEndpoint, signal?: AbortSignal): Promise<string> {
+    // 旧局域网地址可能已分配给其他设备。探测不带凭据，原生拨号再次固定同一指纹。
+    const probe = await this.native.call<ProbeResult>('probe', lan, LAN_PROBE_TIMEOUT_MS).catch(() => null)
+    signal?.throwIfAborted()
+    if (probe && normalizeFingerprint(probe.fingerprint) === conn.fp) {
+      await this.requireSupportedProtocol(probe, endpointKey(lan.host, lan.port, conn.fp))
+      signal?.throwIfAborted()
+      try {
+        const stream = await this.openEventEndpoint(conn, lan, signal)
+        if (!signal?.aborted) this.lanRoute = { conn, endpoint: lan, stream }
+        return stream
+      } catch (err) {
+        signal?.throwIfAborted()
+        // 事件流是 GET，可在换网或握手失败后重拨。RPC 只向选定的地址发送一次。
+        if (!['network', 'timeout', 'fingerprint'].includes(errorCode(err))) throw err
+      }
+    }
+    return this.openPrimaryEvents(conn, signal)
+  }
+
+  private async openPrimaryEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
     if (this.checkGatewayProtocol) {
       await this.verifyConnection(conn, true)
       signal?.throwIfAborted()
     }
+    const stream = await this.openEventEndpoint(conn, conn, signal)
+    if (!signal?.aborted) this.lanRoute = undefined
+    return stream
+  }
+
+  private async openEventEndpoint(conn: Connection, endpoint: GatewayEndpoint, signal?: AbortSignal): Promise<string> {
     const attempt = signal ? makeId() : undefined
     const cancel = () => { void this.native.call('events.cancelOpen', { attempt }).catch(() => undefined) }
     signal?.addEventListener('abort', cancel, { once: true })
     try {
       const result = await this.native.call<unknown>('events.open', {
-        ...connectionParams(conn), ...(attempt ? { attempt } : {}),
+        ...connectionParams(conn, endpoint), ...(attempt ? { attempt } : {}),
       })
       if (typeof result !== 'string' || result === '') {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
@@ -240,6 +303,7 @@ export class GatewayClient implements Gateway {
   }
 
   async closeEvents(stream: string): Promise<void> {
+    if (this.lanRoute?.stream === stream) this.lanRoute = undefined
     await this.native.call('events.close', { stream })
   }
 
@@ -257,7 +321,10 @@ export class GatewayClient implements Gateway {
   }
 
   onStream(cb: StreamMessageHandler): () => void {
-    return this.native.onStream(cb)
+    return this.native.onStream((msg) => {
+      if ('closed' in msg && this.lanRoute?.stream === msg.stream) this.lanRoute = undefined
+      cb(msg)
+    })
   }
 }
 
@@ -296,6 +363,11 @@ export function callDevice<T>(method: string, params?: unknown, timeoutMs?: numb
     return Promise.reject(new NativeRequestError(t('此功能需要 Android 应用'), 'native_unavailable'))
   }
   return gateway.device<T>(method, params, timeoutMs)
+}
+
+export async function deviceConnectionParams(conn: Connection): Promise<JsonRecord> {
+  const endpoint = singleton instanceof GatewayClient && conn.lan ? await singleton.routedEndpoint(conn) : conn
+  return connectionParams(conn, endpoint)
 }
 
 /** 仅供单测注入假网关。 */

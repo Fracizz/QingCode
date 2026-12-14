@@ -1,0 +1,5 @@
+FROM scratch
+COPY --chmod=0555 hub /hub
+USER 65532:65532
+EXPOSE 16003
+ENTRYPOINT ["/hub"]

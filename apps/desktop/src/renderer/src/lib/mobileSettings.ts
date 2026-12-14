@@ -199,7 +199,7 @@ export function formatDeviceTime(timestamp: number): string {
 export function gatewayStatus(settings: MobileSettings | null): GatewayStatus {
   if (!settings) return { label: t('加载中'), tone: 'muted', detail: t('正在读取手机连接设置…') }
   if (settings.error) return { label: t('启动失败'), tone: 'danger', detail: translateMessage(settings.error) }
-  if (!settings.enabled) return { label: t('已停用'), tone: 'muted', detail: t('启用后手机才能连接这台电脑。') }
+  if (!settings.enabled) return { label: t('已停用'), tone: 'muted', detail: t('局域网和手动转发连接已停用。') }
   if (settings.running) return { label: t('运行中'), tone: 'ok', detail: '' }
   if (!settings.hasPassword) {
     return { label: t('待设置密码'), tone: 'warn', detail: t('请先设置 6–20 位配对密码。') }

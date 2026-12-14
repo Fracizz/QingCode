@@ -84,6 +84,19 @@ describe('buildPairingLink / parsePairingLink', () => {
     expect(isValidHost('')).toBe(false)
   })
 
+  it('v1 链接仅保留一条有效的私网 IPv4 候选，旧链接仍可正常解析', () => {
+    const info = { ...INFO, lan: '172.16.4.2:38500' }
+    const link = buildPairingLink(info)
+    expect(parsePairingLink(link)).toEqual(info)
+    expect(draftFromInfo(info)).toEqual(info)
+    expect(parsePairingLink(link.replace('v=1&', ''))).toEqual(INFO)
+    expect(parsePairingLink(`${link}&lan=10.0.0.2:38500`)).toEqual(INFO)
+    for (const lan of ['10.0.0.02:38500', '192.168.256.1:38500', '172.32.0.1:38500', '8.8.8.8:1',
+      '127.0.0.1:38500', '100.64.1.1:38500', '[fd00::1]:38500', 'pc.local:38500', '10.0.0.1:65536']) {
+      expect(parsePairingLink(`${buildPairingLink(INFO)}&lan=${encodeURIComponent(lan)}`)).toEqual(INFO)
+    }
+  })
+
   it('拒绝版本不符、指纹/端口/主机不合法或缺字段', () => {
     const base = buildPairingLink(INFO)
     expect(parsePairingLink(base.replace('v=1', 'v=2'))).toBeNull()

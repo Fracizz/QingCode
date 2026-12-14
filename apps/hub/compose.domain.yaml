@@ -1,0 +1,26 @@
+services:
+  hub:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "443"
+    command:
+      - -host
+      - ${HUB_HOST:?Set HUB_HOST}
+      - -domain
+      - ${HUB_DOMAIN:?Set HUB_DOMAIN}
+      - -listen
+      - :443
+      - -ports
+      - "443"
+      - -data
+      - /data
+    ports:
+      - "443:443"
+    volumes:
+      - ./hub-data:/data

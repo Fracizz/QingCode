@@ -1,0 +1,116 @@
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
+import { createServer, type Server, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer as createTlsServer } from 'node:tls'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { loadOrCreateCertificate, type MobileCertificate } from './cert'
+import { HubClient, parseHubLoginCode } from './hubClient'
+
+const key = 'A'.repeat(43)
+const servers: Array<Server | HttpsServer> = []
+const sockets = new Set<Socket>()
+let directory: string
+let certificate: MobileCertificate
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'qingcode-hub-client-'))
+  certificate = await loadOrCreateCertificate(directory)
+})
+
+afterEach(async () => {
+  for (const socket of sockets) socket.destroy()
+  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+})
+
+afterAll(async () => rm(directory, { recursive: true, force: true }))
+
+async function listen(server: Server | HttpsServer): Promise<number> {
+  servers.push(server)
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Missing test server port')
+  return address.port
+}
+
+it('rejects the wrong certificate before sending any HTTP bytes or credentials', async () => {
+  const headers: Array<string | undefined> = []
+  const port = await listen(createHttpsServer(certificate, (req, res) => {
+    headers.push(req.headers.authorization)
+    res.end(JSON.stringify({ devices: [] }))
+  }))
+  const host = '127.0.0.1'
+  await expect(new HubClient({ host, port, fingerprint: '0'.repeat(64) }).listDevices(key)).rejects.toThrow('证书指纹')
+  expect(headers).toEqual([])
+  const credentials = parseHubLoginCode(`qnhub://login?host=${host}&port=${port}&fp=${certificate.fingerprint}&key=${key}`)
+  expect(credentials).toEqual({ host, port, fingerprint: certificate.fingerprint, key })
+  await expect(new HubClient(credentials).listDevices(credentials.key)).resolves.toEqual([])
+  expect(headers).toEqual([`Bearer ${key}`])
+})
+
+it('rejects weak keys and malformed login URLs without revealing their input', () => {
+  const base = `qnhub://login?host=127.0.0.1&port=16000&fp=${'a'.repeat(64)}`
+  expect(() => parseHubLoginCode(`${base}&key=password`)).toThrow('请输入有效的 QingCode Hub 登录码。')
+  expect(() => parseHubLoginCode(`${base}&key=${key}&key=${key}`)).toThrow()
+  expect(() => parseHubLoginCode(`${base}&key=${key}#fragment`)).toThrow()
+  expect(() => parseHubLoginCode(`${base.replace('127.0.0.1', 'localhost%2Fpath')}&key=${key}`)).toThrow()
+})
+
+it('forwards buffered bytes from the HTTP upgrade and aborts the local stream when sharing stops', async () => {
+  const eager = Buffer.from([0x16, 0x03, 0x01, 0xff, 0x00])
+  const reply = Buffer.from([0x16, 0x03, 0x03, 0x00, 0xff])
+  const stream = 'd'.repeat(32)
+  const received: Buffer[] = []
+  const local = createServer((socket) => socket.on('data', (chunk: Buffer) => {
+    received.push(chunk)
+    if (Buffer.concat(received).length >= eager.length) socket.write(reply)
+  }))
+  const localPort = await listen(local)
+  let headers = ''
+  let body = ''
+  let respond!: (value: Buffer) => void
+  const receivedAtCenter = new Promise<Buffer>((resolve) => { respond = resolve })
+  const center = createTlsServer(certificate, (socket) => {
+    const requestBody = Buffer.from(JSON.stringify({ stream }))
+    let request = Buffer.alloc(0)
+    const consume = (chunk: Buffer) => {
+      request = Buffer.concat([request, chunk])
+      const headerEnd = request.indexOf('\r\n\r\n')
+      if (headerEnd < 0 || request.length < headerEnd + 4 + requestBody.length) return
+      headers = request.subarray(0, headerEnd).toString()
+      body = request.subarray(headerEnd + 4).toString()
+      socket.off('data', consume)
+      socket.write(Buffer.concat([
+        Buffer.from('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: qingcode-relay\r\n\r\n'),
+        eager,
+      ]))
+      const chunks: Buffer[] = []
+      socket.on('data', (data: Buffer) => {
+        chunks.push(data)
+        const joined = Buffer.concat(chunks)
+        if (joined.length >= reply.length) respond(joined)
+      })
+    }
+    socket.on('data', consume)
+  })
+  const centerPort = await listen(center)
+  const controller = new AbortController()
+  const forward = new HubClient({ host: '127.0.0.1', port: centerPort, fingerprint: certificate.fingerprint })
+    .forwardStream(key, stream, localPort, controller.signal)
+  try {
+    await expect(Promise.race([receivedAtCenter, forward])).resolves.toEqual(reply)
+    expect(Buffer.concat(received)).toEqual(eager)
+    expect(headers).toContain(`Authorization: Bearer ${key}`)
+    expect(body).toBe(JSON.stringify({ stream }))
+  } finally {
+    controller.abort()
+    await forward
+  }
+})

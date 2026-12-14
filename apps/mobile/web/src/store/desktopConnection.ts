@@ -93,7 +93,7 @@ export type DesktopConnectionActions = {
   setFormPaste: (text: string) => void
   parsePaste: () => void
   pasteFromClipboard: () => Promise<void>
-  updateDraft: (field: Exclude<keyof ConnectionDraft, 'fp'>, value: string) => void
+  updateDraft: (field: Exclude<keyof ConnectionDraft, 'fp' | 'lan'>, value: string) => void
   testConnection: () => Promise<void>
   pairAndSave: () => Promise<void>
   saveEdit: () => Promise<void>
@@ -613,7 +613,10 @@ export function createDesktopConnection({
           const conn = activeConnection(get())
           if (conn && get().connectionVersionErrors[conn.id]) setVersionError(conn.id)
           if (reconnected || (get().page === 'chat' && get().selectedThreadId)) recoverSessions()
-          set({ eventsConnected: true, eventsError: null })
+          set((state) => ({
+            eventsConnected: true, eventsError: null,
+            ...(conn?.lan ? { connectionStatus: { ...state.connectionStatus, [conn.id]: 'online' } } : {}),
+          }))
           if (!inBackground()) resumeQueues()
           if (conn && pendingRestore) void restoreSavedChat(conn)
         },
@@ -672,7 +675,10 @@ export function createDesktopConnection({
           let versionError: string | undefined
           try {
             const started = performance.now()
-            const probe = await getGateway().probe(item.host, item.port, item.fp)
+            const gateway = getGateway()
+            const probe = await (item.lan && gateway.probeConnection
+              ? gateway.probeConnection(item)
+              : gateway.probe(item.host, item.port, item.fp))
             status = normalizeFingerprint(probe.fingerprint) === item.fp ? 'online' : 'mismatch'
             if (status === 'online') latencyMs = Math.ceil(performance.now() - started)
           } catch (err) {
@@ -681,12 +687,18 @@ export function createDesktopConnection({
             }
           }
           if (!get().connections.includes(item)) return
+          // 事件流可能在状态探测期间完成选路，旧地址的失败不能覆盖已验证的连接。
+          if (item.lan && status !== 'online' && get().activeId === item.id && get().eventsConnected) {
+            set((state) => ({ connectionStatus: { ...state.connectionStatus, [item.id]: 'online' } }))
+            return
+          }
           lastProbeAt.set(item, Date.now())
-          if (status === 'mismatch') markRepair(item.id, 'fingerprint', FINGERPRINT_MISMATCH_HINT)
+          // 主地址的探测失败时，配对过的电脑仍有机会用局域网地址完成指纹校验。
+          if (status === 'mismatch' && !item.lan) markRepair(item.id, 'fingerprint', FINGERPRINT_MISMATCH_HINT)
           else if (!get().needsRepair[item.id]) {
             if (status === 'online' || versionError) setVersionError(item.id, versionError)
             set((state) => ({
-              connectionStatus: { ...state.connectionStatus, [item.id]: status },
+              connectionStatus: { ...state.connectionStatus, [item.id]: status === 'mismatch' ? 'offline' : status },
               connectionLatencyMs: { ...state.connectionLatencyMs, [item.id]: latencyMs },
             }))
           }
@@ -723,6 +735,7 @@ export function createDesktopConnection({
           port: conn.port,
           fp: conn.fp,
           code: '',
+          ...(conn.lan ? { lan: conn.lan } : {}),
         }),
         error: null,
       })
@@ -742,6 +755,7 @@ export function createDesktopConnection({
           port: conn.port,
           fp: get().needsRepair[id] === 'fingerprint' ? '' : conn.fp,
           code: '',
+          ...(conn.lan && get().needsRepair[id] !== 'fingerprint' ? { lan: conn.lan } : {}),
         }),
       })
     },
@@ -764,13 +778,13 @@ export function createDesktopConnection({
         set({ form: { ...form, testing: false, error: t('这份连接信息的证书指纹不同，请作为新连接导入') } })
         return
       }
-      const { name, host, port, fp, code } = draftFromInfo(info)
+      const draft = draftFromInfo(info)
       set({
         form: {
           ...form,
           draft: form.mode === 'edit'
-            ? { ...form.draft, host, port: String(port) }
-            : { name, host, port: String(port), fp, code },
+            ? { ...form.draft, host: draft.host, port: String(draft.port), lan: draft.lan }
+            : { ...draft, port: String(draft.port) },
           paste: '',
           testing: false,
           error: null,
@@ -799,6 +813,7 @@ export function createDesktopConnection({
       const form = get().form
       if (!form || form.saving) return
       const draft = { ...form.draft, [field]: value }
+      if (field === 'host' || field === 'port') delete draft.lan
       set({ form: { ...form, draft, testing: false, error: null, probe: null, fpMismatch: null } })
     },
 
@@ -869,6 +884,7 @@ export function createDesktopConnection({
           desktopName: result.desktopName || draft.name,
           createdAt: previous?.createdAt ?? Date.now(),
           pairingId: makeId(),
+          ...(draft.lan ? { lan: draft.lan } : {}),
         }
         const connections = previous
           ? get().connections.map((item) => item.id === conn.id ? conn : item)
@@ -914,8 +930,10 @@ export function createDesktopConnection({
       const previous = get().connections.find((item) => item.id === form.editId)
       if (!previous) return
       const updated: Connection = { ...previous, ...endpoint, name: form.draft.name.trim() || previous.name }
+      if (form.draft.lan) updated.lan = form.draft.lan
+      else delete updated.lan
       const connections = get().connections.map((item) => (item.id === form.editId ? updated : item))
-      const changedEndpoint = updated.host !== previous.host || updated.port !== previous.port
+      const changedEndpoint = updated.host !== previous.host || updated.port !== previous.port || updated.lan !== previous.lan
       const write = { id: previous.id, resume: false }
       if (changedEndpoint) endpointWrite = write
       set({ form: { ...form, saving: true, error: null } })
