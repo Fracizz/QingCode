@@ -70,19 +70,23 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
   const { client, stopVerifying } = await dialTarget(context, signal)
   let closed = false
   let userClosed = false
+  let replacing = false
   let channelStderr = ''
+  const closeClient = (): void => {
+    // 旧 daemon 退出会关闭数据通道；同一连接上的 ensure 仍需启动新版。
+    if (replacing) return
+    try {
+      client.end()
+    } catch {
+      // SSH 连接可能已经断开。
+    }
+  }
   // 握手前就要有 error 监听：部署期间 SSH 断开时不能让未处理的 error 事件打挂 backend。
   const finish = (err?: Error): void => {
     if (closed) return
     closed = true
     stopVerifying()
-    if (!userClosed) {
-      try {
-        client.end()
-      } catch {
-        // SSH 连接可能已经断开。
-      }
-    }
+    if (!userClosed) closeClient()
     hooks.onClose(err ?? (channelStderr ? new Error(redactToken(channelStderr)) : undefined))
   }
   client.on('error', (err: Error) => finish(err))
@@ -119,9 +123,15 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
         retryUpgrade: async (upgradeSignal: AbortSignal) => {
           upgradeSignal.throwIfAborted()
           // 复用现有 SSH 会话和已校验的部署路径。
-          const retry = await execChecked(client, deployed.idleReplaceCommand, ENSURE_TIMEOUT_MS)
-          const result = parseEnsureResult(retry.stdout)
-          return result.version !== deployed.ensure.version && !result.stale
+          replacing = true
+          try {
+            const retry = await execChecked(client, deployed.idleReplaceCommand, ENSURE_TIMEOUT_MS, upgradeSignal)
+            const result = parseEnsureResult(retry.stdout)
+            return result.version !== deployed.ensure.version && !result.stale
+          } finally {
+            replacing = false
+            if (closed || userClosed) closeClient()
+          }
         },
       } : {}),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
@@ -135,11 +145,7 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
         } catch {
           // 通道可能已随 server 客户端关闭。
         }
-        try {
-          client.end()
-        } catch {
-          // 连接可能已经断开。
-        }
+        closeClient()
       },
     }
   } catch (err) {

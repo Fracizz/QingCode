@@ -95,6 +95,11 @@ interface AuthProbeEntry {
   reading?: AgentAuthReadings[AgentKind]
 }
 
+interface IdleUpgrade {
+  controller: AbortController
+  attempt?: Promise<boolean>
+}
+
 interface Session {
   id: string
   target: Target
@@ -106,7 +111,7 @@ interface Session {
   attempt: number
   retryTimer: ReturnType<typeof setTimeout> | null
   connectController: AbortController | null
-  idleUpgrade?: AbortController
+  idleUpgrade?: IdleUpgrade
   credentials: TargetCredentials
   remember: TargetCredentials | null
   /** 渲染进程 open/attach 过的 agent；重连后逐个补 attach。 */
@@ -745,7 +750,8 @@ export class TargetManager {
         if (!isCurrent() || !opened) return
         opened = false
         this.cancelStartupUpgrade(session.id)
-        this.cancelIdleUpgrade(session)
+        // 旧 daemon 会先断开连接，正在替换的 ensure 还需要启动新版。
+        if (!session.idleUpgrade?.attempt) this.cancelIdleUpgrade(session)
         session.link = null
         this.closeBrowserPreviews(session.id)
         const wasReady = session.state === 'ready'
@@ -906,15 +912,26 @@ export class TargetManager {
 
   private queueIdleUpgrade(session: Session, link: TargetLink, retry: NonNullable<TargetLink['retryUpgrade']>): void {
     if (session.link !== link || session.idleUpgrade) return
-    const controller = new AbortController()
-    session.idleUpgrade = controller
-    void upgradeWhenIdle(link, retry, controller.signal).finally(() => {
-      if (session.idleUpgrade === controller) session.idleUpgrade = undefined
+    const upgrade: IdleUpgrade = { controller: new AbortController() }
+    session.idleUpgrade = upgrade
+    void upgradeWhenIdle(link, (signal) => {
+      const attempt = Promise.resolve().then(() => {
+        signal.throwIfAborted()
+        return retry(signal)
+      }).finally(() => {
+        upgrade.attempt = undefined
+        // 链路已断，结束旧链路上的空闲等待，重连后再按实际版本判断。
+        if (session.link !== link) upgrade.controller.abort()
+      })
+      upgrade.attempt = attempt
+      return attempt
+    }, upgrade.controller.signal).finally(() => {
+      if (session.idleUpgrade === upgrade) session.idleUpgrade = undefined
     })
   }
 
   private cancelIdleUpgrade(session: Session): void {
-    session.idleUpgrade?.abort()
+    session.idleUpgrade?.controller.abort()
     session.idleUpgrade = undefined
   }
 
@@ -957,6 +974,16 @@ export class TargetManager {
 
   private startRetryAttempt(session: Session): void {
     if (!session.desired) return
+    const replacement = session.idleUpgrade?.attempt
+    if (replacement) {
+      const generation = session.generation
+      const reconnect = () => {
+        if (session.generation === generation) this.startRetryAttempt(session)
+      }
+      // 等替换命令结束，避免重连在旧 daemon 退出后抢先启动另一个实例。
+      void replacement.then(reconnect, reconnect)
+      return
+    }
     const task = this.runConnectionAttempt(session, ++session.generation, { autoRetry: true }).finally(() => {
       if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
     })
