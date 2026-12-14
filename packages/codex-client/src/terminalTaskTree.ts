@@ -1,11 +1,6 @@
 import { t } from '../../protocol/src/i18n'
-import type { AgentKind } from '../../protocol/src/messages'
 import type { TerminalSubagent } from '../../protocol/src/terminalTranscript'
-import type { TermAgentStatus } from '../../protocol/src/workspace'
-import type { ThreadView } from './conversationState'
-import type { SubagentItemView } from './subagents'
-import { sessionStatusLabels, threadDisplayStatus, type ThreadActivity } from './threadStatus'
-import { terminalStatusLabel } from './terminalThreads'
+import type { SubagentEntry, SubagentItemView } from './subagents'
 
 export function terminalTaskStatus(status: TerminalSubagent['status']): string {
   switch (status) {
@@ -34,7 +29,7 @@ export function terminalTaskTree(tasks: readonly TerminalSubagent[]): TerminalTa
   return roots
 }
 
-/** 聊天中的 Agent 卡片仅关联明确且唯一的直属任务，嵌套子任务在任务树中展开。 */
+/** 聊天中的 Agent 卡片仅关联明确且唯一的直属任务，嵌套子任务只在子代理面板中列出。 */
 export function terminalTaskCards(tasks: readonly TerminalSubagent[]): Map<string, Omit<SubagentItemView, 'id'>> {
   const cards = new Map<string, Omit<SubagentItemView, 'id'>>()
   const seen = new Set<string>()
@@ -57,55 +52,23 @@ export function terminalTaskCards(tasks: readonly TerminalSubagent[]): Map<strin
   return cards
 }
 
-export type RelatedTask = {
-  key: string
-  title: string
-  agent: AgentKind
-  host: string
-  project: string
-  status: string
-  updatedAt: number
-  result?: string
-  durationMs?: number
-}
-
-type RelatedThread = { id: string; title: string; agent: AgentKind; updatedAt: number; activity?: ThreadActivity }
-type TaskSource = {
-  project: { id: string; name: string; targetId: string }
-  host: string
-  thread: RelatedThread
-  threads?: Readonly<Record<string, ThreadView>>
-  terminal?: { status?: TermAgentStatus; busy?: boolean }
-  connected: boolean
-}
-
-/** 只访问当前设备已加载的会话；终端正在接管时，不把之前的 SDK 回复当作本次执行结果。 */
-export function relatedTask({ project, host, thread, threads, terminal, connected }: TaskSource): RelatedTask {
-  const view = !terminal && threads && Object.hasOwn(threads, thread.id) ? threads[thread.id] : undefined
-  const latest = view?.turns?.at(-1)
-  const status = !connected ? t('项目主机未连接') : terminal
-    ? terminalStatusLabel(terminal.status) ?? (terminal.busy ? t('运行中') : t('空闲'))
-    : view || thread.activity ? sessionStatusLabels[threadDisplayStatus(threads, thread.id, thread.activity)] : t('状态未知')
-  const reply = view?.items.findLast((item) => item.kind === 'agent' || item.kind === 'user')
-  const result = latest?.error || (reply?.kind === 'agent' && !reply.streaming && (!latest || latest.itemIds.includes(reply.id))
-    ? reply.text : undefined)
-  return {
-    key: JSON.stringify([project.targetId, project.id, thread.agent, thread.id]),
-    title: thread.title, agent: thread.agent, updatedAt: thread.updatedAt, host, project: project.name, status,
-    result, durationMs: latest?.durationMs ?? undefined,
+/** 子代理面板与普通聊天共用条目结构。按树的先序展开，嵌套子任务紧跟父任务。 */
+export function terminalSubagentEntries(tasks: readonly TerminalSubagent[]): SubagentEntry[] {
+  const entries: SubagentEntry[] = []
+  const visit = (nodes: TerminalTaskNode[]) => {
+    for (const { task, children } of nodes) {
+      const name = task.description || task.name
+      entries.push({
+        key: `terminal:${task.id}`, name, role: task.name !== name ? task.name : '', model: '',
+        status: terminalTaskStatus(task.status), task: task.description, result: task.result ?? '',
+        activity: task.activity.map((event) => ({
+          id: event.id, title: event.tool, status: terminalTaskStatus(event.status),
+          ...(event.summary ? { detail: event.summary } : {}),
+        })),
+      })
+      visit(children)
+    }
   }
-}
-
-/** 只保存 ID，不把会话名称、正文、进度或授权信息复制到浏览器存储。 */
-export function taskLinkScope(desktop: string, targetId: string, project: string, sessionId: string): string {
-  return 'qn.task-links.' + JSON.stringify([desktop, targetId, project, sessionId])
-}
-
-export function readTaskLinks(value: string | null): string[] {
-  if (!value) return []
-  try {
-    const ids: unknown = JSON.parse(value)
-    if (Array.isArray(ids)) return [...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0))]
-  } catch { /* 损坏的本地关联不阻塞任务列表。 */ }
-  return []
+  visit(terminalTaskTree(tasks))
+  return entries
 }

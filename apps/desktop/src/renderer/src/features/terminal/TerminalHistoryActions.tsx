@@ -5,7 +5,7 @@ import { GitBranch, History, RotateCcw, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { lateRevisionConfirmation } from '../composer/useMessageRevision'
-import './terminalTaskTree.css'
+import './terminalDialog.css'
 
 type HistoryOptions = {
   state: TerminalChatState | null

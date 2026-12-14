@@ -484,7 +484,8 @@ it('终端聊天只补全当前会话技能，点选后允许带入参数并提�
   await act(() => editMessage('/qn-package all'))
   const before = useToasts.getState().items
   await act(() => button('发送').click())
-  expect(send).toHaveBeenCalledExactlyOnceWith('/qn-package all', undefined)
+  // 技能与普通消息一样立即移出输入框，迟到回执只清除同一份草稿。
+  expect(send).toHaveBeenCalledExactlyOnceWith('/qn-package all', undefined, expect.any(Function))
   expect(chatInput().value).toBe('')
   expect(useToasts.getState().items).toBe(before)
   await act(() => editMessage('/login'))

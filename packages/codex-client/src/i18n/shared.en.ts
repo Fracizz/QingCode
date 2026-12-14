@@ -123,7 +123,8 @@ export default {
   '终端输入框已有内容，未插入。聊天草稿已保留，请先处理终端输入。': 'Nothing inserted. Check the existing terminal input first. Your chat draft is saved.',
   '无法确认命令是否已执行，请先检查终端，避免重复操作。': 'Could not confirm whether the command ran. Check the terminal before trying again.',
   '未确认发送，草稿已保留。请先检查终端，避免重复发送。': 'Delivery unconfirmed. Your draft is saved. Check the terminal before resending.',
-  '终端输入未能核对，草稿已保留。请检查终端输入框。': 'Couldn’t verify the terminal input. Your draft is saved. Check the terminal prompt.',
+  '命令尚未执行，请检查终端输入框后重试。': 'The command didn’t run. Check the terminal prompt, then try again.',
+  '终端输入未能核对，草稿已保留。请检查终端输入框。':'Couldn’t verify the terminal input. Your draft is saved. Check the terminal prompt.',
   '会话记录中的正文或图片数量与发送内容不符，已保留草稿。请检查终端，避免重复发送。': 'The transcript text or image count differs from what you sent. Your draft is saved. Check the terminal before resending.',
   '已提交，暂未核对到完整内容。草稿已保留，请检查终端，避免重复发送。': 'Submitted, but the full message could not be verified yet. Your draft is saved. Check the terminal before resending.',
   '当前模式仅支持终端。请在终端中新建或续接会话，或在电脑的终端设置中选择 SDK。': 'Continue in the terminal or select SDK in the desktop terminal settings.',
@@ -355,18 +356,6 @@ export default {
   '有新结果': 'New results',
 
   // 子代理
-  '任务树': 'Task tree',
-  '已完成 {done}/{total}，运行中 {active}，失败 {failed}': '{done}/{total} completed, {active} running, {failed} failed',
-  '下级任务 · {name}': 'Subtasks · {name}',
-  '关联对话': 'Linked conversations',
-  '关联其他对话': 'Link conversation',
-  '收起列表': 'Collapse list',
-  '只读查看已加载的对话。关联仅保存在本设备。': 'Read-only view of loaded conversations. Links are saved only on this device.',
-  '搜索主机、项目或对话': 'Search hosts, projects or conversations',
-  '没有匹配的可关联对话。': 'No matching conversations to link.',
-  '对话尚未加载或不可用': 'Conversation not loaded or unavailable',
-  '解除关联 · {name}': 'Unlink · {name}',
-  '本设备暂无这轮对话的结果。': 'No result for this turn is available on this device.',
   '子代理': 'Subagent',
   '子代理 {index}': 'Subagent {index}',
   '子代理协作': 'Subagent collaboration',
@@ -399,7 +388,6 @@ export default {
   // 通用操作
   '确认删除': 'Confirm delete',
   '返回': 'Back',
-  '本地保存失败。请检查可用空间和存储权限，再重试。': 'Could not save locally. Check storage space and permissions, then try again.',
   '放弃修改': 'Discard changes',
 
   // 会话用量

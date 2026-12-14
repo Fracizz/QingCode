@@ -163,7 +163,8 @@ function samePicker(a: TerminalCommandPicker, b?: TerminalCommandPicker): boolea
     : b?.kind === 'confirm' && a.setting === b.setting && a.target === b.target
 }
 
-type PendingSubmission = { check: TerminalDeliveryCheck; revision?: string; confirm?: () => void }
+/** echoOnly：技能没有提交 Hook，回车写出即算发出，只用转录回显替换本地气泡。 */
+type PendingSubmission = { check: TerminalDeliveryCheck; revision?: string; confirm?: () => void; echoOnly?: boolean }
 
 /** 未写回车就放弃的普通消息。只有最后一段已写入且完整回显可核对时，才能沿用原发送 ID。 */
 type FailedSend = {
@@ -173,7 +174,13 @@ type FailedSend = {
   imagePreviews?: string[]
   confirm?: () => void
   sendId: string
-  resume?: { revision: string; start: TerminalChatReadResult; bodyDigest?: string; matches: (prompt: string | null) => boolean }
+  /** command：技能原文。读输入框时按本次命令放行唯一匹配的补全项。 */
+  resume?: { revision: string; start: TerminalChatReadResult; bodyDigest?: string; matches: (prompt: string | null) => boolean; command?: string }
+}
+
+/** 技能回车写出后只等转录回显替换气泡。CLI 不发提交 Hook，按降级提交处理。 */
+function skillEcho(sendId: string, start: TerminalChatReadResult, text: string): PendingSubmission {
+  return { check: new TerminalDeliveryCheck(sendId, { ...start, deliveryCheck: false }, text, 0), echoOnly: true }
 }
 
 function deliveryError(result: TerminalDelivery) {
@@ -701,6 +708,10 @@ export function createTerminalChat(
         }
       } else if (page.reset && submission && state.delivery === 'accepted') {
         submission = submissionCheck = undefined
+      } else if (submission && submissionCheck?.echoOnly && !submission.item.pending && !earlier && !page.unavailable &&
+        (page.reset || page.entries.some((entry) => entry.kind === 'user' && !entry.steering))) {
+        // 技能回显没对上（如 CLI 改写了参数）时，以转录中的真实记录为准，避免同一条显示两次。
+        submission = submissionCheck = undefined
       }
       const lines = screen()
       const prompt = claudePrompt(lines)
@@ -818,7 +829,7 @@ export function createTerminalChat(
       const resume = failed?.resume
       const resumable = resume && page.revision === resume.revision
       const canRetry = !!failed && !working && !blocked && !state.sending &&
-        (resumable ? idle && resume.matches(prompt) : ready && prompt === '')
+        (resumable ? idle && resume.matches(resume.command ? claudePrompt(lines, resume.command) : prompt) : ready && prompt === '')
       const canAutoQueue = canQueue && !!hookTurn && keepQueue
       update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
@@ -1105,15 +1116,17 @@ export function createTerminalChat(
     actionError = null
     let attempted: PendingSubmission | undefined
     let wrote = false
+    let entered = false
     let resume: FailedSend['resume']
     const sendId = crypto.getRandomValues(new Uint32Array(4)).join('-')
-    const message = !stop && !permission && !command
+    // 技能与普通消息一样立即显示待发送气泡。其他命令不进入对话记录，仍由输入框显示进度。
+    const message = !stop && !permission && (!command || skill)
       ? { kind: 'user' as const, id: 'terminal-send-' + sendId, text: text.trim(), sentAt: Date.now(),
         images: images.length ? imagePreviews ?? images : undefined, pending: true }
       : undefined
     if (message) submissionCheck = failedSend = undefined
     clearTimeout(deliveryTimer)
-    update({ sending: true, delivery: !stop && !permission && !command ? 'sending' : undefined,
+    update({ sending: true, delivery: message ? 'sending' : undefined,
       ...(message ? { submission: { item: message } } : {}), permissionTarget: permission, error: null })
     try {
       await refresh(false, skill)
@@ -1137,6 +1150,8 @@ export function createTerminalChat(
       if (skill && (!isTerminalChatSkill(text, start.skills) || start.status?.source !== 'hook' ||
         (start.status.state !== 'idle' && start.status.state !== 'done'))) {
         actionError = t('技能已不可用，请重新选择或前往终端。')
+        // 尚未写入终端，撤下预览气泡，正文由输入框恢复。
+        if (message && state.submission?.item.id === message.id) update({ submission: undefined })
         return false
       }
       if (side && (!start.sideQuestion || !state.sideQuestion)) throw new Error()
@@ -1242,7 +1257,7 @@ export function createTerminalChat(
         await writeInput(live === 'steer' ? 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
         const matches = (prompt: string | null) => prompt !== null && echoed(before, prompt, body, image)
         // 前面的每一段均已核对。最后一段即使回显迟到，也要与完整输入匹配才能补按回车。
-        if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches }
+        if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches, command: command ? text : undefined }
         // PTY 写入成功只代表排队。确认 xterm 已画出本次粘贴，再单独发回车。
         const deadline = Date.now() + 5000 + Math.min(20000, body.length / 32)
         // 回显可能比写入 RPC 的响应先到。斜杠命令仍先等原生补全菜单稳定。
@@ -1265,12 +1280,14 @@ export function createTerminalChat(
       if (hasText) await paste(text, false, true)
       await delay(100)
       // 重绘时分隔线可能先于正文出现。空白或不完整的提示符也要等完整回显，原生菜单则立即停止。
+      // 命令粘贴前输入框为空，重绘后只按完整正文核对，不要求与上一帧逐字相同。
       const matchesSubmission = (prompt: string | null | undefined) => prompt != null && (prompt === expected ||
-        (textPrefix !== undefined && matchesTextEcho(textPrefix, prompt, text)))
-      const promptDeadline = Date.now() + 1500
+        (textPrefix !== undefined && matchesTextEcho(textPrefix, prompt, text)) || (!!command && matchesPromptBody(prompt, text)))
+      // 斜杠命令的高亮和参数提示会在回显后再重绘一次，多等一会儿，仍只在完整回显时按回车。原生菜单立即停止。
+      const promptDeadline = Date.now() + (command ? 3000 : 1500)
       let frame = screen()
       let prompt = readClaudePrompt(frame, command ? text : undefined)
-      while (!matchesSubmission(prompt) && prompt !== null && (!command || frame === null) &&
+      while (!matchesSubmission(prompt) && prompt !== null &&
         !cancelled() && !state.blocked && Date.now() < promptDeadline) {
         await waitForScreen()
         frame = screen()
@@ -1286,6 +1303,7 @@ export function createTerminalChat(
       }
       // 写回车的请求即使失败也可能已到达终端，调用方须按可能已送达处理。
       onAttempt?.()
+      entered = true
       await writeInput('submit')
       if (panelCommand && !cancelled()) {
         liveCommand = { name: panelCommand, expires: Date.now() + 120_000, prior, revision, sendId }
@@ -1312,6 +1330,11 @@ export function createTerminalChat(
             throw new Error()
           }
         }
+        if (message && state.submission?.item.id === message.id) {
+          // 回车已写出即算发出。气泡保留到转录回显，再换成真实记录。
+          submissionCheck = skillEcho(sendId, start, text)
+          update({ submission: { item: { ...message, pending: false } } })
+        }
         return true
       }
       // 只接受官方提交或本次引导的入队记录。回执丢失时保留草稿，禁止自动重发。
@@ -1330,10 +1353,12 @@ export function createTerminalChat(
       if (message && state.submission?.item.id === message.id) {
         const echoed = !!state.submission.echoedId
         // 排队消息未写回车时正文仍在队列里，再留失败气泡会重复显示同一内容。
+        // 技能没有投递核对，回车请求一旦发出就按可能已执行处理。
+        const maybeSent = !!attempted || entered
         update({ submission: echoed || (queued && !attempted) ? undefined :
-          { item: { ...message, pending: false, sendError: attempted ? 'unconfirmed' : 'failed' } } })
+          { item: { ...message, pending: false, sendError: maybeSent ? 'unconfirmed' : 'failed' } } })
         // 回车尚未写出，内容必定没有送达，可从气泡原样重发。
-        if (!attempted && !queued && !live && !echoed) {
+        if (!maybeSent && !queued && !live && !echoed) {
           failedSend = { item: message, text, images, imagePreviews, confirm: onLateConfirmation, sendId, resume: wrote ? resume : undefined }
         }
       }
@@ -1344,7 +1369,9 @@ export function createTerminalChat(
       actionError = stop ? t('无法确认停止，请切到终端检查。')
         : live === 'insert' && !attempted ? t('未能安全插入，已保留草稿。请检查终端。')
         : permission ? t('未能确认权限模式切换，请在终端查看当前模式。')
-        : command ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
+        : command && entered ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
+        // 回车没有写出，命令一定没有执行。
+        : command && !message ? t('命令尚未执行，请检查终端输入框后重试。')
         : !attempted ? t('终端输入未能核对，草稿已保留。请检查终端输入框。')
         : deliveryError(result)
       return false
@@ -1384,7 +1411,16 @@ export function createTerminalChat(
       const frame = await settledScreen(cancelled)
       const status = latest?.status
       if (cancelled() || latest?.revision !== resume.revision || status?.source !== 'hook' ||
-          (status.state !== 'idle' && status.state !== 'done') || !resume.matches(claudePrompt(frame))) throw new Error()
+          (status.state !== 'idle' && status.state !== 'done') || !resume.matches(claudePrompt(frame, resume.command))) throw new Error()
+      if (resume.command) {
+        // 技能没有提交 Hook：回车写出即算发出，之后只等转录回显替换气泡。
+        attempted = true
+        await rpc.input({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' })
+        submissionCheck = skillEcho(failed.sendId, resume.start, failed.text)
+        update({ submission: { item: { ...item, pending: false } } })
+        failed.confirm?.()
+        return true
+      }
       deliveryDirty = false
       unconfirmed = submissionCheck = pending
       attempted = true
@@ -1396,16 +1432,18 @@ export function createTerminalChat(
       }
       throw new Error()
     } catch {
-      const outcome = attempted ? pending.check.result(latest?.submitted) : 'sending'
-      unconfirmed = attempted && (outcome === 'sending' || outcome === 'submitted') ? pending : undefined
+      const skill = !!resume.command
+      const outcome = attempted && !skill ? pending.check.result(latest?.submitted) : 'sending'
+      unconfirmed = attempted && !skill && (outcome === 'sending' || outcome === 'submitted') ? pending : undefined
       if (state.submission?.item.id === item.id) {
         update({ submission: state.submission.echoedId ? undefined :
           { item: { ...item, pending: false, sendError: attempted ? 'unconfirmed' : 'failed' } } })
       }
-      if (attempted) update({ writable: false, delivery: outcome === 'mismatch' ? 'mismatch' : 'unknown' })
+      if (attempted) update({ writable: false, ...(skill ? {} : { delivery: outcome === 'mismatch' ? 'mismatch' : 'unknown' }) })
       // 回车没写出时仍可再试。
       else failedSend = { ...failed, item }
-      actionError = attempted ? deliveryError(outcome) : t('终端输入未能核对，草稿已保留。请检查终端输入框。')
+      actionError = attempted && skill ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
+        : attempted ? deliveryError(outcome) : t('终端输入未能核对，草稿已保留。请检查终端输入框。')
       return false
     } finally {
       update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery, error: actionError ?? state.error })

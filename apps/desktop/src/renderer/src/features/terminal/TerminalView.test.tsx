@@ -504,7 +504,8 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await typeSlash('/qn-package all')
     const noticeBeforeSkill = useCodex.getState().notice
     await press('发送')
-    expect(chat.send).toHaveBeenLastCalledWith('/qn-package all')
+    // 技能与普通消息一样立即移出输入框，迟到回执只清除同一份草稿。
+    expect(chat.send).toHaveBeenLastCalledWith('/qn-package all', undefined, expect.any(Function))
     expect(input().value).toBe('')
     expect(useCodex.getState().notice).toBe(noticeBeforeSkill)
     await act(() => {

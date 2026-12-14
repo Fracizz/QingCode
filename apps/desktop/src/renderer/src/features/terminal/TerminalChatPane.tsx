@@ -1,17 +1,15 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue, useTerminalQueueEdit } from './TerminalQueue'
-import { TerminalTaskTree } from './TerminalTaskTree'
 import { TerminalHistoryActions, useTerminalHistory } from './TerminalHistoryActions'
 import { openAgentTerminal } from './agentConversation'
 import { threadListFor } from '../../store/codexState'
-import { DesktopTaskLinks } from './DesktopTaskLinks'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   basename, imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
-  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubmittingId, translateMessage,
+  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -25,7 +23,8 @@ import { ContextCompactAction, ContextUsagePopover } from '../../components/Cont
 import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
 import { ChatFindButton } from '../../components/ChatFindButton'
-import { TurnProgress } from '../../components/MessageItem'
+import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
+import { SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
@@ -446,11 +445,18 @@ export function TerminalChatPane({
   const sendCommand = async (text: string) => {
     if (!canCommand || submitting.current) return false
     submitting.current = true
+    // 技能与普通消息一致：立即移出输入框，由消息流里的待发送气泡展示进度；未发出时放回空输入框。
+    const pendingDraft = isTerminalChatSkill(text, state?.skills)
+      ? takeTerminalDraft(draftRef.current, { text: '', attachments: [] }, setDraft) : undefined
     let sent = false
     try {
       await run(async (chat) => {
-        sent = await chat.send(text.trim()) && controller.current === chat
+        sent = await (pendingDraft ? chat.send(text.trim(), undefined, () => {
+          if (controller.current === chat) pendingDraft.confirm()
+        }) : chat.send(text.trim())) && controller.current === chat
       }, t('终端输入发送失败'))
+      if (sent) pendingDraft?.confirm()
+      else pendingDraft?.restore()
       return sent
     } finally {
       submitting.current = false
@@ -558,6 +564,7 @@ export function TerminalChatPane({
     }
   }
 
+  const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
   const pendingCard = decision && { key: decision.revision, label: decision.kind === 'question' ? t('待回答') : t('待审批') }
   const live = ready && <TerminalLive state={state} onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
@@ -568,9 +575,8 @@ export function TerminalChatPane({
       <PanelRightOpen size={14} aria-hidden />
     </IconButton>}
     {!compact && state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
-    {(!compact || !!state?.subagents?.length) && <TerminalTaskTree key={`tasks-${sessionId}`} tasks={state?.subagents}>
-      <DesktopTaskLinks targetId={targetId} cwd={projectCwd || cwd} sessionId={sessionId} />
-    </TerminalTaskTree>}
+    {!!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
+      Markdown={ReplyMarkdown} renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />}
   </>
   const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle}
     fork={compact && state?.history?.hasUser ? fork : undefined} rewind={compact ? history.rewind : undefined} />

@@ -251,8 +251,9 @@ export function TerminalChat({
     actionPending.current = true
     setAction('send')
     setActionError(null)
-    // 与普通对话一致：普通消息立即移出输入框，由消息流里的待发送气泡展示进度；命令仍等执行结果。
-    const pendingDraft = !shortcut && !command ? takeTerminalDraft(draft, emptyDraft, setDraft) : undefined
+    // 与普通对话一致：普通消息和技能立即移出输入框，由消息流里的待发送气泡展示进度；其他命令仍等执行结果。
+    const skill = command && isTerminalChatSkill(message, state?.skills)
+    const pendingDraft = !shortcut && (!command || skill) ? takeTerminalDraft(draft, emptyDraft, setDraft) : undefined
     let sent = false
     try {
       const text = shortcut ?? message
@@ -262,7 +263,8 @@ export function TerminalChat({
         recordInput()
         pendingDraft?.confirm()
       }
-      const sending = shortcut || command ? current.send(text, undefined)
+      const sending = skill && !shortcut ? current.send(text, undefined, onLateConfirmation)
+        : shortcut || command ? current.send(text, undefined)
         : draft.images.some(({ preview }) => preview)
           ? current.send(text, imagePaths, onLateConfirmation, draft.images.map(({ path, preview }) => preview ?? path))
           : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
@@ -270,7 +272,7 @@ export function TerminalChat({
       // 未确认时把原草稿放回空输入框；之后收到延迟回执，onLateConfirmation 仍按同一份草稿清除。
       if (controller.current !== current) return
       if (sent && !shortcut) {
-        if (command) {
+        if (command && !skill) {
           setDraft((latest) => latest === draft ? emptyDraft : latest)
           jumpToLatest()
         } else {

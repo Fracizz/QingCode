@@ -244,6 +244,64 @@ it('终端按需刷新技能，提交前再检查一次，禁止未知命令、�
   chat.dispose()
 })
 
+describe('Claude 终端技能发送', () => {
+  const text = '/commit-push all，更新到 prod test环境'
+  async function setup() {
+    vi.useFakeTimers()
+    const harness = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    harness.page.status = { source: 'hook', state: 'idle' }
+    harness.page.skills = [{ name: 'commit-push', description: '', scope: 'user' }]
+    await harness.chat.loadSkills?.()
+    return harness
+  }
+
+  it('立即显示待发送气泡，回显后重绘也只按一次回车，转录回显后换成真实记录', async () => {
+    const { chat, page, input, state, show } = await setup()
+    const result = chat.send(text)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().submission?.item).toMatchObject({ text, pending: true })
+    expect(terminalSubmittingId(state())).toBe(state().submission?.item.id)
+    await vi.advanceTimersByTimeAsync(120)
+    // 回显后 CLI 重绘输入框，暂时为空。
+    show(lines())
+    await vi.advanceTimersByTimeAsync(300)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['skill'])
+    show(lines(text))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await result).toBe(true)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['skill', 'submit'])
+    expect(state().submission?.item).toMatchObject({ text, pending: false })
+    expect(state().error).toBeNull()
+    page.entries = [{ kind: 'user', id: 'skill-row', text }]
+    page.after = 'next'
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().submission).toBeUndefined()
+    expect(terminalChatItems(state().items, state().submission).filter((item) => item.kind === 'user'))
+      .toEqual([expect.objectContaining({ id: 'skill-row' })])
+    chat.dispose()
+  })
+
+  it('回显一直不完整时不按回车，保留失败气泡，完整回显后重新发送只补按回车', async () => {
+    const { chat, input, state, show } = await setup()
+    const result = chat.send(text)
+    await vi.advanceTimersByTimeAsync(120)
+    show(lines('/commit-push all'))
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(await result).toBe(false)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['skill'])
+    expect(state().submission?.item).toMatchObject({ text, sendError: 'failed' })
+    show(lines(text))
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().canRetry).toBe(true)
+    expect(await chat.retry?.(state().submission!.item.id)).toBe(true)
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['skill', 'submit'])
+    expect(new Set(input.mock.calls.map(([params]) => params.sendId)).size).toBe(1)
+    expect(state().submission?.item).toMatchObject({ text, pending: false, sendError: undefined })
+    chat.dispose()
+  })
+})
+
 describe('Claude 终端投递核对', () => {
   const user = { kind: 'user', id: 'new', text: '继续' } as const
   async function setup() {
@@ -667,7 +725,8 @@ describe('终端聊天', () => {
     const changed = chat.send('/permissions')
     await vi.advanceTimersByTimeAsync(90)
     show(['❯ 1. Yes', 'Enter to confirm'])
-    await vi.advanceTimersByTimeAsync(200)
+    // 找不到输入框时按重绘等待完整回显，超时仍不写回车。
+    await vi.advanceTimersByTimeAsync(3200)
     expect(await changed).toBe(false)
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['command', 'submit', 'command'])
     chat.dispose()
