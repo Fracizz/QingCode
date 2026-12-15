@@ -728,12 +728,7 @@ export function TerminalChatPane({
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
             textarea.current?.focus()
           }}>
-          {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)}
-            hasDraft={!!text || !!attachments.length || !!annotations.length}
-            onExample={(example) => {
-              setDraft((current) => ({ ...current, text: example }))
-              textarea.current?.focus()
-            }} /> : (
+          {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
             <ChatHistoryWindow history={filling ? { ...reading, hasEarlier: false } : reading} disabled={!ready || state?.loading} latest={<>
               {visible && ready && !launch?.newChat && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
               {submittingId && !state?.working && !state?.blocked && <TurnProgress />}

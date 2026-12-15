@@ -243,7 +243,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
-  const composerInput = useRef<HTMLTextAreaElement>(null)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   let previewAnnotationBlock: string | undefined
@@ -365,11 +364,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <MissingThreadNote />
         {isDraft && empty ? (
           <div className="flex flex-1 flex-col">
-            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} hasDraft={!!draft || !!annotations.length}
-              onExample={(text) => {
-                setDraft(text)
-                composerInput.current?.focus()
-              }} />}
+            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
           </div>
         ) : empty && !view?.historyCursor ? (
           <div className="flex flex-1 items-center justify-center">
@@ -397,7 +392,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
       <ChatInputArea inert={confirmingCurrentThread} composer={<Composer
         key={draftKey}
-        inputRef={composerInput}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}

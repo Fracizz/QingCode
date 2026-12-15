@@ -398,3 +398,69 @@ it.each(['idle', 'working', 'blocked', 'rebound', 'retry'] as const)('左滑归�
     vi.unstubAllGlobals()
   }
 })
+
+it.each([true, false])('离开终端页后，列表自动把「新对话」换成会话标题并跟随 CLI 生成的标题（工作台 %s）', async (home) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const previous = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const conn = { id: 'desktop', host: 'localhost', port: 38500, token: '', fp: 'test', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  let status: TermInfo['status']
+  const terminals = () => [{
+    termId: 'new', cwd: project.path, startedAt: 20, alive: true, terminalChat: true,
+    agent: { kind: 'claude', sessionId: thread.id, newChat: true }, status, busy: status?.state === 'working',
+  }] as unknown as TermInfo[]
+  const rpc = vi.fn(async (_conn, _method, params) => params.projectIds
+    ? { chats: [{ projectId: project.id, terminals: terminals() }] } : { terminals: terminals() })
+  setGateway({ rpc, storageGet: async () => null, storageSet: async () => undefined } as unknown as Gateway)
+  let listed: WorkspaceThread[] = []
+  const discover = vi.fn(async () => listed)
+  const refreshThreads = vi.fn(async () => useApp.setState({ threads: listed }))
+  const reads = home ? discover : refreshThreads
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const title = () => host.querySelector('.qn-thread-content')?.textContent
+  try {
+    await act(async () => {
+      useApp.setState({
+        activeId: conn.id, connections: [conn], eventsConnected: true, page: home ? 'workspace' : 'threads', loadTargets: vi.fn(),
+        projects: [project], threads: [], selectedTargetId: home ? null : project.targetId, selectedProjectId: home ? null : project.id,
+        targetStates: { remote: { id: 'remote', state: 'ready' } }, discoverWorkspaceSessions: discover, refreshThreads,
+        agentSettings: parseMobileAgents({ agentTerminals: true, terminalEnabled: true, terminalChatDiscovery: true,
+          agents: { remote: { claude: { enabled: true, terminalView: 'chat' } } } }),
+      } as never)
+      useWorkspace.setState({ tab: 'sessions', loadProjects: vi.fn(),
+        threads: {}, projects: { [conn.id]: { items: [project], loading: false, error: false, loaded: true } } })
+      publishProjectTerminals(conn.id, project, terminals())
+      root.render(home ? <WorkspaceHome /> : <ThreadsPage />)
+    })
+    expect(title()).toContain('新对话')
+    // 空白新对话没有可读的标题，不反复请求列表。
+    reads.mockClear()
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(reads).not.toHaveBeenCalled()
+
+    status = { state: 'working', source: 'hook' }
+    await act(() => vi.advanceTimersByTimeAsync(15_000))
+    expect(reads).toHaveBeenCalled()
+    listed = [{ ...thread, title: '帮我看看日志' }]
+    // 项目里唯一的占位行撤下后分组卸载，由空项目的轮询补读，其余情况几秒内重试。
+    await act(() => vi.advanceTimersByTimeAsync(home ? 15_000 : 3_000))
+    expect(title()).toContain('帮我看看日志')
+
+    status = { state: 'done', source: 'hook' }
+    listed = [{ ...thread, title: '排查服务日志' }]
+    await act(() => vi.advanceTimersByTimeAsync(15_000))
+    expect(title()).toContain('排查服务日志')
+    reads.mockClear()
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(reads).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    vi.useRealTimers()
+    setGateway(null)
+    useApp.setState(previous, true)
+    useWorkspace.setState(workspace, true)
+    vi.unstubAllGlobals()
+  }
+})

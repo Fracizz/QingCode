@@ -686,6 +686,8 @@ export function createTerminalChat(
   let lastEffortStatus: { level: string; revision: string } | undefined
   /** 输入框开始读不到的时间。CLI 重绘会短暂读不到，持续一段时间才提示到终端检查。 */
   let notReadySince: number | undefined
+  /** 回合结束后输入框开始留有文字的时间。灰显建议画到一半时会短暂读成正文，持续一段时间才算草稿。 */
+  let draftSince: number | undefined
   /** 会话记录开始读不到的时间，短暂读不到会自行恢复。 */
   let unavailableSince: number | undefined
   /** 连续读取失败次数。偶发失败自动重试即可，不打扰用户。 */
@@ -1292,11 +1294,13 @@ export function createTerminalChat(
         (working || (ended && (!lines || prompt === '')))
       // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
+      // 重绘途中读不出输入框（null）同样只挂起：终端里的按键会让目标换掉标识，标识未变且输入框重新为空才会发送。
       const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
       // 刚写出 /compact 时原轮仍为已结束，命令可能还没从输入框重绘掉，不能当成用户留下的草稿。
       const compacting = pendingTurn && idle
+      draftSince = !working && !blocked && !compacting && prompt ? draftSince ?? Date.now() : undefined
       const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
-        (!working && !blocked && !compacting && !!lines && prompt !== '')
+        (draftSince !== undefined && Date.now() - draftSince >= LIVE_PROMPT_GRACE_MS)
       const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
       else if (queue.turn && (!keepQueue || waiting)) suspendQueue()
@@ -1990,6 +1994,13 @@ export function createTerminalChat(
           // 回车已写出即算发出。气泡保留到转录回显，再换成真实记录。
           submissionCheck = skillEcho(sendId, start, text, submissionCheck?.seen ?? userIds(entries))
           update({ submission: { item: { ...message, pending: false } } })
+        }
+        // 技能没有提交 Hook，目标在写出回车时新建排队标识。后面的消息跟随技能这一轮；旧目标不提供时仍转为暂停。
+        if (skill && (queued || continueQueueVersion)) {
+          await refresh()
+          const nextTurn = latest?.queueTurn ?? latest?.queuePendingTurn
+          // 仍是发送前的标识说明目标没有为技能换轮，不能据此在技能运行途中放行。
+          confirm(nextTurn === start.queueTurn ? undefined : nextTurn)
         }
         return true
       }

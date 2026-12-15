@@ -451,7 +451,8 @@ it('从工作台打开 Claude 聊天后在终端里发首条消息，原地更�
   })
   const thread = { id: 'session', agent: 'claude', title: '最近的代码修改', preview: '', updatedAt: 2,
     targetId: project.targetId, projectId: project.id, cwd: project.path } as const
-  const discoverWorkspaceSessions = vi.fn(async () => [thread])
+  const named = { ...thread, title: '整理代码修改' }
+  const discoverWorkspaceSessions = vi.fn(async () => [named]).mockResolvedValueOnce([thread])
   const refreshThreads = vi.fn()
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -493,8 +494,10 @@ it('从工作台打开 Claude 聊天后在终端里发首条消息，原地更�
     expect(discoverWorkspaceSessions).toHaveBeenCalledWith([project], false, 'claude')
     expect(title()).toContain(thread.title)
     await act(() => activity(false))
-    expect(useWorkspace.getState().threads.desktop).toEqual([thread])
-    expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(1)
+    // 首轮结束后改用 CLI 生成的标题。
+    expect(title()).toContain(named.title)
+    expect(useWorkspace.getState().threads.desktop).toEqual([named])
+    expect(discoverWorkspaceSessions).toHaveBeenCalledTimes(2)
     expect(refreshThreads).not.toHaveBeenCalled()
     expect(useApp.getState().selectedProjectId).toBe('other')
   } finally {

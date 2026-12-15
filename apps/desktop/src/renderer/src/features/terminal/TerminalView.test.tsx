@@ -1103,14 +1103,6 @@ it('单窗终端新聊天复用项目欢迎页，跳过本会话，历史和工�
     expect([...recent].map((button) => button.textContent?.slice(0, 3))).toEqual(['会话1', '会话2', '会话3'])
     await act(() => recent[0]!.click())
     expect(openThread).toHaveBeenCalledWith('new', 'codex')
-    expect(host.textContent).not.toContain('介绍一下这个项目是做什么的')
-    // 没有历史对话时给出示例，点一句只填进输入框，不直接发送。
-    await act(() => useCodex.setState({
-      threadLists: { [threadListKey({ targetId, cwd })]: { targetId, cwd, threads: [], loading: false, error: null } },
-    }))
-    await press('介绍一下这个项目是做什么的')
-    expect([...host.querySelectorAll('textarea')].map((area) => area.value)).toContain('介绍一下这个项目是做什么的')
-    expect(host.querySelector('section[aria-label="可以这样说"]')?.classList.contains('invisible')).toBe(true)
     await press('项目在另一台电脑或服务器上？连接它')
     expect(welcome.onAddTarget).toHaveBeenCalledOnce()
     await press('双窗')

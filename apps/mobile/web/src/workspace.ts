@@ -209,11 +209,31 @@ async function discoverSessions(connection: Connection, items: Project[], manual
 const projectScope = (project: Project) => JSON.stringify([workspaceProjectKey(project), projectPathKey(project.path)])
 
 // 工作台的终端浮层不改变选中项目，首条消息需按终端所在项目补读标题。
-export function refreshTerminalWorkspace(desktopId: string, project: Project, agent: AgentKind): void {
+export async function refreshTerminalWorkspace(desktopId: string, project: Project, agent: AgentKind): Promise<void> {
   const app = useApp.getState()
   if (app.activeId !== desktopId || app.page !== 'workspace' || useWorkspace.getState().tab !== 'sessions') return
   const connection = app.connections.find((item) => item.id === desktopId)
-  if (connection) void refreshWorkspaceSessions(connection, [project], false, agent).catch(() => undefined)
+  if (connection) await refreshWorkspaceSessions(connection, [project], false, agent).catch(() => undefined)
+}
+
+/** 终端里的对话有新内容时重读所在项目的对话列表，选中的项目走当前列表，其余走工作台。 */
+export async function refreshTerminalThreads(desktopId: string, target: Pick<Project, 'id' | 'targetId'>, agent: AgentKind): Promise<void> {
+  const app = useApp.getState()
+  if (app.activeId !== desktopId) return
+  if (app.selectedTargetId === target.targetId && app.selectedProjectId === target.id) {
+    await app.refreshThreads({ skipFailed: true })
+    return
+  }
+  const project = useWorkspace.getState().projects[desktopId]?.items.find((item) => item.targetId === target.targetId && item.id === target.id)
+  if (project) await refreshTerminalWorkspace(desktopId, project, agent)
+}
+
+/** 对话列表里是否已有这个会话的正式标题，终端占位行和「未命名对话」都不算。 */
+export function hasWorkspaceTitle(desktopId: string, target: Pick<Project, 'id' | 'targetId'>, agent: AgentKind, threadId: string): boolean {
+  const app = useApp.getState()
+  const selected = app.activeId === desktopId && app.selectedTargetId === target.targetId && app.selectedProjectId === target.id
+  const cached = (useWorkspace.getState().threads[desktopId] ?? []).filter((thread) => thread.targetId === target.targetId)
+  return [...(selected ? app.threads : []), ...cached].some((thread) => thread.agent === agent && thread.id === threadId && hasListedTitle(thread))
 }
 
 export const useWorkspace = create<WorkspaceState>((set, get) => ({

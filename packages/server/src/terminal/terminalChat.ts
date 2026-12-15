@@ -110,6 +110,8 @@ export class ClaudeTerminalChat {
   private queueFinished = false
   /** 手动压缩期间的等待期限。压缩不产生提交和结束 Hook，期间保留排队标识但不允许发送。 */
   private compactExpires?: number
+  /** 技能写出回车后等它开始运行的期限。技能没有提交 Hook，一直没有运行时收回排队标识，不让排队消息无限等待。 */
+  private skillExpires?: number
   private pending?: string
   private pendingExpires = 0
   confirmed?: string
@@ -241,6 +243,10 @@ export class ClaudeTerminalChat {
       else if (Date.now() >= this.compactExpires) this.compactExpires = this.queueTurn = undefined
       return
     }
+    if (this.skillExpires !== undefined) {
+      if (status?.state === 'working' || status?.state === 'blocked') this.skillExpires = undefined
+      else if (Date.now() >= this.skillExpires) this.skillExpires = this.queueTurn = undefined
+    }
     if (status?.source !== 'hook') return
     // 恢复会话或中断后手动压缩，结束时 Hook 状态仍是空闲而非完成。标识仍在说明没有新的输入，同样可以发送。
     const matches = this.queueFinished ? status.state === 'done' || status.state === 'idle' : status.state === 'working'
@@ -253,7 +259,7 @@ export class ClaudeTerminalChat {
   }
 
   invalidate(): void {
-    this.queueTurn = this.compactExpires = undefined
+    this.queueTurn = this.compactExpires = this.skillExpires = undefined
     this.steering = false
     this.steerId = this.insertId = undefined
     this.pending = undefined
@@ -494,9 +500,14 @@ export class ClaudeTerminalChat {
     // 刚恢复的会话或中断后没有可沿用的原轮，写出压缩时新建标识，否则压缩期间排队的消息只能暂停。
     const compact = p.action === 'command' ? isTerminalCompactCommand(p.text ?? '') : p.action === 'submit' && this.command === 'compact'
     const compacting = compact && p.action === 'submit'
-    const keepTurn = (compact && this.queueFinished ? this.queueTurn : undefined) ?? (compacting ? randomUUID() : undefined)
+    // 技能会开始新的一轮却没有提交 Hook，写出回车时就新建标识，否则技能运行期间及之后排队的消息只能暂停。
+    const startingSkill = p.action === 'submit' && this.command === 'skill'
+    const keepTurn = (compact && this.queueFinished ? this.queueTurn : undefined) ??
+      (compacting || startingSkill ? randomUUID() : undefined)
     if (!steer) {
       if (compacting) this.queueFinished = true
+      if (startingSkill) this.queueFinished = false
+      this.skillExpires = startingSkill ? Date.now() + PENDING_HOLD_MS : undefined
       this.queueTurn = keepTurn
       this.reopenTurn = undefined
       this.compactExpires = compacting ? Date.now() + COMPACT_HOLD_MS : undefined

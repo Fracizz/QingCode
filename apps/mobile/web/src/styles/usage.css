@@ -406,6 +406,13 @@
       padding-inline: max(16px, calc((100% - var(--qn-column)) / 2 - 4px));
     }
 
+    /* 墨晕按 360:420 的原始比例显示。拉满整屏会从下方裁掉渐隐区，露出一条直边。 */
+    .qn-ink {
+      left: auto;
+      width: 560px;
+      height: calc(var(--qn-top) + 654px);
+    }
+
     /* 底部弹层在宽屏上收成居中卡片，四角圆角并离开屏幕底边，不再像手机那样贴底铺满。 */
     .qn-dialog[open]:is(:not([data-placement]), [data-placement="bottom"]) {
       align-items: center;

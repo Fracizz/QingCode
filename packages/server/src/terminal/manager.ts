@@ -25,7 +25,7 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
-import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
+import { HIBERNATE_TICK_MS, PASSIVE_REPAINT_MS, isPassiveTerminalInput, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
@@ -247,8 +247,10 @@ interface Terminal {
   chatNotify?: ReturnType<typeof setTimeout>
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
-  /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
+  /** 最近一次用户输入、CLI 自身输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
   lastActiveAt: number
+  /** 最近一次界面自动输入或改尺寸的时刻，紧随其后的输出只是重绘，不重新计时 */
+  passiveAt?: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
   hibernating?: true
   /** CLI 里 /clear、/resume 结束了 agent 记录的会话、新 id 还没到：期间不休眠，免得接回旧会话 */
@@ -661,9 +663,13 @@ export class TerminalManager {
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
-    term.activity.input(this.now())
-    term.lastActiveAt = this.now()
     const text = data.toString('utf8')
+    term.activity.input(this.now())
+    if (user && isPassiveTerminalInput(text)) term.passiveAt = this.now()
+    else {
+      term.lastActiveAt = this.now()
+      term.passiveAt = undefined
+    }
     if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) {
       term.chat.takeOver(text)
       // 在终端里输入后聊天要尽快看到输入归属已换、排队已暂停。
@@ -683,6 +689,7 @@ export class TerminalManager {
     }
     term.cols = cols
     term.rows = rows
+    term.passiveAt = this.now()
     const evt: TermResizedEvt = { termId, cols, rows, by: ctx.clientId }
     this.broadcast(term, 'term.resized', evt)
     return { applied: true, cols, rows }
@@ -930,7 +937,7 @@ export class TerminalManager {
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
     if (!term.hidden) {
-      term.lastActiveAt = this.now()
+      if (term.passiveAt === undefined || this.now() - term.passiveAt >= PASSIVE_REPAINT_MS) term.lastActiveAt = this.now()
       if (term.agent) {
         if (term.activity.output(this.now()) !== null) changed = true
         if (term.activity.busy) this.ensureActivityTimer()
@@ -1074,6 +1081,8 @@ export class TerminalManager {
     const status = this.status(term)
     const key = statusKey(status)
     if (!withAgent && key === term.statusKey) return
+    // 一轮开始或结束时重新计时，期间的输出可能被当成界面重绘。
+    if (key !== term.statusKey) term.lastActiveAt = this.now()
     term.statusKey = key
     if (!term.hidden) this.emitActivity(term, status, withAgent)
   }

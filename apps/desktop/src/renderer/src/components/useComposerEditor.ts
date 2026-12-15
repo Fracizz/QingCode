@@ -65,7 +65,7 @@ export type QueuedEditActions = { id: number; canSave: boolean; save: () => void
 
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-  targetId, root, terminalScope, inputRef, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+  targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
   attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
 }: {
   value: string
@@ -82,7 +82,6 @@ export function useComposerEditor({
   targetId: string | null
   root: string | null
   terminalScope?: TerminalScope
-  inputRef?: RefObject<HTMLTextAreaElement | null>
   inPlanMode: boolean
   annotationCount: number
   onProjectQuote?: (quote: string, comment?: string) => void
@@ -100,7 +99,7 @@ export function useComposerEditor({
   const sendKey = useSetting((settings) => settings.general.sendKey)
   const composing = useRef<ComposerComposition | null>(null)
   const localArea = useRef<HTMLTextAreaElement>(null)
-  const areaRef = terminalScope?.inputRef ?? inputRef ?? localArea
+  const areaRef = terminalScope?.inputRef ?? localArea
   const historyPosition = useRef<InputHistoryPosition | null>(null)
   const historyScope = targetId ? JSON.stringify([targetId, root]) : null
   const hasFocusedArea = useRef(false)

@@ -516,7 +516,7 @@ export default {
   '当前模型不支持图片': 'This model doesn’t support images',
   '加载历史失败': 'Failed to load history',
   '未能中断本轮。{message}': 'Couldn’t interrupt this turn. {message}',
-  '在下面说出你想做的事，比如「介绍一下这个项目」。': 'Type what you want to do below, for example “Explain this project”.',
+  '发送消息开始对话。': 'Send a message to start the conversation.',
   '正在加载更早消息…': 'Loading earlier messages…',
   '查看更早消息': 'Show earlier messages',
   '查看较新消息': 'Show newer messages',

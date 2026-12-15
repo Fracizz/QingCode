@@ -736,6 +736,58 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  it.each(['完成', '补发提交 Hook', '被停止', '没有运行'])('聊天发出的技能自成一轮：%s，排队标识只在正常结束后放行', async (result) => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skill-turn-'))
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    try {
+      const dir = path.join(cwd, '.claude', 'skills', 'review-all')
+      await mkdir(dir, { recursive: true })
+      await writeFile(path.join(dir, 'SKILL.md'), '---\ndescription: test\n---\nbody')
+      const { termId } = await manager.open(req({ cwd, agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: path.join(cwd, 'custom') } }), makeCtx(1).ctx)
+      const binding = { termId, sessionId }
+      const read = () => manager.chatRead({ ...binding, queueVersion: '0' })
+      const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+      emit('SessionStart')
+      emit('UserPromptSubmit')
+      emit('Stop')
+      const previous = (await read()).queueTurn
+      const { revision } = await manager.chatRead({ ...binding, includeSkills: true })
+      const ack = manager.chatInput({ ...binding, revision, sendId: 'skill', action: 'skill', text: '/review-all' })
+      expect((await read()).queueTurn).toBeUndefined()
+      manager.chatInput({ ...binding, ...ack, sendId: 'skill', action: 'submit' })
+      // 上一轮的完成状态还在，技能尚未运行，不能放行。
+      const sent = await read()
+      const turn = sent.queuePendingTurn
+      expect(sent.queueTurn).toBeUndefined()
+      expect(turn).toBeTruthy()
+      expect(turn).not.toBe(previous)
+      if (result === '没有运行') {
+        vi.advanceTimersByTime(20_000)
+        const expired = await read()
+        expect(expired.queueTurn ?? expired.queuePendingTurn).toBeUndefined()
+        return
+      }
+      ptys[0]!.emitData('\x1b]0;⠋ Review\x07')
+      if (result === '补发提交 Hook') emit('UserPromptSubmit')
+      expect(await read()).toMatchObject({ status: { state: 'working' }, queueTurn: turn })
+      vi.advanceTimersByTime(30_000)
+      emit('PreToolUse')
+      emit('PostToolUse')
+      expect((await read()).queueTurn).toBe(turn)
+      if (result === '被停止') {
+        manager.chatInput({ ...binding, sendId: 'stop', revision: (await read()).revision, action: 'stop' })
+      } else emit('Stop')
+      ptys[0]!.emitData('\x1b]0;✳ Claude\x07')
+      const after = await read()
+      expect(after.queueTurn).toBe(result === '被停止' ? undefined : turn)
+      expect(after.queuePendingTurn).toBeUndefined()
+    } finally {
+      manager.shutdown()
+      await rm(cwd, { recursive: true, force: true })
+    }
+  })
+
   it('插入中断并确认空闲后可用同一发送 ID 提交技能，运行中不接受', async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skill-insert-'))
     const { manager, handlers } = hookManager()
