@@ -2460,6 +2460,32 @@ describe('Claude 终端聊天下一轮排队', () => {
     client.chat.dispose()
   })
 
+  it.each([true, false])('恢复的会话空闲时手动压缩，压缩期间排队的消息在完成后发送，成功=%s', async (succeeded) => {
+    vi.useFakeTimers()
+    // 恢复后没有结束过的主轮，压缩前后 Hook 状态都是空闲，标识由目标在写出压缩时给出。
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true,
+      status: { state: 'working', source: 'hook' }, queuePendingTurn: 'compact' }
+    let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [], sharedTurn: true, itemDelivery: true, compactDelivery: true }
+    const client = fixture(undefined, page, undefined, async (p) => {
+      snapshot = { ...snapshot, version: snapshot.version + '1', busy: p.action === 'claimItem',
+        items: p.action === 'replace' ? p.items : p.action === 'complete' ? snapshot.items.slice(1) : snapshot.items,
+        turn: p.action === 'claimItem' ? snapshot.turn : 'turn' in p ? p.turn : undefined }
+      return snapshot
+    })
+    client.read.mockImplementation(async () => ({ ...page, queue: snapshot }))
+    await vi.advanceTimersByTimeAsync(900)
+    expect(await client.chat.enqueue?.('压缩后继续')).toBe(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(client.state().queuePaused).toBeFalsy()
+    expect(client.input).not.toHaveBeenCalled()
+    Object.assign(page, { status: { state: 'idle', source: 'hook' }, queuePendingTurn: undefined, queueTurn: succeeded ? 'compact' : undefined })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(client.input.mock.calls.map(([p]) => [p.action, p.text])).toEqual(succeeded ? [['paste', '压缩后继续'], ['submit', undefined]] : [])
+    expect(client.state().queued).toEqual(succeeded ? [] : ['压缩后继续'])
+    if (!succeeded) expect(client.state().queuePaused).toBe(true)
+    client.chat.dispose()
+  })
+
   it('运行时读屏暂不可用也能排队图片，原轮结束后等完整画面再发送', async () => {
     const { chat, page, input, state, show } = await working()
     show(null)

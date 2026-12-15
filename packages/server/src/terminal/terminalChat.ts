@@ -241,12 +241,15 @@ export class ClaudeTerminalChat {
       else if (Date.now() >= this.compactExpires) this.compactExpires = this.queueTurn = undefined
       return
     }
-    if (status?.source !== 'hook' || status.state !== (this.queueFinished ? 'done' : 'working')) return
-    return this.queueTurn
+    if (status?.source !== 'hook') return
+    // 恢复会话或中断后手动压缩，结束时 Hook 状态仍是空闲而非完成。标识仍在说明没有新的输入，同样可以发送。
+    const matches = this.queueFinished ? status.state === 'done' || status.state === 'idle' : status.state === 'working'
+    return matches ? this.queueTurn : undefined
   }
 
+  // 原轮结束后 CLI 仍可能显示运行中（压缩收尾、后台任务唤醒），此时新排队的消息也要绑定原轮，不能直接暂停。
   get pendingQueueTurn() {
-    return this.queueFinished && this.compactExpires === undefined ? undefined : this.queueTurn ?? this.reopenTurn
+    return this.queueTurn ?? (this.queueFinished ? undefined : this.reopenTurn)
   }
 
   invalidate(): void {
@@ -488,12 +491,15 @@ export class ClaudeTerminalChat {
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
     // 压缩不开始新的一轮，后面的排队消息沿用已结束的原轮，等压缩完成后继续发送。
+    // 刚恢复的会话或中断后没有可沿用的原轮，写出压缩时新建标识，否则压缩期间排队的消息只能暂停。
     const compact = p.action === 'command' ? isTerminalCompactCommand(p.text ?? '') : p.action === 'submit' && this.command === 'compact'
-    const keepTurn = compact && this.queueFinished ? this.queueTurn : undefined
+    const compacting = compact && p.action === 'submit'
+    const keepTurn = (compact && this.queueFinished ? this.queueTurn : undefined) ?? (compacting ? randomUUID() : undefined)
     if (!steer) {
+      if (compacting) this.queueFinished = true
       this.queueTurn = keepTurn
       this.reopenTurn = undefined
-      this.compactExpires = keepTurn && p.action === 'submit' ? Date.now() + COMPACT_HOLD_MS : undefined
+      this.compactExpires = compacting ? Date.now() + COMPACT_HOLD_MS : undefined
     }
     this.steering = steerPart
     // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。每段写入都顺延。

@@ -23,7 +23,7 @@ export function MessageTableChart({ headers, view, selection, onChange }: {
 
   return (
     <div className="qn-table-chart">
-      <div className="qn-table-chart-settings">
+      <div data-image-skip className="qn-table-chart-settings">
         <div className="qn-segment qn-table-chart-types" role="group" aria-label={t('图表类型')}>
           {messageTableChartTypes.map((type) => (
             <button key={type} type="button" aria-pressed={selection.type === type}

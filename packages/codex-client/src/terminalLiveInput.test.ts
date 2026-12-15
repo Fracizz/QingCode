@@ -28,7 +28,11 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
       prompt += body.replaceAll('\n', '\n  ').replaceAll('\n  \n', '\n\n')
     }
     if (params.action === 'image') prompt += `[Image #${++imageCount}]`
-    if (params.action === 'insert') page.insertId = params.sendId
+    if (params.action === 'insert') {
+      page.insertId = params.sendId
+      // 中断后目标收回原轮的排队标识。
+      page.queueTurn = undefined
+    }
     if (params.action === 'clearRestoredPrompt') {
       expect(params.screenSeq).toBe(seq)
       page.insertId = undefined

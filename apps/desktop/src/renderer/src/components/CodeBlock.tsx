@@ -53,6 +53,7 @@ export function CodeBlock({ code, lang, streaming = false }: { code: string; lan
         <span className="font-mono">{lang ?? 'text'}</span>
         <button
           type="button"
+          data-image-skip
           className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-qn-muted opacity-70 hover:bg-qn-hover hover:text-qn-text group-hover/code:opacity-100"
           onClick={() => void copy()}
           aria-label={t('复制代码')}

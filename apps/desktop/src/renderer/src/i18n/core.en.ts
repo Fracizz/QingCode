@@ -267,4 +267,5 @@ export default {
   '添加项目组失败': 'Failed to add the project group',
   '移出项目组失败': 'Failed to remove the project from its group',
   '更新附加目录失败': 'Failed to update additional folders',
+  '回复过长，无法生成图片': 'This reply is too long to copy as an image',
 } satisfies Record<string, string>

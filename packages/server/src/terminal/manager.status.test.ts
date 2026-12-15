@@ -1298,6 +1298,40 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it.each(['完成', '未执行', '被停止'])('恢复的会话还没有主轮就手动压缩%s：压缩期间排队的消息只在完成后放行', async (result) => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId, queueVersion: '0' })
+    handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId })
+    const { queueTurn, queuePendingTurn, revision } = await read()
+    expect(queueTurn ?? queuePendingTurn).toBeUndefined()
+    const command = { termId, sessionId, sendId: 'compact', revision, action: 'command', text: '/compact' } as const
+    const ack = manager.chatInput(command)
+    manager.chatInput({ ...command, ...ack, text: undefined, action: 'submit' })
+    ptys[0]!.emitData('\x1b]0;⠋ Compacting\x07')
+    const compacting = await read()
+    const turn = compacting.queuePendingTurn
+    expect(compacting).toMatchObject({ status: { state: 'working' }, queueTurn: undefined })
+    expect(turn).toBeTruthy()
+    const queued = manager.chatQueue({ termId, sessionId, action: 'replace', version: compacting.queue!.version,
+      items: [{ text: '压缩后继续', images: [] }], turn })
+    expect(queued.turn).toBe(turn)
+    if (result === '被停止') manager.chatInput({ termId, sessionId, sendId: 'stop', revision: (await read()).revision, action: 'stop' })
+    if (result === '完成') {
+      handlers[0]!({ name: 'SessionStart', source: 'compact', sessionId })
+      // 压缩已结束、标题尚未转为空闲：标识仍可用于排队，但不放行。
+      expect(await read()).toMatchObject({ status: { state: 'working' }, queueTurn: undefined, queuePendingTurn: turn })
+    }
+    ptys[0]!.emitData('\x1b]0;✳ Claude\x07')
+    if (result === '未执行') vi.advanceTimersByTime(10_000)
+    const after = await read()
+    expect(after.status?.state).toBe('idle')
+    expect(after.queueTurn).toBe(result === '完成' ? turn : undefined)
+    expect(after.queuePendingTurn).toBeUndefined()
+    manager.shutdown()
+  })
+
   it('发送回执只确认对应的聊天提交，CLI 异常返回 Shell 后停止接受输入', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

@@ -69,7 +69,7 @@ function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
 
 function SandboxDownload({ path, download }: { path: string; download: () => void }) {
   const label = t('下载 {path}', { path })
-  return <button type="button" aria-label={label} data-qn-tip={label} onClick={download}
+  return <button type="button" data-image-skip aria-label={label} data-qn-tip={label} onClick={download}
     className="inline-flex size-5 items-center justify-center rounded align-middle text-qn-accent hover:bg-qn-hover">
     <Download size={14} aria-hidden />
   </button>

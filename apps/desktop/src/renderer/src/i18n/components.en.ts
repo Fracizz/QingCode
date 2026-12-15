@@ -206,6 +206,8 @@ export default {
   '更多操作': 'More actions',
   '已复制纯文本': 'Copied as plain text',
   '复制为纯文本': 'Copy as plain text',
+  '复制为图片': 'Copy as image',
+  '正在生成图片…': 'Creating image…',
   '分支到新聊天': 'Branch into new chat',
   '查看{label}': 'View {label}',
   '{label}预览': '{label} preview',

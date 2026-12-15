@@ -603,6 +603,11 @@ export function cachedTerminalChatState(historyKey: string): TerminalChatState |
   return cached ? initialState(cached) : null
 }
 
+/** 原轮已结束、可以代发。恢复会话或中断后手动压缩，结束时状态仍为空闲，以目标给出的排队标识为准。 */
+function queueTurnEnded({ status, queueTurn }: TerminalChatReadResult) {
+  return status?.source === 'hook' && (status.state === 'done' || (status.state === 'idle' && !!queueTurn))
+}
+
 export function createTerminalChat(
   rpc: TerminalChatRpc, screen: () => string[] | null, onState: (state: TerminalChatState) => void,
   binding: { termId: string; sessionId: string }, historyKey?: string,
@@ -1282,14 +1287,15 @@ export function createTerminalChat(
       // 排队只保存待发消息。自动发送仍须由 Hook 确认原轮，并在结束时核对空提示符。
       const hooked = page.status?.source === 'hook'
       const hookTurn = hooked ? page.queueTurn : undefined
+      const ended = queueTurnEnded(page)
       const keepQueue = inputReady && !blocked && !page.reset &&
-        (working || (page.status?.state === 'done' && (!lines || prompt === '')))
+        (working || (ended && (!lines || prompt === '')))
       // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
       const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
       // 刚写出 /compact 时原轮仍为已结束，命令可能还没从输入框重绘掉，不能当成用户留下的草稿。
-      const compacting = pendingTurn && page.status?.state === 'done'
-      const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && page.status?.state !== 'done'))) ||
+      const compacting = pendingTurn && idle
+      const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
         (!working && !blocked && !compacting && !!lines && prompt !== '')
       const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
@@ -1463,7 +1469,7 @@ export function createTerminalChat(
     if (!state.sending) await refresh()
     // 原轮正常结束且提示符为空时领取发送，聊天隐藏但仍连着终端时同样代发，与主聊一致。写入前遇到重绘可再次核对原轮。
     if ((visible || background) && !disposed && generation === current && queue.turn && state.writable && !state.sending &&
-        latest?.queueTurn === queue.turn && latest.status?.source === 'hook' && latest.status.state === 'done') {
+        latest?.queueTurn === queue.turn && queueTurnEnded(latest)) {
       await queue.sendNext(submit, queue.turn)
     }
     if (pollGeneration === current) pollGeneration = undefined
@@ -1742,7 +1748,7 @@ export function createTerminalChat(
       }
       if (!latest) throw new Error()
       let start = latest
-      if (turn && (turn !== start.queueTurn || start.status?.source !== 'hook' || start.status.state !== 'done')) {
+      if (turn && (turn !== start.queueTurn || !queueTurnEnded(start))) {
         // 原轮已变化，正文仍在队列里，撤下本次预览气泡。
         if (message && state.submission?.item.id === message.id) update({ submission: undefined })
         return false

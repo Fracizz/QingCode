@@ -16,8 +16,8 @@ export function MermaidBlock({ code, file = false }: { code: string; file?: bool
     return observeMermaid(container.current!, code, setSrc)
   }, [code])
 
-  return <div ref={container} className="my-3 overflow-hidden rounded-lg border border-qn-border bg-qn-panel">
-    <div className="flex min-h-9 items-center justify-between px-3 text-ui-sm text-qn-muted">
+  return <div ref={container} data-mermaid-pending={src === undefined || undefined} className="my-3 overflow-hidden rounded-lg border border-qn-border bg-qn-panel">
+    <div data-image-skip className="flex min-h-9 items-center justify-between px-3 text-ui-sm text-qn-muted">
       <span>Mermaid</span>
       {src === undefined && <span>{t('加载中…')}</span>}
       {src === null && <span role="status">{t('无法绘制此图，已显示源码')}</span>}
