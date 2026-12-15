@@ -29,6 +29,17 @@ export function clientIp(req: IncomingMessage): string {
   return req.socket.remoteAddress || 'unknown'
 }
 
+/** Android 在已授权请求上附带机型，值经百分号编码。缺失或无效时返回 undefined，保留已登记的名称。 */
+export function reportedDeviceName(req: IncomingMessage): string | undefined {
+  const value = req.headers['x-qingcode-device-name']
+  if (typeof value !== 'string' || value.length > 1024) return undefined
+  try {
+    return decodeURIComponent(value).replace(/[\u0000-\u001f\u007f]/g, '').trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   const declared = Array.isArray(req.headers['content-length'])
     ? req.headers['content-length'][0]

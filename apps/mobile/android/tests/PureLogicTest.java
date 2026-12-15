@@ -38,6 +38,12 @@ public final class PureLogicTest {
     check(Fingerprints.normalize("zz") == null, "reject invalid fp");
     check(Fingerprints.normalize(null) == null, "reject null fp");
     verifyPairingLinks();
+    check(DeviceNameRules.choose(" Xiaomi 14 ", "Xiaomi", "23127PN0CC").equals("Xiaomi 14"), "market name first");
+    check(DeviceNameRules.choose("", "samsung", "SM-S9180").equals("samsung SM-S9180"), "manufacturer and model");
+    check(DeviceNameRules.choose(null, "HUAWEI", "Huawei P60").equals("Huawei P60"), "no repeated manufacturer");
+    check(DeviceNameRules.choose(null, null, " \n").equals("Android"), "unknown device");
+    check(DeviceNameRules.choose("x".repeat(79) + "\uD83D\uDCF1", null, null).equals("x".repeat(79)), "keep surrogate pairs whole");
+    check(DeviceNameRules.headerValue("小米 14+").equals("%E5%B0%8F%E7%B1%B3%2014%2B"), "device name header");
     verifyHubLogin();
     verifyDownloadInputs();
     verifyApkSigners();

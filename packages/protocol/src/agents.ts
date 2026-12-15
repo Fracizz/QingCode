@@ -76,7 +76,7 @@ export type AgentCapabilities = {
   terminalPermissionCycle?: boolean
   terminalEffortPicker?: boolean
   terminalEffortStatusSince?: string
-  /** Claude 交互式 CLI 的 /fast on|off，与结构化对话的 serviceTiers 无关。 */
+  /** Claude 交互式 CLI 的 /fast on|off，与 SDK 对话的 serviceTiers 分开判断。 */
   terminalFastMode?: boolean
   /** 仅跟进聊天发起的 Claude 模型确认和思考强度选择。 */
   terminalCommandPicker?: boolean
@@ -110,7 +110,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
-    serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,

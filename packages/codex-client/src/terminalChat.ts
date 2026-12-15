@@ -1,6 +1,6 @@
 import { customAnswerEcho, decisionValueAllowed, terminalDecision, type TerminalDecisionView } from './terminalDecision'
 import { ChatQueue } from './terminalQueue'
-import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill,
+import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
   isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { t, translateMessage } from '../../protocol/src/i18n'
 import { claudeModelName, effortLabel } from './modelText'
@@ -96,6 +96,8 @@ export type TerminalChatState = {
   queueVersion?: string
   queueItemDelivery?: boolean
   queueSkills?: boolean
+  /** 目标支持排队 `/compact`。 */
+  queueCompact?: boolean
   queueBusy?: boolean
   queueError?: string
   queuePaused?: boolean
@@ -120,6 +122,21 @@ type CommandCapabilities = Pick<TerminalChatState, 'modelIds' | 'effortPicker' |
 export function isTerminalComposerCommand(text: string, state: CommandCapabilities | null) {
   return isTerminalChatCommand(text, !!state?.modelIds, !!state?.effortPicker) ||
     (!!state?.sideQuestion && isTerminalSideQuestion(text))
+}
+
+/**
+ * 用量面板的压缩操作，两端共用。运行中排到队尾，空闲时直接执行。
+ * ready：本端连着可写终端，且没有正在进行的上传或其他操作。
+ */
+export function terminalCompactAction(state: TerminalChatState | null, ready: boolean): { willQueue: boolean; blocked: string | null } {
+  if (state?.working && state.panel?.kind === 'compact') return { willQueue: false, blocked: t('正在压缩对话…') }
+  if (state?.queueItems?.some(({ text }) => isTerminalCompactCommand(text))) return { willQueue: false, blocked: t('压缩已在排队') }
+  const willQueue = !!(ready && state?.working && state.canQueue && state.queueCompact &&
+    !state.sending && !state.queueBusy && !state.queueUnverified)
+  if (willQueue) return { willQueue, blocked: null }
+  return { willQueue, blocked: state?.working || state?.sending || state?.queueBusy || state?.queueItems?.length || state?.queued?.length
+    ? t('请先等待当前操作结束')
+    : !ready || !state?.writable || state.blocked ? t('请到终端检查提示或未发送的输入。') : null }
 }
 
 export function terminalCommandOptions(state: CommandCapabilities | null) {
@@ -152,6 +169,8 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
     (named.length === 1 ? named[0] : undefined)
   const show = current && !selected?.hidden && !hidden?.includes(current) && !(selected && hidden?.includes(selected.model))
   const effortPicker = !!(show && !launched && capabilities?.commandPicker && capabilities.effortPicker)
+  // 整份目录都没有快速模式字段（旧缓存、别名表）时无从判断，照常提供，由 CLI 在 /fast 时决定。
+  const fastMode = selected && (selected.supportsFastMode ?? !models.some((item) => item.supportsFastMode !== undefined))
   const efforts = effortPicker ? selected?.efforts.filter(({ value }) => terminalEffortLevels.includes(value)) ?? [] : []
   return {
     options: models.filter((item) => !item.hidden && isTerminalChatCommand('/model ' + item.model, modelIds)),
@@ -159,7 +178,7 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
     canReadEffort: effortPicker && (!selected || efforts.length > 0),
     efforts,
     speedId: capabilities?.fastMode === undefined ? undefined : capabilities.fastMode ? 'fast' : null,
-    speeds: show && !launched && capabilities?.fastModeCommand && selected?.supportsFastMode ? [
+    speeds: show && !launched && capabilities?.fastModeCommand && fastMode ? [
       { id: null, label: t('标准'), description: terminalSpeedConfirmation(false), boltCount: 0 },
       { id: 'fast', label: t('快速'), description: terminalSpeedConfirmation(true), boltCount: 1 },
     ] : [],
@@ -172,6 +191,9 @@ export type TerminalModelSetting = { effort: string } | { fastMode: boolean }
 
 /** 已被新操作接替、仍在后台对账的发送最多保留几条。 */
 const LATE_CHECK_LIMIT = 4
+/** 切走对话后继续核对已写出回车的发送：其他 UserPromptSubmit Hook 可能让转录晚十几秒写入。 */
+const SETTLE_MS = 30_000
+const SETTLE_INTERVAL_MS = 500
 
 /** Hook 已确认提交后等转录写出的轮询次数（每次 250ms）。 */
 const SUBMITTED_FALLBACKS = 60
@@ -205,6 +227,8 @@ function samePicker(a: TerminalCommandPicker, b?: TerminalCommandPicker): boolea
  */
 type PendingSubmission = {
   check: TerminalDeliveryCheck; revision?: string; confirm?: () => void; echoOnly?: boolean; seen?: ReadonlySet<string>
+  /** 控制器销毁后才核对到送达时，只通知界面清除原稿。排队消息由队列的持有端对账，不设此项。 */
+  settle?: () => void
 }
 
 /** 目标确认回车在写入终端之前就被拒绝，内容一定没有提交。断线、超时和旧服务的错误不算。 */
@@ -326,7 +350,7 @@ export type TerminalChatController = {
    */
   setVisible?(visible: boolean, background?: boolean): void
   dispose(): void
-  /** 返回 false 后仍可能收到同一提交的回执。调用方仅可清除未再编辑的原草稿。 */
+  /** 返回 false 后仍可能收到同一提交的回执，包括销毁控制器之后。调用方仅可清除未再编辑的原草稿。 */
   send(text: string, images?: string[], onLateConfirmation?: () => void, imagePreviews?: string[]): Promise<boolean>
   /** 重发失败气泡。成功后按原发送的迟到回执清除同一份草稿。 */
   retry?(id: string): Promise<boolean>
@@ -1104,8 +1128,10 @@ export function createTerminalChat(
       // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
       const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
+      // 刚写出 /compact 时原轮仍为已结束，命令可能还没从输入框重绘掉，不能当成用户留下的草稿。
+      const compacting = pendingTurn && page.status?.state === 'done'
       const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && page.status?.state !== 'done'))) ||
-        (!working && !blocked && !!lines && prompt !== '')
+        (!working && !blocked && !compacting && !!lines && prompt !== '')
       const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
       else if (queue.turn && (!keepQueue || waiting)) suspendQueue()
@@ -1235,6 +1261,27 @@ export function createTerminalChat(
       }
     }
     return false
+  }
+
+  // 切换对话会销毁控制器，但回车已写出的消息仍可能送达。沿用销毁时的游标短暂对账，不再更新界面状态。
+  async function settleAfterDispose(pending: PendingSubmission[]) {
+    let cursor = after
+    let known = entries
+    const deadline = Date.now() + SETTLE_MS
+    while (pending.length && Date.now() < deadline) {
+      await delay(SETTLE_INTERVAL_MS)
+      const page = await rpc.read({ ...binding, after: cursor, quick: true }).catch(() => null)
+      if (!page) continue
+      pending = pending.filter(({ check, revision, settle }) => {
+        check.observe(page, cursor, known, false, revision)
+        const result = check.result(page.submitted)
+        if (result === 'accepted' || result === 'verified' || result === 'queued') settle?.()
+        return result === 'sending' || result === 'submitted'
+      })
+      if (page.unavailable) continue
+      known = [...known, ...page.entries]
+      cursor = page.after
+    }
   }
 
   async function poll() {
@@ -1665,7 +1712,8 @@ export function createTerminalChat(
         const check = new TerminalDeliveryCheck(sendId, start, text, images.length, bodyDigest, live === 'steer')
         deliveryDirty = false
         attempted = unconfirmed = { check, seen: userIds(entries), confirm: () => confirm(live !== 'steer' && latest?.submitted === sendId
-          ? latest.queueTurn ?? latest.queuePendingTurn : undefined) }
+          ? latest.queueTurn ?? latest.queuePendingTurn : undefined),
+          settle: queued ? undefined : onLateConfirmation }
         if (message) submissionCheck = attempted
       }
       // 写回车的请求即使失败也可能已到达终端，调用方须按可能已送达处理。
@@ -1783,6 +1831,7 @@ export function createTerminalChat(
     const pending: PendingSubmission = {
       check: new TerminalDeliveryCheck(failed.sendId, resume.start, failed.text, failed.images.length, resume.bodyDigest, false),
       confirm: draft ? draft.confirm : failed.confirm,
+      settle: draft ? draft.confirm : failed.confirm,
     }
     let attempted = false
     failedSend = undefined
@@ -1917,6 +1966,7 @@ export function createTerminalChat(
       clearTimeout(timer)
       clearTimeout(deliveryTimer)
       clearTimeout(prefetchTimer)
+      void settleAfterDispose([...lateChecks, ...(unconfirmed ? [unconfirmed] : [])].filter(({ settle }) => settle))
     },
     send: (text, images = [], onLateConfirmation, imagePreviews) => {
       if (state.resumeText !== undefined) {
@@ -1944,7 +1994,7 @@ export function createTerminalChat(
     },
     enqueue(text, images = []) {
       if (!state.canQueue || state.sending || queue.unverified ||
-        !isQueueMessage(text, images, { allowSkill: state.queueSkills && isTerminalChatSkill(text, state.skills),
+        !isQueueMessage(text, images, { allowSkill: state.queueSkills && isTerminalChatSkill(text, state.skills), allowCompact: state.queueCompact,
           pathMessages: !!state.pathMessages })) return false
       // 新队列可绑定暂时不可写的原轮。已失去归属的旧消息等空闲后由用户确认发送。
       const turn = state.queueItems?.length ? queue.scheduledTurn

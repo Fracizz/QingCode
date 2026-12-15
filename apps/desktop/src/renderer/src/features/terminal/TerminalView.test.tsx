@@ -1446,6 +1446,63 @@ it('恢复桌面终端草稿时从原目标读取图片，预览不影响迟到�
   expect(loadTerminalDraft(draftKey)).toBeUndefined()
 })
 
+it.each(['切回后', '切回前', '切回并改稿'])('发送途中切走对话，%s收到送达确认时只清除未改动的原稿', async (scenario) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'switch-away', cwd: '/work', shell: 'claude', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const draftKey = (id: string) => JSON.stringify(['host', info.termId, id, info.startedAt])
+  saveTerminalDraft(draftKey('one'), { text: '[image.png] 优化UI', files: [{ name: 'image.png', path: '/work/image.png' }] })
+  const state: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: false,
+    writable: true, error: null, notice: null,
+  }
+  let finish!: (sent: boolean) => void
+  const send = vi.fn((_text: string, _images?: string[], _confirm?: () => void) => new Promise<boolean>((resolve) => { finish = resolve }))
+  chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), send, dispose: vi.fn() }))
+  const screen = () => []
+  const render = (id: string) => act(() => root.render(<TooltipProvider>
+    <TerminalChatPane key={id} agent="claude" targetId="host" info={info} sessionId={id} projectCwd={info.cwd}
+      visible focused ready ptyWritable screenSeq={() => 0} screen={screen} onShowTerminal={vi.fn()} />
+  </TooltipProvider>))
+  const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+  try {
+    await render('one')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+    expect(input().value).toBe('')
+    const confirm = send.mock.calls[0]![2]!
+    await render('two')
+    // 控制器随面板销毁，本次发送以未确认结束，原稿先写回该会话。
+    await act(() => finish(false))
+    expect(loadTerminalDraft(draftKey('one'))?.text).toBe('[image.png] 优化UI')
+    if (scenario === '切回前') await act(() => confirm())
+    await render('one')
+    if (scenario === '切回前') return expect(input().value).toBe('')
+    expect(input().value).toBe('[image.png] 优化UI')
+    if (scenario === '切回并改稿') {
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '[image.png] 优化UI 再改')
+        input().dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    await act(() => confirm())
+    const left = scenario === '切回并改稿' ? '[image.png] 优化UI 再改' : ''
+    expect(input().value).toBe(left)
+    await render('two')
+    expect(loadTerminalDraft(draftKey('one'))?.text ?? '').toBe(left)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    chat.create.mockReset()
+    sessionStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才恢复草稿', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -1535,6 +1592,17 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(input().value).toBe('')
     await type('/permissions')
     expect(queueButton().disabled).toBe(true)
+    await act(() => publish({ ...state, queueCompact: true, tokenUsage: null }))
+    const usageButton = host.querySelector<HTMLButtonElement>('button[aria-label*="上下文"], button[aria-label*="用量"]')!
+    await act(() => usageButton.click())
+    const compact = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((item) => item.textContent === '排队压缩')!
+    await act(() => compact.click())
+    expect(enqueue).toHaveBeenLastCalledWith('/compact')
+    expect(input().value).toBe('/permissions')
+    await act(() => publish({ ...state, queueCompact: true, queueVersion: 'compact-v1', queueItemDelivery: true, queueItems: [{ text: '/compact', images: [] }] }))
+    const compactRow = host.querySelector('[aria-label="发送队列"] li')!
+    expect(compactRow.querySelector('code')?.textContent).toBe('/compact')
+    expect(compactRow.textContent).not.toMatch(/引导|插入/)
 
     await act(() => publish({ ...state, writable: false, canAutoQueue: false, canSteer: false, canInsert: false, queuePaused: true }))
     chat.upload.mockResolvedValueOnce({ paths: ['/work/image.png'], skipped: [], pasted: [false], sourceIndices: [0] })
@@ -1726,7 +1794,8 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     decision: { revision: 'pending', kind: 'question', singleChoice: true, title: '确认范围', detail: '如何验证？',
       options: [{ label: '先看测试', value: 'first' }] },
   }
-  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), dispose: vi.fn() }))
+  // 切换紧凑视图会重建控制器，每次都要返回同一状态，不能依赖前面用例留下的实现。
+  chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), dispose: vi.fn() }))
   const card = () => host.querySelector('aside[aria-label="本轮交付"]')
   const cardButton = (label: string) => [...card()!.querySelectorAll('button')].find((button) => button.textContent?.includes(label))!
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')

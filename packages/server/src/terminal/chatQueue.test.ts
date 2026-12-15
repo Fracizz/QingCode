@@ -98,7 +98,7 @@ it('领取过期后原领取方迟到的完成回执只清除未被改动的内�
 })
 
 it.each([
-  { text: ' /login', images: [] }, { text: '!echo', images: [] }, { text: '/compact', images: [] },
+  { text: ' /login', images: [] }, { text: '!echo', images: [] }, { text: '/clear', images: [] },
   { text: '/commit-push !echo', images: [] }, { text: '/commit-push\nall', images: [] },
   { text: '/commit-push all', images: [resolve('queued.png')] },
   { text: '', images: [] }, { text: 'x', images: ['relative.png'] },
@@ -110,6 +110,14 @@ it.each([
 it('共享队列接受以路径开头的正文', () => {
   const item = { text: '/server-mgmt/ccusage 新增重启', images: [] }
   expect(parseQueue({ ...binding, action: 'replace', version: sessionId, items: [item] })).toMatchObject({ items: [item] })
+})
+
+it('共享队列接受压缩命令，不接受附带图片', () => {
+  const item = { text: '/compact', images: [] }
+  const params = { ...binding, action: 'replace', version: sessionId }
+  expect(new TerminalChatQueue().read(sessionId, 0).compactDelivery).toBe(true)
+  expect(parseQueue({ ...params, items: [item] })).toMatchObject({ items: [item] })
+  expect(() => parseQueue({ ...params, items: [{ ...item, images: [resolve('queued.png')] }] })).toThrow()
 })
 
 it('共享队列将单行技能存为独立条目', () => {

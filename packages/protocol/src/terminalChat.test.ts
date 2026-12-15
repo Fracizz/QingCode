@@ -27,5 +27,8 @@ it('排队正文按能力接受路径和技能，其他命令始终拦截', () =
   expect(isQueueMessage(path, [], { allowSkill: true, pathMessages: false })).toBe(false)
   expect(isQueueMessage(skill)).toBe(false)
   expect(isQueueMessage(skill, [], { allowSkill: true, pathMessages: false })).toBe(true)
+  for (const text of ['/compact', '/compact 保留测试结论']) expect(isQueueMessage(text, [], { allowCompact: true })).toBe(true)
+  for (const text of ['/compacted', '/compact a\nb', '/clear']) expect(isQueueMessage(text, [], { allowCompact: true })).toBe(false)
+  expect(isQueueMessage('/compact', ['/tmp/a.png'], { allowCompact: true })).toBe(false)
   for (const text of ['/compact', '!ls', skill + '\n第二行', '']) expect(isQueueMessage(text, [], { allowSkill: true })).toBe(false)
 })

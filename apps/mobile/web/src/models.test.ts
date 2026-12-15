@@ -120,9 +120,10 @@ describe('turn/start 覆盖项', () => {
     expect(overridesFor('codex', [], { model: 'x', effort: 'high', serviceTier: 'priority' })).toEqual({})
   })
 
-  it('Claude / pi 只发显式选过的项，且不发 serviceTier', () => {
-    expect(overridesFor('claude', models, EMPTY_PREFS)).toEqual({})
-    expect(overridesFor('claude', models, { model: 'gpt-small', effort: null, serviceTier: 'priority' })).toEqual({ model: 'gpt-small' })
+  it('Claude / pi 只发显式选过的模型与强度，没有速度档的模型不发 serviceTier', () => {
+    const plain = models.map((model) => ({ ...model, serviceTiers: [] }))
+    expect(overridesFor('claude', plain, EMPTY_PREFS)).toEqual({})
+    expect(overridesFor('claude', plain, { model: 'gpt-small', effort: null, serviceTier: null })).toEqual({ model: 'gpt-small' })
     expect(overridesFor('pi', models, { model: null, effort: 'high', serviceTier: null })).toEqual({ effort: 'high' })
   })
 

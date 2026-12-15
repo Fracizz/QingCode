@@ -25,6 +25,7 @@ vi.mock('./primitives', () => ({
 vi.mock('./ui', () => ({
   EmptyState: () => null,
   ErrorNote: () => null,
+  Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <div data-modal>{children}{footer}</div>,
   IconButton: ({ label, children }: { label: string; children: ReactNode }) => <button aria-label={label}>{children}</button>,
   Spinner: () => null,
 }))
@@ -227,6 +228,32 @@ it('七档推理强度显示「持续」，选中后发送原始 persistent ID',
     expect(buttons[6]!.getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('[aria-label="选择模型与推理强度"]')?.textContent).toContain('· 持续')
     expect(overridesFor('local', 'codex').effort).toBe('persistent')
+  } finally {
+    await act(() => root.unmount())
+    useModels.setState(original)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 开启快速模式前确认费用，取消时不改选择', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useModels.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  session.rpc.request.mockResolvedValueOnce({ data: [{ model: 'opus', isDefault: true, serviceTiers: [{ id: 'fast', name: 'Fast' }] }] })
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="claude" threadId={null} open />))
+    const click = (text: string) => act(() => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === text)!.click())
+    await click('快速')
+    expect(host.querySelector('[data-modal]')?.textContent).toContain('可能额外计费')
+    await click('取消')
+    expect(overridesFor('local', 'claude').serviceTier).toBeNull()
+    await click('快速')
+    await click('确认切换')
+    expect(host.querySelector('[data-modal]')).toBeNull()
+    expect(overridesFor('local', 'claude').serviceTier).toBe('fast')
+    await click('标准')
+    expect(overridesFor('local', 'claude').serviceTier).toBeNull()
   } finally {
     await act(() => root.unmount())
     useModels.setState(original)

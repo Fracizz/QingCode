@@ -61,6 +61,57 @@ it('手机模型按钮和候选列表隐藏模型名，取消隐藏后恢复显�
   }
 })
 
+it('Claude SDK 对话开启快速模式前确认费用，取消时不改选择', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const initial = useApp.getState()
+  const key = 'claude:local'
+  const transport = new MobileCodexTransport('local', async () => undefined, 'claude')
+  const rpc = new CodexRpc(transport)
+  const setModelPrefs = vi.fn()
+  useApp.setState({
+    selectedThreadId: null,
+    selectedLocalDraftId: null,
+    eventsConnected: true,
+    sessions: { [key]: {
+      key, targetId: 'local', agent: 'claude', rpc, transport, state: emptyState(), opened: true, opening: false,
+      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+    } },
+    models: { [key]: { models: toModelOptions([
+      { model: 'opus', displayName: 'Opus 5.5', isDefault: true, serviceTiers: [{ id: 'fast', name: 'Fast' }] },
+    ], 'claude'), loading: false, error: null } },
+    modelPrefs: {},
+    loadModels: vi.fn().mockResolvedValue(undefined),
+    setModelPrefs,
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const click = (text: string) => act(() => [...host.querySelectorAll('button')].find((item) => item.textContent === text)!.click())
+  const open = () => act(() => host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!.click())
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="claude" />))
+    await open()
+    await click('快速')
+    expect(host.textContent).toContain('可能额外计费')
+    await click('取消')
+    expect(setModelPrefs).not.toHaveBeenCalled()
+    await open()
+    await click('快速')
+    await click('确认切换')
+    expect(setModelPrefs).toHaveBeenCalledExactlyOnceWith('local', 'claude', expect.objectContaining({ serviceTier: 'fast' }), null)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    useApp.setState(initial)
+    for (const method of methods) Reflect.deleteProperty(dialog, method)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['重新打开', '点重试', '事件流重连'])('旧网关通过事件流返回模型，%s后能重新读取', async (retry) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

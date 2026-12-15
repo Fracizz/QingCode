@@ -8,7 +8,7 @@ import { Composer } from './Composer'
 import {
   isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, cachedTerminalChatState, createTerminalChat,
   inputHistory, splitDraftQuotes, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
+  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
@@ -199,8 +199,8 @@ export function TerminalChat({
   })
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
   const modelDisabled = !canCommand && !(working && canInput && state?.writable)
-  const compactBlocked = working || state?.sending || state?.queueBusy || state?.queued?.length || state?.queueItems?.length || uploading || action
-    ? t('请先等待当前操作结束') : !canCommand ? t('请到终端检查提示或未发送的输入。') : null
+  const compactAction = uploading || action ? { willQueue: false, blocked: t('请先等待当前操作结束') }
+    : terminalCompactAction(state, canInput)
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   const message = joinDraftQuotes(draft.annotations ?? [], draft.text, [])
@@ -221,6 +221,7 @@ export function TerminalChat({
 
   const queueable = isQueueMessage(message, imagePaths, {
     allowSkill: state?.queueSkills && !draft.annotations?.length && isTerminalChatSkill(message, state.skills),
+    allowCompact: state?.queueCompact && !draft.annotations?.length,
     pathMessages: !!state?.pathMessages,
   })
   const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queueUnverified &&
@@ -250,7 +251,6 @@ export function TerminalChat({
     if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return
     const pendingDraft = mode === 'queue' ? undefined : takeTerminalDraft(draft, emptyDraft, setDraft)
     const clear = () => {
-      if (controller.current !== current) return
       recordInput()
       if (pendingDraft) pendingDraft.confirm()
       else setDraft((latest) => latest === draft ? emptyDraft : latest)
@@ -271,6 +271,22 @@ export function TerminalChat({
     }
   }
 
+  async function compactConversation() {
+    if (compactAction.blocked) return
+    if (!compactAction.willQueue) return submit('/compact')
+    const current = controller.current
+    if (!current || document.hidden || actionPending.current) return
+    actionPending.current = true
+    setActionError(null)
+    try {
+      await current.enqueue?.('/compact')
+    } catch (error) {
+      if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
+    } finally {
+      actionPending.current = false
+    }
+  }
+
   async function submit(shortcut?: string) {
     if (!shortcut && working) return sendDuringTurn('queue')
     const current = controller.current
@@ -287,7 +303,7 @@ export function TerminalChat({
       const text = shortcut ?? message
       const onLateConfirmation = () => {
         // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
-        if (controller.current !== current) return
+        // 草稿由终端面板保存，切到其他终端后收到的回执同样要清除放回的原稿。
         recordInput()
         pendingDraft?.confirm()
       }
@@ -298,11 +314,10 @@ export function TerminalChat({
           : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
       sent = await sending
       // 未确认时把原草稿放回空输入框；之后收到延迟回执，onLateConfirmation 仍按同一份草稿清除。
-      if (controller.current !== current) return
       if (sent && !shortcut) {
         if (command && !skill) {
           setDraft((latest) => latest === draft ? emptyDraft : latest)
-          jumpToLatest()
+          if (controller.current === current) jumpToLatest()
         } else {
           pendingDraft?.confirm()
           recordInput()
@@ -467,8 +482,9 @@ export function TerminalChat({
           trailing={visible && state?.tokenUsage !== undefined && (
               <ContextUsage agent="claude" terminal={state} tokenUsage={state.tokenUsage} compact={{
                 busy: working && state.panel?.kind === 'compact',
-                blockedReason: compactBlocked,
-                onCompact: () => { if (!compactBlocked) void submit('/compact') },
+                blockedReason: compactAction.blocked,
+                willQueue: compactAction.willQueue,
+                onCompact: () => void compactConversation(),
               }} />
           )} />} />
   )

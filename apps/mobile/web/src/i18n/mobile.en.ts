@@ -72,7 +72,6 @@ export default {
   '已配对 {count} 台电脑': '{count} computers paired',
   '浏览器预览': 'Browser preview',
   '浏览器调试': 'Browser debugging',
-  'QingCode Next 手机': 'QingCode Next Mobile',
   '未命名电脑': 'Unnamed computer',
   '刷新连接': 'Refresh connections',
   '正在读取已保存的连接…': 'Loading saved connections…',

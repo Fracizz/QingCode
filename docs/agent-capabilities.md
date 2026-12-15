@@ -41,8 +41,8 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
-| 模型速度档位 | — | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID |
-| 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode` 时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
+| 模型速度档位 | ◐ | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID。Claude 仅 SDK 对话提供：`supportsFastMode` 的模型给出 `fast` 档，经用户确认费用后通过 SDK `settings.fastMode` 或 `applyFlagSettings` 生效，默认关闭。SDK 回报未生效时在对话中提示原因 |
+| 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode`，或整份目录都缺少此字段（旧缓存、别名表）时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
 | 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
@@ -84,7 +84,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 终端草稿暂存（`terminalPromptStash`） | ◐ | — | — | Claude CLI 2.1.331 及以上、`term.chatRead.stashPrompt` 有效时，用户发送普通消息可通过 [Ctrl+S](https://code.claude.com/docs/en/interactive-mode) 暂存原终端草稿。提交后由 CLI 自动恢复。只在主会话空闲、画面和输入版本一致且没有其他暂存时使用。 |
 | 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。发送前先追读到文件末尾。旧目标、首条消息前尚无记录或 CLI 正在写半行时只确认提交。 |
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅在空闲时向 CLI 提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。目标在 `term.chatRead` 声明 `pathMessages` 时，以 `/目录/文件` 这类路径开头的正文按普通消息处理。 |
-| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件。新版目标按终端会话保存队列及主轮标识，电脑和手机按版本领取，主轮正常结束后逐条自动发送，聊天隐藏或退到后台时由仍连着终端的一端代发，`term.activity` 与 `term.list` 的 `chatQueue` 摘要让未打开该聊天的电脑接手。声明 `skillDelivery` 的队列也可保存已发现的单行技能调用，提交前重新核对。轮次无法核对时，终端就绪后可从队首手动发送。回车未确认或领取超时后须核对内容，删除或修改后方可再发。 |
+| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件。新版目标按终端会话保存队列及主轮标识，电脑和手机按版本领取，主轮正常结束后逐条自动发送，聊天隐藏或退到后台时由仍连着终端的一端代发，`term.activity` 与 `term.list` 的 `chatQueue` 摘要让未打开该聊天的电脑接手。声明 `skillDelivery` 的队列也可保存已发现的单行技能调用，提交前重新核对。声明 `compactDelivery` 的队列可保存 `/compact`，压缩期间保留原轮标识，完成后继续发送。轮次无法核对时，终端就绪后可从队首手动发送。回车未确认或领取超时后须核对内容，删除或修改后方可再发。 |
 | 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。引导接受纯文本并核对 CLI 入队。目标声明 `steerImages` 时，队列行也可引导带图片的消息：同一发送 ID 先逐张粘贴图片再写正文，按入队正文开头的 `[Image #N]` 占位个数和其后的正文核对。插入等待中断后再发。目标声明 `clearRestoredPrompt` 时，可核对并清除本次中断造成的纯文本回填。队列行可插入带图片的消息。新版共享队列支持单条领取，旧共享队列须只有一条消息。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
 | 终端临时提问（`terminalSideQuestion`） | ◐ | — | — | 本项目对 Claude CLI 2.1.331 及以上、`term.chatRead.sideQuestion` 且主会话 Hook 空闲的目标提供 [`/btw 问题`](https://code.claude.com/docs/en/commands)。仅发起端临时显示本次面板，关闭操作只发 Esc。对话历史不加入该问题，不提供 SDK 多轮侧聊。 |
 | 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
@@ -93,7 +93,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天在支持 `terminalSubagents` 的目标上按 `subagentCursor` 跟踪当前会话的子任务、活动和结果。后台启动回执只说明已派出。使用 SubagentHandback 的子任务收到同一调用的成功回执后才显示完成及报告。缺少明确关联时保留原工具卡片。 |
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
-| 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`。pi 可填写保留重点。 |
+| 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`，终端聊天运行中可排队。pi 可填写保留重点。 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，按回复模型的内置窗口估算，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |

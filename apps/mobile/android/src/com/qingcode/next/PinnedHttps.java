@@ -28,6 +28,7 @@ final class PinnedHttps {
   private static final int CONNECT_TIMEOUT_MS = 8000;
   private static final int READ_TIMEOUT_MS = 30000;
   private static final String EVENT_CLIENT_HEADER = "X-QingCode-Event-Client";
+  private static final String DEVICE_NAME_HEADER = "X-QingCode-Device-Name";
   private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
   private static final int DEFAULT_PORT = 38500;
 
@@ -194,6 +195,11 @@ final class PinnedHttps {
     if (token != null && !token.isEmpty()) {
       validateHeaderValue(token);
       connection.setRequestProperty("Authorization", "Bearer " + token);
+      // 只告诉已配对的电脑。Hub 管理接口也走这里，不附带机型。
+      String path = target.getPath();
+      if ("/rpc".equals(path) || "/events".equals(path)) {
+        connection.setRequestProperty(DEVICE_NAME_HEADER, DeviceName.HEADER_VALUE);
+      }
     }
     if (eventClient != null && !eventClient.isEmpty()) {
       validateHeaderValue(eventClient);

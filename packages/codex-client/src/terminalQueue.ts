@@ -1,7 +1,7 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
-import { isQueueMessage, isTerminalLiveText } from '../../protocol/src/terminalChat'
+import { isQueueMessage, isTerminalCompactCommand, isTerminalLiveText } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
@@ -122,6 +122,7 @@ export class ChatQueue {
     this.update({ ...visibleQueue(items, claimed), queueVersion: this.version,
       queuePaused: !!items.length && !this.turn && !this.suspended, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
       queueItemDelivery: this.canDeliverItem, queueSkills: !!snapshot?.skillDelivery,
+      queueCompact: !!snapshot?.compactDelivery,
       queueError: undefined })
   }
 
@@ -133,7 +134,8 @@ export class ChatQueue {
 
   replace(items: TerminalQueueItem[], version: string, turn?: string): boolean | Promise<boolean> {
     if (this.busy || !this.active() || version !== this.version) return false
-    if (items.some(({ text, images }) => !isQueueMessage(text, images, { allowSkill: this.snapshot?.skillDelivery }))) return false
+    if (items.some(({ text, images }) => !isQueueMessage(text, images, {
+      allowSkill: this.snapshot?.skillDelivery, allowCompact: this.snapshot?.compactDelivery }))) return false
     if (items.length > 64 || items.reduce((n, row) => n + row.images.length, 0) > 50 ||
         new TextEncoder().encode(JSON.stringify(items)).length > 1024 * 1024 - 512) {
       this.update({ queueError: t('队列过长，请缩短正文或减少附件。') })
@@ -207,6 +209,8 @@ export class ChatQueue {
     this.turn = this.suspended = undefined
     const epoch = this.epoch
     const pauses = this.pauses
+    // 压缩不产生提交回执，也不开始新的一轮，后面的消息沿用原轮，由目标在压缩结束后放行。
+    const compact = index !== undefined && isTerminalCompactCommand(batch[index]!.text)
     const { images, text } = queueMessage(index === undefined ? batch : [batch[index]!])
     const remaining = index === undefined ? [] : batch.filter((_, i) => i !== index)
     this.pending = true
@@ -232,7 +236,7 @@ export class ChatQueue {
       }
       if (received || !attempted) {
         const retryTurn = !received && pauses === this.pauses && (!turn || this.retries < 2) ? scheduled : undefined
-        const nextTurn = received ? deliveredTurn ?? (mode === 'steer' ? scheduled : undefined) : retryTurn
+        const nextTurn = received ? deliveredTurn ?? (mode === 'steer' || compact ? scheduled : undefined) : retryTurn
         const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version,
           ...(claim.sharedTurn && nextTurn ? { turn: nextTurn } : {}) })
         this.apply(next?.items ?? (received ? remaining : batch), next, next?.sharedTurn ? next.turn : nextTurn)

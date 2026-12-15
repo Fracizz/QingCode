@@ -12,7 +12,7 @@ function invalid(): never {
 function parseItem(value: unknown): TerminalQueueItem {
   if (!value || typeof value !== 'object') invalid()
   const { text, images } = value as Partial<TerminalQueueItem>
-  if (typeof text !== 'string' || !Array.isArray(images) || !isQueueMessage(text, images, { allowSkill: true }) || images.some((file) =>
+  if (typeof text !== 'string' || !Array.isArray(images) || !isQueueMessage(text, images, { allowSkill: true, allowCompact: true }) || images.some((file) =>
         typeof file !== 'string' || file.length > 4096 || !path.isAbsolute(file) || /[\x00-\x1f\x7f-\x9f]/u.test(file) ||
         !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(file))) invalid()
   return { text, images }
@@ -39,7 +39,7 @@ export function parseQueue(p: Record<string, unknown>): TerminalQueueParams {
 }
 
 const sameItems = (a: TerminalQueueItem[], b: TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
-const capabilities = { itemDelivery: true, skillDelivery: true, sharedTurn: true } as const
+const capabilities = { itemDelivery: true, skillDelivery: true, compactDelivery: true, sharedTurn: true } as const
 
 // 当前终端保存队列和已确认的主轮，客户端领取后才可投递。
 export class TerminalChatQueue {

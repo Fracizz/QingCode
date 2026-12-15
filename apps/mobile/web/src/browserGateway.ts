@@ -37,6 +37,21 @@ function readSession(value: BrowserSession): BrowserSession {
 }
 
 /** 浏览器通过同源会话 Cookie 鉴权，配对令牌不进入 JavaScript。 */
+type UserAgentData = { getHighEntropyValues?(hints: string[]): Promise<{ model?: string }> }
+
+/** 浏览器能提供的机型。iOS 只区分 iPhone 和 iPad，新版 Chrome 的 UA 固定写 K，须另行查询。 */
+export async function browserDeviceModel(
+  { userAgent, userAgentData }: { userAgent: string; userAgentData?: UserAgentData } = navigator,
+): Promise<string> {
+  const apple = /iPhone|iPad/i.exec(userAgent)?.[0]
+  if (apple) return apple
+  // 仅安全上下文提供此接口，查询失败不应影响配对。
+  const hints = await userAgentData?.getHighEntropyValues?.(['model']).catch(() => undefined)
+  if (hints?.model) return hints.model
+  const model = /Android[^;)]*;\s*(?:[a-z]{2}[-_][a-z]{2};\s*)?([^;)]+?)(?:\s+Build\/[^;)]*)?[;)]/i.exec(userAgent)?.[1]
+  return model && !/^(?:K|Mobile|Tablet|wv)$/i.test(model) ? model : 'Web'
+}
+
 export class BrowserGateway implements Gateway {
   private readonly listeners = new Set<StreamMessageHandler>()
   private readonly streams = new Map<string, Stream>()
@@ -66,7 +81,7 @@ export class BrowserGateway implements Gateway {
           throw new NativeRequestError(t('连接信息属于另一台电脑或已过期，请打开对应的手机网页或重新复制连接信息。'), 'fingerprint')
         }
       }
-      const deviceName = `QingCode · ${navigator.userAgent.match(/iPhone|iPad/i)?.[0] ?? 'Web'}`
+      const deviceName = `QingCode · ${await browserDeviceModel()}`
       readSession(await this.json<BrowserSession>('session', { method: 'POST', body: { code, deviceName, fingerprint } }))
     },
     signOut: async (connection) => {

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import type { AccountInfo, HookCallback, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
-import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -33,6 +33,7 @@ import { withdrawMessages } from './withdraw'
 import {
   DEFAULT_MODEL,
   NO_OVERRIDES,
+  FAST_TIER,
   parseOverrides,
   queryOverrides,
   settingsDiff,
@@ -129,6 +130,8 @@ interface BridgeSession extends ClaudeHistorySession {
   /** 已核对过的历史文件路径，用于按文件版本复用历史消息快照。 */
   historyFile?: string
   mcpChanging?: boolean
+  /** 已提示过的快速模式不可用原因，避免每轮重复。 */
+  fastModeNotice?: string
   input: AsyncQueue<SDKUserMessage> | null
   turnMessageIds: Map<string, string>
   historyCut?: ClaudeHistoryCut
@@ -796,7 +799,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (!diff) return
     const changesModel = 'model' in diff
     const changesEffort = 'effort' in diff
-    if ((changesModel && !query.setModel) || (changesEffort && !query.applyFlagSettings)) {
+    const changesSpeed = 'fastMode' in diff
+    if ((changesModel && !query.setModel) || ((changesEffort || changesSpeed) && !query.applyFlagSettings)) {
       throw new AgentRpcError(-32603, '当前 Claude SDK 不支持在线切换所选模型或推理强度')
     }
     let setting = '模型' // i18n-ignore: 按实际取值在词典登记整句
@@ -810,6 +814,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       if (changesEffort) {
         await query.applyFlagSettings?.({ effortLevel: next.effort })
         session.settings.effort = next.effort
+      }
+      setting = '速度' // i18n-ignore: 按实际取值在词典登记整句
+      if (changesSpeed) {
+        await query.applyFlagSettings?.({ fastMode: !!next.fastMode })
+        session.settings.fastMode = !!next.fastMode
+        delete session.fastModeNotice
       }
     } catch (err) {
       this.hub.log(`claude 切换${setting}失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
@@ -1224,6 +1234,19 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
   }
 
+  /** 用户选了快速但 Claude 实际按标准速度运行时，在对话里说明一次。 */
+  private noticeFastMode(session: BridgeSession, record: Json): void {
+    if (!session.settings.fastMode) return
+    const reason = scalarText(record.fast_mode_disabled_reason)
+    if (record.fast_mode_state === 'on') delete session.fastModeNotice
+    if (record.fast_mode_state !== 'off' || !reason || reason === 'pending' || reason === session.fastModeNotice) return
+    session.fastModeNotice = reason
+    // 客户端对会话提示的处理不区分 Agent，沿用同一通知方法。
+    this.notify({ method: PI_SESSION_NOTICE_METHOD, params: {
+      threadId: session.meta.id, itemId: `claude-notice-${randomUUID()}`, kind: 'fastModeUnavailable', reason, tone: 'warning',
+    } })
+  }
+
   private onSdkMessage(session: BridgeSession, message: unknown): void {
     const record = asRecord(message)
     if (record?.type === 'prompt_suggestion') {
@@ -1280,6 +1303,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       this.touch(session)
     }
     if (record?.type === 'result' && !session.turnId) return
+    if (record?.type === 'result') this.noticeFastMode(session, record)
     // 后台任务结束后 Claude 会不经用户输入自行续跑，建一个轮次承接输出。
     if (record && !session.turnId && isMainAgentOutput(record)) {
       const turnId = this.startAgentTurn(session)
@@ -1716,7 +1740,7 @@ function threadStartResult(meta: SessionMeta, settings: ClaudeSettings, thread: 
     thread,
     model: config.model ?? DEFAULT_MODEL,
     modelProvider: 'anthropic',
-    serviceTier: null,
+    serviceTier: settings.fastMode ? FAST_TIER : null,
     disabledPluginIds: [],
     cwd: meta.cwd,
     instructionSources: [],

@@ -636,6 +636,14 @@ describe('手机网关 HTTPS 集成', () => {
       router.register('targets.list', () => [LOCAL_TARGET])
     }
 
+    // 机型随已授权请求更新，缺失或编码损坏时保留上次的名称。
+    for (const [header, name] of [['%E5%B0%8F%E7%B1%B3%2014', '小米 14'], ['%E5%B0', '小米 14'], [undefined, '小米 14']] as const) {
+      const named = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token,
+        header ? { 'X-QingCode-Device-Name': header } : {})
+      expect(named.status).toBe(200)
+      expect((await deviceStore.list()).map((device) => device.name)).toEqual([name])
+    }
+
     // 电脑端隐藏的项目不下发给手机。
     const projects = await requestJson('/rpc', 'POST', { method: 'projects.list', params: { targetId: 'local' } }, token)
     expect(projects.status).toBe(200)

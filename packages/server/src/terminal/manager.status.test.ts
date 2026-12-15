@@ -961,6 +961,7 @@ describe('Claude 状态 Hook', () => {
     expect((await read()).queueTurn).toBe(first)
     handlers[0]!({ name: 'Notification', sessionId, notificationType: 'idle_prompt' })
     expect((await read()).queueTurn).toBe(first)
+    manager.write(termId, Buffer.from('下一轮\r'))
     emit('UserPromptSubmit')
     const second = (await read()).queueTurn
     expect(second).not.toBe(first)
@@ -1022,6 +1023,75 @@ describe('Claude 状态 Hook', () => {
     handlers[0]!({ name: 'SessionStart', source: 'compact', sessionId })
     emit('UserPromptSubmit')
     expect((await read()).submitted).toBe('after-compact')
+    manager.shutdown()
+  })
+
+  it('子任务交回或后台通知触发的提交 Hook 不算新一轮，排队标识不变；用户输入后才换轮', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId, queueVersion: '0' })
+    const emit = (name: ClaudeHookEvent['name'], extra: Partial<ClaudeHookEvent> = {}) => handlers[0]!({ name, sessionId, ...extra })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    const { queueTurn: turn, queue } = await read()
+    expect(turn).toBeTruthy()
+    manager.chatQueue({ termId, sessionId, action: 'replace', version: queue!.version, items: [{ text: '排队消息', images: [] }], turn })
+    // 轮内交回子任务结果：工具返回后 CLI 注入消息并触发提交 Hook。
+    emit('PostToolUse', { toolName: 'Agent' })
+    emit('UserPromptSubmit')
+    expect((await read()).queueTurn).toBe(turn)
+    // 审批期间收回的标识同样保留。
+    emit('PermissionRequest', { agentId: 'child' })
+    emit('UserPromptSubmit')
+    expect((await read()).queueTurn).toBe(turn)
+    emit('Stop')
+    expect(await read()).toMatchObject({ status: { state: 'done' }, queueTurn: turn, queue: { turn } })
+    // 本轮结束后被后台通知唤醒，领取前换到运行中也不丢标识。
+    emit('UserPromptSubmit')
+    expect(await read()).toMatchObject({ status: { state: 'working' }, queueTurn: turn })
+    emit('Stop')
+    // 唤醒后未触发提交、只回复文字就再次结束。
+    emit('Stop')
+    expect((await read()).queueTurn).toBe(turn)
+    manager.write(termId, Buffer.from('继续\r'))
+    emit('UserPromptSubmit')
+    const next = (await read()).queueTurn
+    expect(next).toBeTruthy()
+    expect(next).not.toBe(turn)
+    manager.shutdown()
+  })
+
+  it.each(['完成', '未执行', '被停止'])('手动压缩%s：压缩期间不放行排队消息，只有完成后沿用原轮', async (result) => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId, queueVersion: '0' })
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    emit('Stop')
+    const { queueTurn: turn, revision } = await read()
+    expect(turn).toBeTruthy()
+    const command = { termId, sessionId, sendId: 'compact', revision, action: 'command', text: '/compact' } as const
+    const ack = manager.chatInput(command)
+    manager.chatInput({ ...command, ...ack, text: undefined, action: 'submit' })
+    // 标题尚未转为运行中时也不能放行下一条。
+    expect(await read()).toMatchObject({ status: { state: 'done' }, queueTurn: undefined, queuePendingTurn: turn })
+    ptys[0]!.emitData('\x1b]0;⠋ Compacting\x07')
+    expect(await read()).toMatchObject({ status: { state: 'working' }, queueTurn: undefined, queuePendingTurn: turn })
+    vi.advanceTimersByTime(9_000)
+    expect((await read()).queuePendingTurn).toBe(turn)
+    if (result === '被停止') manager.chatInput({ termId, sessionId, sendId: 'stop', revision: (await read()).revision, action: 'stop' })
+    if (result === '完成') handlers[0]!({ name: 'SessionStart', source: 'compact', sessionId })
+    ptys[0]!.emitData('\x1b]0;✳ Claude\x07')
+    if (result === '未执行') {
+      expect((await read()).queuePendingTurn).toBe(turn)
+      vi.advanceTimersByTime(10_000)
+    }
+    const after = await read()
+    expect(after.queueTurn).toBe(result === '完成' ? turn : undefined)
+    expect(after.queuePendingTurn).toBeUndefined()
     manager.shutdown()
   })
 

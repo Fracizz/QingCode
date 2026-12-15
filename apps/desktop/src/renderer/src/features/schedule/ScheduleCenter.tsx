@@ -1,9 +1,10 @@
-import { Plus, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, Plus, RotateCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { t } from '@qn/codex-client'
 import { Select, type SelectGroup } from '../../components/primitives'
 import { targetDisplayName } from '../../components/targetName'
 import { EmptyState, IconButton } from '../../components/ui'
+import { cn } from '../../lib/cn'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
@@ -62,26 +63,24 @@ export function ScheduleCenter() {
   })
   const total = sections.reduce((sum, { entry }) => sum + (entry?.tasks?.length ?? 0), 0)
   const shown = sections.reduce((sum, { tasks }) => sum + tasks.length, 0)
+  const refreshing = ready.some((target) => byTarget[target.id]?.loading)
   const filtered = projectFilter !== 'all' || statusFilter !== 'all'
 
   return <section className="qn-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-auto" aria-label={t('定时任务')}>
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-5 text-ui">
-      <header className="flex flex-wrap items-center gap-2">
+      <header className="flex items-center gap-2">
+        <IconButton className="-ml-2" label={t('返回对话')}
+          onClick={() => transitionLayout('view', () => useDock.getState().setView('chat'))}>
+          <ArrowLeft size={15} aria-hidden />
+        </IconButton>
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-qn-text">{t('定时任务')}</h1>
           <p className="text-ui-sm text-qn-muted">{t('集中查看所有已连接目标上的定时任务。调度在目标机执行。')}</p>
         </div>
-        <IconButton label={t('刷新')} onClick={() => { for (const target of ready) void load(target.id) }}>
-          <RotateCw size={15} />
-        </IconButton>
-        <button type="button" className="qn-button inline-flex items-center gap-1.5" disabled={!trusted.length}
+        <button type="button" className="qn-button inline-flex shrink-0 items-center gap-1.5" disabled={!trusted.length}
           onClick={() => setCreating(true)}>
           <Plus size={14} />{t('新建任务')}
         </button>
-        <IconButton label={t('返回对话')}
-          onClick={() => transitionLayout('view', () => useDock.getState().setView('chat'))}>
-          <X size={15} />
-        </IconButton>
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -93,6 +92,10 @@ export function ScheduleCenter() {
             { value: 'enabled', label: t('已启用') }, { value: 'paused', label: t('已暂停') },
           ]} />
         <span className="text-ui-sm text-qn-muted">{t('{shown} / {total} 项', { shown, total })}</span>
+        <IconButton label={t('刷新')} disabled={!ready.length} aria-busy={refreshing}
+          onClick={() => { for (const target of ready) void load(target.id) }}>
+          <RotateCw size={15} className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+        </IconButton>
       </div>
 
       {!trusted.length && ready.length > 0 && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}

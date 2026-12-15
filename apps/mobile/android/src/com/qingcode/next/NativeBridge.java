@@ -403,7 +403,7 @@ public final class NativeBridge {
     String code = params.optString("code", "");
     if (code.isEmpty()) throw new BridgeException("bad_request", "缺少配对密码");
     String deviceName = params.optString("deviceName", "").trim();
-    if (deviceName.isEmpty()) deviceName = safeDeviceName();
+    if (deviceName.isEmpty()) deviceName = DeviceName.get();
     JSONObject body = new JSONObject();
     body.put("code", code);
     body.put("deviceName", deviceName);
@@ -759,18 +759,6 @@ public final class NativeBridge {
       }
     }
     return key;
-  }
-
-  private static String safeDeviceName() {
-    String model = Build.MODEL == null ? "Android" : Build.MODEL.trim();
-    if (model.isEmpty()) model = "Android";
-    if (model.length() > 80) model = model.substring(0, 80);
-    StringBuilder out = new StringBuilder();
-    for (int i = 0; i < model.length(); i++) {
-      char ch = model.charAt(i);
-      out.append(ch < 0x20 || ch == 0x7f ? ' ' : ch);
-    }
-    return out.toString();
   }
 
   private String ack(Object id, boolean queued, String error) {

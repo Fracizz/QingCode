@@ -11,6 +11,7 @@ export type ModelOption = {
   model: string
   resolvedModel?: string
   aliasFallback?: boolean
+  /** Claude 快速模式：false 为明确不支持，缺省为目录未提供（别名表、旧缓存）。 */
   supportsFastMode?: boolean
   displayName: string
   description: string
@@ -54,7 +55,7 @@ export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
       model,
       ...modelDisplayFields(model, entry, agent),
       ...(entry.aliasFallback === true ? { aliasFallback: true } : {}),
-      ...(agent === 'claude' && entry.supportsFastMode === true ? { supportsFastMode: true } : {}),
+      ...(agent === 'claude' && typeof entry.supportsFastMode === 'boolean' ? { supportsFastMode: entry.supportsFastMode } : {}),
       description: text(entry.description),
       hidden: entry.hidden === true,
       isDefault: entry.isDefault === true,
@@ -69,6 +70,11 @@ export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
   return options
 }
 
+/** Claude SDK 对话开启快速模式前的费用提示，两端共用。 */
+export function claudeFastModeNotice() {
+  return t('快速模式可能额外计费，不计入套餐额度。之后的新对话会沿用此选择。')
+}
+
 /** 协议用 null 表示标准速度，其他选项保留目标模型返回的原始 ID。 */
 export function modelSpeedOptions(agent: AgentKind, model: ModelOption | undefined) {
   if (!AGENT_CAPABILITIES[agent].serviceTiers || !model?.serviceTiers.length) return []
@@ -80,7 +86,7 @@ export function modelSpeedOptions(agent: AgentKind, model: ModelOption | undefin
       let label = name || id
       if (ultraFast) label = t('超快')
       else if (names.includes('fast') || names.includes('priority')) label = t('快速')
-      return { id, label, description: localizeModelSpeedDescription(description), boltCount: ultraFast ? 2 : 1 }
+      return { id, label, description: agent === 'claude' ? claudeFastModeNotice() : localizeModelSpeedDescription(description), boltCount: ultraFast ? 2 : 1 }
     }),
   ]
 }
@@ -119,7 +125,7 @@ export function modelTurnOverrides(selection: ResolvedSelection): TurnOverrides 
   }
 }
 
-/** Claude 和 pi 未显式选择的值沿用 Agent 自身配置，快速档仅适用于 Codex。 */
+/** Claude 和 pi 未显式选择的模型与强度沿用 Agent 自身配置。 */
 export function modelOverridesFor(
   agent: AgentKind,
   models: readonly ModelOption[],
@@ -127,10 +133,13 @@ export function modelOverridesFor(
 ): TurnOverrides {
   const selection = resolveModelSelection(models, prefs)
   if (!selection.model) return {}
-  if (AGENT_CAPABILITIES[agent].serviceTiers) return modelTurnOverrides(selection)
+  if (agent === 'codex') return modelTurnOverrides(selection)
+  // 换到不支持快速模式的模型时也要明确恢复标准速度，否则目标会话仍保留快速设置。
+  const speed = AGENT_CAPABILITIES[agent].serviceTiers && (selection.model.serviceTiers.length || prefs.serviceTier)
   return {
     ...(prefs.model ? { model: selection.model.model } : {}),
     ...(prefs.effort && selection.effort ? { effort: selection.effort } : {}),
+    ...(speed ? { serviceTier: selection.serviceTier } : {}),
   }
 }
 

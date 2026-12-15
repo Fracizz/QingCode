@@ -1,7 +1,7 @@
 /**
  * Claude 模型/推理强度 → Codex v2 model/list 与 turn/start 覆盖项的纯映射。
  * 模型 id 一律原样交给 Claude 自身解析（别名或 SDK 的 ModelInfo.value）；这里不读取账号/
- * 环境配置、不为了列模型启动会话，也不声明 Claude 没有的 serviceTier「快速」能力。
+ * 环境配置、不为了列模型启动会话。Claude 快速模式复用 serviceTier 字段传递，档位 ID 固定为 fast。
  */
 import { asRecord, scalarText, type Json } from '../agentV2'
 
@@ -15,18 +15,25 @@ export interface ClaudeSettings {
   /** null = 不覆盖，沿用 Claude 自身配置。 */
   model: string | null
   effort: ClaudeEffort | null
+  /** 仅在用户为会话选择快速模式时为 true。SDK 默认不启用，也不沿用终端里的 /fast。 */
+  fastMode?: boolean
 }
+
+/** 快速模式在 v2 serviceTiers / serviceTier 里的档位 ID。 */
+export const FAST_TIER = 'fast'
 
 export const NO_OVERRIDES: ClaudeSettings = { model: null, effort: null }
 
 export interface SettingsDiff {
   model?: string | null
   effort?: ClaudeEffort | null
+  fastMode?: boolean
 }
 
 export interface QueryOverrides {
   model?: string
   effort?: ClaudeEffort
+  settings?: { fastMode: true }
 }
 
 export interface ThreadModelConfig {
@@ -90,9 +97,9 @@ function v2Model(fields: {
     supportsPersonality: false,
     multiAgentVersion: null,
     additionalSpeedTiers: [],
-    // Claude 没有 Codex 的 serviceTier 概念；supportsFastMode 也不映射到它。
-    ...(fields.supportsFastMode ? { supportsFastMode: true } : {}),
-    serviceTiers: [],
+    // false 表示 SDK 明确不支持，缺省表示未知（别名表与旧缓存），终端聊天据此决定是否交给 CLI 判断。
+    ...(fields.supportsFastMode === undefined ? {} : { supportsFastMode: fields.supportsFastMode }),
+    serviceTiers: fields.supportsFastMode ? [{ id: FAST_TIER, name: 'Fast', description: '' }] : [],
     defaultServiceTier: null,
     availableAccessPrograms: null,
     isDefault: fields.isDefault,
@@ -151,7 +158,7 @@ export function supportedModelList(infos: unknown): Json | null {
 
 /**
  * turn/start 的覆盖项是「本次及之后生效」，未给的字段沿用会话当前设置。
- * serviceTier 是 Codex 的「快速」，Claude 不支持，显式忽略而不伪造权限/档位。
+ * serviceTier 为 fast 时开启快速模式，null 恢复标准速度，其他值（如 Codex 的 priority）忽略。
  */
 export function parseOverrides(params: Json, current: ClaudeSettings = NO_OVERRIDES): ClaudeSettings {
   let model = current.model
@@ -161,9 +168,11 @@ export function parseOverrides(params: Json, current: ClaudeSettings = NO_OVERRI
   } else if (params.model === null) {
     model = null
   }
+  const fastMode = params.serviceTier === FAST_TIER || (params.serviceTier !== null && current.fastMode === true)
   return {
     model,
     effort: isEffort(params.effort) ? params.effort : current.effort,
+    ...(fastMode ? { fastMode } : {}),
   }
 }
 
@@ -172,6 +181,7 @@ export function settingsDiff(current: ClaudeSettings, next: ClaudeSettings): Set
   const diff: SettingsDiff = {}
   if (next.model !== current.model) diff.model = next.model
   if (next.effort !== current.effort) diff.effort = next.effort
+  if (!!next.fastMode !== !!current.fastMode) diff.fastMode = !!next.fastMode
   return Object.keys(diff).length > 0 ? diff : null
 }
 
@@ -180,6 +190,7 @@ export function queryOverrides(settings: ClaudeSettings): QueryOverrides {
   return {
     ...(settings.model ? { model: settings.model } : {}),
     ...(settings.effort ? { effort: settings.effort } : {}),
+    ...(settings.fastMode ? { settings: { fastMode: true } } : {}),
   }
 }
 

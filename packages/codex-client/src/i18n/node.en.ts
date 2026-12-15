@@ -477,6 +477,7 @@ export default {
   '当前 Claude SDK 不支持在线切换所选模型或推理强度':
     'This Claude SDK cannot switch the selected model or reasoning effort mid-session',
   'Claude 切换模型失败，消息未发送': 'Claude failed to switch the model. The message was not sent',
+  'Claude 切换速度失败，消息未发送': 'Claude failed to switch the speed. The message was not sent',
   'Claude 切换推理强度失败，消息未发送': 'Claude failed to switch the reasoning effort. The message was not sent',
   '临时对话启动后无法启用跳过审批': 'Skipping approvals cannot be enabled after a temporary session has started',
   'Claude SDK 不支持在线切换权限模式': 'The Claude SDK cannot switch the permission mode mid-session',

@@ -11,6 +11,8 @@ export type TerminalQueueSnapshot = {
   itemDelivery?: true
   /** 支持将单行技能调用作为独立的排队条目。 */
   skillDelivery?: true
+  /** 支持将 `/compact` 作为独立的排队条目，压缩结束后继续发送后面的消息。 */
+  compactDelivery?: true
   /** 已安排在这个主轮正常结束后发送，可由另一端接回。 */
   turn?: string
   /** 目标能保存排队轮次，旧目标由当前客户端维持。 */
@@ -184,12 +186,18 @@ export function isTerminalChatSkill(text: string, skills: readonly TerminalChatS
   return !!name && skills.some((skill) => skill.name === name)
 }
 
+/** 手动压缩命令，可附带单行的保留重点。是唯一可排队的内置命令。 */
+export function isTerminalCompactCommand(text: string): boolean {
+  return /^\/compact(?: [^\x00-\x1f\x7f-\x9f\u2028\u2029]+)?$/u.test(text.trim())
+}
+
 /**
  * 校验队列存储格式。技能仍须在提交前按当前 PTY 的技能列表核对。
  * pathMessages：目标接受以路径开头的正文。界面按目标能力传入，已入队的内容由目标自行核对。
  */
 export function isQueueMessage(text: string, images: readonly string[] = [],
-  { allowSkill = false, pathMessages = true }: { allowSkill?: boolean; pathMessages?: boolean } = {}): boolean {
+  { allowSkill = false, allowCompact = false, pathMessages = true }: { allowSkill?: boolean; allowCompact?: boolean; pathMessages?: boolean } = {}): boolean {
+  if (allowCompact && !images.length && isTerminalCompactCommand(text)) return true
   if (allowSkill && !images.length && terminalSkillInvocation(text)) return true
   return (!!text.trim() || !!images.length) && !isTerminalDirective(text, pathMessages) &&
     !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text)

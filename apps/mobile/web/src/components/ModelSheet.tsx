@@ -1,5 +1,5 @@
 import { Check, ChevronDown, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
-import { modelPickerLabels, modelSpeedOptions, terminalModelChoices, terminalSpeedConfirmation, type TerminalModelSetting, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { claudeFastModeNotice, modelPickerLabels, modelSpeedOptions, terminalModelChoices, terminalSpeedConfirmation, type TerminalModelSetting, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, visibleModels, type ModelPrefs } from '../models'
@@ -127,7 +127,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const speedId = choices ? choices.speedId : selection.serviceTier
   const selectedSpeed = speeds.find((speed) => speed.id === speedId)
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
-  useEffect(() => { setPendingSpeed(undefined) }, [locked, terminal?.unavailable, terminal?.model, terminal?.fastMode, speeds.length])
+  useEffect(() => { setPendingSpeed(undefined) }, [locked, terminal?.unavailable, terminal?.model, terminal?.fastMode, speeds.length, key, threadId, selectedModel])
   function apply(setting: TerminalModelSetting) {
     if (terminal && !locked) void terminal.setOption(setting)
   }
@@ -251,7 +251,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                     {speeds.map((speed) => (
                       <button key={speed.id ?? ''} type="button" role="radio" aria-checked={speedId === speed.id} disabled={locked}
                         onClick={() => {
-                          if (!terminal) setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })
+                          // Claude 快速模式会额外计费，开启前与终端聊天一样单独确认。
+                          if (!terminal && (agent !== 'claude' || !speed.id)) setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })
                           else if (!locked && speedId !== speed.id) {
                             close()
                             setPendingSpeed(speed.id === 'fast')
@@ -284,14 +285,15 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
           </div>
         </Dialog>
       )}
-      {terminal && !terminal.unavailable && !locked && pendingSpeed !== undefined && speeds.length > 0 && (
+      {!terminal?.unavailable && !locked && pendingSpeed !== undefined && speeds.length > 0 && (
         <Dialog title={t('速度')} onClose={() => setPendingSpeed(undefined)}>
-          <p className="qn-hint text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
+          <p className="qn-hint text-qn-muted">{terminal ? terminalSpeedConfirmation(pendingSpeed) : claudeFastModeNotice()}</p>
           <div className="mt-3 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</Button>
             <Button variant="primary" onClick={() => {
               setPendingSpeed(undefined)
-              apply({ fastMode: pendingSpeed })
+              if (terminal) apply({ fastMode: pendingSpeed })
+              else setPrefs(targetId, agent, { ...prefs, serviceTier: pendingSpeed ? 'fast' : null })
             }}>{t('确认切换')}</Button>
           </div>
         </Dialog>

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
@@ -22,6 +22,8 @@ const OWNER_HOLD_MS = 30_000
  * 到期解锁，客户端照常按转录核对；不能让所有端一直不可写。
  */
 const PENDING_HOLD_MS = 20_000
+/** 写出 /compact 后，既没有运行状态也没有压缩完成事件的最长等待。超过即视为未压缩或失败，后面的排队消息转为暂停。 */
+const COMPACT_HOLD_MS = 10_000
 /** 可能改变模型、强度或速度的按键：斜杠命令、转义与组合键、控制键。普通文字、回车、退格和 Tab 不会。 */
 const SETTING_KEYS = /[\/\x1b]|[\x00-\x07\x0b\x0c\x0e-\x1f]/u
 /** 启动画面输入框旁的档位标记，如「● high · /effort」，与客户端读屏的格式一致。 */
@@ -98,6 +100,8 @@ export class ClaudeTerminalChat {
   /** 本轮因审批或提问暂时收回的排队标识；处理完后同一轮继续时原样恢复，已排队的消息接着在本轮结束后发送。 */
   private reopenTurn?: string
   private queueFinished = false
+  /** 手动压缩期间的等待期限。压缩不产生提交和结束 Hook，期间保留排队标识但不允许发送。 */
+  private compactExpires?: number
   private pending?: string
   private pendingExpires = 0
   confirmed?: string
@@ -121,7 +125,7 @@ export class ClaudeTerminalChat {
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
   private lastStashSeq?: number
-  private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'other'
+  private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
@@ -206,16 +210,21 @@ export class ClaudeTerminalChat {
 
   // 不把推断出的空闲或暂时停止输出当成主会话正常结束。
   queueBinding(status: TermAgentStatus | undefined): string | undefined {
+    if (this.compactExpires !== undefined) {
+      if (status?.state === 'working') this.compactExpires = Date.now() + COMPACT_HOLD_MS
+      else if (Date.now() >= this.compactExpires) this.compactExpires = this.queueTurn = undefined
+      return
+    }
     if (status?.source !== 'hook' || status.state !== (this.queueFinished ? 'done' : 'working')) return
     return this.queueTurn
   }
 
   get pendingQueueTurn() {
-    return this.queueFinished ? undefined : this.queueTurn ?? this.reopenTurn
+    return this.queueFinished && this.compactExpires === undefined ? undefined : this.queueTurn ?? this.reopenTurn
   }
 
   invalidate(): void {
-    this.queueTurn = undefined
+    this.queueTurn = this.compactExpires = undefined
     this.steering = false
     this.steerId = this.insertId = undefined
     this.pending = undefined
@@ -314,7 +323,10 @@ export class ClaudeTerminalChat {
     if (event.sessionId === this.confirmed && event.name === 'Notification' && !decision) return
     // 压缩（含长对话中途的自动压缩）后 CLI 以 compact 来源再发 SessionStart，仍是同一会话、同一轮。
     // 不能作废排队标识和待确认的提交：否则本轮结束时排队消息只能暂停，压缩后才收下的提交也无法确认。
-    if (event.name === 'SessionStart' && event.source === 'compact' && !!event.sessionId && event.sessionId === this.confirmed) return
+    if (event.name === 'SessionStart' && event.source === 'compact' && !!event.sessionId && event.sessionId === this.confirmed) {
+      this.compactExpires = undefined
+      return
+    }
     const answering = event.name === 'ElicitationResult'
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
@@ -322,23 +334,25 @@ export class ClaudeTerminalChat {
     // 审批或回答后主会话继续调用工具或正常结束，说明仍是同一轮：恢复原标识，与主聊一样接着排队，不要求用户重新确认。
     const reopened = sameTurn && !decision && !this.queueTurn && !!this.reopenTurn &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' || event.name === 'Stop' || answering)
-    // 运行中引导的正文被 CLI 收下时可能补发提交 Hook，这仍是原轮的延续，排队消息继续等本轮结束。
-    const steered = event.name === 'UserPromptSubmit' && !this.pending && !!this.steerId && !!this.queueTurn &&
-      !this.queueFinished && !!event.sessionId && event.sessionId === this.confirmed
-    // 后台任务完成后 CLI 可不经提交直接接着工作。原轮已结束、排队标识也未被任何输入作废时视为原轮延续：
+    // 子任务交回结果、后台任务或其他会话的通知由 CLI 自行注入，也会触发提交 Hook；运行中引导被收下时同样可能补发。
+    // 用户在终端或聊天里的任何输入都会先作废标识，标识仍在就说明没有人开始新的一轮，排队消息继续等它结束。
+    const openTurn = this.queueTurn ?? this.reopenTurn
+    const injected = event.name === 'UserPromptSubmit' && !this.pending && !!openTurn &&
+      !!event.sessionId && event.sessionId === this.confirmed
+    // 后台任务完成后 CLI 可不经提交直接接着工作，也可能只回复文字就再次结束。原轮已结束、排队标识也未被任何输入作废时视为原轮延续：
     // 已排队和此间新排队的消息等它结束后发送，与主聊在 Agent 空闲时发出一致，不转为暂停。
     const resumed = this.queueFinished && !!this.queueTurn && !decision && !!event.sessionId && event.sessionId === this.confirmed &&
-      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')
-    const turn = reopened ? this.reopenTurn : sameTurn || steered || resumed ? this.queueTurn : undefined
+      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' || event.name === 'Stop')
+    const turn = injected ? openTurn : reopened ? this.reopenTurn : sameTurn || resumed ? this.queueTurn : undefined
     if (reopened || event.name === 'UserPromptSubmit' || event.name === 'Stop' ||
         event.name === 'SessionStart' || event.name === 'SessionEnd') this.reopenTurn = undefined
     // Esc 中断工具后会先收到工具结束事件，身份保留到确认空闲。引导只能在原轮继续。
     if (sameTurn && this.insertId && (event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')) return
-    if (turn && this.steering && event.name !== 'Stop') return
+    if (turn && this.steering && !injected && event.name !== 'Stop') return
     // 同一轮里的工具调用没有需要作废的输入时不换版本：Agent 连续调工具时，停止和引导才不会因版本刚过期被拒。
     if (sameTurn && !decision && turn === this.queueTurn && event.name !== 'Stop' && !answering &&
       !this.owner && !this.pending && !this.picker && !this.command && !this.steering && !this.insertId) return
-    const steerId = turn && !steered ? this.steerId : undefined
+    const steerId = turn && !injected ? this.steerId : undefined
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
     const firstStart = event.name === 'SessionStart' && !this.sessionStarted
     if (event.name === 'SessionStart') this.sessionStarted = true
@@ -365,7 +379,7 @@ export class ClaudeTerminalChat {
     this.pending = pending
     this.steerId = steerId
     this.queueFinished = event.name === 'Stop'
-    this.queueTurn = steered ? turn : event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
+    this.queueTurn = !injected && event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
   }
 
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void, seq?: number) {
@@ -440,7 +454,14 @@ export class ClaudeTerminalChat {
       this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' || this.command === 'sideQuestion')
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
-    if (!steer) this.queueTurn = this.reopenTurn = undefined
+    // 压缩不开始新的一轮，后面的排队消息沿用已结束的原轮，等压缩完成后继续发送。
+    const compact = p.action === 'command' ? isTerminalCompactCommand(p.text ?? '') : p.action === 'submit' && this.command === 'compact'
+    const keepTurn = compact && this.queueFinished ? this.queueTurn : undefined
+    if (!steer) {
+      this.queueTurn = keepTurn
+      this.reopenTurn = undefined
+      this.compactExpires = keepTurn && p.action === 'submit' ? Date.now() + COMPACT_HOLD_MS : undefined
+    }
     this.steering = steerPart
     // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。每段写入都顺延。
     this.ownerExpires = Date.now() + (this.steering ? STEER_HOLD_MS : OWNER_HOLD_MS)
@@ -457,7 +478,7 @@ export class ClaudeTerminalChat {
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
       : p.text === '/effort status' ? 'effortStatus'
       : p.text?.startsWith('/btw ') ? 'sideQuestion'
-      : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : 'other'
+      : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : compact ? 'compact' : 'other'
     const revision = this.revision
     try {
       write(bytes)

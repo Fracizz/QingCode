@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
-import { modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -21,7 +21,7 @@ import { LoadingIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { PopoverContent, PopoverRoot, PopoverTrigger, Tip } from './primitives'
 import { SearchField } from './SearchField'
-import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
+import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 const MODEL_LIST_RETRY_MS = 3_000
 const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
@@ -113,6 +113,9 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
+  // Claude 快速模式会额外计费，开启前单独确认。换会话或模型后作废。
+  const [confirmFast, setConfirmFast] = useState(false)
+  useEffect(() => { setConfirmFast(false) }, [targetId, agent, threadId, selection.model?.model, speeds.length])
   const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
   const empty = models.length === 0 && !list?.loading && !list?.error
   if (!rpc || (!open && empty && agent !== 'pi')) return null
@@ -123,16 +126,33 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     pickPrefs({ model, ...(option && prefs.effort && !option.efforts.some((e) => e.value === prefs.effort) ? { effort: null } : {}) })
   }
 
-  return (
+  return <>
     <ModelPickerPopover agent={agent} open={open} setOpen={setOpen} models={models}
       selectedModel={selection.model?.model} pick={pick} loading={list?.loading} error={list?.error}
       reload={(refresh) => void load(targetId, agent, rpc, true, refresh)}
       trigger={{ label: t('选择模型与推理强度'), name, effort, tooltip: selection.model ? tooltip : undefined, speed: selectedSpeed }}>
       {selection.model && <ModelSettings efforts={selection.model.efforts} selectedEffort={selection.effort}
         speeds={speeds} selectedSpeed={selection.serviceTier}
-        onEffort={(effort) => pickPrefs({ effort })} onSpeed={(serviceTier) => pickPrefs({ serviceTier })} />}
+        onEffort={(effort) => pickPrefs({ effort })} onSpeed={(serviceTier) => {
+          if (agent !== 'claude' || !serviceTier) return pickPrefs({ serviceTier })
+          if (serviceTier === selection.serviceTier) return
+          setOpen(false)
+          setConfirmFast(true)
+        }} />}
     </ModelPickerPopover>
-  )
+    {confirmFast && (
+      <Modal title={t('速度')} onClose={() => setConfirmFast(false)}
+        footer={<div className="flex justify-end gap-2">
+          <button type="button" className="qn-button-subtle" onClick={() => setConfirmFast(false)}>{t('取消')}</button>
+          <button type="button" className="qn-button" onClick={() => {
+            setConfirmFast(false)
+            pickPrefs({ serviceTier: 'fast' })
+          }}>{t('确认切换')}</button>
+        </div>}>
+        <p className="text-ui text-qn-muted">{claudeFastModeNotice()}</p>
+      </Modal>
+    )}
+  </>
 }
 
 export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, disabled }: {

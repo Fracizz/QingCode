@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
+import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
   type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
@@ -562,6 +562,55 @@ describe('Claude 终端投递核对', () => {
     expect(clear).toHaveBeenCalledOnce()
     expect(state().submission).toBeUndefined()
     chat.dispose()
+  })
+
+  it.each(['转录核对', '仅 Hook 确认'])('回车写出后切走对话，卸载后继续对账并清除原稿（%s）', async (scenario) => {
+    const { chat, page, read, input } = await setup()
+    if (scenario === '仅 Hook 确认') page.deliveryCheck = undefined
+    const submit = input.getMockImplementation()!
+    // 提交 Hook 和转录都晚于切走对话。
+    input.mockImplementation(async (params) => {
+      const result = await submit(params)
+      page.submitted = undefined
+      return result
+    })
+    const clear = vi.fn()
+    const result = chat.send(user.text, [], clear)
+    await vi.advanceTimersByTimeAsync(200)
+    const sendId = input.mock.calls.at(-1)![0].sendId
+    expect(input.mock.calls.at(-1)![0].action).toBe('submit')
+    chat.dispose()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await result).toBe(false)
+    expect(clear).not.toHaveBeenCalled()
+    page.submitted = sendId
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(clear).toHaveBeenCalledOnce()
+    const reads = read.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(read).toHaveBeenCalledTimes(reads)
+  })
+
+  it('切走对话后转录与原稿不符、其他端接管或一直没有回执时不清除原稿，并停止回读', async () => {
+    for (const scenario of ['不符', '接管', '无回执', '未写回车']) {
+      const { chat, page, read, input } = await setup()
+      const clear = vi.fn()
+      const result = chat.send(user.text, [], clear)
+      if (scenario !== '未写回车') await vi.advanceTimersByTimeAsync(200)
+      chat.dispose()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await result).toBe(false)
+      expect(input.mock.calls.some(([p]) => p.action === 'submit')).toBe(scenario !== '未写回车')
+      if (scenario === '不符') Object.assign(page, { entries: [{ ...user, text: '另一条' }], after: 'new' })
+      if (scenario === '接管') page.submitted = 'other'
+      await vi.advanceTimersByTimeAsync(60_000)
+      const reads = read.mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(read).toHaveBeenCalledTimes(reads)
+      expect(clear).not.toHaveBeenCalled()
+    }
   })
 
   it('目标确认回车在写入前被拒绝时按未发送处理，可以重新发送', async () => {
@@ -1907,6 +1956,46 @@ describe('Claude 终端聊天下一轮排队', () => {
     }
     expect(reopened.state().queuePaused).toBe(true)
     reopened.chat.dispose()
+  })
+
+  it.each([true, false])('运行中排队压缩，压缩期间挂起后面的消息，成功=%s', async (succeeded) => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true,
+      status: { state: 'working', source: 'hook' }, queueTurn: 'current' }
+    let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [], sharedTurn: true, itemDelivery: true, compactDelivery: true }
+    const client = fixture(undefined, page, undefined, async (p) => {
+      expect(p.version).toBe(snapshot.version)
+      snapshot = { ...snapshot, version: snapshot.version + '1', busy: p.action === 'claimItem',
+        items: p.action === 'replace' ? p.items : p.action === 'complete' ? snapshot.items.slice(1) : snapshot.items,
+        turn: p.action === 'claimItem' ? snapshot.turn : 'turn' in p ? p.turn : undefined }
+      return snapshot
+    })
+    client.read.mockImplementation(async () => ({ ...page, queue: snapshot }))
+    const write = client.input.getMockImplementation()!
+    client.input.mockImplementation(async (params) => {
+      const result = await write(params)
+      // 目标写出压缩命令后收回可发送标识，只保留原轮。
+      if (params.action === 'submit' && page.queueTurn) Object.assign(page, { queueTurn: undefined, queuePendingTurn: 'current' })
+      return result
+    })
+    await vi.advanceTimersByTimeAsync(900)
+    expect(terminalCompactAction(client.state(), true)).toEqual({ willQueue: true, blocked: null })
+    expect(await client.chat.enqueue?.('/compact')).toBe(true)
+    expect(terminalCompactAction(client.state(), true).blocked).toBe('压缩已在排队')
+    expect(await client.chat.enqueue?.('压缩后继续')).toBe(true)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(3000)
+    page.status = { state: 'working', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(client.input.mock.calls.map(([p]) => [p.action, p.text])).toEqual([['command', '/compact'], ['submit', undefined]])
+    expect(client.state().queued).toEqual(['压缩后继续'])
+    expect(client.state().queuePaused).toBeFalsy()
+    Object.assign(page, { status: { state: 'done', source: 'hook' }, queuePendingTurn: undefined, queueTurn: succeeded ? 'current' : undefined })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(client.input.mock.calls.slice(2).map(([p]) => p.text)).toEqual(succeeded ? ['压缩后继续', undefined] : [])
+    expect(client.state().queued).toEqual(succeeded ? [] : ['压缩后继续'])
+    if (!succeeded) expect(client.state().queuePaused).toBe(true)
+    client.chat.dispose()
   })
 
   it('运行时读屏暂不可用也能排队图片，原轮结束后等完整画面再发送', async () => {

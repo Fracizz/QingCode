@@ -195,6 +195,14 @@ describe('终端模型菜单', () => {
     expect(choices.efforts.map((item) => item.value)).toEqual(['low', 'high'])
     expect(choices.speeds.map((item) => item.label)).toEqual(['标准', '快速'])
   })
+  it('旧缓存没有快速模式字段时仍提供速度，目录明确不支持时隐藏', () => {
+    const speeds = (entries: object[], model: string) =>
+      terminalModelChoices(toModelOptions(entries, 'claude'), model, true, undefined, capabilities).speeds.length
+    const { supportsFastMode: _, ...old } = opus
+    expect(speeds([old, { model: 'haiku' }], 'opus')).toBe(2)
+    expect(speeds([opus, { model: 'haiku' }], 'haiku')).toBe(0)
+    expect(speeds([{ ...opus, supportsFastMode: false }], 'opus')).toBe(0)
+  })
   it('不猜测默认值、重名、旧版、隐藏或不支持的模型', () => {
     const duplicate = toModelOptions([opus, { ...opus, model: 'another' }], 'claude')
     for (const choice of [

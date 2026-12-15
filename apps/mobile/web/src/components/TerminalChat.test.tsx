@@ -238,8 +238,9 @@ it('终端聊天从空环更新用量，查看分项时保留草稿且不提交�
   }
 })
 
-it('终端用量面板只允许空闲时明确压缩，保留正文和图片，不插队', async () => {
+it('终端用量面板空闲时直接压缩，运行中按目标能力排队，保留正文和图片', async () => {
   const send = vi.fn().mockResolvedValue(true)
+  const enqueue = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
   for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: vi.fn() })
   let publish!: (value: TerminalChatState) => void
@@ -247,7 +248,7 @@ it('终端用量面板只允许空闲时明确压缩，保留正文和图片，�
   try {
     createChat.mockImplementation((_rpc, _screen, push) => {
       publish = push
-      return { start: () => push(idle), send, dispose() {} }
+      return { start: () => push(idle), send, enqueue, dispose() {} }
     })
     await mount('chat')
     flushXterm()
@@ -263,6 +264,11 @@ it('终端用量面板只允许空闲时明确压缩，保留正文和图片，�
     await act(() => publish(idle))
     await act(() => button('压缩对话').click())
     expect(send).toHaveBeenCalledExactlyOnceWith('/compact', undefined)
+    await act(() => publish({ ...idle, working: true, canQueue: true, queueCompact: true }))
+    await act(() => button('查看对话用量').click())
+    await act(() => button('排队压缩').click())
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith('/compact')
+    expect(send).toHaveBeenCalledTimes(1)
     expect(chatInput().value).toBe('尚未发送')
     expect(button('移除图片 photo.png')).toBeDefined()
   } finally {
@@ -1079,6 +1085,36 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
   }
 })
 
+it('手机发送途中切到其他终端，之后收到送达确认时清除原终端的草稿', async () => {
+  const other = { ...terminal, termId: 'other-pty', agent: { kind: 'claude', sessionId: 'session-b' } }
+  const previous = request.getMockImplementation()!
+  request.mockImplementation(async (...args) => {
+    if (args[1] === 'mobile.term.list') return { terminals: [terminal, other] }
+    if (args[1] === 'mobile.term.attach' && args[2]?.termId === other.termId) return { ...other, mode: 'replay', chunks: [] }
+    return previous(...args)
+  })
+  let finish!: (sent: boolean) => void
+  const send = vi.fn((_text: string, _images?: string[], _confirm?: () => void) => new Promise<boolean>((resolve) => { finish = resolve }))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  const switchTerminal = async () => {
+    await act(() => button('切换终端').click())
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-terminal-option button[aria-pressed="false"]')!.click())
+    flushXterm()
+  }
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('优化UI'))
+  await act(() => button('发送').click())
+  await switchTerminal()
+  await act(() => finish(false))
+  await switchTerminal()
+  expect(chatInput().value).toBe('优化UI')
+  await switchTerminal()
+  await act(() => send.mock.calls[0]![2]!())
+  await switchTerminal()
+  expect(chatInput().value).toBe('')
+})
+
 it('手机切回已读的终端对话时保留原记录，后台只读取新增消息', async () => {
   const { createTerminalChat } = await vi.importActual<typeof import('@qn/codex-client')>('@qn/codex-client')
   createChat.mockImplementation(createTerminalChat)
@@ -1203,6 +1239,10 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('第一条', [])
     expect(inputHistory.getEntries(JSON.stringify(['desktop', null, project.targetId, project.id]))[0]).toBe('第一条')
     expect(chatInput().value).toBe('')
+    await act(() => editMessage('/compact'))
+    expect(button('排队').disabled).toBe(true)
+    await act(() => publish({ ...busy, queueCompact: true }))
+    expect(button('排队').disabled).toBe(false)
     await act(() => editMessage('/commit-push all 打包'))
     expect(button('排队').disabled).toBe(true)
     await act(() => publish({ ...busy, queueSkills: true, skills: [{ name: 'commit-push', scope: 'user', description: '打包' }] }))

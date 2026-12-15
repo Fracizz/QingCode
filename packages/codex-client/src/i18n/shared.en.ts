@@ -48,6 +48,13 @@ export default {
   '极高档会显著增加耗时和用量。': ' Max takes significantly more time and tokens.',
   '开启快速模式可能额外计费，Claude 可能切换模型并记住此设置。': 'Fast mode may cost extra. Claude may switch models and remember this setting.',
   '切换到标准速度后，Claude 可能记住此设置。': 'Claude may remember your switch to standard speed.',
+  '快速模式可能额外计费，不计入套餐额度。之后的新对话会沿用此选择。':
+    'Fast mode may cost extra and is not covered by plan limits. New chats will keep this choice.',
+  '快速模式未生效：账户未开启或已用完 usage credits。本轮按标准速度运行。':
+    'Fast mode is not active: usage credits are off or used up. This turn ran at standard speed.',
+  '快速模式未生效：当前模型不可用快速模式。本轮按标准速度运行。':
+    'Fast mode is not available for this model. This turn ran at standard speed.',
+  '快速模式未生效，本轮按标准速度运行。': 'Fast mode is not active. This turn ran at standard speed.',
   '调整思考强度': 'Adjust effort',
   '档位待确认': 'Effort pending',
   '查看当前思考强度': 'Check current effort',

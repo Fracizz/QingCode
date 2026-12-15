@@ -7,7 +7,7 @@ import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
+  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
@@ -56,7 +56,8 @@ import { useUi } from '../../store/ui'
 import { useComposerShortcuts } from '../composer/shortcuts'
 import { receiveTerminalProjectInput } from '../composer/projectMention'
 import { serverCall } from '../workspace/serverCall'
-import { removeChatAttachments, terminalChatMessage, type TerminalChatAttachment, type TerminalChatDraft } from './terminalChatDraft'
+import { registerTerminalDraft, removeChatAttachments, replaceTerminalDraft, restoredTerminalDraft, storedTerminalDraft, terminalChatMessage,
+  type TerminalChatAttachment, type TerminalChatDraft } from './terminalChatDraft'
 import { isTerminalDockExpanded } from './dockState'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { noteTerminalQueue, registerTerminalChat } from './terminalQueueRunner'
@@ -128,39 +129,34 @@ export function TerminalChatPane({
   const terminalStatus = useTerminalStatus(targetId, header ? termId : undefined)
   // 快捷标签可能在同一事件内先填入再发送，迟到回执必须核对填入后的那份草稿。
   const draftKey = terminalDraftKey(targetId, termId, sessionId, info.startedAt)
-  const [draft, renderDraft] = useState<TerminalChatDraft>(() => {
-    const saved = loadTerminalDraft(draftKey)
-    return {
-      text: saved?.text ?? '',
-      attachments: saved?.files.map(({ path, name }, i) => ({
-        id: 'saved-' + i, name, kind: 'file', localPath: '', targetPath: path, status: 'ready',
-      })) ?? [],
-    }
-  })
+  const [draft, renderDraft] = useState(() => restoredTerminalDraft(loadTerminalDraft(draftKey)))
   const draftRef = useRef(draft)
-  // 卸载后仍在进行的发送失败时会把原稿放回草稿，此时直接写入存储，切走再回来不丢正文。
+  // 卸载后仍在进行的发送失败时会放回原稿，迟到确认送达时再清除。此时改存储或重新打开的输入框，切走再回来不丢正文也不残留。
   const unmountedKey = useRef<string | null>(null)
-  const persistDraft = useCallback((key: string) => {
-    const { text, annotations, attachments } = draftRef.current
-    saveTerminalDraft(key, {
-      text: annotations?.length ? buildAnnotatedMessage(annotations, text) : text,
-      files: attachments.flatMap(({ name, targetPath }) => targetPath ? [{ name, path: targetPath }] : []),
-    })
-  }, [])
   useEffect(() => {
     unmountedKey.current = null
-    const persist = () => persistDraft(draftKey)
+    const persist = () => saveTerminalDraft(draftKey, storedTerminalDraft(draftRef.current))
+    const unregister = registerTerminalDraft(draftKey, {
+      read: () => draftRef.current,
+      write: (next) => {
+        draftRef.current = next
+        renderDraft(next)
+      },
+    })
     window.addEventListener('pagehide', persist)
     return () => {
       window.removeEventListener('pagehide', persist)
+      unregister()
       persist()
       unmountedKey.current = draftKey
     }
-  }, [draftKey, persistDraft])
+  }, [draftKey])
   const setDraft = (change: (previous: TerminalChatDraft) => TerminalChatDraft) => {
-    draftRef.current = change(draftRef.current)
-    if (unmountedKey.current) persistDraft(unmountedKey.current)
-    else renderDraft(draftRef.current)
+    const previous = draftRef.current
+    const next = change(previous)
+    draftRef.current = next
+    if (!unmountedKey.current) renderDraft(next)
+    else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
   const { text, attachments, annotations = [] } = draft
   const seeded = useRef<number | undefined>(undefined)
@@ -418,8 +414,18 @@ export function TerminalChatPane({
     {hints && <span className="min-w-0 truncate" title={hints}>{hints}</span>}
     {status}
   </> : undefined
-  const compactBlocked = state?.working || state?.sending || state?.queueBusy || state?.queueItems?.length || state?.queued?.length
-    ? t('请先等待当前操作结束') : !writable ? t('请到终端检查提示或未发送的输入。') : null
+  const compactAction = terminalCompactAction(state, connected)
+  const compactConversation = async () => {
+    if (compactAction.blocked) return
+    if (!compactAction.willQueue) return void await sendCommand('/compact')
+    if (submitting.current) return
+    submitting.current = true
+    try {
+      await run(async (chat) => { await chat.enqueue?.('/compact') }, t('终端输入发送失败'))
+    } finally {
+      submitting.current = false
+    }
+  }
   const slashItems: SlashItem[] = [
     ...localCommands.map((item) => ({ name: item.name, description: item.description, id: 'local:' + item.name, kind: 'native' as const })),
     ...terminalCommandOptions(state).map((item) => ({ ...item, id: item.name, kind: 'native' as const })),
@@ -504,9 +510,8 @@ export function TerminalChatPane({
     let sent = false
     try {
       await run(async (chat) => {
-        sent = await (pendingDraft ? chat.send(text.trim(), undefined, () => {
-          if (controller.current === chat) pendingDraft.confirm()
-        }) : chat.send(text.trim())) && controller.current === chat
+        // 发送途中切走对话时命令也可能已执行，以控制器的结果为准，不能把已发出的原稿放回。
+        sent = await (pendingDraft ? chat.send(text.trim(), undefined, () => pendingDraft.confirm()) : chat.send(text.trim()))
       }, t('终端输入发送失败'))
       if (sent) pendingDraft?.confirm()
       else pendingDraft?.restore()
@@ -536,6 +541,7 @@ export function TerminalChatPane({
 
   const canQueueBody = (body: string, images: string[]) => isQueueMessage(body, images, {
     allowSkill: state?.queueSkills && !attachments.length && !annotations.length && isTerminalChatSkill(body, state.skills),
+    allowCompact: state?.queueCompact && !attachments.length && !annotations.length,
     pathMessages: !!state?.pathMessages,
   })
   const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments, true)
@@ -556,7 +562,6 @@ export function TerminalChatPane({
     if (!canQueueBody(body, message.images)) return false
     const pendingDraft = mode === 'queue' ? undefined : takeTerminalDraft(original, { text: '', attachments: [] }, setDraft)
     const clear = () => {
-      if (controller.current !== chat) return
       if (pendingDraft) pendingDraft.confirm()
       else setDraft((latest) => latest === original ? { text: '', attachments: [] } : latest)
     }
@@ -605,8 +610,8 @@ export function TerminalChatPane({
           const files = attachments.flatMap(({ targetPath }) => targetPath ? [{ path: targetPath }] : [])
           useTerminalAttachments.getState().record(terminalAttachmentKey(targetId, termId, sessionId), files)
         }
+        // 切走对话后控制器仍会短暂对账，确认送达时同样清除已写回该会话的原稿。
         const onLateConfirmation = () => {
-          if (controller.current !== chat) return
           recordAttachments()
           pendingDraft.confirm()
         }
@@ -787,9 +792,8 @@ export function TerminalChatPane({
               <Spinner label={t('正在发送…')} />}
             {visible && state?.tokenUsage !== undefined && (
               <ContextUsagePopover agent={agent} terminal={state}>
-                <ContextCompactAction blocked={compactBlocked} onConfirm={() => {
-                  if (!compactBlocked) void sendCommand('/compact')
-                }} />
+                <ContextCompactAction blocked={compactAction.blocked} willQueue={compactAction.willQueue}
+                  onConfirm={() => void compactConversation()} />
               </ContextUsagePopover>
             )}
           </>}

@@ -33,7 +33,6 @@ const BROWSER_NETWORK_CHECK_INTERVAL_MS = 1_500
 const RESUME_RECONNECT_AFTER_MS = 30_000
 const CONNECTION_PROBE_MAX_AGE_MS = 30_000
 
-const DEVICE_NAME = t('QingCode Next 手机')
 const FINGERPRINT_MISMATCH_HINT =
   t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
 
@@ -871,7 +870,8 @@ export function createDesktopConnection({
       try {
         const result = await getGateway().pair(
           draft,
-          get().mock ? t('浏览器调试') : DEVICE_NAME,
+          // 留空由原生层填写机型。
+          get().mock ? t('浏览器调试') : '',
         )
         if (get().form !== pending) return
         const previous = form.mode === 'repair' ? get().connections.find((item) => item.id === form.editId) : null

@@ -9,7 +9,7 @@ import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
 import type { MobileCertificate } from './cert'
 import { MobileWebDownloads, WEB_DOWNLOAD_TICKET_PATH } from './gatewayDownload'
 import { EVENT_HEARTBEAT_MS, MobileEventStreams } from './gatewayEvents'
-import { clientIp, HttpGatewayError, isHubRequest, markHubRequest, MAX_REQUEST_BYTES, readJsonBody, sendError, sendJson } from './gatewayHttp'
+import { clientIp, HttpGatewayError, isHubRequest, markHubRequest, MAX_REQUEST_BYTES, readJsonBody, reportedDeviceName, sendError, sendJson } from './gatewayHttp'
 import { MobileGatewayListener } from './gatewayListener'
 import { isRecord, mobileEventFromRouter, parseBearerToken } from './gatewayPolicy'
 import { MobileWebPush } from './gatewayPush'
@@ -462,7 +462,7 @@ export class MobileGateway {
 
   private async pairedDevice(req: IncomingMessage, res: ServerResponse): Promise<MobileDevice | null> {
     const token = parseBearerToken(req.headers.authorization)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), reportedDeviceName(req)) : null
     if (device) return device
     req.resume()
     sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')

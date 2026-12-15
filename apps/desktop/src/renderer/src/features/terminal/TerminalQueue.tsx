@@ -1,4 +1,4 @@
-import { basename, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, t, terminalSkillInvocation,
+import { basename, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, isTerminalCompactCommand, t, terminalSkillInvocation,
   type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
 import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, GitBranch, ListStart, LoaderCircle, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
@@ -122,8 +122,9 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
         </span>} beforeList={queueStatus}>
         {items.map((item, index) => {
           const { text, images } = item
+          const compact = isTerminalCompactCommand(text)
           const preview = [text, ...images.map((file) => basename(file))].filter(Boolean).join(' · ')
-          const liveActions = state?.working && !edit ? (['steer', 'insert'] as const).map((mode): QueueAction => {
+          const liveActions = state?.working && !edit && !compact ? (['steer', 'insert'] as const).map((mode): QueueAction => {
             const steer = mode === 'steer'
             const available = steer ? state.canSteer : state.canInsert
             const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
@@ -145,14 +146,14 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
               } }
           }) : []
           const actions: QueueAction[] = [{ label: t('重新编辑'), Icon: Pencil, onSelect: () => void start(index) }]
-          if (!images.length) actions.push({
+          if (!images.length && !compact) actions.push({
             label: t('取回排队消息'), Icon: CornerUpLeft, disabled: !!draft || hasAttachments,
             onSelect: async () => {
               if (await change(items.filter((_, i) => i !== index))) setDraft(text)
             },
           })
           // 侧聊输入框是独立的，不受主草稿影响；图片无法随草稿带过去，与「取回排队消息」一样只对纯文本提供。
-          if (sideContinue && !images.length) actions.push({
+          if (sideContinue && !images.length && !compact) actions.push({
             label: t('侧边栏继续'), Icon: PanelRightOpen, hint: t('移到侧边对话的输入框，由你确认发送'),
             onSelect: async () => {
               if (await change(items.filter((_, i) => i !== index))) sideContinue(text)
@@ -162,7 +163,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             ['start', t('新对话开始'), MessageSquarePlus, newChat?.start],
             ['continue', t('新对话继续'), GitBranch, newChat?.continue],
           ] as const) {
-            if (!newChat) break
+            if (!newChat || compact) break
             actions.push({
               label, Icon, disabled: !open,
               hint: open ? t('移到新对话的输入框，由你确认发送') : mode === 'continue' ? t('当前对话不支持创建分支') : t('当前无法新建对话'),
@@ -192,7 +193,8 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             ]} />
             <Remove index={index} disabled={rowsLocked || !!edit} onClick={() => void change(items.filter((_, i) => i !== index))} />
           </>}>
-            <p className="min-w-0 flex-1 truncate" data-qn-tip={mobile ? undefined : preview} data-qn-tip-size="compact">{preview}</p>
+            <p className="min-w-0 flex-1 truncate" data-qn-tip={mobile ? undefined : preview} data-qn-tip-size="compact">{compact
+              ? <><code className="qn-inline-code">/compact</code>{text.trim().slice('/compact'.length)}</> : preview}</p>
           </ChatQueueRow>
         })}
       </ChatQueueCard>}
@@ -211,7 +213,7 @@ export function useTerminalQueueEdit(state: TerminalChatState | null, controller
   const locked = disabled || !!state?.sending || !!state?.queueBusy
   const stale = !!edit && edit.version !== version
   const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images,
-    { pathMessages: !!state?.pathMessages, allowSkill: state?.queueSkills && (isTerminalChatSkill(edit.item.text, state.skills) ||
+    { pathMessages: !!state?.pathMessages, allowCompact: state?.queueCompact, allowSkill: state?.queueSkills && (isTerminalChatSkill(edit.item.text, state.skills) ||
       terminalSkillInvocation(edit.item.text) === terminalSkillInvocation(edit.original.text)) }) &&
     (edit.item.text !== edit.original.text || edit.item.images.length !== edit.original.images.length))
 
