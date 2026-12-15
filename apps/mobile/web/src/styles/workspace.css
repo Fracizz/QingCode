@@ -381,7 +381,7 @@
   place-items: center;
   min-width: 44px;
   height: 44px;
-  margin-inline-start: -4px;
+  margin-inline-start: 4px;
   padding: 0;
   background: transparent;
   color: var(--color-qn-muted);
@@ -393,10 +393,10 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 28px;
   height: 28px;
-  padding-inline: 6px;
+  padding-inline: 8px 10px;
   border-radius: 999px;
+  background: var(--color-qn-raised);
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
@@ -405,7 +405,6 @@
 
 .qn-workspace-sort[aria-pressed="true"] { color: var(--color-qn-accent); }
 .qn-workspace-sort[aria-pressed="true"] > .qn-workspace-sort-chip {
-  padding-inline: 8px 10px;
   background: var(--color-qn-nav-selected);
 }
 
