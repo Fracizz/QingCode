@@ -3,6 +3,8 @@ import type { Server as HttpsServer } from 'node:https'
 import { createServer, type Socket } from 'node:net'
 
 const FIRST_BYTE_TIMEOUT_MS = 10_000
+/** 手机连续发送的 RPC 复用同一条连接；安卓端最多共用 30 秒（PinnedFactories.java），网关须保留得更久。 */
+const KEEP_ALIVE_TIMEOUT_MS = 45_000
 const TLS_HANDSHAKE = 0x16
 
 /** 同一个 TCP 监听接入 HTTP 和 TLS，解析和握手仍由 Node 的服务器完成。 */
@@ -15,7 +17,9 @@ export class MobileGatewayListener {
     private readonly http: HttpServer,
     private readonly https: HttpsServer,
     private readonly httpEnabled: () => boolean,
-  ) {}
+  ) {
+    http.keepAliveTimeout = https.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS
+  }
 
   get port(): number | null {
     const address = this.server.address()

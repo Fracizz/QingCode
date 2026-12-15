@@ -34,19 +34,32 @@ final class HubIpRoute {
     String host = target.getHost();
     String path = target.getPath();
     if (path.equals("/probe") || path.equals("/pair") || path.equals("/rpc") || path.equals("/events")) {
-      String lower = host.toLowerCase(Locale.ROOT);
-      if (lower.endsWith(SUFFIX) || lower.endsWith(SUFFIX + ".")) {
+      if (isDeviceHost(host)) {
         String ipv4 = hubAddress(host);
         // 一条连接同时保留实际拨号地址与设备 SNI；保留 URL 的端口和请求路径。
         URL dialUrl = new URL("https", ipv4, target.getPort(), target.getFile());
         HttpsURLConnection connection = (HttpsURLConnection) dialUrl.openConnection(Proxy.NO_PROXY);
-        connection.setSSLSocketFactory(new RouteSocketFactory(factory, host));
+        connection.setSSLSocketFactory(routed(target, factory));
         return connection;
       }
     }
     HttpsURLConnection connection = (HttpsURLConnection) target.openConnection();
     connection.setSSLSocketFactory(factory);
     return connection;
+  }
+
+  /**
+   * 系统按工厂对象决定能否复用连接，需要复用的调用方先取得带设备名的工厂再反复传给 open。
+   * 同一 Hub 上的设备共用 IP，不同设备须各用一个工厂。
+   */
+  static SSLSocketFactory routed(URL target, SSLSocketFactory factory) {
+    return isDeviceHost(target.getHost()) && !(factory instanceof RouteSocketFactory)
+      ? new RouteSocketFactory(factory, target.getHost()) : factory;
+  }
+
+  private static boolean isDeviceHost(String host) {
+    String lower = host.toLowerCase(Locale.ROOT);
+    return lower.endsWith(SUFFIX) || lower.endsWith(SUFFIX + ".");
   }
 
   private static String hubAddress(String host) throws BridgeException {

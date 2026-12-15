@@ -43,7 +43,9 @@ describe('按 CLI 版本登记', () => {
   })
 
   it('版本未知维持原有 HTTP 事件且不登记 SessionStart；已知时按版本过滤', () => {
-    expect(claudeHookPlan(undefined, true)).toEqual({ events: [...CLAUDE_HOOK_EVENTS], sessionStart: false })
+    expect(claudeHookPlan(undefined, true)).toEqual({ events: CLAUDE_HOOK_EVENTS.filter((name) => name !== 'MessageDisplay'), sessionStart: false })
+    expect(claudeHookPlan('2.1.151', true).events).not.toContain('MessageDisplay')
+    expect(claudeHookPlan('2.1.152', true).events).toContain('MessageDisplay')
     expect(claudeHookPlan('2.1.337', true)).toEqual({ events: [...CLAUDE_HOOK_EVENTS], sessionStart: true })
     expect(claudeHookPlan('2.1.337', false).sessionStart).toBe(false)
     const old = claudeHookPlan('2.1.70', true)

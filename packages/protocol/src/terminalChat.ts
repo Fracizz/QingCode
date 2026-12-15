@@ -56,6 +56,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 分支自己的记录写出前，临时返回创建分支时继承的历史。 */
   inheritedHistory?: true
   chatEvents?: true
+  /** 正在生成、尚未写入会话文件的回复（Markdown 原文）。CLI 支持 MessageDisplay Hook 时提供。 */
+  liveReply?: { id: string; text: string }
   /** CLI 状态栏报告的本会话窗口，优先于 tokenUsage 里按模型估算的值。未转发状态栏时缺省。 */
   contextLimits?: { modelContextWindow: number; autoCompactWindow: number }
   status?: TermAgentStatus

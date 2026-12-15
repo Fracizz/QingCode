@@ -29,6 +29,7 @@ import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
+import { ClaudeLiveReply } from './claudeLiveReply'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
@@ -232,6 +233,8 @@ interface Terminal {
   program: ProgramStatusTracker
   /** Claude 经 HTTP Hook 上报的状态；收到过 Hook 时优先于其他来源 */
   hooks: ClaudeHookTracker
+  /** CLI 上报的正在生成的回复，写入会话文件前供聊天提前显示 */
+  liveReply: ClaudeLiveReply
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
   /** 本次启动探测到的 Claude CLI 版本；跨项目领取按它判断可用的斜杠命令 */
@@ -501,6 +504,8 @@ export class TerminalManager {
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
     const model = chat.currentModel(reportedModel)
     const launchModel = chat.launchModelHint
+    // 中断没有结束 Hook，不再运行时不返回残留的正文。
+    const liveReply = status?.state === 'working' || status?.state === 'blocked' ? term.liveReply.current : undefined
     return { ...page, deliveryCheck: !inherited && AGENT_CAPABILITIES.claude.terminalDeliveryCheck,
       ...(inherited ? { inheritedHistory: true as const } : {}), ...(watching ? { chatEvents: true as const } : {}),
       ...(contextLimits ? { contextLimits } : {}),
@@ -516,6 +521,7 @@ export class TerminalManager {
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
       decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
+      ...(liveReply ? { liveReply } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.stashPrompt ? { stashPrompt: true as const } : {}),
@@ -864,6 +870,7 @@ export class TerminalManager {
       inference: new AgentStatusInference(),
       program: new ProgramStatusTracker(),
       hooks: new ClaudeHookTracker(),
+      liveReply: new ClaudeLiveReply(),
       ...(agent?.kind === 'claude' ? { chat: new ClaudeTerminalChat(
         claudeConfigDir,
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
@@ -984,6 +991,12 @@ export class TerminalManager {
    */
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
     if (term.restarting) return
+    if (event.name === 'MessageDisplay') {
+      // 只更新聊天里的临时正文，不参与状态、输入归属和会话跟随判断。
+      if (event.sessionId === term.agent?.sessionId && term.liveReply.hook(event)) this.notifyChat(term)
+      return
+    }
+    term.liveReply.hook(event)
     const revision = term.chat?.revision
     term.chat?.hook(event)
     // 提交、结束和审批都会换输入版本。会话文件尚未出现或监听未建立时，聊天也据此立即补读。
@@ -1027,6 +1040,7 @@ export class TerminalManager {
     term.chatWatch?.close()
     term.chatWatch = undefined
     delete term.forkTranscript
+    term.liveReply.clear()
     term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
@@ -1088,6 +1102,7 @@ export class TerminalManager {
     term.program.reset()
     term.inference.reset()
     term.hooks.reset()
+    term.liveReply.clear()
     term.hookLease?.release()
     term.hookLease = null
     term.activity.busy = false

@@ -324,7 +324,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   missingThread: MissingThread | null
 
   loadTargets: (reason?: 'reuse' | 'refresh') => Promise<void>
-  loadAgentSettings: (reason?: 'reuse' | 'refresh' | 'invalidate') => Promise<void>
+  /** known：本次连接已读到过设置就直接沿用，不等过期重读；电脑上的改动由事件通知。 */
+  loadAgentSettings: (reason?: 'known' | 'reuse' | 'refresh' | 'invalidate') => Promise<void>
   loadLastAgentAuth: (targetId: string) => Promise<void>
   detectAgentAuth: (targetId: string, piProvider?: string) => Promise<void>
   requestConnect: (id: string) => void
@@ -480,6 +481,8 @@ export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
 export const useApp = create<AppState>((set, get, api) => {
   let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
+  /** 最近一次读到设置时的连接，事件流重连后失效。 */
+  let agentSettingsScope: string | undefined
   let agentSettingsRead: { scope: string; expiresAt: number; pending?: Promise<void> } | undefined
   let threadRefresh: {
     scope: string; agents: AgentKind[]; promise: Promise<void>; firstPages: Promise<void>; controller: AbortController; revision: number
@@ -1837,9 +1840,10 @@ export const useApp = create<AppState>((set, get, api) => {
       const epoch = desktopConnection.desktopEpoch
       const streamEpoch = desktopConnection.eventStreamEpoch
       const scope = JSON.stringify([conn.id, epoch, streamEpoch])
+      if (reason === 'known' && agentSettingsScope === scope && get().agentSettings) return Promise.resolve()
       if (reason !== 'invalidate' && agentSettingsRead?.scope === scope) {
         if (agentSettingsRead.pending) return agentSettingsRead.pending
-        if (reason === 'reuse' && agentSettingsRead.expiresAt > Date.now()) return Promise.resolve()
+        if (reason !== 'refresh' && agentSettingsRead.expiresAt > Date.now()) return Promise.resolve()
       }
       // 设置变更通知可能晚于旧请求发出，此时必须重查并丢弃旧结果。
       const read: NonNullable<typeof agentSettingsRead> = { scope, expiresAt: 0 }
@@ -1857,6 +1861,7 @@ export const useApp = create<AppState>((set, get, api) => {
             // 设置回包可能晚于收回回执，保留回执已轮换的代发会话。
             if (agentSettings.queueSession === priorQueueSession && currentQueueSession) agentSettings.queueSession = currentQueueSession
             read.expiresAt = Date.now() + AGENT_SETTINGS_MAX_AGE_MS
+            agentSettingsScope = scope
             set({ agentSettings, legacyAgentSettings: agentSettings.globalAccessModes === undefined })
           }
         } catch (err) {
@@ -2282,8 +2287,8 @@ export const useApp = create<AppState>((set, get, api) => {
         paths.set(projectPathKey(project.path), project)
         candidates.set(project.targetId, paths)
       }
-      // 下拉刷新时调用方已与项目列表并行重读设置，这里复用进行中或刚读到的结果。
-      await get().loadAgentSettings('reuse')
+      // 下拉刷新时调用方并行重读设置，先按已知设置查找，设置有变化时由调用方补查。
+      await get().loadAgentSettings(manual ? 'known' : 'reuse')
       if (!isCurrent()) return []
       const discovery = await Promise.allSettled([...candidates].flatMap(([targetId, paths]) => {
         const linkEpoch = targetLinkEpochs.get(targetId)

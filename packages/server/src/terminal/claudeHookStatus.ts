@@ -5,6 +5,7 @@
 // 合规：Hook 只读取事件名与少量字段，响应永远为空，不做审批决定、不改输入（docs/agent-adapters.md §2.2 R7）。
 // 日志约束：Hook 负载含提示词、工具参数与输出，本文件不输出任何日志。
 import path from 'node:path'
+import type { ClaudeMessageDelta } from './claudeLiveReply'
 import type { TermAgentBlockKind, TermAgentState } from './types'
 
 /** 以 HTTP Hook 登记的事件；工具相关事件用 `*` 匹配全部工具。Claude 不对 SessionStart 发 HTTP Hook，它另走 command Hook（见 claudeSessionStartHook.ts）。 */
@@ -20,6 +21,7 @@ export const CLAUDE_HOOK_EVENTS = [
   'ElicitationResult',
   'Stop',
   'StopFailure',
+  'MessageDisplay',
 ] as const
 type ClaudeHttpHookEventName = (typeof CLAUDE_HOOK_EVENTS)[number]
 export type ClaudeHookEventName = ClaudeHttpHookEventName | 'SessionStart'
@@ -41,6 +43,7 @@ const CLAUDE_HOOK_EVENT_FIRST_VERSIONS: Record<ClaudeHookEventName, string> = {
   Elicitation: '2.1.63',
   ElicitationResult: '2.1.63',
   StopFailure: '2.1.78',
+  MessageDisplay: '2.1.152',
 }
 
 /** command Hook 的 exec 形式（command + args，不经 Shell）自此版本起可用；SessionStart 依赖它，避免各平台 Shell 引号差异。 */
@@ -81,7 +84,8 @@ export function claudeHookPlan(version: string | undefined, sessionStartAvailabl
   const known = versionParts(version) !== null
   const events = known
     ? CLAUDE_HOOK_EVENTS.filter((name) => claudeVersionReaches(version, CLAUDE_HOOK_EVENT_FIRST_VERSIONS[name]))
-    : [...CLAUDE_HOOK_EVENTS]
+    // 版本未知时不登记较新的 MessageDisplay，避免旧版 CLI 作废整份设置。
+    : CLAUDE_HOOK_EVENTS.filter((name) => name !== 'MessageDisplay')
   const sessionStart = sessionStartAvailable && claudeVersionReaches(version, CLAUDE_HOOK_EXEC_FORM_FIRST_VERSION) === true
   return { events, sessionStart }
 }
@@ -129,6 +133,8 @@ export type ClaudeHookEvent = {
   cwd?: string
   /** 主会话当前的会话文件。只用来定位要读取的文件，读取前仍按官方目录布局核对。 */
   transcriptPath?: string
+  /** MessageDisplay 的一批回复正文，只在内存中用于聊天提前显示 */
+  delta?: ClaudeMessageDelta
 }
 
 const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
@@ -169,6 +175,13 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         if (cwd) event.cwd = cwd
         const transcript = record.agent_id == null ? stringField(record.transcript_path, MAX_CWD_LENGTH) : undefined
         if (transcript) event.transcriptPath = transcript
+        if (name === 'MessageDisplay') {
+          const messageId = stringField(record.message_id)
+          const { index, delta } = record
+          if (messageId && typeof delta === 'string' && typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < 100_000) {
+            event.delta = { messageId, index, text: delta }
+          }
+        }
       }
       return event
     } catch {

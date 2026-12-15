@@ -99,10 +99,18 @@ function mergeThreads(
     const updatedAt = serverTime ? item.updatedAt : Math.max(old?.updatedAt ?? 0, item.updatedAt)
     // 新会话的摘要写入前服务端只返回「未命名对话」，不能盖掉已显示的首条消息标题。
     const titled = old && !hasListedTitle(item) && hasListedTitle(old) ? { title: old.title, preview: old.preview } : {}
-    merged.set(key, { ...old, ...item, ...titled, activity: item.activity, updatedAt })
+    const row = { ...old, ...item, ...titled, activity: item.activity, updatedAt }
+    // 内容没变时沿用原对象，刷新后不重绘整张列表。
+    merged.set(key, old && sameThread(old, row) ? old : row)
   }
-  return visibleWorkspaceThreads([...merged.values()], desktopId, archived)
+  const rows = visibleWorkspaceThreads([...merged.values()], desktopId, archived)
     .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_SESSIONS)
+  return rows.length === previous.length && rows.every((row, index) => row === previous[index]) ? previous : rows
+}
+
+function sameThread(a: WorkspaceThread, b: WorkspaceThread): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof WorkspaceThread>
+  return [...keys].every((key) => Object.is(a[key], b[key]))
 }
 
 function projectsFromThreads(threads: WorkspaceThread[]): Project[] {
@@ -125,12 +133,17 @@ export async function readCachedWorkspaceProject(conn: Pick<Connection, 'id' | '
   return projects.find((project) => project.targetId === targetId && project.id === projectId)
 }
 
+let persistQueued = false
 function persistWorkspace(onError?: () => void) {
+  // 写入时读取最新状态，排队中的一次已包含本次改动。
+  if (persistQueued && !onError) return
+  persistQueued = true
   const gateway = getGateway()
   const read = storageRead
   // 先合并旧缓存，避免启动阶段的第一次刷新覆盖其他电脑的历史。
   storageWrites = storageWrites.then(async () => {
     await read
+    persistQueued = false
     const { projects, threads, preferences, sortByRecentUpdate, recentProjectRecency } = useWorkspace.getState()
     const fingerprints = new Map(useApp.getState().connections.map(({ id, fp }) => [id, fp]))
     const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences), ...Object.keys(sortByRecentUpdate)])
@@ -150,14 +163,35 @@ function persistWorkspace(onError?: () => void) {
   }).catch(() => onError?.())
 }
 
+/** 下拉刷新最多等这么久就收起提示，较慢的目标返回后照常更新列表。 */
+const MANUAL_REFRESH_WAIT_MS = 6_000
+
 async function refreshWorkspaceSessions(connection: Connection, items: Project[], manual: boolean, agent?: AgentKind): Promise<void> {
-  // 各 Agent 分开查询，先返回的先显示，不等最慢的那个。
-  if (!agent) {
-    await Promise.all(AGENTS.map((kind) => refreshWorkspaceSessions(connection, items, manual, kind)))
+  // 各目标、各 Agent 分开查询，先返回的先显示，不等最慢的那个。
+  const targets = new Map<string, Project[]>()
+  for (const project of items) targets.set(project.targetId, [...targets.get(project.targetId) ?? [], project])
+  const { sessions } = useApp.getState()
+  const tasks = [...targets].flatMap(([targetId, projects]) => (agent ? [agent] : AGENTS).map((kind) => ({
+    opened: sessions[sessionKey(targetId, kind)]?.opened === true,
+    done: discoverSessions(connection, projects, manual, kind),
+  })))
+  if (!manual) {
+    await Promise.all(tasks.map(({ done }) => done))
     return
   }
+  // 下拉刷新会启动尚未运行的 Agent，可能要好几秒。已打开的读完即结束，其余在后台补上。
+  const opened = tasks.filter((task) => task.opened)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.all((opened.length ? opened : tasks).map(({ done }) => done)),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, MANUAL_REFRESH_WAIT_MS) }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+async function discoverSessions(connection: Connection, items: Project[], manual: boolean, agent: AgentKind): Promise<void> {
   const { id: desktopId } = connection
-  const discovered = await useApp.getState().discoverWorkspaceSessions(items, manual, agent)
+  // 单个目标或 Agent 查找失败不影响其他结果。
+  const discovered = await useApp.getState().discoverWorkspaceSessions(items, manual, agent).catch(() => [])
   const app = useApp.getState()
   const workspace = useWorkspace.getState()
   if (app.activeId !== desktopId || app.page !== 'workspace' || workspace.tab !== 'sessions' || !app.connections.includes(connection)) return
@@ -165,11 +199,14 @@ async function refreshWorkspaceSessions(connection: Connection, items: Project[]
   const paths = new Map(workspace.projects[desktopId]?.items.map((project) => [workspaceProjectKey(project), projectPathKey(project.path)]))
   const current = discovered.filter((thread) => paths.get(workspaceProjectKey({ targetId: thread.targetId, id: thread.projectId })) === projectPathKey(thread.cwd))
   if (!current.length) return
-  useWorkspace.setState((state) => ({
-    threads: { ...state.threads, [desktopId]: mergeThreads(desktopId, state.threads[desktopId] ?? [], current, app.archivedThreads) },
-  }))
+  const previous = workspace.threads[desktopId] ?? []
+  const threads = mergeThreads(desktopId, previous, current, app.archivedThreads)
+  if (threads === previous) return
+  useWorkspace.setState((state) => ({ threads: { ...state.threads, [desktopId]: threads } }))
   persistWorkspace()
 }
+
+const projectScope = (project: Project) => JSON.stringify([workspaceProjectKey(project), projectPathKey(project.path)])
 
 // 工作台的终端浮层不改变选中项目，首条消息需按终端所在项目补读标题。
 export function refreshTerminalWorkspace(desktopId: string, project: Project, agent: AgentKind): void {
@@ -201,10 +238,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         [desktopId]: { ...(state.projects[desktopId] ?? defaultProjects), ...value },
       },
     }))
-    // 会话查找要用最新的 Agent 设置，与项目列表并行读取，不排在其后。
-    if (refreshSettings) void useApp.getState().loadAgentSettings('refresh')
+    const showsSessions = () => get().tab === 'sessions' && useApp.getState().activeId === desktopId
+    const cached = get().projects[desktopId]
+    // 下拉刷新先按已有项目查找会话，不等项目列表和设置返回；两者有变化时再补查。
+    const known = refreshSettings && showsSessions() && cached?.loaded ? cached.items : []
+    const early = known.length ? refreshWorkspaceSessions(connection, known, true) : undefined
+    const agentConfig = () => JSON.stringify(useApp.getState().agentSettings?.agents)
+    const priorAgents = agentConfig()
+    const settings = refreshSettings ? useApp.getState().loadAgentSettings('refresh') : undefined
     try {
-      const cached = get().projects[desktopId]
       let items: Project[]
       if (reuse && cached?.loaded && !cached.error && Date.now() - (projectListReadAt.get(connection) ?? -Infinity) < PROJECT_LIST_MAX_AGE_MS) {
         items = cached.items
@@ -222,8 +264,19 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         patch({ items, loading: false, loaded: true })
         persistWorkspace()
       }
-      if (get().tab !== 'sessions' || useApp.getState().activeId !== desktopId) return
-      await refreshWorkspaceSessions(connection, items, refreshSettings)
+      if (!showsSessions()) return
+      if (!early) {
+        await refreshWorkspaceSessions(connection, items, refreshSettings)
+        return
+      }
+      const searched = new Set(known.map(projectScope))
+      const added = items.filter((project) => !searched.has(projectScope(project)))
+      await Promise.all([
+        early,
+        added.length ? refreshWorkspaceSessions(connection, added, true) : undefined,
+        settings?.then(() => agentConfig() !== priorAgents && showsSessions()
+          ? refreshWorkspaceSessions(connection, items, true) : undefined),
+      ])
     } catch {
       if (get().projects[desktopId]) patch({ loading: false, error: true })
     }

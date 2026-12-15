@@ -567,6 +567,67 @@ describe('最近会话的新结果标记', () => {
     }
   })
 
+  it('下拉刷新先按已有项目查会话，已打开的 Agent 返回即结束，新项目补查，内容没变不重绘', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const projects = Promise.withResolvers<Project[]>()
+    const cold = Promise.withResolvers<WorkspaceThread[]>()
+    vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method) => (method === 'projects.list' ? await projects.promise : []) as never)
+    const fresh = { ...laptop, id: 'fresh', path: '/fresh', name: 'fresh' }
+    const row = thread(laptop, { id: 'same', agent: 'claude', updatedAt: 7 })
+    const late = thread(laptop, { id: 'late', agent: 'codex', updatedAt: 9 })
+    const discover = vi.fn(async (items: readonly Project[], _manual?: boolean, agent?: string) =>
+      agent === 'codex' && items[0]?.id === laptop.id ? cold.promise : agent === 'claude' && items[0]?.id === laptop.id ? [{ ...row }] : [])
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', eventsConnected: true, targets: [],
+      sessions: { 'claude:local': { opened: true, state: { threads: {} } } },
+      loadAgentSettings: vi.fn(async () => undefined), discoverWorkspaceSessions: discover } as never)
+    const threads = [row]
+    useWorkspace.setState({ tab: 'sessions', threads: { [conn.id]: threads },
+      projects: { [conn.id]: { items: [laptop], loading: false, error: false, loaded: true } } })
+    try {
+      const loading = useWorkspace.getState().loadProjects(conn.id, { refreshSettings: true })
+      // 项目列表尚未返回就已开始查找。
+      expect(discover.mock.calls.map(([items, manual, agent]) => [items.map(({ id }) => id), manual, agent]))
+        .toEqual([[[laptop.id], true, 'codex'], [[laptop.id], true, 'claude'], [[laptop.id], true, 'pi']])
+      projects.resolve([laptop, fresh])
+      // 未打开的 Codex 仍在启动，不拖住刷新。
+      await loading
+      expect(discover.mock.calls.slice(3).map(([items]) => items.map(({ id }) => id))).toEqual([['fresh'], ['fresh'], ['fresh']])
+      expect(useWorkspace.getState().threads[conn.id]).toBe(threads)
+      cold.resolve([late])
+      await vi.waitFor(() => expect(useWorkspace.getState().threads[conn.id]?.map(({ id }) => id)).toEqual(['late', 'same']))
+    } finally {
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('下拉刷新读到的 Agent 设置有变化时按新设置补查', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    vi.spyOn(gateway, 'rpc').mockResolvedValue([laptop] as never)
+    const discover = vi.fn(async () => [])
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', eventsConnected: true, targets: [], sessions: {},
+      agentSettings: { agents: {} }, discoverWorkspaceSessions: discover,
+      loadAgentSettings: vi.fn(async () => { useApp.setState({ agentSettings: { agents: { local: { pi: { enabled: false } } } } } as never) }),
+    } as never)
+    useWorkspace.setState({ tab: 'sessions', threads: {},
+      projects: { [conn.id]: { items: [laptop], loading: false, error: false, loaded: true } } })
+    try {
+      await useWorkspace.getState().loadProjects(conn.id, { refreshSettings: true })
+      expect(discover).toHaveBeenCalledTimes(6)
+    } finally {
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
   it('运行中的会话在后台结束时标记为有新结果', async () => {
     const running = await observe(thread(laptop, { activity: 'idle', updatedAt: 5 }), () => {
       useApp.setState({ sessions: session({ 'same-id': view('running') }) })

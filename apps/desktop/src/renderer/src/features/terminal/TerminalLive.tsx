@@ -59,6 +59,8 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
     </section>
   }
   if (state.blocked || !state.working) return null
+  // 正在生成的正文已作为消息显示，不再重复进度。
+  if (state.liveReply) return null
   // 长时间思考属正常，只保留运行状态，不提示到终端查看。
   if (!preview || state.items.findLast((item) => item.kind !== 'reasoning')?.kind !== 'user') return children
   // PTY 里是已经排版的可见字符，沿用聊天正文的样式与流式指示，等转录到达再渲染 Markdown。

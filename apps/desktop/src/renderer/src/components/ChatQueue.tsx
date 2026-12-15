@@ -52,9 +52,10 @@ export function ChatQueueRow({ mobile, editing, leading, actions, children, foot
   footer?: ReactNode
 }) {
   return mobile ? (
-    <li className="qn-queue-item">
+    <li className={footer ? 'qn-queue-item flex-wrap' : 'qn-queue-item'}>
       {leading}{children}
       <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
+      {footer && <div className="w-full text-xs">{footer}</div>}
     </li>
   ) : (
     <li aria-current={editing || undefined}>

@@ -80,7 +80,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
 | 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。首次打开或游标失效时客户端带 `quick` 只取最近一小页，随后在后台向前补读，旧目标忽略该参数。此视图不启动 SDK。 |
 | 终端聊天审批与回答（`terminalChatDecisions`） | ◐ | — | — | 本项目对 CLI 2.1.331 及以上启用。需有 `term.chatRead.decision` 且主会话 Hook 和当前可见菜单匹配。支持用户点选工具审批、Auto 模式提示、AskUserQuestion 单选、多选、切题、提交和自定义回答。MCP elicitation、子任务和未识别的界面由用户在 CLI 操作。审批 Hook 缺失或被其他事件盖过时，客户端按屏幕上的完整审批面板显示只读内容并提供「在终端审批」。 |
-| 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。客户端可从同一 PTY 展示短暂回复预览和用户主动打开的命令面板，历史始终取自会话文件。 |
+| 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。CLI 2.1.152 及以上经 `MessageDisplay` Hook 逐批上报正在生成的回复，`term.chatRead.liveReply` 在写入会话文件前提供这段正文（已在 2.1.347 实测）。没有该字段时，客户端可从同一 PTY 展示短暂回复预览。用户主动打开的命令面板也取自 PTY，历史始终取自会话文件。 |
 | 终端草稿暂存（`terminalPromptStash`） | ◐ | — | — | Claude CLI 2.1.331 及以上、`term.chatRead.stashPrompt` 有效时，用户发送普通消息、技能或 `/compact` 可通过 [Ctrl+S](https://code.claude.com/docs/en/interactive-mode) 暂存原终端草稿。提交后由 CLI 自动恢复。只在主会话空闲、画面和输入版本一致且没有其他暂存时使用。 |
 | 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。发送前先追读到文件末尾。旧目标、首条消息前尚无记录、CLI 正在写半行，或整页重读后无法界定新记录时只确认提交。 |
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅在空闲时（含插入中断后）向 CLI 提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。目标在 `term.chatRead` 声明 `pathMessages` 时，以 `/目录/文件` 这类路径开头的正文按普通消息处理。 |

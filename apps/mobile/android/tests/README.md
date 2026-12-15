@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes
 
 ## Hub 单端口 TLS 测试
 
-在仓库根目录用 Bash 和 JDK 17 运行回环 HTTPS 测试。测试服务器从真实握手读取 SNI，覆盖四个手机网关路径、纯 IP 管理连接、错误设备地址和不受信任的证书。
+在仓库根目录用 Bash 和 JDK 17 运行回环 HTTPS 测试。测试服务器从真实握手读取 SNI，覆盖四个手机网关路径、连续 RPC 的连接复用与到期更换、纯 IP 管理连接、错误设备地址和不受信任的证书。
 
 ```bash
 hub_test_dir=$(mktemp -d)
@@ -35,7 +35,7 @@ keytool -genkeypair -noprompt -alias local -keyalg EC -groupname secp256r1 \
   -dname CN=localhost -validity 1 -keystore "$hub_test_dir/server.p12" \
   -storetype PKCS12 -storepass test-only
 javac --release 17 -encoding UTF-8 -d "$hub_test_dir" \
-  apps/mobile/android/src/com/qingcode/next/{BridgeException,HubIpRoute}.java \
+  apps/mobile/android/src/com/qingcode/next/{BridgeException,HubIpRoute,PinnedFactories}.java \
   apps/mobile/android/tests/HubIpRouteTest.java
 java -cp "$hub_test_dir" com.qingcode.next.HubIpRouteTest "$hub_test_dir/server.p12"
 ```

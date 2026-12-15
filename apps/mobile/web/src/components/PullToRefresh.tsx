@@ -1,6 +1,6 @@
 import { t } from '@qn/codex-client'
 import { ArrowDown } from 'lucide-react'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { LoadingIcon } from './ui'
 import { useApp } from '../store'
 import { toast } from '../toast'
@@ -21,8 +21,37 @@ type RefreshOptions = {
   onRefresh?: () => Promise<void>
 }
 
+/** 拖动距离每帧都变，只通知提示组件，不让所在页面跟着重绘。 */
+function createPullDistance() {
+  let value = 0
+  const listeners = new Set<() => void>()
+  return {
+    get: () => value,
+    set(next: number) {
+      if (next === value) return
+      value = next
+      for (const listener of listeners) listener()
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+}
+
+function PullIndicator({ pull, refreshing }: { pull: ReturnType<typeof createPullDistance>; refreshing: boolean }) {
+  const distance = useSyncExternalStore(pull.subscribe, pull.get)
+  return (distance > 0 || refreshing) && (
+    <div className="qn-pull-indicator" role="status"
+      style={{ transform: `translate(-50%, ${refreshing ? REFRESH_DISTANCE : distance}px)` }}>
+      {refreshing ? <LoadingIcon /> : <ArrowDown size={14} aria-hidden />}
+      {refreshing ? t('正在刷新…') : distance >= REFRESH_DISTANCE ? t('松手刷新') : t('下拉刷新')}
+    </div>
+  )
+}
+
 export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabled, connection, onRefresh }: RefreshOptions) {
-  const [distance, setDistance] = useState(0)
+  const [pull] = useState(createPullDistance)
   const [refreshing, setRefreshing] = useState(false)
   const isDisabled = useEffectEvent(() => disabled)
   const refresh = useEffectEvent(() => onRefresh?.())
@@ -41,7 +70,7 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
     let mounted = true
 
     function cancel() {
-      if (gesture?.pulling) setDistance(0)
+      if (gesture?.pulling) pull.set(0)
       gesture = null
     }
 
@@ -75,7 +104,7 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
         gesture.pulling = true
       }
       if (event.cancelable) event.preventDefault()
-      setDistance(pullDistance(dy))
+      pull.set(pullDistance(dy))
     }
 
     async function finish(event: TouchEvent) {
@@ -108,16 +137,9 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
       node.removeEventListener('touchend', finish)
       node.removeEventListener('touchcancel', cancel)
     }
-  }, [scroll])
+  }, [scroll, pull])
 
-  const indicator = (distance > 0 || refreshing) && (
-    <div className="qn-pull-indicator" role="status"
-      style={{ transform: `translate(-50%, ${refreshing ? REFRESH_DISTANCE : distance}px)` }}>
-      {refreshing ? <LoadingIcon /> : <ArrowDown size={14} aria-hidden />}
-      {refreshing ? t('正在刷新…') : distance >= REFRESH_DISTANCE ? t('松手刷新') : t('下拉刷新')}
-    </div>
-  )
-  return { refreshing, indicator }
+  return { refreshing, indicator: <PullIndicator pull={pull} refreshing={refreshing} /> }
 }
 
 export function PullToRefresh({ label, className, scrollKey, children, ...options }: RefreshOptions & {

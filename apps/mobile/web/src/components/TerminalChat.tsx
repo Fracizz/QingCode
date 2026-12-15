@@ -160,8 +160,8 @@ export function TerminalChat({
     if (!visible && focused instanceof HTMLElement && view.current?.contains(focused)) focused.blur()
   }, [visible])
 
-  const items = useMemo(() => terminalChatItems(state?.items ?? emptyItems, state?.submission, state?.confirmedSteers),
-    [state?.items, state?.submission, state?.confirmedSteers])
+  const items = useMemo(() => terminalChatItems(state?.items ?? emptyItems, state?.submission, state?.confirmedSteers, state?.liveReply),
+    [state?.items, state?.submission, state?.confirmedSteers, state?.liveReply])
   const submittingId = terminalSubmittingId(state)
   const active = !!(state?.working || state?.blocked || info.status?.state === 'blocked')
   const timeline = useMemo(() => terminalChatTimeline(items, active), [items, active])
@@ -172,7 +172,7 @@ export function TerminalChat({
   const blocked = state?.blocked || info.status?.state === 'blocked'
   const working = state?.working === true
   const name = info.agent ? agentLabel(info.agent.kind) : undefined
-  const progress = ready && working && !blocked && !submittingId && !state.error && !state.loading && !state.panel && !state.preview && name
+  const progress = ready && working && !blocked && !submittingId && !state.error && !state.loading && !state.panel && !state.preview && !state.liveReply && name
     ? terminalReplyProgress(name, items, hasEarlier) : null
   const scroll = useChatScroll({
     chatKey: sessionId, timeline, historyCursor, approvalCount: blocked ? 1 : 0,

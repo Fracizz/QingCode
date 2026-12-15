@@ -53,6 +53,8 @@ export type TerminalChatState = {
   /** 已转入后台且未收到结束通知的命令。 */
   backgroundTasks?: TerminalBackgroundTask[]
   preview?: string
+  /** 正在生成、尚未写入会话文件的回复。只用于显示，不进入历史、投递核对和搜索定位。 */
+  liveReply?: { id: string; text: string }
   panel?: TerminalPanel
   decision?: TerminalDecisionView
   delivery?: TerminalDelivery
@@ -326,7 +328,8 @@ export function terminalForkReplyId(state: TerminalChatState | null): string | u
 }
 
 /** 发送中的气泡是本地预览。收到主转录后直接使用真实消息，历史和投递核对仍只消费转录。 */
-export function terminalChatItems(items: ItemView[], submission?: TerminalSubmission, steers?: readonly TerminalSteerPreview[]): ItemView[] {
+export function terminalChatItems(items: ItemView[], submission?: TerminalSubmission, steers?: readonly TerminalSteerPreview[],
+  liveReply?: TerminalChatState['liveReply']): ItemView[] {
   let shown = items
   if (steers?.length) {
     const after = new Map<string | undefined, TerminalSteerPreview[]>()
@@ -345,7 +348,20 @@ export function terminalChatItems(items: ItemView[], submission?: TerminalSubmis
     }
     for (const group of after.values()) for (const steer of group) shown.push(steer.item)
   }
-  return submission && !submission.echoedId ? [...shown, submission.item] : shown
+  if (submission && !submission.echoedId) shown = [...shown, submission.item]
+  return liveReply ? [...shown, { kind: 'agent', id: 'live-' + liveReply.id, text: liveReply.text, streaming: true }] : shown
+}
+
+/** 会话文件已收到同一段正文后撤下临时回复。文件可能先于最后一批上报更新，因此按开头匹配。 */
+function pendingReply(reply: TerminalChatReadResult['liveReply'], items: readonly ItemView[]) {
+  const text = reply?.text.trim()
+  if (!text) return
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!
+    if (item.kind === 'user' && !item.steering && !item.answeredQuestions?.length) break
+    if (item.kind === 'agent' && item.text.trim().startsWith(text)) return
+  }
+  return reply
 }
 
 export function terminalSubmittingId(state: TerminalChatState | null): string | undefined {
@@ -460,6 +476,13 @@ const KEY_HINT = new RegExp(String.raw`^(?:press\s+\S+|${KEY}(?:\s*[/+]\s*${KEY}
 /** 有后台 Agent 时，`← for agents` 变成带数量的 `← 3 agents`，同样只能在终端里按。 */
 const AGENTS_HINT = /^←/u
 
+/** 后台任务计数，如 `1 shell`、`2 shells, 1 monitor`：只是终端里打开任务列表的入口。按整段匹配，不误伤 `5 files changed` 这类提示。 */
+const TASK_COUNT = String.raw`\d+\s+(?:(?:artifact\s+comment|background|cloud|local|dynamic|mcp)\s+)*(?:shell|monitor|agent|task|workflow|session|team|teammate)s?`
+const TASKS_HINT = new RegExp(String.raw`^${TASK_COUNT}(?:,\s*${TASK_COUNT})*\s*…?$`, 'iu')
+
+/** 窄屏把底栏截断后的残段：单独的 `…`，或只剩开头的计数与按键，如 `1 she…`、`↓ to…`。 */
+const TRUNCATED_HINT = new RegExp(String.raw`^(?:\d+\s+[a-z ]*|${KEY}(?:\s+(?:to?|for?)?)?)?\s*…$`, 'iu')
+
 /** 聊天里已有对应控件、或只能在终端里按的提示，不重复显示。 */
 const SKIPPED_HINTS = [
   // 权限档位：聊天输入框左侧已有访问模式按钮。
@@ -467,14 +490,16 @@ const SKIPPED_HINTS = [
   // 按键提示：聊天输入框里按这些键只会输入字符或移动光标，包括 `esc to interrupt`（聊天用停止按钮）。
   KEY_HINT,
   AGENTS_HINT,
+  TASKS_HINT,
+  TRUNCATED_HINT,
   // Vim 模式标记。
   /^--\s*\w+\s*--$/u,
 ]
 
-/** 权限档位或按键提示开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
+/** 权限档位、按键提示或后台任务计数开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
 const isModeRow = (line: string) => {
   const first = line.split('·')[0]!.trim()
-  return /^(?:⏸|⏵⏵)️?\s/u.test(first) || KEY_HINT.test(first) || AGENTS_HINT.test(first)
+  return /^(?:⏸|⏵⏵)️?\s/u.test(first) || KEY_HINT.test(first) || AGENTS_HINT.test(first) || TASKS_HINT.test(first)
 }
 /** 读不到固定行时，带 5h / 7d 额度百分比的行按 statusLine 处理（与 terminalClaudeQuota 识别的格式一致）。 */
 const STATUS_LINE_QUOTA = /(?:^|[\s|·])(?:5h|7d):\s*\d{1,3}(?:\.\d+)?\s*%/u
@@ -802,7 +827,8 @@ export function createTerminalChat(
     // 同一张面板只显示同一张卡片：CLI 重绘（含逐秒倒计时）会推高帧号，残帧也可能一时解析不出选项，
     // 不能因此在结构化卡片和原始面板之间来回切换。点选时由 respond 另行核对最新帧。
     const keepDecision = !!samePanel && !!state.decision && state.decision.revision === latest?.revision
-    update({ preview: deciding ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
+    // CLI 已上报原文时不再用屏幕上的排版文字。
+    update({ preview: deciding || state.liveReply ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
       decision: keepDecision ? state.decision : decision,
       panel: samePanel && panel.text === state.panel?.text ? state.panel : panel,
       ...(deciding ? { working: false, blocked: true, writable: false, canStashPrompt: false,
@@ -1297,7 +1323,10 @@ export function createTerminalChat(
       if (historyKey && !earlier && page.effortRevision !== undefined) {
         rememberEffort(historyKey, effort ? { effort, revision: page.effortRevision, model: page.model } : undefined)
       }
-      update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
+      // 按文件替换临时回复须在同一次更新里完成，避免正文重复或闪掉。
+      const pending = working || blocked ? pendingReply(page.liveReply, items) : undefined
+      const liveReply = pending && pending.id === state.liveReply?.id && pending.text === state.liveReply.text ? state.liveReply : pending
+      update({ liveReply, picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
         sideQuestion: !!page.sideQuestion && idle, pathMessages: !!page.pathMessages,
         effort, canQueue, canAutoQueue, canRetry, resumeText, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
@@ -1618,7 +1647,8 @@ export function createTerminalChat(
     const canLive = () => live === 'steer' ? state.canSteer : state.canInsert
     // 技能和压缩与普通消息一样在提交后由 CLI 恢复终端草稿。其他命令会打开面板或读取空输入框，仍须先处理草稿。
     const manualMessage = allowStash && (!isTerminalDirective(text, state.pathMessages) ||
-      (!images.length && (isTerminalCompactCommand(text) || isTerminalChatSkill(text, state.skills))))
+      (!images.length && (isTerminalCompactCommand(text) ||
+        (queued ? !!terminalSkillInvocation(text) : isTerminalChatSkill(text, state.skills)))))
     const canWrite = () => state.writable || (manualMessage && state.canStashPrompt && !state.blocked)
     if (disposed || !(visible || (queued && background)) || state.sending || !canWrite() || state.working !== running) return false
     // 原终端按键会先改变版本，聊天轮询可能还未读到。只允许处理点击时已经显示的同一份草稿。
@@ -2228,8 +2258,10 @@ export function createTerminalChat(
       return !state.sending && queue.finishEdit(items, version, latest?.queueTurn ?? latest?.queuePendingTurn)
     },
     async sendQueue() {
-      if (!state.queuePaused || state.queueUnverified || state.sending || state.working || state.blocked || !state.writable) return false
-      return queue.sendNext(submit)
+      // 用户主动发送与输入框一致：终端留有草稿时先由 CLI 暂存，发出后恢复。
+      if (!state.queuePaused || state.queueUnverified || state.sending || state.working || state.blocked ||
+        !(state.writable || state.canStashPrompt)) return false
+      return queue.sendNext((text, options) => submit(text, { ...options, allowStash: true }))
     },
     sendQueuedItem(index, version, mode) {
       const turn = latest?.queueTurn

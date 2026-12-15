@@ -543,6 +543,36 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  it('MessageDisplay 更新临时正文并通知聊天，不改变输入版本和运行状态，结束后撤下', async () => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-live-'))
+    const { ctx } = makeCtx(1)
+    const events: unknown[] = []
+    ctx.emit = (name, payload) => { if (name === 'term.chatChanged') events.push(payload) }
+    try {
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), ctx)
+      const emit = handlers.at(-1)!
+      emit({ name: 'UserPromptSubmit', sessionId })
+      await vi.advanceTimersByTimeAsync(200)
+      events.length = 0
+      const before = await manager.chatRead({ termId, sessionId })
+      emit({ name: 'MessageDisplay', sessionId: '79f01ea0-0ec4-416c-8692-803ff6c76c93', delta: { messageId: 'x', index: 0, text: '别的会话' } })
+      emit({ name: 'MessageDisplay', sessionId, delta: { messageId: 'm', index: 0, text: '第一行\n' } })
+      emit({ name: 'MessageDisplay', sessionId, delta: { messageId: 'm', index: 1, text: '第二行' } })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(events).toEqual([{ termId, sessionId }])
+      const page = await manager.chatRead({ termId, sessionId })
+      expect(page.liveReply).toEqual({ id: 'm', text: '第一行\n第二行' })
+      expect(page).toMatchObject({ revision: before.revision, status: before.status })
+      emit({ name: 'Stop', sessionId })
+      expect((await manager.chatRead({ termId, sessionId })).liveReply).toBeUndefined()
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('主记录和子目录变化均唤醒原订阅，补读沿用游标，脱离和换绑停止通知', async () => {
     vi.useRealTimers()
     const dir = await mkdtemp(path.join(tmpdir(), 'qn-watch-'))

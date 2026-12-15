@@ -39,6 +39,39 @@ function fixture(subscribe?: TerminalChatRpc['subscribe'], initial?: TerminalCha
 
 afterEach(() => vi.useRealTimers())
 
+it('正在生成的回复先于会话文件显示，写入后在同一次更新里换成正式消息', async () => {
+  vi.useFakeTimers()
+  const user = { kind: 'user', id: 'u', text: '问题' } as const
+  const earlier = { kind: 'assistant', id: 'old', text: '我先看代码。' } as const
+  const page: TerminalChatReadResult = { revision: '0', writable: true, reset: true, entries: [user, earlier], after: 'end',
+    status: { state: 'working', source: 'hook' }, liveReply: { id: 'm', text: '## 结论\n' } }
+  const states: TerminalChatState[] = []
+  const chat = createTerminalChat({ read: async () => ({ ...page }), input: vi.fn() }, () => lines(), (s) => { states.push(s) }, { termId: 't', sessionId: 's' })
+  const shown = (s = states.at(-1)!) => terminalChatItems(s.items, s.submission, s.confirmedSteers, s.liveReply)
+    .map((item) => [item.id, 'text' in item && item.text, 'streaming' in item && item.streaming])
+  chat.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown()).toEqual([['u', '问题', false], ['old', '我先看代码。', false], ['live-m', '## 结论\n', true]])
+
+  // 文件先于最后一批上报更新时，不同时显示两份正文。
+  states.length = 0
+  page.entries = [user, earlier, { kind: 'assistant', id: 'reply', text: '## 结论\n全部正文' }]
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(states.length).toBeGreaterThan(0)
+  for (const state of states) {
+    const replies = shown(state).filter(([, text]) => String(text).startsWith('## 结论'))
+    expect(replies).toHaveLength(1)
+  }
+  expect(shown().at(-1)).toEqual(['reply', '## 结论\n全部正文', false])
+
+  // 中断后状态不再是运行中，残留正文随即撤下。
+  page.entries = [user, earlier]
+  page.status = { state: 'idle', source: 'hook' }
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(shown().some(([id]) => id === 'live-m')).toBe(false)
+  chat.dispose()
+})
+
 it('后台创建聊天时先等可见再读，切换回来沿用当前记录和增量游标', async () => {
   vi.useFakeTimers()
   const user = { kind: 'user', id: 'first', text: '已有消息' } as const
@@ -1166,6 +1199,17 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints([...lines(), 'Up to 5 files changed'])).toEqual(['Up to 5 files changed'])
     expect(terminalInputHints([...lines(), '※ Tip: press ctrl+r to view full output']))
       .toEqual(['※ Tip: press ctrl+r to view full output'])
+  })
+  it('后台任务计数和窄屏截断的残段不显示，其余提示保留', () => {
+    for (const hint of ['⏵⏵ auto mode on · 1 shell · …', '⏵⏵ bypass permissions on (shift+tab to cycle) · 2 shells, 1 monitor · ↓ to manage',
+      '1 shell · ← for agents', '3 background tasks', '1 background dynamic workflow', '2 Artifact comment monitors', '1 MCP task', '1 she…', '1 …', '↓ to…', '↓ …', 'esc…']) {
+      expect(terminalInputHints([...lines(), hint]), hint).toEqual([])
+    }
+    // 未显示权限档位时，计数所在行同样是固定行，上方的 statusLine 不能露出来。
+    expect(terminalInputHints(['❯ old', rule, '❯ ', rule, 'git:main | ~/repo', '1 shell · ↓ to manage'])).toEqual([])
+    expect(terminalInputHints([...lines(), '⏵⏵ auto mode on · 1 shell · Context left until auto-compact: 9%']))
+      .toEqual(['Context left until auto-compact: 9%'])
+    expect(terminalInputHints([...lines(), '5 files changed · 2 tasks need your input'])).toEqual(['5 files changed', '2 tasks need your input'])
   })
   it('不显示用户配置的 statusLine', () => {
     const status = 'git:test | Opus 5.5 medium | 5h:59% 09:30 · 7d:88% 12-14 21:00 · ←…'
@@ -2452,6 +2496,40 @@ describe('Claude 终端聊天下一轮排队', () => {
     await vi.advanceTimersByTimeAsync(1500)
     expect(await sent).toBe(true)
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['image', 'paste', 'submit'])
+    chat.dispose()
+  })
+
+  it('终端留有草稿使队列暂停时，立即发送先暂存草稿再发出', async () => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true, stashPrompt: true,
+      status: { state: 'working', source: 'hook' }, queueTurn: 'turn' }
+    const stashed = (value = '') => ['● high · /effort · draft stashed', ...lines(value).slice(1)]
+    let frame = lines()
+    let seq = 8
+    let state!: TerminalChatState
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      page.revision += '1'
+      if (p.action === 'stashPrompt') { frame = stashed(); seq++ }
+      if (p.action === 'paste') frame = stashed(p.text)
+      if (p.action === 'submit') { page.submitted = p.sendId; frame = lines('终端草稿') }
+      return { revision: page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, () => frame,
+      next => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chat.enqueue?.('排队的消息')).toBe(true)
+    frame = lines('终端草稿')
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(state).toMatchObject({ queuePaused: true, writable: false, canStashPrompt: true })
+    expect(input).not.toHaveBeenCalled()
+    const sent = chat.sendQueue?.()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['stashPrompt', 'paste', 'submit'])
+    expect(state.queueItems).toEqual([])
     chat.dispose()
   })
 

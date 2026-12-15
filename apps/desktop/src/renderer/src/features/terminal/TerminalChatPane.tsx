@@ -218,8 +218,8 @@ export function TerminalChatPane({
   const deliveryFits = useDeliveryFits(messageArea, visible && !compact && showTurnDelivery, chatWidth)
   const showWelcome = welcome && ready && !waitingForNewChat && !info.agent?.from && state && !state.loading && !state.error
     && !state.items.length && !state.hasEarlier && !state.working && !state.blocked && !state.sending && !state.panel
-  const items = useMemo(() => terminalChatItems(state?.items ?? [], state?.submission, state?.confirmedSteers),
-    [state?.items, state?.submission, state?.confirmedSteers])
+  const items = useMemo(() => terminalChatItems(state?.items ?? [], state?.submission, state?.confirmedSteers, state?.liveReply),
+    [state?.items, state?.submission, state?.confirmedSteers, state?.liveReply])
   const timeline = useMemo(() => terminalChatTimeline(items, !!(state?.working || state?.blocked)),
     [items, state?.working, state?.blocked])
   const submittingId = terminalSubmittingId(state)
@@ -741,7 +741,7 @@ export function TerminalChatPane({
             </>}>
               <MessageFileContext.Provider value={context}>
                 {state && <ChatTranscript entries={reading.visibleFlow} items={items} messageKeyPrefix={sessionId}
-                  anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
+                  streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}
