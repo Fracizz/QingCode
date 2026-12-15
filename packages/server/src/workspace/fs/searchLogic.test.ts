@@ -7,10 +7,28 @@ import {
   cleanRelPath,
   parseRgMatch,
   shouldFlushBatch,
+  splitLines,
 } from './searchLogic'
 
 const matchLine = (data: Record<string, unknown>): string =>
   JSON.stringify({ type: 'match', data })
+
+describe('splitLines', () => {
+  const collect = async (chunks: string[]): Promise<string[]> => {
+    const lines: string[] = []
+    for await (const line of splitLines((async function* () { yield* chunks })())) lines.push(line)
+    return lines
+  }
+
+  it('只按 LF 切行，跨块拼接并保留没有换行的末行', async () => {
+    expect(await collect(['a\r', '\nb', 'c\n\nd'])).toEqual(['a', 'bc', '', 'd'])
+    expect(await collect(['a\n'])).toEqual(['a'])
+  })
+
+  it('U+2028、U+2029 留在行内', async () => {
+    expect(await collect(['x\u2028y\u2029z\n'])).toEqual(['x\u2028y\u2029z'])
+  })
+})
 
 describe('rg --json 解析', () => {
   it('把相对路径补成绝对路径，带上行列与截断文本', () => {

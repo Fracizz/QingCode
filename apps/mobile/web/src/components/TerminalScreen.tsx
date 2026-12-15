@@ -253,6 +253,26 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true, preview: image.dataUrl }))
     }, destination)
   }
+  /** 历史图片可能超过手机网关的单个上限，超出时先压缩。返回数量不足由调用方按失败处理。 */
+  const uploadHistoryImages = async (files: File[]) => {
+    const paths: string[] = []
+    for (const file of files) {
+      let { name } = file
+      let data: string | undefined
+      if (file.size <= MOBILE_TERMINAL_UPLOAD_BYTES) data = await readBase64(file)
+      else {
+        const { images } = await prepareBrowserImages([file], { maxCount: 1, maxBytes: MOBILE_TERMINAL_UPLOAD_BYTES,
+          compression: imageCompression, signal: new AbortController().signal })
+        const image = images.find(isDraftImage)
+        if (image) ({ name, data } = { name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, '') })
+      }
+      if (!data) break
+      const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
+      if (typeof path !== 'string' || !isAbsolutePath(path) || /[\x00-\x1f\x7f]/.test(path)) break
+      paths.push(path)
+    }
+    return paths
+  }
   const pickImages = (destination?: ChatView) => {
     // Safari 要求系统选图在用户点击产生的激活期间打开。
     if (browserBuild) {
@@ -558,7 +578,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           onContinueInNewChat={chat.onContinueInNewChat} queueNewChat={chat.queueNewChat}
           onStartupSettled={onStartupSettled}
-          pickImages={canUpload ? () => pickImages(chat) : undefined} />}
+          pickImages={canUpload ? () => pickImages(chat) : undefined}
+          uploadImages={canUpload ? uploadHistoryImages : undefined} />}
       </div>
     </>
   )

@@ -1,11 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type Ref } from 'react'
-import { Folder, FolderPlus, FolderTree } from 'lucide-react'
+import { Folder, FolderInput, FolderPlus, FolderTree } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { Project, Target } from '../../../../shared/backendApi'
 import { Segmented } from '../../features/settings/fields'
 import { cn } from '../../lib/cn'
 import { projectGroupDraft, type ProjectGroupDraft } from '../../lib/projectGroups'
 import { useProjects } from '../../store/projects'
+import { useProjectSources } from '../../store/projectSources'
 import { Checkbox, ErrorNote, Modal, Spinner } from '../ui'
 import { ProjectHostPicker, type TargetActions } from './TargetSwitcher'
 
@@ -164,6 +165,17 @@ export function CreateProjectDialog({
               </button>
             </div>
             <p className="text-ui-sm leading-5 text-qn-muted">{t('所选文件夹下有多个 Git 仓库时，可以把它导入为项目组。')}</p>
+            {target?.kind === 'local' && (
+              <button
+                className="qn-button-subtle inline-flex items-center gap-1.5"
+                type="button"
+                disabled={saving}
+                onClick={() => useProjectSources.getState().open()}
+              >
+                <FolderInput size={15} aria-hidden />
+                {t('导入 Codex 和 Cursor 项目')}
+              </button>
+            )}
           </section>
         ) : (
           <section aria-labelledby={`${formId}-members`} className="space-y-2">

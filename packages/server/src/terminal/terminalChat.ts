@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -67,6 +67,12 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
     return { ...binding, action, revision, sendId, screenSeq }
   }
   return { ...binding, action, revision, sendId, text }
+}
+
+export function parseChatRestart(p: Record<string, unknown>): TerminalChatRestartParams {
+  const { termId, sessionId, projectRoot } = parseChatRead({ termId: p.termId, sessionId: p.sessionId, projectRoot: p.projectRoot })
+  if (typeof p.revision !== 'string' || !p.revision || p.access !== 'fullAccess') invalid()
+  return { termId, sessionId, projectRoot, revision: p.revision, access: 'fullAccess' }
 }
 
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {

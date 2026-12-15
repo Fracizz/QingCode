@@ -41,10 +41,12 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, waitDeadline }: { activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number }) {
+export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled }: {
+  activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
+}) {
   const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : waiting ?? backgroundLabel ?? t('正在处理…')
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel ?? t('正在处理…')
   return (
     <FeedbackRow
       message={message}

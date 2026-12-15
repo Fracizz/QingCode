@@ -197,6 +197,18 @@ it('隐藏时不在后台补读更早记录，回到前台后再补', async () =
   chat.dispose()
 })
 
+it('读取偶发失败时静默重试，连续失败才提示，恢复后撤下', async () => {
+  vi.useFakeTimers()
+  const { chat, read, state } = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  read.mockRejectedValue(new Error('断线'))
+  await vi.advanceTimersByTimeAsync(1200)
+  expect(state()).toMatchObject({ writable: false, error: null })
+  await vi.advanceTimersByTimeAsync(3600)
+  expect(state().error).toContain('读取终端聊天失败')
+  chat.dispose()
+})
+
 it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不可输入和既有会话提示', async () => {
   vi.useFakeTimers()
   const { chat, page, state } = fixture(undefined, {
@@ -205,6 +217,10 @@ it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不�
   await vi.advanceTimersByTimeAsync(0)
   expect(state()).toMatchObject({ writable: true, notice: null })
   page.writable = false
+  // 短暂不可输入可能只是 CLI 重绘，持续一段时间才提示。
+  await vi.advanceTimersByTimeAsync(1200)
+  expect(state().writable).toBe(false)
+  expect(state().notice).toBeNull()
   await vi.advanceTimersByTimeAsync(3000)
   expect(state().notice).toContain('请到终端检查')
   page.writable = true
@@ -412,6 +428,80 @@ describe('Claude 终端技能发送', () => {
 })
 
 describe('Claude 终端手写草稿和聊天分别发送', () => {
+  it.each(['正常', '暂存后技能失效'])('终端留有草稿时可发送技能，暂存后按新输入版本重新核对：%s', async (scenario) => {
+    vi.useFakeTimers()
+    const text = '/commit-push all    打包'
+    const skills = [{ name: 'commit-push', description: '', scope: 'user' as const }]
+    const page: TerminalChatReadResult = { revision: 'initial', entries: [], writable: true, stashPrompt: true,
+      status: { state: 'done', source: 'hook' } }
+    const stashed = (value = '') => ['● high · /effort · draft stashed', ...lines(value).slice(1)]
+    let frame = lines('终端草稿')
+    let seq = 8
+    let bound: string | undefined
+    let state!: TerminalChatState
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      if (p.action === 'stashPrompt') { frame = stashed(); seq++ }
+      if (p.action === 'skill') {
+        expect(bound).toBe(page.revision)
+        frame = stashed(p.text)
+      }
+      if (p.action === 'submit') frame = lines('终端草稿')
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    const read = async (p: TerminalChatReadParams) => {
+      if (!p.includeSkills) return { ...page }
+      bound = page.revision
+      return { ...page, skills: scenario === '正常' || page.revision === 'initial' ? skills : [] }
+    }
+    const chat = createTerminalChat({ input, read, screenSeq: () => seq }, () => frame, next => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await chat.loadSkills?.()
+    expect(state).toMatchObject({ writable: false, canStashPrompt: true })
+    const sent = chat.send(text)
+    await vi.advanceTimersByTimeAsync(4100)
+    expect(await sent).toBe(scenario === '正常')
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(scenario === '正常' ? ['stashPrompt', 'skill', 'submit'] : ['stashPrompt'])
+    expect(claudePrompt(frame)).toBe(scenario === '正常' ? '终端草稿' : '')
+    chat.dispose()
+  })
+  it('终端留有草稿时可直接压缩，命令执行后恢复草稿，其他命令仍不可用', async () => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: 'initial', entries: [], writable: true, stashPrompt: true,
+      status: { state: 'done', source: 'hook' } }
+    const stashed = (value = '') => ['● high · /effort · draft stashed', ...lines(value).slice(1)]
+    let frame = lines('终端草稿')
+    let seq = 8
+    let state!: TerminalChatState
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      if (p.action === 'stashPrompt') { frame = stashed(); seq++ }
+      if (p.action === 'command') frame = stashed(p.text)
+      if (p.action === 'submit') frame = lines('终端草稿')
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, () => frame,
+      next => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state).toMatchObject({ writable: false, canStashPrompt: true })
+    expect(terminalCompactAction(state, true)).toEqual({ willQueue: false, blocked: null })
+    expect(terminalCompactAction(state, false).blocked).toBeTruthy()
+    // 输入框里是未发出的粘贴时只能继续原文，不能改发压缩。
+    expect(terminalCompactAction({ ...state, resumeText: '未发出' }, true).blocked).toBeTruthy()
+    expect(await chat.send('/context')).toBe(false)
+    expect(input).not.toHaveBeenCalled()
+    const sent = chat.send('/compact')
+    await vi.advanceTimersByTimeAsync(4100)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([p]) => [p.action, p.text])).toEqual([
+      ['stashPrompt', undefined], ['command', '/compact'], ['submit', undefined]])
+    expect(claudePrompt(frame)).toBe('终端草稿')
+    chat.dispose()
+  })
   it.each(['正常', '刚输入', '同文', '旧服务', '已暂存', '无回显', '过期画面', '接管', '审批', '另一端粘贴中'])('只提交聊天正文：%s', async (scenario) => {
     vi.useFakeTimers()
     const page: TerminalChatReadResult = { revision: 'initial', entries: [], writable: scenario !== '另一端粘贴中',
@@ -448,6 +538,7 @@ describe('Claude 终端手写草稿和聊天分别发送', () => {
       page.revision = 'manual'
     } else {
       expect(state.writable).toBe(false)
+      if (scenario === '正常') expect(state).toMatchObject({ canStashPrompt: true, notice: null })
       expect(await chat.send('/model opus')).toBe(false)
       expect(await chat.setPermissionMode?.('plan')).toBe(false)
     }
@@ -489,6 +580,24 @@ describe('Claude 终端投递核对', () => {
     expect(input.mock.calls[0]![0].text).toBe(original)
     expect(state().delivery).toBe('verified')
     expect(state().submission).toBeUndefined()
+    chat.dispose()
+  })
+
+  it.each([
+    ['行尾制表符', 'django 和 nempanel\n已运行 2 天\t\n2026-12-13 13:45:22\t\n  --insecure', 'django 和 nempanel\n已运行 2 天    \n2026-12-13 13:45:22    \n  --insecure'],
+    ['不可见字符', '\ufeff从网页\u2060复制\u200e的文字', '从网页复制的文字'],
+  ])('CLI 粘贴时改写%s，仍确认为同一条消息，不重复显示', async (_name, original, recorded) => {
+    const { chat, page, state, show } = await setup()
+    const result = chat.send(original)
+    await vi.advanceTimersByTimeAsync(10)
+    show(lines(recorded.replaceAll('\n', '\n  ')))
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [{ ...user, text: recorded }]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(300)
+    page.entries = []
+    expect(await result).toBe(true)
+    expect(state()).toMatchObject({ delivery: 'verified', error: null, submission: undefined })
     chat.dispose()
   })
 
@@ -545,7 +654,7 @@ describe('Claude 终端投递核对', () => {
     const { chat, page, input, state } = await setup()
     const clear = vi.fn()
     const result = chat.send(user.text, [], clear)
-    await vi.advanceTimersByTimeAsync(16_000)
+    await vi.advanceTimersByTimeAsync(31_000)
     expect(await result).toBe(false)
     expect(state().submission?.item).toMatchObject({ sendError: 'unconfirmed' })
     page.status = { state: 'working', source: 'hook' }
@@ -713,9 +822,9 @@ describe('Claude 终端投递核对', () => {
     await vi.advanceTimersByTimeAsync(300)
     expect(state().delivery).toBe('submitted')
     // Hook 已确认提交时多等转录一会儿（其他 UserPromptSubmit Hook 可能拖慢写入），期间仍在发送中。
-    await vi.advanceTimersByTimeAsync(3200)
+    await vi.advanceTimersByTimeAsync(25_000)
     expect(state()).toMatchObject({ sending: true, delivery: 'submitted' })
-    await vi.advanceTimersByTimeAsync(12_000)
+    await vi.advanceTimersByTimeAsync(5500)
     expect(await result).toBe(false)
     expect(state().delivery).toBe('unknown')
     expect(state().submission?.item).toMatchObject({ text: user.text, pending: false, sendError: 'unconfirmed' })
@@ -777,19 +886,66 @@ describe('Claude 终端投递核对', () => {
     expect(input.mock.calls.filter(([p]) => p.action === 'submit')).toHaveLength(1)
     chat.dispose()
   })
-  it.each(['正文', '图片', '多条', '重置', '旧记录'])('%s 不匹配或无法归属，保留草稿且不补发', async (reason) => {
+  it.each(['整页重读', '先重读后写入', '没有重合记录', '同批多条', '重放旧记录', '核对后重读', '只见回复'])('Hook 已确认提交时，%s 也能自动核对，不要求检查终端', async (reason) => {
     const { chat, page, state, input } = await setup()
-    if (reason === '旧记录') page.entries = [user]
+    const old = { ...user, id: 'old' }
+    const reply = { kind: 'assistant', id: 'reply', text: '好的' } as const
+    page.entries = [old]
+    page.after = 'old'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    const clear = vi.fn()
+    const errors: unknown[] = []
+    const result = chat.send(user.text, [], clear).then((sent) => { if (sent) clear(); return sent })
+    await vi.advanceTimersByTimeAsync(200)
+    const next = async (patch: Partial<TerminalChatReadResult>) => {
+      Object.assign(page, { reset: undefined, entries: [] }, patch)
+      await vi.advanceTimersByTimeAsync(260)
+      errors.push(state().error)
+      Object.assign(page, { reset: undefined, entries: [] })
+    }
+    const submitted = page.submitted
+    if (reason === '整页重读') await next({ reset: true, after: 'n1', entries: [old, user] })
+    if (reason === '先重读后写入') {
+      await next({ reset: true, after: 'n1', entries: [old] })
+      // 旧的同文提问不能当成本次回显。
+      expect(clear).not.toHaveBeenCalled()
+      await next({ after: 'n2', entries: [user] })
+    }
+    if (reason === '没有重合记录') await next({ reset: true, after: 'n1', entries: [{ ...user, id: 'else', text: '别的' }] })
+    if (reason === '同批多条') await next({ after: 'n1', entries: [user, reply, { ...user, id: 'later', text: '另一条' }] })
+    if (reason === '重放旧记录') {
+      await next({ after: 'n1', entries: [old] })
+      expect(clear).not.toHaveBeenCalled()
+      await next({ after: 'n2', entries: [user] })
+    }
+    if (reason === '核对后重读') {
+      page.submitted = undefined
+      await next({ after: 'n1', entries: [user] })
+      await next({ reset: true, after: 'n2', entries: [old, user] })
+      expect(clear).not.toHaveBeenCalled()
+      await next({ submitted })
+    }
+    if (reason === '只见回复') await next({ after: 'n1', entries: [reply] })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await result).toBe(true)
+    expect(errors.every((error) => !error)).toBe(true)
+    expect(state()).toMatchObject({ delivery: ['没有重合记录', '只见回复'].includes(reason) ? 'accepted' : 'verified', error: null })
+    expect(clear).toHaveBeenCalledOnce()
+    expect(input.mock.calls.filter(([p]) => p.action === 'submit')).toHaveLength(1)
+    chat.dispose()
+  })
+  it.each(['正文', '图片', '多条都不符'])('%s 不匹配，保留草稿且不补发', async (reason) => {
+    const { chat, page, state, input } = await setup()
     const clear = vi.fn()
     const result = chat.send(user.text, reason === '图片' ? ['/tmp/one.png'] : [], clear)
     await vi.advanceTimersByTimeAsync(300)
     page.entries = reason === '正文' ? [{ ...user, text: '继' }]
-      : reason === '多条' ? [user, { ...user, id: 'duplicate' }] : [user]
+      : reason === '图片' ? [user] : [{ ...user, text: '甲' }, { ...user, id: 'second', text: '乙' }]
     page.after = 'next'
-    if (reason === '重置') page.reset = true
     await vi.advanceTimersByTimeAsync(3600)
     expect(await result).toBe(false)
-    expect(state().delivery).toBe(['正文', '图片'].includes(reason) ? 'mismatch' : 'unknown')
+    expect(state().delivery).toBe('mismatch')
     expect(state().error).toContain('草稿')
     expect(clear).not.toHaveBeenCalled()
     expect(input.mock.calls.filter(([p]) => p.action === 'submit')).toHaveLength(1)
@@ -966,7 +1122,7 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints([...lines(), '⏸ plan mode on · esc to interrupt'])).toEqual([])
   })
   it('按键提示只能在终端里按，一律不显示；正文里的按键说明照常显示', () => {
-    for (const hint of ['? for shortcuts', '← for agents', '↑/↓ to navigate', '↑ to edit queued messages',
+    for (const hint of ['? for shortcuts', '← for agents', '← 1 agent', '← 3 agents', '⏵⏵ auto mode on · ← 3 agents', '↑/↓ to navigate', '↑ to edit queued messages',
       'Press up to edit queued messages', 'ctrl+g to edit in Vim', 'shift+tab to cycle', '-- INSERT --']) {
       expect(terminalInputHints([...lines(), hint])).toEqual([])
     }
@@ -1051,6 +1207,72 @@ describe('Claude 终端权限模式', () => {
       expect(await chat.setPermissionMode('fullAccess')).toBe(false)
       expect(input).toHaveBeenCalledTimes(4)
     }
+    chat.dispose()
+  })
+  it('目标支持重启时，完全访问不发按键，重启后重新等待 CLI 启动', async () => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { entries: [], after: 'end', writable: true, revision: 'r', permissionCycle: true,
+      fullAccess: 'restart', status: { state: 'idle', source: 'hook' } }
+    let screen = [...lines(), auto]
+    let state!: TerminalChatState
+    const input = vi.fn()
+    const restart = vi.fn(async () => {
+      Object.assign(page, { writable: false, status: undefined, processStartedAt: Date.now(), fullAccess: 'granted', revision: 'next' })
+      screen = ['WARNING: Claude Code running in Bypass Permissions mode', '❯ 1. No, exit', '2. Yes, I accept']
+    })
+    const chat = createTerminalChat({ read: async () => ({ ...page }), input, restart }, () => screen, (s) => { state = s }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state.fullAccessRestart).toBe(true)
+    const result = chat.setPermissionMode('fullAccess')
+    expect(state.permissionTarget).toBe('fullAccess')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await result).toBe(true)
+    expect(restart).toHaveBeenCalledExactlyOnceWith({ termId: 't', sessionId: 's', revision: 'r', access: 'fullAccess' })
+    await vi.advanceTimersByTimeAsync(1200)
+    // CLI 首次使用时的风险确认交给用户在终端选择。
+    expect(state).toMatchObject({ writable: false, fullAccessRestart: false, notice: 'Claude 正在确认是否接受完全访问的风险，请到终端选择。' })
+    screen = []
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state).toMatchObject({ starting: true, notice: null })
+    Object.assign(page, { writable: true, status: { state: 'idle', source: 'hook' } })
+    screen = [...lines(), fullAccess]
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state).toMatchObject({ writable: true, permissionMode: 'fullAccess', fullAccessAvailable: true, fullAccessRestart: false })
+    expect(input).not.toHaveBeenCalled()
+    chat.dispose()
+  })
+  it('用户确认重启开放后，从计划模式可以经过完全访问切到替我批准', async () => {
+    const { chat, page, input, show, state } = await setup()
+    page.fullAccess = 'granted'
+    show([...lines(), fullAccess])
+    await vi.advanceTimersByTimeAsync(1200)
+    show([...lines(), plan])
+    await vi.advanceTimersByTimeAsync(1200)
+    const result = chat.setPermissionMode('auto')
+    await vi.advanceTimersByTimeAsync(10)
+    for (const footer of [fullAccess, auto]) {
+      show([...lines(), footer])
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(await result).toBe(true)
+    expect(state().permissionMode).toBe('auto')
+    expect(input).toHaveBeenCalledTimes(2)
+    chat.dispose()
+  })
+  it('重启失败时保留原会话并提示', async () => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { entries: [], after: 'end', writable: true, revision: 'r', permissionCycle: true,
+      fullAccess: 'restart', status: { state: 'idle', source: 'hook' } }
+    let state!: TerminalChatState
+    const chat = createTerminalChat({ read: async () => ({ ...page }), input: vi.fn(), restart: async () => { throw new Error() } },
+      () => [...lines(), auto], (s) => { state = s }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(1200)
+    const result = chat.setPermissionMode('fullAccess')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await result).toBe(false)
+    expect(state).toMatchObject({ sending: false, error: '未能重启对话，请在终端查看当前状态。', permissionMode: 'auto' })
     chat.dispose()
   })
   it('已知计划模式之后是完全访问时，切换替我批准不代为经过完全访问', async () => {
@@ -1358,6 +1580,7 @@ describe('终端聊天', () => {
     ['a\r\n    b', 'a\n      b '],
     ['abc\tdef\tghi', 'abc    def    ghi '],
     ['a\n\tb', 'a\n      b '],
+    ['从网页\u2060复制\ufeff的文字', '从网页复制的文字'],
     ['中文测试'.repeat(9), '中文测试'.repeat(7) + '\n  中文测试中文测试 '],
     ['中英文 soft wrap with spaces 中英文 soft wrap with spaces', '中英文 soft wrap with spaces 中英文 soft wrap with\n  spaces '],
     ['/model ' + 'a'.repeat(60), '/model\n  ' + 'a'.repeat(56) + '\n  aaaa'],

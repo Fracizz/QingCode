@@ -1,6 +1,6 @@
 import { t } from '../../protocol/src/i18n'
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
-import { matchesPromptBody, type TerminalPanel } from './terminalLive'
+import { matchesPromptBody, panelIdentity, type TerminalPanel } from './terminalLive'
 
 export type TerminalDecisionView = {
   revision: string
@@ -167,6 +167,6 @@ export function customAnswerEcho(before: string, after: string, body: string): b
   const original = questionInput(beforeRows, beforeEditor)
   const echoed = questionInput(afterRows, afterEditor)
   return !!original && !!echoed && original.text === customPlaceholder && !original.checked &&
-    echoed.text !== customPlaceholder && echoed.checked === beforeEditor.multi && original.question === echoed.question &&
+    echoed.text !== customPlaceholder && echoed.checked === beforeEditor.multi && panelIdentity(original.question) === panelIdentity(echoed.question) &&
     original.navigation === echoed.navigation && matchesPromptBody(echoed.text, body)
 }

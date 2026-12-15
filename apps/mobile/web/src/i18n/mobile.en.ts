@@ -573,6 +573,8 @@ export default {
   '本轮仍在运行，修改从下一轮开始生效。': 'This turn is still running. Changes take effect from the next turn.',
   '当前电脑或目标服务版本暂不支持对话权限覆盖。': 'This computer or target service version doesn’t support per-session access modes.',
   '当前 Claude 会话未开放完全访问。': 'Full access is unavailable in this Claude session.',
+  '启用会重启当前对话：Claude 将退出并在原终端续接，历史保留，正在后台运行的任务会结束。': 'Enabling this restarts the session: Claude exits and resumes in the same terminal. History is kept, but background tasks will end.',
+  '重启并启用': 'Restart and enable',
   '此模式需要在 Claude CLI 启动时已开放。': 'This mode must have been enabled when Claude CLI started.',
   '项目未信任': 'project not trusted',
 

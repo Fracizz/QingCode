@@ -63,13 +63,14 @@ describe('defaultCommands', () => {
       toggleSidebar: noop,
       addProject: noop,
       addTarget: noop,
+      importProjects: noop,
       importLegacy: noop,
       openMobile: noop,
       checkAgents: noop,
       reloadWindow: noop,
     })
     expect(new Set(commands.map((c) => c.id)).size).toBe(commands.length)
-    expect(commands.length).toBe(19)
+    expect(commands.length).toBe(20)
     expect(commands.find((c) => c.id === 'app.checkAgents')?.title).toBe('检查 Agent 环境')
   })
 })

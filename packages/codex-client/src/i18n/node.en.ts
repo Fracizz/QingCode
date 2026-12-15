@@ -602,6 +602,7 @@ export default {
   'cwd 不是目录': 'cwd is not a directory',
   'daemon 正在退出': 'The daemon is shutting down',
   '预热目录不是普通目录': 'The prewarm path must be a regular directory',
+  '终端状态已变化，请重新选择完全访问': 'The terminal state changed. Select full access again',
   '终端已关闭: {id}': 'Terminal closed: {id}',
   '同时运行的终端已达上限 {max}': 'The limit of {max} concurrent terminals has been reached',
   '终端已退出': 'The terminal has exited',
@@ -869,5 +870,6 @@ export default {
   '无法启动 Hub 中继。': 'Could not start the Hub relay.',
   '请确认额度耗尽时自动使用重置卡': 'Confirm that a reset credit may be used when the usage limit is reached.',
   'Claude 历史读取 worker 已退出': 'The Claude history reader worker exited',
+  '项目路径必须是绝对路径': 'The project path must be absolute',
   'Claude 历史读取已关闭': 'The Claude history reader is closed',
 } satisfies Record<string, string>

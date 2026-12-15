@@ -610,7 +610,7 @@ it('选中包含多个仓库的目录时可作为项目组导入，成员显示�
   }
 })
 
-it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', async (option) => {
+it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导选择%s', async (option) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
@@ -645,6 +645,17 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
       return project
     }
     if (method === 'projects.list') return project?.targetId === (params as { targetId: string }).targetId ? [project] : []
+    if (method === 'projects.scanSources') {
+      return option === '导入' ? {
+        projects: [{ path: '/projects', name: 'projects', sources: ['codex', 'cursor'], lastUsedAt: 5, isRepo: true, added: false }],
+        missing: 0, remote: 0,
+      } : { projects: [], missing: 0, remote: 0 }
+    }
+    if (method === 'projects.addLocal') {
+      const { projects: [item], trusted } = params as { projects: Array<{ path: string }>; trusted: boolean }
+      project = { id: 'first-project', targetId: LOCAL_TARGET.id, name: 'projects', path: item!.path, lastOpenedAt: 5, trusted }
+      return [project]
+    }
     const request = params as { method?: string; params?: { agent?: string } } | undefined
     if (method === 'server.req' && request?.method === 'agent.probe') {
       const found = request.params?.agent === 'codex'
@@ -685,6 +696,14 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
     if (option === '本机') {
       await act(() => button(host, '打开本机文件夹').click())
       expect(rpc).not.toHaveBeenCalledWith('target.connect', expect.anything())
+      expect(button(host, '导入 Codex 和 Cursor 项目')).toBeUndefined()
+    } else if (option === '导入') {
+      await act(() => button(host, '导入 Codex 和 Cursor 项目').click())
+      await act(() => button(dialog('导入 Codex 和 Cursor 项目'), '导入并信任').click())
+      expect(rpc).toHaveBeenCalledWith('projects.addLocal', {
+        projects: [{ path: '/projects', name: 'projects', lastUsedAt: 5 }], trusted: true,
+      })
+      expect(dialog('导入 Codex 和 Cursor 项目')).toBeUndefined()
     } else {
       await act(() => button(host, '连接远程主机').click())
       const form = dialog('添加 SSH 连接')
@@ -709,10 +728,12 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
       expect(useTargets.getState().states[remote.id]?.state).toBe('ready')
     }
 
-    const targetId = option === '本机' ? LOCAL_TARGET.id : remote.id
-    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'fs.home', params: {} })
-    await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
-    await act(() => button(dialog('信任此项目？'), '信任').click())
+    const targetId = option === '远程' ? remote.id : LOCAL_TARGET.id
+    if (option !== '导入') {
+      expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'fs.home', params: {} })
+      await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
+      await act(() => button(dialog('信任此项目？'), '信任').click())
+    }
     expect(useTargets.getState().selectedId).toBe(targetId)
     expect(useCodex.getState().currentCwd).toBe('/projects')
     expect(host.textContent).not.toContain('欢迎使用 QingCode Next')

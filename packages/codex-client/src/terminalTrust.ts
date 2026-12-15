@@ -12,6 +12,13 @@ const TRUST_MARKERS = [
   'doyoutrustthefilesinthisfolder',
 ]
 
+/** 首次使用完全访问时 CLI 自己的风险确认：WARNING: … Bypass Permissions mode / Yes, I accept。 */
+export function claudeBypassPrompt(lines: readonly string[] | null): boolean {
+  if (!lines?.length) return false
+  const text = lines.slice(-30).join('').replace(/\s+/g, '').toLowerCase()
+  return text.includes('bypasspermissionsmode') && text.includes('yes,iaccept')
+}
+
 /** 终端画面是否停在 Claude 的目录信任菜单。只看画面底部，聊天历史里的同名文字早已滚出。 */
 export function claudeTrustPrompt(lines: readonly string[] | null): boolean {
   if (!lines?.length) return false

@@ -411,7 +411,7 @@ export function DirectoryPicker({
               onClick={() => setSelected(entry.name)}
               onDoubleClick={() => enter(entry.name)}
             >
-              <Folder size={13} className="shrink-0 text-amber-300" />
+              <Folder size={13} className="shrink-0 text-qn-warn" />
               <span className="truncate">{entry.name}</span>
               {entry.kind === 'symlink' && <span className="text-ui-xs text-qn-muted">{t('链接')}</span>}
             </button>

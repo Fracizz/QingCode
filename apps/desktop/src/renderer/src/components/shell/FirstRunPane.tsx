@@ -1,7 +1,9 @@
-import { ArrowRight, Check, FolderOpen, Server } from 'lucide-react'
+import { useEffect } from 'react'
+import { ArrowRight, Check, FolderInput, FolderOpen, Server } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { cn } from '../../lib/cn'
 import { useLegacy } from '../../store/legacy'
+import { useProjectSources } from '../../store/projectSources'
 import { Logo } from './Logo'
 
 /** 首次使用三步：选择项目位置 → 检查 Agent → 开始对话。 */
@@ -36,13 +38,16 @@ export function FirstRunSteps({ current }: { current: 1 | 2 | 3 }) {
   )
 }
 
-export function FirstRunPane({ onLocal, onRemote, onDismiss }: {
+export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
   onLocal: () => void
   onRemote: () => void
+  onImport: () => void
   onDismiss: () => void
 }) {
   const foundLegacy = useLegacy((s) => s.defaultDetect?.found === true && !s.dismissed)
   const openLegacy = useLegacy((s) => s.open)
+  const importable = useProjectSources((s) => s.scan?.projects.filter(({ added }) => !added).length ?? 0)
+  useEffect(() => { void useProjectSources.getState().load() }, [])
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-2 pb-6 pt-5 text-center">
@@ -75,6 +80,20 @@ export function FirstRunPane({ onLocal, onRemote, onDismiss }: {
           </span>
           <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />
         </button>
+        {importable > 0 && (
+          <button
+            type="button"
+            className="group flex w-full items-center gap-3 rounded-xl border border-qn-outline bg-qn-inset px-4 py-3 text-left outline-none hover:border-qn-outline-hover hover:bg-qn-hover focus-visible:ring-2 focus-visible:ring-qn-accent"
+            onClick={onImport}
+          >
+            <FolderInput size={20} className="shrink-0 text-qn-accent" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium text-qn-text">{t('导入 Codex 和 Cursor 项目')}</span>
+              <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('在此电脑上找到 {count} 个可导入的项目目录。', { count: importable })}</span>
+            </span>
+            <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />
+          </button>
+        )}
       </div>
       <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">{t('对话需要项目所在电脑上至少有一种 Agent（Codex、Claude 或 Pi）已安装并登录，下一步会帮你检查。')}</p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">

@@ -3,6 +3,30 @@ import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../..
 
 export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion'; text: string }
 
+// 无人值守时 CLI 在审批说明里逐秒倒数，如「will automatically block this request in 0:31」。窄屏会在任意空白处折行。
+const countdown = /\bautomatically\s[^?]{1,60}?\sin\s+(\d+(?::\d{2})+)/giu
+
+// 命令正文也可能含同样的句子，CLI 自己的说明总在最后。
+function panelCountdown(text: string) {
+  const match = Array.from(text.matchAll(countdown)).at(-1)
+  if (!match) return
+  const end = match.index + match[0].length
+  return { time: match[1]!, start: end - match[1]!.length, end }
+}
+
+/** 识别同一张面板用的文本：只忽略倒计时的数字，其余内容须完全一致。 */
+export function panelIdentity(text: string): string {
+  const found = panelCountdown(text)
+  return found ? text.slice(0, found.start) + text.slice(found.end) : text
+}
+
+/** 审批卡片在倒计时期间保持不变，只把说明里的剩余时间换成终端当前显示的值。 */
+export function withLiveCountdown(detail: string, panel: string | undefined): string {
+  const shown = panelCountdown(detail)
+  const live = shown && panel ? panelCountdown(panel) : undefined
+  return shown && live ? detail.slice(0, shown.start) + live.time + detail.slice(shown.end) : detail
+}
+
 const divider = /^\s*[─▔]{8,}\s*$/u
 const prompt = /^\s*❯(?:\s|$)/u
 const textOnly = (line: string) => line.replace(/^\s*│\s?|\s*│\s*$/gu, '').trimEnd()

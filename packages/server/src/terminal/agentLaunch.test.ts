@@ -207,6 +207,9 @@ describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () 
       ] as const) {
         const command = planAgentLaunch(launch, factory()).args.join(' ')
         expect(command).not.toMatch(/dangerously|bypassPermissions|--print|\s-p\b/)
+        // 放权只能由会话内确认后的重启附带，启动请求里的同名字段一律忽略。
+        const parsed = parseAgentLaunch({ ...launch, fullAccess: true, access: 'fullAccess', args: ['--dangerously-skip-permissions'] })
+        expect(planAgentLaunch(parsed, factory()).args.join(' ')).not.toMatch(/dangerously|bypassPermissions/)
         // 对话侧会话 id 原样交给 CLI，保证官方 CLI 能认出原会话。
         expect(command).toContain(launch.from)
       }

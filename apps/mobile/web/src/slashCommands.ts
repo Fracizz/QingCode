@@ -9,9 +9,9 @@ export function matchingSlashCommands<T extends SlashCommandView>(commands: read
 }
 
 /** CLI 仅提供当前终端的命令和技能，选中后都以正文发送，不调用结构化对话的本地命令。 */
-export function matchingTerminalCommands(state: TerminalChatState | null, query: string) {
+export function matchingTerminalCommands(state: TerminalChatState | null, query: string, skillsOnly = false) {
   return matchingSlashCommands([
-    ...terminalCommandOptions(state).map((command) => ({ ...command, badge: t('Agent内置') })),
+    ...(skillsOnly ? [] : terminalCommandOptions(state)).map((command) => ({ ...command, badge: t('Agent内置') })),
     ...(state?.skills ?? []).map((skill) => ({ ...skill, badge: skillBadgeLabel(skill.scope) })),
   ], query)
 }

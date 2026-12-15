@@ -17,6 +17,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/**
+ * 只按 LF 切行并去掉行尾 CR。node:readline 还会在 U+2028/U+2029 处断开，
+ * 匹配行含这两个字符时 rg 的 JSON 被切成两半，结果会悄悄丢失。
+ */
+export async function* splitLines(chunks: AsyncIterable<string>): AsyncGenerator<string> {
+  const trimmed = (line: string) => line.endsWith('\r') ? line.slice(0, -1) : line
+  let rest = ''
+  for await (const chunk of chunks) {
+    const parts = (rest + chunk).split('\n')
+    rest = parts.pop()!
+    for (const line of parts) yield trimmed(line)
+  }
+  if (rest) yield trimmed(rest)
+}
+
 /** 只认 type=match 的 rg --json 行，其他事件（begin/end/summary）与坏行忽略。 */
 export function parseRgMatch(line: string, root: string): FsSearchMatch | null {
   let parsed: unknown

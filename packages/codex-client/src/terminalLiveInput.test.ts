@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { TerminalChatInputParams, TerminalChatReadResult } from '../../protocol/src/terminalChat'
+import type { TerminalChatInputParams, TerminalChatReadResult, TerminalQueueParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import { createTerminalChat, terminalChatItems, terminalSubmittingId, type TerminalChatState } from './terminalChat'
+import { canSendTerminalQueueItem } from './terminalQueue'
 
 afterEach(() => vi.useRealTimers())
 
-async function working(patch: Partial<TerminalChatReadResult> = {}, initial = '', historyKey?: string) {
+async function working(patch: Partial<TerminalChatReadResult> = {}, initial = '', historyKey?: string,
+  queue?: (params: TerminalQueueParams) => Promise<TerminalQueueSnapshot>) {
   vi.useFakeTimers()
   const page: TerminalChatReadResult = {
     entries: [], after: 'start', writable: true, revision: '0', status: { state: 'working', source: 'hook' },
@@ -21,7 +23,7 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
   const input = async (params: TerminalChatInputParams) => {
     expect(params.revision).toBe(page.revision)
     calls.push(params.action)
-    if (params.action === 'steer' || params.action === 'paste') {
+    if (params.action === 'steer' || params.action === 'paste' || params.action === 'skill') {
       body = params.text!
       prompt += body.replaceAll('\n', '\n  ').replaceAll('\n  \n', '\n\n')
     }
@@ -43,7 +45,7 @@ async function working(patch: Partial<TerminalChatReadResult> = {}, initial = ''
     page.revision += '1'
     return { revision: page.revision, bodyDigest: 'digest' }
   }
-  const chat = createTerminalChat({ read: async () => ({ ...page }), input, screenSeq: () => seq },
+  const chat = createTerminalChat({ read: async () => ({ ...page }), input, queue, screenSeq: () => seq },
     () => [rule, '❯ ' + prompt, rule, ...footer], (next) => { state = next }, { termId: 't', sessionId: 's' }, historyKey)
   chat.start()
   await vi.advanceTimersByTimeAsync(0)
@@ -192,6 +194,56 @@ it.each(['截图 [image.png]', ''])('从队列插入指定图片消息 %j，核�
   expect(await result).toBe(true)
   expect(calls).toEqual(text ? ['insert', 'image', 'paste', 'submit'] : ['insert', 'image', 'submit'])
   expect(state().queueItems).toEqual([{ text: '保留', images: [] }])
+  chat.dispose()
+})
+
+it.each(['可用', '已移除', '中断后移除'])('从输入框插入技能：中断并确认空闲后按技能单独提交，技能%s', async (reason) => {
+  const text = '/agent-cli-x 10.25 proxy 加速'
+  const skills = [{ name: 'agent-cli-x', scope: 'user' as const, description: '' }]
+  const { chat, page, calls, state } = await working({ skills })
+  await chat.loadSkills?.()
+  // 技能不能写进当前轮。
+  expect(await chat.steer?.(text)).toBe(false)
+  if (reason === '已移除') page.skills = []
+  const result = chat.insert?.(text)
+  await vi.advanceTimersByTimeAsync(200)
+  expect(calls).toEqual(reason === '已移除' ? [] : ['insert'])
+  if (reason === '中断后移除') page.skills = []
+  page.after = 'stopped'
+  page.entries = [{ kind: 'interruption', id: 'stop' }]
+  page.status = { state: 'idle', source: 'hook' }
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(await result).toBe(reason === '可用')
+  expect(calls).toEqual(reason === '可用' ? ['insert', 'skill', 'submit'] : reason === '已移除' ? [] : ['insert'])
+  if (reason !== '可用') expect(state().error).toBeTruthy()
+  chat.dispose()
+})
+
+it('队列行可插入技能并只移除该条，不能引导', async () => {
+  const item = { text: '/agent-cli-x 10.25 proxy 加速', images: [] }
+  const keep = { text: '保留', images: [] }
+  expect(canSendTerminalQueueItem(item, 'insert')).toBe(true)
+  expect(canSendTerminalQueueItem(item, 'steer', true, true)).toBe(false)
+  expect(canSendTerminalQueueItem({ text: '/compact', images: [] }, 'insert')).toBe(false)
+  let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [keep, item], turn: 'original', sharedTurn: true, itemDelivery: true, skillDelivery: true }
+  const queue = async (p: TerminalQueueParams) => {
+    expect(p.version).toBe(snapshot.version)
+    snapshot = { ...snapshot, version: snapshot.version + '1', busy: p.action === 'claimItem' ? true : undefined,
+      items: p.action === 'complete' ? [keep] : snapshot.items, turn: p.action === 'claimItem' ? snapshot.turn : undefined }
+    return snapshot
+  }
+  const { chat, page, calls, state } = await working({ queue: snapshot, skills: [{ name: 'agent-cli-x', scope: 'user', description: '' }] }, '', undefined, queue)
+  const sent = chat.sendQueuedItem?.(1, state().queueVersion!, 'insert')
+  await vi.advanceTimersByTimeAsync(200)
+  page.queue = undefined
+  page.after = 'stopped'
+  page.entries = [{ kind: 'interruption', id: 'stop' }]
+  page.status = { state: 'idle', source: 'hook' }
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(await sent).toBe(true)
+  expect(calls).toEqual(['insert', 'skill', 'submit'])
+  expect(state().queueItems).toEqual([keep])
+  expect(state().error).toBeNull()
   chat.dispose()
 })
 

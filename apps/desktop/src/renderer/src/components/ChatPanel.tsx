@@ -7,6 +7,7 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, col
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
+import { useTurnStall } from '../lib/useTurnStall'
 import { getAccessMode } from '../features/access/accessModel'
 import { appendProjectFileReference } from '../features/composer/projectMention'
 import { useCwdUntrusted } from '../store/projectTrust'
@@ -208,6 +209,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
+  const stalled = useTurnStall(view, visible && targetState === 'ready' && !!opened && !openError)
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const history = useChatHistory({
     flow, chatKey, visible, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
@@ -217,7 +219,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
-    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+    && (running ? stalled !== null || waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
@@ -367,7 +369,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
           </>}>

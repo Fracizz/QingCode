@@ -1,5 +1,5 @@
 import { isTerminalLiveText, terminalSkillInvocation } from '../../protocol/src/terminalChat'
-import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 
 export type TerminalHistory = {
   editable: ReadonlySet<string>
@@ -7,7 +7,7 @@ export type TerminalHistory = {
   hasUser: boolean
 }
 
-/** 从原始历史判断可用操作，避免把回答卡、图片数量提示或截短的正文重发给 CLI。 */
+/** 从原始历史判断可用操作，避免把回答卡、图片数量提示或截短的正文重发给 CLI。图片完整内嵌时可随正文重新上传。 */
 export function terminalHistory(entries: readonly TerminalTranscriptEntry[]): TerminalHistory {
   const editable = new Set<string>()
   let lastUser: string | undefined
@@ -18,8 +18,11 @@ export function terminalHistory(entries: readonly TerminalTranscriptEntry[]): Te
       lastUser = entry.id
       interruptedUserId = undefined
       // 与主聊一致：技能调用也能改了重发。正文能否原样交回 CLI 看形状，具体技能是否存在由发送时核对。
-      if (!entry.imageCount && !entry.images?.length && !entry.bodyDigest &&
-        (isTerminalLiveText(entry.text, true) || !!terminalSkillInvocation(entry.text))) {
+      const count = entry.imageCount ?? 0
+      const text = withoutTerminalImageMarkers(entry.text, count)
+      if (!entry.bodyDigest && (count
+        ? entry.images?.length === count && (!text.trim() || isTerminalLiveText(text, true))
+        : !entry.images?.length && (isTerminalLiveText(text, true) || !!terminalSkillInvocation(text)))) {
         editable.add(entry.id)
       }
     } else if (entry.kind === 'interruption') {

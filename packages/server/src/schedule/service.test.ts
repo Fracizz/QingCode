@@ -209,6 +209,9 @@ describe('目标机定时任务', () => {
     // Claude 没有重置卡，忽略该选项。
     expect(create({ name: 'Claude', agent: 'claude', enabled: false, autoRedeemResetCredit: true, resetCreditAcknowledged: true })
       .autoRedeemResetCredit).toBeUndefined()
+    // 预热只为启动额度窗口，同样忽略。
+    expect(create({ name: '预热', kind: 'warmup', enabled: false, autoRedeemResetCredit: true, resetCreditAcknowledged: true })
+      .autoRedeemResetCredit).toBeUndefined()
     const task = create({ autoRedeemResetCredit: true, resetCreditAcknowledged: true })
     expect(task.autoRedeemResetCredit).toBe(true)
 
@@ -221,6 +224,19 @@ describe('目标机定时任务', () => {
     expect(updated).toMatchObject({ rateLimitedUntil: null, requiresManualResume: false })
     expect(updated.nextRunAt).toBe(Date.now() + 30_000)
     expect(history(task.id)[0]).toMatchObject({ status: 'rateLimited', redeemedResetCredit: true })
+  })
+
+  it('旧存储里带自动用卡的预热任务恢复后不再用卡', () => {
+    const task = create({ kind: 'warmup' })
+    service.stop()
+    const file = path.join(cwd, 'schedules.json')
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    stored.tasks[0].autoRedeemResetCredit = true
+    fs.writeFileSync(file, JSON.stringify(stored))
+    service = new ScheduleService(cwd, runner, vi.fn(), vi.fn())
+    expect(list().find(({ id }) => id === task.id)).toMatchObject({ kind: 'warmup' })
+    expect(list()[0]!.autoRedeemResetCredit).toBeUndefined()
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].autoRedeemResetCredit).toBeUndefined()
   })
 
   it('旧存储没有任务类型时按提示词任务恢复', () => {

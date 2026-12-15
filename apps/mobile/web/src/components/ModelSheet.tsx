@@ -253,7 +253,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         onClick={() => {
                           // Claude 快速模式会额外计费，开启前与终端聊天一样单独确认。
                           if (!terminal && (agent !== 'claude' || !speed.id)) setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })
-                          else if (!locked && speedId !== speed.id) {
+                          // 终端没有回执时“标准”只是默认显示，仍允许点选以明确关闭 CLI 记住的快速模式。
+                          else if (!locked && (speedId !== speed.id || (terminal && terminal.fastMode === undefined))) {
                             close()
                             setPendingSpeed(speed.id === 'fast')
                           }

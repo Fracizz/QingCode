@@ -47,6 +47,12 @@ describe('Claude 终端聊天条目', () => {
     expect(durations([user, tool('a'), { kind: 'interruption', id: 'stop' }, tool('b'), reply('完成', 108_000)])).toEqual([null, null])
   })
 
+  it('去掉 CLI 在粘贴正文前后补的空行，保留首行缩进和正文空行，开头的引用可识别', () => {
+    const text = (value: string) => terminalTranscriptItems([{ kind: 'user', id: 'u', text: value }])[0]
+    expect(text('\n\n> 引用\n评论\n\n正文\n')).toMatchObject({ text: '> 引用\n评论\n\n正文' })
+    expect(text('\n  缩进')).toMatchObject({ text: '  缩进' })
+  })
+
   it('AskUserQuestion 成功回执复用普通问答卡片，失败、中断和其他工具保留工具状态', () => {
     const tool = { id: 'q', kind: 'tool', toolId: 'call1', name: 'AskUserQuestion' } as const
     const result: TerminalTranscriptEntry = {

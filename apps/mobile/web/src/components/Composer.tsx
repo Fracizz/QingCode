@@ -1,6 +1,6 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
-  AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
+  AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
   insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type TerminalChatState, type UserInput,
@@ -203,9 +203,15 @@ export function Composer({
   const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
   const terminalQuery = terminal && slashOpen && !terminal.images.length && !annotations.length
     ? /^\s*\/(\S*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
-  const slashQuery = terminalQuery ?? commandQuery ?? skillQuery
+  // 正文中段只补全技能名，内置命令仅在草稿开头有效。
+  const terminalSkillQuery = terminal && slashOpen && canCompleteTerminalSkill(text, terminal.state?.pathMessages)
+    ? /\S\s+\/([^\s/]*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
+  const slashQuery = terminalQuery ?? terminalSkillQuery ?? commandQuery ?? skillQuery
   const commandMatches: SlashEntry[] = [
     ...(terminalQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalQuery)
+      .map((command) => ({ kind: 'native' as const, command, badge: command.badge }))),
+    ...(terminalSkillQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalSkillQuery, true)
+      .filter((command) => !hasSkillToken(text, command.name))
       .map((command) => ({ kind: 'native' as const, command, badge: command.badge }))),
     ...(commandQuery === undefined ? [] : matchingChatCommands(commandQuery, agent)
       .filter(({ id }) => !commands?.hidden?.includes(id))
@@ -402,7 +408,7 @@ export function Composer({
     const name = entry.kind === 'native' ? entry.command.name : entry.skill.name
     if (entry.kind === 'skill' && !pickedSkills.some((item) => item.name === name)) updateSkills([...pickedSkills, entry.skill])
     // 查询词里没有 /，最后一个 / 就是正在输入的片段开头。
-    const next = insertSkillToken(text, terminal ? 0 : text.lastIndexOf('/'), text.length, name)
+    const next = insertSkillToken(text, terminalQuery !== undefined ? 0 : text.lastIndexOf('/'), text.length, name)
     onChangeText(next.text)
     setCaret(next.caret)
     requestAnimationFrame(() => {

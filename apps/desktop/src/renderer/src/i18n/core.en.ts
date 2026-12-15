@@ -116,6 +116,8 @@ export default {
   // 旧版数据、模型、技能与附件
   '检测旧版数据失败': 'Failed to detect legacy data',
   '选择文件失败': 'Failed to choose a file',
+  '读取 Codex 和 Cursor 项目失败': 'Failed to read Codex and Cursor projects',
+  '所选目录已不存在。': 'The selected folders no longer exist.',
   '导入旧版数据失败': 'Failed to import legacy data',
   '加载模型列表失败': 'Failed to load models',
   '加载技能失败': 'Failed to load skills',

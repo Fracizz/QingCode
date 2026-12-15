@@ -33,8 +33,8 @@ export const kindLabels: Record<ScheduleKind, string> = {
 export function kindHint(agent: AgentKind, kind: ScheduleKind): string {
   if (kind === 'prompt') return t('按设定的提示词运行任务。')
   return agent === 'claude'
-    ? t('到点用临时对话发一句最短的提示词，让 Claude 的五小时窗口从这时开始计时。')
-    : t('到点用临时对话发一句最短的提示词，让 Codex 的五小时窗口从这时开始计时。')
+    ? t('到点新建临时对话，只发一句最短的提示词，让 Claude 的五小时窗口从这时开始计时，不读写项目文件。')
+    : t('到点新建临时对话，只发一句最短的提示词，让 Codex 的五小时窗口从这时开始计时，不读写项目文件。')
 }
 
 /** 预热读到的窗口：按窗口时长命名，给出剩余额度与重置时间。 */

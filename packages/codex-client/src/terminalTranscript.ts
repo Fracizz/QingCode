@@ -73,7 +73,8 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
       case 'user': {
         if (!entry.steering) pending.length = 0
         const count = entry.imageCount ?? 0
-        const body = withoutTerminalImageMarkers(entry.text, count)
+        // CLI 会在粘贴的正文前后补空行。去掉首尾空行后，开头的引用才能与主聊一样显示为引用卡片。
+        const body = withoutTerminalImageMarkers(entry.text, count).replace(/^(?:[^\S\r\n]*\r?\n)+/u, '').trimEnd()
         // 保留附图说明供两端 UserMessage 还原文件名、缩略图与行内预览入口。
         if (count && entry.images?.length === count) {
           items.push({ kind: 'user', id: entry.id, text: body, images: entry.images, sentAt: entry.sentAt })

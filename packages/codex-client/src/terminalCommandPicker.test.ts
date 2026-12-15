@@ -194,6 +194,8 @@ describe('终端模型菜单', () => {
     expect(choices.selected).toBe('opus')
     expect(choices.efforts.map((item) => item.value)).toEqual(['low', 'high'])
     expect(choices.speeds.map((item) => item.label)).toEqual(['标准', '快速'])
+    expect(choices.speedId).toBeNull()
+    expect(terminalModelChoices(models, model, true, undefined, { ...capabilities, fastMode: true }).speedId).toBe('fast')
   })
   it('旧缓存没有快速模式字段时仍提供速度，目录明确不支持时隐藏', () => {
     const speeds = (entries: object[], model: string) =>
@@ -352,10 +354,8 @@ describe('终端模型菜单', () => {
     expect(f.state().picker).toEqual({ kind: 'confirm', setting: 'effort', target: 'low' })
     expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
     expect(f.state().effort).toBe('low')
-    expect(f.state().commandNotice).toBe('思考强度已切换为低')
     f.page.entries = [{ id: 'level', kind: 'effortSwitch', effort: 'low' }]
     await vi.advanceTimersByTimeAsync(1200)
-    expect(f.state().commandNotice).toBeUndefined()
     expect(f.state().items).toEqual([{ id: 'level', kind: 'notice', text: '思考强度已切换为低' }])
     f.chat.dispose()
   })
@@ -502,10 +502,8 @@ describe('本次聊天命令的交互归属', () => {
     expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
     expect(f.actions()).toEqual(['command', 'submit', 'confirmSwitch'])
     expect(f.state().model).toBe('reported')
-    expect(f.state().commandNotice).toContain(model)
     f.page.model = 'actual'
     await vi.advanceTimersByTimeAsync(1200)
-    expect(f.state().commandNotice).toBeUndefined()
     expect(await f.chat.pickCommand('confirm')).toBe(false)
     f.chat.dispose()
   })
@@ -640,7 +638,6 @@ describe('本次聊天命令的交互归属', () => {
     await f.open()
     expect(await f.run(f.chat.pickCommand('cancel'))).toBe(true)
     expect(f.actions()).toEqual(['command', 'submit', 'cancelPicker'])
-    expect(f.state().commandNotice).toBeUndefined()
     expect(f.state().items).toEqual([])
     expect(f.state().writable).toBe(true)
     f.chat.dispose()

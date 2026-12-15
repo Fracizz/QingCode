@@ -126,13 +126,13 @@ function entryIcon(name: string, kind: ExplorerEntryKind | 'placeholder', expand
   if (kind === 'placeholder') return null
   if (kind === 'dir') {
     return expanded
-      ? <FolderOpen size={14} className="shrink-0 text-amber-300" />
-      : <Folder size={14} className="shrink-0 text-amber-300" />
+      ? <FolderOpen size={14} className="shrink-0 text-qn-warn" />
+      : <Folder size={14} className="shrink-0 text-qn-warn" />
   }
   if (kind === 'symlink') return <FolderSymlink size={14} className="shrink-0 text-qn-brand" />
   const dot = name.lastIndexOf('.')
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-  if (IMAGE_EXT.has(ext)) return <ImageIcon size={14} className="shrink-0 text-violet-300" />
+  if (IMAGE_EXT.has(ext)) return <ImageIcon size={14} className="shrink-0 text-qn-accent" />
   if (DATA_EXT.has(ext)) return <FileJson size={14} className="shrink-0 text-qn-warn" />
   if (TEXT_EXT.has(ext)) return <FileText size={14} className="shrink-0 text-qn-muted" />
   if (CODE_EXT.has(ext)) return <FileCode2 size={14} className="shrink-0 text-qn-accent" />

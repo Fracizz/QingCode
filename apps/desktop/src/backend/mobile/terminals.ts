@@ -276,6 +276,11 @@ export class MobileTerminals {
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
         return result
       }
+      case 'mobile.term.chatRestart': {
+        if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
+        const { sessionId, access, revision: inputRevision } = project.params
+        return req('term.chatRestart', { termId, sessionId, projectRoot: project.root, access, revision: inputRevision })
+      }
       case 'mobile.term.write':
         return req('term.write', { termId, data })
       case 'mobile.term.resize':

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
-import { t } from '@qn/codex-client'
-import { ListOption } from '../../components/ListOption'
-import { SearchField } from '../../components/SearchField'
-import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/primitives'
-import { matchCommandText } from '../palette/match'
+import { matchCommandText } from '../features/palette/match'
+import { cn } from '../lib/cn'
+import { ListOption } from './ListOption'
+import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
+import { SearchField } from './SearchField'
 
-type FontOption = { value: string; label: string }
+export type SearchSelectOption = { value: string; label: string; description?: string }
 
 function revealActiveOption(list: HTMLDivElement | null) {
   const option = list?.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -17,11 +17,20 @@ function revealActiveOption(list: HTMLDivElement | null) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
-export function FontFamilyPicker({ label, options, value, onOpen, onValueChange }: {
+/** 带搜索框的下拉选择：按名称和说明模糊匹配，名称命中的排在前面。 */
+export function SearchSelect({ label, options, value, placeholder, searchLabel, searchPlaceholder, emptyText, disabled,
+  align = 'start', contentClassName, onOpen, onValueChange }: {
   label: string
-  options: readonly FontOption[]
+  options: readonly SearchSelectOption[]
   value: string
-  onOpen: () => void
+  placeholder?: string
+  searchLabel: string
+  searchPlaceholder: string
+  emptyText: string
+  disabled?: boolean
+  align?: 'start' | 'end'
+  contentClassName?: string
+  onOpen?: () => void
   onValueChange: (value: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -35,7 +44,7 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
   const results = useMemo(() => {
     if (!term) return options
     return options.flatMap((option) => {
-      const hit = matchCommandText({ title: option.label }, term)
+      const hit = matchCommandText({ title: option.label, keywords: option.description ? [option.description] : [] }, term)
       return hit ? [{ option, score: hit.score }] : []
     }).sort((a, b) => b.score - a.score).map(({ option }) => option)
   }, [options, term])
@@ -62,7 +71,7 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
     if (next) {
       setQuery('')
       setHighlighted(null)
-      onOpen()
+      onOpen?.()
     }
   }
 
@@ -88,6 +97,8 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
   return (
     <PopoverRoot open={open} onOpenChange={changeOpen}>
       <PopoverTrigger
+        type="button"
+        disabled={disabled}
         aria-label={label}
         aria-describedby={valueId}
         className="qn-select-trigger flex min-w-0 items-center justify-between gap-2 text-left"
@@ -97,14 +108,17 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
           changeOpen(true)
         }}
       >
-        <span id={valueId} className="min-w-0 flex-1 truncate">{selectedLabel}</span>
+        <span id={valueId} className={cn('min-w-0 flex-1 truncate', !selectedLabel && 'text-qn-muted')}>{selectedLabel || placeholder}</span>
         <ChevronDown size={15} className="shrink-0 text-qn-muted" aria-hidden />
       </PopoverTrigger>
       <PopoverContent
         aria-label={label}
-        align="end"
+        align={align}
         sideOffset={4}
-        className="flex max-h-[min(320px,var(--radix-popover-content-available-height))] w-68 max-w-(--radix-popover-content-available-width) flex-col overflow-hidden p-1"
+        className={cn(
+          'flex max-h-[min(320px,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) max-w-(--radix-popover-content-available-width) flex-col overflow-hidden p-1',
+          contentClassName,
+        )}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           searchRef.current?.focus({ preventScroll: true })
@@ -115,8 +129,8 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
       >
         <SearchField
           ref={searchRef}
-          label={t('搜索字体')}
-          placeholder={t('搜索字体…')}
+          label={searchLabel}
+          placeholder={searchPlaceholder}
           className="m-1 shrink-0"
           boxed
           autoComplete="off"
@@ -133,7 +147,7 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
           }}
           onKeyDown={onSearchKeyDown}
         />
-        {results.length === 0 && <p role="status" className="px-2.5 py-2 text-ui-sm text-qn-muted">{t('没有匹配的字体')}</p>}
+        {results.length === 0 && <p role="status" className="px-2.5 py-2 text-ui-sm text-qn-muted">{emptyText}</p>}
         <div ref={observeList} id={listId} role="listbox" aria-label={label} className="qn-scroll relative min-h-0 overflow-y-auto">
           {results.map((option, index) => (
             <ListOption
@@ -145,7 +159,10 @@ export function FontFamilyPicker({ label, options, value, onOpen, onValueChange 
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => choose(option.value)}
             >
-              <span className="min-w-0 flex-1 wrap-anywhere">{option.label}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                {option.label}
+                {option.description && <span className="block text-ui-sm text-qn-dim">{option.description}</span>}
+              </span>
               {option.value === value && <Check size={14} className="shrink-0" aria-hidden />}
             </ListOption>
           ))}

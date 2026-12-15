@@ -128,7 +128,8 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             const steer = mode === 'steer'
             const available = steer ? state.canSteer : state.canInsert
             const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
-              : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。') : undefined
+              : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。')
+              : steer && !images.length && terminalSkillInvocation(text) ? t('技能不能引导。可用「插入」，或等本轮结束自动发送。') : undefined
             const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available ||
               !canSendTerminalQueueItem(item, mode, !!state.steerImages, !!state.pathMessages)
             const reason = restriction ?? (state.queueUnverified ? t('请先在终端核对上次排队消息。')

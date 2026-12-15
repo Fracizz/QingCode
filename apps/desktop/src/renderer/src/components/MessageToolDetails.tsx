@@ -124,9 +124,9 @@ function DiffBlock({ text }: { text: string }) {
             key={index}
             className={`whitespace-pre px-3 ${
               row.kind === 'add'
-                ? 'bg-emerald-500/10 text-emerald-300'
+                ? 'bg-qn-ok/10 text-qn-git-ok'
                 : row.kind === 'remove'
-                  ? 'bg-red-500/10 text-red-300'
+                  ? 'bg-qn-danger/10 text-qn-git-danger'
                   : row.kind === 'meta'
                     ? 'text-qn-dim'
                     : 'text-qn-text/85'
@@ -207,7 +207,7 @@ function FileChangeDetails({ changes }: { changes: Extract<ItemView, { kind: 'fi
             <span className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90">{change.path}</span>
             <Badge>{change.kind}</Badge>
             <span className="shrink-0 font-mono text-ui-sm">
-              {add > 0 && <span className="text-emerald-400">+{add}</span>} {del > 0 && <span className="text-red-400">−{del}</span>}
+              {add > 0 && <span className="text-qn-git-ok">+{add}</span>} {del > 0 && <span className="text-qn-git-danger">−{del}</span>}
             </span>
             {context && (
               <FileChangeActions

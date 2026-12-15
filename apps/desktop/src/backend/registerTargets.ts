@@ -16,6 +16,7 @@ import { normalizeProjectPath, readProjects } from './projectStore'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { registerPluginMethods } from './registerPlugins'
 import { registerUsageReportMethods } from './registerUsageReports'
+import { readLocalSshHosts } from './localSshHosts'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
 import { loadSecret } from './secretStore'
@@ -204,6 +205,8 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       throw new RouterError('connect_failed', redactToken(err instanceof Error ? err.message : String(err)))
     }
   })
+
+  router.register('ssh.localHosts', () => readLocalSshHosts())
 
   router.register('target.forceUpdate', (params) => manager.forceUpdate(requireId(params)))
 

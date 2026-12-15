@@ -32,7 +32,7 @@ export function HostKeyDialog({
     >
       <div className="space-y-3">
         <div className="flex items-start gap-2 text-ui-sm leading-5">
-          <ShieldAlert size={16} className={changed ? 'text-qn-danger' : 'text-amber-300'} />
+          <ShieldAlert size={16} className={changed ? 'text-qn-danger' : 'text-qn-warn'} />
           <span className={changed ? 'text-qn-danger' : 'text-qn-text'}>
             {changed
               ? t('该主机的密钥与已保存的指纹不一致，可能存在中间人攻击。除非你确认主机已重装或更换密钥，否则请取消。')

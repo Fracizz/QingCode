@@ -47,9 +47,12 @@ export function parseScheduleKind(agent: AgentKind, value: unknown): ScheduleKin
  */
 export const SCHEDULE_WARMUP_PROMPT = 'Reply with exactly: ok'
 
-/** 自动使用重置卡只适用于提供重置卡的 Codex。 */
-export function supportsAutoResetCredit(agent: AgentKind): boolean {
-  return agent === 'codex'
+/**
+ * 自动使用重置卡只适用于 Codex 的提示词任务。
+ * 预热只为启动额度窗口，不值得为它用掉一张卡。
+ */
+export function supportsAutoResetCredit(agent: AgentKind, kind: ScheduleKind): boolean {
+  return agent === 'codex' && kind === 'prompt'
 }
 
 export type ScheduleFrequency = 'daily' | 'weekdays' | 'weekly'

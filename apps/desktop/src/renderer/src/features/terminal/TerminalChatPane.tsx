@@ -7,12 +7,12 @@ import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
-  agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
+  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
+  accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
-import { PanelRightOpen, Settings2, SlidersHorizontal, SquareTerminal } from 'lucide-react'
+import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
@@ -28,21 +28,21 @@ import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
 import { SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
-import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
+import { MenuItem, menuItemClass } from '../../components/primitives'
 import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
 import { SessionStatusBadge } from '../../components/shell/SessionStatusBadge'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { useRevisionSlashDraft } from '../composer/useMessageRevision'
 import { call, on } from '../../lib/backend'
-import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from './TerminalLive'
+import { TerminalHistoryLoading, TerminalLive } from './TerminalLive'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { sessionKey } from '../../lib/agents'
 import { threadKey } from '../../lib/threads'
 import { useCodex, type SendMode } from '../../store/codex'
 import { useModels } from '../../store/models'
-import { AccessMenu, AccessMenuItem } from '../access/AccessMenu'
+import { AccessOptionsMenu } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { TurnDeliveryCard } from '../turnDelivery/TurnDeliveryCard'
 import { useDeliveryFits } from '../turnDelivery/useDeliveryFits'
@@ -274,6 +274,7 @@ export function TerminalChatPane({
       },
       read: (params) => call('server.req', { targetId, method: 'term.chatRead', params }) as ReturnType<TerminalChatRpc['read']>,
       input: (params) => call('server.req', { targetId, method: 'term.chatInput', params }) as ReturnType<TerminalChatRpc['input']>,
+      restart: (params) => call('server.req', { targetId, method: 'term.chatRestart', params }),
     }
     let current = true
     const chat = createTerminalChat(rpc, () => current ? screen() : null, (next) => {
@@ -341,6 +342,7 @@ export function TerminalChatPane({
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
     scope: revisionScope,
+    uploadImages: async (files) => (await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))).paths,
     onSent: scrollToBottom, onTerminal: handleHere, onError: setActionError,
   })
   const messageOptions = useMemo(() => (item: ItemView) => ({
@@ -393,9 +395,11 @@ export function TerminalChatPane({
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(text, state?.pathMessages)
   const slashDraft = directive && text.trimStart().startsWith('/') && !attachments.length && !annotations.length
+  // 正文中段也能补全技能名。带附件或引用时，开头的命令无法提交，不提供补全。
+  const completeSkill = (!directive || slashDraft) && canCompleteTerminalSkill(text, state?.pathMessages)
   // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
   const revisionSlash = useRevisionSlashDraft(revisionScope)
-  const loadSkills = visible && ready && (slashDraft || revisionSlash) && !state?.sending
+  const loadSkills = visible && ready && (slashDraft || completeSkill || revisionSlash) && !state?.sending
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, targetId, termId, sessionId, cwd, screen])
@@ -404,8 +408,10 @@ export function TerminalChatPane({
   const supportsCommand = (text: string) => !!localCommand(text) || isTerminalComposerCommand(text.trim(), state) ||
     (!annotations.length && isTerminalChatSkill(text, state?.skills))
   const unsupported = directive && (attachments.length > 0 || !supportsCommand(text))
-  const canStash = connected && state?.canStashPrompt && !state.sending && !state.blocked && !state.working &&
-    !slashDraft && !unsupported
+  // 终端留有草稿时，普通消息、技能和压缩由 CLI 先暂存草稿再提交，其他命令仍要求空输入框。
+  const stashReady = connected && state?.canStashPrompt && !state.sending && !state.blocked && !state.working
+  const stashCommand = (text: string) => isTerminalCompactCommand(text) || isTerminalChatSkill(text, state?.skills)
+  const canStash = stashReady && !unsupported && (!slashDraft || stashCommand(text))
   const canCommand = writable && !state?.working
   // CLI 画在输入框下方的原生提示，排在目标状态之前，与终端里的位置一致。
   const hints = state?.inputHints?.length ? state.inputHints.join(' · ') : null
@@ -431,7 +437,7 @@ export function TerminalChatPane({
     ...terminalCommandOptions(state).map((item) => ({ ...item, id: item.name, kind: 'native' as const })),
   ]
   const choosingSkill = slashDraft && !/\s/u.test(text.trimStart())
-  if (choosingSkill) {
+  if (completeSkill) {
     for (const item of state?.skills ?? []) slashItems.push({ ...item, id: 'skill:' + item.name, kind: 'skill' })
   }
   const showUnsupported = unsupported && !(choosingSkill &&
@@ -502,10 +508,11 @@ export function TerminalChatPane({
   }
 
   const sendCommand = async (text: string) => {
-    if (!canCommand || submitting.current) return false
+    const skill = isTerminalChatSkill(text, state?.skills)
+    if ((!canCommand && !(stashReady && stashCommand(text))) || submitting.current) return false
     submitting.current = true
     // 技能与普通消息一致：立即移出输入框，由消息流里的待发送气泡展示进度；未发出时放回空输入框。
-    const pendingDraft = isTerminalChatSkill(text, state?.skills)
+    const pendingDraft = skill
       ? takeTerminalDraft(draftRef.current, { text: '', attachments: [] }, setDraft) : undefined
     let sent = false
     try {
@@ -549,7 +556,9 @@ export function TerminalChatPane({
     canQueueBody(annotations.length ? buildAnnotatedMessage(annotations, queuedDraft.text) : queuedDraft.text, queuedDraft.images))
   const liveText = canQueue && writable && !attachments.length && !annotations.length && isTerminalLiveText(text, state?.pathMessages)
   const canSteer = liveText && !!state?.canSteer
-  const canInsert = liveText && !!state?.canInsert
+  // 技能只能插入：中断后单独提交，不能写进当前轮。
+  const liveSkill = canQueue && writable && !attachments.length && !annotations.length && isTerminalChatSkill(text, state?.skills)
+  const canInsert = (liveText || liveSkill) && !!state?.canInsert
 
   const sendDuringTurn = async (value: string, mode: 'queue' | 'steer' | 'insert') => {
     const chat = controller.current
@@ -637,7 +646,8 @@ export function TerminalChatPane({
   const delivery = useMemo(() => deliveryFits ? terminalDelivery(state) : null, [deliveryFits, state])
   const showDeliveryCard = !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
-    tasks: state?.backgroundTasks, items: state?.items, sessionId, processStartedAt: info.startedAt, connected: ready, onTerminal: onShowTerminal,
+    tasks: state?.backgroundTasks, items: state?.items, sessionId,
+    processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal: onShowTerminal,
   })
   const subagentLauncher = !!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
@@ -764,24 +774,32 @@ export function TerminalChatPane({
           }}
           leading={<>
             <AgentPicker targetId={targetId} agent={agent} locked />
-            <AccessMenu mode={state?.permissionMode} label={t('权限设置')} disabled={!canCommand}
-              tip={state?.permissionMode ? t('访问模式：{mode}', { mode: terminalPermissionLabel(state.permissionMode) }) : t('权限设置')}>
-              {state?.canCyclePermission ? terminalPermissionModes.map((mode) => (
-                <AccessMenuItem key={mode} mode={mode} selected={state.permissionMode === mode} disabled={!canCommand}
-                  onSelect={() => {
-                    if (state.permissionMode === mode || submitting.current) return
+            <AccessOptionsMenu key={revisionScope} mode={state?.permissionMode} label={t('权限设置')} disabled={!canCommand}
+              tip={state?.permissionMode ? t('访问模式：{mode}', { mode: terminalPermissionLabel(state.permissionMode) }) : t('权限设置')}
+              scope={state?.fullAccessRestart
+                ? t('启用会重启当前对话：Claude 将退出并在原终端续接，历史保留，正在后台运行的任务会结束。仅应用于当前对话。')
+                : t('仅应用于当前对话。')}
+              confirmLabel={state?.fullAccessRestart ? t('重启并启用') : undefined}
+              options={!state?.canCyclePermission ? [] : accessOptions.claude.map((option) => {
+                const current = option.mode === state.permissionMode
+                const unavailable = option.mode === 'fullAccess' && state.fullAccessAvailable === false && !state.fullAccessRestart
+                return {
+                  mode: option.mode,
+                  label: option.label,
+                  disabled: !canCommand || unavailable,
+                  note: unavailable ? t('未开放') : undefined,
+                  warning: current ? undefined : option.warning,
+                  select: () => {
+                    if (current || submitting.current) return
                     setActionError(null)
-                    void controller.current?.setPermissionMode(mode)
-                  }}>
-                  {terminalPermissionLabel(mode)}
-                </AccessMenuItem>
-              )) : <MenuItem icon={<SquareTerminal size={16} aria-hidden />} onSelect={onShowTerminal}>
+                    void controller.current?.setPermissionMode(option.mode)
+                  },
+                }
+              })}>
+              {!state?.canCyclePermission && <MenuItem icon={<SquareTerminal size={16} aria-hidden />} onSelect={onShowTerminal}>
                 {t('请在终端中切换权限模式')}
               </MenuItem>}
-              <MenuSeparator />
-              <MenuItem icon={<Settings2 size={16} aria-hidden />} disabled={!canCommand}
-                onSelect={() => void sendCommand('/permissions')}>{t('管理权限规则')}</MenuItem>
-            </AccessMenu>
+            </AccessOptionsMenu>
           </>}
           model={<TerminalModelMenu key={revisionScope} targetId={targetId} disabled={!writable}
             unavailable={!connected || !!state?.blocked || !!state?.picker} state={state} sendCommand={sendCommand}
@@ -802,12 +820,10 @@ export function TerminalChatPane({
         {!showDeliveryCard && backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} compact={compact} contentWidthClassName={width} />}
         <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}>
           <div className={cn('mx-auto space-y-1', width)}>
-            <TerminalDeliveryStatus state={state} />
             {state?.error && <ErrorNote message={state.error} actions={ready && ptyWritable && !state.writable && !waitingForUser && !showUnsupported && (
               <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
             )} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-            {state?.commandNotice && <p role="status" className="break-words text-ui-xs text-qn-muted">{state.commandNotice}</p>}
             {compact && hints && <p className="break-words text-ui-xs text-qn-muted">{hints}</p>}
             {state?.notice && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
               <span className="whitespace-pre-wrap break-words">{state.notice}</span>
@@ -906,7 +922,8 @@ function TerminalModelMenu({ targetId, disabled, unavailable, state, sendCommand
         selectedSpeed={choices.speedId}
         onEffort={(value) => { if (!locked && value !== effort) setOption({ effort: value }) }}
         onSpeed={(id) => {
-          if (locked || id === choices.speedId) return
+          // 没有回执时“标准”只是默认显示，CLI 可能记着快速模式，仍允许点“标准”明确关闭。
+          if (locked || (fastMode !== undefined && id === choices.speedId)) return
           setOpen(false)
           setPendingSpeed(id === 'fast')
         }} />

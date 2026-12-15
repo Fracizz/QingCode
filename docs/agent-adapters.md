@@ -32,6 +32,8 @@ Agent 交互使用下表所列的官方公开能力，须适用于当前集成�
 
 允许只读访问目标机上与集成相关的非鉴权数据。可使用官方只读接口，或直接读取、监听和解析 Agent 保存的文件，无需文件格式已公开。会话列表、历史消息、工具记录及聊天视图都可以使用这些数据。鉴权配置和凭据仍按 R1、R12 处理。
 
+导入本机项目时，桌面 backend 只读取目录、项目名称和时间：Codex 的 `state_*.sqlite`（`threads.cwd`、项目表）与 `.codex-global-state.json` 中已保存的工作区，以及 Cursor `workspaceStorage/*/workspace.json` 和它引用的 `.code-workspace`。不读取 `auth.json`、`config.toml`，也不打开 Cursor 含登录令牌的 `state.vscdb`（只看修改时间）。实现见 [projectSources.ts](../apps/desktop/src/backend/projectSources.ts)。
+
 | Agent | 接口 | 说明 |
 |---|---|---|
 | Codex | `codex app-server`（JSON-RPC over **stdio**） | 使用 v2 稳定面和 §3.1 中单列的公开实验能力。稳定 schema 来自 `codex app-server generate-ts / generate-json-schema`，固定在 `vendor/codex-protocol`，升级 codex 版本时重新生成 |
@@ -61,8 +63,9 @@ SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true
 - **Claude 终端临时提问**：两端在主会话 Hook 确认空闲时可按用户明确提交的 [`/btw 问题`](https://code.claude.com/docs/en/commands) 在原 PTY 单行提问。本项目启用版本为 2.1.331 及以上。只读本次面板，点击关闭时再核对发送 ID、输入版本、空闲 Hook 和面板。仅允许一次 Esc，不代选历史或分支。回退范围仍由用户在原终端选择。
 - **Claude 终端聊天的审批与回答**：项目在 CLI 2.1.331 及以上启用。主会话 Hook、同一 PTY 已绘制的完整菜单与目标返回的 `decision` 一致时，用户可在聊天直接操作。每次操作核对会话、输入版本和输出序号。编号审批只发用户所点的编号，保留 CLI 的授权范围。无编号审批先移动光标，再由用户确认。自定义回答只在同一问题完整回显后提交。面板无法识别、过期或接管后不代选、不重试。Hook 始终返回空响应。登录和信任提示不提供卡片。
 - **自动化红线**：只要不触及以下两类，就不需要逐条审批。
-  - 危险操作：代答工具审批或权限请求（R7），附带 `--dangerously-*`、`bypassPermissions` 一类放权参数，确认用户项目或用户主目录的信任提示，为放权改写 Agent 配置（R8）。
+  - 危险操作：代答工具审批或权限请求（R7），附带 `--dangerously-*`、`bypassPermissions` 一类放权参数（唯一例外见下条），确认用户项目或用户主目录的信任提示，为放权改写 Agent 配置（R8）。
   - 鉴权：代发 `/login`、`/logout` 等认证命令、代答登录或账号选择提示，以及读写凭据（R1、R2、R12）。
+- **Claude 终端聊天的完全访问**：CLI 只有启动时带放权参数才提供该档位。仅当用户在会话内选择「完全访问」并在说明会重启对话的确认框中启用时，daemon 才结束该会话空闲的 CLI，再在原终端以官方参数 `--dangerously-skip-permissions` 续接同一会话（`term.chatRestart`）。该参数只作用于这一个进程：`term.open` 不接受放权字段，新建、预热、分支和休眠后的续接都不附带。重启前核对会话、输入版本和空闲 Hook，运行中、等待审批或有未发送输入时拒绝。CLI 首次使用时的风险确认由用户在终端选择，不代答。目标以 root 运行且未声明 `IS_SANDBOX=1` 时 CLI 会拒绝该参数，不提供重启。是否生效以 CLI 底栏为准。
 - **用户配置**：不持久写入 `~/.claude/settings.json`、`~/.codex/config.toml` 等用户配置和目录信任文件。允许只作用于本进程的配置覆盖。
 - **只读显示**：可以读取终端输出判断就绪、当前目录或提示类型，也可以按 §2 读取会话数据来渲染聊天视图。
 - **环境**：终端环境按名字剔除继承的 Agent 会话标记（`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等），避免 CLI 误判为嵌套会话或沿用父进程的入口标签。QingCode 不为终端里的 CLI 设置入口标签，由 CLI 使用自己的默认值。
@@ -122,7 +125,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Codex 额度使用官方 `account/rateLimits/read` 与 `account/rateLimits/updated`。Claude 接收已有 SDK 会话的限额事件和[官方 CLI 状态栏](https://code.claude.com/docs/en/statusline)上报的五小时和每周窗口，按配置目录缓存并推送；缺少读数时显示暂无数据。读取额度不启动进程。pi 只提供会话用量。每个会话的 `get_session_stats` 至少间隔 2 分钟，间隔内合并补读，本轮用量仍随事件上报。
 - 目标机历史用量可读取用户已安装的 [ccusage](https://ccusage.com/guide/cli-options) 逐日 JSON。桌面「设置 → 用量与额度」和手机「用量 → 主机」展示目标机的文件历史统计。用户打开 Claude、Codex 或 pi 的用量详情、打开报表或刷新时可以运行固定的 `daily --json --offline --no-cost` 查询，使用已校验的查看设备 IANA 时区进行分日。QingCode 仅接收汇总计数，子进程使用限定环境、独立空配置和超时，Agent 的认证与订阅额度仍走上述官方接口。查询不可用时展示已有的手动报表。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表)。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一客户端对同一目标至少间隔 2 分钟，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
-- Codex `account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。`account/rateLimitResetCredit/consume` 默认同样只由用户点击触发，唯一例外是定时任务的「额度耗尽时自动使用重置卡」：该开关默认关闭，只对 Codex 提供，每次保存任务都要用户逐次勾选确认，立即运行前再次提示；只在该任务自己的运行触发限额时兑换，带幂等键，同一目标同一 Agent 的同一个五小时窗口最多兑换一次，卡用完或兑换失败时按正常限额规则暂停。见 [T58](tasks/T58-quota-warmup.md)。
+- Codex `account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。`account/rateLimitResetCredit/consume` 默认同样只由用户点击触发，唯一例外是定时任务的「额度耗尽时自动使用重置卡」：该开关默认关闭，只对 Codex 的提示词任务提供（额度预热不提供），每次保存任务都要用户逐次勾选确认，立即运行前再次提示；只在该任务自己的运行触发限额时兑换，带幂等键，同一目标同一 Agent 的同一个五小时窗口最多兑换一次，卡用完或兑换失败时按正常限额规则暂停。见 [T58](tasks/T58-quota-warmup.md)。
 - Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 15 分钟。同一客户端对同一目标的自动查询默认至少间隔 30 分钟，可选 5 分钟至 6 小时的档位。手动刷新可在空闲时发起，最短间隔 2 分钟。连接、切换目标和历史回放不延长活动时间。兑换重置卡后、恢复操作时确认已重置的额度可即时读取。实施与验收见 [T44](tasks/T44-idle-quota.md)。
 - 触发限额（`usage_limit` / `rateLimitReachedType` 非空 / Claude 限额错误）时：**停止**、清晰告知重置时间；禁止自动重试风暴、禁止换号续跑。重试最多 1 次且需退避（≥ 官方给出的重置/`retry-after`）。定时任务用掉重置卡后，额度已由官方重置，这一次重跑即视为该次允许的重试。
 - 并发：同一目标同一 Agent 的并发 turn 数由用户操作产生，不做后台批量派发；任何"批量/定时自动发 prompt"功能都必须用户显式开启，并在 UI 标注会消耗其额度。定时任务的额度预热也属于此类：用户显式新建并启用，每次只在临时对话里发一句最短提示词，界面标注会消耗额度。注意 Anthropic："Advertised usage limits… assume ordinary, individual usage"。
@@ -138,7 +141,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 
 - 审批请求原样透传：Codex 的 server request 与 decision 选项不改写含义，Claude 在原终端、终端聊天卡片或经 SDK 的 `canUseTool` 交给用户；每个请求都必须能被拒绝。
 - 只能映射**Agent 原生支持**的决策；不支持的模式在界面置灰并说明，不在 QingCode 里模拟。
-- 默认权限：Codex 用其自身默认；Claude 由用户在 CLI 或 SDK 对话的权限选择器内切换。提升到 `acceptEdits`/`bypassPermissions`/Codex `danger-full-access` 必须用户在会话内显式选择，且在输入框区域常驻标识。
+- 默认权限：Codex 用其自身默认；Claude 由用户在 CLI、终端聊天或 SDK 对话的权限选择器内切换，终端聊天按 §2.2 在用户确认后重启会话启用完全访问。提升到 `acceptEdits`/`bypassPermissions`/Codex `danger-full-access` 必须用户在会话内显式选择，且在输入框区域常驻标识。
 - 多客户端（桌面+手机）同时在线时，"第一个响应生效"，不得由 server 代答。测试脚本（如 `test/claude-probe.mjs`）里的自动 accept 只允许存在于 `test/`，不得进入产品代码路径。
 
 ## 7. 进程、安装与探测

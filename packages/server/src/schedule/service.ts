@@ -168,7 +168,7 @@ export class ScheduleService {
     if (access === 'fullAccess' && params.fullAccessAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认定时任务使用完全访问')
     }
-    const autoRedeemResetCredit = supportsAutoResetCredit(agent) && params.autoRedeemResetCredit === true
+    const autoRedeemResetCredit = supportsAutoResetCredit(agent, kind) && params.autoRedeemResetCredit === true
     // 兑换会用掉账户里的重置卡，每次保存都要重新确认。
     if (autoRedeemResetCredit && params.resetCreditAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认额度耗尽时自动使用重置卡')
@@ -204,7 +204,7 @@ export class ScheduleService {
     return {
       id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, access: parseScheduleAccess(agent, task.access),
       kind: parseScheduleKind(agent, task.kind),
-      ...(task.autoRedeemResetCredit && supportsAutoResetCredit(agent) ? { autoRedeemResetCredit: true } : {}),
+      ...(task.autoRedeemResetCredit && supportsAutoResetCredit(agent, parseScheduleKind(agent, task.kind)) ? { autoRedeemResetCredit: true } : {}),
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       ...(task.skills?.length ? { skills: task.skills } : {}),
       rateLimitedUntil: this.blockedUntil(agent), requiresManualResume: this.data.blockedUntil[agent] === null,
@@ -267,7 +267,7 @@ export class ScheduleService {
         : []
       return {
         ...task, kind,
-        ...(task.autoRedeemResetCredit === true && supportsAutoResetCredit(task.agent)
+        ...(task.autoRedeemResetCredit === true && supportsAutoResetCredit(task.agent, kind)
           ? { autoRedeemResetCredit: true as const } : { autoRedeemResetCredit: undefined }),
         runs: [...missed, ...runs].slice(0, KEEP_RUNS), nextRunAt,
       }
@@ -323,7 +323,7 @@ export class ScheduleService {
       taskId: task.id, agent: task.agent, kind: task.kind, cwd: task.realCwd, continueThreadId: task.threadId,
       prompt: task.prompt, skills: task.skills, runtime: task.runtime, access,
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
-      redeemResetCredit: task.autoRedeemResetCredit && supportsAutoResetCredit(task.agent)
+      redeemResetCredit: task.autoRedeemResetCredit && supportsAutoResetCredit(task.agent, parseScheduleKind(task.agent, task.kind))
         ? () => this.allowAutoRedeem(task.agent) : undefined,
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false

@@ -4,14 +4,26 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SshTarget } from '../../../shared/backendApi'
 import { sshNodeInstallHint } from '../../../shared/sshNodeInstall'
+import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
 import { useTargets } from '../store/targets'
 import { TargetForm } from './TargetForm'
+import type { Select } from './primitives'
 import type { Checkbox, ErrorNote, Modal } from './ui'
 
 vi.mock('../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../lib/clipboard', () => ({ copyText: vi.fn() }))
-vi.mock('./primitives', () => ({ Select: () => null }))
+vi.mock('../lib/backend', async (importOriginal) => ({ ...await importOriginal<typeof import('../lib/backend')>(), call: vi.fn() }))
+vi.mock('./primitives', () => ({
+  Select: ({ 'aria-label': label, value, onValueChange, options, groups }: ComponentProps<typeof Select>) => (
+    <select aria-label={label} value={value} onChange={(event) => onValueChange(event.target.value)}>
+      <option value="" />
+      {(groups ?? [{ options: options ?? [] }]).flatMap((group) => group.options).map((option) => (
+        <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>
+      ))}
+    </select>
+  ),
+}))
 vi.mock('./ui', () => ({
   Modal: ({ title, description, children, footer }: ComponentProps<typeof Modal>) => (
     <section><h1>{title}</h1>{description}{children}{footer}</section>
@@ -44,6 +56,7 @@ describe('SSH 直连加速选择', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.resetAllMocks()
+    vi.mocked(call).mockResolvedValue({ hosts: [] })
     save.mockResolvedValue(ssh)
     test.mockResolvedValue({ os: 'Linux', nodeVersion: '26' })
     enableDirect.mockResolvedValue(withDirect)
@@ -90,6 +103,43 @@ describe('SSH 直连加速选择', () => {
     expect(enableDirect).not.toHaveBeenCalled()
     expect(onSaved).toHaveBeenCalledExactlyOnceWith(ssh, { password: 'test-password', remember: true }, true)
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  const choose = (label: string, value: string) => act(() => {
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  it('选择本机已有的免密主机后用其地址和密钥连接', async () => {
+    vi.mocked(call).mockResolvedValue({ defaultKeyPath: '/k/id', hosts: [
+      { source: 'config', name: 'web', host: '10.0.0.2', port: 2222, username: 'deploy', keyPath: '/k/web' },
+      { source: 'config', name: 'agent', host: '10.0.0.3', port: 22, username: 'me' },
+      { source: 'known', name: '10.0.0.4', host: '10.0.0.4', port: 22, keyPath: '/k/id' },
+    ] })
+    await render()
+    await fill('[type="password"]', 'test-password')
+    await choose('使用本机已有的免密主机', '0')
+    await click('保存并连接')
+    expect(test).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: 'web', host: '10.0.0.2', port: 2222, username: 'deploy', auth: { kind: 'key', keyPath: '/k/web' },
+    }), { remember: true })
+    await choose('使用本机已有的免密主机', '1')
+    await click('测试连接')
+    expect(test).toHaveBeenLastCalledWith(expect.objectContaining({ host: '10.0.0.3', auth: { kind: 'agent' } }), { remember: true })
+    await choose('使用本机已有的免密主机', '2')
+    await click('测试连接')
+    expect(test).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: 'me@10.0.0.4', host: '10.0.0.4', auth: { kind: 'key', keyPath: '/k/id' },
+    }), { remember: true })
+  })
+
+  it('切换到私钥文件时带出本机默认密钥', async () => {
+    vi.mocked(call).mockResolvedValue({ hosts: [], defaultKeyPath: '/k/id' })
+    await render()
+    expect(host.querySelector('select[aria-label="使用本机已有的免密主机"]')).toBeNull()
+    await choose('认证方式', 'key')
+    expect(host.querySelector<HTMLInputElement>('[placeholder="私钥路径"]')?.value).toBe('/k/id')
   })
 
   it('从新建表单取消勾选时直接完成 SSH 连接', async () => {

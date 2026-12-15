@@ -1,4 +1,4 @@
-import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
+import { TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
@@ -6,8 +6,8 @@ import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/feat
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, cachedTerminalChatState, createTerminalChat,
-  inputHistory, splitDraftQuotes, isTerminalDirective, isTerminalLiveText,
+  isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, createTerminalChat,
+  inputHistory, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
@@ -43,7 +43,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft,
-  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages, uploadImages,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -70,6 +70,8 @@ export function TerminalChat({
   onStartupSettled?: () => void
   uploading: boolean
   pickImages?: () => void
+  /** 编辑重发历史消息时上传原图，返回目标机路径。 */
+  uploadImages?: (files: File[]) => Promise<string[]>
 }) {
   const { termId } = info
   const { id, targetId } = project
@@ -128,6 +130,7 @@ export function TerminalChat({
       queue: (params) => projectRpc({ id, targetId }, 'mobile.term.chatQueue', params, desktopId),
       read: (params) => request('mobile.term.chatRead', params),
       input: (params) => request('mobile.term.chatInput', params),
+      restart: (params) => projectRpc({ id, targetId }, 'mobile.term.chatRestart', params, desktopId),
     }
     const current = createTerminalChat(rpc, readScreen, (next) => { if (active) setState(next) }, { termId, sessionId }, historyKey)
     controller.current = current
@@ -194,7 +197,7 @@ export function TerminalChat({
   const revisionScope = JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId])
   const history = useTerminalHistory({
     state, controller, pending: actionPending, enabled: canInput && !uploading,
-    scope: revisionScope,
+    scope: revisionScope, uploadImages,
     onSent: jumpToLatest, onTerminal: onInline, onError: setActionError,
   })
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
@@ -209,15 +212,17 @@ export function TerminalChat({
   const slashDraft = directive && message.trimStart().startsWith('/') && !draft.images.length
   // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
   const revisionSlash = useRevisionSlashDraft(revisionScope)
-  const loadSkills = visible && ready && (slashDraft || revisionSlash) && !state?.sending
+  const loadSkills = visible && ready && (slashDraft || canCompleteTerminalSkill(draft.text, state?.pathMessages) || revisionSlash) && !state?.sending
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, desktopId, id, targetId, termId, sessionId, info.agentCwd, readScreen])
-  const command = !draft.images.length && (isTerminalComposerCommand(message.trim(), state) ||
-    isTerminalChatSkill(message, state?.skills))
+  const skill = !draft.images.length && isTerminalChatSkill(message, state?.skills)
+  const command = skill || (!draft.images.length && isTerminalComposerCommand(message.trim(), state))
   const unsupportedCommand = !command && directive
+  // 技能和压缩与普通消息一样，终端留有草稿时由 CLI 先暂存再恢复。
+  const canStash = state?.canStashPrompt && (!command || skill || isTerminalCompactCommand(message))
   const canResume = !draft.images.length && state?.resumeText === message
-  const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || (state?.canStashPrompt && !command)) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
+  const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || canStash) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
   const queueable = isQueueMessage(message, imagePaths, {
     allowSkill: state?.queueSkills && !draft.annotations?.length && isTerminalChatSkill(message, state.skills),
@@ -229,7 +234,8 @@ export function TerminalChat({
 
   const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message, state?.pathMessages)
   const canSteer = liveText && !!state?.canSteer
-  const canInsert = liveText && !!state?.canInsert
+  // 技能只能插入：中断后单独提交，不能写进当前轮。
+  const canInsert = (liveText || (canQueue && !draft.annotations?.length && skill)) && !!state?.canInsert
   const hasDraft = Boolean(message.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
   const queueBlockedHint = !hasDraft ? undefined : !queueable && directive
@@ -291,12 +297,11 @@ export function TerminalChat({
     if (!shortcut && working) return sendDuringTurn('queue')
     const current = controller.current
     if (!current || document.hidden || actionPending.current) return
-    if (shortcut ? !canCommand : !canSend) return
+    if (shortcut === '/compact' ? compactAction.blocked || compactAction.willQueue : shortcut ? !canCommand : !canSend) return
     actionPending.current = true
     setAction('send')
     setActionError(null)
     // 与普通对话一致：普通消息和技能立即移出输入框，由消息流里的待发送气泡展示进度；其他命令仍等执行结果。
-    const skill = command && isTerminalChatSkill(message, state?.skills)
     const pendingDraft = !shortcut && (!command || skill) ? takeTerminalDraft(draft, emptyDraft, setDraft) : undefined
     let sent = false
     try {
@@ -352,7 +357,9 @@ export function TerminalChat({
     const chat = controller.current
     if (!chat || !canCommand || !state?.canCyclePermission || document.hidden || actionPending.current) return
     setActionError(null)
-    if (await chat.setPermissionMode(mode) && controller.current === chat) {
+    // 重启后能否进入完全访问以 CLI 底栏为准，这里不提前提示成功。
+    const restarting = mode === 'fullAccess' && state.fullAccessRestart
+    if (await chat.setPermissionMode(mode) && controller.current === chat && !restarting) {
       toast(t('权限模式已切换为{mode}', { mode: terminalPermissionLabel(mode) }))
     }
   }
@@ -409,11 +416,9 @@ export function TerminalChat({
             input.current?.focus()
           }} />}
       notices={<>
-        <TerminalDeliveryStatus state={state} />
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
         {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
-        {!blocked && state?.commandNotice && <p role="status" className="mb-1 break-words text-sm text-qn-muted">{state.commandNotice}</p>}
         {!decision && (blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
             extraAction={ready && terminalWritable && info.status?.kind !== 'auth' && <button type="button" className="qn-note-action" onClick={onInline}>{t('在此处理')}</button>} />
@@ -460,7 +465,7 @@ export function TerminalChat({
           }}
           toolbar={<>
             <AccessModePicker terminal mode={state?.permissionMode} supported={!!state?.canCyclePermission}
-              fullAccessAvailable={state?.fullAccessAvailable} disabled={!canCommand}
+              fullAccessAvailable={state?.fullAccessAvailable} fullAccessRestart={state?.fullAccessRestart} disabled={!canCommand}
               onChange={setPermissionMode} />
             <ModelPicker key={revisionScope} targetId={targetId} agent="claude" terminal={{
               model: state?.model, launchModel: state?.launchModel, modelIds: !!state?.modelIds, effort: state?.effort,

@@ -89,9 +89,9 @@ it('终端只列三档，完全访问需确认，会话未开放或旧端不提�
   const host = document.createElement('div')
   const root = createRoot(host)
   const onChange = vi.fn()
-  const render = (disabled: boolean, supported = true, fullAccessAvailable?: boolean) => act(() => root.render(
+  const render = (disabled: boolean, supported = true, fullAccessAvailable?: boolean, fullAccessRestart?: boolean) => act(() => root.render(
     <AccessModePicker terminal supported={supported} disabled={disabled} mode="acceptEdits"
-      fullAccessAvailable={fullAccessAvailable} onChange={onChange} />,
+      fullAccessAvailable={fullAccessAvailable} fullAccessRestart={fullAccessRestart} onChange={onChange} />,
   ))
   const press = (name: string) => act(() => [...host.querySelectorAll('button')].find((item) =>
     item.getAttribute('aria-label') === name || item.textContent === name)!.click())
@@ -109,6 +109,14 @@ it('终端只列三档，完全访问需确认，会话未开放或旧端不提�
     await press('取消')
     await press('完全访问')
     await press('启用')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('fullAccess')
+    onChange.mockClear()
+
+    await render(false, true, false, true)
+    await press('权限设置')
+    await press('完全访问')
+    expect(host.querySelector('dialog')?.textContent).toContain('启用会重启当前对话')
+    await press('重启并启用')
     expect(onChange).toHaveBeenCalledExactlyOnceWith('fullAccess')
     onChange.mockClear()
 

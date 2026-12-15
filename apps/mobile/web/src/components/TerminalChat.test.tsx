@@ -264,11 +264,18 @@ it('终端用量面板空闲时直接压缩，运行中按目标能力排队，�
     await act(() => publish(idle))
     await act(() => button('压缩对话').click())
     expect(send).toHaveBeenCalledExactlyOnceWith('/compact', undefined)
+    // 终端留有草稿时由 CLI 暂存，仍可压缩。
+    await act(() => publish({ ...idle, writable: false }))
+    await act(() => button('查看对话用量').click())
+    expect(button('压缩对话').disabled).toBe(true)
+    await act(() => publish({ ...idle, writable: false, canStashPrompt: true }))
+    await act(() => button('压缩对话').click())
+    expect(send).toHaveBeenCalledTimes(2)
     await act(() => publish({ ...idle, working: true, canQueue: true, queueCompact: true }))
     await act(() => button('查看对话用量').click())
     await act(() => button('排队压缩').click())
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('/compact')
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(2)
     expect(chatInput().value).toBe('尚未发送')
     expect(button('移除图片 photo.png')).toBeDefined()
   } finally {
@@ -430,8 +437,7 @@ it('在聊天内调整会话强度并确认或取消模型切换，保留草稿�
     await act(() => publish(confirm))
     await act(() => button('确认切换').click())
     expect(pickCommand).toHaveBeenLastCalledWith('confirm')
-    await act(() => publish({ ...ready, model: 'opus', commandNotice: '已切换到 opus' }))
-    expect(host.textContent).toContain('已切换到 opus')
+    await act(() => publish({ ...ready, model: 'opus' }))
     expect(button('转到终端')).toBeUndefined()
     expect(host.querySelector('.qn-command-panel')).toBeNull()
     expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
@@ -509,6 +515,12 @@ it('终端聊天只补全当前会话技能，点选后允许带入参数并提�
   expect(skillTag()?.classList.contains('qn-composer-skill-reference')).toBe(true)
   await act(() => editMessage('先看 /qn-package'))
   expect(skillTag()).toBeNull()
+  // 正文中段同样能补全技能名，只替换光标前的片段，不列出内置命令。
+  await act(() => editMessage('先看 /mod'))
+  expect(host.querySelector('.qn-terminal-chat [role="option"]')).toBeNull()
+  await act(() => editMessage('先看 /qn'))
+  await act(() => button('/qn-package').click())
+  expect(chatInput().value).toBe('先看 /qn-package ')
   await act(() => editMessage('/qn-package all'))
   expect(skillTag()).not.toBeNull()
   const before = useToasts.getState().items
@@ -543,7 +555,8 @@ it.each([false, true])('终端草稿可暂存时允许发送新消息，切换�
   const send = vi.fn().mockResolvedValue(true)
   const text = '> /branch 没有参数。\n按推荐实施'
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, writable: false, resumeText: manual ? undefined : text, canStashPrompt: manual }), send, dispose() {},
+    start: () => push({ ...state, writable: false, resumeText: manual ? undefined : text, canStashPrompt: manual,
+      skills: [{ name: 'commit-push', description: '', scope: 'user' }] }), send, dispose() {},
   }))
   await mount('chat')
   flushXterm()
@@ -557,6 +570,12 @@ it.each([false, true])('终端草稿可暂存时允许发送新消息，切换�
   await act(() => button('发送').click())
   expect(send).toHaveBeenCalledExactlyOnceWith(manual ? text + '改' : text, undefined, expect.any(Function))
   expect(chatInput().value).toBe('')
+  await act(() => editMessage('/commit-push all    打包'))
+  expect(button('发送').disabled).toBe(!manual)
+  if (manual) {
+    await act(() => button('发送').click())
+    expect(send).toHaveBeenLastCalledWith('/commit-push all    打包', undefined, expect.any(Function))
+  }
 })
 
 it('普通消息未确认送达时把草稿放回空输入框', async () => {

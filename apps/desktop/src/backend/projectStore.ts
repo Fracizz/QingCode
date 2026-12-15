@@ -45,7 +45,7 @@ export function projectKey(targetId: string, path: string): string {
 }
 
 // 盘符、UNC 和反斜杠路径按 Windows 规则忽略大小写；远端路径不能交给本机 node:path 判断。
-function comparablePath(path: string): string {
+export function comparablePath(path: string): string {
   const raw = normalizeProjectPath(path)
   const slashed = raw.replace(/\\/g, '/').replace(/\/+$/, '')
   return /^[a-z]:/i.test(raw) || raw.startsWith('\\\\') || raw.includes('\\') ? slashed.toLowerCase() : slashed

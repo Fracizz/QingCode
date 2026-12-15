@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('选择额度预热后只保留最小设置，自动使用重置卡需要再次确认', async () => {
+it('按任务类型收起无关设置，只有 Codex 提示词任务能用重置卡且需要再次确认', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -55,29 +55,57 @@ it('选择额度预热后只保留最小设置，自动使用重置卡需要再�
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, '每天预热')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(trigger('任务类型')!.textContent).toContain('发送提示词')
+    const kindButton = (label: string) => [...dialog().querySelectorAll<HTMLButtonElement>('[aria-label="任务类型"] button')]
+      .find((item) => item.textContent === label)!
+    const enterPrompt = () => act(() => {
+      const input = dialog().querySelector('textarea')!
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, '检查进展')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(kindButton('发送提示词').getAttribute('aria-pressed')).toBe('true')
     expect(dialog().querySelector('textarea')).not.toBeNull()
 
-    await choose('任务类型', '额度预热')
+    // pi 没有额度窗口：切到预热时换成支持的 Agent，列表里也不再出现 pi。
+    await choose('Agent', 'Pi')
+    expect(trigger('额度耗尽时')).toBeNull()
+    await act(() => kindButton('额度预热').click())
+    expect(trigger('Agent')!.textContent).toContain('Codex')
+    await act(() => trigger('Agent')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const agentOptions = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(agentOptions.some((item) => item.textContent?.includes('Pi'))).toBe(false)
+    await act(() => agentOptions.find((item) => item.textContent?.includes('Codex'))!.click())
     // 预热不需要提示词、模型与权限档位，这些设置整块收起。
     expect(dialog().querySelector('textarea')).toBeNull()
     expect(trigger('模型')).toBeNull()
     expect(trigger('权限')).toBeNull()
     expect(trigger('对话方式')).toBeNull()
+    expect(trigger('额度耗尽时')).toBeNull()
     expect(dialog().textContent).toContain('只发一句最短的提示词')
 
-    const save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
-    const feedback = dialog().querySelector('[role="status"]')!
+    let save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     expect(save.disabled).toBe(false)
-    await act(() => checkbox('自动使用一张 Codex 重置卡')!.click())
+    await act(async () => { save.click() })
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
+      kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT, threadId: null, skills: [], model: null, effort: null,
+    }))
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.not.objectContaining({ autoRedeemResetCredit: true }))
+
+    await act(async () => root.render(<TooltipProvider>
+      <ScheduleEditor key="prompt" projects={[project]} initialProject={project} task={task()} onClose={() => {}} onSave={onSave} />
+    </TooltipProvider>))
+    await enterPrompt()
+    expect(trigger('额度耗尽时')!.textContent).toContain('暂停')
+    await choose('额度耗尽时', '自动使用一张 Codex 重置卡')
+    save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const feedback = dialog().querySelector('[role="status"]')!
     expect(save.disabled).toBe(true)
     expect(feedback.textContent).toContain('请确认额度耗尽时自动使用重置卡')
     await act(() => checkbox('动用我账号里的重置卡')!.click())
     expect(save.disabled).toBe(false)
 
     await act(async () => { save.click() })
-    expect(onSave).toHaveBeenCalledWith(project, expect.objectContaining({
-      kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT, threadId: null, skills: [], model: null, effort: null,
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
+      kind: 'prompt', prompt: '检查进展',
       autoRedeemResetCredit: true, resetCreditAcknowledged: true,
     }))
   } finally {
@@ -88,7 +116,7 @@ it('选择额度预热后只保留最小设置，自动使用重置卡需要再�
   }
 })
 
-it('预热任务的卡片标出类型、自动用卡与读到的窗口', async () => {
+it('卡片标出预热类型与读到的窗口，提示词任务标出自动用卡', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const warmupRun: ScheduleRun = {
     id: 'r', agent: 'codex', scheduledAt: 1, startedAt: 1, finishedAt: 2, status: 'succeeded', kind: 'warmup',
@@ -102,11 +130,12 @@ it('预热任务的卡片标出类型、自动用卡与读到的窗口', async (
   try {
     await act(async () => {
       root.render(<TooltipProvider><ScheduleTaskList targetId="local" busy={false} projectOf={() => project} onChanged={() => {}}
-        tasks={[task({ kind: 'warmup', autoRedeemResetCredit: true, lastRun: warmupRun })]} /></TooltipProvider>)
+        tasks={[task({ kind: 'warmup', lastRun: warmupRun }), task({ id: 'b', autoRedeemResetCredit: true })]} /></TooltipProvider>)
     })
-    const card = host.querySelector('article')!
+    const [card, promptCard] = [...host.querySelectorAll('article')] as [HTMLElement, HTMLElement]
     expect(card.textContent).toContain('额度预热')
-    expect(card.textContent).toContain('额度耗尽时自动使用重置卡')
+    expect(card.textContent).not.toContain('重置卡')
+    expect(promptCard.textContent).toContain('额度耗尽时自动使用重置卡')
     expect(card.textContent).toContain('5 小时 剩余 97%')
     expect(card.textContent).toContain('每周 剩余 59%')
     // 预热固定用临时对话与默认档位，卡片不再重复这两项。

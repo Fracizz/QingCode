@@ -5,7 +5,11 @@ export type TerminalDelivery = 'sending' | 'submitted' | 'queued' | 'verified' |
 
 type UserEntry = Extract<TerminalTranscriptEntry, { kind: 'user' }>
 
-/** 只消费本次提交之后的增量页。回执和转录可能以任意顺序到达。 */
+/**
+ * 只消费本次提交之后的新记录。回执和转录可能以任意顺序到达。
+ * 普通发送始终以本次发送 ID 的 Hook 回执为前提（见 result）。增量游标失效时按已知记录重新定界并继续核对；
+ * 实在无法定界就降级为仅由 Hook 确认，不因读取方式的问题要求用户去终端检查。
+ */
 export class TerminalDeliveryCheck {
   private outcome: 'waiting' | 'queued' | 'verified' | 'mismatch' | 'unknown' | 'accepted'
   private cursor?: string
@@ -29,12 +33,13 @@ export class TerminalDeliveryCheck {
     // 旧 daemon、首次启动还没有转录文件，或发送前 CLI 正在写半行而无法界定新记录时，沿用本次发送 ID 的
     // Hook 确认，不宣称核对过完整内容。调用方发送前已追读到文件末尾，这里的未完成尾行只剩半行一种情况。
     this.outcome = !start.deliveryCheck || start.unavailable || start.incompleteTail ? 'accepted'
-      : !start.after ? 'unknown' : 'waiting'
+      : !start.after ? steering ? 'unknown' : 'accepted' : 'waiting'
   }
 
   observe(page: TerminalChatReadResult, after: string | undefined, existing: TerminalTranscriptEntry[], earlier: boolean,
     revision?: string) {
-    if (this.outcome === 'unknown' || this.outcome === 'mismatch') return
+    // 已核对的结论不再改变：之后的新提问、整页重读都与本次发送无关，只差 Hook 回执。
+    if (this.outcome === 'unknown' || this.outcome === 'mismatch' || this.outcome === 'verified') return
     const owned = this.steering && page.steerId === this.sendId
     const takenOver = this.steering ? !owned && page.submitted !== this.sendId
       : revision && page.revision !== revision && page.writable && page.submitted !== this.sendId
@@ -52,16 +57,29 @@ export class TerminalDeliveryCheck {
       if (users.length === 1 && row && this.matchesUser(row)) this.echoedId = row.id
       return
     }
-    if (page.reset || lostBinding) {
+    if (lostBinding || (page.reset && this.steering)) {
       this.outcome = 'unknown'
       return
     }
-    if (earlier || page.unavailable) return
-    if (!page.after || after !== this.cursor || !page.deliveryCheck) {
-      this.outcome = 'unknown'
+    if (page.unavailable || (earlier && !page.reset)) return
+    // 游标失效或主动重读时返回的是最近一整页，而不是增量。
+    const full = page.reset || after === undefined
+    if (!page.after || !page.deliveryCheck || (!full && after !== this.cursor) || (full && this.steering)) {
+      this.outcome = this.steering ? 'unknown' : 'accepted'
       return
     }
     this.cursor = page.after
+    let fresh = page.entries
+    if (full) {
+      // 整页里最后一条已知记录之后的才是新增。没有重合就分不清新旧，同文的旧提问不能当成回显。
+      const known = new Set(existing.map(({ id }) => id))
+      const last = page.entries.findLastIndex(({ id }) => known.has(id))
+      if (last < 0 && known.size) {
+        this.outcome = 'accepted'
+        return
+      }
+      fresh = page.entries.slice(last + 1)
+    }
     // 引导可在本轮内被消费，不一定产生新一轮的提交 Hook。只确认 CLI 入队，不宣称已回答。
     if (this.steering && page.enqueueDigest !== undefined) {
       if (!page.enqueueDigest || page.after === after) this.outcome = 'unknown'
@@ -76,15 +94,24 @@ export class TerminalDeliveryCheck {
       }
       return
     }
-    const users = page.entries.filter((entry): entry is UserEntry => entry.kind === 'user' && (this.steering || !entry.steering))
-    const row = users[0]
-    if (!row) return
-    // 连续同文只认唯一的新记录。翻页、重放、同一批多条输入均不能替用户清稿。
-    if (this.outcome !== 'waiting' || users.length !== 1 || page.after === after ||
-        existing.some((entry) => entry.id === row.id)) {
-      this.outcome = 'unknown'
+    const users = fresh.filter((entry): entry is UserEntry => entry.kind === 'user' && (this.steering || !entry.steering))
+    if (this.steering) {
+      const row = users[0]
+      if (!row) return
+      if (users.length !== 1 || page.after === after || existing.some((entry) => entry.id === row.id)) this.outcome = 'unknown'
+      else this.settle(row)
       return
     }
+    // 重放的旧记录不算回显，继续等。同一批有多条新提问时，其中与原文一致的第一条就是本次发送。
+    const added = users.filter((row) => !existing.some(({ id }) => id === row.id))
+    const row = added.find((entry) => this.matchesUser(entry)) ?? added[0]
+    if (row) this.settle(row)
+    // 空闲时发出、Hook 已收下，且 Agent 已开始处理：内容一定送达，只是没有认出对应的用户记录。
+    else if (page.submitted === this.sendId && fresh.some(({ id, kind }) =>
+      (kind === 'assistant' || kind === 'thinking' || kind === 'tool') && !existing.some((entry) => entry.id === id))) this.outcome = 'accepted'
+  }
+
+  private settle(row: UserEntry) {
     const same = this.matchesUser(row)
     this.outcome = same ? 'verified' : 'mismatch'
     if (same) this.echoedId = row.id

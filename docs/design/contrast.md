@@ -290,6 +290,8 @@
 
 ## 6. 校验脚本
 
+`packages/codex-client/src/conventions.test.ts` 随 `pnpm check` 检查主题 token 的正文、次要文字和输入外框对比度，并拦截主题外颜色、手形光标和电脑版原生选择控件。确需例外时在规则的 `allow` 里登记原因。其他颜色组合用下面的脚本核对。
+
 ```js
 // node contrast.mjs '#181818:#6b6b6b' '#2a2a2a:#8a8a8a'
 const L = (h) => {

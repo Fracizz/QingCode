@@ -8,6 +8,7 @@ import { DirectoryPicker } from './components/DirectoryPicker'
 import { ForceUpdateDialog } from './components/ForceUpdateDialog'
 import { SshNodeInstallDialog } from './components/SshNodeInstallDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
+import { ImportProjectSourcesDialog } from './components/ImportProjectSourcesDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
@@ -46,6 +47,7 @@ import { closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
+import { useProjectSources } from './store/projectSources'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
 import { needsSshPassword, useTargets, type ConnectCredentials } from './store/targets'
@@ -166,6 +168,7 @@ export default function App() {
     memberPaths: string[]
   } | null>(null)
   const projectGroupRequest = useUi((s) => s.projectGroupRequest)
+  const importingSources = useProjectSources((s) => s.dialogOpen)
 
   const [targetForm, setTargetForm] = useState<{
     open: boolean
@@ -436,6 +439,18 @@ export default function App() {
   const revealProject = ({ targetId, id }: Project) => {
     useUi.getState().revealThreadList({ targetId, projectId: id, threadKey: null, focusProject: true })
   }
+  const onProjectSaved = (saved: Project, fromCreateDialog: boolean) => {
+    const { targetId } = saved
+    if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
+    finishFirstRun()
+    if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
+    if (fromCreateDialog) {
+      createdProject.current = saved
+      setProjectDraft(null)
+    } else {
+      revealProject(saved)
+    }
+  }
   const saveProject = async (
     project: NonNullable<typeof pendingProject>,
     trusted?: boolean,
@@ -446,15 +461,7 @@ export default function App() {
     const saved = await save()
     if (fromCreateDialog) setSavingProject(false)
     if (saved) {
-      if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
-      finishFirstRun()
-      if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
-      if (fromCreateDialog) {
-        createdProject.current = saved
-        setProjectDraft(null)
-      } else {
-        revealProject(saved)
-      }
+      onProjectSaved(saved, fromCreateDialog)
     } else {
       const error = projectListOf(useProjects.getState(), targetId).error ?? t('添加项目失败')
       if (fromCreateDialog) setProjectSaveError(error)
@@ -578,6 +585,10 @@ export default function App() {
                     requestConnect(LOCAL_TARGET.id)
                   }}
                   onRemote={() => setTargetForm({ open: true, editing: null, browseAfterSave: true, fromWizard: true })}
+                  onImport={() => {
+                    setWizard({ step: 'project', targetId: LOCAL_TARGET.id })
+                    useProjectSources.getState().open()
+                  }}
                   onDismiss={endWizard}
                 />
               ) : undefined}
@@ -761,6 +772,14 @@ export default function App() {
           onChoose={(trusted) => {
             setPendingWorkspace(null)
             void importProjects(pendingWorkspace.project, { mode: 'group', trusted, memberPaths: pendingWorkspace.memberPaths })
+          }}
+        />
+      )}
+      {importingSources && (
+        <ImportProjectSourcesDialog
+          onImported={(project) => {
+            onProjectSaved(project, projectDraft !== null)
+            requestConnect(project.targetId)
           }}
         />
       )}

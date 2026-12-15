@@ -35,7 +35,7 @@ type Direction = 'before' | 'after'
 type TranscriptLine = { start: number; end: number; text: string }
 type Position = { offset: number; index?: number }
 type Cursor = Position & { atEnd: boolean; fileSize: number }
-type TranscriptBounds = Pick<Stats, 'size' | 'mtimeMs'>
+type TranscriptBounds = Pick<Stats, 'size'>
 export type TerminalForkTranscript = { sessionId: string; end: string }
 type JsonRecord = Record<string, unknown>
 type Tool = Extract<TerminalTranscriptEntry, { kind: 'tool' }>
@@ -101,7 +101,7 @@ async function writeCursor(
 ): Promise<string> {
   // 游标绑定文件、方向和边界内容，客户端只能回传完整的服务端游标。
   const { offset, index } = position
-  const cursor = [offset, await cursorAnchor(file, offset, stats.size), stats.size, stats.mtimeMs, index ?? null, atEnd]
+  const cursor = [offset, await cursorAnchor(file, offset, stats.size), stats.size, index ?? null, atEnd]
   const payload = Buffer.from(JSON.stringify(cursor)).toString('base64url')
   return `${payload}.${cursorSignature(identity, direction, payload).toString('base64url')}`
 }
@@ -114,10 +114,12 @@ async function readCursor(
   const actual = Buffer.from(signature)
   const expected = Buffer.from(cursorSignature(identity, direction, payload).toString('base64url'))
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return
-  const [offset, anchor, size, mtime, index, atEnd] = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as
-    [number, string, number, number, number | null, boolean]
+  const [offset, anchor, size, index, atEnd] = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as
+    [number, string, number, number | null, boolean]
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > stats.size) return
-  if (stats.size < size || (stats.size === size && stats.mtimeMs !== mtime)) return
+  // CLI 续接会话后首次提交会只更新修改时间而不改内容。是否仍是原文件由边界内容判断，不看修改时间，
+  // 否则游标失效会整页重读，刚发出的消息也无法核对。
+  if (stats.size < size) return
   if (anchor === await cursorAnchor(file, offset, size)) return { offset, index: index ?? undefined, atEnd, fileSize: size }
 }
 
@@ -775,7 +777,7 @@ export async function readTerminalTranscript(
     if (fork) {
       const end = await readCursor(handle, identity, 'after', fork.end, stats)
       if (!end) return
-      bounds = { size: end.offset, mtimeMs: 0 }
+      bounds = { size: end.offset }
       // 同一来源的游标不能在原会话和分支之间混用。
       identity = JSON.stringify([identity, sessionId, fork.end])
     }

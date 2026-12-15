@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
 import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserViewport'
 import { readChatFont } from '../chatFont'
+import { useTurnStall } from '../useTurnStall'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
 import { browserBuild } from '../browserGateway'
@@ -255,6 +256,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const waitDeadline = quietTurnDeadline(selectedAgent, view, !!(!cached && eventsConnected && targetReady && session?.opened && !session.linkInterrupted))
   const subscribeToWait = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribeToWait, () => quietTurnLabel(waitDeadline))
+  const stalled = useTurnStall(view, !!(!cached && eventsConnected && targetReady && session?.opened && !session.linkInterrupted))
   const currentStop = running && stopRequest?.chatKey === chatKey && stopRequest.turnId === interruptTurnIdOf(view) ? stopRequest : null
   const stopping = currentStop !== null
   // 中断失败回来时本轮可能已结束或已切走，只对仍在运行的同一轮提示失败。
@@ -277,7 +279,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
-        : waiting ?? (waitingForTurnItems ? null : replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds))
+        : stalled ?? waiting ?? (waitingForTurnItems ? null : replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds))
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
