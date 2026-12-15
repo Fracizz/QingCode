@@ -18,6 +18,7 @@ import {
 import { removeSecret, updateSecret } from './secretStore'
 import { isDirectInput, validateDirectInput } from './directInput'
 import { validateTargetInput } from './targetInput'
+import { registerConfigTransferMethods } from './registerConfigTransfer'
 import { registerDataMethods } from './registerData'
 import { registerMobileMethods } from './registerMobile'
 import { registerSettingsMethods } from './registerSettings'
@@ -97,6 +98,7 @@ const targetManager = registerTargetMethods(router, diagnostics)
 registerDataMethods(router)
 registerMobileMethods(router)
 registerSettingsMethods(router)
+registerConfigTransferMethods(router)
 router.registerNotImplemented(notImplemented)
 
 function adaptPort(port: Electron.MessagePortMain): WirePort {

@@ -2,6 +2,7 @@
 
 import type { FileDownloadProgress } from '../../shared/backendApi'
 import type { BrowserPreviewApi } from '../../shared/browserPreview'
+import type { PickedConfigFile } from '../../shared/configTransfer'
 import type { LocalFileOpenMode, LocalFileOpenResult } from '../../shared/localFileOpen'
 import type { AppUpdatesApi } from '../../shared/appUpdates'
 import type { TerminalClipboardPayload, TerminalLocalFile } from '../../shared/terminalClipboard'
@@ -18,6 +19,9 @@ declare global {
       /** 本机文件用默认程序打开或在文件管理器中显示；仅用于本机目标。 */
       openLocalPath?(path: string, mode: LocalFileOpenMode): Promise<LocalFileOpenResult>
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>
+      /** 经系统对话框保存或读取配置文件；取消时分别返回 false 和 null。 */
+      saveConfigFile?(name: string, text: string): Promise<boolean>
+      openConfigFile?(): Promise<PickedConfigFile | null>
       downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>
       version(): Promise<string>

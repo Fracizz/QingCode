@@ -38,7 +38,7 @@ function requireId(params: unknown): string {
 /**
  * 保存后把附加目录同步给 daemon，不占用项目写锁。目标未连接时等下次连接再同步，不影响保存。
  */
-async function syncTargetExtraDirs(router: BackendRouter, targetId: string, projects: readonly Project[]): Promise<void> {
+export async function syncTargetExtraDirs(router: BackendRouter, targetId: string, projects: readonly Project[]): Promise<void> {
   await syncProjectExtraDirs(
     (method, params) => router.invoke('server.req', { targetId, method, params }),
     extraDirsEntries(projects, targetId),
