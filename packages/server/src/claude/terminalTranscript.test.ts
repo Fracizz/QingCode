@@ -117,6 +117,94 @@ describe('Claude 终端历史', () => {
     expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([...start.entries, ...next.entries])
   })
 
+  describe('回退与撤回重发', () => {
+    const link = <T extends object>(parentUuid: string | null, row: T) => ({ parentUuid, ...row })
+    const ids = (page: { entries: { id: string }[] }) => page.entries.map(({ id }) => id)
+    const answer = (id: string) => assistant(id, '回复 ' + id)
+
+    it('快照、翻页都跳过已回退的旧分支，多次回退只留最终分支', async () => {
+      const turn = Array.from({ length: 450 }, (_, i) => link(i ? `a${i - 1}` : 'b', answer(`a${i}`)))
+      await writeFile(file, jsonl(link(null, user('a', '一')), link('a', answer('a-r')),
+        link('a-r', user('dead1', '错字')), link('dead1', answer('dead1-r')), link('a-r', user('dead2', '又错')),
+        link('a-r', user('b', '二')), ...turn, link('a449', user('dead3', '再错')), link('dead3', answer('dead3-r')),
+        link('a449', user('c', '三'))))
+      const latest = await readTerminalTranscript(SESSION, config)
+      const older = await readTerminalTranscript(SESSION, config, { before: latest.before })
+      const all = [...ids(older), ...ids(latest)].map((id) => id.replace(':block:0', ''))
+      expect(all).toEqual(['a', 'a-r', 'b', ...turn.map(({ uuid }) => uuid), 'c'])
+      expect(older.before).toBeUndefined()
+    })
+
+    it('首条提问撤回重发后 parentUuid 为 null，只保留重发的内容', async () => {
+      await writeFile(file, jsonl(link(null, user('dead', '错字')), link('dead', { uuid: 'x', type: 'attachment', sessionId: SESSION }),
+        link(null, user('first', '正确')), link('first', answer('r'))))
+      const page = await readTerminalTranscript(SESSION, config)
+      expect(ids(page)).toEqual(['first', 'r:block:0'])
+      expect(page.before).toBeUndefined()
+    })
+
+    it('增量读到回退时给出首条失效记录，同页内已作废的内容直接不返回', async () => {
+      await writeFile(file, jsonl(link(null, user('a', '一')), link('a', answer('a-r')), link('a-r', user('dead', '二')), link('dead', answer('dead-r'))))
+      const start = await readTerminalTranscript(SESSION, config)
+      await appendFile(file, jsonl(link('dead-r', answer('dead-late')), link('a-r', user('b', '三'))))
+      const next = await readTerminalTranscript(SESSION, config, { after: start.after })
+      expect(next).toMatchObject({ rewindFrom: 'dead', entries: [{ id: 'b' }] })
+      expect(next.reset).toBeUndefined()
+      await appendFile(file, jsonl(link('b', user('dead4', '错')), link('b', user('d', '对'))))
+      const inside = await readTerminalTranscript(SESSION, config, { after: next.after })
+      expect(ids(inside)).toEqual(['d'])
+      expect(inside.rewindFrom).toBeUndefined()
+    })
+
+    it('并行工具结果、通知和找不到父行的提问不当作回退', async () => {
+      const result = (id: string) => user(id, [{ type: 'tool_result', tool_use_id: id, content: 'ok' }])
+      await writeFile(file, jsonl(link(null, user('a', '一')), link('a', answer('t1')), link('t1', answer('t2')),
+        link('t1', result('r1')), link('t2', result('r2')), link('r2', user('b', '二')),
+        link('a', { ...user('n', '通知'), origin: { kind: 'task-notification' } }), link('missing', user('c', '三'))))
+      expect(ids(await readTerminalTranscript(SESSION, config)).filter((id) => !id.includes(':'))).toEqual(['a', 'b', 'c'])
+    })
+  })
+
+  it('增量页报告排队输入被整体退回，之后重新入队的不受影响', async () => {
+    const row = { type: 'queue-operation', operation: 'enqueue', sessionId: SESSION, content: '引导' }
+    const pop = { ...row, operation: 'popAll' }
+    await writeFile(file, jsonl(user('u', '问'), row))
+    const start = await readTerminalTranscript(SESSION, config)
+    await appendFile(file, jsonl({ ...pop, agentId: 'task' }))
+    const other = await readTerminalTranscript(SESSION, config, { after: start.after })
+    expect(other.queuePopped).toBeUndefined()
+    await appendFile(file, jsonl(pop))
+    const popped = await readTerminalTranscript(SESSION, config, { after: other.after })
+    expect(popped.queuePopped).toBe('all')
+    await appendFile(file, jsonl(pop, row))
+    expect((await readTerminalTranscript(SESSION, config, { after: popped.after })).queuePopped).toBe('earlier')
+    expect((await readTerminalTranscript(SESSION, config)).queuePopped).toBeUndefined()
+  })
+
+  it('带图引导的附件用内容块保存，正文、图片数和图片与普通消息一致', async () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'cA==' } }
+    const attachment = { type: 'queued_command', commandMode: 'prompt', humanTurn: true, origin: { kind: 'human' }, source_uuid: 'steer',
+      prompt: [{ type: 'text', text: '[Image #2] 看这里' }, image] }
+    await writeFile(file, jsonl({ type: 'attachment', uuid: 'row', sessionId: SESSION, attachment }))
+    expect((await readTerminalTranscript(SESSION, config, { includeImages: true })).entries).toEqual([{
+      id: 'steer', kind: 'user', text: '[Image #2] 看这里', promptSource: 'queued', steering: 'currentTurn',
+      imageCount: 1, images: ['data:image/png;base64,cA=='],
+    }])
+  })
+
+  it('同一会话在两个项目目录里都有文件时，按 Hook 上报的目录读取，上报无效时退回查找', async () => {
+    const moved = path.join(config, 'projects', '-moved')
+    await mkdir(moved)
+    await writeFile(file, jsonl(user('old', '旧目录')))
+    const current = path.join(moved, `${SESSION}.jsonl`)
+    const read = (observed?: string) => readTerminalTranscript(SESSION, config, undefined, undefined, undefined, observed)
+    expect((await read(current)).entries).toMatchObject([{ id: 'old' }])
+    await writeFile(current, jsonl(user('new', '新目录')))
+    expect((await read()).unavailable).toBe(true)
+    expect((await read(current)).entries).toMatchObject([{ id: 'new' }])
+    expect((await read(path.join(moved, `${OTHER}.jsonl`))).unavailable).toBe(true)
+  })
+
   it('从文件尾读取，向前分页按原顺序返回，并可用原增量游标补读', async () => {
     const rows = Array.from({ length: 815 }, (_, i) => user(`u${i}`, `正文 👋 ${i}`))
     await writeFile(file, jsonl(...rows))
@@ -253,6 +341,19 @@ describe('Claude 终端历史', () => {
     ])
     await appendFile(file, jsonl(user('label', '<local-command-stdout>Set model to Opus 5.5 and saved as your default for new sessions</local-command-stdout>')))
     expect((await readTerminalTranscript(SESSION, config, { after: page.after })).reportedModel?.id).toBe('Opus 5.5')
+  })
+
+  it('/effort status 的回执记为当前档位，不生成切换提示，自动档只取实际档位', async () => {
+    const status = (id: string, text: string) => user(id, '<local-command-stdout>' + text + '</local-command-stdout>')
+    await writeFile(file, jsonl(status('s1', 'Current effort level: high (Comprehensive implementation with extensive testing and documentation)')))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.reportedEffort?.level).toBe('high')
+    expect(page.entries.some((entry) => entry.kind === 'effortSwitch')).toBe(false)
+    await appendFile(file, jsonl(status('s2', 'Effort level: auto (currently medium)')))
+    const next = await readTerminalTranscript(SESSION, config, { after: page.after })
+    expect(next.reportedEffort?.level).toBe('medium')
+    await appendFile(file, jsonl(status('s3', 'Effort level: auto')))
+    expect((await readTerminalTranscript(SESSION, config, { after: next.after })).reportedEffort).toBeUndefined()
   })
 
   it('历史和增量只记录成功的切换，取消、请求和其他会话不生成提示', async () => {
@@ -504,6 +605,71 @@ describe('Claude 终端历史', () => {
     ))
     const { entries } = await readTerminalTranscript(SESSION, config)
     expect(entries.map((entry) => entry.kind === 'toolResult' && entry.background)).toEqual([true, undefined, undefined])
+  })
+
+  it('成功命令补上退出码 0，后台、中断和含义不明的结果不算通过', async () => {
+    const run = (id: string, toolUseResult: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      ({ ...user('r-' + id, [{ type: 'tool_result', tool_use_id: id, content: 'ok', ...extra }]), toolUseResult })
+    const bash = { stdout: 'ok', stderr: '', interrupted: false }
+    await writeFile(file, jsonl(
+      run('pass', bash),
+      run('silent', { ...bash, stdout: '' }),
+      run('background', { ...bash, backgroundTaskId: 'b1' }),
+      run('stopped', { ...bash, interrupted: true }),
+      run('grep', { ...bash, returnCodeInterpretation: 'No matches found' }),
+      run('pipe', { ...bash, hiddenRunFailure: true }),
+      run('error', bash, { is_error: true }),
+      run('read', { type: 'text' }),
+    ))
+    const { entries } = await readTerminalTranscript(SESSION, config)
+    expect(entries.map((entry) => entry.kind === 'toolResult' && entry.exitCode))
+      .toEqual([0, 0, undefined, undefined, undefined, undefined, undefined, undefined])
+  })
+
+  it('后台任务记录启动时间，结束通知单独返回，监视器事件不算结束', async () => {
+    const notice = (id: string, status: string | undefined, summary: string) =>
+      `<task-notification>\n<task-id>${id}</task-id>\n${status ? `<status>${status}</status>\n` : ''}<summary>${summary}</summary>\n</task-notification>`
+    const enqueue = (content: string) => ({ type: 'queue-operation', operation: 'enqueue', sessionId: SESSION, content })
+    const started = { ...user('start', [{ type: 'tool_result', tool_use_id: 'run', content: 'Command running in background' }]),
+      timestamp: '2026-01-01T00:00:00.000Z', toolUseResult: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' } }
+    await writeFile(file, jsonl(
+      started,
+      enqueue(notice('b1', 'completed', 'Background command "echo (exit code 9)" completed (exit code 0)')),
+      { ...user('n1', notice('b1', 'completed', 'Background command "echo (exit code 9)" completed (exit code 0)')), origin: { kind: 'task-notification' } },
+      { type: 'attachment', uuid: 'n2', sessionId: SESSION, attachment: { type: 'queued_command', commandMode: 'task-notification',
+        prompt: notice('b2', 'failed', 'Background command "x" failed with exit code 2') } },
+      { ...user('stop', [{ type: 'tool_result', tool_use_id: 'stop', content: '{}' }]),
+        toolUseResult: { message: 'Successfully stopped task: b3 (pnpm dev)', task_id: 'b3', task_type: 'local_bash' } },
+      enqueue(notice('b4', undefined, 'Monitor event: "x"')),
+      enqueue('请解释 ' + notice('b5', 'completed', 'x')),
+    ))
+    const { entries, taskEnds } = await readTerminalTranscript(SESSION, config)
+    expect(entries.map(({ kind }) => kind)).toEqual(['toolResult', 'toolResult'])
+    expect(entries[0]).toMatchObject({ backgroundTask: { id: 'b1', startedAt: Date.parse('2026-01-01T00:00:00.000Z') } })
+    expect(entries[0]).not.toHaveProperty('exitCode')
+    expect(new Map(taskEnds?.map((end) => [end.id, end]))).toEqual(new Map([
+      ['b3', { id: 'b3', status: 'stopped' }],
+      ['b2', { id: 'b2', status: 'failed', exitCode: 2 }],
+      ['b1', { id: 'b1', status: 'completed', exitCode: 0 }],
+    ]))
+  })
+
+  it('返回命令改动的文件，没有补丁的只给路径', async () => {
+    const hunks = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }]
+    await writeFile(file, jsonl(
+      { ...user('r', [{ type: 'tool_result', tool_use_id: 'sed', content: 'ok' }]), toolUseResult: { stdout: 'ok', stderr: '', interrupted: false,
+        bashEditDiff: { files: [{ filePath: '/w/a', hunks }, { filePath: '/w/gone', hunks, deleted: true }], moreFiles: 1,
+          changedFiles: ['/w/a', '/w/gone', '/w/new'], createdFiles: ['/w/new'], deletedFiles: ['/w/gone'] } } },
+      { ...user('none', [{ type: 'tool_result', tool_use_id: 'ls', content: 'ok' }]), toolUseResult: { stdout: 'ok', stderr: '', interrupted: false,
+        bashEditDiff: { files: [], moreFiles: 0, unavailable: true } } },
+    ))
+    const { entries } = await readTerminalTranscript(SESSION, config)
+    expect(entries[0]).toMatchObject({ fileChanges: [
+      { path: '/w/a', kind: 'update', diff: expect.stringContaining('+b') },
+      { path: '/w/gone', kind: 'delete', diff: expect.stringContaining('-a') },
+      { path: '/w/new', kind: 'add' },
+    ] })
+    expect(entries[1]).not.toHaveProperty('fileChanges')
   })
 
   it('只投影聊天字段，保留混合记录中的真实文本、工具结果和可用补丁', async () => {

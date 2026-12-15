@@ -10,8 +10,7 @@ import { basename } from '../lib/attachments'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress, PendingSend } from '../store/codexState'
-import { usesPersistentSideFork } from '../store/codexSideChats'
-import { canContinueQueued, isPendingBranch, type PendingThreadMode } from '../store/pendingQueue'
+import { canContinueQueued, isPendingBranch } from '../store/pendingQueue'
 import { FeedbackRow } from './FeedbackRow'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
@@ -87,8 +86,9 @@ const continueDescription = t('分支继承至最近结束的一轮。首轮仍�
 const destinationText = {
   start: { title: t('新对话开始'), description: t('从空白对话开始，用这条消息作为第一条消息。'), submit: t('在新对话发送') },
   continue: { title: t('新对话继续'), description: continueDescription, submit: t('在新对话发送') },
-  'side-continue': { title: t('侧边栏继续'), description: t('侧聊优先继承最近结束的轮次，也可带简短摘录开始。'), submit: t('在侧边栏发送') },
 }
+// 「侧边栏继续」直接发送，不弹确认框；其余去向仍需确认。
+type DestinationMode = keyof typeof destinationText
 
 export function SendQueue({
   targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default, editingId, onEdit, onSteer,
@@ -119,7 +119,7 @@ export function SendQueue({
   const steer = useCodex((state) => state.steerPendingSend)
   const insert = useCodex((state) => state.interruptPendingSend)
   const sendInNewThread = useCodex((state) => state.sendPendingInNewThread)
-  const [destination, setDestination] = useState<{ id: number; mode: PendingThreadMode } | null>(null)
+  const [destination, setDestination] = useState<{ id: number; mode: DestinationMode } | null>(null)
   const [moving, setMoving] = useState(false)
   // 选择新会话期间暂停这条消息的自动发送，关闭弹窗时恢复。
   const release = useRef<((resume?: boolean) => void) | null>(null)
@@ -244,7 +244,8 @@ export function SendQueue({
                         {threadActions.length > 0 && <MenuSeparator />}
                         {threadActions.map(({ mode, label, Icon }) => (
                           <MenuItem key={mode} icon={<Icon size={14} aria-hidden />} onSelect={() => {
-                            if (holdItem(item.id)) setDestination({ id: item.id, mode })
+                            if (mode === 'side-continue') void sendInNewThread(chat, item.id, mode)
+                            else if (holdItem(item.id)) setDestination({ id: item.id, mode })
                           }}>
                             {label}
                           </MenuItem>
@@ -267,11 +268,7 @@ export function SendQueue({
       {destination && (
         <Modal
           title={destinationText[destination.mode].title}
-          description={destination.mode === 'side-continue'
-            ? usesPersistentSideFork(agent)
-              ? `${t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。')} ${t('分支历史将保留，可在会话列表中继续。')}`
-              : `${destinationText[destination.mode].description} ${t('结束后将清除这次临时对话。')}`
-            : destinationText[destination.mode].description}
+          description={destinationText[destination.mode].description}
           onClose={closeDestination}
           onCloseAutoFocus={(event) => restoreMenuFocus(event, destination.id)}
           footer={

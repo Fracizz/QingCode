@@ -105,6 +105,11 @@ it.each([
   expect(() => parseQueue({ ...binding, action: 'replace', version: sessionId, items: [item] })).toThrow()
 })
 
+it('共享队列接受以路径开头的正文', () => {
+  const item = { text: '/server-mgmt/ccusage 新增重启', images: [] }
+  expect(parseQueue({ ...binding, action: 'replace', version: sessionId, items: [item] })).toMatchObject({ items: [item] })
+})
+
 it('摘要只报告当前会话的待发数量，绑定原轮才可代发，领取过期后不再可代发', () => {
   const queue = new TerminalChatQueue()
   const turn = '0d5f3c5e-7c3a-4a43-9d8e-0a3c2f1b9e01'

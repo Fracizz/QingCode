@@ -1,9 +1,11 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { t, translateMessage } from '@qn/codex-client'
-import { Copy, Link2, Monitor, RotateCw } from 'lucide-react'
+import { Copy, Link2, Monitor, RotateCw, Smartphone } from 'lucide-react'
 import type { HubDevice, HubPairingInfo, HubStatus } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
+import { deviceSource, formatDeviceTime } from '../lib/mobileSettings'
+import { useMobile } from '../store/mobile'
 import { ConnectionQr } from './ConnectionQr'
 import { FormField } from './FormField'
 import { HubWebSettings } from './HubWebSettings'
@@ -31,6 +33,7 @@ function traffic(bytes: number): string {
 }
 
 export function HubSettings() {
+  const phones = useMobile((state) => state.devices)
   const [status, setStatus] = useState<HubStatus | null>(null)
   const [devices, setDevices] = useState<HubDevice[]>([])
   const [code, setCode] = useState('')
@@ -54,6 +57,12 @@ export function HubSettings() {
         const next = await call('mobile.hubStatus')
         if (disposed) return
         setStatus(next)
+        if (next.endpoint) {
+          // 手机只登记在本机，Hub 不可达时也照常显示。
+          const paired = await call('mobile.devices')
+          if (disposed) return
+          useMobile.setState({ devices: paired })
+        }
         const list = next.endpoint ? await call('mobile.hubDevices') : []
         if (disposed) return
         setDevices(list)
@@ -185,8 +194,9 @@ export function HubSettings() {
               <IconButton label={t('刷新 Hub 设备')} className="h-7 w-7" disabled={busy}
                 onClick={() => setRefreshId((value) => value + 1)}><RotateCw size={14} /></IconButton>
             </div>
+            <p className="text-ui-sm text-qn-muted">{t('包含此 Hub 账号的电脑，以及与本机配对的手机。撤销手机会同时取消 Hub 和直连访问。')}</p>
             {devices.length === 0 && <EmptyState>{t('此 Hub 账号还没有注册电脑。')}</EmptyState>}
-            {devices.length > 0 && (
+            {(devices.length > 0 || phones.length > 0) && (
               <ul className="space-y-1.5">
                 {devices.map((device) => (
                   <li key={device.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-qn-inset px-3 py-2">
@@ -207,6 +217,29 @@ export function HubSettings() {
                       </div>
                     ) : <button className="qn-button-subtle text-qn-danger" type="button" disabled={busy}
                       onClick={() => setConfirmRevoke(device.id)}>{t('撤销')}</button>}
+                  </li>
+                ))}
+                {[...phones].sort((a, b) => Number(b.online) - Number(a.online) || b.lastSeenAt - a.lastSeenAt).map((phone) => (
+                  <li key={phone.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-qn-inset px-3 py-2">
+                    <Smartphone size={16} className="shrink-0 text-qn-muted" aria-hidden />
+                    <div className="min-w-0 flex-1 break-words">
+                      <div className="text-ui">{translateMessage(phone.name)}</div>
+                      <div className="text-ui-sm text-qn-muted">
+                        {t('最近在线 {seen} · {source}', { seen: formatDeviceTime(phone.lastSeenAt), source: deviceSource(phone.lastIp) })}
+                      </div>
+                    </div>
+                    <Badge tone={phone.online ? 'ok' : 'muted'}>{phone.online ? t('在线') : t('离线')}</Badge>
+                    {confirmRevoke === phone.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button className="qn-button-subtle" type="button" onClick={() => setConfirmRevoke(null)}>{t('取消')}</button>
+                        <button className="qn-button-subtle text-qn-danger" type="button" disabled={busy} onClick={() => void perform(async () => {
+                          await call('mobile.revokeDevice', { id: phone.id })
+                          useMobile.setState((state) => ({ devices: state.devices.filter((item) => item.id !== phone.id) }))
+                          setConfirmRevoke(null)
+                        })}>{t('确认撤销')}</button>
+                      </div>
+                    ) : <button className="qn-button-subtle text-qn-danger" type="button" disabled={busy}
+                      onClick={() => setConfirmRevoke(phone.id)}>{t('撤销')}</button>}
                   </li>
                 ))}
               </ul>

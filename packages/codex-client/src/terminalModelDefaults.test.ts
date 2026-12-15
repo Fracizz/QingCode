@@ -21,6 +21,15 @@ describe('terminalLaunchModel', () => {
     expect(terminalLaunchModel({ model: 'default', effort: 'high', serviceTier: null }, models)).toEqual({ effort: 'high' })
     expect(terminalLaunchModel({ model: 'bad model', effort: 'turbo', serviceTier: null }, [])).toEqual({})
   })
+
+  it('已隐藏的模型不再用来启动新会话，强度按账号默认模型核对', () => {
+    const prefs = { model: 'claude-sonnet-5-5', effort: 'high', serviceTier: null }
+    expect(terminalLaunchModel(prefs, models, ['claude-sonnet-5-5'])).toEqual({ effort: 'high' })
+    // 与主聊天相同：默认模型不支持的强度回落到它的默认强度。
+    expect(terminalLaunchModel({ ...prefs, effort: 'low' }, models, ['claude-sonnet-5-5'])).toEqual({ effort: 'medium' })
+    expect(terminalLaunchModel(prefs, [], ['claude-sonnet-5-5'])).toEqual({ effort: 'high' })
+    expect(terminalLaunchModel(prefs, models, ['opus'])).toEqual({ model: 'claude-sonnet-5-5', effort: 'high' })
+  })
 })
 
 describe('createTerminalModelTracker', () => {

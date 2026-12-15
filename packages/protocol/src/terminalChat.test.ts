@@ -1,0 +1,21 @@
+import { expect, it } from 'vitest'
+import { isTerminalDirective, isTerminalLiveText } from './terminalChat'
+
+it.each([
+  '/server-mgmt/ccusage 新增重启', '/server-mgmt/ccusage', ' /home/', '/src/a.ts:12 有问题', '/compact/foo', '// 注释', '普通 /compact',
+])('路径开头的正文不算命令：%s', (text) => {
+  expect(isTerminalDirective(text, true)).toBe(false)
+  expect(isTerminalLiveText(text, true)).toBe(true)
+})
+
+it.each([
+  '/compact', '/compact src/a', '/compact\n/src/a', '\u200b/login', '/etc', '!ls /tmp', '/apps/web:deploy', '/apps/web:deploy prod',
+])('命令、Shell 和目录级技能仍算命令：%s', (text) => {
+  expect(isTerminalDirective(text, true)).toBe(true)
+  expect(isTerminalLiveText(text, true)).toBe(false)
+})
+
+it('目标未声明支持时，路径开头的正文仍按命令处理', () => {
+  expect(isTerminalDirective('/server-mgmt/ccusage 新增重启')).toBe(true)
+  expect(isTerminalLiveText('/server-mgmt/ccusage 新增重启')).toBe(false)
+})

@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { AGENT_CAPABILITIES, isTerminalModelId, isTerminalModelLabel, isTerminalSkillName } from '@qn/protocol'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../../protocol/src/projectBridge'
-import { withoutTerminalImageMarkers, type TerminalTranscriptEntry, type TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
+import { withoutTerminalImageMarkers, type TerminalTaskEnd, type TerminalTranscriptEntry, type TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
 import { unifiedDiff } from '../agentToolDiff'
 import { imageDataUrl, isSupportedMediaType } from './userInput'
 import { unwrapPasted } from './injected'
@@ -29,6 +29,7 @@ const PAGE_IMAGE_BYTES = 4 * 1024 * 1024
 const QUICK_PAGE = { entries: 80, bytes: 256 * 1024, scanBytes: 2 * 1024 * 1024, imageBytes: 1024 * 1024 }
 const ANCHOR_BYTES = 4096
 const DIFF_CHARS = 32_768
+const MAX_COMMAND_FILES = 200
 
 type Direction = 'before' | 'after'
 type TranscriptLine = { start: number; end: number; text: string }
@@ -214,6 +215,8 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
   if (name === 'Bash' || name === 'PowerShell') {
     tool.command = clip(string(input?.command) ?? name)
     if (typeof row.cwd === 'string') tool.cwd = clip(row.cwd, 4096)
+    const description = string(input?.description)?.trim()
+    if (description) tool.description = clip(description, 500)
   }
   if (name === 'Edit' || name === 'Write' || name === 'MultiEdit' || name === 'NotebookEdit') {
     const file = string(input?.file_path) ?? string(input?.notebook_path)
@@ -275,7 +278,65 @@ function questionAnswers(details?: JsonRecord): ToolResult['answers'] {
   return pairs
 }
 
-function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolResult | undefined {
+/** 命令改动的文件由 CLI 比对工作区得出，补丁可能只覆盖其中一部分。 */
+function commandFileChanges(value: unknown): ToolResult['fileChanges'] {
+  const summary = record(value)
+  if (!summary) return
+  const paths = (list: unknown): string[] => Array.isArray(list)
+    ? list.filter((item): item is string => typeof item === 'string' && !!item && item.length <= 4096) : []
+  const created = new Set(paths(summary.createdFiles))
+  const deleted = new Set(paths(summary.deletedFiles))
+  const hunks = new Map<string, unknown>()
+  for (const item of Array.isArray(summary.files) ? summary.files : []) {
+    const file = record(item)
+    const name = string(file?.filePath)
+    if (name && name.length <= 4096) hunks.set(name, file?.hunks)
+    if (name && file?.deleted === true) deleted.add(name)
+  }
+  let remaining = DIFF_CHARS
+  const changes = [...new Set([...hunks.keys(), ...paths(summary.changedFiles)])].slice(0, MAX_COMMAND_FILES).map((name) => {
+    const diff = structuredDiff(hunks.get(name), name)
+    const fits = diff !== undefined && diff.length <= remaining
+    if (fits) remaining -= diff.length
+    return { path: name, kind: deleted.has(name) ? 'delete' as const : created.has(name) ? 'add' as const : 'update' as const,
+      ...(fits ? { diff, authoritativeDiff: true as const } : {}) }
+  })
+  return changes.length ? changes : undefined
+}
+
+const TASK_NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g
+
+/** 通知先入队，再作为用户记录或附件写入，同一任务可能出现多次。监视器的逐条事件没有状态，不算结束。 */
+function notifiedTaskEnds(text: unknown): TerminalTaskEnd[] {
+  if (typeof text !== 'string' || !text.trimStart().startsWith('<task-notification>')) return []
+  return [...text.matchAll(TASK_NOTIFICATION)].flatMap(([, body = '']) => {
+    const id = identifier(/<task-id>([^<]+)<\/task-id>/.exec(body)?.[1])
+    const status = /<status>([^<]+)<\/status>/.exec(body)?.[1]
+    if (!id || !status) return []
+    // 说明里带有命令描述，只认末尾由 CLI 写出的退出码。
+    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(body)?.[1]?.trim() ?? ''
+    const code = /(?:\(exit code (-?\d+)\)|failed with exit code (-?\d+))$/.exec(summary)
+    return [{ id, status: status === 'completed' || status === 'failed' ? status : 'stopped',
+      ...(code ? { exitCode: Number(code[1] ?? code[2]) } : {}) }]
+  })
+}
+
+/** 取出一行记录里的结束通知。TaskStop 停止的任务没有通知，只有工具回执。 */
+function taskEnds(row: JsonRecord): TerminalTaskEnd[] {
+  if (row.type === 'queue-operation') return row.operation === 'enqueue' ? notifiedTaskEnds(row.content) : []
+  if (row.type === 'attachment') return notifiedTaskEnds(record(row.attachment)?.prompt)
+  if (row.type !== 'user') return []
+  const details = record(row.toolUseResult)
+  const stopped = details?.task_type !== undefined && string(details.message)?.startsWith('Successfully stopped task')
+    ? identifier(details.task_id) : undefined
+  if (stopped) return [{ id: stopped, status: 'stopped' }]
+  return blocks(record(row.message)?.content).flatMap((block) => {
+    const item = record(block)
+    return item?.type === 'text' ? notifiedTaskEnds(item.text) : []
+  })
+}
+
+function toolResult(id: string, block: JsonRecord, details?: JsonRecord, timestamp?: unknown): ToolResult | undefined {
   const toolId = identifier(block.tool_use_id)
   if (!toolId) return
   const output = [string(details?.stdout), string(details?.stderr)]
@@ -295,6 +356,18 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord): ToolRe
   }
   if (block.is_error === true || (result.exitCode !== undefined && result.exitCode !== 0)) result.failed = true
   if (details?.interrupted === true || /^\[Tool call interrupted\]$/.test(text.trim())) result.interrupted = true
+  // CLI 只为失败命令写退出码。转入后台、退出码另有含义或被管道掩盖的失败都不能当成通过。
+  if (result.exitCode === undefined && !result.failed && !result.interrupted && typeof details?.stdout === 'string' &&
+      !details.backgroundTaskId && !details.returnCodeInterpretation && !details.hiddenRunFailure) {
+    result.exitCode = 0
+  }
+  const taskId = identifier(details?.backgroundTaskId)
+  if (taskId) {
+    const startedAt = Date.parse(string(timestamp) ?? '')
+    result.backgroundTask = { id: taskId, ...(Number.isFinite(startedAt) ? { startedAt } : {}) }
+  }
+  const fileChanges = commandFileChanges(details?.bashEditDiff)
+  if (fileChanges) result.fileChanges = fileChanges
   const file = string(details?.filePath)
   if (file && file.length <= 4096) {
     const kind = details?.type
@@ -355,9 +428,15 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   try { row = record(JSON.parse(line.text)) } catch { return [] }
   if (!row || row.isSidechain === true ||
       (row.sessionId !== undefined && string(row.sessionId)?.toLowerCase() !== sessionId.toLowerCase())) return []
+  const ends = line.text.includes('task') ? taskEnds(row) : []
+  if (ends.length) (page.taskEnds ??= []).push(...ends)
   // 运行中提交的正文会先进入 CLI 队列，此时尚无 UserPromptSubmit。历史页和子任务不参与核对。
   if (row.type === 'queue-operation') {
-    if (!backwards && row.operation === 'enqueue' && row.sessionId && !row.agentId && !row.isMeta && !row.isSynthetic) {
+    const own = !backwards && !!row.sessionId && !row.agentId && !row.isMeta && !row.isSynthetic
+    // 停止或在终端取回时，CLI 把未处理的输入整体退回输入框，之后不会再有对应的用户记录。
+    if (own && row.operation === 'popAll') page.queuePopped = 'all'
+    if (own && row.operation === 'enqueue') {
+      if (page.queuePopped) page.queuePopped = 'earlier'
       const first = page.enqueueDigest === undefined && typeof row.content === 'string'
       page.enqueueDigest = first ? promptDigest(unwrapPasted(row.content as string)) : null
       // 带图引导先逐张粘贴图片，CLI 把每张换成 `[Image #N]` 占位。序号随会话递增，只按开头的占位个数和其后的正文核对。
@@ -384,12 +463,20 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     const attachment = record(row.attachment)
     // CLI 消费本轮引导时用附件保存原文。只采纳明确来自人的正文，不使用模型收到的 rendered 提示。
     if (attachment?.type === 'queued_command' && attachment.commandMode === 'prompt' && attachment.humanTurn === true &&
-        record(attachment.origin)?.kind === 'human' && typeof attachment.prompt === 'string') {
-      const text = unwrapPasted(visibleText(attachment.prompt))
+        record(attachment.origin)?.kind === 'human') {
+      // 带图时 prompt 是内容块数组，与普通用户记录的正文、图片格式相同。
+      const prompt = typeof attachment.prompt === 'string' ? [{ type: 'text', text: attachment.prompt }]
+        : blocks(attachment.prompt).map(record).filter((block): block is JsonRecord => block !== undefined)
+      const text = prompt.flatMap((block) => block.type === 'text' && typeof block.text === 'string'
+        ? [unwrapPasted(visibleText(block.text))] : []).filter((part) => part.trim()).join('\n')
+      const imageBlocks = prompt.filter((block) => block.type === 'image')
+      const images = includeImages ? embeddedImages(imageBlocks) : undefined
       const sentAt = Date.parse(string(attachment.timestamp) ?? string(row.timestamp) ?? '')
-      if (text.trim()) return [{ id: identifier(attachment.source_uuid) ?? id, kind: 'user', text: clip(text),
+      if (text.trim() || imageBlocks.length) return [{ id: identifier(attachment.source_uuid) ?? id, kind: 'user', text: clip(text),
         promptSource: 'queued', steering: 'currentTurn', ...(Number.isFinite(sentAt) ? { sentAt } : {}),
-        ...(text.length > TERMINAL_TEXT_LIMIT ? { bodyDigest: promptDigest(text) } : {}) }]
+        ...(imageBlocks.length ? { imageCount: imageBlocks.length } : {}), ...(images ? { images } : {}),
+        ...(text.length > TERMINAL_TEXT_LIMIT
+          ? { bodyDigest: promptDigest(withoutTerminalImageMarkers(text, imageBlocks.length)) } : {}) }]
     }
     return []
   }
@@ -410,8 +497,11 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
           page.reportedFastMode = { enabled: speed === 'ON', at: Date.parse(string(row.timestamp) ?? '') || 0 }
         }
         const level = /^Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(first)?.[1]
-        if (level && (!backwards || !page.reportedEffort)) {
-          page.reportedEffort = { level, at: Date.parse(string(row.timestamp) ?? '') || 0 }
+        // `/effort status` 只报告当前档位，记下读数，不生成切换提示。自动档只采用括号里的实际档位。
+        const current = level ?? /^(?:Current effort level|Effort level): (low|medium|high|xhigh|max)(?: \(.+\))?$/u.exec(first)?.[1] ??
+          /^Effort level: auto \(currently (low|medium|high|xhigh|max)\)$/u.exec(first)?.[1]
+        if (current && (!backwards || !page.reportedEffort)) {
+          page.reportedEffort = { level: current, at: Date.parse(string(row.timestamp) ?? '') || 0 }
         }
         if (level) return [{ id, kind: 'effortSwitch', effort: level }]
         model = /^Set model to (`?)([^`]+?)\1(?: and saved as your default for new sessions)?$/u.exec(first)?.[2]
@@ -427,7 +517,7 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     const entries: TerminalTranscriptEntry[] = []
     const resultBlocks = content.filter((block) => block.type === 'tool_result')
     for (const [index, block] of resultBlocks.entries()) {
-      const result = toolResult(`${id}:result:${index}`, block, resultBlocks.length === 1 ? record(row.toolUseResult) : undefined)
+      const result = toolResult(`${id}:result:${index}`, block, resultBlocks.length === 1 ? record(row.toolUseResult) : undefined, row.timestamp)
       if (result) entries.push(result)
     }
     const interruptedMessage = identifier(row.interruptedMessageId)
@@ -489,6 +579,54 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   })
 }
 
+/** 主会话中由用户发出的提问或命令，不含工具结果、注入内容、压缩摘要和中断标记。 */
+function isPromptRow(row: JsonRecord): boolean {
+  if (row.type !== 'user' || row.isMeta === true || row.isSynthetic === true || row.isCompactSummary === true) return false
+  const origin = record(row.origin)
+  if (origin && origin.kind !== 'human') return false
+  const content = blocks(record(row.message)?.content).map(record)
+  return !content.some((block) => block?.type === 'tool_result' ||
+    (block?.type === 'text' && INTERRUPTED.test(string(block.text)?.trim() ?? '')))
+}
+
+function mainRow(text: string, sessionId: string): JsonRecord | undefined {
+  try {
+    const row = record(JSON.parse(text))
+    return row && row.isSidechain !== true && typeof row.uuid === 'string' &&
+      (row.sessionId === undefined || string(row.sessionId)?.toLowerCase() === sessionId.toLowerCase()) ? row : undefined
+  } catch { return undefined }
+}
+
+/**
+ * CLI 回退（/rewind、双击 Esc）或刚发出就撤回重发时不删除旧记录，只让新提问的 parentUuid 指回更早的一行。
+ * 正常情况下父行紧挨在前；先遇到另一条提问才遇到父行，说明两者之间的内容已不在当前对话里。
+ * 返回父行末尾的位置（回到开头时为 0），找不到父行时不猜测。
+ */
+async function rewindTarget(file: FileHandle, line: TranscriptLine, sessionId: string): Promise<number | undefined> {
+  if (!line.text.includes('"user"') || !line.text.includes('"parentUuid"')) return
+  const row = mainRow(line.text, sessionId)
+  if (!row || !isPromptRow(row) || (row.parentUuid !== null && typeof row.parentUuid !== 'string')) return
+  const parent = row.parentUuid
+  let replaced = false
+  for await (const previous of transcriptLines(file, line.start, line.start, true)) {
+    // 确认有提问被替换后只需找到父行，不必逐行解析。
+    if (replaced && (parent === null || !previous.text.includes(parent))) continue
+    const earlier = mainRow(previous.text, sessionId)
+    if (!earlier) continue
+    if (earlier.uuid === parent) return replaced ? previous.end : undefined
+    replaced ||= isPromptRow(earlier)
+  }
+  return replaced && parent === null ? 0 : undefined
+}
+
+/** 被替换部分的首条可见记录。客户端据此撤下已加载的旧内容。 */
+async function firstEntryId(file: FileHandle, offset: number, size: number, sessionId: string): Promise<string | undefined> {
+  for await (const line of transcriptLines(file, offset, size, false)) {
+    const entry = lineEntries(line, sessionId, { entries: [] }, false, false)[0]
+    if (entry) return entry.id
+  }
+}
+
 async function readPage(
   file: FileHandle, identity: string, sessionId: string, stats: TranscriptBounds, includeImages: boolean, direction?: Direction, cursor?: Cursor,
   quick = false,
@@ -506,40 +644,70 @@ async function readPage(
   let newest: Position = { offset: backwards ? 0 : start }
   let atEnd = true
   let index = cursor?.index
-  for await (const line of transcriptLines(file, start, stats.size, backwards)) {
-    const entries = lineEntries(line, sessionId, page, backwards, includeImages)
-    const row: TerminalTranscriptEntry[] = []
-    // 一行可能包含多个内容块。到达分页上限时保留行内位置。
-    const first = backwards ? 0 : index ?? 0
-    const last = backwards ? index ?? entries.length : entries.length
-    let next = backwards ? last : first
-    index = undefined
-    while (backwards ? next > first : next < last) {
-      const entry = entries[backwards ? next - 1 : next]!
-      const images = entry.kind === 'user' ? entry.images : undefined
-      const payload = images?.reduce((sum, url) => sum + url.length, 0) ?? 0
-      const size = Buffer.byteLength(JSON.stringify(images ? { ...entry, images: undefined } : entry)) + 1
-      // 每页至少带一条，单条超过快速页的限额时也能前进。
-      if (count === limit.entries || (count > 0 && (bytes + size > limit.bytes || imageBytes + payload > imageLimit))) break
-      imageBytes += payload
-      row.push(entry)
-      count++
-      bytes += size
-      next += backwards ? -1 : 1
-    }
-    if (row.length) rows.push(backwards ? row.reverse() : row)
-    if (backwards) {
-      oldest = next === first ? { offset: line.start } : { offset: line.end, index: next }
-      if (line.end > newest.offset) newest = { offset: line.end }
-    } else {
-      newest = next === last ? { offset: line.end } : { offset: line.start, ...(next > 0 ? { index: next } : {}) }
-    }
-    if (next !== (backwards ? first : last) || count === limit.entries ||
-        (backwards ? start - oldest.offset : newest.offset - start) >= limit.scanBytes) {
-      atEnd = backwards || newest.offset === stats.size
-      break
+  const starts: number[] = []
+  // 逆读时跳过的已回退内容不计入扫描上限。
+  let skipped = 0
+  let rewound: number | undefined
+  let position: number | undefined = start
+  while (position !== undefined) {
+    const from: number = position
+    position = undefined
+    for await (const line of transcriptLines(file, from, stats.size, backwards)) {
+      const entries = lineEntries(line, sessionId, page, backwards, includeImages)
+      const row: TerminalTranscriptEntry[] = []
+      // 一行可能包含多个内容块。到达分页上限时保留行内位置。
+      const first = backwards ? 0 : index ?? 0
+      const last = backwards ? index ?? entries.length : entries.length
+      let next = backwards ? last : first
+      index = undefined
+      while (backwards ? next > first : next < last) {
+        const entry = entries[backwards ? next - 1 : next]!
+        const images = entry.kind === 'user' ? entry.images : undefined
+        const payload = images?.reduce((sum, url) => sum + url.length, 0) ?? 0
+        const size = Buffer.byteLength(JSON.stringify(images ? { ...entry, images: undefined } : entry)) + 1
+        // 每页至少带一条，单条超过快速页的限额时也能前进。
+        if (count === limit.entries || (count > 0 && (bytes + size > limit.bytes || imageBytes + payload > imageLimit))) break
+        imageBytes += payload
+        row.push(entry)
+        count++
+        bytes += size
+        next += backwards ? -1 : 1
+      }
+      const target = next === (backwards ? first : last) ? await rewindTarget(file, line, sessionId) : undefined
+      if (target !== undefined && !backwards) {
+        // 本页已收集的旧分支直接丢弃，更早的由客户端按首条记录撤下。
+        while (starts.length && starts.at(-1)! >= target) {
+          starts.pop()
+          rows.pop()
+        }
+        if (target < start) rewound = Math.min(rewound ?? target, target)
+      }
+      if (row.length) {
+        rows.push(backwards ? row.reverse() : row)
+        starts.push(line.start)
+      }
+      if (backwards) {
+        oldest = next === first ? { offset: line.start } : { offset: line.end, index: next }
+        if (line.end > newest.offset) newest = { offset: line.end }
+        if (target !== undefined) {
+          skipped += line.start - target
+          oldest = { offset: target }
+        }
+      } else {
+        newest = next === last ? { offset: line.end } : { offset: line.start, ...(next > 0 ? { index: next } : {}) }
+      }
+      if (next !== (backwards ? first : last) || count === limit.entries ||
+          (backwards ? start - oldest.offset - skipped : newest.offset - start) >= limit.scanBytes) {
+        atEnd = backwards || newest.offset === stats.size
+        break
+      }
+      if (backwards && target !== undefined) {
+        position = target
+        break
+      }
     }
   }
+  if (rewound !== undefined) page.rewindFrom = await firstEntryId(file, rewound, start, sessionId)
   page.entries = (backwards ? rows.reverse() : rows).flat()
   if (direction === 'before') {
     delete page.tokenUsage
@@ -558,10 +726,15 @@ async function readPage(
 async function withTranscript<T>(
   sessionId: string, configDir: string | undefined,
   read: (handle: FileHandle, stats: Stats, identity: string, config: string, file: string) => Promise<T>,
+  observed?: string,
 ): Promise<T | undefined> {
   if (typeof sessionId !== 'string' || sessionId.length !== 36 || !isClaudeSessionId(sessionId)) return
   const config = path.resolve(configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'))
-  const file = await transcripts.resolve(sessionId, config)
+  // Hook 上报的路径只取项目目录名，在本配置目录下重组后再核对；文件不存在时按官方布局查找。
+  // `/cd` 后同一会话可能在两个项目目录里都有文件，此时只有上报路径能确定当前写的是哪一个。
+  const hinted = observed && path.basename(observed).toLowerCase() === `${sessionId.toLowerCase()}.jsonl`
+    ? path.join(config, 'projects', path.basename(path.dirname(observed)), `${sessionId}.jsonl`) : undefined
+  const file = await transcripts.resolve(sessionId, config, hinted)
   if (!file) return
   try {
     const expected = await transcriptStat(config, file, sessionId)
@@ -594,7 +767,7 @@ export function captureTerminalForkTranscript(sessionId: string, configDir?: str
 export async function readTerminalTranscript(
   sessionId: string, configDir?: string,
   cursor?: { before?: string; after?: string; subagentCursor?: string; includeImages?: true; quick?: true },
-  onResolved?: (file: string, subagentsDir?: string) => void, fork?: TerminalForkTranscript,
+  onResolved?: (file: string, subagentsDir?: string) => void, fork?: TerminalForkTranscript, observed?: string,
 ): Promise<TranscriptPage> {
   const sourceId = fork?.sessionId ?? sessionId
   const result = await withTranscript(sourceId, configDir, async (handle, stats, identity, config, file) => {
@@ -635,7 +808,7 @@ export async function readTerminalTranscript(
     }
     return { page: direction && !position ? { ...page, reset: true } : page,
       file: !fork && direction !== 'before' ? file : undefined, children: children?.directory }
-  })
+  }, fork ? undefined : observed)
   if (!result) return unavailable()
   if (result.file) onResolved?.(result.file, result.children)
   return result.page

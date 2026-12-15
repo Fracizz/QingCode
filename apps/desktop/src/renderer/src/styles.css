@@ -52,6 +52,11 @@
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;
+  /* 文件树的 Git 状态文字。混入正文色，选中行在三套主题下仍有 4.5:1。 */
+  --color-qn-git-accent: color-mix(in srgb, var(--color-qn-accent) 70%, var(--color-qn-text));
+  --color-qn-git-ok: color-mix(in srgb, var(--color-qn-ok) 70%, var(--color-qn-text));
+  --color-qn-git-warn: color-mix(in srgb, var(--color-qn-warn) 70%, var(--color-qn-text));
+  --color-qn-git-danger: color-mix(in srgb, var(--color-qn-danger) 65%, var(--color-qn-text));
   --color-qn-danger-button: #bb2b32;
   --color-qn-danger-button-text: #ffffff;
   --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);

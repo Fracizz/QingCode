@@ -338,7 +338,7 @@ export class MobileRpc {
       const error = toWireError(err)
       recoveryError = error.code
       const status = error.code === 'invalid_params' ? 400 : error.code === 'not_found' ? 404 : error.code === 'access_mode_changed' ? 409
-        : ['queue_session_changed', 'operation_unknown', 'operation_conflict'].includes(error.code) ? 409
+        : ['queue_session_changed', 'operation_unknown', 'operation_conflict', 'term_input_rejected'].includes(error.code) ? 409
         : error.code === 'operation_revoked' ? 401
         : ['access_settings_unavailable', 'operation_storage_unavailable'].includes(error.code) ? 503
         : error.code === 'forbidden' || error.code === 'permission' || error.code === 'terminal_disabled' ? 403 : 502

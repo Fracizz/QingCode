@@ -96,7 +96,9 @@ export type ItemView =
     }
   | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
-  | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string }
+  | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
+    /** 命令执行期间改动的文件，仅 Claude 终端记录提供。 */
+    fileChanges?: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[] }
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
   | SubagentItemView
   | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }

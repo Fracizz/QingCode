@@ -177,7 +177,8 @@ export class MobileService {
   devices(): Promise<MobileDevice[]> {
     return this.enqueue(async () => {
       this.assertReady()
-      return this.deviceStore.list()
+      const devices = await this.deviceStore.list()
+      return devices.map((device) => ({ ...device, online: this.gateway.isDeviceOnline(device.id) }))
     })
   }
 

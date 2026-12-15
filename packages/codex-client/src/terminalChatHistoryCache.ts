@@ -1,9 +1,10 @@
-import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import type { TerminalTaskEnd, TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import type { ConfirmedTerminalSteer, TerminalChatState } from './terminalChat'
+import { terminalBackgroundTasks } from './terminalBackgroundTasks'
 import { terminalHistory } from './terminalHistory'
 import { terminalTranscriptItems } from './terminalTranscript'
 
-type HistoryView = Pick<TerminalChatState, 'items' | 'history' | 'subagents' | 'tokenUsage'>
+type HistoryView = Pick<TerminalChatState, 'items' | 'history' | 'subagents' | 'backgroundTasks' | 'tokenUsage'>
 
 /** 向前补读的一页：条数，以及读取比它更早记录的游标。 */
 export type TerminalChatHistoryPage = { count: number; before?: string }
@@ -19,6 +20,8 @@ export type TerminalChatHistorySnapshot = {
   after?: string
   subagentCursor?: string
   confirmedSteers: ConfirmedTerminalSteer[]
+  /** 已收到的后台任务结束通知，翻到更早的启动记录时据此判断是否仍在运行。 */
+  taskEnds?: readonly TerminalTaskEnd[]
   view: HistoryView
 }
 
@@ -68,7 +71,8 @@ export function fitTerminalChatHistory(snapshot: TerminalChatHistorySnapshot):
     chars,
     snapshot: {
       ...snapshot, entries: kept, earlierPages, before: earlierPages[0]?.before ?? snapshot.baseBefore,
-      view: { ...view, items: terminalTranscriptItems(kept, view.subagents), history: terminalHistory(kept) },
+      view: { ...view, items: terminalTranscriptItems(kept, view.subagents, snapshot.taskEnds),
+        backgroundTasks: terminalBackgroundTasks(kept, snapshot.taskEnds ?? []), history: terminalHistory(kept) },
     },
   }
 }
@@ -77,7 +81,8 @@ export function rememberTerminalChatHistory(key: string, snapshot: TerminalChatH
   const previous = snapshots.get(key)
   if (previous && previous.version > snapshot.version) return
   const unchanged = previous && previous.entries === snapshot.entries && previous.view.subagents === snapshot.view.subagents &&
-    previous.confirmedSteers === snapshot.confirmedSteers && previous.earlierPages === snapshot.earlierPages
+    previous.confirmedSteers === snapshot.confirmedSteers && previous.earlierPages === snapshot.earlierPages &&
+    previous.taskEnds === snapshot.taskEnds
   const fitted = unchanged ? { snapshot, chars: previous.chars } : fitTerminalChatHistory(snapshot)
   if (previous) totalChars -= previous.chars
   snapshots.delete(key)

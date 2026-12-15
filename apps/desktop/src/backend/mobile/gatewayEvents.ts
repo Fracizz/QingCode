@@ -157,6 +157,10 @@ export class MobileEventStreams {
     return client ? AbortSignal.any([client.replyLifetime.signal]) : AbortSignal.abort()
   }
 
+  isConnected(deviceId: string): boolean {
+    return [...this.eventClients].some((client) => client.deviceId === deviceId)
+  }
+
   closeDevice(deviceId: string): void {
     for (const client of [...this.eventClients]) {
       if (client.deviceId === deviceId) this.closeClient(client)

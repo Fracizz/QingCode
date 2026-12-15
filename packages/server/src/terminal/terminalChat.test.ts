@@ -126,6 +126,49 @@ describe('Claude 会话级思考强度', () => {
     expect(chat.currentEffort(old)).toBeUndefined()
     if (!chat.ended) expect(chat.currentEffort({ level: 'high', at: Date.now() })).toBe('high')
   })
+
+  // 2.1.347 实际输出：标记画在输入框上方，前后是光标移动和颜色序列，随后可能被额度提示占位。
+  const badge = (level: string) => `\x1b[102X\x1b[37m\x1b[2m\x1b[102C${level === 'xhigh' ? '◉' : '●'} ${level} · /effort\x1b[m  \x1b[37m\r\n`
+
+  it.each(['标记先到', 'SessionStart 先到'])('启动画面的档位标记记为本次启动的档位（%s），分块到达也能识别', (order) => {
+    const chat = new ClaudeTerminalChat()
+    const sessionId = 'main'
+    if (order === 'SessionStart 先到') chat.hook({ name: 'SessionStart', sessionId, model: 'claude-opus-5' })
+    const text = 'Opus 5 · Claude Max\r\n' + badge('xhigh') + '─'.repeat(20)
+    chat.output(text.slice(0, 40))
+    chat.output(text.slice(40))
+    if (order === '标记先到') chat.hook({ name: 'SessionStart', sessionId, model: 'claude-opus-5' })
+    expect(chat.currentEffort()).toBe('xhigh')
+    // 提示语占位或客户端稍后才读取，都沿用已识别的档位。
+    chat.output('\x1b[57CYou\'ve used 92% of your weekly limit\r\n')
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    chat.hook({ name: 'Stop', sessionId })
+    expect(chat.currentEffort()).toBe('xhigh')
+  })
+
+  it.each(['聊天输入', '接管', '提交', '切换会话'])('%s后不再把输出当成启动标记', (reason) => {
+    const chat = new ClaudeTerminalChat()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    chat.hook({ name: 'SessionStart', sessionId })
+    if (reason === '聊天输入') {
+      chat.input(parseChatInput({ termId: 'term-1', sessionId, action: 'paste', text: '你好', sendId: 'owner', revision: chat.revision }),
+        { source: 'hook', state: 'idle' }, () => {})
+    }
+    if (reason === '接管') chat.takeOver()
+    if (reason === '提交') chat.hook({ name: 'UserPromptSubmit', sessionId })
+    if (reason === '切换会话') chat.hook({ name: 'SessionStart', sessionId: 'next' })
+    const revision = chat.effortRevision
+    chat.output('● Here is the badge text:\r\n' + badge('high'))
+    expect(chat.effortRevision).toBe(revision)
+    expect(chat.currentEffort()).toBeUndefined()
+  })
+
+  it('正文中的同样文字不算标记', () => {
+    const chat = new ClaudeTerminalChat()
+    chat.hook({ name: 'SessionStart', sessionId: 'main' })
+    chat.output('  说明：● high · /effort 表示当前档位\r\n')
+    expect(chat.currentEffort()).toBeUndefined()
+  })
 })
 
 describe('Claude 命令面板输入保护', () => {
@@ -448,4 +491,101 @@ it('临时提问被接管或遇到其他菜单时禁止关闭', () => {
   chat.output('▔▔▔▔ /btw 问题 esc to close')
   chat.takeOver()
   expect(() => send('cancelPicker')).toThrow()
+})
+
+describe('聊天提交回执与输入归属', () => {
+  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+  function ready() {
+    vi.useFakeTimers()
+    const chat = new ClaudeTerminalChat(undefined, false, true)
+    chat.hook({ name: 'SessionStart', sessionId })
+    const send = (action: TerminalChatInputParams['action'], patch: Partial<TerminalChatInputParams> = {},
+      status: TermAgentStatus = { source: 'hook', state: 'idle' }, revision = chat.revision) => chat.input(parseChatInput({
+      termId: 'term-1', sessionId, action, sendId: 'mine', revision, ...patch,
+    }), status, () => {})
+    return { chat, send }
+  }
+
+  it.each([
+    ['子任务审批', { name: 'PermissionRequest', sessionId, agentId: 'task' }],
+    ['空闲通知', { name: 'Notification', sessionId, notificationType: 'idle_prompt' }],
+    ['上一轮迟到的 Stop', { name: 'Stop', sessionId }],
+  ] as const)('回车写出后 %s 先到，不吞掉本次提交的回执', (_, event) => {
+    const { chat, send } = ready()
+    send('paste', { text: '继续' })
+    send('submit')
+    chat.hook(event)
+    expect(chat.acceptsNewInput).toBe(false)
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    expect(chat.submitted).toBe('mine')
+  })
+
+  it.each(['SessionStart', 'UserPromptSubmit'] as const)('结束原因不明但 CLI 仍在运行时，收到 %s 后恢复聊天，进程退出后不恢复', (name) => {
+    const { chat, send } = ready()
+    chat.hook({ name: 'SessionEnd', sessionId, reason: 'other' })
+    expect(() => send('paste', { text: '继续' })).toThrow()
+    chat.hook({ name, sessionId })
+    expect(chat).toMatchObject({ ended: false, confirmed: sessionId })
+    expect(() => send('paste', { text: '继续' })).not.toThrow()
+    chat.exit()
+    chat.hook({ name, sessionId })
+    expect(chat.ended).toBe(true)
+  })
+
+  it('会话切换或用户在终端接管时作废待确认的提交', () => {
+    const { chat, send } = ready()
+    send('paste', { text: '继续' })
+    send('submit')
+    chat.takeOver('x')
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    expect(chat.submitted).toBeUndefined()
+  })
+
+  it('CLI 没收下回车或粘贴后断线时，待确认的提交和输入归属到期释放', () => {
+    const { chat, send } = ready()
+    send('paste', { text: '结尾是反斜杠\\' })
+    send('submit')
+    vi.advanceTimersByTime(19_000)
+    chat.releaseStale()
+    expect(chat.acceptsNewInput).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    const before = chat.revision
+    chat.releaseStale()
+    expect(chat.acceptsNewInput).toBe(true)
+    expect(chat.revision).not.toBe(before)
+
+    send('paste', { text: '另一端粘贴后断线' })
+    expect(chat.acceptsNewInput).toBe(false)
+    vi.advanceTimersByTime(30_000)
+    chat.releaseStale()
+    expect(chat.acceptsNewInput).toBe(true)
+    expect(() => send('submit')).toThrow()
+  })
+
+  it('同一轮的工具调用不换输入版本，停止不受刚换过的版本影响', () => {
+    const { chat, send } = ready()
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    const working = { source: 'hook', state: 'working' } as const
+    const revision = chat.revision
+    chat.hook({ name: 'PreToolUse', sessionId, toolName: 'Bash' })
+    chat.hook({ name: 'PostToolUse', sessionId, toolName: 'Bash' })
+    chat.hook({ name: 'Notification', sessionId, notificationType: 'idle_prompt' })
+    expect(chat.revision).toBe(revision)
+    chat.hook({ name: 'PermissionRequest', sessionId, toolName: 'Bash' })
+    expect(chat.revision).not.toBe(revision)
+    expect(() => send('stop', {}, working, revision)).not.toThrow()
+    expect(() => send('paste', { text: '旧版本' }, { source: 'hook', state: 'idle' }, revision)).toThrow()
+  })
+
+  it('在终端打普通文字不清空已知档位，斜杠命令和组合键才失效', () => {
+    const { chat } = ready()
+    expect(chat.currentEffort({ level: 'high', at: Date.now() })).toBe('high')
+    chat.takeOver('继续\r')
+    expect(chat.currentEffort()).toBe('high')
+    chat.takeOver('/')
+    expect(chat.currentEffort()).toBeUndefined()
+    expect(chat.currentEffort({ level: 'low', at: Date.now() })).toBe('low')
+    chat.takeOver('\x1bp')
+    expect(chat.currentEffort()).toBeUndefined()
+  })
 })

@@ -39,7 +39,7 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   const [menu, setMenu] = useState(false)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const parsed = splitUserText(item.text, item.skills)
+  const parsed = splitUserText(item.text, item.skills, item.images?.length)
   const timestamp = formatSentTime(item.sentAt)
   const body = userMessageDraft(parsed)
   const files = userFileReferences(item, parsed)

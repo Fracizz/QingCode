@@ -1,4 +1,6 @@
 type TranscriptChange = { path: string; kind: 'add' | 'update'; diff?: string; authoritativeDiff?: true }
+/** 命令改动的文件，由 CLI 在命令结束后统计。 */
+type TranscriptFileChange = { path: string; kind: 'add' | 'update' | 'delete'; diff?: string; authoritativeDiff?: true }
 
 /** CLI 有时把实际图片的编号也写进正文；最多剥离与真实图片数相符的一组前缀。 */
 export function withoutTerminalImageMarkers(body: string, images: number): string {
@@ -26,6 +28,8 @@ export type TerminalTranscriptEntry = { id: string } & (
   | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string; completedAtMs?: number }
   | {
       kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange
+      /** 模型给命令写的简短说明。 */
+      description?: string
       /** TodoWrite 的完整清单，供聊天视图显示任务进度。 */
       todos?: { step: string; status: 'pending' | 'inProgress' | 'completed' }[]
     }
@@ -40,6 +44,9 @@ export type TerminalTranscriptEntry = { id: string } & (
       answers?: { question: string; answer: string }[]
       exitCode?: number
       change?: TranscriptChange
+      fileChanges?: TranscriptFileChange[]
+      /** 命令已转入后台，结束情况由 taskEnds 另行通知。 */
+      backgroundTask?: { id: string; startedAt?: number }
     }
   | { kind: 'modelSwitch'; model: string }
   | { kind: 'effortSwitch'; effort: string }
@@ -67,7 +74,12 @@ export type TerminalSubagent = {
   }[]
 }
 
+/** 后台任务的结束通知。没有退出码时不能推断命令成功。 */
+export type TerminalTaskEnd = { id: string; status: 'completed' | 'failed' | 'stopped'; exitCode?: number }
+
 export type TerminalTranscriptPage = {
+  /** 本页范围内的后台任务结束通知，可能重复，不进入聊天记录。 */
+  taskEnds?: TerminalTaskEnd[]
   /** 快照无读数或压缩后为 null。无变化的增量和旧服务省略此字段。 */
   tokenUsage?: {
     last: { totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number }
@@ -80,6 +92,13 @@ export type TerminalTranscriptPage = {
   enqueueImages?: number
   /** 去掉开头图片占位后的正文摘要；只有图片时为 null。与 enqueueImages 同时出现。 */
   enqueueTextDigest?: string | null
+  /**
+   * 增量页中 CLI 把尚未处理的排队输入整体退回输入框（停止或用户取回）。
+   * all：本页最后一次入队也已退回；earlier：退回之后又有新的入队。
+   */
+  queuePopped?: 'all' | 'earlier'
+  /** 增量页中出现回退或撤回后重发：从这条已加载的记录起（含）到本页之前的内容已不在当前对话里。 */
+  rewindFrom?: string
   /** after 尚未读到文件尾，或末尾有未完成的行，不能作为投递核对起点。 */
   incompleteTail?: true
   /** 子任务独立于主会话向前推进。版本相同时省略快照，变化时整组替换。 */

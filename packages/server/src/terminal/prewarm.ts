@@ -223,6 +223,31 @@ export function isTrustPrompt(plain: string): boolean {
   return text.includes('trustthisfolder') || text.includes('trustthefilesinthisfolder')
 }
 
+/** 信任菜单最多按几次「下」去找「是」；超出说明菜单不认识，停止代答。 */
+export const ROAMING_TRUST_MAX_MOVES = 3
+const KEY_DOWN = '\x1b[B'
+
+/**
+ * 专用空目录信任菜单的下一步按键：光标在「是」时回车，在「否」时先下移。
+ * 旧版 CLI 默认选中「1. Yes, proceed」；2.1.347 起默认选中「No, exit」，直接回车会退出 CLI。
+ * 认不出当前选项时返回 null，不代答。
+ */
+export function roamingTrustKey(plain: string): '\r' | typeof KEY_DOWN | null {
+  if (!isTrustPrompt(plain)) return null
+  const index = plain.lastIndexOf('❯')
+  if (index < 0) return null
+  const choice = compact(plain.slice(index + 1))
+  if (/^(?:\d+\.)?yes/.test(choice)) return '\r'
+  if (/^(?:\d+\.)?no/.test(choice)) return KEY_DOWN
+  return null
+}
+
+/** `/cd` 切到未信任目录时 CLI 先询问是否信任；这是用户项目的信任，不代答，立即放弃领取。 */
+export function isMoveTrustPrompt(plain: string): boolean {
+  const text = compact(plain)
+  return text.includes('isthisadirectoryyoucreatedoroneyoutrust') || text.includes('yes,movehere')
+}
+
 /** 登录、升级等需要用户处理的提示：遇到就不领取，也不代答。 */
 export function needsUser(plain: string): boolean {
   const text = compact(plain)

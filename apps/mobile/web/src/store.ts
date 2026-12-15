@@ -3194,7 +3194,8 @@ export const useApp = create<AppState>((set, get, api) => {
       const sessionId = sessionKey(targetId, 'claude')
       const active = state.activeId === desktopId
       const table = active ? state.modelPrefs : (desktopModelPrefs[desktopId] ?? {})
-      return terminalLaunchModel(prefsFor(table, 'claude', sessionId, null), active ? state.models[sessionId]?.models ?? [] : [])
+      return terminalLaunchModel(prefsFor(table, 'claude', sessionId, null), active ? state.models[sessionId]?.models ?? [] : [],
+        active ? state.agentSettings?.hiddenModels?.claude : undefined)
     },
 
     rememberTerminalModel: (desktopId, targetId, patch) => {

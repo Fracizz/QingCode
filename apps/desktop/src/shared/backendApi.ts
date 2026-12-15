@@ -185,6 +185,8 @@ export type MobileDevice = {
   pairedAt: number
   lastSeenAt: number
   lastIp: string
+  /** 当前持有事件流。来源仍看 lastIp，经 Hub 时为 hub。 */
+  online: boolean
 }
 export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }

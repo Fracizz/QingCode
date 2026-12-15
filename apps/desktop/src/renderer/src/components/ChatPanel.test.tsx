@@ -428,6 +428,14 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
     await act(() => cardButton('pnpm check').click())
     expect(document.body.querySelector('[aria-label="命令输出"]')?.textContent).toContain('验证命令输出')
 
+    await act(() => document.body.querySelector<HTMLElement>('[aria-label="命令输出"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(() => cardButton('本轮交付').click())
+    expect(cardButton('本轮交付').getAttribute('aria-expanded')).toBe('false')
+    expect(card()?.textContent).toBe('本轮交付2 项待处理')
+    await act(() => cardButton('本轮交付').click())
+    expect(card()?.textContent).toContain('文件改动 · 1')
+    await act(() => cardButton('pnpm check').click())
+
     const area = card()?.parentElement
     await act(() => {
       width = 1200
@@ -2206,8 +2214,8 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
       })
     }
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
-    // 占位保留在正文里，并追加附图编号，模型才能知道用户指的是哪张图。
-    const body = '看 [image.png] 图 [其他.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]'
+    // 占位还原为全名保留在正文里；只有一张图时引用没有歧义，不追加附图编号。
+    const body = '看 [image.png] 图 [其他.png]'
     expect(send).toHaveBeenCalledExactlyOnceWith(source === 'paste' ? '' : body, expect.objectContaining({
       input: source === 'paste' ? [image, secondImage] : [{ type: 'text', text: body, text_elements: [] }, image],
     }))

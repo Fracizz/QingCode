@@ -7,7 +7,7 @@ import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/featu
 import { Composer } from './Composer'
 import {
   isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, cachedTerminalChatState, createTerminalChat,
-  inputHistory, splitDraftQuotes, isTerminalLiveText,
+  inputHistory, splitDraftQuotes, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
@@ -203,7 +203,9 @@ export function TerminalChat({
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   const message = joinDraftQuotes(draft.annotations ?? [], draft.text, [])
-  const slashDraft = message.trimStart().startsWith('/') && !draft.images.length
+  // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
+  const directive = isTerminalDirective(message, state?.pathMessages)
+  const slashDraft = directive && message.trimStart().startsWith('/') && !draft.images.length
   // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
   const revisionSlash = useRevisionSlashDraft(revisionScope)
   const loadSkills = visible && ready && (slashDraft || revisionSlash) && !state?.sending
@@ -212,19 +214,19 @@ export function TerminalChat({
   }, [loadSkills, desktopId, id, targetId, termId, sessionId, info.agentCwd, readScreen])
   const command = !draft.images.length && (isTerminalComposerCommand(message.trim(), state) ||
     isTerminalChatSkill(message, state?.skills))
-  const unsupportedCommand = !command && /^[!/]/u.test(message.trimStart())
+  const unsupportedCommand = !command && directive
   const canResume = !draft.images.length && state?.resumeText === message
   const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || (state?.canStashPrompt && !command)) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
   const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queueUnverified &&
-    !state.sending && !action && !uploading && !composing && isQueueMessage(message, imagePaths))
+    !state.sending && !action && !uploading && !composing && isQueueMessage(message, imagePaths, !!state.pathMessages))
 
-  const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message)
+  const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message, state?.pathMessages)
   const canSteer = liveText && !!state?.canSteer
   const canInsert = liveText && !!state?.canInsert
   const hasDraft = Boolean(message.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
-  const queueBlockedHint = !hasDraft ? undefined : /^[\s\p{Cf}]*[!/]/u.test(message)
+  const queueBlockedHint = !hasDraft ? undefined : directive
     ? t('命令需等本轮结束后发送。')
     : !state?.canQueue ? t('当前终端无法排队，请等本轮结束后发送。') : undefined
 
@@ -233,7 +235,7 @@ export function TerminalChat({
     const { body } = splitDraftQuotes(draft.text, [])
     const text = body.replace(/@"[^"\n]+"|@\S+/gu, (mention) =>
       mention.includes('/.qingcode/terminal-paste/') ? '' : mention).trimEnd()
-    if (!/^[!/]/u.test(text.trimStart())) inputHistory.record(historyScope, text, [])
+    if (!isTerminalDirective(text, state?.pathMessages)) inputHistory.record(historyScope, text, [])
   }
 
   async function sendDuringTurn(mode: 'queue' | 'steer' | 'insert') {

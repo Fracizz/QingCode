@@ -58,11 +58,13 @@ describe('parseLayoutPrefs', () => {
       sidebarWidth: SIDEBAR_MAX_WIDTH,
       sidebarCollapsed: true,
       chatWidth: 'default',
+      turnDeliveryCollapsed: false,
     })
   })
 
   it('读取已保存的宽屏偏好', () => {
     expect(parseLayoutPrefs('{"chatWidth":"wide"}')).toEqual({ ...DEFAULT_LAYOUT, chatWidth: 'wide' })
+    expect(parseLayoutPrefs('{"turnDeliveryCollapsed":true}')).toEqual({ ...DEFAULT_LAYOUT, turnDeliveryCollapsed: true })
   })
 
   it('字段类型不对时逐项回落', () => {

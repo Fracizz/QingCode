@@ -6,6 +6,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
+import { useUi } from '../../store/ui'
 import * as backend from '../../lib/backend'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
@@ -508,6 +509,17 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.send).toHaveBeenLastCalledWith('/qn-package all', undefined, expect.any(Function))
     expect(input().value).toBe('')
     expect(useCodex.getState().notice).toBe(noticeBeforeSkill)
+    // 以路径开头的正文是普通消息。旧目标仍提示到终端输入。
+    const pathText = '/server-mgmt/ccusage 新增重启'
+    await act(() => chat.state?.({ ...state, pathMessages: false }))
+    await typeSlash(pathText)
+    expect(host.textContent).toContain('请在终端中输入命令。')
+    expect(button('发送').disabled).toBe(true)
+    await act(() => chat.state?.({ ...state, pathMessages: true }))
+    expect(host.textContent).not.toContain('请在终端中输入命令。')
+    await press('发送')
+    expect(chat.send).toHaveBeenLastCalledWith(pathText, undefined, expect.any(Function))
+    expect(input().value).toBe('')
     await act(() => {
       useModels.setState({ lists: {
         'claude:host': { loading: false, error: null, models: toModelOptions([
@@ -1657,6 +1669,93 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变窄后子代理入口回到顶栏', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const observers = new Map<Element, () => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly update: () => void) {}
+    observe(element: Element) { observers.set(element, this.update) }
+    unobserve(element: Element) { observers.delete(element) }
+    disconnect() {
+      for (const [element, update] of observers) if (update === this.update) observers.delete(element)
+    }
+  })
+  let width = 1600
+  const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+  const clientHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
+  const ui = useUi.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'delivery', cwd: '/work', shell: 'claude', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'delivery' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [
+      { kind: 'user', id: 'ask', text: '修复并验证' },
+      { kind: 'fileChange', id: 'edit', status: 'completed', changes: [{ path: '/work/src/a.ts', kind: 'update', diff: '+a' }] },
+      { kind: 'command', id: 'test', command: 'pnpm test', output: '', status: 'failed', exitCode: 1 },
+    ],
+    subagents: [{ id: 'child', toolId: 'task', name: '检查构建', description: '检查构建', status: 'working', activity: [] }],
+    backgroundTasks: [{ id: 'dev', type: 'local_bash', description: '启动开发服务', startedAt: 2 },
+      { id: 'stale', type: 'local_bash', description: '上个进程的任务', startedAt: 0 }],
+    loading: false, hasEarlier: false, sending: false, working: false, blocked: true, writable: false, error: null, notice: null,
+    decision: { revision: 'pending', kind: 'question', singleChoice: true, title: '确认范围', detail: '如何验证？',
+      options: [{ label: '先看测试', value: 'first' }] },
+  }
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), dispose: vi.fn() }))
+  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const cardButton = (label: string) => [...card()!.querySelectorAll('button')].find((button) => button.textContent?.includes(label))!
+  const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
+  const onShowTerminal = vi.fn()
+  const pane = (compact: boolean) => act(() => root.render(<TooltipProvider>
+    <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="delivery" projectCwd={info.cwd} compact={compact}
+      visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={onShowTerminal} />
+  </TooltipProvider>))
+  try {
+    useUi.setState({ chatWidth: 'default', turnDeliveryCollapsed: false })
+    await pane(false)
+    expect(card()?.textContent).toContain('文件改动 · 1')
+    expect(cardButton('pnpm test').textContent).toContain('失败')
+    expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
+    expect(card()?.querySelector('button[aria-label="子代理"]')).toBeTruthy()
+    expect(tasks()).toHaveLength(1)
+    expect(card()?.contains(tasks()[0]!)).toBe(true)
+    expect(tasks()[0]?.textContent).toContain('启动开发服务')
+    expect(tasks()[0]?.textContent).not.toContain('上个进程的任务')
+    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
+    const detail = document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')!
+    expect([...detail.querySelectorAll('button')].some((button) => button.textContent === '停止任务')).toBe(false)
+    await act(() => [...detail.querySelectorAll('button')].find((button) => button.textContent === '前往终端')!.click())
+    expect(onShowTerminal).toHaveBeenCalledOnce()
+    await act(() => cardButton('确认范围').click())
+    expect(host.querySelector('[data-chat-attention="pending"]')).toBe(document.activeElement)
+
+    await act(() => cardButton('本轮交付').click())
+    expect(card()?.textContent).toBe('本轮交付1 项待处理1 项失败')
+    expect(JSON.parse(localStorage.getItem('qn-layout')!).turnDeliveryCollapsed).toBe(true)
+    await act(() => cardButton('本轮交付').click())
+
+    const area = card()!.parentElement!
+    await act(() => { width = 1200; observers.get(area)?.() })
+    expect(card()).toBeNull()
+    expect(tasks()).toHaveLength(1)
+    expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
+    await act(() => { width = 1600; observers.get(area)?.() })
+    expect(card()).toBeTruthy()
+    await pane(true)
+    expect(card()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useUi.setState(ui)
+    clientWidth.mockRestore()
+    clientHeight.mockRestore()
     vi.unstubAllGlobals()
   }
 })

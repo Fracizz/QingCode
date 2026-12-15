@@ -25,6 +25,7 @@ type UiState = LayoutPrefs & {
   revealThreadList: (request: ThreadListReveal) => void
   finishThreadListReveal: (request: ThreadListReveal) => void
   setChatWidth: (width: ChatWidth) => void
+  toggleTurnDelivery: () => void
   openDirectoryPicker: (targetId?: string) => void
   closeDirectoryPicker: () => void
   requestProjectGroup: (targetId: string, path: string) => void
@@ -38,9 +39,9 @@ const readLayout = (): LayoutPrefs => {
   }
 }
 
-const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth }: LayoutPrefs): void => {
+const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed }: LayoutPrefs): void => {
   try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ sidebarWidth, sidebarCollapsed, chatWidth }))
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed }))
   } catch {
     // 存储不可用时只影响下次启动的布局记忆。
   }
@@ -83,6 +84,11 @@ export const useUi = create<UiState>((set, get) => ({
 
   setChatWidth: (chatWidth) => {
     set({ chatWidth })
+    saveLayout(get())
+  },
+
+  toggleTurnDelivery: () => {
+    set({ turnDeliveryCollapsed: !get().turnDeliveryCollapsed })
     saveLayout(get())
   },
 

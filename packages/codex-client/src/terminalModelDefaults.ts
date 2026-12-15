@@ -8,8 +8,13 @@ import type { ThreadModelPrefs } from './threadModel'
 
 export type TerminalLaunchModel = { model?: string; effort?: string }
 
-/** 与主聊天新会话相同的覆盖规则：未选择的项不传，交给 CLI 自身配置；列表未加载时按偏好原样传。 */
-export function terminalLaunchModel(prefs: ThreadModelPrefs, models: readonly ModelOption[]): TerminalLaunchModel {
+/**
+ * 与主聊天新会话相同的覆盖规则：未选择的项不传，交给 CLI 自身配置；列表未加载时按偏好原样传。
+ * 用户已隐藏的模型不再用来启动新会话：输入框会因此只显示「模型」，改为不传 `--model`，由 CLI 按账号默认选择。
+ */
+export function terminalLaunchModel(prefs: ThreadModelPrefs, models: readonly ModelOption[],
+  hidden?: readonly string[]): TerminalLaunchModel {
+  if (prefs.model && hidden?.includes(prefs.model)) prefs = { ...prefs, model: null }
   const overrides = models.length ? modelOverridesFor('claude', models, prefs) : { model: prefs.model, effort: prefs.effort }
   // default 是“交给 Claude 选择”的别名，等同于不指定。
   const model = overrides.model && overrides.model !== 'default' && isTerminalModelId(overrides.model) ? overrides.model : undefined

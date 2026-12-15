@@ -91,6 +91,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 引导可带图片：目标接受 steerImage，并按开头图片占位核对入队正文。 */
   steerImages?: true
   insert?: true
+  /** 目标接受以 `/目录/文件` 这类路径开头的普通正文。旧服务会按命令拒绝。 */
+  pathMessages?: true
   /** 支持在插入中断后清除 CLI 回填的原题。 */
   clearRestoredPrompt?: true
   /** 允许在空闲时使用 CLI 原生暂存保留未提交的终端草稿。 */
@@ -126,13 +128,23 @@ export type TerminalChatInputParams = Binding & {
 }
 export type TerminalChatInputResult = { revision: string; bodyDigest?: string }
 
+/**
+ * 正文是否会被 CLI 当成斜杠命令或 Shell。命令名不含 `/`，CLI 把 `/目录/文件 …` 当普通消息，不能按命令拦下。
+ * 目录级技能形如 `/apps/web:deploy`，仍按命令处理；`/src/a.ts:12` 这类行号不算。
+ */
+export function isTerminalDirective(text: string, pathMessages = false): boolean {
+  const first = text.replace(/^[\s\p{Cf}]+/u, '')
+  if (!/^[!/]/u.test(first)) return false
+  return !pathMessages || !/^\/[^\s/]*\//u.test(first) || /^\/\S*:[a-zA-Z_][\w-]*(?:\s|$)/u.test(first)
+}
+
 /** 运行中只交付正文。CLI 会先清理格式字符再识别命令、Shell、记忆或后台任务前缀。 */
-export function isTerminalLiveText(text: string): boolean {
+export function isTerminalLiveText(text: string, pathMessages = false): boolean {
   // 插入会先中断。提前预留 PTY 括号粘贴的 12 字节，避免中断后才发现超限。
   const limit = 1024 * 1024 - 12
   if (text.length > limit || (text.length * 3 > limit && new TextEncoder().encode(text).length > limit)) return false
   const first = text.replace(/^[\s\p{Cf}]+/u, '')
-  return !!first && !/^[!/&#]/u.test(first) && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text)
+  return !!first && !/^[&#]/u.test(first) && !isTerminalDirective(first, pathMessages) && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text)
 }
 
 /** 只允许用户显式发起的单行 CLI 命令。认证、Shell 和任意按键不能走这个入口。 */

@@ -40,7 +40,7 @@ describe('终端对话与主区页面', () => {
     expect(useDock.getState().view).toBe('preview')
   })
 
-  it('打开定时任务时收起最大化终端', () => {
+  it('打开定时任务时隐藏最大化的终端对话，不留在管理页下方，回到对话时恢复最大化', () => {
     const scope = currentTerminalScope(useCodex.getState())
     useTerminalDock.setState({ openScopes: new Set([scope]) })
     useTerminalDock.getState().remember(scope, { expanded: true })
@@ -49,6 +49,20 @@ describe('终端对话与主区页面', () => {
     openScheduleCenter()
     expect(isTerminalDockExpanded()).toBe(false)
     expect(useDock.getState().view).toBe('schedules')
-    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(false)
+    expect(useTerminalDock.getState().openScopes.has(scope)).toBe(false)
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+
+    useTerminalDock.getState().focus({ targetId: 'local', cwd: '/project', termId: 't1', expanded: true })
+    expect(useDock.getState().view).toBe('chat')
+    expect(isTerminalDockExpanded()).toBe(true)
+  })
+
+  it('打开定时任务时保留底部普通终端面板', () => {
+    const scope = currentTerminalScope(useCodex.getState())
+    useTerminalDock.setState({ openScopes: new Set([scope]) })
+
+    openScheduleCenter()
+    expect(useDock.getState().view).toBe('schedules')
+    expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
   })
 })

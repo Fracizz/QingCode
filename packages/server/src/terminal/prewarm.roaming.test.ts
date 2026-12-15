@@ -22,8 +22,10 @@ import {
   ROAMING_WAIT_POLL_MS,
   hasRoamingInputPrompt,
   hasVisibleText,
+  isMoveTrustPrompt,
   isTrustPrompt,
   needsUser,
+  roamingTrustKey,
   roamingCdCommand,
   roamingMoveConfirmed,
   roamingResumeCommand,
@@ -74,6 +76,17 @@ describe('跨项目预热的纯逻辑', () => {
     expect(isTrustPrompt('Try "refactor <filepath>"')).toBe(false)
     expect(needsUser('Not logged in · Run /login')).toBe(true)
     expect(needsUser('❯ Try "how do I log an error?"')).toBe(false)
+  })
+
+  it('信任菜单按当前选中项决定按键，认不出时不代答；/cd 的信任询问单独识别', () => {
+    expect(roamingTrustKey('Do you trust the files in this folder?\r\n❯ 1. Yes, proceed\r\n  2. No, exit')).toBe('\r')
+    expect(roamingTrustKey('Is this a project you created or one you trust?\r\n❯ No, exit\r\n  Yes, I trust this folder')).toBe('\x1b[B')
+    expect(roamingTrustKey('  No, exit\r\n❯ Yes, I trust this folder')).toBe('\r')
+    expect(roamingTrustKey('Yes, I trust this folder')).toBeNull()
+    expect(roamingTrustKey('❯ Try "fix lint errors"')).toBeNull()
+    expect(isMoveTrustPrompt('Moving to a new directory: D:\\a\r\nThis session hasn\'t worked here before. Is this a directory you created or one you trust?')).toBe(true)
+    expect(isMoveTrustPrompt('❯ No, stay put\r\n  Yes, move here')).toBe(true)
+    expect(isMoveTrustPrompt('⎿  Moved to D:\\a')).toBe(false)
   })
 })
 
@@ -593,6 +606,37 @@ describe('TerminalManager 跨项目预热', () => {
     await advance(3000)
     expect((await m.open(req({ cwd: '/b' }), makeCtx())).prewarmed).toBeUndefined()
     expect(ptys[0]!.written).toEqual(['\r'])
+  })
+
+  it('专用目录信任菜单默认选中「否」时先下移到「是」再回车，不让 CLI 退出', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    ptys[0]!.emitData('Quick safety check: Is this a project you created or one you trust?\r\n❯ No, exit\r\n  Yes, I trust this folder')
+    await advance(300)
+    expect(ptys[0]!.written).toEqual(['\x1b[B'])
+    ptys[0]!.emitData('  No, exit\r\n❯ Yes, I trust this folder')
+    await advance(300)
+    expect(ptys[0]!.written).toEqual(['\x1b[B', '\r'])
+    ptys[0]!.emitData('Yes, I trust this folder')
+    await advance(300)
+    expect(ptys[0]!.written).toEqual(['\x1b[B', '\r'])
+  })
+
+  it('/cd 到未信任的项目时不代答，立即结束该进程并在项目里正常启动', async () => {
+    const m = makeManager()
+    m.prewarm(declare())
+    await advance(0)
+    const warm = ptys[0]!
+    warm.onSubmit = (typed) => typed === '/cd /other' ? '\r\nMoving to a new directory: /other\r\nIs this a directory you created or one you trust?\r\n❯ No, stay put\r\n  Yes, move here' : null
+    await warmUp(warm)
+    const pending = m.open(req({ cwd: '/other' }), makeCtx())
+    await advance(300)
+    const opened = await pending
+    expect(warm.written).toEqual(['/cd /other', '\r'])
+    expect(warm.killed).toBe(1)
+    expect(opened.prewarmed).toBeUndefined()
+    expect(opened.cwd).toBe('/other')
   })
 
   it('切换项目时先撤旧声明再发新声明，已就绪的 CLI 保留；全部撤销后宽限期满才结束', async () => {

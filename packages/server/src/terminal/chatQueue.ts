@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { isTerminalDirective } from '@qn/protocol'
 import type { TermChatQueueSummary, TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot } from '@qn/protocol'
 import { MAX_WRITE_BYTES, termError } from './logic'
 import { parseChatRead } from './terminalChat'
@@ -11,7 +12,7 @@ function invalid(): never {
 function parseItem(value: unknown): TerminalQueueItem {
   if (!value || typeof value !== 'object') invalid()
   const { text, images } = value as Partial<TerminalQueueItem>
-  if (typeof text !== 'string' || /^[\s\p{Cf}]*[!/]/u.test(text) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text) ||
+  if (typeof text !== 'string' || isTerminalDirective(text, true) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text) ||
       !Array.isArray(images) || (!text.trim() && !images.length) || images.some((file) =>
         typeof file !== 'string' || file.length > 4096 || !path.isAbsolute(file) || /[\x00-\x1f\x7f-\x9f]/u.test(file) ||
         !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(file))) invalid()

@@ -5,9 +5,12 @@ import type { splitUserText } from './userText'
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 export const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
 
-/** 图片随消息单独发送，编号让模型能按文件名引用原图。 */
+/**
+ * 图片随消息单独发送，编号让模型能按文件名引用原图。
+ * 只有一张图时引用不会有歧义，不再追加，回读历史时由 splitUserText 按正文里唯一的图片引用还原文件名。
+ */
 export function appendImageNote(text: string, imageNames: readonly string[]): string {
-  if (!imageNames.some((name) => text.includes(`[${name}]`))) return text
+  if (imageNames.length < 2 || !imageNames.some((name) => text.includes(`[${name}]`))) return text
   const lines = imageNames.map((name, index) => `${index + 1}. [${name}]`).join('\n')
   return `${text}\n\n${IMAGE_NOTE}\n${lines}`
 }

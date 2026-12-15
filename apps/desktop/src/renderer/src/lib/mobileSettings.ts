@@ -214,6 +214,11 @@ export function formatDeviceTime(timestamp: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** 经 Hub 中继的请求没有真实来源 IP，网关固定记为 hub。 */
+export function deviceSource(lastIp: string): string {
+  return lastIp === 'hub' ? 'QingCode Hub' : lastIp || t('未知 IP')
+}
+
 export function gatewayStatus(settings: MobileSettings | null): GatewayStatus {
   if (!settings) return { label: t('加载中'), tone: 'muted', detail: t('正在读取移动端访问设置…') }
   if (settings.error) return { label: t('启动失败'), tone: 'danger', detail: translateMessage(settings.error) }

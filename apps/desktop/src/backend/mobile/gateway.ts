@@ -228,6 +228,10 @@ export class MobileGateway {
     this.events.closeAll()
   }
 
+  isDeviceOnline(id: string): boolean {
+    return this.events.isConnected(id)
+  }
+
   disconnectDevice(id: string): void {
     this.rpc.revokeDevice(id)
     this.downloads.revokeDevice(id)

@@ -261,6 +261,27 @@ describe('终端模型菜单', () => {
     f.chat.dispose()
   })
 
+  it.each([undefined, 1])('隐藏再显示时，有档位版本的目标沿用已识别的档位，版本变化才失效（档位版本 %s）', async (revision) => {
+    const f = fixture()
+    f.page.effortRevision = revision
+    f.show(['● high · /effort', ...prompt()])
+    // 首次回读在设置版本前已发出，等下一次回读带上档位版本。
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.state().effort).toBe('high')
+    f.chat.setVisible?.(false)
+    // 回来时 CLI 已不再画出档位。
+    f.show(prompt())
+    f.chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state().effort).toBe(revision === undefined ? undefined : 'high')
+    if (revision !== undefined) {
+      f.page.effortRevision = revision + 1
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(f.state().effort).toBeUndefined()
+    }
+    f.chat.dispose()
+  })
+
   it('运行中接入只能从实时档位提示补读，忽略旧横幅', async () => {
     const f = fixture()
     f.page.status = { state: 'working', source: 'hook' }

@@ -8,7 +8,7 @@ import { GitHistory } from './GitHistory'
 import { useGit } from './gitStore'
 
 const { serverCall, openDiff } = vi.hoisted(() => ({ serverCall: vi.fn(), openDiff: vi.fn() }))
-vi.mock('../workspace/serverCall', () => ({ serverCall }))
+vi.mock('../workspace/serverCall', () => ({ onServerEvt: vi.fn(), serverCall }))
 vi.mock('../workspace/openers', () => ({ openDiff }))
 
 const commit = (hash: string, ...parents: string[]): GitCommit => ({

@@ -76,7 +76,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const parsed = splitUserText(item.text, item.skills)
+  const parsed = splitUserText(item.text, item.skills, item.images?.length)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
   const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')

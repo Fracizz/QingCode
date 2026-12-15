@@ -120,6 +120,35 @@ it('重新挂载先恢复同一终端的记录，补读失效游标时替换缓�
   restored.dispose()
 })
 
+it('重新挂载时沿用同一会话已识别的档位，档位版本或模型变化后以新读数为准', async () => {
+  vi.useFakeTimers()
+  const binding = { termId: 't', sessionId: 's' }
+  const key = 'effort-remount'
+  const page: TerminalChatReadResult = { revision: '0', writable: true, entries: [], after: 'end', model: 'opus', effortRevision: 1,
+    status: { state: 'idle', source: 'hook' } }
+  const read = vi.fn(async () => ({ ...page }))
+  let screen = ['● high · /effort', rule, '❯ ', rule]
+  let state!: TerminalChatState
+  const open = async () => {
+    const chat = createTerminalChat({ read, input: vi.fn() }, () => screen, (next) => { state = next }, binding, key)
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    return chat
+  }
+  ;(await open()).dispose()
+  expect(state.effort).toBe('high')
+  // 启动时的档位标记已被提示语占位。
+  screen = ['You\'ve used 92% of your weekly limit', rule, '❯ ', rule]
+  const reopened = await open()
+  expect(state.effort).toBe('high')
+  reopened.dispose()
+  for (const patch of [{ effortRevision: 2 }, { model: 'sonnet' }]) {
+    Object.assign(page, patch)
+    ;(await open()).dispose()
+    expect(state.effort).toBeUndefined()
+  }
+})
+
 it('快速打开先显示最近一小页，空闲后在后台补读一页更早记录，缓存恢复时不再整页重读', async () => {
   vi.useFakeTimers()
   const binding = { termId: 't', sessionId: 's' }
@@ -215,6 +244,19 @@ it('CLI 启动中尚无 Hook 时显示启动中而非到终端检查，就绪后
   stuck.chat.dispose()
 })
 
+it('新聊天停在目录信任菜单时立即结束启动等待，提示到终端选择', async () => {
+  vi.useFakeTimers()
+  const { chat, state, show } = fixture(undefined, {
+    entries: [], writable: false, revision: '0', status: { source: 'output', state: 'idle' }, newChat: true,
+  })
+  show([' Quick safety check: Is this a project you created or one you trust?', '', ' ❯ No, exit', '   Yes, I trust this folder',
+    '', ' Enter to confirm · Esc to cancel'])
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state()).toMatchObject({ starting: false, writable: false })
+  expect(state().notice).toContain('是否信任此目录')
+  chat.dispose()
+})
+
 it('新聊天先收到启动 Hook 时继续等待，PTY 画出输入框后立即确认就绪', async () => {
   vi.useFakeTimers()
   let parsed: (() => void) | undefined
@@ -291,6 +333,23 @@ it('终端按需刷新技能，提交前再检查一次，禁止未知命令、�
   expect(await chat.send('/qn-package')).toBe(false)
   expect(state().skills).toEqual([])
   expect(input).toHaveBeenCalledTimes(2)
+  chat.dispose()
+})
+
+it('以路径开头的正文按普通消息发送，旧目标仍拦下', async () => {
+  vi.useFakeTimers()
+  const { chat, page, input, state } = fixture()
+  const text = '/server-mgmt/ccusage 新增重启 但是是通过252.29重启'
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await chat.send(text)).toBe(false)
+  expect(state().error).toBe('请在终端中输入命令。')
+  expect(input).not.toHaveBeenCalled()
+  page.pathMessages = true
+  await vi.advanceTimersByTimeAsync(3000)
+  const result = chat.send(text)
+  await vi.advanceTimersByTimeAsync(5500)
+  expect(await result).toBe(true)
+  expect(input.mock.calls.map(([params]) => [params.action, params.text])).toEqual([['paste', text], ['submit', undefined]])
   chat.dispose()
 })
 
@@ -433,6 +492,167 @@ describe('Claude 终端投递核对', () => {
     chat.dispose()
   })
 
+  it('核对失效后转录出现唯一的同文新记录时撤下本地气泡，不重复显示，也不据此确认发送', async () => {
+    const { chat, page, state } = await setup()
+    page.entries = [{ ...user, id: 'old' }]
+    page.after = 'old'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    const clear = vi.fn()
+    const result = chat.send(user.text, [], clear)
+    await vi.advanceTimersByTimeAsync(200)
+    // 回执被其他事件冲掉（如终端刚续接），核对失效。
+    page.submitted = 'other'
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await result).toBe(false)
+    expect(state().submission?.item).toMatchObject({ text: user.text, sendError: 'unconfirmed' })
+    const error = state().error
+    expect(error).toBeTruthy()
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    expect(state().submission).toBeUndefined()
+    expect(terminalChatItems(state().items, state().submission).map(({ id }) => id)).toEqual(['old', 'new'])
+    expect(state().error).toBe(error)
+    expect(clear).not.toHaveBeenCalled()
+    chat.dispose()
+  })
+
+  it('核对失效后只有旧的同文记录或多条同文新记录时，保留未确认气泡', async () => {
+    const { chat, page, state } = await setup()
+    page.entries = [{ ...user, id: 'old' }]
+    page.after = 'old'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    page.submitted = 'other'
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await result).toBe(false)
+    page.after = 'same-old'
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().submission?.item).toMatchObject({ sendError: 'unconfirmed' })
+    page.entries = [{ ...user, id: 'a' }, { ...user, id: 'b' }]
+    page.after = 'two'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    expect(state().submission?.item).toMatchObject({ sendError: 'unconfirmed' })
+    chat.dispose()
+  })
+
+  it('未确认的发送被停止等新操作接替后，迟到的转录回执仍清除原稿并撤下气泡', async () => {
+    const { chat, page, input, state } = await setup()
+    const clear = vi.fn()
+    const result = chat.send(user.text, [], clear)
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(await result).toBe(false)
+    expect(state().submission?.item).toMatchObject({ sendError: 'unconfirmed' })
+    page.status = { state: 'working', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state()).toMatchObject({ working: true, writable: true })
+    const stopping = chat.stop()
+    await vi.advanceTimersByTimeAsync(2000)
+    await stopping
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit', 'stop'])
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    expect(clear).toHaveBeenCalledOnce()
+    expect(state().submission).toBeUndefined()
+    chat.dispose()
+  })
+
+  it('目标确认回车在写入前被拒绝时按未发送处理，可以重新发送', async () => {
+    const { chat, page, input, state, show } = await setup()
+    const normal = input.getMockImplementation()!
+    input.mockImplementation(async (params) => {
+      if (params.action !== 'submit') return normal(params)
+      page.revision = 'taken-over'
+      show(lines())
+      throw Object.assign(new Error('终端聊天请求无效'), { code: 'term_input_rejected' })
+    })
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await result).toBe(false)
+    expect(state().submission?.item).toMatchObject({ sendError: 'failed' })
+    expect(state()).toMatchObject({ canRetry: true, writable: true })
+    input.mockImplementation(normal)
+    const again = chat.retry!(state().submission!.item.id)
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(300)
+    page.entries = []
+    expect(await again).toBe(true)
+    expect(state().submission).toBeUndefined()
+    chat.dispose()
+  })
+
+  it('增量报告回退时撤下旧分支并接上新提问，不影响本次投递核对', async () => {
+    const { chat, page, state } = await setup()
+    page.entries = [{ ...user, id: 'a', text: '一' }, { ...user, id: 'dead', text: '错' }, { id: 'dead-r', kind: 'assistant', text: '旧回复' }]
+    page.after = 'old'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    Object.assign(page, { entries: [user], after: 'new', rewindFrom: 'dead' })
+    await vi.advanceTimersByTimeAsync(300)
+    Object.assign(page, { entries: [], rewindFrom: undefined })
+    expect(await result).toBe(true)
+    expect(state().items.map(({ id }) => id)).toEqual(['a', 'new'])
+    expect(state()).toMatchObject({ delivery: 'verified', submission: undefined })
+    chat.dispose()
+  })
+
+  it('回退点不在已加载范围内时先只显示新内容，发送结束后整页重读', async () => {
+    const { chat, page, read, state } = await setup()
+    page.entries = [{ ...user, id: 'late', text: '较新' }]
+    page.after = 'old'
+    await vi.advanceTimersByTimeAsync(1300)
+    Object.assign(page, { entries: [user], after: 'new', rewindFrom: 'not-loaded' })
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(state().items.map(({ id }) => id)).toEqual(['new'])
+    expect(state().hasEarlier).toBe(false)
+    Object.assign(page, { entries: [{ ...user, id: 'a', text: '一' }, user], rewindFrom: undefined, before: undefined })
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ after: undefined }))
+    expect(state().items.map(({ id }) => id)).toEqual(['a', 'new'])
+    chat.dispose()
+  })
+
+  it('刚在终端按过键、聊天还没读到新版本时，第一次发送直接采用新版本', async () => {
+    const { chat, page, input } = await setup()
+    page.revision = 'terminal-typed'
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(300)
+    page.entries = []
+    expect(await result).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it('等待回执时一次读取失败不立即判为未确认', async () => {
+    const { chat, page, read, state } = await setup()
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(200)
+    read.mockRejectedValueOnce(new Error('断线'))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(state().sending).toBe(true)
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(500)
+    page.entries = []
+    expect(await result).toBe(true)
+    expect(state()).toMatchObject({ delivery: 'verified', submission: undefined })
+    chat.dispose()
+  })
+
   it('相同旧正文不算新回执，超时后只清一次迟到回执对应的原稿', async () => {
     const { chat, page, input, state } = await setup()
     page.entries = [{ ...user, id: 'old' }]
@@ -443,7 +663,10 @@ describe('Claude 终端投递核对', () => {
     page.entries = []
     await vi.advanceTimersByTimeAsync(300)
     expect(state().delivery).toBe('submitted')
+    // Hook 已确认提交时多等转录一会儿（其他 UserPromptSubmit Hook 可能拖慢写入），期间仍在发送中。
     await vi.advanceTimersByTimeAsync(3200)
+    expect(state()).toMatchObject({ sending: true, delivery: 'submitted' })
+    await vi.advanceTimersByTimeAsync(12_000)
     expect(await result).toBe(false)
     expect(state().delivery).toBe('unknown')
     expect(state().submission?.item).toMatchObject({ text: user.text, pending: false, sendError: 'unconfirmed' })
@@ -539,6 +762,27 @@ describe('Claude 终端投递核对', () => {
     await vi.advanceTimersByTimeAsync(1500)
     expect(terminalChatItems(state().items, state().submission)).toMatchObject([{ id: user.id, text: user.text }])
     expect(state().submission).toBeUndefined()
+    chat.dispose()
+  })
+  it('仅凭 Hook 确认的发送不再显示发送中，转录晚到且整页替换时也只显示一次', async () => {
+    const { chat, page, state } = await setup()
+    page.unavailable = true
+    page.after = undefined
+    const result = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(await result).toBe(true)
+    expect(state().submission?.item).toMatchObject({ pending: false })
+    await vi.advanceTimersByTimeAsync(5000)
+    page.unavailable = false
+    page.reset = true
+    page.before = undefined
+    page.entries = [{ ...user, id: 'other', text: '别的' }, user]
+    page.after = 'first'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.reset = false
+    page.entries = []
+    expect(state().submission).toBeUndefined()
+    expect(terminalChatItems(state().items, state().submission).map(({ id }) => id)).toEqual(['other', user.id])
     chat.dispose()
   })
   it('分支首次写出转录早于提交 Hook 时，继承历史和新消息各显示一次', async () => {
@@ -1742,6 +1986,22 @@ describe('Claude 终端聊天下一轮排队', () => {
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
     expect(input.mock.calls[0]?.[0].text).toBe('第一句\n\n第二句')
     expect(state()).toMatchObject({ queued: [], error: null })
+    chat.dispose()
+  })
+
+  it('排队消息已写回车但未确认时只留在队列待核对，聊天里不再重复显示气泡', async () => {
+    const { chat, page, state, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    const normal = input.getMockImplementation()!
+    input.mockImplementation(async (params) => {
+      const result = await normal(params)
+      if (params.action === 'submit') page.submitted = undefined
+      return result
+    })
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state()).toMatchObject({ queued: ['待发送'], queueUnverified: true, submission: undefined })
     chat.dispose()
   })
 

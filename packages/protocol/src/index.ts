@@ -182,6 +182,6 @@ export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirs
 export type * from './terminalChat'
 export {
   CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalChatSkill, isTerminalSkillName, terminalSkillInvocation, claudeSwitchPrompt, isTerminalChatCommand,
-  isTerminalLiveText, isTerminalModelId, isTerminalModelLabel,
+  isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel,
 } from './terminalChat'
 export type * from './terminalTranscript'

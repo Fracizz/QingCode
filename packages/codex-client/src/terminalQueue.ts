@@ -1,7 +1,7 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
-import { isTerminalLiveText } from '../../protocol/src/terminalChat'
+import { isTerminalDirective, isTerminalLiveText } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
@@ -11,12 +11,14 @@ type Submit = (text: string, options: {
   turn?: string
   queued: true
   /** 即将写回车。此后即使返回 false，内容也可能已送达。 */
-  onAttempt: () => void
+  /** 写回车前调用；随后确知请求在写入前就被拒绝时以 false 再次调用，正文留在队列里正常重试。 */
+  onAttempt: (attempted?: boolean) => void
   onLateConfirmation: (nextTurn?: string) => void
 }) => Promise<boolean>
 
-export function isQueueMessage(text: string, images: readonly string[] = []) {
-  return (!!text.trim() || !!images.length) && !/^[\s\p{Cf}]*[!/]/u.test(text)
+/** pathMessages：目标接受以路径开头的正文。界面按目标能力传入，已入队的内容由目标自行核对。 */
+export function isQueueMessage(text: string, images: readonly string[] = [], pathMessages = true) {
+  return (!!text.trim() || !!images.length) && !isTerminalDirective(text, pathMessages)
 }
 
 function queueMessage(items: readonly TerminalQueueItem[]) {
@@ -26,10 +28,10 @@ function queueMessage(items: readonly TerminalQueueItem[]) {
 }
 
 /** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。 */
-export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert', steerImages = false) {
+export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert', steerImages = false, pathMessages = false) {
   const images = mode === 'insert' || steerImages
   if (item.images.length && images && !item.text.trim()) return true
-  return (images || !item.images.length) && isTerminalLiveText(queueMessage([item]).text)
+  return (images || !item.images.length) && isTerminalLiveText(queueMessage([item]).text, pathMessages)
 }
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
@@ -193,9 +195,9 @@ export class ChatQueue {
     return !!this.items[index] && this.replace(this.items.filter((_, i) => i !== index), this.version, this.scheduledTurn)
   }
 
-  sendItem(index: number, version: string, mode: 'steer' | 'insert', submit: Submit, steerImages = false) {
+  sendItem(index: number, version: string, mode: 'steer' | 'insert', submit: Submit, steerImages = false, pathMessages = false) {
     const item = this.items[index]
-    if (!item || version !== this.version || !this.canDeliverItem || !canSendTerminalQueueItem(item, mode, steerImages)) return false
+    if (!item || version !== this.version || !this.canDeliverItem || !canSendTerminalQueueItem(item, mode, steerImages, pathMessages)) return false
     return this.send(submit, undefined, index, mode)
   }
 
@@ -230,7 +232,7 @@ export class ChatQueue {
       const claim = request && await request({ ...this.binding, version: this.version,
         ...(index !== undefined && this.snapshot?.itemDelivery ? { action: 'claimItem', index } : { action: 'claim' }) })
       if (this.active() && this.epoch === epoch) {
-        const onAttempt = () => { attempted = true }
+        const onAttempt = (value = true) => { attempted = value }
         if (await submit(text, { images, turn, queued: true, onAttempt, onLateConfirmation: confirmed })) received = true
       }
       if (received || !attempted) {

@@ -269,6 +269,8 @@ export type TermErrorCode =
   | 'term_exited'
   /** 写入队列积压，客户端应稍后重试 */
   | 'term_backpressure'
+  /** 聊天的回车在写入终端之前就被拒绝，同一发送 ID 也没有写出过：内容一定没有提交 */
+  | 'term_input_rejected'
   /** term.write 单次超过 1 MiB 原始字节 */
   | 'term_input_too_large'
   | 'term_spawn_failed'

@@ -127,6 +127,8 @@ export type ClaudeHookEvent = {
   sessionId?: string
   /** CLI 当前工作目录；CLI 里 /cd 后随之变化，客户端据此解析输出里的相对路径 */
   cwd?: string
+  /** 主会话当前的会话文件。只用来定位要读取的文件，读取前仍按官方目录布局核对。 */
+  transcriptPath?: string
 }
 
 const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
@@ -165,6 +167,8 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         }
         const cwd = stringField(record.cwd, MAX_CWD_LENGTH)
         if (cwd) event.cwd = cwd
+        const transcript = record.agent_id == null ? stringField(record.transcript_path, MAX_CWD_LENGTH) : undefined
+        if (transcript) event.transcriptPath = transcript
       }
       return event
     } catch {
@@ -206,7 +210,8 @@ const ASK_USER_QUESTION = 'AskUserQuestion'
 export type SecondaryActivity = 'working' | 'idle' | null
 
 // eslint-disable-next-line no-control-regex
-const TERMINAL_REPLY_RE = /^(?:\x1b\[[\d;?>]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/
+// 含 DECRPM（`\x1b[?2026;2$y`）、SGR 鼠标（`\x1b[<0;10;5M`）和 DCS 应答（XTVERSION、DECRQSS）。
+const TERMINAL_REPLY_RE = /^(?:\x1b\[[\d;?<>=$]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
 
 /**
  * xterm 自动回给程序的查询应答（光标位置、设备属性、颜色）、焦点进出与方向键都是转义序列，

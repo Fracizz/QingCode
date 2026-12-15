@@ -217,7 +217,7 @@ describe('filterSettings', () => {
   })
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
-    expect(filterSettings('外观 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('外观 终端').itemIds).toEqual(['showTurnDelivery', 'terminalFontSize'])
     expect(filterSettings('webgl').itemIds).toEqual(['terminalGpuAcceleration'])
     expect(filterSettings('webgl').sections).toEqual([{ id: 'terminal', itemIds: ['terminalGpuAcceleration'] }])
     expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])

@@ -75,7 +75,7 @@ export function statusInfo(letter: string): StatusInfo {
     case 'U':
       return { label: t('冲突'), tone: 'danger' }
     case '?':
-      return { label: t('未跟踪'), tone: 'muted' }
+      return { label: t('未跟踪'), tone: 'ok' }
     case 'T':
       return { label: t('类型变更'), tone: 'warn' }
     default:

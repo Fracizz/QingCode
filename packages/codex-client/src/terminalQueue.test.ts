@@ -47,7 +47,7 @@ describe('终端聊天双端排队', () => {
       return false
     })
     expect(await b.q.sendItem(1, b.q.version, 'insert', insert)).toBe(false)
-    expect(insert).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('1. [image.png]'), expect.objectContaining({ images: ['/test/image.png'] }))
+    expect(insert).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ images: ['/test/image.png'] }))
     a.sync()
     expect(await a.q.send(submit)).toBe(false)
     late()

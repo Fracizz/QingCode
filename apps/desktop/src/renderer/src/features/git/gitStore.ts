@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import type { GitBranch, GitBranchStatus, GitCommit, GitStatusResult } from '@qn/protocol'
+import type { FsChangedEvt, GitBranch, GitBranchStatus, GitCommit, GitStatusResult } from '@qn/protocol'
 import { t } from '@qn/codex-client'
-import { serverCall } from '../workspace/serverCall'
+import { isSamePath, isWithinPath } from '../explorer/treeModel'
+import { onServerEvt, serverCall } from '../workspace/serverCall'
 import {
   branchesStale,
   describeGitError,
@@ -16,6 +17,11 @@ import {
 
 // 面板可见期间轮询与窗口聚焦刷新在模块级维护，组件挂载/卸载只登记与注销。
 const POLL_MS = 5_000
+// 文件树另有 fs.changed 触发刷新，轮询只兜底命令行提交和未监听目录，间隔放宽以照顾大仓库。
+const TREE_POLL_TICKS = 3
+const CHANGE_DELAY_MS = 1_000
+// 构建或安装依赖时文件持续变化，限制由此触发的 git status 频率。
+const CHANGE_MIN_GAP_MS = 5_000
 const LOG_PAGE = 30
 
 export type GitCommitFile = { path: string; origPath?: string; status: string }
@@ -94,30 +100,76 @@ const refreshWithLog = new Map<string, boolean>()
 const paging = new Set<string>()
 const readingFiles = new Map<string, Promise<GitCommitFile[]>>()
 
-type PollingView = 'panel' | 'badge'
-type RepoContext = { targetId: string; cwd: string; panel: number; badge: number }
+type PollingView = 'panel' | 'tree' | 'badge'
+type RepoContext = {
+  targetId: string
+  cwd: string
+  panel: number
+  tree: number
+  badge: number
+  ticks: number
+  changeTimer: ReturnType<typeof setTimeout> | null
+  changedAt: number
+}
 const visibleRepos = new Map<string, RepoContext>()
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let listenersAttached = false
 
 const isHidden = (): boolean => typeof document !== 'undefined' && document.hidden === true
 
-function refreshVisible(includeLog: boolean): void {
+const isPlainFolder = (key: string): boolean => {
+  const code = useGit.getState().repos[key]?.errorCode
+  return code === 'not_repo' || code === 'git_missing'
+}
+
+/** foreground 表示窗口刚回到前台，此时连同历史整刷。 */
+function refreshVisible(foreground: boolean): void {
   if (isHidden()) return
   const state = useGit.getState()
   for (const [key, context] of visibleRepos) {
     // 操作期间的状态以操作结束后的整刷为准，跳过轮询。
     if (state.repos[key]?.operation) continue
-    if (context.panel) void state.refresh(context.targetId, context.cwd, includeLog)
-    else void state.refreshBranch(context.targetId, context.cwd)
+    if (context.panel) {
+      void state.refresh(context.targetId, context.cwd, foreground)
+      continue
+    }
+    if (context.tree) {
+      context.ticks += 1
+      // 普通目录不反复探测，回到前台时再试，以便识别新初始化的仓库。
+      const due = foreground || (context.ticks % TREE_POLL_TICKS === 0 && !isPlainFolder(key))
+      if (due) {
+        void state.refresh(context.targetId, context.cwd, false)
+        continue
+      }
+    }
+    if (context.badge) void state.refreshBranch(context.targetId, context.cwd)
   }
 }
 
-/** 可见的面板和分支徽标共用轮询。只有徽标可见时只读取分支及上游状态。 */
+/** 文件变化后刷新文件树标识。在途的读取可能早于这次变化，等它结束再读一次。 */
+function scheduleChangedRefresh(key: string, context: RepoContext): void {
+  if (context.changeTimer !== null) return
+  const delay = Math.max(CHANGE_DELAY_MS, context.changedAt + CHANGE_MIN_GAP_MS - Date.now())
+  context.changeTimer = setTimeout(() => {
+    void (async () => {
+      await refreshing.get(key)
+      context.changeTimer = null
+      context.changedAt = Date.now()
+      const state = useGit.getState()
+      // 等待期间可能已切走。操作结束后会自行整刷。
+      if (visibleRepos.get(key) !== context || !context.tree || isHidden() || state.repos[key]?.operation) return
+      await state.refresh(context.targetId, context.cwd, false)
+    })()
+  }, delay)
+}
+
+/** 可见的面板、文件树和分支徽标共用轮询。文件树降频读取完整状态，只有徽标时仅读取分支及上游。 */
 export function startGitPolling(targetId: string, cwd: string, view: PollingView = 'panel'): () => void {
   const key = repoKey(targetId, cwd)
   const existing = visibleRepos.get(key)
-  const context = existing ?? { targetId, cwd, panel: 0, badge: 0 }
+  const context: RepoContext = existing ?? {
+    targetId, cwd, panel: 0, tree: 0, badge: 0, ticks: 0, changeTimer: null, changedAt: 0,
+  }
   context[view] += 1
   if (!existing) visibleRepos.set(key, context)
 
@@ -137,7 +189,11 @@ export function startGitPolling(targetId: string, cwd: string, view: PollingView
     if (done) return
     done = true
     context[view] -= 1
-    if (context.panel || context.badge) return
+    if (!context.tree && context.changeTimer !== null) {
+      clearTimeout(context.changeTimer)
+      context.changeTimer = null
+    }
+    if (context.panel || context.tree || context.badge) return
     visibleRepos.delete(key)
     if (visibleRepos.size === 0 && pollTimer !== null) {
       clearInterval(pollTimer)
@@ -410,6 +466,18 @@ export const useGit = create<GitStore>((set, get) => {
         historyError: null,
       })
     },
+  }
+})
+
+onServerEvt<FsChangedEvt>('fs.changed', (targetId, payload) => {
+  const paths = Array.isArray(payload?.paths)
+    ? payload.paths.filter((item): item is string => typeof item === 'string')
+    : []
+  for (const [key, context] of visibleRepos) {
+    if (context.targetId !== targetId || !context.tree || isPlainFolder(key)) continue
+    if (paths.some((path) => isSamePath(context.cwd, path) || isWithinPath(path, context.cwd))) {
+      scheduleChangedRefresh(key, context)
+    }
   }
 })
 

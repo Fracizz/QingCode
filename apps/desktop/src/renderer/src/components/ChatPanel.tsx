@@ -1,5 +1,5 @@
 import { ChatFind } from './ChatFind'
-import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
@@ -13,6 +13,8 @@ import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
 import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
+import { approvalAttention } from '../features/turnDelivery/turnDeliveryModel'
+import { useDeliveryFits } from '../features/turnDelivery/useDeliveryFits'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
@@ -151,21 +153,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS[chatWidth]
   const messageArea = useRef<HTMLDivElement>(null)
-  const [deliveryFits, setDeliveryFits] = useState(false)
-  useLayoutEffect(() => {
-    const area = messageArea.current
-    if (!area || !visible || !showTurnDelivery) return
-    const measure = () => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-      // 正文最大宽度加两侧各 18rem，右侧可放 15rem 卡片和各 1.5rem 的间距。
-      const minWidth = (chatWidth === 'wide' ? 108 : 92) * rem
-      setDeliveryFits(area.clientWidth >= minWidth && area.clientHeight >= 9 * rem)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(area)
-    return () => observer.disconnect()
-  }, [visible, showTurnDelivery, chatWidth])
+  const deliveryFits = useDeliveryFits(messageArea, visible && showTurnDelivery, chatWidth)
 
   const draftKey = useCodex(composerDraftKey)
   const previewTargetId = browserPreview?.targetId
@@ -297,12 +285,12 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const terminalLock = useTerminalChatLock(currentTargetId, currentAgent, currentThreadId)
 
   const skillRpc = opened ? rpc : undefined
-  const showDeliveryCard = visible && showTurnDelivery && deliveryFits && !!messageChat && !openingThread
+  const showDeliveryCard = deliveryFits && !!messageChat && !openingThread
   const subagents = messageChat && sessionId ? {
     sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
   } : null
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
-    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} approvals={approvals}
+    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} attention={approvalAttention(approvals)}
       cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
       subagents={launcher} backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   )

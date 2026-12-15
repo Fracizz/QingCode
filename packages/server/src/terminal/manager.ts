@@ -74,6 +74,7 @@ import {
   hasVisibleText,
   isExpired,
   isRoamingAgent,
+  isMoveTrustPrompt,
   isTrustPrompt,
   needsUser,
   planDeclarations,
@@ -83,6 +84,8 @@ import {
   roamingMoveConfirmed,
   roamingResumeCommand,
   roamingResumeSpec,
+  roamingTrustKey,
+  ROAMING_TRUST_MAX_MOVES,
   terminalPlainText,
   type PrewarmDeclarationState,
 } from './prewarm'
@@ -91,6 +94,8 @@ import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from '.
 import { wrapPiCommand } from '../pi/resolve'
 
 const FLUSH_DELAY_MS = 8
+/** 合并终端按键、分段粘贴等输入变化后通知聊天补读的间隔。 */
+const CHAT_NOTIFY_MS = 100
 const EXITED_RETENTION_MS = 10 * 60 * 1000
 const MAX_TERMINALS = 32
 /** 有 Agent 终端运行中时，按此间隔检查是否转为空闲。 */
@@ -150,6 +155,9 @@ interface PrewarmEntry {
   lastOutputAt?: number
   promptAt?: number
   trustAnswered?: boolean
+  /** 信任菜单的待按键计时与已下移次数 */
+  trustTimer?: ReturnType<typeof setTimeout>
+  trustMoves?: number
   blocked?: boolean
   /** 最近输出的纯文本尾部，用于识别提示 */
   tail?: string
@@ -229,6 +237,8 @@ interface Terminal {
   forkTranscript?: TerminalForkTranscript
   queue?: TerminalChatQueue
   chatWatch?: TranscriptWatch
+  /** 待发出的聊天补读通知。 */
+  chatNotify?: ReturnType<typeof setTimeout>
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
   /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
@@ -431,7 +441,8 @@ export class TerminalManager {
     let children: string | undefined
     const readOwnTranscript = () => {
       file = children = undefined
-      return readTerminalTranscript(params.sessionId, chat.configDir, params, (main, dir) => { file = main; children = dir })
+      return readTerminalTranscript(params.sessionId, chat.configDir, params, (main, dir) => { file = main; children = dir },
+        undefined, chat.transcriptPath(params.sessionId))
     }
     let transcript = await readOwnTranscript()
     let inherited = false
@@ -467,7 +478,7 @@ export class TerminalManager {
       watching = term.chatWatch.follow(file, children)
     }
     const status = this.status(term)
-    chat.releaseStaleSteer()
+    chat.releaseStale()
     const queueTurn = AGENT_CAPABILITIES.claude.terminalChatQueue ? chat.queueBinding(status) : undefined
     const queue = AGENT_CAPABILITIES.claude.terminalSharedQueue && params.queueVersion
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
@@ -476,7 +487,7 @@ export class TerminalManager {
     return { ...page, deliveryCheck: !inherited && AGENT_CAPABILITIES.claude.terminalDeliveryCheck,
       ...(inherited ? { inheritedHistory: true as const } : {}), ...(watching ? { chatEvents: true as const } : {}),
       model, ...(launchModel ? { launchModel } : {}),
-      effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true,
+      effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true, pathMessages: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
@@ -496,6 +507,19 @@ export class TerminalManager {
   }
 
   chatInput(params: TerminalChatInputParams) {
+    try {
+      return this.writeChatInput(params)
+    } catch (error) {
+      // 回车在写入前被拒绝且同一发送 ID 从未写出过，内容一定没有提交，客户端可以放心重发。
+      const chat = this.terminals.get(params.termId)?.chat
+      if (params.action === 'submit' && chat && !chat.hasWritten(params.sendId) && (error as { code?: unknown }).code === 'params') {
+        throw termError('term_input_rejected', (error as Error).message)
+      }
+      throw error
+    }
+  }
+
+  private writeChatInput(params: TerminalChatInputParams) {
     const { term, chat, writable } = this.chatTarget(params)
     if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
     if (params.action === 'respond') {
@@ -514,7 +538,21 @@ export class TerminalManager {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
     if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt') this.flush(term)
-    return chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+    const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+    // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
+    this.notifyChat(term)
+    return result
+  }
+
+  /** 合并同一时刻的多次变化（连续按键、分段粘贴），只通知一次聊天补读。 */
+  private notifyChat(term: Terminal): void {
+    if (term.chatNotify) return
+    term.chatNotify = setTimeout(() => {
+      term.chatNotify = undefined
+      const sessionId = term.agent?.sessionId
+      if (sessionId && term.chat && !term.closing) this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId })
+    }, CHAT_NOTIFY_MS)
+    term.chatNotify.unref?.()
   }
 
   private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
@@ -526,7 +564,11 @@ export class TerminalManager {
     term.activity.input(this.now())
     term.lastActiveAt = this.now()
     const text = data.toString('utf8')
-    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) term.chat.takeOver()
+    if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) {
+      term.chat.takeOver(text)
+      // 在终端里输入后聊天要尽快看到输入归属已换、排队已暂停。
+      this.notifyChat(term)
+    }
     term.inference.input(text)
     term.hooks.input(text)
     term.proc.write(data)
@@ -820,7 +862,10 @@ export class TerminalManager {
    * 不跟随的话侧栏仍把终端关联在旧会话上，休眠后也会续接旧会话。SessionEnd 属于被结束的旧会话，不据此切换。
    */
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
+    const revision = term.chat?.revision
     term.chat?.hook(event)
+    // 提交、结束和审批都会换输入版本。会话文件尚未出现或监听未建立时，聊天也据此立即补读。
+    if (revision !== term.chat?.revision) this.notifyChat(term)
     this.followAgentCwd(term, event)
     const changed = term.hooks.event(event)
     const id = event.sessionId
@@ -958,6 +1003,8 @@ export class TerminalManager {
     term.hookLease = null
     if (term.flushTimer) clearTimeout(term.flushTimer)
     if (term.retentionTimer) clearTimeout(term.retentionTimer)
+    clearTimeout(term.chatNotify)
+    term.chatNotify = undefined
     term.flushTimer = null
     term.retentionTimer = null
     term.subscribers.clear()
@@ -1489,13 +1536,25 @@ export class TerminalManager {
     entry.lastOutputAt = this.now()
     entry.tail = `${entry.tail ?? ''}${terminalPlainText(chunk.toString('utf8'))}`.slice(-4000)
     if (!entry.trustAnswered && isTrustPrompt(entry.tail)) {
-      entry.trustAnswered = true
-      entry.tail = ''
-      // 等提示渲染完成再回车，确认的是 QingCode 专用空目录，不是用户项目。
-      const timer = setTimeout(() => {
-        if (term.proc && !term.closing && term.prewarmEntry === entry) term.proc.write(Buffer.from('\r'))
-      }, ROAMING_SUBMIT_DELAY_MS)
-      timer.unref?.()
+      // 等菜单渲染完成再按键，确认的是 QingCode 专用空目录，不是用户项目。
+      // 新版默认选中「否」，回车会退出 CLI，只剩外层 Shell；先把光标移到「是」再回车。
+      if (!entry.trustTimer) {
+        entry.trustTimer = setTimeout(() => {
+          entry.trustTimer = undefined
+          if (!term.proc || term.closing || term.prewarmEntry !== entry || entry.trustAnswered) return
+          const key = roamingTrustKey(entry.tail ?? '')
+          if (key === '\r') {
+            entry.trustAnswered = true
+            entry.tail = ''
+          } else if (!key || (entry.trustMoves = (entry.trustMoves ?? 0) + 1) > ROAMING_TRUST_MAX_MOVES) {
+            entry.trustAnswered = true
+            entry.blocked = true
+            return
+          }
+          term.proc.write(Buffer.from(key))
+        }, ROAMING_SUBMIT_DELAY_MS)
+        entry.trustTimer.unref?.()
+      }
       return
     }
     if (needsUser(entry.tail)) entry.blocked = true
@@ -1760,6 +1819,10 @@ export class TerminalManager {
         if (roamingMoveConfirmed(text, req.cwd)) {
           clearTimeout(timer)
           resolve(true)
+        } else if (isMoveTrustPrompt(text)) {
+          // 目标项目未信任：CLI 停在信任菜单，等满超时只会白白拖慢新建。立即放弃，在项目里冷启动，由用户在启动菜单里选择。
+          clearTimeout(timer)
+          resolve(false)
         }
       }
     })

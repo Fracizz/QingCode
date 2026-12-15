@@ -4,19 +4,22 @@ import { useEffect, useRef } from 'react'
 import { sessionKey } from '../../lib/agents'
 import type { ModelPrefs } from '../../lib/models'
 import { prefsFor, useModels } from '../../store/models'
+import { useSetting, useSettings } from '../settings/settingsStore'
 
 export { terminalLaunchModel, type TerminalLaunchModel } from '@qn/codex-client'
 
 /** 当前目标上新建 Claude 终端会话应使用的模型与强度。 */
 export function terminalNewSessionModel(targetId: string): TerminalLaunchModel {
   const state = useModels.getState()
-  return terminalLaunchModel(prefsFor(state, targetId, 'claude', null), state.lists[sessionKey(targetId, 'claude')]?.models ?? [])
+  return terminalLaunchModel(prefsFor(state, targetId, 'claude', null), state.lists[sessionKey(targetId, 'claude')]?.models ?? [],
+    useSettings.getState().settings.general.hiddenModels?.claude)
 }
 
 /** 预热声明随偏好变化重新计算时用作订阅键。 */
 export function useTerminalModelKey(targetId: string | null): string {
+  const hidden = useSetting((settings) => settings.general.hiddenModels?.claude)
   return useModels((state) => JSON.stringify([state.prefs.claude, state.draftPrefs.claude,
-    targetId ? state.lists[sessionKey(targetId, 'claude')]?.models.length ?? 0 : 0]))
+    targetId ? state.lists[sessionKey(targetId, 'claude')]?.models.length ?? 0 : 0, hidden ?? []]))
 }
 
 /** 终端里确认提交的模型或强度切换，与主聊天发送后一样成为新会话的默认选择。

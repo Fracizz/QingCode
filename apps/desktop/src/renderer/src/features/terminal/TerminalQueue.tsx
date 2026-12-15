@@ -128,7 +128,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
               : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。') : undefined
             const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available ||
-              !canSendTerminalQueueItem(item, mode, !!state.steerImages)
+              !canSendTerminalQueueItem(item, mode, !!state.steerImages, !!state.pathMessages)
             const reason = restriction ?? (state.queueUnverified ? t('请先在终端核对上次排队消息。')
               : rowsLocked ? t('队列正在同步，请稍候。')
               : steer ? t('Claude 正在写入或等待操作，暂时无法引导。可稍后重试，或等本轮结束自动发送。') : t('当前无法插入'))
@@ -209,7 +209,7 @@ export function useTerminalQueueEdit(state: TerminalChatState | null, controller
   const version = state?.queueVersion
   const locked = disabled || !!state?.sending || !!state?.queueBusy
   const stale = !!edit && edit.version !== version
-  const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images) &&
+  const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images, !!state?.pathMessages) &&
     (edit.item.text !== edit.original.text || edit.item.images.length !== edit.original.images.length))
 
   async function start(index: number) {

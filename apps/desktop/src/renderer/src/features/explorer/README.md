@@ -7,3 +7,4 @@
 - `fs.changed` 由 `explorerStore` 自行监听（`onServerEvt`），只重列受影响目录；`fs.search` / `fs.searchCancel` / `fs.searchResult` 由 `useFsSearch` 管理，按 `searchId` 过滤并取消旧查询。
 - 接口依据 `packages/protocol/src/workspace.ts`：`fs.createFile` / `fs.mkdir` / `fs.rename` / `fs.delete`（目录删除用 `recursive:true`）；`fs.list` 不在 `WorkspaceMethods` 里，按任务卡约定直接用 `lib/backend.ts` 的 `call('server.req', ...)` 透传。
 - 假设：默认「隐藏文件」= 名称以 `.` 开头（含 `.git`）；符号链接按可展开目录对待（不 stat，成环时不再深入）；`fs.changed` 推送绝对路径，Windows 大小写不敏感。
+- Git 标识：`FileExplorer` 通过 `features/git/useGitDecorations.ts` 读取 `git.status`，文件行显示颜色和状态字母，内部有改动的目录显示圆点。路径比较统一用 `treeModel.pathKey`。

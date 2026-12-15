@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
@@ -15,6 +15,20 @@ function invalid(): never {
 }
 
 const STEER_HOLD_MS = 30_000
+/** 粘贴后到写回车的最长间隔：覆盖客户端逐张核对图片和长正文回显。期间断线时到期释放归属，不让其他端一直不可写。 */
+const OWNER_HOLD_MS = 30_000
+/**
+ * 写回车后等 UserPromptSubmit 的上限。CLI 没收下（正文以 `\` 结尾变成换行、回车被补全菜单吃掉、Hook 丢失）时
+ * 到期解锁，客户端照常按转录核对；不能让所有端一直不可写。
+ */
+const PENDING_HOLD_MS = 20_000
+/** 可能改变模型、强度或速度的按键：斜杠命令、转义与组合键、控制键。普通文字、回车、退格和 Tab 不会。 */
+const SETTING_KEYS = /[\/\x1b]|[\x00-\x07\x0b\x0c\x0e-\x1f]/u
+/** 启动画面输入框旁的档位标记，如「● high · /effort」，与客户端读屏的格式一致。 */
+const STARTUP_EFFORT = /^[○◐●◉◈]\s+(low|medium|high|xhigh|max)\s+·\s+\/effort$/u
+/** 标记前后是光标移动、颜色或换行，按这些切段后整段比对，不在正文中间截取。 */
+const OUTPUT_BREAK = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b[@-_]|[\r\n]+/u
+const STARTUP_SCAN_TAIL = 128
 
 export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParams {
   const termId = parseTermId(p.termId, 'term.chatRead')
@@ -66,7 +80,7 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
         !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus)) invalid()
   } else if (action === 'image' || action === 'steerImage') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
-  } else if (action !== 'skill' && /^[\s\p{Cf}]*[!/]/u.test(body)) invalid()
+  } else if (action !== 'skill' && isTerminalDirective(body, true)) invalid()
   const bytes = Buffer.from('\x1b[200~' + body + '\x1b[201~')
   if (bytes.length > MAX_WRITE_BYTES) invalid()
   return bytes
@@ -79,19 +93,31 @@ export class ClaudeTerminalChat {
   steerId?: string
   insertId?: string
   private steering = false
-  private steerExpires = 0
+  private ownerExpires = 0
   private queueTurn?: string
   /** 本轮因审批或提问暂时收回的排队标识；处理完后同一轮继续时原样恢复，已排队的消息接着在本轮结束后发送。 */
   private reopenTurn?: string
   private queueFinished = false
   private pending?: string
+  private pendingExpires = 0
   confirmed?: string
   private fastMode: { enabled?: boolean; at: number } = { at: Date.now() }
   private effort: { level?: string; at: number } = { at: Date.now() }
   effortRevision = 0
   private model?: { id: string; at: number }
   ended = false
+  /** 会话结束事件之后 CLI 可能仍在运行（未知原因）；退出标记或 PTY 退出则不会再恢复。 */
+  private exited = false
+  /** 最近一次真正写出回车的发送 ID。 */
+  private written?: string
+  private transcript?: { sessionId: string; path: string }
   private tail = ''
+  /**
+   * 启动阶段识别到的档位。CLI 只在启动时于输入框旁短暂画出档位，随后可能被额度等提示占位，客户端晚到、
+   * 重新打开或预热后领取时都读不到。还没有任何输入时由 daemon 从输出里记下；有输入、接管或会话切换后停止识别。
+   */
+  private startup?: { tail: string; level?: string } = { tail: '' }
+  private sessionStarted = false
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
   private lastStashSeq?: number
@@ -113,6 +139,16 @@ export class ClaudeTerminalChat {
   /** 尚无上报模型时给客户端的启动参数占位。 */
   get launchModelHint(): string | undefined {
     return this.model ? undefined : this.launchModel
+  }
+
+  /** 主会话 Hook 上报的会话文件，只对同一会话有效。 */
+  transcriptPath(sessionId: string): string | undefined {
+    return this.transcript?.sessionId === sessionId ? this.transcript.path : undefined
+  }
+
+  /** 该发送 ID 的回车是否已写入终端。重复请求被拒绝时，不能说明内容没有提交。 */
+  hasWritten(sendId: string): boolean {
+    return this.written === sendId
   }
 
   // 仅由管理器传入本次绑定目录扫描结果，不能信任客户端传入的技能名、路径或目录。
@@ -153,11 +189,18 @@ export class ClaudeTerminalChat {
     return this.fastMode.enabled
   }
 
-  takeOver(): void {
+  /**
+   * 用户直接在终端输入。输入归属、审批卡片和排队标识一律作废；只有可能改设置的按键（斜杠命令、转义或组合键）
+   * 才让模型强度和速度读数失效，在终端里打一段普通文字不清空已知的档位。不传按键时按最保守处理。
+   */
+  takeOver(data?: string): void {
+    this.startup = undefined
     this.decision?.reset()
     this.reopenTurn = undefined
-    this.fastMode = { at: Date.now() }
-    this.setEffort()
+    if (data === undefined || SETTING_KEYS.test(data)) {
+      this.fastMode = { at: Date.now() }
+      this.setEffort()
+    }
     this.invalidate()
   }
 
@@ -183,14 +226,22 @@ export class ClaudeTerminalChat {
   }
 
   /**
-   * 引导粘贴后，客户端可能因看不到回显而放弃提交。归属不能一直保留到本轮结束，否则聊天里连停止都发不出。
-   * 超时只释放归属并换版本，原客户端不能再提交，粘贴内容留在 CLI 输入框由用户处理。原轮和排队标识不受影响。
+   * 粘贴后客户端可能因看不到回显或断线而放弃提交，写回车后 CLI 也可能没有收下。归属和待确认的提交都不能一直保留，
+   * 否则聊天里连停止都发不出、其他端也不可写。超时只释放并换版本，原客户端不能再提交，粘贴内容留在 CLI 输入框
+   * 由用户处理（其他端发送前会核对输入框为空）。原轮和排队标识不受影响。
    */
-  releaseStaleSteer(now = Date.now()): void {
-    if (!this.steering || now < this.steerExpires) return
-    this.steering = false
-    this.owner = undefined
-    this.revision = randomUUID()
+  releaseStale(now = Date.now()): void {
+    let changed = false
+    if (this.owner && now >= this.ownerExpires) {
+      this.steering = false
+      this.owner = undefined
+      changed = true
+    }
+    if (this.pending && now >= this.pendingExpires) {
+      this.pending = undefined
+      changed = true
+    }
+    if (changed) this.revision = randomUUID()
   }
 
   blockPicker(): void {
@@ -201,7 +252,7 @@ export class ClaudeTerminalChat {
 
   exit() {
     this.confirmed = undefined
-    this.ended = true
+    this.ended = this.exited = true
     this.takeOver()
   }
 
@@ -217,11 +268,27 @@ export class ClaudeTerminalChat {
     if (this.picker?.expired) this.picker = undefined
     this.picker?.observe(text)
     this.decision?.observe(text)
+    if (this.startup) this.scanStartup(this.startup, text)
     return text
   }
 
+  private scanStartup(startup: { tail: string; level?: string }, text: string): void {
+    // 分块可能落在标记中间，带上上一块的末尾一起切段。
+    const combined = startup.tail + text
+    startup.tail = combined.slice(-STARTUP_SCAN_TAIL)
+    let level: string | undefined
+    for (const segment of combined.split(OUTPUT_BREAK)) level = STARTUP_EFFORT.exec(segment.trim())?.[1] ?? level
+    if (!level || level === startup.level) return
+    startup.level = level
+    this.setEffort(level)
+  }
+
   hook(event: ClaudeHookEvent): void {
-    this.releaseStaleSteer()
+    this.releaseStale()
+    // 回车写出到 UserPromptSubmit 之间，子任务审批、空闲通知等无关事件不能吞掉这次提交，否则回执永远对不上。
+    // 只有提交本身、会话切换或结束才结算或作废它。
+    const pending = event.agentId || (event.name !== 'UserPromptSubmit' && event.name !== 'SessionStart' &&
+      event.name !== 'SessionEnd' && (!event.sessionId || event.sessionId === this.confirmed)) ? this.pending : undefined
     if ((event.sessionId && event.sessionId !== this.confirmed) ||
         (event.agentId && (event.name === 'PermissionRequest' || event.toolName === 'AskUserQuestion'))) this.decision?.reset()
     else this.decision?.hook(event)
@@ -232,12 +299,22 @@ export class ClaudeTerminalChat {
     if (decision) {
       if (this.queueTurn) this.reopenTurn = this.queueTurn
       this.invalidate()
+      this.pending = pending
     }
+    if (!event.agentId && event.sessionId && event.transcriptPath) {
+      this.transcript = { sessionId: event.sessionId, path: event.transcriptPath }
+    }
+    // 结束事件之后又收到会话开始或提交，说明 CLI 仍在运行（结束原因不明或只是换了会话），恢复聊天。
+    if (this.ended && !this.exited && !event.agentId && (event.name === 'SessionStart' || event.name === 'UserPromptSubmit')) this.ended = false
     if (this.ended || event.agentId) return
     // 引导和插入时也会收到当前轮实际使用的档位，先于输入状态的提前返回处理。
     if (event.effort && event.sessionId && event.sessionId === this.confirmed &&
         event.name !== 'SessionStart' && event.name !== 'SessionEnd') this.setEffort(event.effort)
-    if (this.queueFinished && event.sessionId === this.confirmed && event.name === 'Notification' && !decision) return
+    // 空闲提醒、登录成功等通知不改变输入归属和本轮，不换版本，免得正在进行的粘贴或停止因版本过期被拒。
+    if (event.sessionId === this.confirmed && event.name === 'Notification' && !decision) return
+    // 压缩（含长对话中途的自动压缩）后 CLI 以 compact 来源再发 SessionStart，仍是同一会话、同一轮。
+    // 不能作废排队标识和待确认的提交：否则本轮结束时排队消息只能暂停，压缩后才收下的提交也无法确认。
+    if (event.name === 'SessionStart' && event.source === 'compact' && !!event.sessionId && event.sessionId === this.confirmed) return
     const answering = event.name === 'ElicitationResult'
     const sameTurn = !this.queueFinished && event.sessionId === this.confirmed &&
       (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure' ||
@@ -248,17 +325,30 @@ export class ClaudeTerminalChat {
     // 运行中引导的正文被 CLI 收下时可能补发提交 Hook，这仍是原轮的延续，排队消息继续等本轮结束。
     const steered = event.name === 'UserPromptSubmit' && !this.pending && !!this.steerId && !!this.queueTurn &&
       !this.queueFinished && !!event.sessionId && event.sessionId === this.confirmed
-    const turn = reopened ? this.reopenTurn : sameTurn || steered ? this.queueTurn : undefined
+    // 后台任务完成后 CLI 可不经提交直接接着工作。原轮已结束、排队标识也未被任何输入作废时视为原轮延续：
+    // 已排队和此间新排队的消息等它结束后发送，与主聊在 Agent 空闲时发出一致，不转为暂停。
+    const resumed = this.queueFinished && !!this.queueTurn && !decision && !!event.sessionId && event.sessionId === this.confirmed &&
+      (event.name === 'PreToolUse' || event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')
+    const turn = reopened ? this.reopenTurn : sameTurn || steered || resumed ? this.queueTurn : undefined
     if (reopened || event.name === 'UserPromptSubmit' || event.name === 'Stop' ||
         event.name === 'SessionStart' || event.name === 'SessionEnd') this.reopenTurn = undefined
     // Esc 中断工具后会先收到工具结束事件，身份保留到确认空闲。引导只能在原轮继续。
     if (sameTurn && this.insertId && (event.name === 'PostToolUse' || event.name === 'PostToolUseFailure')) return
     if (turn && this.steering && event.name !== 'Stop') return
+    // 同一轮里的工具调用没有需要作废的输入时不换版本：Agent 连续调工具时，停止和引导才不会因版本刚过期被拒。
+    if (sameTurn && !decision && turn === this.queueTurn && event.name !== 'Stop' && !answering &&
+      !this.owner && !this.pending && !this.picker && !this.command && !this.steering && !this.insertId) return
     const steerId = turn && !steered ? this.steerId : undefined
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
+    const firstStart = event.name === 'SessionStart' && !this.sessionStarted
+    if (event.name === 'SessionStart') this.sessionStarted = true
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.fastMode = { at: Date.now() }
-      this.setEffort()
+      // 启动时的档位标记可能先于首个 SessionStart 画出，同一次启动仍以它为准。
+      this.setEffort(firstStart ? this.startup?.level : undefined)
+    }
+    if (!firstStart && (event.name === 'SessionStart' || event.name === 'SessionEnd' || event.name === 'UserPromptSubmit')) {
+      this.startup = undefined
     }
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
@@ -272,6 +362,7 @@ export class ClaudeTerminalChat {
     if (event.name === 'UserPromptSubmit') this.submitted = this.pending ?? this.steerId
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
     this.invalidate()
+    this.pending = pending
     this.steerId = steerId
     this.queueFinished = event.name === 'Stop'
     this.queueTurn = steered ? turn : event.name === 'UserPromptSubmit' && event.sessionId ? randomUUID() : turn
@@ -288,7 +379,9 @@ export class ClaudeTerminalChat {
       write(bytes)
       return { revision }
     }
-    this.releaseStaleSteer()
+    this.releaseStale()
+    // 聊天开始输入后画面不再是启动画面。
+    this.startup = undefined
     const insert = p.action === 'insert'
     const clearRestored = p.action === 'clearRestoredPrompt'
     const stash = p.action === 'stashPrompt'
@@ -306,13 +399,15 @@ export class ClaudeTerminalChat {
         (insert ? !AGENT_CAPABILITIES.claude.terminalChatInsert : !AGENT_CAPABILITIES.claude.terminalChatSteer) ||
         (p.action === 'submit' ? p.text !== undefined : !!this.owner && !continuing) ||
         (insert && p.text !== undefined) ||
-        (p.action === 'steer' && !isTerminalLiveText(p.text ?? ''))) invalid()
+        (p.action === 'steer' && !isTerminalLiveText(p.text ?? '', true))) invalid()
     }
     const cycle = p.action === 'cyclePermission'
     // Ctrl+C 只消费本次插入的一次空闲画面。终端接管、输出更新或重复清除都不能再发此键。
     if (clearRestored && (!this.liveInput || !AGENT_CAPABILITIES.claude.terminalChatInsert || p.text !== undefined ||
       this.insertId !== p.sendId || !seq || p.screenSeq !== seq || status?.source !== 'hook' || status.state !== 'idle')) invalid()
-    if (this.pending || this.confirmed !== p.sessionId || this.revision !== p.revision || !status || status.state === 'blocked' ||
+    // 停止只是 Esc，同一轮内不必核对输入版本：Agent 连续工作时版本可能刚换过，停止仍须可靠。
+    if (this.pending || this.confirmed !== p.sessionId || (p.action !== 'stop' && this.revision !== p.revision) ||
+      !status || status.state === 'blocked' ||
       (stop || steer) !== (status.state === 'working') || (this.owner && this.owner !== p.sendId) ||
       (this.steering && p.action !== 'submit' && !continuing) ||
       (this.owner && (p.action === 'command' || p.action === 'skill' || (this.command && p.action !== 'submit'))) ||
@@ -347,15 +442,18 @@ export class ClaudeTerminalChat {
     }
     if (!steer) this.queueTurn = this.reopenTurn = undefined
     this.steering = steerPart
-    // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。
-    if (this.steering) this.steerExpires = Date.now() + STEER_HOLD_MS
+    // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。每段写入都顺延。
+    this.ownerExpires = Date.now() + (this.steering ? STEER_HOLD_MS : OWNER_HOLD_MS)
     this.steerId = steer && p.action === 'submit' ? p.sendId : undefined
     this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()
     if (stash) this.lastStashSeq = seq
     this.owner = stop || clearRestored || stash || cycle || picking || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
-    if (p.action === 'submit' && !this.command && !steer) this.pending = p.sendId
+    if (p.action === 'submit' && !this.command && !steer) {
+      this.pending = p.sendId
+      this.pendingExpires = Date.now() + PENDING_HOLD_MS
+    }
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
       : p.text === '/effort status' ? 'effortStatus'
       : p.text?.startsWith('/btw ') ? 'sideQuestion'
@@ -367,6 +465,7 @@ export class ClaudeTerminalChat {
       this.invalidate()
       throw error
     }
+    if (action === 'submit') this.written = p.sendId
     return (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
   }
 }

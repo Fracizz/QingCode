@@ -913,7 +913,7 @@ it('手机聊天复用项目文件搜索，触摸与键盘选中后按 CLI 规�
 
 it('退到终端时取消文件查找，未支持的命令保留草稿并提供终端入口', async () => {
   const send = vi.fn()
-  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push({ ...state, pathMessages: true }), send, dispose() {} }))
   vi.mocked(suggestFiles).mockResolvedValue([])
   await mount('chat')
   flushXterm()
@@ -930,6 +930,10 @@ it('退到终端时取消文件查找，未支持的命令保留草稿并提供�
   await act(() => button('转到终端').click())
   expect(chatInput().value).toBe('/unknown')
   expect(send).not.toHaveBeenCalled()
+  await act(() => button('聊天').click())
+  await act(() => editMessage('/server-mgmt/ccusage 新增重启'))
+  expect(button('发送').disabled).toBe(false)
+  expect(host.textContent).not.toContain('请在终端中输入命令。')
 })
 
 it('迟到的回执只清除原草稿，不影响重新输入的相同内容', async () => {

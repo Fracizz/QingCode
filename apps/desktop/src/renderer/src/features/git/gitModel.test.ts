@@ -104,7 +104,7 @@ describe('状态字母', () => {
     expect(statusInfo('R')).toEqual({ label: '重命名', tone: 'accent' })
     expect(statusInfo('C')).toEqual({ label: '复制', tone: 'accent' })
     expect(statusInfo('U')).toEqual({ label: '冲突', tone: 'danger' })
-    expect(statusInfo('?')).toEqual({ label: '未跟踪', tone: 'muted' })
+    expect(statusInfo('?')).toEqual({ label: '未跟踪', tone: 'ok' })
     expect(statusInfo('T')).toEqual({ label: '类型变更', tone: 'warn' })
     expect(statusInfo('M ')).toEqual({ label: '修改', tone: 'warn' })
   })

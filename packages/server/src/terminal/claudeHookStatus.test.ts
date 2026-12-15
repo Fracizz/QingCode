@@ -61,6 +61,12 @@ describe('按 CLI 版本登记', () => {
 })
 
 describe('请求体解析', () => {
+  it('只有主会话 Hook 可报告会话文件路径', () => {
+    const body = { session_id: 's', transcript_path: '/home/me/.claude/projects/-work/s.jsonl' }
+    expect(parseClaudeHookBody('Stop', JSON.stringify(body), true).transcriptPath).toBe(body.transcript_path)
+    expect(parseClaudeHookBody('Stop', JSON.stringify({ ...body, agent_id: 'child' }), true).transcriptPath).toBeUndefined()
+  })
+
   it('只有完整的主会话 Hook 可报告顶层 effort.level', () => {
     const body = JSON.stringify({ session_id: 's', effort: { level: 'xhigh' }, tool_input: { effort: { level: 'max' } } })
     expect(parseClaudeHookBody('PreToolUse', body, true)).toEqual({ name: 'PreToolUse', sessionId: 's', effort: 'xhigh' })
@@ -226,6 +232,10 @@ describe('终端自动应答', () => {
     expect(isTerminalReply('\x1b[?1;2c')).toBe(true)
     expect(isTerminalReply('\x1b[I')).toBe(true)
     expect(isTerminalReply('\x1b]11;rgb:0000/0000/0000\x1b\\')).toBe(true)
+    // DECRPM、SGR 鼠标和 DCS 应答同样由 xterm 自动发出，不算用户接管。
+    expect(isTerminalReply('\x1b[?2026;2$y')).toBe(true)
+    expect(isTerminalReply('\x1b[<0;10;5M\x1b[<0;10;5m')).toBe(true)
+    expect(isTerminalReply('\x1bP>|xterm.js(6.0.0)\x1b\\')).toBe(true)
     expect(isTerminalReply('\x1b')).toBe(false)
     expect(isTerminalReply('\r')).toBe(false)
     expect(isTerminalReply('y')).toBe(false)

@@ -477,7 +477,7 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
     expect(host.querySelector('dialog[open] [aria-label="切换图片"]')).toBeNull()
     await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭"]')!.click())
     await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
-    expect(onSend).toHaveBeenCalledWith(`看 [${name}] 这里\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [${name}]`,
+    expect(onSend).toHaveBeenCalledWith(`看 [${name}] 这里`,
       [{ type: 'image', url: first.dataUrl }], 'queue')
     expect(host.querySelectorAll('.qn-composer-image-reference')).toHaveLength(1)
   } finally {

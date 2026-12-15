@@ -891,8 +891,11 @@ describe('手机网关 HTTPS 集成', () => {
     })
     expect(tooLarge.status).toBe(413)
 
+    const onlineId = (await deviceStore.list())[0]!.id
+    expect(gateway?.isDeviceOnline(onlineId)).toBe(false)
     const stream = openEventStream(token)
     await stream.ready
+    expect(gateway?.isDeviceOnline(onlineId)).toBe(true)
     router.emit('server.evt', { targetId: 'local', name: 'term.data', payload: { termId: 't1', seq: 1, data: 'dGVzdA==' } })
     router.emit('target.state', { id: 'local', state: 'ready' })
     expect(await stream.event).toEqual({
@@ -910,6 +913,7 @@ describe('手机网关 HTTPS 集成', () => {
     if (!deviceId) throw new Error('配对后缺少设备 id')
     await deviceStore.revoke(deviceId)
     gateway?.disconnectDevice(deviceId)
+    expect(gateway?.isDeviceOnline(deviceId)).toBe(false)
     const revoked = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
     expect(revoked.status).toBe(401)
   }, 20_000)

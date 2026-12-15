@@ -164,16 +164,11 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 可引导带技能和斜杠正�
   }
 })
 
-it.each([
-  ['codex', '新对话继续', '在新对话发送', '首轮仍在运行时使用已保存的内容'],
-  ['codex', '侧边栏继续', '在侧边栏发送', '可带简短摘录开始'],
-  ['claude', '侧边栏继续', '在侧边栏发送', '分支历史将保留'],
-  ['pi', '侧边栏继续', '在侧边栏发送', '分支历史将保留'],
-] as const)('%s 首轮运行时可选择%s，取消后焦点返回菜单', async (agent, label, submit, description) => {
+it('首轮运行时可选择新对话继续，取消后焦点返回菜单', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const previous = useCodex.getState()
-  const chat = { targetId: 'remote', agent, threadId: 'thread' } as const
+  const chat = { targetId: 'remote', agent: 'codex', threadId: 'thread' } as const
   const release = vi.fn()
   const holdPendingSend = vi.fn(() => release)
   const sendPendingInNewThread = vi.fn()
@@ -192,18 +187,49 @@ it.each([
     })
     const actions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     expect(actions.map((action) => action.textContent)).toEqual(['重新编辑', '新对话开始', '新对话继续', '侧边栏继续'])
-    await act(() => actions.find((action) => action.textContent === label)!.click())
+    await act(() => actions.find((action) => action.textContent === '新对话继续')!.click())
     expect(holdPendingSend).toHaveBeenCalledExactlyOnceWith(chat, 1)
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.querySelector('h2')?.textContent).toBe(label)
-    expect(dialog.textContent).toContain(description)
-    expect(dialog.textContent?.includes('结束后将清除这次临时对话。')).toBe(agent === 'codex' && label === '侧边栏继续')
+    expect(dialog.querySelector('h2')?.textContent).toBe('新对话继续')
+    expect(dialog.textContent).toContain('首轮仍在运行时使用已保存的内容')
     const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
-    expect(buttons.find((button) => button.textContent === submit)?.disabled).toBe(false)
+    expect(buttons.find((button) => button.textContent === '在新对话发送')?.disabled).toBe(false)
     await act(() => buttons.find((button) => button.textContent === '取消')!.click())
     expect(release).toHaveBeenCalledExactlyOnceWith(true)
     expect(sendPendingInNewThread).not.toHaveBeenCalled()
     await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(trigger)) })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(previous)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 选择侧边栏继续时直接发送，不弹确认框', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previous = useCodex.getState()
+  const chat = { targetId: 'remote', agent, threadId: 'thread' } as const
+  const holdPendingSend = vi.fn(() => vi.fn())
+  const sendPendingInNewThread = vi.fn(async () => true)
+  useCodex.setState({ holdPendingSend, sendPendingInNewThread, pendingSends: {
+    [pendingSendKey(chat)]: [{ id: 1, text: '接着做', overrides: {}, input: [] }],
+  } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<SendQueue {...chat} running allowNewThread onEdit={() => false} />))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
+    await act(() => {
+      trigger.focus()
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    const side = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((action) => action.textContent === '侧边栏继续')!
+    await act(() => side.click())
+    expect(sendPendingInNewThread).toHaveBeenCalledExactlyOnceWith(chat, 1, 'side-continue')
+    expect(holdPendingSend).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

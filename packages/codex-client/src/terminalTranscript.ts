@@ -1,5 +1,5 @@
 import { t } from '../../protocol/src/i18n'
-import { withoutTerminalImageMarkers, type TerminalSubagent, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { withoutTerminalImageMarkers, type TerminalSubagent, type TerminalTaskEnd, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import { terminalTaskCards } from './terminalTaskTree'
 import { effortLabel } from './modelText'
 import { stripUserAttachmentNotes } from './userText'
@@ -10,12 +10,15 @@ type Tool = Extract<TerminalTranscriptEntry, { kind: 'tool' }>
 type ToolResult = Extract<TerminalTranscriptEntry, { kind: 'toolResult' }>
 type ToolItem = Extract<ItemView, { kind: 'command' | 'fileChange' | 'other' }>
 
-function toolItem(tool: Tool, result: ToolResult | undefined): ToolItem {
+function toolItem(tool: Tool, result: ToolResult | undefined, end?: TerminalTaskEnd): ToolItem {
   const status = result?.interrupted ? 'interrupted' : result?.failed ? 'failed' : result ? 'completed' : 'inProgress'
   if (tool.command !== undefined) {
     return {
       kind: 'command', id: tool.id, command: tool.command, cwd: tool.cwd, status,
-      output: result?.text ?? '', exitCode: result?.exitCode,
+      output: result?.text ?? '',
+      // 后台命令的回执只说明已启动，退出码以结束通知为准。
+      exitCode: result?.exitCode ?? end?.exitCode,
+      ...(result?.fileChanges ? { fileChanges: result.fileChanges } : {}),
     }
   }
   const resolved = result?.change
@@ -46,7 +49,9 @@ export function terminalTranscriptPlan(entries: readonly TerminalTranscriptEntry
 }
 
 /** 将按文件顺序拼接的分页映射到现有的聊天条目。 */
-export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntry[], subagents: readonly TerminalSubagent[] = []): ItemView[] {
+export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntry[], subagents: readonly TerminalSubagent[] = [],
+  taskEnds: readonly TerminalTaskEnd[] = []): ItemView[] {
+  const ends = new Map(taskEnds.map((end) => [end.id, end]))
   const cards = terminalTaskCards(subagents)
   const results = new Map<string, ToolResult>()
   const seenResults = new Set<string>()
@@ -118,7 +123,7 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
           })
           break
         }
-        const item = toolItem(entry, result)
+        const item = toolItem(entry, result, result?.backgroundTask && ends.get(result.backgroundTask.id))
         items.push(item)
         if (item.status === 'inProgress') pending.push(item)
         break

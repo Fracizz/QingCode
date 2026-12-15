@@ -3,8 +3,14 @@ import type { GitStatusResult } from '@qn/protocol'
 import { repoKey } from './gitModel'
 import { refreshGit, startGitPolling, useGit } from './gitStore'
 
-const { callMock } = vi.hoisted(() => ({ callMock: vi.fn() }))
-vi.mock('../workspace/serverCall', () => ({ serverCall: callMock, onServerEvt: vi.fn() }))
+const { callMock, listeners } = vi.hoisted(() => ({
+  callMock: vi.fn(),
+  listeners: new Map<string, (targetId: string, payload: unknown) => void>(),
+}))
+vi.mock('../workspace/serverCall', () => ({
+  serverCall: callMock,
+  onServerEvt: (name: string, listener: (targetId: string, payload: unknown) => void) => listeners.set(name, listener),
+}))
 
 type Params = Record<string, unknown>
 type Calls = Array<[string, string, Params]>
@@ -362,6 +368,99 @@ describe('轮询', () => {
     } finally {
       stop1()
       stop2()
+      vi.useRealTimers()
+    }
+  })
+
+  it('文件树每 15s 读取完整状态，其余时间只刷新徽标', async () => {
+    vi.useFakeTimers()
+    const stopBadge = startGitPolling('local', '/repo', 'badge')
+    const stopTree = startGitPolling('local', '/repo', 'tree')
+    try {
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(calls().map(([, method]) => method)).toEqual(['git.branchStatus', 'git.branchStatus'])
+      callMock.mockClear()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(calls().map(([, method]) => method)).toEqual(['git.status', 'git.branches'])
+      stopTree()
+      callMock.mockClear()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(calls().some(([, method]) => method === 'git.status')).toBe(false)
+    } finally {
+      stopTree()
+      stopBadge()
+      vi.useRealTimers()
+    }
+  })
+
+  it('普通目录只探测一次，不随轮询和文件变化重试', async () => {
+    vi.useFakeTimers()
+    hook = () => Promise.reject({ code: 'not_repo', message: '' })
+    const stop = startGitPolling('local', '/plain', 'tree')
+    try {
+      await useGit.getState().refresh('local', '/plain', false)
+      callMock.mockClear()
+      listeners.get('fs.changed')!('local', { paths: ['/plain/a'] })
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(calls()).toEqual([])
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('文件变化', () => {
+  const statusCalls = () => calls().filter(([, method]) => method === 'git.status').length
+  const change = (path: string, targetId = 'local') => listeners.get('fs.changed')!(targetId, { paths: [path] })
+
+  it('合并连续变化并限频，忽略其他目标和目录，文件树隐藏后取消', async () => {
+    vi.useFakeTimers()
+    const stop = startGitPolling('local', '/repo', 'tree')
+    try {
+      change('/repo/a', 'other')
+      change('/repository/a')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(statusCalls()).toBe(0)
+
+      change('/repo/a')
+      change('/repo/b')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(statusCalls()).toBe(1)
+
+      change('/repo/a')
+      await vi.advanceTimersByTimeAsync(4_900)
+      expect(statusCalls()).toBe(1)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(statusCalls()).toBe(2)
+
+      change('/repo/a')
+      stop()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(statusCalls()).toBe(2)
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('读取期间又有变化时，等在途读取结束后再读一次', async () => {
+    vi.useFakeTimers()
+    const stop = startGitPolling('local', '/repo', 'tree')
+    let release!: (value: unknown) => void
+    hook = (method) => method === 'git.status' ? new Promise((resolve) => { release = resolve }) : null
+    try {
+      const reading = useGit.getState().refresh('local', '/repo', false)
+      change('/repo/a')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(statusCalls()).toBe(1)
+      hook = null
+      release(status())
+      await reading
+      await vi.advanceTimersByTimeAsync(0)
+      expect(statusCalls()).toBe(2)
+    } finally {
+      stop()
       vi.useRealTimers()
     }
   })

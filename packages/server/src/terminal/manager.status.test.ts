@@ -421,6 +421,9 @@ describe('Claude 状态 Hook', () => {
       const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), ctx)
       handlers[0]!({ name: 'SessionStart', sessionId })
       const binding = { termId, sessionId }
+      // Hook 换了输入版本，不依赖文件监听也会通知一次补读。
+      await vi.waitFor(() => expect(events).toEqual([binding]))
+      events.length = 0
       const page = await manager.chatRead(binding)
       expect(page.tokenUsage).toBeNull()
       expect(page.chatEvents).toBe(true)
@@ -436,9 +439,11 @@ describe('Claude 状态 Hook', () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
       expect(events).toHaveLength(3)
       await manager.chatRead(binding)
-      handlers[0]!({ name: 'SessionStart', sessionId: '79f01ea0-0ec4-416c-8692-803ff6c76c93' })
+      const next = '79f01ea0-0ec4-416c-8692-803ff6c76c93'
+      handlers[0]!({ name: 'SessionStart', sessionId: next })
       await new Promise((resolve) => setTimeout(resolve, 200))
-      expect(events).toHaveLength(3)
+      // 换绑后只为新会话通知，旧会话的监听已停止。
+      expect(events.slice(3)).toEqual([{ termId, sessionId: next }])
     } finally {
       manager.shutdown()
       await rm(dir, { recursive: true, force: true })
@@ -558,6 +563,25 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  it('回车在写入前被拒绝时给出明确错误码，已写出过的同一发送不给', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    handlers[0]!({ name: 'SessionStart', sessionId })
+    const base = { termId, sessionId, sendId: 'mine' } as const
+    const paste = async () => manager.chatInput({ ...base, revision: (await manager.chatRead({ termId, sessionId })).revision, action: 'paste', text: '继续' })
+    const first = await paste()
+    manager.write(termId, Buffer.from('x'))
+    const rejected = expect.objectContaining({ code: 'term_input_rejected' })
+    expect(() => manager.chatInput({ ...base, ...first, action: 'submit' })).toThrow(rejected)
+    const second = await paste()
+    manager.chatInput({ ...base, ...second, action: 'submit' })
+    // 响应丢失后重复请求：第一次已经写出，不能说没有提交。
+    expect(() => manager.chatInput({ ...base, ...second, action: 'submit' })).toThrow(expect.objectContaining({ code: 'params' }))
+    expect(ptys[0]!.written.filter((data) => data === '\r')).toHaveLength(1)
+    manager.shutdown()
+  })
+
   it('权限切换只写一次 Shift+Tab，拒绝附加文本、手动接管、未提交输入及审批期间的切换', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
@@ -572,14 +596,17 @@ describe('Claude 状态 Hook', () => {
     expect(() => manager.chatInput(cycle)).toThrow()
     manager.write(termId, Buffer.from('\x1b[Z'))
     expect(() => manager.chatInput({ ...cycle, ...ack })).toThrow()
-    const paste = manager.chatInput({ ...cycle, revision: (await read()).revision, action: 'paste', text: 'draft' })
+    const { revision, pathMessages } = await read()
+    expect(pathMessages).toBe(true)
+    expect(() => manager.chatInput({ ...cycle, revision, action: 'paste', text: '/login' })).toThrow()
+    const paste = manager.chatInput({ ...cycle, revision, action: 'paste', text: '/src/a.ts 有问题' })
     expect(() => manager.chatInput({ ...cycle, ...paste })).toThrow()
     for (const name of ['UserPromptSubmit', 'PermissionRequest'] as const) {
       handlers[0]!({ name, sessionId })
       const { revision } = await read()
       expect(() => manager.chatInput({ ...cycle, revision })).toThrow()
     }
-    expect(ptys[0]!.written).toEqual(['\x1b[Z', '\x1b[Z', '\x1b[200~draft\x1b[201~'])
+    expect(ptys[0]!.written).toEqual(['\x1b[Z', '\x1b[Z', '\x1b[200~/src/a.ts 有问题\x1b[201~'])
     manager.shutdown()
   })
 
@@ -958,6 +985,43 @@ describe('Claude 状态 Hook', () => {
     emit('UserPromptSubmit')
     emit('StopFailure')
     expect((await read()).queueTurn).toBeUndefined()
+    manager.shutdown()
+  })
+
+  it('压缩和后台任务唤醒仍属同一主轮，排队标识不变；输入作废标识后唤醒不再恢复', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', runtime: { claudeConfigDir: '/tmp/qn-no-history' } } }), makeCtx(1).ctx)
+    const read = () => manager.chatRead({ termId, sessionId })
+    const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    emit('UserPromptSubmit')
+    const first = (await read()).queueTurn
+    expect(first).toBeTruthy()
+    // 长对话中途自动压缩：同一会话同一轮继续。
+    handlers[0]!({ name: 'SessionStart', source: 'compact', sessionId })
+    expect((await read()).queueTurn).toBe(first)
+    emit('Stop')
+    expect((await read()).queueTurn).toBe(first)
+    // 后台任务完成后 CLI 不经提交接着工作，结束后排队消息照常发送。
+    emit('PreToolUse')
+    const woke = await read()
+    expect(woke.status).toEqual({ state: 'working', source: 'hook' })
+    expect(woke.queueTurn).toBe(first)
+    emit('Stop')
+    expect((await read()).queueTurn).toBe(first)
+    manager.write(termId, Buffer.from('x'))
+    emit('PreToolUse')
+    emit('Stop')
+    expect((await read()).queueTurn).toBeUndefined()
+    // 提交后、Hook 确认前发生压缩，仍能确认这次提交。
+    const { revision } = await read()
+    const paste = { termId, sessionId, sendId: 'after-compact', revision, action: 'paste', text: 'hello' } as const
+    const ack = manager.chatInput(paste)
+    manager.chatInput({ ...paste, ...ack, action: 'submit' })
+    handlers[0]!({ name: 'SessionStart', source: 'compact', sessionId })
+    emit('UserPromptSubmit')
+    expect((await read()).submitted).toBe('after-compact')
     manager.shutdown()
   })
 

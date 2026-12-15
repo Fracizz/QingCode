@@ -7,6 +7,7 @@ import {
   buildAddressOptions,
   buildSettingsPatch,
   buildWebLinkOptions,
+  deviceSource,
   draftFromSettings,
   formatDeviceTime,
   gatewayStatus,
@@ -467,7 +468,7 @@ export function MobileSettings() {
                           {t('配对 {paired} · 最近在线 {seen} · {ip}', {
                             paired: formatDeviceTime(device.pairedAt),
                             seen: formatDeviceTime(device.lastSeenAt),
-                            ip: device.lastIp || t('未知 IP'),
+                            ip: deviceSource(device.lastIp),
                           })}
                         </div>
                       </div>

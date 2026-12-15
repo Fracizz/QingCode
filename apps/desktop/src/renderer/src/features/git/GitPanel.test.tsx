@@ -7,7 +7,7 @@ import { GitPanel } from './GitPanel'
 import { useGit } from './gitStore'
 
 const { serverCall, openDiff } = vi.hoisted(() => ({ serverCall: vi.fn(), openDiff: vi.fn() }))
-vi.mock('../workspace/serverCall', () => ({ serverCall }))
+vi.mock('../workspace/serverCall', () => ({ onServerEvt: vi.fn(), serverCall }))
 vi.mock('../workspace/openers', () => ({ openDiff }))
 vi.mock('./CopyGitRemoteButton', () => ({ CopyGitRemoteButton: () => null }))
 

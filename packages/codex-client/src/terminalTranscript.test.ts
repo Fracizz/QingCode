@@ -20,6 +20,33 @@ describe('Claude 终端聊天条目', () => {
     expect(work([user, thinking, reply, tool])?.durationMs).toBeNull()
   })
 
+  it('一轮被压缩、切换模型、引导或答题切开时，整轮耗时只显示在最后一个工作摘要上', () => {
+    const user = { kind: 'user', id: 'user', text: '看看', sentAt: 1000 } as const
+    const tool = (id: string) => ({ kind: 'tool', id, toolId: id, name: 'Bash', command: 'pwd' }) as const
+    const reply = (id: string, completedAtMs: number) => ({ kind: 'assistant', id, text: id, completedAtMs }) as const
+    const durations = (entries: TerminalTranscriptEntry[], active = false) =>
+      terminalChatTimeline(terminalTranscriptItems(entries), active).flatMap((entry) => entry.kind === 'work' ? [entry.durationMs] : [])
+    const compaction = { kind: 'compaction', id: 'compact' } as const
+    const splits: TerminalTranscriptEntry[][] = [
+      [compaction],
+      [{ kind: 'modelSwitch', id: 'model', model: 'Sonnet 5.5' }],
+      [{ kind: 'user', id: 'steer', text: '补充', steering: 'currentTurn', sentAt: 50_000 }],
+      [{ kind: 'tool', id: 'ask', toolId: 'ask', name: 'AskUserQuestion' },
+        { kind: 'toolResult', id: 'answer', toolId: 'ask', text: '', answers: [{ question: '颜色？', answer: '绿色' }] }],
+    ]
+    for (const split of splits) {
+      expect(durations([user, tool('a'), ...split, tool('b'), reply('完成', 108_000)])).toEqual([null, 107_000])
+      // 压缩前的中间说明不能当作整轮结束，后续只有正文时耗时留在唯一的摘要上。
+      expect(durations([user, tool('a'), reply('中间', 40_000), ...split, tool('b'), reply('完成', 108_000)])).toEqual([null, 107_000])
+      expect(durations([user, tool('a'), ...split, reply('完成', 108_000)])).toEqual([107_000])
+    }
+    const next = { ...user, id: 'next', sentAt: 200_000 }
+    expect(durations([user, tool('a'), reply('完成', 11_000), compaction, next, tool('b'), reply('下一轮', 203_000)])).toEqual([10_000, 3000])
+    expect(durations([user, tool('a'), reply('中间', 40_000), compaction, tool('b')], true)).toEqual([null])
+    expect(durations([tool('a'), compaction, tool('b'), reply('完成', 108_000)])).toEqual([null, null])
+    expect(durations([user, tool('a'), { kind: 'interruption', id: 'stop' }, tool('b'), reply('完成', 108_000)])).toEqual([null, null])
+  })
+
   it('AskUserQuestion 成功回执复用普通问答卡片，失败、中断和其他工具保留工具状态', () => {
     const tool = { id: 'q', kind: 'tool', toolId: 'call1', name: 'AskUserQuestion' } as const
     const result: TerminalTranscriptEntry = {
