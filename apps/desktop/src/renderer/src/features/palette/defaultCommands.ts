@@ -46,7 +46,7 @@ export type DefaultCommandDeps<S extends string = string> = {
   importLegacy?: () => void
   /** 打开移动端访问设置 */
   openMobile?: () => void
-  /** 重新进入首次使用引导的「检查 Agent」一步 */
+  /** 重新进入首次使用引导的「准备 AI 助手」一步 */
   checkAgents?: () => void
   /** 重新加载窗口 */
   reloadWindow?: () => void

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
 import { inferAutoCompactWindow } from '../claude/contextWindows'
 import type { StatusLineContext } from '../claude/statusLine'
 import { isClaudeSessionId } from '../claude/transcriptPath'
@@ -122,6 +122,8 @@ export class ClaudeTerminalChat {
   private exited = false
   /** 最近一次真正写出回车的发送 ID。 */
   private written?: string
+  /** 最近一次粘贴及其结果。响应在弱网中丢失后，客户端用同一版本和发送 ID 重发时返回原结果，不再写入。回车仍拒绝重复请求，由客户端按回执核对。 */
+  private last?: { request: TerminalChatInputParams; result: TerminalChatInputResult }
   private transcript?: { sessionId: string; path: string }
   private limits?: { sessionId: string; modelContextWindow: number; autoCompactWindow: number }
   private tail = ''
@@ -418,6 +420,13 @@ export class ClaudeTerminalChat {
       return { revision }
     }
     this.releaseStale()
+    const last = this.last
+    // 版本仍是那次写入的结果，说明之后没有任何输入或 Hook。
+    if (last && last.result.revision === this.revision && p.sessionId === this.confirmed && p.revision === last.request.revision &&
+      p.sendId === last.request.sendId && p.action === last.request.action && p.text === last.request.text) {
+      this.ownerExpires = Date.now() + OWNER_HOLD_MS
+      return last.result
+    }
     // 聊天开始输入后画面不再是启动画面。
     this.startup = undefined
     const insert = p.action === 'insert'
@@ -511,6 +520,8 @@ export class ClaudeTerminalChat {
       throw error
     }
     if (action === 'submit') this.written = p.sendId
-    return (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+    const result = (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+    this.last = action === 'paste' || action === 'image' || action === 'skill' ? { request: p, result } : undefined
+    return result
   }
 }

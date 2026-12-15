@@ -622,7 +622,11 @@ describe('Claude 状态 Hook', () => {
         agent: { kind: 'claude', from, fork: true }, env: { CLAUDE_CONFIG_DIR: dir },
       }), makeCtx(1).ctx)
       const binding = { termId, sessionId }
-      expect(await manager.chatRead(binding)).toMatchObject({ unavailable: true, entries: [] })
+      // CLI 启动期间先显示来源历史，会话确认前不能输入。
+      const starting = await manager.chatRead(binding)
+      expect(starting).toMatchObject({ writable: false, deliveryCheck: false, inheritedHistory: true })
+      expect(starting.unavailable).toBeUndefined()
+      expect(starting.entries.at(-1)?.id).toBe('u449')
       await appendFile(sourceFile, '\n')
       handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId })
       const first = await manager.chatRead(binding)
@@ -1305,7 +1309,12 @@ describe('Claude 状态 Hook', () => {
     expect(() => manager.chatInput({ ...paste, text: '/login' })).toThrow()
     expect(() => manager.chatInput({ ...paste, text: 'a\x1b[201~' })).toThrow()
     const ack = manager.chatInput(paste)
-    expect(() => manager.chatInput(paste)).toThrow()
+    // 响应丢失后原样重发：返回同一结果，不重复写入。换了正文或发送 ID 仍拒绝。
+    const written = ptys[0]!.written.length
+    expect(manager.chatInput(paste)).toEqual(ack)
+    expect(ptys[0]!.written).toHaveLength(written)
+    expect(() => manager.chatInput({ ...paste, text: paste.text + '改' })).toThrow()
+    expect(() => manager.chatInput({ ...paste, sendId: 'second' })).toThrow()
     const enter = { ...paste, ...ack, action: 'submit' } as const
     expect(() => manager.chatInput({ ...enter, sendId: 'second' })).toThrow()
     manager.write(info.termId, Buffer.from('x'))

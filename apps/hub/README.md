@@ -4,7 +4,9 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 
 ## 构建
 
-在服务器上使用 Go 1.22 或更新版本。在仓库的 `apps/hub` 目录运行以下命令。使用对应架构的 Linux 预编译包时可直接解压运行。
+每个发行版在 [GitHub Releases](https://github.com/Fracizz/QingCode/releases) 附带 Linux x64 和 arm64 部署包 `QingCode-Next-<版本>-hub-linux-<架构>.tar.gz`。包内有静态二进制 `hub`、本说明、Dockerfile 和两份 Compose 配置，解压后可在该目录直接运行下文的命令，无需安装 Go。
+
+从源码构建时，使用 Go 1.22 或更新版本，在仓库的 `apps/hub` 目录运行以下命令。
 
 ```sh
 go build .

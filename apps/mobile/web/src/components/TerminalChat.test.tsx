@@ -276,7 +276,7 @@ it('终端用量面板空闲时直接压缩，运行中按目标能力排队，�
     await act(() => button('排队压缩').click())
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('/compact')
     expect(send).toHaveBeenCalledTimes(2)
-    expect(chatInput().value).toBe('尚未发送')
+    expect(chatInput().value).toBe('尚未发送 [photo.png]')
     expect(button('移除图片 photo.png')).toBeDefined()
   } finally {
     for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
@@ -656,10 +656,11 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   const earlier = vi.fn().mockResolvedValue(undefined)
   const dispose = vi.fn()
   const setVisible = vi.fn()
+  const setConnection = vi.fn()
   let publish!: (value: TerminalChatState) => void
   createChat.mockImplementation((_rpc: TerminalChatRpc, _screen: () => string[] | null, push: typeof publish) => {
     publish = push
-    return { start: () => publish(state), send, stop, earlier, dispose, setVisible }
+    return { start: () => publish(state), send, stop, earlier, dispose, setVisible, setConnection }
   })
 
   await mount()
@@ -738,6 +739,8 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   await act(() => useApp.setState({ eventsConnected: false }))
   expect(screen()).toBeNull()
   expect(setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
+  // 断线不等于离开聊天，正在进行的发送可等连接恢复。
+  expect(setConnection).toHaveBeenLastCalledWith(true, false)
   expect(button('发送').disabled).toBe(true)
   expect(chatInput().value).toBe('只给 A 的草稿')
   await act(() => useApp.setState({ eventsConnected: true }))
@@ -778,10 +781,10 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
     input.dispatchEvent(new Event('change', { bubbles: true }))
     await vi.waitFor(() => expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.upload')).toHaveLength(2))
   })
-  expect(chatInput().value).toBe('@"/work/pasted files/a.txt"')
+  expect(chatInput().value).toBe('@"/work/pasted files/a.txt" [a.png]')
   expect(button('移除图片 a.png')).toBeDefined()
   await act(() => button('发送').click())
-  expect(send).toHaveBeenCalledWith('@"/work/pasted files/a.txt"', ['/work/pasted files/a.png'],
+  expect(send).toHaveBeenCalledWith('@"/work/pasted files/a.txt" [a.png]', ['/work/pasted files/a.png'],
     expect.any(Function), ['data:image/png;base64,eA=='])
   expect(button('移除图片 a.png')).toBeUndefined()
 })
@@ -810,6 +813,37 @@ it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历�
   await act(() => button('聊天').click())
   expect(host.textContent).not.toContain(warning)
   expect(host.querySelector('.qn-terminal-chat strong')?.textContent).toBe('一条回复')
+})
+
+it.each([
+  ['补读到铺满首屏为止', 2, 2],
+  ['读取失败时只试一次，保留手动入口', 0, 1],
+] as const)('打开历史会话内容不足一屏时%s', async (_name, pages, calls) => {
+  let loaded = 0
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => 400 + loaded * 100)
+  try {
+    let publish!: (value: TerminalChatState) => void
+    const earlier = vi.fn(async () => {
+      // 补读期间不闪出翻页按钮。
+      expect(button('查看更早消息')).toBeUndefined()
+      if (loaded >= pages) return
+      loaded++
+      publish({ ...state, historyBefore: 'page-' + loaded, items: [
+        ...Array.from({ length: loaded }, (_, index) => ({ kind: 'agent' as const, id: 'old-' + (loaded - index), text: '更早', streaming: false })), ...state.items] })
+    })
+    createChat.mockImplementation((_rpc, _screen, push) => {
+      publish = push
+      return { start: () => push({ ...state, historyBefore: 'page-0' }), earlier, setVisible: vi.fn(), dispose: vi.fn() }
+    })
+    await mount('chat')
+    flushXterm()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(earlier).toHaveBeenCalledTimes(calls)
+    expect(button('查看更早消息')).toBeDefined()
+  } finally {
+    vi.restoreAllMocks()
+  }
 })
 
 it('PTY 退出后仍可读取和翻阅聊天历史', async () => {
@@ -864,7 +898,8 @@ it.each([
   const newChat = 'newChat' in launch
   const opening = Promise.withResolvers<typeof created>()
   const refreshing = Promise.withResolvers<{ terminals: TermInfo[] }>()
-  let listResponse = newChat ? refreshing.promise : undefined
+  // 新建聊天和分支都不等终端列表返回。
+  let listResponse: Promise<{ terminals: TermInfo[] }> | undefined = refreshing.promise
   if (saved) saveTerminalPreferences(`qn.mobile.terminals:${JSON.stringify(['desktop', project.targetId, project.id, project.path])}`,
     { selectedId: terminal.termId, names: {} })
   const previous = request.getMockImplementation()!
@@ -897,7 +932,7 @@ it.each([
   listResponse = refreshing.promise
   await act(() => useApp.setState({ eventsConnected: true }))
   await act(() => opening.resolve(created))
-  if (newChat) listResponse = Promise.resolve({ terminals: [{ ...terminal, args: [] }, created] })
+  listResponse = Promise.resolve({ terminals: [{ ...terminal, args: [] }, created] })
   await act(() => refreshing.resolve({ terminals: [{ ...terminal, args: [] }] }))
 
   expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.attach').map(([, , params]) => params?.termId)).toEqual([created.termId])
@@ -1421,7 +1456,7 @@ it('终端操作里的输入历史与同项目主聊共用，保留附件和草�
     await act(() => button('输入历史').click())
     expect(host.querySelector('dialog')?.textContent).not.toContain('另一台电脑的输入')
     await act(() => button('主聊的输入').click())
-    expect(chatInput().value).toBe('已有草稿\n\n主聊的输入')
+    expect(chatInput().value).toBe('已有草稿 [photo.png]\n\n主聊的输入')
     expect(button('移除图片 photo.png')).toBeDefined()
     expect(send).toHaveBeenCalledTimes(2)
     await terminalAction('转到终端')
@@ -1433,7 +1468,7 @@ it('终端操作里的输入历史与同项目主聊共用，保留附件和草�
   }
 })
 
-it('草稿图直接预览选中的本地图片，切换和移除不影响正文，重开只恢复路径', async () => {
+it('草稿图在正文显示文件名并可预览，移除时同步去掉标签，重开只恢复名称和路径', async () => {
   const send = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
   const methods = ['showModal', 'close'] as const
@@ -1445,6 +1480,8 @@ it('草稿图直接预览选中的本地图片，切换和移除不影响正文�
     flushXterm()
     await act(() => editMessage('看图'))
     await attachPictures('a', 'b')
+    expect(chatInput().value).toBe('看图 [a.png] [b.png]')
+    expect([...host.querySelectorAll('.qn-composer-image-reference')].map((item) => item.getAttribute('data-inline-code'))).toEqual(['[a.png]', '[b.png]'])
     expect(button('查看图片：a.png').querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,YQ==')
     expect(JSON.stringify(sessionStorage)).not.toContain('data:image')
     await act(() => button('查看图片：a.png').click())
@@ -1452,7 +1489,7 @@ it('草稿图直接预览选中的本地图片，切换和移除不影响正文�
     expect(host.querySelector('[aria-label="图片位置"]')?.textContent).toBe('2 / 2')
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
     await act(() => button('移除图片 a.png').click())
-    expect(chatInput().value).toBe('看图')
+    expect(chatInput().value).toBe('看图 [b.png]')
     await act(() => root.render(null))
     await mount('chat')
     flushXterm()
@@ -1460,7 +1497,7 @@ it('草稿图直接预览选中的本地图片，切换和移除不影响正文�
     expect(button('移除图片 b.png')).toBeDefined()
     expect(button('移除图片 a.png')).toBeUndefined()
     await act(() => button('发送').click())
-    expect(send).toHaveBeenCalledExactlyOnceWith('看图', ['/work/pasted files/b.png'], expect.any(Function))
+    expect(send).toHaveBeenCalledExactlyOnceWith('看图 [b.png]', ['/work/pasted files/b.png'], expect.any(Function))
   } finally {
     await act(() => root.render(null))
     for (const name of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
@@ -1718,11 +1755,12 @@ it('终端聊天使用主聊编辑器和运行中发送偏好，长按菜单可�
 
     await act(() => publish({ ...running, writable: false, canAutoQueue: false, queuePaused: true }))
     await attachPictures('image')
-    await act(() => editMessage('补充截图'))
+    expect(chatInput().value).toBe('[image.png]')
+    await act(() => editMessage('补充截图 [image.png]'))
     expect(send().ariaLabel).toBe('排队')
     expect(send().disabled).toBe(false)
     await act(() => send().click())
-    expect(enqueue).toHaveBeenLastCalledWith('补充截图', ['/work/pasted files/image.png'])
+    expect(enqueue).toHaveBeenLastCalledWith('补充截图 [image.png]', ['/work/pasted files/image.png'])
   } finally {
     for (const method of methods) Reflect.deleteProperty(dialog, method)
   }

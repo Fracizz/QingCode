@@ -1,4 +1,4 @@
-import { basename, t } from '@qn/codex-client'
+import { attachmentDraftText, basename, removePlaceholder, t } from '@qn/codex-client'
 import { MoreHorizontal, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { TerminalQueueControls } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
@@ -6,6 +6,7 @@ import { Composer } from './Composer'
 import { Button, Dialog, Note, SheetAction } from './ui'
 
 const noop = () => {}
+const removeAttachmentLabel = (text: string, name: string) => removePlaceholder(attachmentDraftText(text, [{ name }]), name)
 
 export function ChatQueueMore({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
@@ -61,7 +62,9 @@ export const mobileTerminalQueueControls: TerminalQueueControls = {
       annotations={[]} onUpdateAnnotation={noop} onRemoveAnnotation={noop}
       quoteDraft={null} onConfirmQuote={noop} onCancelQuote={noop}
       queuedEdit={{ canSave, save: onSave, cancel: onClose, images: item.images.map((path, index) => ({
-        name: basename(path), remove: () => onChange({ ...item, images: item.images.filter((_, i) => i !== index) }),
+        name: basename(path), remove: () => onChange({
+          ...item, text: removeAttachmentLabel(item.text, basename(path)), images: item.images.filter((_, i) => i !== index),
+        }),
       })) }} />
   </Dialog>,
 }

@@ -45,7 +45,7 @@ export type SettingsPageProps = {
   onEditTarget?: (target: SshTarget | DirectTarget, trigger: HTMLButtonElement) => void
   /** 删除连接由宿主确认后执行；不传时只隐藏删除按钮。 */
   onRemoveTarget?: (id: string) => void
-  /** 打开首次使用引导的「检查 Agent」一步；不传时不显示入口。 */
+  /** 打开首次使用引导的「准备 AI 助手」一步；不传时不显示入口。 */
   onCheckAgents?: () => void
 }
 

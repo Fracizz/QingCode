@@ -4,11 +4,10 @@ import { t } from '@qn/codex-client'
 import { cn } from '../../lib/cn'
 import { useLegacy } from '../../store/legacy'
 import { useProjectSources } from '../../store/projectSources'
-import { Logo } from './Logo'
 
-/** 首次使用三步：选择项目位置 → 检查 Agent → 开始对话。 */
+/** 首次使用三步：选项目文件夹 → 准备 AI 助手 → 开始对话。文案面向没用过 Agent 的人，不用命令行和 SSH 术语开头。 */
 export function FirstRunSteps({ current }: { current: 1 | 2 | 3 }) {
-  const steps = [t('选择位置'), t('检查 Agent'), t('开始对话')]
+  const steps = [t('选项目文件夹'), t('准备 AI 助手'), t('开始对话')]
   return (
     <ol aria-label={t('首次使用步骤')} className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-ui-sm">
       {steps.map((label, index) => {
@@ -52,10 +51,10 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-2 pb-6 pt-5 text-center">
       <FirstRunSteps current={1} />
-      <div className="mt-6"><Logo size={52} /></div>
       <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('欢迎使用 QingCode Next')}</h1>
-      <p className="mt-2 text-ui-lg text-qn-muted">{t('你的项目在哪里？')}</p>
-      <div className="mt-6 grid w-full max-w-lg gap-2 text-left">
+      <p className="mt-2 max-w-lg text-balance text-ui-lg text-qn-muted">{t('用平常说话的方式告诉 AI 想做什么，它会帮你看代码、改文件、运行命令。')}</p>
+      <h2 className="mt-6 text-ui-lg font-medium text-qn-text">{t('先选一个项目文件夹，它在哪里？')}</h2>
+      <div className="mt-3 grid w-full max-w-lg gap-2 text-left">
         <button
           type="button"
           className="group flex w-full items-center gap-3 rounded-xl border border-qn-outline bg-qn-inset px-4 py-3 text-left outline-none hover:border-qn-outline-hover hover:bg-qn-hover focus-visible:ring-2 focus-visible:ring-qn-accent"
@@ -63,8 +62,8 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
         >
           <FolderOpen size={20} className="shrink-0 text-qn-accent" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="block font-medium text-qn-text">{t('打开本机文件夹')}</span>
-            <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('选择此电脑上的项目目录。')}</span>
+            <span className="block font-medium text-qn-text">{t('在这台电脑上')}</span>
+            <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('直接选一个文件夹。不确定选哪个，就选这个。')}</span>
           </span>
           <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />
         </button>
@@ -75,8 +74,8 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
         >
           <Server size={20} className="shrink-0 text-qn-accent" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="block font-medium text-qn-text">{t('连接远程主机')}</span>
-            <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('填写 SSH 连接信息，再选择远程项目目录。')}</span>
+            <span className="block font-medium text-qn-text">{t('在另一台电脑或服务器上')}</span>
+            <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('先填它的地址、用户名和密码（SSH），连上后再选文件夹。')}</span>
           </span>
           <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />
         </button>
@@ -89,18 +88,17 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
             <FolderInput size={20} className="shrink-0 text-qn-accent" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block font-medium text-qn-text">{t('导入 Codex 和 Cursor 项目')}</span>
-              <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('在此电脑上找到 {count} 个可导入的项目目录。', { count: importable })}</span>
+              <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('找到 {count} 个你用过的项目，可以一次加进来。', { count: importable })}</span>
             </span>
             <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />
           </button>
         )}
       </div>
-      <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">{t('对话需要项目所在电脑上至少有一种 Agent（Codex、Claude 或 Pi）已安装并登录，下一步会帮你检查。')}</p>
+      <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">{t('下一步会检查 AI 助手（Codex、Claude 或 Pi）装好没有，没装也能在这里装。')}</p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         {foundLegacy && <button type="button" className="qn-button-subtle" onClick={openLegacy}>{t('导入旧版数据')}</button>}
         <button type="button" className="qn-button-subtle" onClick={onDismiss}>{t('稍后设置')}</button>
       </div>
-      <p className="mt-2 text-ui-sm text-qn-muted">{t('之后可在「设置 → Agent」中检查安装和登录，或在命令面板运行「检查 Agent 环境」。')}</p>
     </div>
   )
 }

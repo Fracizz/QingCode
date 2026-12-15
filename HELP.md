@@ -26,6 +26,8 @@ On desktop, click the question mark at the bottom of the left sidebar and choose
 
 ## Quick start
 
+The first time you open QingCode, follow the three on-screen steps: choose a folder, set up an AI assistant, and start chatting. To do it yourself instead:
+
 1. Install and authenticate the official agent on the target machine. For Codex, run `codex login`. For Claude, run `/login` inside the official `claude` program. For pi, configure a provider in the official program.
 2. Open QingCode. The local target is available by default. Add remote machines from the sidebar or from **Settings → Connections**.
 3. Pick a target, click **Add project…**, and choose the project folder. Decide whether to trust the project when you first open it.
@@ -191,7 +193,7 @@ Keep QingCode running on the computer. Turning off Hub sharing disconnects the r
 ### Pair directly
 
 1. On the computer, open **Settings → Mobile access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
-2. Install QingCode on the phone (Android 8.0 or later), choose **Scan QR code**, and scan the pairing QR code on the computer. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
+2. Install QingCode on the phone (Android 8.0 or later), tap **Scan to connect**, scan the pairing QR code on the computer, then tap **Pair and save**. If you already have a connection, use **Scan QR code** under **Add connection**. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 
 The pairing info contains the password, so only send it to your own phone. The phone must be able to reach the computer over LAN or Tailscale, or through a forwarding address such as frp entered under **Public addresses**. The computer has to keep running for the phone to connect.

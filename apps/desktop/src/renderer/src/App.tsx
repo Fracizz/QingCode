@@ -55,7 +55,7 @@ import { useUi } from './store/ui'
 
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
-import { startConversation } from './features/terminal/agentConversation'
+import { prefersTerminal, startConversation } from './features/terminal/agentConversation'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -143,7 +143,7 @@ export default function App() {
   const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
     && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
     && !localProjects.error && localProjects.projects.length === 0
-  // 引导进行中的步骤：选好位置后进入「检查 Agent」。远程路线保存连接后仍停在第一步，直到选好目录。
+  // 引导进行中的步骤：选好位置后进入「准备 AI 助手」。远程路线保存连接后仍停在第一步，直到选好目录。
   const [wizard, setWizard] = useState<{ step: 'project' | 'agents'; targetId: string } | null>(null)
   const wizardRef = useRef(wizard)
   wizardRef.current = wizard
@@ -208,7 +208,7 @@ export default function App() {
     if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()
   }, [view, preview])
 
-  // 命令面板和设置页共用：回到工作区新对话，显示引导的「检查 Agent」一步。
+  // 命令面板和设置页共用：回到工作区新对话，显示引导的「准备 AI 助手」一步。
   const openAgentCheck = () => {
     closeSettings()
     useCodex.getState().startDraft()
@@ -413,7 +413,14 @@ export default function App() {
   }
   const finishAgentCheck = async (targetId: string, agent?: AgentKind) => {
     endWizard()
-    if (agent) await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+    if (agent) {
+      await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+      const { currentTargetId, currentCwd } = useCodex.getState()
+      // 默认在终端运行的 Agent（如 Claude）没有草稿，留在草稿页会落到未安装的其他 Agent，这里直接打开它的对话。
+      if (currentTargetId === targetId && currentCwd && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
+        startConversation({ agent, targetId, cwd: currentCwd })
+      }
+    }
     // 引导里可能刚安装或登录过，强制重新探测，让新对话直接用上默认 Agent。
     void useCodex.getState().probeAgents(targetId, true)
   }

@@ -21,6 +21,7 @@ import { useDock } from './store/dock'
 import { useProjectTrust } from './store/projectTrust'
 import { projectListOf, useProjects } from './store/projects'
 import { useTargets } from './store/targets'
+import { useTerminalDock } from './features/terminal/dockState'
 import { useUi } from './store/ui'
 import { AGENT_CAPABILITIES } from '@qn/codex-client'
 // Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
@@ -629,6 +630,13 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
   let finishConnection: (() => void) | undefined
   let failDirect: ((error: Error) => void) | undefined
   let project: Project | undefined
+  // 导入路线模拟只装了 Claude：它默认在终端运行，完成引导后要直接打开对话。
+  const installed = option === '导入' ? 'claude' : 'codex'
+  const originalDock = useTerminalDock.getState()
+  const openTerminal = vi.fn()
+  const claude = AGENT_CAPABILITIES.claude as { chat: boolean }
+  claude.chat = installed !== 'claude'
+  useTerminalDock.setState({ openNew: openTerminal })
   localStorage.removeItem('qn-first-run-complete')
   rpc.mockClear().mockImplementation(async (method, params) => {
     if (method === 'target.test') return { os: 'Linux', nodeVersion: '26' }
@@ -658,8 +666,8 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
     }
     const request = params as { method?: string; params?: { agent?: string } } | undefined
     if (method === 'server.req' && request?.method === 'agent.probe') {
-      const found = request.params?.agent === 'codex'
-      return { found, path: found ? '/usr/bin/codex' : '', ...(found ? { version: '1.2.3' } : {}) }
+      const found = request.params?.agent === installed
+      return { found, path: found ? `/usr/bin/${installed}` : '', ...(found ? { version: '1.2.3' } : {}) }
     }
     if (method === 'server.req' && request?.method === 'agent.authStatus') return { status: 'loggedIn' }
     return fallback(method, params)
@@ -694,7 +702,7 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
     }
 
     if (option === '本机') {
-      await act(() => button(host, '打开本机文件夹').click())
+      await act(() => button(host, '在这台电脑上').click())
       expect(rpc).not.toHaveBeenCalledWith('target.connect', expect.anything())
       expect(button(host, '导入 Codex 和 Cursor 项目')).toBeUndefined()
     } else if (option === '导入') {
@@ -705,7 +713,7 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
       })
       expect(dialog('导入 Codex 和 Cursor 项目')).toBeUndefined()
     } else {
-      await act(() => button(host, '连接远程主机').click())
+      await act(() => button(host, '在另一台电脑或服务器上').click())
       const form = dialog('添加 SSH 连接')
       const address = form.querySelector<HTMLInputElement>('[placeholder="主机"]')!
       expect(document.activeElement).toBe(address)
@@ -738,19 +746,26 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
     expect(useCodex.getState().currentCwd).toBe('/projects')
     expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
     expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
-    // 第二步检查 Agent：codex 已安装并登录，其余未安装可一键安装。
-    expect(host.querySelector('h1')?.textContent).toBe('检查 Agent')
+    // 第二步准备 AI 助手：一种已安装并登录，其余未安装可一键安装。
+    expect(host.querySelector('h1')?.textContent).toBe('准备 AI 助手')
     await vi.waitFor(() => expect(host.textContent).toContain('已安装 · 1.2.3 · 已登录'))
-    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'agent.probe', params: { agent: 'claude' } })
+    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'agent.probe', params: { agent: installed } })
     expect([...host.querySelectorAll('button')].filter((item) => item.textContent === '安装')).toHaveLength(2)
     await act(() => button(host, '开始对话').click())
-    expect(host.querySelector('h1')?.textContent).not.toBe('检查 Agent')
+    expect(host.querySelector('h1')?.textContent).not.toBe('准备 AI 助手')
     expect(host.textContent).toContain('开始构建')
+    if (installed === 'claude') {
+      expect(openTerminal).toHaveBeenCalledWith(expect.objectContaining({
+        targetId, cwd: '/projects', agent: expect.objectContaining({ kind: 'claude' }),
+      }))
+    } else expect(openTerminal).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()
     useTargets.setState(originalTargets, true)
     useProjects.setState(originalProjects, true)
+    useTerminalDock.setState(originalDock, true)
+    claude.chat = true
     useProjectTrust.setState(originalTrust, true)
     useCodex.setState(originalCodex, true)
     useUi.setState(originalUi, true)

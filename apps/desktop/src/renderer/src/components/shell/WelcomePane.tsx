@@ -6,7 +6,7 @@ import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
 import { recentThreads } from '../../lib/threadPrefs'
 import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
-import { currentThreads, useCodex } from '../../store/codex'
+import { currentThreads, threadListFor, useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { needsSshPassword, useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -23,9 +23,22 @@ import { useThreadChangeLabel } from './useThreadChangeLabel'
  */
 const RECENT_LIMIT = 3
 
+/** 第一次对话的示例：只读或说明类，点错也不会改动文件。 */
+const EXAMPLE_PROMPTS = [
+  t('介绍一下这个项目是做什么的'),
+  t('告诉我怎么把这个项目运行起来'),
+  t('看看有没有明显的问题，先不要改'),
+]
+
 export type WelcomeActions = { onConnect: (id: string) => void; onAddTarget: () => void }
 
-export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: WelcomeActions & { excludeThreadKey?: string }) {
+export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey, onExample, hasDraft = false }: WelcomeActions & {
+  excludeThreadKey?: string
+  /** 把示例填进输入框，由用户自己发送；不传时不显示示例。 */
+  onExample?: (text: string) => void
+  /** 已有草稿时隐藏示例，避免覆盖；保留占位，输入第一个字时标题不跳动。 */
+  hasDraft?: boolean
+}) {
   const targets = useTargets((s) => s.targets)
   const selectedId = useTargets((s) => s.selectedId)
   const state = useTargets((s) => s.states[s.selectedId]?.state ?? 'idle')
@@ -34,6 +47,11 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
   const selectProject = useProjects((s) => s.select)
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const threads = useCodex(currentThreads)
+  // 列表读完确认没有对话才显示示例，避免老项目加载时闪一下。
+  const threadsEmpty = useCodex((s) => {
+    const list = s.currentTargetId ? threadListFor(s, s.currentTargetId, s.currentCwd) : undefined
+    return !!list && !list.loading && !list.error && list.threads.every((thread) => threadKey(thread.agent, thread.id) === excludeThreadKey)
+  })
   const prefs = useThreadPrefs((s) => s.byTarget[selectedId])
   const recent = useMemo(() => {
     // 终端新对话可能在首条消息前就已进入列表，先排除自身再取最近三条。
@@ -108,6 +126,19 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
         </nav>
       )}
 
+      {project && active && threadsEmpty && onExample && (
+        <section aria-label={t('可以这样说')} className={cn('mt-6 flex w-full max-w-md flex-col items-center', hasDraft && 'invisible')}>
+          <p className="text-ui-lg text-qn-muted">{t('在下面的输入框说出想做的事，或点一句试试：')}</p>
+          <ul className="mt-3 flex w-full flex-col gap-1.5">
+            {EXAMPLE_PROMPTS.map((text) => (
+              <li key={text}>
+                <button type="button" className="qn-button-subtle w-full text-ui-lg" onClick={() => onExample(text)}>{text}</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {state === 'idle' && (
         <div className="mt-6 flex flex-col items-center gap-3">
           <p className="text-ui-lg text-qn-muted">
@@ -132,7 +163,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
 
       {active && projects.length === 0 && (
         <div className="mt-6 flex flex-col items-center gap-3">
-          <p className="text-ui-lg text-qn-muted">{t('添加一个项目目录，对话会按项目归类；也可以不选项目直接开始。')}</p>
+          <p className="text-ui-lg text-qn-muted">{t('先添加一个项目文件夹，AI 就在这个文件夹里干活。也可以不选，直接开始聊。')}</p>
           <button type="button" className="qn-button inline-flex items-center gap-2 px-4 py-2" onClick={() => openPicker()}>
             <FolderPlus size={16} /> {t('添加项目')}
           </button>
@@ -144,7 +175,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
         className="mt-8 flex items-center gap-2 text-ui-lg text-qn-dim hover:text-qn-text"
         onClick={onAddTarget}
       >
-        <ServerCog size={16} className="shrink-0" /> {t('添加 SSH 连接，在远端主机上使用 Agent')}
+        <ServerCog size={16} className="shrink-0" /> {t('项目在另一台电脑或服务器上？连接它')}
       </button>
     </div>
   )

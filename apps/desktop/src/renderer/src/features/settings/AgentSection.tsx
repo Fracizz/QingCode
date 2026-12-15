@@ -610,7 +610,7 @@ function TargetCard({
 export function AgentSection({ visible, searching, onCheckAgents }: {
   visible: (itemId: string) => boolean
   searching: boolean
-  /** 打开首次使用引导的「检查 Agent」一步 */
+  /** 打开首次使用引导的「准备 AI 助手」一步 */
   onCheckAgents?: () => void
 }) {
   const settings = useSettings((state) => state.settings)

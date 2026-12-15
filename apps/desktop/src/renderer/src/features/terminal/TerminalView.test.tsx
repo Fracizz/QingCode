@@ -958,7 +958,17 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     const type = (insert: string) => act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert } }))
     const scroll = host.querySelector<HTMLElement>('[aria-label="聊天记录"]')!
     const row = host.querySelector<HTMLElement>('[data-chat-entry="reply"]')!
-    Object.defineProperties(scroll, { clientWidth: { value: 480 }, clientHeight: { value: 300 }, scrollHeight: { value: 820 } })
+    // 内容不足一屏时自动补读，期间不显示翻页按钮。
+    Object.defineProperties(scroll, { clientWidth: { value: 480 }, clientHeight: { value: 300 }, scrollHeight: { value: 300, configurable: true } })
+    let filled!: () => void
+    earlier.mockImplementationOnce(() => new Promise<void>((resolve) => { filled = resolve }))
+    await act(() => chat.state?.({ ...state, historyBefore: 'page' }))
+    expect(earlier).toHaveBeenCalledOnce()
+    expect(button('查看更早消息')).toBeUndefined()
+    Object.defineProperty(scroll, 'scrollHeight', { value: 820 })
+    await act(() => filled())
+    expect(button('查看更早消息')).toBeDefined()
+    earlier.mockClear()
     // 新页实际挂载后才会挤动旧消息，收到 RPC 回包时 DOM 仍保留原位置。
     row.getBoundingClientRect = () => new DOMRect(0, host.querySelector('[data-chat-entry="older"]') ? 402 : 52, 320, 100)
     let finish!: () => void
@@ -1093,7 +1103,15 @@ it('单窗终端新聊天复用项目欢迎页，跳过本会话，历史和工�
     expect([...recent].map((button) => button.textContent?.slice(0, 3))).toEqual(['会话1', '会话2', '会话3'])
     await act(() => recent[0]!.click())
     expect(openThread).toHaveBeenCalledWith('new', 'codex')
-    await press('添加 SSH 连接，在远端主机上使用 Agent')
+    expect(host.textContent).not.toContain('介绍一下这个项目是做什么的')
+    // 没有历史对话时给出示例，点一句只填进输入框，不直接发送。
+    await act(() => useCodex.setState({
+      threadLists: { [threadListKey({ targetId, cwd })]: { targetId, cwd, threads: [], loading: false, error: null } },
+    }))
+    await press('介绍一下这个项目是做什么的')
+    expect([...host.querySelectorAll('textarea')].map((area) => area.value)).toContain('介绍一下这个项目是做什么的')
+    expect(host.querySelector('section[aria-label="可以这样说"]')?.classList.contains('invisible')).toBe(true)
+    await press('项目在另一台电脑或服务器上？连接它')
     expect(welcome.onAddTarget).toHaveBeenCalledOnce()
     await press('双窗')
     expect(host.textContent).not.toContain('开始构建')

@@ -137,6 +137,7 @@ export default {
   '无法确认命令是否已执行，请先检查终端，避免重复操作。': 'Could not confirm whether the command ran. Check the terminal before trying again.',
   '未确认发送，草稿已保留。请先检查终端，避免重复发送。': 'Delivery unconfirmed. Your draft is saved. Check the terminal before resending.',
   '命令尚未执行，请检查终端输入框后重试。': 'The command didn’t run. Check the terminal prompt, then try again.',
+  '连接不稳定，消息尚未发出，草稿已保留。请稍后重试。':'The connection is unstable. Your message wasn’t sent and your draft is saved. Try again shortly.',
   '终端输入未能核对，草稿已保留。请检查终端输入框。':'Couldn’t verify the terminal input. Your draft is saved. Check the terminal prompt.',
   '会话记录中的正文或图片数量与发送内容不符，已保留草稿。请检查终端，避免重复发送。': 'The transcript text or image count differs from what you sent. Your draft is saved. Check the terminal before resending.',
   '已提交，暂未核对到完整内容。草稿已保留，请检查终端，避免重复发送。': 'Submitted, but the full message could not be verified yet. Your draft is saved. Check the terminal before resending.',

@@ -260,6 +260,35 @@ describe('手机项目终端预热', () => {
     await mobile.run(invoke, 'a', 'mobile.term.list', request)
     await vi.waitFor(() => expect(calls.filter((method) => method === 'term.prewarm')).toHaveLength(2))
   })
+
+  it('按手机新建 Claude 时的模型与强度声明，换模型立即更新，两台手机不互相触发，无效值忽略', async () => {
+    const mobile = new MobileTerminals({ now: () => new Date(0) })
+    mobile.setEnabled(true)
+    const declared: unknown[] = []
+    const invoke = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'projects.list') return projects
+      if (method === 'settings.get') return { terminalPrewarm: { local: true } }
+      const inner = params as { method: string; params: { agents: unknown[] } }
+      if (inner.method === 'term.prewarm') declared.push(inner.params.agents)
+      return inner.method === 'term.list' ? { terminals: [] } : {}
+    })
+    const list = (device: string, launchModel?: unknown) => mobile.run(invoke, device, 'mobile.term.list', { ...request, launchModel })
+    const opus = { model: 'claude-opus-5-5', effort: 'high' }
+    const sonnet = { model: 'claude-sonnet-5-5' }
+    await list('a', opus)
+    await vi.waitFor(() => expect(declared).toEqual([[{ kind: 'claude', ...opus }]]))
+    await list('a', sonnet)
+    await vi.waitFor(() => expect(declared).toHaveLength(2))
+    expect(declared[1]).toEqual([{ kind: 'claude', ...sonnet }])
+    await list('b', opus)
+    await vi.waitFor(() => expect(declared).toHaveLength(3))
+    for (let i = 0; i < 3; i++) { await list('a', sonnet); await list('b', opus) }
+    await Promise.resolve()
+    expect(declared).toHaveLength(3)
+    await list('c', { model: 'bad model', effort: 'turbo' })
+    await vi.waitFor(() => expect(declared).toHaveLength(4))
+    expect(declared[3]).toEqual([{ kind: 'claude' }])
+  })
 })
 
 it('手机终端聊天沿用终端授权，项目路径和参数由网关限定', async () => {

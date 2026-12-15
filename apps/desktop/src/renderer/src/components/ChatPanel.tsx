@@ -1,5 +1,5 @@
 import { ChatFind } from './ChatFind'
-import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
@@ -211,10 +211,15 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
   const stalled = useTurnStall(view, visible && targetState === 'ready' && !!opened && !openError)
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
+  // 欢迎页和首次引导从顶部读起，不跟随底部，否则小窗口里标题和步骤会被滚出视野。
+  const reading = currentThreadId !== null || flow.length > 0
   const history = useChatHistory({
-    flow, chatKey, visible, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
+    flow, chatKey, visible: visible && reading, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
   })
   const { scrollRef, visibleFlow, jumpToEntry, jumpToAttention, scrollToBottom } = history
+  useLayoutEffect(() => {
+    if (!reading && scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [reading, scrollRef])
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
@@ -238,6 +243,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
+  const composerInput = useRef<HTMLTextAreaElement>(null)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   let previewAnnotationBlock: string | undefined
@@ -359,7 +365,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <MissingThreadNote />
         {isDraft && empty ? (
           <div className="flex flex-1 flex-col">
-            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
+            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} hasDraft={!!draft || !!annotations.length}
+              onExample={(text) => {
+                setDraft(text)
+                composerInput.current?.focus()
+              }} />}
           </div>
         ) : empty && !view?.historyCursor ? (
           <div className="flex flex-1 items-center justify-center">
@@ -387,6 +397,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
       <ChatInputArea inert={confirmingCurrentThread} composer={<Composer
         key={draftKey}
+        inputRef={composerInput}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}

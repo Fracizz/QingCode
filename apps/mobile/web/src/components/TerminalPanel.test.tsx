@@ -174,10 +174,10 @@ it.each([undefined, { kind: 'claude', from: 'source', fork: true }] as const)('�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useApp.getState()
   const project = { id: 'project', targetId: 'windows', path: 'C:/work', name: 'Work', lastOpenedAt: 1 }
-  let failList = Boolean(launch)
   const request = vi.mocked(projectRpc).mockImplementation(async (_project, method) => {
     if (method === 'mobile.term.list') {
-      if (failList) throw new Error('读取终端超时')
+      // 分支与列表并行，列表失败不影响创建。
+      if (launch) throw new Error('读取终端超时')
       return { terminals: [] }
     }
     throw new Error('Windows ConPTY 启动超时')
@@ -189,13 +189,10 @@ it.each([undefined, { kind: 'claude', from: 'source', fork: true }] as const)('�
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
       root.render(<TerminalPanel project={project} launch={launch} />)
     })
-    expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list'])
+    expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list', ...(launch ? ['mobile.term.open'] : [])])
     const retry = () => [...host.querySelectorAll('button')].find((button) => button.textContent === '重试')!
-    if (launch) {
-      expect(host.textContent).toContain('读取终端超时')
-      failList = false
-      await act(() => retry().click())
-    } else await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
+    if (launch) expect(host.textContent).not.toContain('读取终端超时')
+    else await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
     expect(host.textContent).toContain('Windows ConPTY 启动超时')
     await act(() => retry().click())
     const opens = request.mock.calls.filter(([, method]) => method === 'mobile.term.open')

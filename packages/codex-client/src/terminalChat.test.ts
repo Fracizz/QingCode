@@ -296,6 +296,37 @@ it('新聊天先收到启动 Hook 时继续等待，PTY 画出输入框后立即
   chat.dispose()
 })
 
+it.each(['新聊天', '分支'])('%s 的会话确认先于输入框画出时，据已有读数立即开放输入，不等补读返回', async (kind) => {
+  vi.useFakeTimers()
+  let parsed: (() => void) | undefined
+  const { chat, read, page, state, show } = fixture(undefined, {
+    entries: kind === '分支' ? [{ id: 'old', kind: 'user', text: '来源历史' }] : [], after: 'end',
+    writable: false, revision: '0', status: { source: 'output', state: 'idle' }, ...(kind === '新聊天' ? { newChat: true } : {}),
+  }, (listener) => { parsed = listener; return () => { parsed = undefined } })
+  show(null)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(state()).toMatchObject({ starting: true, writable: false })
+  expect(state().items).toHaveLength(kind === '分支' ? 1 : 0)
+
+  // 输入框先画出而会话尚未确认：只补读一次，不随每帧重读。
+  show(lines())
+  for (let i = 0; i < 5; i++) { parsed?.(); await vi.advanceTimersByTimeAsync(1) }
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(state().writable).toBe(false)
+
+  show(null)
+  page.entries = []
+  page.writable = true
+  page.status = { source: 'hook', state: 'idle' }
+  await vi.advanceTimersByTimeAsync(1300)
+  expect(state().writable).toBe(false)
+  read.mockReturnValue(new Promise(() => {}))
+  show(lines())
+  parsed?.()
+  expect(state()).toMatchObject({ starting: false, writable: true, notice: null })
+  chat.dispose()
+})
+
 it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', async () => {
   vi.useFakeTimers()
   const { chat, page, state } = fixture()
@@ -1857,6 +1888,165 @@ describe('Claude 终端聊天失败重发', () => {
     expect(confirm).toHaveBeenCalledOnce()
     expect(state().submission?.item.sendError).toBeUndefined()
     expect(state().canRetry).toBe(false)
+    chat.dispose()
+  })
+
+  it.each(['读取失败', '读屏为空', '事件流断开'])('点击发送时短暂弱网（%s），保持发送中，恢复后只发送一次', async (reason) => {
+    vi.useFakeTimers()
+    const { chat, page, input, read, state, show } = fixture()
+    page.status = { state: 'idle', source: 'hook' }
+    chat.setConnection?.(true, true)
+    await vi.advanceTimersByTimeAsync(0)
+    const readPage = read.getMockImplementation()!
+    if (reason === '读取失败') read.mockRejectedValue(Object.assign(new Error('断网'), { code: 'network' }))
+    else show(null)
+    const sent = chat.send('你好')
+    if (reason !== '读取失败') chat.setConnection?.(true, false)
+    if (reason === '事件流断开') chat.setVisible?.(false)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(state()).toMatchObject({ sending: true, submission: { item: { text: '你好', pending: true } } })
+    expect(state().submission?.item.sendError).toBeUndefined()
+    expect(input).not.toHaveBeenCalled()
+    read.mockImplementation(readPage)
+    show(lines())
+    chat.setConnection?.(true, true)
+    chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it('一直连不上时限时放弃，说明消息尚未发出，恢复后可重新发送', async () => {
+    vi.useFakeTimers()
+    const { chat, page, input, read, state } = fixture()
+    page.status = { state: 'idle', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(0)
+    const readPage = read.getMockImplementation()!
+    read.mockRejectedValue(new Error('断网'))
+    const sent = chat.send('你好')
+    await vi.advanceTimersByTimeAsync(17_000)
+    expect(await sent).toBe(false)
+    expect(state().error).toContain('消息尚未发出')
+    expect(state().submission?.item.sendError).toBe('failed')
+    expect(input).not.toHaveBeenCalled()
+    read.mockImplementation(readPage)
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().canRetry).toBe(true)
+    const retried = chat.retry?.(state().submission!.item.id)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await retried).toBe(true)
+    chat.dispose()
+  })
+
+  it('等待连接时用户离开聊天，立即放弃且恢复后不写入', async () => {
+    vi.useFakeTimers()
+    const { chat, input, show } = fixture()
+    chat.setConnection?.(true, true)
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = chat.send('你好')
+    show(null)
+    chat.setConnection?.(true, false)
+    chat.setVisible?.(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    chat.setConnection?.(false, false)
+    chat.setConnection?.(true, true)
+    show(lines())
+    chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await sent).toBe(false)
+    expect(input).not.toHaveBeenCalled()
+    chat.dispose()
+  })
+
+  it('粘贴后断线，接回后核对完整回显再写一次回车', async () => {
+    vi.useFakeTimers()
+    const { chat, page, input, show } = fixture()
+    page.status = { state: 'idle', source: 'hook' }
+    chat.setConnection?.(true, true)
+    await vi.advanceTimersByTimeAsync(0)
+    const write = input.getMockImplementation()!
+    input.mockImplementationOnce(async (params) => {
+      const result = await write(params)
+      show(null)
+      chat.setConnection?.(true, false)
+      chat.setVisible?.(false)
+      return result
+    })
+    const sent = chat.send('你好')
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste'])
+    show(lines('你好'))
+    chat.setConnection?.(true, true)
+    chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await sent).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it.each(['paste', 'submit'])('%s 的响应丢失时，用同一版本和发送 ID 重发，不另起一次发送', async (lost) => {
+    vi.useFakeTimers()
+    const { chat, page, input, state } = fixture()
+    page.status = { state: 'idle', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(0)
+    const write = input.getMockImplementation()!
+    const results = new Map<string, { revision: string }>()
+    input.mockImplementation(async (params) => {
+      const done = results.get(params.action)
+      // 目标已写入：粘贴返回原结果，回车拒绝重复请求，由回执确认。
+      if (done && params.action === 'submit') throw Object.assign(new Error('重复'), { code: 'params' })
+      if (done) return done
+      const result = await write(params)
+      results.set(params.action, result)
+      if (params.action === lost) throw Object.assign(new Error('响应丢失'), { code: 'network' })
+      return result
+    })
+    const sent = chat.send('你好')
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(await sent).toBe(true)
+    const calls = input.mock.calls.map(([p]) => p)
+    expect(calls.map((p) => p.action)).toEqual(lost === 'paste' ? ['paste', 'paste', 'submit'] : ['paste', 'submit', 'submit'])
+    expect(new Set(calls.map((p) => p.sendId)).size).toBe(1)
+    const [first, second] = calls.filter((p) => p.action === lost)
+    expect(second).toEqual(first)
+    expect(state().error).toBeNull()
+    chat.dispose()
+  })
+
+  it('正文残留在终端输入框且归属已到期时，重新发送先暂存残留内容，不会一直不可用', async () => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], writable: true, stashPrompt: true,
+      status: { state: 'done', source: 'hook' } }
+    const stashed = (value = '') => ['● high · /effort · draft stashed', ...lines(value).slice(1)]
+    let frame = lines()
+    let seq = 8
+    let state!: TerminalChatState
+    let fail = true
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      page.revision += '1'
+      if (fail) {
+        frame = lines('你好')
+        throw new Error('目标拒绝')
+      }
+      if (p.action === 'stashPrompt') { frame = stashed(); seq++ }
+      if (p.action === 'paste') frame = stashed(p.text)
+      if (p.action === 'submit') { page.submitted = p.sendId; frame = lines('你好') }
+      return { revision: page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, () => frame,
+      next => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await chat.send('你好')).toBe(false)
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state).toMatchObject({ canRetry: true, canStashPrompt: true, submission: { item: { sendError: 'failed' } } })
+    fail = false
+    const retried = chat.retry?.(state.submission!.item.id)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await retried).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'stashPrompt', 'paste', 'submit'])
     chat.dispose()
   })
 

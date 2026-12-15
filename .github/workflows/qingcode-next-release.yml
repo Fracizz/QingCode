@@ -169,8 +169,39 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  hub:
+    name: Package hub
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      QN_VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test, build and smoke test the Hub packages
+        shell: bash
+        run: |
+          (cd apps/hub && go vet ./... && go test -race ./...)
+          python3 scripts/package_hub.py "$QN_VERSION" release-assets
+          tar -xzf "release-assets/QingCode-Next-$QN_VERSION-hub-linux-x64.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/QingCode-Next-$QN_VERSION-hub-linux-x64"
+          status=0
+          timeout 5s ./hub -host 127.0.0.1 -listen 127.0.0.1:16003 -data "$RUNNER_TEMP/hub-data" || status=$?
+          # 正常运行时由 timeout 结束，Hub 收到 SIGTERM 后退出。
+          [[ "$status" == 124 ]]
+          test -s "$RUNNER_TEMP/hub-data/tls.pem"
+      - name: Upload package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-hub
+          path: release-assets/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
-    needs: [version, package]
+    needs: [version, package, hub]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -192,7 +223,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           assets=()
-          for suffix in x64.exe android.apk linux-x64.tar.gz macos-arm64.dmg macos-x64.dmg; do
+          for suffix in x64.exe android.apk linux-x64.tar.gz macos-arm64.dmg macos-x64.dmg hub-linux-x64.tar.gz hub-linux-arm64.tar.gz; do
             asset="QingCode-Next-$QN_VERSION-$suffix"
             test -s "release-assets/$asset"
             assets+=("$asset")

@@ -445,7 +445,7 @@ export function WorkspaceHome() {
                 </SortableList>
               ) : (
                 <Empty>
-                  <p>{query ? t('没有匹配的对话。') : t('还没有最近访问的对话。')}</p>
+                  <p>{query ? t('没有匹配的对话。') : t('还没有最近访问的对话。选一个项目，就能开始聊。')}</p>
                   <button type="button" className="qn-empty-action qn-pressable" onClick={() => { setQuery(''); setTab('projects') }}>{t('选择项目')}</button>
                 </Empty>
               )
@@ -467,7 +467,7 @@ export function WorkspaceHome() {
                 </section>
               )) : (
                 <Empty>
-                  {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('在目标中选择或添加项目。') : t('此连接下暂无项目。')}
+                  {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('还没有项目。点「管理目标与项目」，选一台电脑，再添加项目文件夹。') : t('此连接下暂无项目。')}
                 </Empty>
               )
             )}

@@ -64,6 +64,7 @@ import { noteTerminalQueue, registerTerminalChat } from './terminalQueueRunner'
 import { prepareTerminalAttachments } from './terminalAttachmentUpload'
 import { appendComposerSeed } from './terminalComposerModel'
 import { useRememberTerminalModel } from './terminalModelPrefs'
+import { useTerminalHistoryFill } from './useTerminalHistoryFill'
 import { terminalDraftKey } from './terminalChatDraft'
 import { terminalQuoteText } from '../composer/projectMention'
 import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
@@ -235,6 +236,10 @@ export function TerminalChatPane({
     },
   })
   const { scrollRef: scroll, scrollToBottom } = reading
+  const filling = useTerminalHistoryFill({
+    scrollRef: scroll, enabled: visible && ready && !showWelcome && !state?.loading && !state?.sending,
+    cursor: state?.historyBefore, entries: timeline, load: () => controller.current?.earlier(),
+  })
   const lastSubmission = useRef<string | undefined>(undefined)
   const submissionId = state?.submission?.item.id
   useLayoutEffect(() => {
@@ -723,8 +728,13 @@ export function TerminalChatPane({
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
             textarea.current?.focus()
           }}>
-          {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
-            <ChatHistoryWindow history={reading} disabled={!ready || state?.loading} latest={<>
+          {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)}
+            hasDraft={!!text || !!attachments.length || !!annotations.length}
+            onExample={(example) => {
+              setDraft((current) => ({ ...current, text: example }))
+              textarea.current?.focus()
+            }} /> : (
+            <ChatHistoryWindow history={filling ? { ...reading, hasEarlier: false } : reading} disabled={!ready || state?.loading} latest={<>
               {visible && ready && !launch?.newChat && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
               {submittingId && !state?.working && !state?.blocked && <TurnProgress />}
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}

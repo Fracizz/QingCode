@@ -458,11 +458,12 @@ export class TerminalManager {
     let transcript = await readOwnTranscript()
     let inherited = false
     const fork = term.forkTranscript
-    // CLI 确认接入新会话后，等到分支写出正文前，用来源的开分支时刻记录补齐聊天。
-    if (fork && !transcript.entries.length && !term.sessionStale && chat.confirmed === params.sessionId) {
+    // 分支写出正文前，用来源的开分支时刻记录补齐聊天。CLI 启动期间也先显示这份只读历史，不必等它确认会话；输入仍须确认后开放。
+    const ownsFork = () => !term.sessionStale && (chat.confirmed ? chat.confirmed === params.sessionId : !chat.ended)
+    if (fork && !transcript.entries.length && ownsFork()) {
       const history = await readTerminalTranscript(params.sessionId, chat.configDir, params, undefined, fork)
       if (term.forkTranscript !== fork) transcript = await readOwnTranscript()
-      else if (!history.unavailable && !term.sessionStale && chat.confirmed === params.sessionId) {
+      else if (!history.unavailable && ownsFork()) {
         transcript = history
         inherited = true
       }
@@ -1735,7 +1736,8 @@ export class TerminalManager {
     const reserved = this.reserveRoaming(candidate)
     if (reserved) return this.relocateOrSpawn(id, req, reserved)
     // 新终端聊天直接启动项目里的 CLI，避免等跨项目预热超时后才启动。
-    if (req.agent?.newChat && !req.agent.from) return this.spawn(id, req)
+    // 分支领取后还要依次切目录、续接、分支，再等预热只会更慢；直接启动可先显示来源历史。
+    if (req.agent?.fork || (req.agent?.newChat && !req.agent.from)) return this.spawn(id, req)
 
     const { spec } = candidate
     this.roamingWaiters.add(spec)
