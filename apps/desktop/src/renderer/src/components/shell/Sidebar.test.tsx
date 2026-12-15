@@ -1213,6 +1213,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
+  const originalTerminals = useAgentTerminals.getState()
   const originalSettings = useSettings.getState().settings
   const originalPrefs = useThreadPrefs.getState()
   const targetId = LOCAL_TARGET.id
@@ -1250,6 +1251,22 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     expect(rows()).toHaveLength(10)
     expect(rows()[9]?.textContent).toBe('对话 20')
     expect(more().textContent).toBe('显示更多（11 条）')
+
+    // 即使预览范围外还有 8 个终端，会话和当前项合计也只能显示 5 条。
+    const links = Object.fromEntries(threads.slice(5, 13).map(({ id }) => [`codex:${id}`, { termId: `term-${id}`, cwd }]))
+    await act(() => {
+      setCount(5)
+      useAgentTerminals.setState({ links: { [targetId]: links } })
+    })
+    expect(rows()).toHaveLength(5)
+    expect(rows()[4]?.getAttribute('aria-current')).toBe('true')
+    expect(more().textContent).toBe('显示更多（16 条）')
+    await act(() => more().click())
+    expect(rows()).toHaveLength(15)
+    expect(more().textContent).toBe('显示更多（6 条）')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="收起 · 预览项目"]')!.click())
+    expect(rows()).toHaveLength(5)
+    await act(() => useAgentTerminals.setState(originalTerminals, true))
 
     await act(() => setCount(20))
     expect(rows()).toHaveLength(20)
@@ -1302,6 +1319,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     await act(() => root.unmount())
     host.remove()
     localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    useAgentTerminals.setState(originalTerminals, true)
     useSettings.setState({ settings: originalSettings })
     useThreadPrefs.setState(originalPrefs, true)
     useProjects.setState(originalProjects, true)
@@ -1317,6 +1335,9 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
   const originalPrefs = useThreadPrefs.getState()
+  const originalSettings = useSettings.getState().settings
+  const originalUi = useUi.getState()
+  const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   const originalDock = useTerminalDock.getState()
   const originalTerminals = useAgentTerminals.getState()
   const targetId = LOCAL_TARGET.id
@@ -1376,10 +1397,46 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
     await act(() => useTerminalDock.setState({ openScopes: new Set() }))
     expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 已关联会话与尚未写入历史的终端都占用预览名额。
+    await act(() => {
+      useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount: 1 } } })
+      useAgentTerminals.setState({ entries: { [targetId]: [
+        { termId: 't3', kind: 'pi', cwd, windows: false, startedAt: 3 },
+        { termId: 't2', kind: 'claude', cwd, windows: false, startedAt: 2 },
+      ] } })
+    })
+    expect(row('codex:a').getAttribute('aria-current')).toBe('true')
+    expect(row('claude:b')).toBeNull()
+    expect(host.querySelectorAll('[data-term-row]')).toHaveLength(0)
+    await act(() => useTerminalDock.setState({ openScopes: new Set([conversationScope]) }))
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    expect(row('codex:a')).toBeNull()
+    await act(() => useTerminalDock.getState().remember(conversationScope, { activeId: 't2' }))
+    const visibleRows = () => host.querySelectorAll('[role="group"][aria-label="终端项目对话列表"] > :is([data-term-row], [data-sort-row])')
+    const pending = () => host.querySelector('[data-term-row="t2"] button')
+    expect(pending()?.getAttribute('aria-current')).toBe('true')
+    expect(visibleRows()).toHaveLength(1)
+    expect(host.querySelector('button[aria-label="显示更多（3 条） · 终端项目"]')).toBeTruthy()
+
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+    const locate = (termId: string) => useUi.getState().revealThreadList({ targetId, projectId: project.id, threadKey: null, termId })
+    await act(() => locate('t2'))
+    expect(document.activeElement).toBe(pending())
+    expect(visibleRows()).toHaveLength(1)
+    await act(() => locate('t1'))
+    expect(document.activeElement).toBe(row('claude:b'))
+    expect(pending()?.getAttribute('aria-current')).toBe('true')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="收起 · 终端项目"]')!.click())
+    expect(visibleRows()).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     host.remove()
     localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScroll)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    useUi.setState(originalUi, true)
+    useSettings.setState({ settings: originalSettings })
     useTerminalDock.setState(originalDock, true)
     useAgentTerminals.setState(originalTerminals, true)
     useThreadPrefs.setState(originalPrefs, true)

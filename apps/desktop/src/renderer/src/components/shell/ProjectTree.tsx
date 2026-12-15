@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { projectAvatarSlot, projectThreadPreview, threadDisplayStatus, t } from '@qn/codex-client'
+import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
@@ -677,13 +677,30 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const [pages, setPages] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
 
-  // 终端标签栏不再列出运行中的 Agent 终端，侧栏是它们的入口：收起时这些会话也不折进「显示更多」。
-  const terminalLinks = useAgentTerminals((s) => s.links[targetId])
-  const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
-  const { shown, remaining, canCollapse } = projectThreadPreview(
-    threads, previewCount, pages, currentIndex,
-    (thread) => !!terminalLinks?.[agentThreadKey(thread.agent, thread.id)],
-  )
+  const revealKey = useAgentTerminals((s) => reveal?.termId
+    ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === reveal.termId)?.[0] : undefined)
+  // 占位行和正式会话共用预览名额。只有正式会话参与拖动排序。
+  const pending = [
+    ...(pendingDraft ? [{ draft: pendingDraft }] : []),
+    ...launches.map((launch) => ({ launch })),
+    ...pendingTerminals.map((entry) => ({ entry })),
+  ]
+  const rows = pending.length ? [...pending, ...threads] : threads
+  const indexOfRow = (key: string | null | undefined, terminalId: string | null) => {
+    if (!key && !terminalId) return -1
+    return rows.findIndex((row) => 'agent' in row
+      ? key === threadKey(row.agent, row.id)
+      : 'entry' in row && row.entry.termId === terminalId)
+  }
+  const currentIndex = indexOfRow(currentKey, active ? termId : null)
+  const revealIndex = reveal?.termId ? indexOfRow(revealKey, reveal.termId) : -1
+  const { shown: preview, remaining, canCollapse } = projectThreadPreview(rows, previewCount, pages, currentIndex)
+  const shown: ThreadSummary[] = []
+  const shownPending: typeof pending = []
+  for (const row of preview) {
+    if ('agent' in row) shown.push(row)
+    else shownPending.push(row)
+  }
   const moreLabel = t('显示更多（{count} 条）', { count: remaining })
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
@@ -702,8 +719,10 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
       const container = listRef.current
       if (!container) return
       // 已进入列表的会话按会话行定位，尚未进入列表的按终端占位行定位。
-      const key = Object.entries(terminalLinks ?? {}).find(([, link]) => link.termId === reveal.termId)?.[0]
-      const row = container.querySelector<HTMLButtonElement>(key ? `[data-sort-row="${CSS.escape(key)}"] button` : `[data-term-row="${CSS.escape(reveal.termId)}"] button`)
+      const needed = projectThreadRevealPages(previewCount, revealIndex, currentIndex)
+      if (needed > pages) return setPages(needed)
+      const row = container.querySelector<HTMLButtonElement>(`[data-term-row="${CSS.escape(reveal.termId)}"] button`)
+        ?? (revealKey ? container.querySelector<HTMLButtonElement>(`[data-sort-row="${CSS.escape(revealKey)}"] button`) : null)
       if (!row && threadsLoading) return
       const element = row ?? container
       element.focus({ preventScroll: true })
@@ -724,24 +743,26 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
     element.focus({ preventScroll: true })
     element.scrollIntoView({ block: row ? 'nearest' : 'start', inline: 'nearest' })
     finish(reveal)
-  }, [reveal, active, currentKey, openingKey, threads, threadsLoading, terminalLinks])
+  }, [reveal, active, currentKey, openingKey, threads, threadsLoading, revealKey, revealIndex, currentIndex, previewCount, pages])
 
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
-      {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
-      {launches.map((launch) => <LaunchingTerminalRow key={`launch:${launch.id}`} launch={launch} />)}
-      {pendingTerminals.map((entry) => (
-        <TerminalPendingThreadRow key={`term:${entry.termId}`} entry={entry} targetId={targetId} projectCwd={cwd}
-          current={active && entry.termId === termId} onActivate={onActivate} />
-      ))}
+      {shownPending.map((row) => {
+        if ('draft' in row) return <PendingThreadRow key="draft" title={row.draft.title} />
+        if ('launch' in row) return <LaunchingTerminalRow key={`launch:${row.launch.id}`} launch={row.launch} />
+        return (
+          <TerminalPendingThreadRow key={`term:${row.entry.termId}`} entry={row.entry} targetId={targetId} projectCwd={cwd}
+            current={active && row.entry.termId === termId} onActivate={onActivate} />
+        )
+      })}
 
-      {threadsLoading && threads.length === 0 && !pendingDraft && !pendingTerminals.length && !launches.length && (
+      {threadsLoading && rows.length === 0 && (
         <div className="py-1.5 pl-(--qn-tree-title-start)">
           <Spinner label={t('加载对话…')} />
         </div>
       )}
 
-      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && !pendingTerminals.length && !launches.length && (
+      {list && !threadsLoading && rows.length === 0 && !threadsError && (
         <button
           type="button"
           className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
