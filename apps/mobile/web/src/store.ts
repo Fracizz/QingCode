@@ -272,6 +272,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   directory: DirectoryState | null
   eventsConnected: boolean
   eventsError: string | null
+  /** 本次回到前台的时间，后台为 null，启动后还没进过后台时为 0。连接提示据此重新计时。 */
+  foregroundSince: number | null
   targets: Target[]
   targetStates: Record<string, TargetStateEvent>
   targetErrors: Record<string, string>
@@ -1751,6 +1753,7 @@ export const useApp = create<AppState>((set, get, api) => {
     directory: null,
     eventsConnected: false,
     eventsError: null,
+    foregroundSince: 0,
     targets: [],
     targetStates: {},
     targetErrors: {},

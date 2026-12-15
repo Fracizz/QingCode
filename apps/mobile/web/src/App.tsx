@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { TerminalLauncher } from './components/TerminalLauncher'
 import { startBrowserBack } from './browserBack'
 import { browserBuild } from './browserGateway'
-import { useCalmWarning } from './calmWarning'
+import { useConnectionWarning } from './calmWarning'
 import { callDevice } from './client'
 import { AppUpdateDialog } from './components/AppUpdateDialog'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
@@ -59,15 +59,11 @@ export function App() {
   const eventsConnected = useApp((s) => s.eventsConnected)
   const fileViewerOpen = useApp((s) => s.viewer !== null)
   const versionWarning = useApp((s) => s.activeId ? s.connectionVersionErrors[s.activeId] : undefined)
-  const rawConnectionWarning = useApp((s) => s.activeId && !s.needsRepair[s.activeId] ? s.eventsError : null)
-  // 记录当前电脑本次是否连上过：连上过的短暂失联延迟提示，从未连上则立即提示。
-  const [connectedDesktop, setConnectedDesktop] = useState<string | null>(null)
-  useEffect(() => { if (eventsConnected && activeId) setConnectedDesktop(activeId) }, [eventsConnected, activeId])
   useEffect(() => {
     // 网页打开工作台后即加载对话页面，避免离线点开缓存时还要下载代码。
     if (browserBuild && eventsConnected && activeId) void Promise.allSettled([loadChatPage(), loadThreadsPage()])
   }, [eventsConnected, activeId])
-  const offlineWarning = useCalmWarning(rawConnectionWarning, connectedDesktop !== null && connectedDesktop === activeId)
+  const offlineWarning = useConnectionWarning()
   const connectionWarning = versionWarning ?? offlineWarning
 
   useEffect(() => {

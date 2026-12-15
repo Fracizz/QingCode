@@ -543,6 +543,32 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  it('续接历史会话时首屏没有模型、SessionStart 也不带模型，仍从会话记录补上', async () => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-resume-model-'))
+    try {
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const file = path.join(project, sessionId + '.jsonl')
+      const row = (uuid: string, type: string, message: object) => JSON.stringify({ uuid, type, sessionId, message }) + '\n'
+      const reply = row('a', 'assistant', { model: 'claude-opus-5-5', content: 'ok' })
+      await writeFile(file, reply + Array.from({ length: 100 }, (_, i) => row('u' + i, 'user', { content: '正文' })).join(''))
+      const { termId } = await manager.open(req({ agent: { kind: 'claude', from: sessionId }, env: { CLAUDE_CONFIG_DIR: dir } }), makeCtx(1).ctx)
+      const page = await manager.chatRead({ termId, sessionId, quick: true })
+      expect(page.entries.some((entry) => entry.kind === 'assistant')).toBe(false)
+      expect(page.model).toBe('claude-opus-5-5')
+      // 打开页面早于 CLI 启动完成：SessionStart 作废先前读数后，增量里没有新回复。
+      handlers[0]!({ name: 'SessionStart', sessionId, source: 'resume' })
+      expect((await manager.chatRead({ termId, sessionId, after: page.after })).model).toBe('claude-opus-5-5')
+      handlers[0]!({ name: 'SessionStart', sessionId, source: 'resume', model: 'claude-sonnet-5-5' })
+      expect((await manager.chatRead({ termId, sessionId, after: page.after })).model).toBe('claude-sonnet-5-5')
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('MessageDisplay 更新临时正文并通知聊天，不改变输入版本和运行状态，结束后撤下', async () => {
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
     const { manager, handlers } = hookManager({ sessionId })

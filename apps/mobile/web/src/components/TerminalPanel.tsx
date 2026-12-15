@@ -4,6 +4,7 @@ import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenRe
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals, terminalListParams } from '../agentTerminals'
 import { agentLabel, enabledAgents, isAgentKind, type TerminalView } from '../agents'
+import { useConnectionWarning } from '../calmWarning'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -84,7 +85,7 @@ export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }
 }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
-  const connectionWarning = useApp((s) => s.eventsError)
+  const connectionWarning = useConnectionWarning()
   const targetState = useApp((s) => s.targetStates[project.targetId]?.state)
   const preferenceKey = `qn.mobile.terminals:${JSON.stringify([desktopId, project.targetId, project.id, project.path])}`
   const [preferences] = useState(() => readTerminalPreferences(preferenceKey))

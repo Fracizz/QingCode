@@ -119,6 +119,8 @@ export class ClaudeTerminalChat {
   private effort: { level?: string; at: number } = { at: Date.now() }
   effortRevision = 0
   private model?: { id: string; at: number }
+  /** 模型未知时是否已查过整份会话记录，避免每次轮询都重读。 */
+  private modelLookedUp = false
   ended = false
   /** 会话结束事件之后 CLI 可能仍在运行（未知原因）；退出标记或 PTY 退出则不会再恢复。 */
   private exited = false
@@ -156,6 +158,17 @@ export class ClaudeTerminalChat {
   /** 尚无上报模型时给客户端的启动参数占位。 */
   get launchModelHint(): string | undefined {
     return this.model ? undefined : this.launchModel
+  }
+
+  /** 模型未知且没有启动参数可显示时，领取一次会话记录查找。模型作废后可再查。 */
+  claimModelLookup(): boolean {
+    if (this.model || this.launchModel || this.modelLookedUp) return false
+    return this.modelLookedUp = true
+  }
+
+  /** 记录暂时读不到，下次读取再查。 */
+  retryModelLookup(): void {
+    this.modelLookedUp = false
   }
 
   /** 记下状态栏报告的窗口，返回是否有变化。读数不足以反推时保留上次结果。 */
@@ -388,7 +401,10 @@ export class ClaudeTerminalChat {
     if (sameTurn && !decision && turn === this.queueTurn && event.name !== 'Stop' && !answering &&
       !this.owner && !this.pending && !this.picker && !this.command && !this.steering && !this.insertId) return
     const steerId = turn && !injected ? this.steerId : undefined
-    if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
+    if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
+      this.model = undefined
+      this.modelLookedUp = false
+    }
     const firstStart = event.name === 'SessionStart' && !this.sessionStarted
     if (event.name === 'SessionStart') this.sessionStarted = true
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
@@ -399,6 +415,8 @@ export class ClaudeTerminalChat {
     if (!firstStart && (event.name === 'SessionStart' || event.name === 'SessionEnd' || event.name === 'UserPromptSubmit')) {
       this.startup = undefined
     }
+    // 预热的 CLI 换到历史会话后沿用那条会话的模型，空白会话的启动参数不再适用。
+    if (event.name === 'SessionStart' && event.source === 'resume') this.launchModel = undefined
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
       this.launchModel = undefined

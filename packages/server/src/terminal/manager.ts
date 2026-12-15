@@ -33,7 +33,7 @@ import { ClaudeLiveReply } from './claudeLiveReply'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
-import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
+import { captureTerminalForkTranscript, readTerminalModel, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
 import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import type { StatusLineContext } from '../claude/statusLine'
@@ -473,7 +473,14 @@ export class TerminalManager {
         inherited = true
       }
     }
-    const { reportedModel, reportedEffort, reportedFastMode, ...page } = transcript
+    const { reportedModel: pageModel, reportedEffort, reportedFastMode, ...page } = transcript
+    let reportedModel = pageModel
+    // 续接历史会话时，首屏可能没有带模型的回复，SessionStart 也可能不带模型并作废先前的读数；增量不会再补。
+    if (!reportedModel && !inherited && !page.unavailable && chat.claimModelLookup()) {
+      const found = await readTerminalModel(params.sessionId, chat.configDir, chat.transcriptPath(params.sessionId))
+      if (found) reportedModel = found
+      else if (found === undefined) chat.retryModelLookup()
+    }
     // 新建会话尚未写入第一条记录时也提供用量入口。增量缺省表示沿用上次读数。
     if (AGENT_CAPABILITIES.claude.terminalChatUsage && (page.reset || (!params.before && !params.after))) {
       page.tokenUsage ??= null
