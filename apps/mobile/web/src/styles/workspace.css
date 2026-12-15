@@ -637,6 +637,8 @@
   font-weight: 600;
 }
 
+.qn-session-more + .qn-session-more { flex: 0 0 72px; }
+
 .qn-session-more svg { transition: transform var(--qn-motion-short) ease-out; }
 
 .qn-session-more[aria-expanded="true"] svg {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
+import { projectAvatarSlot, projectThreadPreview, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
@@ -674,21 +674,17 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
   const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
-  const [showAll, setShowAll] = useState(false)
+  const [pages, setPages] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
 
   // 终端标签栏不再列出运行中的 Agent 终端，侧栏是它们的入口：收起时这些会话也不折进「显示更多」。
   const terminalLinks = useAgentTerminals((s) => s.links[targetId])
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
-  const collapsed = threads.slice(0, previewCount)
-  // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
-  if (currentIndex >= previewCount) collapsed[previewCount - 1] = threads[currentIndex]!
-  for (const thread of threads) {
-    if (terminalLinks?.[agentThreadKey(thread.agent, thread.id)] && !collapsed.includes(thread)) collapsed.push(thread)
-  }
-  const remaining = threads.length - collapsed.length
-  const shown = showAll ? threads : collapsed
-  const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
+  const { shown, remaining, canCollapse } = projectThreadPreview(
+    threads, previewCount, pages, currentIndex,
+    (thread) => !!terminalLinks?.[agentThreadKey(thread.agent, thread.id)],
+  )
+  const moreLabel = t('显示更多（{count} 条）', { count: remaining })
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
     return { id, group: prefs?.pinned[id] !== undefined ? 1 : 0 }
@@ -764,16 +760,21 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
         )
       })}
 
-      {remaining > 0 && (
-        <button
-          type="button"
-          className="min-h-7 w-full rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
-          aria-expanded={showAll}
-          aria-label={`${moreLabel} · ${project.name}`}
-          onClick={() => setShowAll((value) => !value)}
-        >
-          {moreLabel}
-        </button>
+      {(remaining > 0 || canCollapse) && (
+        <div className="flex min-h-7 pl-(--qn-tree-title-start) font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">
+          {remaining > 0 && (
+            <button type="button" className="flex-1 rounded-lg py-0.5 text-left hover:bg-qn-hover hover:text-qn-text"
+              aria-label={`${moreLabel} · ${project.name}`} aria-expanded={false} onClick={() => setPages(pages + 1)}>
+              {moreLabel}
+            </button>
+          )}
+          {canCollapse && (
+            <button type="button" className="rounded-lg py-0.5 text-left hover:bg-qn-hover hover:text-qn-text only:flex-1 not-only:px-2"
+              aria-label={`${t('收起')} · ${project.name}`} aria-expanded onClick={() => setPages(0)}>
+              {t('收起')}
+            </button>
+          )}
+        </div>
       )}
 
       {/* 打开失败的原因已在对话区横幅展示，这里只在两者不同时补充。 */}
