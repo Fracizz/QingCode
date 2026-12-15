@@ -12,7 +12,7 @@
   background: var(--color-qn-card);
 }
 
-.qn-terminal-live-title, .qn-terminal-live-title button, .qn-terminal-delivery {
+.qn-terminal-live-title, .qn-terminal-live-title button {
   display: flex;
   align-items: center;
   gap: 4px;

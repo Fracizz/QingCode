@@ -32,6 +32,7 @@ import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
 import { AGENT_REQ_METHODS } from './agentctl/policy'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
+import { statusLineContext } from './claude/statusLine'
 import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
@@ -57,6 +58,7 @@ import { terminalManager } from './terminal/index'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
+import { ExpiringCreditChecker } from './schedule/expiringCredits'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
@@ -275,7 +277,18 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters())
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
-    (message) => logger.warn(message))
+    (message) => logger.warn(message),
+    new ExpiringCreditChecker({
+      async open(runtime) {
+        if (restarting.has('codex')) throw new AgentHostError('agent_restarting', 'Agent 正在重启，请稍后重试')
+        await hosts.codex.open({ ...runtime, requireSameConfiguration: true })
+      },
+      async request(method, params) {
+        const host = hosts.codex
+        if (!(host instanceof CodexHost)) throw new AgentHostError('agent_unavailable', 'Codex 尚未运行')
+        return host.requestManaged(method, params)
+      },
+    }))
   const direct = new DirectListener({
     stateDir: paths.stateDir,
     log: (message) => logger.info(message),
@@ -658,6 +671,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const directory = parseAgentConfigDir(p?.directory, 'CLAUDE_CONFIG_DIR')
           if (!directory) return sendErr(session, id, 'params', 'claude.statusline.publish 需要配置目录')
           if (hosts.claude instanceof ClaudeBridge) hosts.claude.ingestStatusLine(directory, p?.windows)
+          const context = statusLineContext(p?.context)
+          if (context) terminalManager().ingestStatusLine(context)
           return sendOk(session, id, {})
         }
         case 'direct.reload':

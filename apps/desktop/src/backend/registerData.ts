@@ -1,8 +1,10 @@
-import type { Project } from '../shared/backendApi'
+import { isAbsolute } from 'node:path'
+import { LOCAL_TARGET, type Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
 import { defaultLegacyDbPath, isDefaultWindowsLegacyDb, purgeRetiredLegacyDirectory } from './legacy/readLegacyDb'
 import {
+  comparablePath,
   createProjectId,
   listProjects,
   readProjects,
@@ -11,10 +13,12 @@ import {
   upsertProjectGroup,
   writeProjects,
 } from './projectStore'
+import { defaultProjectSourcePaths, isDirectory, scanProjectSources } from './projectSources'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { RouterError, type BackendRouter } from './router'
 import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
 import { removeSecret } from './secretStore'
+import { readAppSettings } from './settings/settingsStore'
 import { readSavedTargetIds, readTargets } from './targetStore'
 
 // T8：项目、凭据、旧版导入（projects.*、legacy.*、target.forgetSecret）。
@@ -139,6 +143,46 @@ export function registerDataMethods(router: BackendRouter): void {
     }
     await writeProjects(backendConfig.userData, result.projects)
     return { group: result.group, members: result.members }
+  }))
+
+  router.register('projects.scanSources', async () => {
+    const { userData } = backendConfig
+    const [settings, projects] = await Promise.all([readAppSettings(userData), readProjects(userData)])
+    return scanProjectSources(
+      defaultProjectSourcePaths(settings.agents[LOCAL_TARGET.id]?.codex?.configDir),
+      listProjects(projects, LOCAL_TARGET.id),
+    )
+  })
+
+  router.register('projects.addLocal', (params) => withProjectMutation(async () => {
+    const p = asRecord(params)
+    const trusted = p.trusted
+    if (typeof trusted !== 'boolean') throw new RouterError('invalid_params', '缺少信任选择')
+    const items = (Array.isArray(p.projects) ? p.projects : []).map(asRecord)
+    if (items.length === 0) throw new RouterError('invalid_params', '项目路径不能为空')
+    let projects = await readProjects(backendConfig.userData)
+    const result: Project[] = []
+    for (const item of items) {
+      const path = typeof item.path === 'string' ? item.path.trim() : ''
+      if (!isAbsolute(path)) throw new RouterError('invalid_params', '项目路径必须是绝对路径')
+      const existing = projects.find((project) => project.targetId === LOCAL_TARGET.id &&
+        comparablePath(project.path) === comparablePath(path))
+      if (existing) {
+        result.push(existing)
+        continue
+      }
+      // 选择期间目录可能被移走，跳过它，不影响其余项目。
+      if (!await isDirectory(path)) continue
+      const saved = upsertProject(projects, {
+        targetId: LOCAL_TARGET.id, path, trusted,
+        ...(typeof item.name === 'string' ? { name: item.name } : {}),
+        ...(typeof item.lastUsedAt === 'number' ? { lastOpenedAt: item.lastUsedAt } : {}),
+      }, createProjectId())
+      projects = saved.projects
+      result.push(saved.project)
+    }
+    await writeProjects(backendConfig.userData, projects)
+    return result
   }))
 
   router.register('projects.remove', async (params) => {

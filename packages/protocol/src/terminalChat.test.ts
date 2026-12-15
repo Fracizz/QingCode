@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { isQueueMessage, isTerminalDirective, isTerminalLiveText } from './terminalChat'
+import { canCompleteTerminalSkill, isQueueMessage, isTerminalDirective, isTerminalLiveText } from './terminalChat'
 
 it.each([
   '/server-mgmt/ccusage 新增重启', '/server-mgmt/ccusage', ' /home/', '/src/a.ts:12 有问题', '/compact/foo', '// 注释', '普通 /compact',
@@ -31,4 +31,11 @@ it('排队正文按能力接受路径和技能，其他命令始终拦截', () =
   for (const text of ['/compacted', '/compact a\nb', '/clear']) expect(isQueueMessage(text, [], { allowCompact: true })).toBe(false)
   expect(isQueueMessage('/compact', ['/tmp/a.png'], { allowCompact: true })).toBe(false)
   for (const text of ['/compact', '!ls', skill + '\n第二行', '']) expect(isQueueMessage(text, [], { allowSkill: true })).toBe(false)
+})
+
+it.each([
+  ['/', true], ['/s', true], ['212  /s', true], ['第一行\n/s', true], ['/commit-push all /s', true], ['看 a/b', false],
+  ['/commit-push /s', false], ['/model opus /s', false], ['!ls /s', false], ['普通正文', false],
+])('草稿 %j 能否补全技能：%s', (text, expected) => {
+  expect(canCompleteTerminalSkill(text, true)).toBe(expected)
 })

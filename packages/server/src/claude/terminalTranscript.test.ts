@@ -1,4 +1,4 @@
-import { appendFile, link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, link, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -289,7 +289,7 @@ describe('Claude 终端历史', () => {
       reply(2), reply(30), { ...reply(3), isSidechain: true }, { ...reply(4), agentId: 'child' },
       { ...reply(5), sessionId: OTHER }, reply(6, '<synthetic>'), reply(-1)))
     const latest = await readTerminalTranscript(SESSION, config)
-    expect(latest.tokenUsage).toMatchObject({ estimated: true, modelContextWindow: 1_000_000,
+    expect(latest.tokenUsage).toMatchObject({ estimated: true, modelContextWindow: 1_000_000, autoCompactWindow: 400_000,
       last: { totalTokens: 200, inputTokens: 180, cachedInputTokens: 100, cacheWriteInputTokens: 50, outputTokens: 20 } })
     expect((await readTerminalTranscript(SESSION, config, { before: latest.before })).tokenUsage).toBeUndefined()
     await appendFile(file, jsonl(reply(10), { type: 'system', subtype: 'compact_boundary' }))
@@ -458,13 +458,13 @@ describe('Claude 终端历史', () => {
   })
 
   it('长粘贴在去除 CLI 包装后与发送摘要核对，能识别显示范围外的截断', async () => {
-    const body = '中英文\u200b 123\r\n'.repeat(3000) + '结尾'
+    const body = '中英文\u200b 123\t\r\n'.repeat(3000) + '结尾'
     const chat = new ClaudeTerminalChat(config)
     chat.hook({ name: 'SessionStart', sessionId: SESSION })
     const sent = chat.input({ termId: 'term', sessionId: SESSION, revision: chat.revision, sendId: 'send',
       action: 'paste', text: body }, { source: 'hook', state: 'idle' }, () => {})
     expect(sent).toMatchObject({ bodyDigest: expect.stringMatching(/^[\w-]{43}$/) })
-    const text = body.replaceAll('\r\n', '\n').replaceAll('\u200b', '')
+    const text = body.replaceAll('\r\n', '\n').replaceAll('\u200b', '').replaceAll('\t', '    ')
     await writeFile(file, jsonl(user('ok', [
       { type: 'image', source: { type: 'base64', data: '不能包含图片原文' } },
       { type: 'text', text: '<system-reminder>不能包含注入说明</system-reminder>' },
@@ -507,6 +507,29 @@ describe('Claude 终端历史', () => {
     await writeFile(file, jsonl(user('rewritten', 'y'.repeat(10_000))))
     expect(await readTerminalTranscript(SESSION, config, { after: latest.after }))
       .toMatchObject({ reset: true, entries: [{ id: 'rewritten' }] })
+  })
+
+  it('续接后首次提交只更新修改时间时，游标继续有效，只返回新增记录', async () => {
+    await writeFile(file, jsonl(user('old', '旧问题'), assistant('reply', '旧回复'), user('recent', '最近')))
+    const latest = await readTerminalTranscript(SESSION, config, { quick: true })
+    const touched = new Date(Date.now() + 60_000)
+    await utimes(file, touched, touched)
+    const idle = await readTerminalTranscript(SESSION, config, { after: latest.after, quick: true })
+    expect(idle).toMatchObject({ entries: [], after: latest.after })
+    expect(idle.reset).toBeUndefined()
+
+    await appendFile(file, jsonl(user('sent', '刚发送的消息')))
+    const next = await readTerminalTranscript(SESSION, config, { after: idle.after, quick: true })
+    expect(next.reset).toBeUndefined()
+    expect(next.entries.map(({ id }) => id)).toEqual(['sent'])
+  })
+
+  it('大小不变的原地重写仍按边界内容识别', async () => {
+    await writeFile(file, jsonl(user('old', '甲')))
+    const latest = await readTerminalTranscript(SESSION, config)
+    await writeFile(file, jsonl(user('new', '乙')))
+    expect(await readTerminalTranscript(SESSION, config, { after: latest.after }))
+      .toMatchObject({ reset: true, entries: [{ id: 'new' }] })
   })
 
   it('响应达到字节上限时从实际返回的位置接着读取', async () => {

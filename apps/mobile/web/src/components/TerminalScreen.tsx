@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, formatMention, inputHistory, t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, inputHistory, t } from '@qn/codex-client'
 import type { TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, FileText, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
@@ -7,20 +7,21 @@ import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
-import { isDraftImage, MAX_IMAGES } from '../composerLogic'
+import { isDraftImage } from '../composerLogic'
 import { isAbsolutePath } from '../fileLinks'
 import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
 import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath, terminalRelativePath } from '../terminalLaunch'
 import { useApp } from '../store'
+import { addTerminalUploads, type TerminalChatDraft, type TerminalChatImage } from '../terminalChatDraft'
 import type { MobileTerminalKey } from '../agents'
 import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTerminalFont, readTerminalQuickKeys, saveTerminalComposer, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
 import { mobileHistoryScope } from './InputHistoryDialog'
 import { SearchField } from './SearchField'
-import { TerminalChat, type TerminalChatDraft } from './TerminalChat'
+import { TerminalChat } from './TerminalChat'
 import { TerminalProgramScroll } from './TerminalProgramScroll'
 import { mountTerminal, type TerminalControls, type TerminalScrollState, type TerminalStatus } from './terminalSession'
 import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
@@ -97,6 +98,9 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const [writing, setWriting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const uploadDestination = useRef<ChatView | undefined>(undefined)
+  const chatInput = useRef<HTMLTextAreaElement>(null)
+  const chatSession = useRef(chat?.sessionId)
+  chatSession.current = chat?.sessionId
   const picker = useRef<HTMLInputElement>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -186,7 +190,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     // 上传完成后展开草稿框，让用户看到填入的路径。
     if (!destination) setComposerPreferred(true)
     const paths: string[] = []
-    const images: TerminalChatDraft['images'] = []
+    const images: Omit<TerminalChatImage, 'name'>[] = []
     try {
       for (const { name, data, image, preview } of await read()) {
         const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
@@ -206,14 +210,16 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       toast(friendlyError(error, t('附件上传失败')), { tone: 'error' })
     } finally {
       if (destination && (paths.length || images.length)) {
-        destination.setDraft((current) => ({
-          ...current,
-          // 文件引用可以作为首行，避免 POSIX 绝对路径被当成斜杠命令。
-          text: [current.text, ...paths.map(formatMention)].filter(Boolean).join('\n'),
-          // 只在内存中保留最近一组缩略图。恢复草稿时只用文件名，不从目标路径读取图片。
-          images: [...current.images, ...images].map((item, index, all) =>
-            index < all.length - MAX_IMAGES ? { path: item.path } : item),
-        }))
+        // 上传期间可能切到别的会话，那时输入框已不是这份草稿的，标签加在末尾。
+        const input = chatSession.current === destination.sessionId ? chatInput.current : null
+        const selection = input ? { value: input.value, start: input.selectionStart, end: input.selectionEnd } : undefined
+        let caret = 0
+        destination.setDraft((current) => {
+          const next = addTerminalUploads(current, paths, images, selection)
+          caret = next.caret
+          return next.draft
+        })
+        requestAnimationFrame(() => { if (input?.isConnected) input.setSelectionRange(caret, caret) })
       } else if (paths.length) {
         setDraft((current) => `${current}${current && !/\s$/.test(current) ? ' ' : ''}${paths.join(' ')}`)
         focusAfterUpload.current = true
@@ -252,6 +258,26 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       if (result?.skipped) toast(t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: result.skipped }), { tone: 'warn' })
       return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true, preview: image.dataUrl }))
     }, destination)
+  }
+  /** 历史图片可能超过手机网关的单个上限，超出时先压缩。返回数量不足由调用方按失败处理。 */
+  const uploadHistoryImages = async (files: File[]) => {
+    const paths: string[] = []
+    for (const file of files) {
+      let { name } = file
+      let data: string | undefined
+      if (file.size <= MOBILE_TERMINAL_UPLOAD_BYTES) data = await readBase64(file)
+      else {
+        const { images } = await prepareBrowserImages([file], { maxCount: 1, maxBytes: MOBILE_TERMINAL_UPLOAD_BYTES,
+          compression: imageCompression, signal: new AbortController().signal })
+        const image = images.find(isDraftImage)
+        if (image) ({ name, data } = { name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, '') })
+      }
+      if (!data) break
+      const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
+      if (typeof path !== 'string' || !isAbsolutePath(path) || /[\x00-\x1f\x7f]/.test(path)) break
+      paths.push(path)
+    }
+    return paths
   }
   const pickImages = (destination?: ChatView) => {
     // Safari 要求系统选图在用户点击产生的激活期间打开。
@@ -554,11 +580,12 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           historyScope={historyScope} openFind={openChatFind}
           closeHistory={chatActive && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
           terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
-          draft={chat.draft} setDraft={chat.setDraft}
+          draft={chat.draft} setDraft={chat.setDraft} input={chatInput}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           onContinueInNewChat={chat.onContinueInNewChat} queueNewChat={chat.queueNewChat}
           onStartupSettled={onStartupSettled}
-          pickImages={canUpload ? () => pickImages(chat) : undefined} />}
+          pickImages={canUpload ? () => pickImages(chat) : undefined}
+          uploadImages={canUpload ? uploadHistoryImages : undefined} />}
       </div>
     </>
   )

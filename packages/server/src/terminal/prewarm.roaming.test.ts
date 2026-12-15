@@ -257,6 +257,30 @@ describe('TerminalManager 跨项目预热', () => {
     expect(m.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'existing' })
   })
 
+  it('按手机的模型与强度声明后，同规格的新建聊天直接领取', async () => {
+    const m = makeManager()
+    const agent = { kind: 'claude', model: 'claude-opus-5-5', effort: 'high' } as const
+    m.prewarm(declare({ agents: [agent] }))
+    await advance(0)
+    const warm = ptys[0]!
+    warm.onSubmit = (typed) => typed === '/cd /a' ? MOVED_A : null
+    await warmUp(warm)
+    const pending = m.open(req({ cwd: '/a', agent: { ...agent, newChat: true } }), makeCtx())
+    await advance(300)
+    expect(await pending).toMatchObject({ prewarmed: true, cwd: '/a' })
+  })
+
+  it('新建分支不等待尚未就绪的预热进程，直接按 --fork-session 启动', async () => {
+    const m = makeManager(fakeHooks(true).channel)
+    m.prewarm(declare())
+    await advance(0)
+    const opened = m.open(req({ cwd: '/a', agent: { kind: 'claude', from: 'session-9', fork: true } }), makeCtx())
+    await advance(0)
+    expect(ptys.map((pty) => pty.options.cwd)).toEqual([DIR, '/a'])
+    expect(ptys[1]!.options.args.join(' ')).toContain('--fork-session')
+    expect((await opened).prewarmed).toBeUndefined()
+  })
+
   it('新建终端聊天不等待尚未就绪的跨项目预热进程', async () => {
     const m = makeManager(undefined, undefined, true)
     m.prewarm({ scope: 'connection', shell: false, agents: [{ kind: 'claude' }] })

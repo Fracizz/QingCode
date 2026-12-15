@@ -3,10 +3,10 @@ import { sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 const color: Record<SessionStatus, string> = {
   idle: 'text-qn-dim',
   running: 'bg-qn-brand/10 text-qn-brand',
-  pending: 'bg-amber-400/10 text-amber-300',
-  input: 'bg-amber-400/10 text-amber-300',
+  pending: 'bg-qn-warn/10 text-qn-git-warn',
+  input: 'bg-qn-warn/10 text-qn-git-warn',
   completed: 'text-qn-muted',
-  failed: 'bg-red-400/10 text-qn-danger',
+  failed: 'bg-qn-danger/10 text-qn-danger',
   interrupted: 'text-qn-muted',
   unread: 'bg-qn-brand/10 text-qn-brand',
 }

@@ -63,12 +63,12 @@ export function MessageTable({ children }: { children: ReactNode }) {
     </IconButton>
     <IconButton label={t('下载 CSV')} onClick={download}><Download size={15} aria-hidden /></IconButton>
   </>
-  const feedbackLine = <div role="status" className={status && feedback !== 'copied'
+  const feedbackLine = <div data-image-skip role="status" className={status && feedback !== 'copied'
     ? 'px-3 py-1 text-ui-sm text-qn-danger' : 'sr-only'}>{status}</div>
 
   return (
     <div className="qn-message-table">
-      <div className="qn-message-table-toolbar">
+      <div data-image-skip className="qn-message-table-toolbar">
         <span>{title}</span>
         <div className="flex items-center gap-0.5">
           {actions}

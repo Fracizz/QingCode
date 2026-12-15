@@ -73,6 +73,22 @@ export type EnableDirectParams = {
   passphrase?: string
 }
 
+/** 本机 ~/.ssh 中已有的主机，供新建 SSH 连接时选用。 */
+export type LocalSshHost = {
+  /** config 来自 ~/.ssh/config；known 来自 known_hosts，只有地址和端口 */
+  source: 'config' | 'known'
+  name: string
+  host: string
+  port: number
+  username?: string
+  /** 缺省表示使用 ssh-agent */
+  keyPath?: string
+  /** 依赖 ProxyJump 或 ProxyCommand，当前无法直接连接 */
+  proxied?: boolean
+}
+
+export type LocalSshHosts = { hosts: LocalSshHost[]; defaultKeyPath?: string }
+
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
 export type TargetProbe = { os: string; nodeVersion: string }
 
@@ -151,6 +167,29 @@ export type ProjectGroupImport = {
   /** 新加入的项目使用这个信任选择，已保存的项目沿用原状态。 */
   trusted: boolean
   memberPaths: string[]
+}
+
+export type ProjectSource = 'codex' | 'cursor'
+
+/** 本机 Codex 或 Cursor 用过、目录仍然存在的项目。 */
+export type ProjectSourceCandidate = {
+  path: string
+  name: string
+  sources: ProjectSource[]
+  /** 最近使用时间；0 表示来源没有记录 */
+  lastUsedAt: number
+  isRepo: boolean
+  /** 已在本机项目列表中（含隐藏项目） */
+  added: boolean
+}
+
+export type ProjectSourceScan = {
+  /** 按最近使用排序 */
+  projects: ProjectSourceCandidate[]
+  /** 目录已不存在而未列出的数量 */
+  missing: number
+  /** SSH、WSL、网络路径等非本机目录的数量 */
+  remote: number
 }
 
 export type FileDownloadProgress = { written: number; total: number }
@@ -395,6 +434,8 @@ export interface BackendMethods {
     params: SshTargetInput & { password?: string; passphrase?: string }
     result: TargetProbe
   }
+  /** 读取本机 ~/.ssh 的主机列表与默认私钥路径，不读取私钥内容 */
+  'ssh.localHosts': { params: undefined; result: LocalSshHosts }
   'target.forgetSecret': { params: { id: string }; result: void }
   /** 经 SSH 在远端开启直连并为本机签发授权，结果写回目标配置；之后连接优先直连 */
   'target.enableDirect': { params: EnableDirectParams; result: SshTarget }
@@ -416,6 +457,13 @@ export interface BackendMethods {
   }
   /** 把父目录保存为项目组，并加入所选的子目录项目 */
   'projects.importGroup': { params: ProjectGroupImport; result: { group: Project; members: Project[] } }
+  /** 只读扫描本机 Codex 与 Cursor 用过的项目目录，不读取凭据与配置 */
+  'projects.scanSources': { params: undefined; result: ProjectSourceScan }
+  /** 批量添加本机目录；信任选择只用于新加入的项目，已保存的项目保持不变。按传入顺序返回 */
+  'projects.addLocal': {
+    params: { projects: Array<{ path: string; name?: string; lastUsedAt?: number }>; trusted: boolean }
+    result: Project[]
+  }
   'projects.remove': { params: { id: string }; result: void }
   'legacy.detect': { params: { path?: string }; result: LegacyDetectResult }
   'legacy.import': {

@@ -4,6 +4,7 @@ import type {
   DirectTarget,
   DirectTargetInput,
   EnableDirectParams,
+  LocalSshHosts,
   SshAuth,
   SshDirect,
   SshTarget,
@@ -19,6 +20,7 @@ import { openSshNodeInstall } from './SshNodeInstallDialog'
 import { SshNodeInstallNotice } from './SshNodeInstallNotice'
 import type { ConnectCredentials } from '../store/targets'
 import { useTargets } from '../store/targets'
+import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
 import { Select } from './primitives'
 import { Checkbox, ErrorNote, IconButton, Modal } from './ui'
@@ -134,6 +136,7 @@ export function TargetForm({
   const enableDirect = useTargets((s) => s.enableDirect)
   const disableDirect = useTargets((s) => s.disableDirect)
   const [mode, setMode] = useState<'ssh' | 'direct'>(initial?.kind === 'direct' ? 'direct' : 'ssh')
+  const [localSsh, setLocalSsh] = useState<LocalSshHosts>({ hosts: [] })
   const [note, setNote] = useState(initial?.note ?? '')
   const [draft, setDraft] = useState<Draft>(() => (initial?.kind === 'ssh' ? draftFrom(initial) : emptyDraft))
   const [directDraft, setDirectDraft] = useState<DirectDraft>(() =>
@@ -181,6 +184,50 @@ export function TargetForm({
       alive.current = false
     }
   }, [])
+
+  // 读取失败时不打扰用户，手动填写仍然可用。
+  useEffect(() => {
+    let current = true
+    call('ssh.localHosts').then((found) => {
+      if (current && found?.hosts) setLocalSsh(found)
+    }, () => undefined)
+    return () => {
+      current = false
+    }
+  }, [])
+
+  const pickLocalHost = (index: string) => {
+    const picked = localSsh.hosts[Number(index)]
+    if (!picked) return
+    setError(null)
+    patch({
+      name: picked.source === 'config' ? picked.name : '',
+      host: picked.host,
+      port: String(picked.port),
+      ...(picked.username ? { username: picked.username } : {}),
+      ...(picked.keyPath ? { authKind: 'key', keyPath: picked.keyPath } : { authKind: 'agent' }),
+      password: '',
+      passphrase: '',
+    })
+  }
+  const localHostOptions = (source: 'config' | 'known') => localSsh.hosts.flatMap((item, index) => {
+    if (item.source !== source) return []
+    const address = `${item.username ? `${item.username}@` : ''}${item.host}${item.port === 22 ? '' : `:${item.port}`}`
+    return [{
+      value: String(index),
+      label: source === 'config' ? item.name : address,
+      description: item.proxied ? t('需要跳板机或代理命令，暂不支持') : source === 'config' ? address : undefined,
+      disabled: item.proxied,
+    }]
+  })
+  const localHostGroups = [
+    { label: t('SSH 配置（~/.ssh/config）'), options: localHostOptions('config') },
+    { label: t('连接过的主机（known_hosts）'), options: localHostOptions('known') },
+  ].filter((group) => group.options.length > 0)
+  // 选中后又改了地址或密钥，就不再显示为该主机。
+  const pickedLocalHost = localSsh.hosts.findIndex((item) => item.host === draft.host && String(item.port) === draft.port &&
+    (!item.username || item.username === draft.username) &&
+    (item.keyPath ? draft.authKind === 'key' && draft.keyPath === item.keyPath : draft.authKind === 'agent'))
 
   /** 校验表单；不通过时写入错误并返回 null。 */
   const buildInput = (): SshTargetInput | null => {
@@ -566,6 +613,21 @@ export function TargetForm({
           </div>
         ) : (
           <>
+          {!initial && localHostGroups.length > 0 && (
+            <div className="space-y-1">
+              <Select
+                aria-label={t('使用本机已有的免密主机')}
+                value={pickedLocalHost < 0 ? '' : String(pickedLocalHost)}
+                onValueChange={pickLocalHost}
+                groups={localHostGroups}
+                placeholder={t('使用本机已有的免密主机')}
+                disabled={busy !== null}
+              />
+              <p className="text-ui-sm leading-5 text-qn-muted">
+                {t('选择后自动填写地址和本机密钥。请核对用户名，目标机需已添加对应公钥。')}
+              </p>
+            </div>
+          )}
           <input className="qn-input" placeholder={t('名称')} value={draft.name}
             onChange={(e) => patch({ name: e.target.value })} />
           {noteField}
@@ -580,7 +642,11 @@ export function TargetForm({
           <Select
             aria-label={t('认证方式')}
             value={draft.authKind}
-            onValueChange={(value) => patch({ authKind: value as Draft['authKind'] })}
+            onValueChange={(value) => patch({
+              authKind: value as Draft['authKind'],
+              // 切到私钥时带出本机默认密钥，已填写的路径不覆盖。
+              ...(value === 'key' && !draft.keyPath && localSsh.defaultKeyPath ? { keyPath: localSsh.defaultKeyPath } : {}),
+            })}
             options={[
               { value: 'password', label: t('密码') },
               { value: 'key', label: t('私钥文件') },

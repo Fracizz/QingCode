@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('选择额度预热后只保留最小设置，自动使用重置卡需要再次确认', async () => {
+it('按任务类型收起无关设置，使用重置卡是独立类型，不需要时间安排但需要再次确认', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -55,10 +55,24 @@ it('选择额度预热后只保留最小设置，自动使用重置卡需要再�
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, '每天预热')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(trigger('任务类型')!.textContent).toContain('发送提示词')
+    const kindButton = (label: string) => [...dialog().querySelectorAll<HTMLButtonElement>('[aria-label="任务类型"] button')]
+      .find((item) => item.textContent === label)!
+    const enterPrompt = () => act(() => {
+      const input = dialog().querySelector('textarea')!
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, '检查进展')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(kindButton('发送提示词').getAttribute('aria-pressed')).toBe('true')
     expect(dialog().querySelector('textarea')).not.toBeNull()
 
-    await choose('任务类型', '额度预热')
+    // pi 没有额度窗口：切到预热时换成支持的 Agent，列表里也不再出现 pi。
+    await choose('Agent', 'Pi')
+    await act(() => kindButton('额度预热').click())
+    expect(trigger('Agent')!.textContent).toContain('Codex')
+    await act(() => trigger('Agent')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const agentOptions = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(agentOptions.some((item) => item.textContent?.includes('Pi'))).toBe(false)
+    await act(() => agentOptions.find((item) => item.textContent?.includes('Codex'))!.click())
     // 预热不需要提示词、模型与权限档位，这些设置整块收起。
     expect(dialog().querySelector('textarea')).toBeNull()
     expect(trigger('模型')).toBeNull()
@@ -66,19 +80,48 @@ it('选择额度预热后只保留最小设置，自动使用重置卡需要再�
     expect(trigger('对话方式')).toBeNull()
     expect(dialog().textContent).toContain('只发一句最短的提示词')
 
-    const save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
-    const feedback = dialog().querySelector('[role="status"]')!
+    let save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     expect(save.disabled).toBe(false)
-    await act(() => checkbox('自动使用一张 Codex 重置卡')!.click())
+    await act(async () => { save.click() })
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
+      kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT, threadId: null, skills: [], model: null, effort: null,
+    }))
+    expect(dialog().textContent).toContain('时间安排')
+    // 新建预热默认每 5 小时一次，也可改回当天只运行一次。
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({ cadence: expect.objectContaining({ intervalHours: 5 }) }))
+    expect(dialog().textContent).toContain('当天运行 09:00 · 14:00 · 19:00')
+    expect(checkbox('动用我账号里的重置卡')).toBeUndefined()
+
+    await act(async () => root.render(<TooltipProvider>
+      <ScheduleEditor key="warmup" projects={[project]} initialProject={project} task={task({ kind: 'warmup' })} onClose={() => {}} onSave={onSave} />
+    </TooltipProvider>))
+    // 已有的单次预热任务不会被改成按间隔运行。
+    expect(trigger('当天重复')!.textContent).toContain('只运行一次')
+    await act(() => kindButton('使用重置卡').click())
+    expect(dialog().textContent).not.toContain('时间安排')
+    expect(dialog().querySelector('textarea')).toBeNull()
+    save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     expect(save.disabled).toBe(true)
-    expect(feedback.textContent).toContain('请确认额度耗尽时自动使用重置卡')
+    expect(dialog().querySelector('[role="status"]')!.textContent).toContain('请确认在重置卡过期前自动使用')
     await act(() => checkbox('动用我账号里的重置卡')!.click())
+    expect(save.disabled).toBe(false)
+    await act(async () => { save.click() })
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
+      kind: 'resetCredit', agent: 'codex', prompt: '', resetCreditAcknowledged: true,
+    }))
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.not.objectContaining({ cadence: expect.anything() }))
+
+    await act(async () => root.render(<TooltipProvider>
+      <ScheduleEditor key="prompt" projects={[project]} initialProject={project} task={task()} onClose={() => {}} onSave={onSave} />
+    </TooltipProvider>))
+    await enterPrompt()
+    expect(checkbox('动用我账号里的重置卡')).toBeUndefined()
+    save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     expect(save.disabled).toBe(false)
 
     await act(async () => { save.click() })
-    expect(onSave).toHaveBeenCalledWith(project, expect.objectContaining({
-      kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT, threadId: null, skills: [], model: null, effort: null,
-      autoRedeemResetCredit: true, resetCreditAcknowledged: true,
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
+      kind: 'prompt', prompt: '检查进展', cadence: expect.not.objectContaining({ intervalHours: expect.anything() }),
     }))
   } finally {
     await act(() => root.unmount())
@@ -88,7 +131,7 @@ it('选择额度预热后只保留最小设置，自动使用重置卡需要再�
   }
 })
 
-it('预热任务的卡片标出类型、自动用卡与读到的窗口', async () => {
+it('卡片标出预热类型与读到的窗口，重置卡任务显示过期时间且不能立即运行', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const warmupRun: ScheduleRun = {
     id: 'r', agent: 'codex', scheduledAt: 1, startedAt: 1, finishedAt: 2, status: 'succeeded', kind: 'warmup',
@@ -102,11 +145,21 @@ it('预热任务的卡片标出类型、自动用卡与读到的窗口', async (
   try {
     await act(async () => {
       root.render(<TooltipProvider><ScheduleTaskList targetId="local" busy={false} projectOf={() => project} onChanged={() => {}}
-        tasks={[task({ kind: 'warmup', autoRedeemResetCredit: true, lastRun: warmupRun })]} /></TooltipProvider>)
+        tasks={[task({
+          kind: 'warmup', lastRun: warmupRun, cadence: { frequency: 'daily', time: '06:30', timeZone: 'UTC', intervalHours: 6 },
+        }), task({
+          id: 'b', kind: 'resetCredit', cadence: undefined, resetCreditExpiresAt: Date.parse('2026-12-20T06:00:00Z'),
+        })]} /></TooltipProvider>)
     })
-    const card = host.querySelector('article')!
+    const [card, redeemCard] = [...host.querySelectorAll('article')] as [HTMLElement, HTMLElement]
     expect(card.textContent).toContain('额度预热')
-    expect(card.textContent).toContain('额度耗尽时自动使用重置卡')
+    expect(card.textContent).not.toContain('重置卡')
+    expect(card.textContent).toContain('立即运行')
+    expect(redeemCard.textContent).toContain('使用重置卡')
+    expect(redeemCard.textContent).toContain('最近一张将于')
+    expect(redeemCard.textContent).not.toContain('已暂停')
+    expect(redeemCard.textContent).not.toContain('立即运行')
+    expect(card.textContent).toContain('每 6 小时一次 · 06:30 · 12:30 · 18:30')
     expect(card.textContent).toContain('5 小时 剩余 97%')
     expect(card.textContent).toContain('每周 剩余 59%')
     // 预热固定用临时对话与默认档位，卡片不再重复这两项。

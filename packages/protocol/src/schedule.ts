@@ -28,17 +28,19 @@ export function parseScheduleAccess(agent: AgentKind, value: unknown): ScheduleA
 
 /**
  * 任务类型：prompt 按提示词运行；warmup 只为提前启动 Agent 的额度窗口，
- * 让五小时窗口从用户选定的时间开始计时，便于规划当天的工作。
+ * 让五小时窗口从用户选定的时间开始计时，便于规划当天的工作；
+ * resetCredit 在重置卡过期前自动使用，由卡的过期时间触发，没有定时规则，也不启动对话。
  */
-export type ScheduleKind = 'prompt' | 'warmup'
+export type ScheduleKind = 'prompt' | 'warmup' | 'resetCredit'
 
-/** 只有能读到额度窗口的 Agent 才谈得上预热，pi 没有官方额度接口。 */
+/** 只有能读到额度窗口的 Agent 才谈得上预热，pi 没有官方额度接口；重置卡只有 Codex 有。 */
 export function scheduleKinds(agent: AgentKind): readonly ScheduleKind[] {
-  return AGENT_CAPABILITIES[agent].rateLimits ? ['prompt', 'warmup'] : ['prompt']
+  if (!AGENT_CAPABILITIES[agent].rateLimits) return ['prompt']
+  return agent === 'codex' ? ['prompt', 'warmup', 'resetCredit'] : ['prompt', 'warmup']
 }
 
 export function parseScheduleKind(agent: AgentKind, value: unknown): ScheduleKind {
-  return value === 'warmup' && AGENT_CAPABILITIES[agent].rateLimits ? 'warmup' : 'prompt'
+  return scheduleKinds(agent).find((kind) => kind === value) ?? 'prompt'
 }
 
 /**
@@ -47,11 +49,6 @@ export function parseScheduleKind(agent: AgentKind, value: unknown): ScheduleKin
  */
 export const SCHEDULE_WARMUP_PROMPT = 'Reply with exactly: ok'
 
-/** 自动使用重置卡只适用于提供重置卡的 Codex。 */
-export function supportsAutoResetCredit(agent: AgentKind): boolean {
-  return agent === 'codex'
-}
-
 export type ScheduleFrequency = 'daily' | 'weekdays' | 'weekly'
 
 export type ScheduleCadence = {
@@ -59,6 +56,25 @@ export type ScheduleCadence = {
   time: string
   timeZone: string
   weekday?: number
+  /** 仅额度预热任务：从 time 起当天每隔几小时再运行一次，省略时当天只运行一次。 */
+  intervalHours?: number
+}
+
+/** 预热间隔以五小时窗口为下限：窗口没结束时再预热不会重新计时，只会白耗额度。 */
+export const SCHEDULE_INTERVAL_HOURS = [5, 6, 7, 8, 9, 10, 11, 12] as const
+
+/**
+ * 当天各次运行的时刻，以零点起的分钟数表示。只排到当天结束，
+ * 并保证最后一次与次日首次至少相隔一个间隔，否则次日首次会落在仍未结束的窗口里。
+ */
+export function scheduleDayMinutes({ time, intervalHours }: Pick<ScheduleCadence, 'time' | 'intervalHours'>): number[] {
+  const [hour, minute] = time.split(':').map(Number)
+  const first = hour! * 60 + minute!
+  if (!intervalHours) return [first]
+  const step = intervalHours * 60
+  const times: number[] = []
+  for (let offset = 0; offset <= 1440 - step && first + offset < 1440; offset += step) times.push(first + offset)
+  return times
 }
 
 export type ScheduleRunStatus =
@@ -67,7 +83,8 @@ export type ScheduleRunStatus =
 export type ScheduleRunReason =
   | 'agentUnavailable' | 'profileChanged' | 'projectUnavailable' | 'startFailed' | 'permissionsUnavailable'
   | 'timeout' | 'agentExited' | 'daemonRestarted' | 'turnFailed' | 'busy' | 'threadBusy' | 'threadUnavailable'
-  | 'resetCreditRedeemed' | 'resetCreditUnavailable' | 'quotaUnavailable'
+  | 'resetCreditRedeemed' | 'resetCreditUnavailable' | 'resetCreditNotNeeded' | 'resetCreditUnconfirmed'
+  | 'resetCreditMissed' | 'quotaUnavailable'
 
 /** 预热读到的一个额度窗口。 */
 export type ScheduleQuotaWindow = {
@@ -76,7 +93,7 @@ export type ScheduleQuotaWindow = {
   windowDurationMins: number | null
 }
 
-/** 预热运行的结果：读到的窗口，以及本次是否用掉了一张重置卡。 */
+/** 预热运行的结果：读到的窗口。 */
 export type ScheduleWarmupResult = {
   primary: ScheduleQuotaWindow | null
   secondary: ScheduleQuotaWindow | null
@@ -93,12 +110,10 @@ export type ScheduleRun = {
   reason?: ScheduleRunReason
   /** 本次运行实际使用的权限档位；旧记录没有，按任务当前档位显示。 */
   access?: ScheduleAccessMode
-  /** 预热任务的运行类型标记；旧记录与提示词任务没有该字段。 */
+  /** 预热与重置卡任务的运行类型标记；旧记录与提示词任务没有该字段。 */
   kind?: ScheduleKind
   /** 预热成功后读到的额度窗口。 */
   warmup?: ScheduleWarmupResult
-  /** 本次运行是否自动用掉了一张 Codex 重置卡。 */
-  redeemedResetCredit?: true
 }
 
 export type ScheduleSkill = { name: string; path: string }
@@ -143,7 +158,8 @@ export type ScheduleInput = {
   prompt: string
   /** 用户从当前项目选中的技能。旧任务可能只有提示词。 */
   skills?: ScheduleSkill[]
-  cadence: ScheduleCadence
+  /** 重置卡任务没有定时规则，其余类型必填。 */
+  cadence?: ScheduleCadence
   enabled: boolean
   /** 省略时沿用各 Agent 的默认档位，见 defaultScheduleAccess。 */
   access?: ScheduleAccessMode
@@ -151,12 +167,10 @@ export type ScheduleInput = {
   model?: string | null
   /** 思考程度（推理强度）；只有选定模型且该模型提供档位时有效。 */
   effort?: string | null
-  /** 额度耗尽时自动使用一张 Codex 重置卡，由用户在保存时逐次确认。 */
-  autoRedeemResetCredit?: boolean
   piAcknowledged?: boolean
   /** 选择完全访问时必须为 true，确认该任务无人值守地跳过审批。 */
   fullAccessAcknowledged?: boolean
-  /** 开启自动使用重置卡时必须为 true。 */
+  /** 重置卡任务必须为 true，用户在每次保存时确认。 */
   resetCreditAcknowledged?: boolean
 }
 
@@ -169,6 +183,8 @@ export type ScheduleSummary = Omit<ScheduleInput,
   nextRunAt: number | null
   rateLimitedUntil: number | null
   requiresManualResume: boolean
+  /** 重置卡任务：最近一张会过期的卡的过期时间（毫秒）。没有这样的卡时为 null，尚未读到时省略。 */
+  resetCreditExpiresAt?: number | null
   activeRun?: ScheduleRun
   lastRun?: ScheduleRun
 }
@@ -182,10 +198,10 @@ export type ScheduleRuntime = {
 }
 
 export interface ScheduleMethods {
-  /** listAll 由支持跨项目列出任务的目标返回，旧目标缺省。warmup、autoResetCredit 同理。 */
+  /** listAll 由支持跨项目列出任务的目标返回，旧目标缺省。warmup、warmupInterval、resetCredit 同理。 */
   'schedule.capabilities': {
     params: Record<string, never>
-    result: { continueThread: true; listAll?: true; skills?: true; warmup?: true; autoResetCredit?: true }
+    result: { continueThread: true; listAll?: true; skills?: true; warmup?: true; warmupInterval?: true; resetCredit?: true }
   }
   /** 省略 cwd 时返回目标上的全部任务，包括项目已移除后遗留的任务。 */
   'schedule.list': { params: { cwd?: string }; result: ScheduleSummary[] }

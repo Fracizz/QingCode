@@ -1,6 +1,6 @@
 import { projectPathKey, t } from '@qn/codex-client'
 import { create } from 'zustand'
-import type { Project, ProjectGroupImport } from '../../../shared/backendApi'
+import { LOCAL_TARGET, type BackendMethods, type Project, type ProjectGroupImport } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
 import { moveId, orderByIds as orderProjects, type ListPlacement } from '../lib/listOrder'
@@ -49,6 +49,8 @@ type ProjectsState = {
   add: (targetId: string, path: string, trusted?: boolean, name?: string) => Promise<Project | null>
   /** 把父目录保存为项目组并加入所选子目录，返回项目组。 */
   importGroup: (input: ProjectGroupImport) => Promise<Project | null>
+  /** 批量添加本机目录并打开第一个，返回打开的项目。 */
+  addLocal: (projects: BackendMethods['projects.addLocal']['params']['projects'], trusted: boolean) => Promise<Project | null>
   /** 把成员移出项目组，回到顶层显示。 */
   leaveGroup: (project: Project) => Promise<void>
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
@@ -413,6 +415,26 @@ export const useProjects = create<ProjectsState>((set, get) => {
       await get().load(input.targetId)
       activate(projectListOf(get(), input.targetId).projects.find(({ id }) => id === group.id) ?? group)
       return group
+    },
+
+    addLocal: async (items, trusted) => {
+      const targetId = LOCAL_TARGET.id
+      let first: Project | undefined
+      try {
+        [first] = await call('projects.addLocal', { projects: items, trusted })
+      } catch (err) {
+        setError(targetId, friendlyError(err, t('添加项目失败')))
+        return null
+      }
+      await get().load(targetId)
+      if (!first) {
+        setError(targetId, t('所选目录已不存在。'))
+        return null
+      }
+      const { id } = first
+      const project = projectListOf(get(), targetId).projects.find((item) => item.id === id) ?? first
+      activate(project)
+      return project
     },
 
     leaveGroup: async (project) => {

@@ -1,5 +1,5 @@
 import { ChatFind } from './ChatFind'
-import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
@@ -7,6 +7,7 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, col
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
+import { useTurnStall } from '../lib/useTurnStall'
 import { getAccessMode } from '../features/access/accessModel'
 import { appendProjectFileReference } from '../features/composer/projectMention'
 import { useCwdUntrusted } from '../store/projectTrust'
@@ -208,16 +209,22 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
+  const stalled = useTurnStall(view, visible && targetState === 'ready' && !!opened && !openError)
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
+  // 欢迎页和首次引导从顶部读起，不跟随底部，否则小窗口里标题和步骤会被滚出视野。
+  const reading = currentThreadId !== null || flow.length > 0
   const history = useChatHistory({
-    flow, chatKey, visible, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
+    flow, chatKey, visible: visible && reading, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
   })
   const { scrollRef, visibleFlow, jumpToEntry, jumpToAttention, scrollToBottom } = history
+  useLayoutEffect(() => {
+    if (!reading && scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [reading, scrollRef])
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
-    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+    && (running ? stalled !== null || waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
@@ -236,6 +243,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
+  const composerInput = useRef<HTMLTextAreaElement>(null)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   let previewAnnotationBlock: string | undefined
@@ -357,7 +365,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <MissingThreadNote />
         {isDraft && empty ? (
           <div className="flex flex-1 flex-col">
-            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
+            {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} hasDraft={!!draft || !!annotations.length}
+              onExample={(text) => {
+                setDraft(text)
+                composerInput.current?.focus()
+              }} />}
           </div>
         ) : empty && !view?.historyCursor ? (
           <div className="flex flex-1 items-center justify-center">
@@ -367,7 +379,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
           </>}>
@@ -385,6 +397,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
       <ChatInputArea inert={confirmingCurrentThread} composer={<Composer
         key={draftKey}
+        inputRef={composerInput}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}

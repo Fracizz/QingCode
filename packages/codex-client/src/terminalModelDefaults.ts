@@ -30,7 +30,7 @@ export type TerminalReportedModel = { model?: string; effort?: string }
  * 列表未加载时不解析：加载后同一模型可能解析成别名，会被误当成切换。
  */
 function reportedModelId(models: readonly ModelOption[], model: string): string | undefined {
-  return models.length ? terminalModelChoices([...models], model, true, undefined).selected : undefined
+  return models.length ? terminalModelChoices([...models], model, true).selected : undefined
 }
 
 /**

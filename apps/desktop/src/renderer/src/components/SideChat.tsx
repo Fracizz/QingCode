@@ -9,6 +9,7 @@ import { branchAccessSelection, getAccessSelection } from '../features/access/ac
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
+import { useTurnStall } from '../lib/useTurnStall'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
@@ -143,8 +144,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !timeline.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(agent, view, visible && !!sideOpen && !side?.expired && targetState === 'ready' && !!opened && !openError)
+  const stalled = useTurnStall(view, visible && !!sideOpen && !side?.expired && targetState === 'ready' && !!opened && !openError)
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
-    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+    && (running ? stalled !== null || waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const capabilities = AGENT_CAPABILITIES[agent]
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
@@ -333,7 +335,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <ChatHistoryWindow history={history} latest={<>
             {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
             {chat && chatKey && <ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
               respondApproval={respondApproval} respondUserInput={respondUserInput} />}

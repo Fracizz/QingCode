@@ -1,6 +1,7 @@
 import { t } from '@qn/codex-client'
+import { scheduleDayMinutes } from '@qn/protocol'
 import type {
-  AgentKind, ScheduleAccessMode, ScheduleKind, ScheduleMethods, ScheduleQuotaWindow, ScheduleRunReason,
+  AgentKind, ScheduleAccessMode, ScheduleCadence, ScheduleKind, ScheduleMethods, ScheduleQuotaWindow, ScheduleRunReason,
   ScheduleRunStatus, ScheduleSummary, ScheduleWarmupResult,
 } from '@qn/protocol'
 import type { Project } from '../../../../shared/backendApi'
@@ -23,18 +24,30 @@ export const reasons: Record<ScheduleRunReason, string> = {
   threadBusy: t('所选对话正在运行'), threadUnavailable: t('所选对话不可用'),
   resetCreditRedeemed: t('已自动使用一张重置卡，额度已重置'),
   resetCreditUnavailable: t('没有可用的重置卡'),
+  resetCreditNotNeeded: t('重置卡即将过期，但当前没有需要重置的额度'),
+  resetCreditUnconfirmed: t('重置卡过期前未能确认使用结果，请在额度详情核对'),
+  resetCreditMissed: t('重置卡过期前目标服务未运行，未能处理'),
   quotaUnavailable: t('暂时读不到额度窗口'),
 }
 
 export const kindLabels: Record<ScheduleKind, string> = {
-  prompt: t('发送提示词'), warmup: t('额度预热'),
+  prompt: t('发送提示词'), warmup: t('额度预热'), resetCredit: t('使用重置卡'),
 }
 
 export function kindHint(agent: AgentKind, kind: ScheduleKind): string {
   if (kind === 'prompt') return t('按设定的提示词运行任务。')
+  if (kind === 'resetCredit') {
+    return t('每张 Codex 重置卡过期前 1 分钟，目标机会自动用掉它来重置额度；当时没有需要重置的额度则不使用。仅在任务启用且目标机运行时生效。')
+  }
   return agent === 'claude'
-    ? t('到点用临时对话发一句最短的提示词，让 Claude 的五小时窗口从这时开始计时。')
-    : t('到点用临时对话发一句最短的提示词，让 Codex 的五小时窗口从这时开始计时。')
+    ? t('到点新建临时对话，只发一句最短的提示词，让 Claude 的五小时窗口从这时开始计时，不读写项目文件。')
+    : t('到点新建临时对话，只发一句最短的提示词，让 Codex 的五小时窗口从这时开始计时，不读写项目文件。')
+}
+
+/** 按间隔预热时当天的各次运行时刻，如 09:00 · 14:00 · 19:00。 */
+export function dayTimesText(cadence: ScheduleCadence): string {
+  return scheduleDayMinutes(cadence).map((at) =>
+    `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`).join(' · ')
 }
 
 /** 预热读到的窗口：按窗口时长命名，给出剩余额度与重置时间。 */

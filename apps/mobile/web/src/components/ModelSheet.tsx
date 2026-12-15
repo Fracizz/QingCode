@@ -111,7 +111,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   const models = list?.models ?? []
   const locked = !!(terminal?.disabled || terminal?.lockedReason)
-  const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, hidden, terminal)
+  const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, terminal)
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const selectedModel = choices ? choices.selected : selection.model?.model
   const offered = choices?.options ?? models
@@ -133,7 +133,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }
   const { name, effort } = choices
     ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(currentEffort) }
-    : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
+    : modelPickerLabels(selection.model, effortLabel(selection.effort))
   const modelDescription = [choices?.tooltip ?? name, effort && `${t('推理强度')} · ${effort}`, selectedSpeed?.label]
     .filter(Boolean).join(' · ')
   const close = () => {
@@ -253,7 +253,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         onClick={() => {
                           // Claude 快速模式会额外计费，开启前与终端聊天一样单独确认。
                           if (!terminal && (agent !== 'claude' || !speed.id)) setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })
-                          else if (!locked && speedId !== speed.id) {
+                          // 终端没有回执时“标准”只是默认显示，仍允许点选以明确关闭 CLI 记住的快速模式。
+                          else if (!locked && (speedId !== speed.id || (terminal && terminal.fastMode === undefined))) {
                             close()
                             setPendingSpeed(speed.id === 'fast')
                           }

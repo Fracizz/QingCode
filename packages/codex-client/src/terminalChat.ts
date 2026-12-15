@@ -3,16 +3,16 @@ import { ChatQueue } from './terminalQueue'
 import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
   isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { t, translateMessage } from '../../protocol/src/i18n'
-import { claudeModelName, effortLabel } from './modelText'
+import { claudeModelName } from './modelText'
 import type { ModelOption } from './modelSelection'
 import type {
-  TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalCommandPickerAction,
+  TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalCommandPickerAction,
   TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot,
 } from '../../protocol/src/terminalChat'
-import type { TerminalSubagent, TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { withoutInvisibleCharacters, type TerminalSubagent, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import type { TermChatQueueSummary } from '../../protocol/src/workspace'
 import type { ItemView } from './conversationState'
-import { matchesPromptBody, readTerminalPanel, replyFrame, stablePreview, type TerminalPanel } from './terminalLive'
+import { matchesPromptBody, panelIdentity, readTerminalPanel, replyFrame, stablePreview, type TerminalPanel } from './terminalLive'
 import { groupTurns } from './turnGroups'
 import { terminalHistory, type TerminalHistory } from './terminalHistory'
 import {
@@ -23,7 +23,7 @@ import { mergeTaskEnds, terminalBackgroundTasks, type TerminalBackgroundTask } f
 import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery'
 import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
 import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
-import { claudeTrustPrompt } from './terminalTrust'
+import { claudeBypassPrompt, claudeTrustPrompt } from './terminalTrust'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
@@ -35,6 +35,8 @@ export type TerminalChatRpc = {
   subscribe?(listener: (name: string, payload: unknown) => void): () => void
   read(params: TerminalChatReadParams): Promise<TerminalChatReadResult>
   input(params: TerminalChatInputParams): Promise<TerminalChatInputResult>
+  /** 重启 CLI 以开放完全访问。仅在用户确认后调用，未提供时只能切换 CLI 已开放的档位。 */
+  restart?(params: TerminalChatRestartParams): Promise<unknown>
 }
 type TerminalSubmission = {
   item: Extract<ItemView, { kind: 'user' }>
@@ -51,6 +53,8 @@ export type TerminalChatState = {
   /** 已转入后台且未收到结束通知的命令。 */
   backgroundTasks?: TerminalBackgroundTask[]
   preview?: string
+  /** 正在生成、尚未写入会话文件的回复。只用于显示，不进入历史、投递核对和搜索定位。 */
+  liveReply?: { id: string; text: string }
   panel?: TerminalPanel
   decision?: TerminalDecisionView
   delivery?: TerminalDelivery
@@ -76,13 +80,16 @@ export type TerminalChatState = {
   rewindPicker?: boolean
   sideQuestion?: boolean
   history?: TerminalHistory
-  commandNotice?: string
   picker?: TerminalCommandPicker
   effort?: string
   permissionMode?: TerminalPermissionMode
   permissionTarget?: TerminalPermissionMode
   canCyclePermission?: boolean
   fullAccessAvailable?: boolean
+  /** 启用完全访问需要重启本会话的 CLI，界面须在确认时说明。 */
+  fullAccessRestart?: boolean
+  /** CLI 重启过时，当前进程的启动时刻。 */
+  processStartedAt?: number
   canQueue?: boolean
   canAutoQueue?: boolean
   canSteer?: boolean
@@ -126,6 +133,7 @@ export function isTerminalComposerCommand(text: string, state: CommandCapabiliti
 
 /**
  * 用量面板的压缩操作，两端共用。运行中排到队尾，空闲时直接执行。
+ * 终端留有草稿时由 CLI 先暂存、执行后恢复；未发出的粘贴仍占着输入框时须先处理。
  * ready：本端连着可写终端，且没有正在进行的上传或其他操作。
  */
 export function terminalCompactAction(state: TerminalChatState | null, ready: boolean): { willQueue: boolean; blocked: string | null } {
@@ -136,7 +144,8 @@ export function terminalCompactAction(state: TerminalChatState | null, ready: bo
   if (willQueue) return { willQueue, blocked: null }
   return { willQueue, blocked: state?.working || state?.sending || state?.queueBusy || state?.queueItems?.length || state?.queued?.length
     ? t('请先等待当前操作结束')
-    : !ready || !state?.writable || state.blocked ? t('请到终端检查提示或未发送的输入。') : null }
+    : !ready || !state || state.blocked || !(state.writable || (state.canStashPrompt && state.resumeText === undefined))
+      ? t('请到终端检查提示或未发送的输入。') : null }
 }
 
 export function terminalCommandOptions(state: CommandCapabilities | null) {
@@ -153,7 +162,7 @@ export function terminalCommandOptions(state: CommandCapabilities | null) {
 
 /** 终端只标记当前会话上报过的模型，或本次会话确实的启动参数，不能拿结构化对话的偏好补选。 */
 export function terminalModelChoices(models: ModelOption[], model: string | undefined,
-  modelIds: boolean, hidden: readonly string[] | undefined,
+  modelIds: boolean,
   capabilities?: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode' | 'launchModel'>) {
   // CLI 还没上报模型时按本次启动参数显示：传了 --model 就是它，default 表示没传、等同列表里的默认模型。
   // 档位与速度仍要等 CLI 自己回报，切换也以上报的模型为准，这里只补上名称。
@@ -167,7 +176,8 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
   const selected = models.find((item) => item.model === current) ??
     models.find((item) => item.model !== 'default' && current && item.resolvedModel === current) ??
     (named.length === 1 ? named[0] : undefined)
-  const show = current && !selected?.hidden && !hidden?.includes(current) && !(selected && hidden?.includes(selected.model))
+  // 隐藏名单由调用方过滤候选列表，会话正在使用的模型照常显示。
+  const show = !!current
   const effortPicker = !!(show && !launched && capabilities?.commandPicker && capabilities.effortPicker)
   // 整份目录都没有快速模式字段（旧缓存、别名表）时无从判断，照常提供，由 CLI 在 /fast 时决定。
   const fastMode = selected && (selected.supportsFastMode ?? !models.some((item) => item.supportsFastMode !== undefined))
@@ -177,7 +187,8 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
     selected: show ? selected?.model : undefined,
     canReadEffort: effortPicker && (!selected || efforts.length > 0),
     efforts,
-    speedId: capabilities?.fastMode === undefined ? undefined : capabilities.fastMode ? 'fast' : null,
+    // 快速模式默认关闭，没有回执时按标准显示。
+    speedId: capabilities?.fastMode ? 'fast' : null,
     speeds: show && !launched && capabilities?.fastModeCommand && fastMode ? [
       { id: null, label: t('标准'), description: terminalSpeedConfirmation(false), boltCount: 0 },
       { id: 'fast', label: t('快速'), description: terminalSpeedConfirmation(true), boltCount: 1 },
@@ -195,11 +206,24 @@ const LATE_CHECK_LIMIT = 4
 const SETTLE_MS = 30_000
 const SETTLE_INTERVAL_MS = 500
 
-/** Hook 已确认提交后等转录写出的轮询次数（每次 250ms）。 */
-const SUBMITTED_FALLBACKS = 60
+/** Hook 已确认提交后等转录写出的轮询次数（每次 250ms，共约 30 秒）。其他 UserPromptSubmit Hook 跑完后 CLI 才写转录。 */
+const SUBMITTED_FALLBACKS = 120
 
-/** 输入框短暂读不出时沿用上次读数的时长。 */
+/** 输入框短暂读不出时沿用上次读数、暂不提示到终端检查的时长。 */
 const LIVE_PROMPT_GRACE_MS = 1500
+
+/** 会话记录持续读不到多久才提示。 */
+const UNAVAILABLE_GRACE_MS = 5000
+/** 连续读取失败几次才提示，此前静默重试。 */
+const READ_FAILURE_LIMIT = 3
+/**
+ * 手动发送遇到断线、读取失败或终端正在接回时的最长等待，期间气泡保持发送中。
+ * 须短于目标端 30 秒的输入归属期限，超过后目标会拒绝补写的回车。
+ */
+const CONNECTION_WAIT_MS = 15_000
+const CONNECTION_RETRY_MS = 500
+/** 已连上且能读屏时，等输入框画完整的时长。 */
+const PROMPT_SETTLE_MS = 1500
 
 export function terminalSpeedConfirmation(fast: boolean) {
   return fast
@@ -234,6 +258,12 @@ type PendingSubmission = {
 /** 目标确认回车在写入终端之前就被拒绝，内容一定没有提交。断线、超时和旧服务的错误不算。 */
 function inputRejected(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'term_input_rejected'
+}
+
+/** 请求没有得到目标的答复，可能未送达，也可能只丢了响应。目标明确拒绝的错误不在此列。 */
+function connectionLost(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'code' in error &&
+    ['network', 'timeout', 'closed', 'disconnected', 'not_connected'].includes(String(error.code))
 }
 
 type UserTranscriptEntry = Extract<TerminalTranscriptEntry, { kind: 'user' }>
@@ -298,7 +328,8 @@ export function terminalForkReplyId(state: TerminalChatState | null): string | u
 }
 
 /** 发送中的气泡是本地预览。收到主转录后直接使用真实消息，历史和投递核对仍只消费转录。 */
-export function terminalChatItems(items: ItemView[], submission?: TerminalSubmission, steers?: readonly TerminalSteerPreview[]): ItemView[] {
+export function terminalChatItems(items: ItemView[], submission?: TerminalSubmission, steers?: readonly TerminalSteerPreview[],
+  liveReply?: TerminalChatState['liveReply']): ItemView[] {
   let shown = items
   if (steers?.length) {
     const after = new Map<string | undefined, TerminalSteerPreview[]>()
@@ -317,7 +348,20 @@ export function terminalChatItems(items: ItemView[], submission?: TerminalSubmis
     }
     for (const group of after.values()) for (const steer of group) shown.push(steer.item)
   }
-  return submission && !submission.echoedId ? [...shown, submission.item] : shown
+  if (submission && !submission.echoedId) shown = [...shown, submission.item]
+  return liveReply ? [...shown, { kind: 'agent', id: 'live-' + liveReply.id, text: liveReply.text, streaming: true }] : shown
+}
+
+/** 会话文件已收到同一段正文后撤下临时回复。文件可能先于最后一批上报更新，因此按开头匹配。 */
+function pendingReply(reply: TerminalChatReadResult['liveReply'], items: readonly ItemView[]) {
+  const text = reply?.text.trim()
+  if (!text) return
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!
+    if (item.kind === 'user' && !item.steering && !item.answeredQuestions?.length) break
+    if (item.kind === 'agent' && item.text.trim().startsWith(text)) return
+  }
+  return reply
 }
 
 export function terminalSubmittingId(state: TerminalChatState | null): string | undefined {
@@ -349,6 +393,11 @@ export type TerminalChatController = {
    * 此时只代发已绑定原轮的排队消息，不做实时预览、选择器等界面工作。
    */
   setVisible?(visible: boolean, background?: boolean): void
+  /**
+   * 区分断线与用户离开聊天，须在 setVisible 之前调用。viewing：用户仍停留在聊天。connected：连着可写的 PTY 且能读屏。
+   * 手动发送遇到短暂断线时等连接恢复后继续，用户离开才放弃。未调用时，不可见一律按离开处理。
+   */
+  setConnection?(viewing: boolean, connected: boolean): void
   dispose(): void
   /** 返回 false 后仍可能收到同一提交的回执，包括销毁控制器之后。调用方仅可清除未再编辑的原草稿。 */
   send(text: string, images?: string[], onLateConfirmation?: () => void, imagePreviews?: string[]): Promise<boolean>
@@ -424,20 +473,33 @@ const KEY = String.raw`(?:[?↑↓←→⇧⇥]|(?:shift|ctrl|control|alt|option
 /** 按键提示：`<按键>[/<按键>…] to|for …`，如 `? for shortcuts`、`↑/↓ to navigate`、`← for agents`、`Press up to …`。 */
 const KEY_HINT = new RegExp(String.raw`^(?:press\s+\S+|${KEY}(?:\s*[/+]\s*${KEY})*)\s+(?:to|for)\s+\S`, 'iu')
 
+/** 有后台 Agent 时，`← for agents` 变成带数量的 `← 3 agents`，同样只能在终端里按。 */
+const AGENTS_HINT = /^←/u
+
+/** 后台任务计数，如 `1 shell`、`2 shells, 1 monitor`：只是终端里打开任务列表的入口。按整段匹配，不误伤 `5 files changed` 这类提示。 */
+const TASK_COUNT = String.raw`\d+\s+(?:(?:artifact\s+comment|background|cloud|local|dynamic|mcp)\s+)*(?:shell|monitor|agent|task|workflow|session|team|teammate)s?`
+const TASKS_HINT = new RegExp(String.raw`^${TASK_COUNT}(?:,\s*${TASK_COUNT})*\s*…?$`, 'iu')
+
+/** 窄屏把底栏截断后的残段：单独的 `…`，或只剩开头的计数与按键，如 `1 she…`、`↓ to…`。 */
+const TRUNCATED_HINT = new RegExp(String.raw`^(?:\d+\s+[a-z ]*|${KEY}(?:\s+(?:to?|for?)?)?)?\s*…$`, 'iu')
+
 /** 聊天里已有对应控件、或只能在终端里按的提示，不重复显示。 */
 const SKIPPED_HINTS = [
   // 权限档位：聊天输入框左侧已有访问模式按钮。
   /^(?:⏸|⏵⏵)\uFE0F?\s/u,
   // 按键提示：聊天输入框里按这些键只会输入字符或移动光标，包括 `esc to interrupt`（聊天用停止按钮）。
   KEY_HINT,
+  AGENTS_HINT,
+  TASKS_HINT,
+  TRUNCATED_HINT,
   // Vim 模式标记。
   /^--\s*\w+\s*--$/u,
 ]
 
-/** 权限档位或按键提示开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
+/** 权限档位、按键提示或后台任务计数开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
 const isModeRow = (line: string) => {
   const first = line.split('·')[0]!.trim()
-  return /^(?:⏸|⏵⏵)️?\s/u.test(first) || KEY_HINT.test(first)
+  return /^(?:⏸|⏵⏵)️?\s/u.test(first) || KEY_HINT.test(first) || AGENTS_HINT.test(first) || TASKS_HINT.test(first)
 }
 /** 读不到固定行时，带 5h / 7d 额度百分比的行按 statusLine 处理（与 terminalClaudeQuota 识别的格式一致）。 */
 const STATUS_LINE_QUOTA = /(?:^|[\s|·])(?:5h|7d):\s*\d{1,3}(?:\.\d+)?\s*%/u
@@ -500,9 +562,10 @@ const STARTUP_GRACE_MS = 8_000
 function matchesTextEcho(before: string, next: string, text: string) {
   if (!next.startsWith(before) || next === before) return false
   const added = next.slice(before.length)
-  // Claude 绘制从网页复制的引文时可能跳过零宽空格。按实际回显核对，写入终端的正文保持原样。
+  // Claude 绘制从网页复制的引文时可能跳过零宽空格等不可见字符。按实际回显核对，写入终端的正文保持原样。
+  const visible = withoutInvisibleCharacters(text)
   const matches = (body: string) => matchesPromptBody(body, text) ||
-    (text.includes('\u200b') && matchesPromptBody(body, text.replaceAll('\u200b', '')))
+    (visible !== text && matchesPromptBody(withoutInvisibleCharacters(body), visible))
   return matches(added) || (!!before && added.startsWith(' ') && matches(added.slice(1)))
 }
 
@@ -540,6 +603,11 @@ export function cachedTerminalChatState(historyKey: string): TerminalChatState |
   return cached ? initialState(cached) : null
 }
 
+/** 原轮已结束、可以代发。恢复会话或中断后手动压缩，结束时状态仍为空闲，以目标给出的排队标识为准。 */
+function queueTurnEnded({ status, queueTurn }: TerminalChatReadResult) {
+  return status?.source === 'hook' && (status.state === 'done' || (status.state === 'idle' && !!queueTurn))
+}
+
 export function createTerminalChat(
   rpc: TerminalChatRpc, screen: () => string[] | null, onState: (state: TerminalChatState) => void,
   binding: { termId: string; sessionId: string }, historyKey?: string,
@@ -554,6 +622,10 @@ export function createTerminalChat(
   let generation = 0
   // 只在失去写入能力（既不可见也不能后台代发）时递增，后台代发中的排队提交据此取消。
   let writeGeneration = 0
+  // 用户是否停留在聊天，与连接状态无关。未区分的客户端保持 undefined，沿用 visible。
+  let viewing: boolean | undefined
+  let viewGeneration = 0
+  let connected = true
   let timer: ReturnType<typeof setTimeout> | undefined
   let unsubscribe: (() => void) | undefined
   let unsubscribeScreen: (() => void) | undefined
@@ -569,6 +641,7 @@ export function createTerminalChat(
   let startedAt = 0
   let hookSeen = false
   let inputReadyOnce = false
+  let startupPromptRead = false
   let sampleTimer: ReturnType<typeof setTimeout> | undefined
   let previousFrame: string | undefined
   let previewUser: string | undefined
@@ -611,7 +684,12 @@ export function createTerminalChat(
   let effortQueryRevision: string | undefined
   let effortRecovery: { initialRevision: number; expiresAt?: number; inputRevision?: string } | undefined
   let lastEffortStatus: { level: string; revision: string } | undefined
-  let modelNotice: { text: string; expires: number } | undefined
+  /** 输入框开始读不到的时间。CLI 重绘会短暂读不到，持续一段时间才提示到终端检查。 */
+  let notReadySince: number | undefined
+  /** 会话记录开始读不到的时间，短暂读不到会自行恢复。 */
+  let unavailableSince: number | undefined
+  /** 连续读取失败次数。偶发失败自动重试即可，不打扰用户。 */
+  let readFailures = 0
   let allowEffortBanner = true
   const queue = new ChatQueue(rpc, binding, update, () => !disposed && (visible || background))
   // 隐藏后仍有排队消息等待原轮结束时继续回读；通知到达时补读一次，看是否有其他端新排的消息。
@@ -638,6 +716,64 @@ export function createTerminalChat(
       frame = screen()
     }
     return frame
+  }
+
+  /** 手动发送只在用户离开聊天时放弃，短暂断线不算。写回车前目标仍会核对输入版本和归属。 */
+  function leftChat() {
+    const view = viewGeneration
+    const current = generation
+    return () => disposed || (viewing === undefined ? !visible || generation !== current : !viewing || viewGeneration !== view)
+  }
+
+  /** 等到能读屏并识别出输入框。断线或接回期间继续等，画面可读但一直没有输入框（如菜单）时返回 null。 */
+  async function settledPrompt(cancelled: () => boolean) {
+    const limit = Date.now() + CONNECTION_WAIT_MS
+    let deadline = Date.now() + PROMPT_SETTLE_MS
+    for (;;) {
+      const prompt = claudePrompt(screen())
+      if (prompt !== null || cancelled() || state.blocked) return prompt
+      if (!connected) deadline = Math.min(limit, Date.now() + PROMPT_SETTLE_MS)
+      if (Date.now() >= deadline) return null
+      await waitForScreen()
+    }
+  }
+
+  /**
+   * 手动发送写入前的补读。弱网下一次读取失败、终端正在接回或 CLI 正在重绘都会让输入框暂时不可写，
+   * 此时还没有写入任何内容，等恢复后再继续，不立即报失败。输入框有内容、审批或另一端占用时直接返回。
+   */
+  async function refreshForSend(canWrite: () => boolean | undefined, cancelled: () => boolean, deadline: number, includeSkills: boolean) {
+    let settleBy = Date.now() + PROMPT_SETTLE_MS
+    for (;;) {
+      await refresh(false, includeSkills)
+      if (cancelled() || (latest && (canWrite() || state.blocked || state.working || !latest.writable || claudePrompt(screen())))) return
+      const offline = !latest || !connected
+      const now = Date.now()
+      if (offline) settleBy = now + PROMPT_SETTLE_MS
+      if (now >= (offline ? deadline : settleBy)) return
+      if (offline) await delay(CONNECTION_RETRY_MS)
+      else await waitForScreen()
+      // 只差画面时在本地等，不为每一帧重读目标。
+      while (!cancelled() && latest && claudePrompt(screen()) === null && Date.now() < (connected ? settleBy : deadline)) await waitForScreen()
+    }
+  }
+
+  /**
+   * 没有得到答复时原样重发同一请求。目标按输入版本和发送 ID 核对：未收到的照常写入，已写入的返回原结果或拒绝，
+   * 不会重复写入终端。
+   */
+  async function sendInput(params: TerminalChatInputParams, cancelled: () => boolean) {
+    const deadline = Date.now() + CONNECTION_WAIT_MS
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await rpc.input(params)
+      } catch (error) {
+        if (!connectionLost(error) || (attempt > 0 && Date.now() >= deadline)) throw error
+        do await delay(CONNECTION_RETRY_MS)
+        while (!connected && !cancelled() && Date.now() < deadline)
+        if (cancelled()) throw error
+      }
+    }
   }
   let reading: Promise<void> | undefined
   let state = initialState(cached)
@@ -690,15 +826,16 @@ export function createTerminalChat(
     // CLI 的模式选择早于 PermissionRequest。看到完整面板就暂停排队，下一次回读再恢复可写性。
     const deciding = panel?.kind === 'mode' || panel?.kind === 'permission' || panel?.kind === 'question'
     if (deciding) suspendQueue()
-    const samePanel = panel && panel.kind === state.panel?.kind && panel.text === state.panel.text
+    const samePanel = panel && panel.kind === state.panel?.kind && panelIdentity(panel.text) === panelIdentity(state.panel.text)
     const decision = deciding && latest?.decision && rpc.screenSeq?.() === latest.decision.seq
       ? terminalDecision(panel, latest) : undefined
-    // 同一张面板只显示同一张卡片：CLI 重绘会推高帧号，残帧也可能一时解析不出选项，
+    // 同一张面板只显示同一张卡片：CLI 重绘（含逐秒倒计时）会推高帧号，残帧也可能一时解析不出选项，
     // 不能因此在结构化卡片和原始面板之间来回切换。点选时由 respond 另行核对最新帧。
     const keepDecision = !!samePanel && !!state.decision && state.decision.revision === latest?.revision
-    update({ preview: deciding ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
+    // CLI 已上报原文时不再用屏幕上的排版文字。
+    update({ preview: deciding || state.liveReply ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
       decision: keepDecision ? state.decision : decision,
-      panel: samePanel ? state.panel : panel,
+      panel: samePanel && panel.text === state.panel?.text ? state.panel : panel,
       ...(deciding ? { working: false, blocked: true, writable: false, canStashPrompt: false,
         canQueue: false, canAutoQueue: false, canSteer: false, canInsert: false }
         : latest && lines && state.working && !state.blocked && !state.sending ? liveInput(latest, claudePrompt(lines)) : {}) })
@@ -721,14 +858,16 @@ export function createTerminalChat(
     const current = generation
     const valid = () => !disposed && visible && generation === current
     // 卡片在 CLI 重绘期间保持显示，这时上次回读拿到的帧号可能已经过期：先补读一次取本帧的新凭据，
-    // 面板内容没变就继续这次点选，真的变了再提示核对。
-    if (!latest?.decision || latest.revision !== view.revision || rpc.screenSeq?.() !== latest.decision.seq) {
+    // 面板内容没变就继续这次点选，真的变了再提示核对。倒计时每秒重绘，补读往返期间帧号可能又变，最多再取两次。
+    const onFrame = () => !!latest?.decision && latest.revision === view.revision && rpc.screenSeq?.() === latest.decision.seq
+    const attempts = state.panel && panelIdentity(state.panel.text) !== state.panel.text ? 3 : 1
+    for (let i = 0; i < attempts && !onFrame(); i++) {
       await refresh()
       if (!valid() || state.sending || !state.blocked || state.decision !== view) return
     }
     const original = state.panel
     const status = latest?.status
-    const gate = latest?.decision
+    let gate = latest?.decision
     if (!gate || latest?.revision !== view.revision) {
       actionError = t('未确认本次操作，请核对最新面板。')
       await refresh()
@@ -738,7 +877,11 @@ export function createTerminalChat(
     const write = (text: string, revision: string, decisionSeq: number) =>
       rpc.input({ ...binding, action: 'respond', sendId, revision, decisionSeq, text })
     // 同一张卡片是一次操作。终端回放未完成、另一端已选或页面切走时不补发。
-    if (!original || readTerminalPanel(screen() ?? [], status)?.text !== original.text || rpc.screenSeq?.() !== gate.seq) {
+    const samePanel = () => {
+      const panel = readTerminalPanel(screen() ?? [], status)
+      return !!original && !!panel && panelIdentity(panel.text) === panelIdentity(original.text)
+    }
+    if (!original || !samePanel() || rpc.screenSeq?.() !== gate.seq) {
       actionError = t('未确认本次操作，请核对最新面板。')
       await refresh()
       return
@@ -753,7 +896,18 @@ export function createTerminalChat(
     actionError = null
     update({ sending: true, error: null })
     try {
-      const result = await write(value, view.revision, gate.seq)
+      let result: TerminalChatInputResult | undefined
+      for (let i = 1; !result; i++) {
+        try {
+          result = await write(value, view.revision, gate.seq)
+        } catch (error) {
+          // 倒计时恰好在请求途中重绘时目标会拒绝旧帧。输入版本未变说明没有写入按键，同一面板才可用新帧重试。
+          if (i >= attempts) throw error
+          await refresh()
+          if (!valid() || !onFrame() || !latest?.decision || !samePanel()) throw error
+          gate = latest.decision
+        }
+      }
       if (value.startsWith('text:')) {
         const deadline = Date.now() + 3500
         while (valid()) {
@@ -934,6 +1088,9 @@ export function createTerminalChat(
       }
       let tokenUsage = state.tokenUsage
       if (page.reset || (!earlier && (!after || page.tokenUsage !== undefined))) tokenUsage = page.tokenUsage
+      const limits = page.contextLimits
+      if (limits && tokenUsage && (tokenUsage.autoCompactWindow !== limits.autoCompactWindow ||
+        tokenUsage.modelContextWindow !== limits.modelContextWindow)) tokenUsage = { ...tokenUsage, ...limits }
       let items = state.items
       let subagents = state.subagents
       let backgroundTasks = state.backgroundTasks
@@ -1019,8 +1176,20 @@ export function createTerminalChat(
           entry.kind === 'user' && !entry.steering && !seen.has(entry.id) && check.matchesUser(entry))
         if (echoes.length === 1) submission = submissionCheck = undefined
       }
+      readFailures = 0
       const lines = screen()
       const prompt = claudePrompt(lines)
+      if (page.processStartedAt !== state.processStartedAt) {
+        // 任一端重启了 CLI：重新给启动宽限，上一个进程的档位与面板读数作废。
+        if (hookSeen) {
+          startedAt = Date.now()
+          hookSeen = inputReadyOnce = startupPromptRead = false
+          pickerSession = effortRecovery = lastEffortStatus = undefined
+          notReadySince = undefined
+          effort = page.effort
+        }
+        update({ processStartedAt: page.processStartedAt, fullAccessAvailable: undefined })
+      }
       if (page.status?.source === 'hook') hookSeen = true
       // SessionStart 可能先到，原 PTY 的第一帧还在传输或解析。
       const booting = (!hookSeen || (page.newChat === true && !inputReadyOnce && prompt === null)) && Date.now() - startedAt < STARTUP_GRACE_MS
@@ -1038,9 +1207,6 @@ export function createTerminalChat(
         lastEffortStatus = { level: statusEffort, revision: page.revision }
         if (!page.effort || ownEffortQuery) effort = statusEffort
       } else if (!statusEffort && idle && prompt === '') lastEffortStatus = undefined
-      // 聊天记录中的切换提示可随历史回看。只有回执尚未写入时才需要短暂显示终端回显。
-      const switched = switchedModel || (!earlier && page.entries.some((entry) => entry.kind === 'effortSwitch'))
-      if (switched || revisionChanged || page.model !== state.model || (modelNotice && modelNotice.expires <= Date.now())) modelNotice = undefined
       if (pickerSession) {
         const active = pickerSession
         if (!commandPicker || !page.writable || active.revision !== page.revision || Date.now() >= active.expires) {
@@ -1056,12 +1222,8 @@ export function createTerminalChat(
             let waitingForResult = false
             if (active.command === '/effort') {
               const confirmed = terminalEffortResult(lines) ?? terminalScreenEffort(lines, 'confirmation')
-              if (active.effortTarget && confirmed === active.effortTarget) {
-                effort = confirmed
-                if (!switched) modelNotice = {
-                  text: t('思考强度已切换为{effort}', { effort: effortLabel(confirmed) }), expires: Date.now() + 4500,
-                }
-              }
+              // 档位直接显示在模型按钮上，成功时不另弹提示。
+              if (active.effortTarget && confirmed === active.effortTarget) effort = confirmed
             } else if (active.command === '/effort status') {
               waitingForResult = !statusEffort
             } else {
@@ -1075,11 +1237,6 @@ export function createTerminalChat(
                   effortQueryRevision = page.revision
                   effort = modelChanged || effortChanged ? page.effort : undefined
                 }
-              }
-              if (!switched && !waitingForResult) {
-                const text = result ? t('当前终端模型为 {model}。', { model: result.model })
-                  : t('已发送 {command}，会话确认后将更新模型名称。', { command: active.command })
-                modelNotice = { text, expires: Date.now() + 4500 }
               }
             }
             if (!waitingForResult) pickerSession = undefined
@@ -1109,28 +1266,36 @@ export function createTerminalChat(
         !state.sending && !actionError && matchesPromptBody(prompt, last.text)
       // 未信任的项目先停在信任菜单，会话不会确认。立即结束启动等待并提示到终端选择，不等满启动宽限。
       const trustPrompt = !ready && !inputReadyOnce && claudeTrustPrompt(lines)
-      const starting = booting && !ready && !blocked && !trustPrompt && page.status?.state !== 'error' && !actionError
+      const bypassPrompt = !ready && !trustPrompt && claudeBypassPrompt(lines)
+      const starting = booting && !ready && !blocked && !trustPrompt && !bypassPrompt && page.status?.state !== 'error' && !actionError
+      notReadySince = !ready && !blocked && !state.sending ? notReadySince ?? Date.now() : undefined
+      const missing = page.unavailable && !waitingForFirstMessage
+      unavailableSince = missing ? unavailableSince ?? Date.now() : undefined
       let notice: string | null = null
       if (trustPrompt && !actionError) notice = t('Claude 正在询问是否信任此目录，请到终端选择。')
-      else if (canStashPrompt && !state.sending && !actionError) notice = t('发送聊天消息时，Claude 会暂存终端草稿，提交后自动恢复。')
-      else if (restored) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
-      else if (!prompt && !picker && !modelNotice && !readSidePanel(lines, page)) {
-        if (!blocked && !state.sending && !ready && !actionError) notice = starting ? null : t('请到终端检查提示或未发送的输入。')
-        else if (page.unavailable && !waitingForFirstMessage) notice = t('尚未读到会话记录，可在终端查看实时输出。')
+      else if (bypassPrompt && !actionError) notice = t('Claude 正在确认是否接受完全访问的风险，请到终端选择。')
+      // 终端草稿会由 CLI 自动暂存和恢复，聊天可照常发送，不必提示。
+      else if (restored && !canStashPrompt) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
+      else if (!prompt && !picker && !readSidePanel(lines, page)) {
+        if (!blocked && !state.sending && !ready && !actionError) {
+          if (!starting && notReadySince !== undefined && Date.now() - notReadySince >= LIVE_PROMPT_GRACE_MS) notice = t('请到终端检查提示或未发送的输入。')
+        }
+        else if (unavailableSince !== undefined && Date.now() - unavailableSince >= UNAVAILABLE_GRACE_MS) notice = t('尚未读到会话记录，可在终端查看实时输出。')
       }
       const { mode: permissionMode, busy: permissionBusy } = terminalPermissionFooter(lines)
       const canCyclePermission = !!permissionMode && !permissionBusy && !!page.permissionCycle && ready && idle
       // 排队只保存待发消息。自动发送仍须由 Hook 确认原轮，并在结束时核对空提示符。
       const hooked = page.status?.source === 'hook'
       const hookTurn = hooked ? page.queueTurn : undefined
+      const ended = queueTurnEnded(page)
       const keepQueue = inputReady && !blocked && !page.reset &&
-        (working || (page.status?.state === 'done' && (!lines || prompt === '')))
+        (working || (ended && (!lines || prompt === '')))
       // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
       const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
       // 刚写出 /compact 时原轮仍为已结束，命令可能还没从输入框重绘掉，不能当成用户留下的草稿。
-      const compacting = pendingTurn && page.status?.state === 'done'
-      const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && page.status?.state !== 'done'))) ||
+      const compacting = pendingTurn && idle
+      const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
         (!working && !blocked && !compacting && !!lines && prompt !== '')
       const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
@@ -1155,22 +1320,28 @@ export function createTerminalChat(
       const resume = failed?.resume
       const resumable = resume && page.revision === resume.revision
       const canRetry = !!failed && page.submitted !== failed.sendId && !working && !blocked && !state.sending &&
-        (resumable ? idle && resume.matches(resume.command ? claudePrompt(lines, resume.command) : prompt) : ready && prompt === '')
+        (resumable ? idle && resume.matches(resume.command ? claudePrompt(lines, resume.command) : prompt)
+          // 粘贴的响应丢失或归属到期后，正文可能仍留在终端输入框。与发送按钮一样先由 CLI 暂存，不让重新发送一直不可用。
+          : (ready && prompt === '') || canStashPrompt)
       const resumeText = canRetry && resumable && !resume.command && !failed.images.length &&
         prompt && matchesTextEcho('', prompt, failed.text) ? failed.text : undefined
       const canAutoQueue = canQueue && !!hookTurn && keepQueue
       if (historyKey && !earlier && page.effortRevision !== undefined) {
         rememberEffort(historyKey, effort ? { effort, revision: page.effortRevision, model: page.model } : undefined)
       }
-      update({ picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
+      // 按文件替换临时回复须在同一次更新里完成，避免正文重复或闪掉。
+      const pending = working || blocked ? pendingReply(page.liveReply, items) : undefined
+      const liveReply = pending && pending.id === state.liveReply?.id && pending.text === state.liveReply.text ? state.liveReply : pending
+      update({ liveReply, picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
         sideQuestion: !!page.sideQuestion && idle, pathMessages: !!page.pathMessages,
-        commandNotice: modelNotice?.text, effort, canQueue, canAutoQueue, canRetry, resumeText, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
+        effort, canQueue, canAutoQueue, canRetry, resumeText, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
         launchModel: page.launchModel,
         ...liveInput(page, prompt),
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
         ...(includeSkills ? { skills: page.skills } : {}),
         ...(permissionMode === 'fullAccess' ? { fullAccessAvailable: true } : {}),
+        fullAccessRestart: !!rpc.restart && page.fullAccess === 'restart' && permissionMode !== 'fullAccess' && !state.fullAccessAvailable,
         modelIds: page.modelIds, effortPicker: page.effortPicker, permissionMode, canCyclePermission,
         loading: false, hasEarlier: !!before, historyBefore: before, working, blocked, writable: ready && !blocked, error: actionError, notice, starting })
       if (page.reset) clearLive()
@@ -1189,12 +1360,14 @@ export function createTerminalChat(
       latest = undefined
       update({ canSteer: false, canInsert: false })
       if (includeSkills) update({ skills: undefined })
-      pickerSession = modelNotice = effortQueryRevision = undefined
+      pickerSession = effortQueryRevision = undefined
       if (readGeneration === generation) effortRecovery = undefined
       // 断线期间无法核对，只挂起。重连后排队标识未变（无人接管或换轮）即自动继续，与主聊一致不显示暂停。
       suspendQueue()
-      update({ picker: undefined, commandNotice: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false, canRetry: false, resumeText: undefined, canStashPrompt: false,
-        loading: false, writable: false, canCyclePermission: false, permissionMode: undefined, starting: false, error: t('读取终端聊天失败，正在重试。') })
+      const failed = ++readFailures >= READ_FAILURE_LIMIT
+      update({ picker: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false, canRetry: false, resumeText: undefined, canStashPrompt: false,
+        writable: false, canCyclePermission: false, permissionMode: undefined, starting: false,
+        ...(failed ? { loading: false, error: actionError ?? t('读取终端聊天失败，正在重试。') } : {}) })
     }
   }
 
@@ -1236,6 +1409,7 @@ export function createTerminalChat(
   async function pollDelivery(pending: PendingSubmission) {
     let nextFallback = Date.now() + 250
     let fallbacks = 0
+    const offlineDeadline = Date.now() + CONNECTION_WAIT_MS
     while (!disposed) {
       if (!deliveryDirty) {
         await waitForSignal(Math.max(0, nextFallback - Date.now()), (wake) => {
@@ -1254,7 +1428,10 @@ export function createTerminalChat(
       const result = latest ? pending.check.result(latest.submitted) : 'sending'
       if (result === 'accepted' || result === 'verified' || result === 'queued') return true
       if (result === 'unknown' || result === 'mismatch') return false
-      if (fallback) {
+      if (fallback && !latest && Date.now() < offlineDeadline) {
+        // 断线期间读不到回执，不计入核对次数。
+        nextFallback = Date.now() + CONNECTION_RETRY_MS
+      } else if (fallback) {
         // Hook 已确认收下本次提交时，CLI 可能还在等其他 UserPromptSubmit Hook（如记忆插件）跑完才写转录，多等一会儿。
         if (++fallbacks >= (result === 'submitted' ? SUBMITTED_FALLBACKS : 12)) return false
         nextFallback = Date.now() + 250
@@ -1292,13 +1469,13 @@ export function createTerminalChat(
     if (!state.sending) await refresh()
     // 原轮正常结束且提示符为空时领取发送，聊天隐藏但仍连着终端时同样代发，与主聊一致。写入前遇到重绘可再次核对原轮。
     if ((visible || background) && !disposed && generation === current && queue.turn && state.writable && !state.sending &&
-        latest?.queueTurn === queue.turn && latest.status?.source === 'hook' && latest.status.state === 'done') {
+        latest?.queueTurn === queue.turn && queueTurnEnded(latest)) {
       await queue.sendNext(submit, queue.turn)
     }
     if (pollGeneration === current) pollGeneration = undefined
     if (!polling() || generation !== current) return
     // 未声明事件能力的服务、选择器及输入不稳定时仍保持原频率。
-    const push = latest?.chatEvents && unsubscribe && !pickerSession && !modelNotice && !unconfirmed &&
+    const push = latest?.chatEvents && unsubscribe && !pickerSession && !unconfirmed &&
       !state.sending && (state.writable || state.working) && !state.blocked
     // 后台只为排队消息回读，靠 Hook 通知唤醒，兜底间隔放宽。
     const interval = !visible ? (push ? 8000 : 2500) : push ? (state.working ? 2500 : 8000) : state.working ? 550 : 1200
@@ -1314,8 +1491,8 @@ export function createTerminalChat(
       const lines = screen()
       if (cancelled() || claudePrompt(lines) !== '' || terminalPermissionMode(lines) !== mode) throw new Error()
       if (visited.has(mode)) return false
-      // 已确认 CLI 在计划之后提供完全访问时，普通权限切换不能替用户经过放权档位。
-      if (target !== 'fullAccess' && mode === 'plan' && state.fullAccessAvailable) throw new Error()
+      // 已确认 CLI 在计划之后提供完全访问时，普通权限切换不能替用户经过放权档位。用户已为本会话确认重启开放的除外。
+      if (target !== 'fullAccess' && mode === 'plan' && state.fullAccessAvailable && latest?.fullAccess !== 'granted') throw new Error()
       visited.add(mode)
       await cycle()
       const deadline = Date.now() + 3000
@@ -1342,6 +1519,31 @@ export function createTerminalChat(
       }
     }
     return true
+  }
+
+  // 结束空闲的 CLI 并在原终端续接同一会话。是否真正进入完全访问仍以重启后的底栏为准。
+  async function restartFullAccess(): Promise<boolean> {
+    if (disposed || !visible || state.sending || !state.writable || state.working || !rpc.restart) return false
+    const current = generation
+    pauseQueue()
+    clearLive()
+    pickerSession = effortQueryRevision = undefined
+    actionError = null
+    update({ sending: true, permissionTarget: 'fullAccess', delivery: undefined, error: null })
+    try {
+      await refresh()
+      if (disposed || !visible || generation !== current || !latest || !state.writable || latest.fullAccess !== 'restart') throw new Error()
+      // 重启会清空 CLI 输入框和后台状态，用户确认后出现草稿或另一端操作时放弃。
+      if (claudePrompt(await settledScreen(() => disposed || !visible)) !== '') throw new Error()
+      await rpc.restart({ ...binding, revision: latest.revision, access: 'fullAccess' })
+      return true
+    } catch {
+      actionError = t('未能重启对话，请在终端查看当前状态。')
+      return false
+    } finally {
+      update({ sending: false, permissionTarget: undefined, error: actionError ?? state.error })
+      if (!disposed && visible) void refresh()
+    }
   }
 
   async function pickCommand(choice: string, initial?: TerminalCommandPicker): Promise<boolean> {
@@ -1449,7 +1651,10 @@ export function createTerminalChat(
   }) {
     const running = stop || !!live
     const canLive = () => live === 'steer' ? state.canSteer : state.canInsert
-    const manualMessage = allowStash && !isTerminalDirective(text, state.pathMessages)
+    // 技能和压缩与普通消息一样在提交后由 CLI 恢复终端草稿。其他命令会打开面板或读取空输入框，仍须先处理草稿。
+    const manualMessage = allowStash && (!isTerminalDirective(text, state.pathMessages) ||
+      (!images.length && (isTerminalCompactCommand(text) ||
+        (queued ? !!terminalSkillInvocation(text) : isTerminalChatSkill(text, state.skills)))))
     const canWrite = () => state.writable || (manualMessage && state.canStashPrompt && !state.blocked)
     if (disposed || !(visible || (queued && background)) || state.sending || !canWrite() || state.working !== running) return false
     // 原终端按键会先改变版本，聊天轮询可能还未读到。只允许处理点击时已经显示的同一份草稿。
@@ -1458,7 +1663,10 @@ export function createTerminalChat(
     if (live) {
       if (live === 'steer' && images.length && !state.steerImages) return false
       const imageOnly = images.length > 0 && !text.trim()
-      if (!canLive() || (!imageOnly && !isTerminalLiveText(text, state.pathMessages))) return false
+      // 技能只能插入：中断并确认空闲后按技能单独提交，不能作为引导写进当前轮。
+      const liveSkill = live === 'insert' && !images.length &&
+        (queued ? !!terminalSkillInvocation(text) : isTerminalChatSkill(text, state.skills))
+      if (!canLive() || (!imageOnly && !liveSkill && !isTerminalLiveText(text, state.pathMessages))) return false
     }
     if (!stop && !permission && !text.trim() && !images.length) return false
     const initialMode = state.permissionMode
@@ -1491,15 +1699,19 @@ export function createTerminalChat(
     if (!turn && live !== 'steer') pauseQueue()
     clearLive()
     pickerSession = effortQueryRevision = undefined
-    if (!effortStatus) modelNotice = undefined
     const previous = latest
     // 切回终端即放弃未写出的按键，即便在一次 RPC 期间切走又切回也不能继续。
     const current = generation
     const writing = writeGeneration
     // 排队代发可在聊天显示与后台之间切换，只在失去写入能力时放弃；其他操作切走即放弃。
-    const cancelled = () => disposed || (queued
+    // 普通消息和技能的手动发送可跨过短暂断线。
+    const patient = !stop && !permission && (!command || skill) && !live && !queued
+    const left = leftChat()
+    const cancelled = () => patient ? left() : disposed || (queued
       ? !(visible || background) || writeGeneration !== writing
       : !visible || generation !== current)
+    const sendDeadline = Date.now() + CONNECTION_WAIT_MS
+    const reread = () => patient ? refreshForSend(canWrite, cancelled, sendDeadline, skill) : refresh(false, skill)
     // 用户已发起新操作，上一条未确认的发送不再锁住输入，但继续对账，迟到确认仍清除原稿或通知队列。
     if (unconfirmed && unconfirmed !== awaitingDelivery) lateChecks = [...lateChecks, unconfirmed].slice(-LATE_CHECK_LIMIT)
     unconfirmed = undefined
@@ -1519,7 +1731,7 @@ export function createTerminalChat(
     update({ sending: true, delivery: message ? 'sending' : undefined,
       ...(message ? { submission: { item: message } } : {}), permissionTarget: permission, error: null })
     try {
-      await refresh(false, skill)
+      await reread()
       // 停止只是 Esc；普通消息粘贴前还会在稳定画面上核对输入框。刚从终端切回、或终端里刚按过键时，
       // 点击时的版本可能已旧，这两种直接采用刚读到的新版本，不让第一次发送白白失败。
       const adoptRevision = stop || (!!message && !command && !live && !queued)
@@ -1529,21 +1741,22 @@ export function createTerminalChat(
       const inputRevision = latest.revision
       if (live && (!canLive() || previous.queueTurn !== latest.queueTurn || !latest.after)) throw new Error()
       // 增量页可能停在条数或字节上限。先追读到文件末尾，以完整游标界定本次新增的用户记录。
-      for (let i = 0; i < 8 && !command && !stop && !permission && latest?.deliveryCheck && latest.incompleteTail; i++) {
+      for (let i = 0; i < 8 && (!command || live) && !stop && !permission && latest?.deliveryCheck && latest.incompleteTail; i++) {
         if (!latest.entries.length) await delay(50)
-        await refresh()
+        await reread()
         if (cancelled() || !latest || !canWrite() || latest.revision !== inputRevision || state.working !== running) throw new Error()
       }
       if (!latest) throw new Error()
       let start = latest
-      if (turn && (turn !== start.queueTurn || start.status?.source !== 'hook' || start.status.state !== 'done')) {
+      if (turn && (turn !== start.queueTurn || !queueTurnEnded(start))) {
         // 原轮已变化，正文仍在队列里，撤下本次预览气泡。
         if (message && state.submission?.item.id === message.id) update({ submission: undefined })
         return false
       }
       if (setting && (start.model !== previous.model || (speed ? !state.fastModeCommand : !state.commandPicker))) throw new Error()
+      // 插入在中断前先核对技能存在，避免白白打断当前轮；空闲状态在中断后再核对。
       if (skill && (!isTerminalChatSkill(text, start.skills) || start.status?.source !== 'hook' ||
-        (start.status.state !== 'idle' && start.status.state !== 'done'))) {
+        (!live && start.status.state !== 'idle' && start.status.state !== 'done'))) {
         actionError = t('技能已不可用，请重新选择或前往终端。')
         if (queued) pauseQueue()
         // 尚未写入终端，撤下预览气泡，正文由输入框恢复。
@@ -1556,10 +1769,11 @@ export function createTerminalChat(
       let bodyDigest: string | undefined
       let revision = start.revision
       const writeInput = async (action: TerminalChatInputParams['action'], body?: string, screenSeq?: number) => {
-        // 请求一旦发出，目标可能已写入终端。此后失败须让用户核对输入框，不能静默重试。
+        // 请求一旦发出，目标可能已写入终端。此后失败须让用户核对输入框，只能用同一版本和发送 ID 重发原请求。
         wrote = true
-        const result = await rpc.input({ ...binding, revision, sendId, action, text: body,
-          ...(screenSeq === undefined ? {} : { screenSeq }) })
+        const params = { ...binding, revision, sendId, action, text: body, ...(screenSeq === undefined ? {} : { screenSeq }) }
+        // 暂存草稿只认当时那一帧画面，不重发。
+        const result = await (patient && action !== 'stashPrompt' ? sendInput(params, cancelled) : rpc.input(params))
         if (action === 'paste' || action === 'steer') bodyDigest = result.bodyDigest
         revision = result.revision
       }
@@ -1639,6 +1853,13 @@ export function createTerminalChat(
         }
         if (!readyToInsert || cancelled()) throw new Error()
         start = readyToInsert
+        if (skill) {
+          // 中断换了输入版本，目标只接受按新版本核对过的技能。
+          await refresh(false, true)
+          if (cancelled() || !latest || latest.revision !== revision || !latest.writable || state.blocked || latest.status?.source !== 'hook' ||
+            latest.status.state !== 'idle' || !isTerminalChatSkill(text, latest.skills)) throw new Error()
+          start = latest
+        }
       }
       if (draft && state.canStashPrompt) {
         const frame = await settledScreen(cancelled)
@@ -1652,8 +1873,9 @@ export function createTerminalChat(
           if ((rpc.screenSeq?.() ?? 0) > seq && claudePrompt(next) === '' && promptStashed(next)) break
           await waitForScreen()
         }
-        await refresh()
-        if (cancelled() || latest?.revision !== revision || !state.writable || latest.status?.source !== 'hook' ||
+        // 暂存换了输入版本，技能须按新版本重新核对。
+        await refresh(false, skill)
+        if (cancelled() || latest?.revision !== revision || !state.writable || (skill && !isTerminalChatSkill(text, latest.skills)) || latest.status?.source !== 'hook' ||
           (latest.status.state !== 'idle' && latest.status.state !== 'done') ||
           (rpc.screenSeq?.() ?? 0) <= seq || !promptStashed(screen())) throw new Error()
         start = latest
@@ -1666,14 +1888,15 @@ export function createTerminalChat(
       let textPrefix: string | undefined
       const paste = async (body: string, image: boolean, last: boolean) => {
         const before = expected
-        const prompt = claudePrompt(await settledScreen(cancelled))
+        const prompt = patient ? await settledPrompt(cancelled) : claudePrompt(await settledScreen(cancelled))
         if (cancelled() || state.blocked || prompt !== before) throw new Error()
         await writeInput(live === 'steer' ? image ? 'steerImage' : 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
         const matches = (prompt: string | null) => prompt !== null && echoed(before, prompt, body, image)
         // 前面的每一段均已核对。最后一段即使回显迟到，也要与完整输入匹配才能补按回车。
         if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches, command: command ? text : undefined }
         // PTY 写入成功只代表排队。确认 xterm 已画出本次粘贴，再单独发回车。
-        const deadline = Date.now() + 5000 + Math.min(20000, body.length / 32)
+        let deadline = Date.now() + 5000 + Math.min(20000, body.length / 32)
+        const reconnectBy = Date.now() + CONNECTION_WAIT_MS
         // 回显可能比写入 RPC 的响应先到。斜杠命令仍先等原生补全菜单稳定。
         if (command || !rpc.subscribeScreen) await delay(80)
         do {
@@ -1686,6 +1909,8 @@ export function createTerminalChat(
           }
           if (command) await delay(80)
           else await waitForScreen()
+          // 断线期间看不到回显。接回后画面会补上，再按同样的规则核对。
+          if (patient && !connected) deadline = Math.max(deadline, Math.min(reconnectBy, Date.now() + PROMPT_SETTLE_MS))
         } while (Date.now() < deadline)
         throw new Error()
       }
@@ -1698,12 +1923,14 @@ export function createTerminalChat(
       const matchesSubmission = (prompt: string | null | undefined) => prompt != null && (prompt === expected ||
         (textPrefix !== undefined && matchesTextEcho(textPrefix, prompt, text)) || (!!command && matchesPromptBody(prompt, text)))
       // 斜杠命令的高亮和参数提示会在回显后再重绘一次，多等一会儿，仍只在完整回显时按回车。原生菜单立即停止。
-      const promptDeadline = Date.now() + (command ? 3000 : 1500)
+      let promptDeadline = Date.now() + (command ? 3000 : 1500)
+      const reconnectBy = Date.now() + CONNECTION_WAIT_MS
       let frame = screen()
       let prompt = readClaudePrompt(frame, command ? text : undefined)
       while (!matchesSubmission(prompt) && prompt !== null &&
         !cancelled() && !state.blocked && Date.now() < promptDeadline) {
         await waitForScreen()
+        if (patient && !connected) promptDeadline = Math.max(promptDeadline, Math.min(reconnectBy, Date.now() + PROMPT_SETTLE_MS))
         frame = screen()
         prompt = readClaudePrompt(frame, command ? text : undefined)
       }
@@ -1731,7 +1958,8 @@ export function createTerminalChat(
           if (message) submissionCheck = undefined
           onAttempt?.(false)
         }
-        throw error
+        // 重发后仍无法确认是否写出时，按回执核对，不立即报未确认。
+        if (!patient || !attempted) throw error
       }
       if (panelCommand && !cancelled()) {
         liveCommand = { name: panelCommand, expires: Date.now() + 120_000, prior, revision, sendId }
@@ -1798,11 +2026,12 @@ export function createTerminalChat(
       // 排队消息尚未写入终端就放弃时（如回合收尾时读屏未就绪），由队列在原轮自动重试，不打扰用户。
       if (queued && turn && !wrote && !attempted) return false
       actionError = stop ? t('无法确认停止，请切到终端检查。')
-        : live === 'insert' && !attempted ? t('未能安全插入，已保留草稿。请检查终端。')
+        : live === 'insert' && !attempted && !entered ? t('未能安全插入，已保留草稿。请检查终端。')
         : permission ? t('未能确认权限模式切换，请在终端查看当前模式。')
         : command && entered ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
         // 回车没有写出，命令一定没有执行。
         : command && !message ? t('命令尚未执行，请检查终端输入框后重试。')
+        : patient && !wrote && (!latest || !connected) ? t('连接不稳定，消息尚未发出，草稿已保留。请稍后重试。')
         : !attempted ? t('终端输入未能核对，草稿已保留。请检查终端输入框。')
         : deliveryError(result)
       return false
@@ -1819,14 +2048,13 @@ export function createTerminalChat(
     const resume = failed.resume && latest?.revision === failed.resume.revision ? failed.resume : undefined
     if (draft && (!resume || draft.text !== state.resumeText || draft.text !== failed.text)) return false
     if (!resume) {
-      // 终端输入框为空：按普通发送再走一遍完整核对，新气泡替换失败气泡。
-      const sent = await submit(failed.text, { images: failed.images, imagePreviews: failed.imagePreviews, onLateConfirmation: failed.confirm })
+      // 终端输入框为空或可先暂存：按普通发送再走一遍完整核对，新气泡替换失败气泡。
+      const sent = await submit(failed.text, { allowStash: true, images: failed.images, imagePreviews: failed.imagePreviews, onLateConfirmation: failed.confirm })
       if (sent) failed.confirm?.()
       return sent
     }
     // 完整回显与目标版本仍匹配时，沿用原发送 ID 补按回车。
-    const current = generation
-    const cancelled = () => disposed || !visible || generation !== current
+    const cancelled = leftChat()
     const item = { ...failed.item, sendError: undefined, sentAt: Date.now() }
     const pending: PendingSubmission = {
       check: new TerminalDeliveryCheck(failed.sendId, resume.start, failed.text, failed.images.length, resume.bodyDigest, false),
@@ -1840,7 +2068,12 @@ export function createTerminalChat(
     clearTimeout(deliveryTimer)
     update({ sending: true, delivery: 'sending', submission: { item }, resumeText: undefined, error: null })
     try {
+      const deadline = Date.now() + CONNECTION_WAIT_MS
       await refresh()
+      while (!latest && !cancelled() && Date.now() < deadline) {
+        await delay(CONNECTION_RETRY_MS)
+        await refresh()
+      }
       const frame = await settledScreen(cancelled)
       const status = latest?.status
       const prompt = claudePrompt(frame, resume.command)
@@ -1850,7 +2083,7 @@ export function createTerminalChat(
       if (resume.command) {
         // 技能没有提交 Hook：回车写出即算发出，之后只等转录回显替换气泡。
         attempted = true
-        await rpc.input({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' })
+        await sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled)
         submissionCheck = skillEcho(failed.sendId, resume.start, failed.text, userIds(entries))
         update({ submission: { item: { ...item, pending: false } } })
         failed.confirm?.()
@@ -1863,7 +2096,7 @@ export function createTerminalChat(
       unconfirmed = submissionCheck = pending
       attempted = true
       if (historyKey && interruptedPastes.get(historyKey)?.sendId === failed.sendId) interruptedPastes.delete(historyKey)
-      const result = await rpc.input({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' })
+      const result = await sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled)
       pending.revision = result.revision
       if (await waitForDelivery(pending)) {
         if (!draft) failed.confirm?.()
@@ -1902,7 +2135,20 @@ export function createTerminalChat(
       unsubscribe = rpc.subscribe?.(onEvent)
       unsubscribeScreen = rpc.subscribeScreen?.(() => {
         screenWake?.()
-        if (visible && state.starting && latest?.writable && claudePrompt(screen()) === '') scheduleRead(0)
+        // 首次接入时读取与终端回放各走各的，常是先读到会话已确认、后画出输入框。此时据已有读数直接开放输入，不再多等一次往返；
+        // 随后仍补读一次，写入前也会重新核对。会话尚未确认时只补读一次，以免漏掉接回前的启动通知。
+        if (visible && latest && !inputReadyOnce && !state.sending && claudePrompt(screen()) === '') {
+          const { writable, status } = latest
+          if (writable && !unconfirmed && status?.source === 'hook' && (status.state === 'idle' || status.state === 'done')) {
+            inputReadyOnce = true
+            notReadySince = undefined
+            update({ starting: false, writable: true, notice: null })
+            scheduleRead(0)
+          } else if (writable || !startupPromptRead) {
+            startupPromptRead = true
+            scheduleRead(0)
+          }
+        }
         // 空闲终端的手动输入不一定触发 Hook。输入框从空变为非空或清空时尽快刷新一次。
         if (visible && latest?.stashPrompt && latest.writable && !state.sending && !state.working && !state.blocked) {
           const prompt = claudePrompt(screen())
@@ -1913,6 +2159,12 @@ export function createTerminalChat(
       })
       onState(state)
       if (polling()) void poll()
+    },
+    setConnection(nextViewing, nextConnected) {
+      if (viewing !== nextViewing) viewGeneration++
+      viewing = nextViewing
+      connected = nextConnected
+      screenWake?.()
     },
     setVisible(next, nextBackground = false) {
       if (disposed || (visible === next && background === nextBackground)) return
@@ -1936,10 +2188,10 @@ export function createTerminalChat(
         subagentCursor = undefined
         // 不能后台代发时停止代发，但保留原轮。回来时排队标识未变才继续；在终端输入会让目标换掉标识，转为暂停。
         if (!background) suspendQueue()
-        pickerSession = modelNotice = effortQueryRevision = undefined
+        pickerSession = effortQueryRevision = undefined
         // 旧目标没有档位版本，察觉不到隐藏期间在原终端的接管，只能清空。新目标回来后按档位版本判断是否失效，
         // 不清空已识别的档位：CLI 只在启动或切换时短暂画出档位，回来时屏幕上多半已读不到。
-        update({ picker: undefined, commandNotice: undefined, fastMode: undefined,
+        update({ picker: undefined, fastMode: undefined,
           ...(latest?.effortRevision === undefined ? { effort: undefined } : {}) })
       } else if (effortRecovery) {
         effortRecovery.expiresAt = Date.now() + 5000
@@ -1984,7 +2236,8 @@ export function createTerminalChat(
     },
     closeSideQuestion, respond,
     pickCommand: (choice) => pickCommand(choice),
-    setPermissionMode: (mode) => submit('', { permission: mode }),
+    setPermissionMode: (mode) => mode === 'fullAccess' && state.fullAccessRestart && state.canCyclePermission
+      ? restartFullAccess() : submit('', { permission: mode }),
     async stop() { await submit('', { stop: true }) },
     earlier: () => refresh(true),
     async loadSkills() {
@@ -2011,8 +2264,10 @@ export function createTerminalChat(
       return !state.sending && queue.finishEdit(items, version, latest?.queueTurn ?? latest?.queuePendingTurn)
     },
     async sendQueue() {
-      if (!state.queuePaused || state.queueUnverified || state.sending || state.working || state.blocked || !state.writable) return false
-      return queue.sendNext(submit)
+      // 用户主动发送与输入框一致：终端留有草稿时先由 CLI 暂存，发出后恢复。
+      if (!state.queuePaused || state.queueUnverified || state.sending || state.working || state.blocked ||
+        !(state.writable || state.canStashPrompt)) return false
+      return queue.sendNext((text, options) => submit(text, { ...options, allowStash: true }))
     },
     sendQueuedItem(index, version, mode) {
       const turn = latest?.queueTurn

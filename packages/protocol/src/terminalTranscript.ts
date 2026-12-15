@@ -12,9 +12,18 @@ export function withoutTerminalImageMarkers(body: string, images: number): strin
   return body.slice(marker.lastIndex)
 }
 
-// Claude CLI 2.1.341 粘贴时会去掉零宽空格。短消息核对与目标机的长消息摘要须采用同一规则。
+/** 去掉零宽空格、BOM、双向控制符等不可见字符。Claude CLI 粘贴时会删除它们。 */
+export function withoutInvisibleCharacters(text: string): string {
+  return text.replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+}
+
+/**
+ * 核对已提交正文用的形式，只比较可见字符，不用于显示。Claude CLI 2.1.347 粘贴时把制表符换成四个空格、
+ * 删除不可见字符、把行分隔符换成换行。空白在写回车前已按屏幕回显核对，这里的差异不代表内容有误。
+ * 短消息核对与目标机的长消息摘要须采用同一规则。
+ */
 export function normalizeTerminalPrompt(text: string): string {
-  return text.replace(/\r\n?/gu, '\n').replaceAll('\u200b', '').trim()
+  return withoutInvisibleCharacters(text).replace(/\s+/gu, '')
 }
 
 /** Claude 终端聊天视图所需的数据。每条 id 在同一份记录中稳定，工具结果以 toolId 配对。 */
@@ -84,6 +93,8 @@ export type TerminalTranscriptPage = {
   tokenUsage?: {
     last: { totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number }
     modelContextWindow: number | null
+    /** CLI 触发自动压缩的窗口，占用百分比以它为准。缺省时按模型窗口计算。 */
+    autoCompactWindow?: number
     estimated: true
   } | null
   /** 增量页中的唯一入队正文摘要。多条或无法识别时为 null，不进入聊天记录。 */

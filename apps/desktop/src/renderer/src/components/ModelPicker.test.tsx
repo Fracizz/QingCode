@@ -142,13 +142,12 @@ it('Claude 模型按钮从首次渲染就隐藏模型名，候选和搜索也遵
   try {
     await act(() => render(false))
     const trigger = host.querySelector('[aria-label="选择模型与推理强度"]')!
-    expect(trigger.textContent).toBe('模型· 中')
-    expect(trigger.getAttribute('data-qn-tip')).toBe('模型 · 中')
+    expect(trigger.textContent).toBe('Opus 5· 中')
+    expect(trigger.getAttribute('data-qn-tip')).toBe('Opus 5 · 中')
 
     await act(() => render(true))
-    expect(trigger.textContent).toBe('模型· 中')
+    expect(trigger.textContent).toBe('Opus 5· 中')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
-    expect(host.textContent).not.toMatch(/Opus 5(?!\.)/)
     expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-opus-5')
 
     const input = host.querySelector<HTMLInputElement>('[aria-label="搜索模型"]')!

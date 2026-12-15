@@ -152,6 +152,13 @@ export function attachmentTextPattern(tokens: Iterable<string>): RegExp | null {
   return escaped.length ? new RegExp(`(${escaped.join('|')})`) : null
 }
 
+/** 把正文里的完整文件名换成输入框使用的短标签，是 composeAttachmentText 的逆操作。 */
+export function attachmentDraftText(value: string, attachments: readonly { name: string }[]): string {
+  const labels = new Map(attachments.map(({ name }) => [attachmentReferenceText(name), imagePlaceholder(name)]))
+  const pattern = attachmentTextPattern(labels.keys())
+  return pattern ? value.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token) : value
+}
+
 /** 有正文时还原标签全名，并让模型能按编号找到引用的图片。 */
 export function composeAttachmentText(
   value: string,

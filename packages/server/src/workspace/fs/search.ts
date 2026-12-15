@@ -3,7 +3,6 @@ import { promises as fsp } from 'node:fs'
 import type { Stats } from 'node:fs'
 import type { Readable } from 'node:stream'
 import path from 'node:path'
-import readline from 'node:readline'
 import { decodeText, detectTextEncoding, looksBinary, type FsSearchResultEvt, type TextEncoding } from '@qn/protocol'
 import { findSystemRg } from '../../rgPlugin'
 import type { WorkspaceContext } from '../registry'
@@ -25,7 +24,7 @@ import {
   truncateText,
   type ParsedSearch,
 } from './logic'
-import { cleanRelPath, parseRgMatch, SearchBatcher } from './searchLogic'
+import { cleanRelPath, parseRgMatch, SearchBatcher, splitLines } from './searchLogic'
 
 export interface SearchRunOptions {
   /** 测试钩子：绕过 rg 探测，强制走/不走 rg。 */
@@ -221,12 +220,12 @@ async function runRgSearch(
   child.stderr.on('data', (chunk: string) => {
     if (stderr.length < 8192) stderr += chunk
   })
-  const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity })
+  child.stdout.setEncoding('utf8')
   let truncated = false
   let error: string | undefined
   let exitCode: number | null = null
   try {
-    for await (const line of lines) {
+    for await (const line of splitLines(child.stdout)) {
       if (deps.isCancelled()) break
       if (params.mode === 'name') {
         const relative = cleanRelPath(line)
@@ -257,7 +256,6 @@ async function runRgSearch(
   } finally {
     if (truncated || deps.isCancelled() || error !== undefined) child.kill()
     exitCode = await waitClose(child)
-    lines.close()
   }
 
   if (deps.isCancelled()) return { truncated: false }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
-import { request as httpsRequest, type RequestOptions } from 'node:https'
+import { Agent as HttpsAgent, request as httpsRequest, type RequestOptions } from 'node:https'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -585,6 +585,25 @@ describe('手机网关纯逻辑', () => {
 describe('手机网关 HTTPS 集成', () => {
   beforeAll(startGatewayFixture)
   afterAll(stopGatewayFixture)
+
+  it('连续请求复用同一条 TLS 连接，空闲保留时间长于安卓端共用连接的 30 秒', async () => {
+    const agent = new HttpsAgent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false })
+    const probe = () => new Promise<{ localPort?: number; keepAlive?: string | string[] }>((resolve, reject) => {
+      const req = httpsRequest({ host: '127.0.0.1', port, path: '/probe', agent }, (res) => {
+        const localPort = res.socket.localPort
+        res.resume().once('end', () => resolve({ localPort, keepAlive: res.headers['keep-alive'] }))
+      })
+      req.once('error', reject).end()
+    })
+    try {
+      const first = await probe()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(first.keepAlive).toBe('timeout=45')
+      expect((await probe()).localPort).toBe(first.localPort)
+    } finally {
+      agent.destroy()
+    }
+  })
 
   it('探针 → 失败锁定 → 配对 → RPC → 事件 → 撤销全流程', async () => {
     expect(port).toBeGreaterThan(0)

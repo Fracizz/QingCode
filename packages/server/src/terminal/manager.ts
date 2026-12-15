@@ -2,6 +2,7 @@
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
+import path from 'node:path'
 import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
@@ -28,11 +29,14 @@ import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
+import { ClaudeLiveReply } from './claudeLiveReply'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
-import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams } from '@qn/protocol'
+import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
 import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
+import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
+import type { StatusLineContext } from '../claude/statusLine'
 import { terminalSkills } from '../claude/skills'
 import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
@@ -229,6 +233,8 @@ interface Terminal {
   program: ProgramStatusTracker
   /** Claude 经 HTTP Hook 上报的状态；收到过 Hook 时优先于其他来源 */
   hooks: ClaudeHookTracker
+  /** CLI 上报的正在生成的回复，写入会话文件前供聊天提前显示 */
+  liveReply: ClaudeLiveReply
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
   hookLease: ClaudeHookLease | null
   /** 本次启动探测到的 Claude CLI 版本；跨项目领取按它判断可用的斜杠命令 */
@@ -249,6 +255,14 @@ interface Terminal {
   sessionStale?: true
   /** Claude 在 CLI 里 /cd 后的当前目录（由 Hook 上报），与 cwd 相同时不记录 */
   agentCwd?: string
+  /** 启动参数，重启 CLI 时沿用路径与环境。 */
+  launch: OpenRequest
+  /** 本次 CLI 由用户确认重启并开放完全访问；不随会话保存，休眠后续接恢复默认。 */
+  fullAccess?: true
+  /** 重启过 CLI 时，当前进程的启动时刻 */
+  processStartedAt?: number
+  /** 正在重启 CLI：旧进程的输出与 Hook 作废，退出后由重启流程接手 */
+  restarting?: (exit: PtyExit) => void
   /** 输出里发现的本地服务地址（非隐藏终端） */
   urls: LocalUrlTracker
 }
@@ -350,7 +364,7 @@ export class TerminalManager {
   /** 仍在运行（含启动中）的终端数：daemon 空闲退出判定要计入。 */
   get activeCount(): number {
     let count = this.opening.size
-    for (const term of this.terminals.values()) if (term.proc) count++
+    for (const term of this.terminals.values()) if (term.proc || term.restarting) count++
     return count
   }
 
@@ -416,7 +430,7 @@ export class TerminalManager {
       (params.projectRoot !== undefined && prewarmPathKey(params.projectRoot) !== prewarmPathKey(term.cwd))) {
       throw termError('term_not_found', '终端会话已变化，请重新连接')
     }
-    const writable = !!term.proc && !term.closing && !term.sessionStale &&
+    const writable = !!term.proc && !term.closing && !term.restarting && !term.sessionStale &&
       term.chat.confirmed === params.sessionId
     return { term, chat: term.chat, writable }
   }
@@ -447,11 +461,12 @@ export class TerminalManager {
     let transcript = await readOwnTranscript()
     let inherited = false
     const fork = term.forkTranscript
-    // CLI 确认接入新会话后，等到分支写出正文前，用来源的开分支时刻记录补齐聊天。
-    if (fork && !transcript.entries.length && !term.sessionStale && chat.confirmed === params.sessionId) {
+    // 分支写出正文前，用来源的开分支时刻记录补齐聊天。CLI 启动期间也先显示这份只读历史，不必等它确认会话；输入仍须确认后开放。
+    const ownsFork = () => !term.sessionStale && (chat.confirmed ? chat.confirmed === params.sessionId : !chat.ended)
+    if (fork && !transcript.entries.length && ownsFork()) {
       const history = await readTerminalTranscript(params.sessionId, chat.configDir, params, undefined, fork)
       if (term.forkTranscript !== fork) transcript = await readOwnTranscript()
-      else if (!history.unavailable && !term.sessionStale && chat.confirmed === params.sessionId) {
+      else if (!history.unavailable && ownsFork()) {
         transcript = history
         inherited = true
       }
@@ -461,6 +476,11 @@ export class TerminalManager {
     if (AGENT_CAPABILITIES.claude.terminalChatUsage && (page.reset || (!params.before && !params.after))) {
       page.tokenUsage ??= null
     }
+    // 旧版 CLI 用满模型窗口才压缩，不套用默认的自动压缩窗口。
+    if (page.tokenUsage && claudeVersionReaches(term.claudeVersion, AUTO_COMPACT_DEFAULT_SINCE) === false) {
+      delete page.tokenUsage.autoCompactWindow
+    }
+    const contextLimits = AGENT_CAPABILITIES.claude.terminalChatUsage ? chat.contextLimits(params.sessionId) : undefined
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     if (!inherited && page.entries.length) delete term.forkTranscript
@@ -484,11 +504,16 @@ export class TerminalManager {
       ? (term.queue ??= new TerminalChatQueue()).read(params.sessionId, this.now()) : undefined
     const model = chat.currentModel(reportedModel)
     const launchModel = chat.launchModelHint
+    // 中断没有结束 Hook，不再运行时不返回残留的正文。
+    const liveReply = status?.state === 'working' || status?.state === 'blocked' ? term.liveReply.current : undefined
     return { ...page, deliveryCheck: !inherited && AGENT_CAPABILITIES.claude.terminalDeliveryCheck,
       ...(inherited ? { inheritedHistory: true as const } : {}), ...(watching ? { chatEvents: true as const } : {}),
+      ...(contextLimits ? { contextLimits } : {}),
       model, ...(launchModel ? { launchModel } : {}),
       effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true, pathMessages: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
+      ...(term.fullAccess ? { fullAccess: 'granted' as const } : this.canGrantFullAccess() ? { fullAccess: 'restart' as const } : {}),
+      ...(term.processStartedAt !== undefined ? { processStartedAt: term.processStartedAt } : {}),
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
       ...(chat.effortStatus ? { effortStatus: true as const } : {}),
@@ -496,6 +521,7 @@ export class TerminalManager {
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
       decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
+      ...(liveReply ? { liveReply } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.stashPrompt ? { stashPrompt: true as const } : {}),
@@ -504,6 +530,73 @@ export class TerminalManager {
       queue: queue?.version === params.queueVersion ? undefined : queue,
       queuePendingTurn: !queueTurn && queue?.sharedTurn && current.writable ? chat.pendingQueueTurn : undefined,
       queueTurn }
+  }
+
+  /** 官方 CLI 拒绝以 root 使用放权参数（声明为沙箱的环境除外），不能先结束会话再失败。 */
+  private canGrantFullAccess(): boolean {
+    return !!AGENT_CAPABILITIES.claude.terminalFullAccessRestart && (this.env.IS_SANDBOX === '1' || process.getuid?.() !== 0)
+  }
+
+  /**
+   * 用户在聊天里确认完全访问后，结束空闲的 CLI，再在原终端以 `--dangerously-skip-permissions` 续接同一会话
+   * （docs/agent-adapters.md §2.2）。这是唯一附带放权参数的入口，CLI 自己的风险确认仍由用户在终端选择。
+   */
+  async restartFullAccess(params: TerminalChatRestartParams): Promise<Record<string, never>> {
+    const idle = () => {
+      const { term, chat, writable } = this.chatTarget(params)
+      const status = this.status(term)
+      if (!writable || !chat.acceptsNewInput || chat.revision !== params.revision || status?.source !== 'hook' ||
+        (status.state !== 'idle' && status.state !== 'done') || term.program.root?.state === 'blocked' ||
+        !this.canGrantFullAccess()) throw termError('params', '终端状态已变化，请重新选择完全访问')
+      return { term, chat, status }
+    }
+    const { sessionId } = params
+    const { chat } = idle()
+    let recorded = false
+    const page = await readTerminalTranscript(sessionId, chat.configDir, { quick: true }, () => { recorded = true },
+      undefined, chat.transcriptPath(sessionId))
+    const { term, status } = idle()
+    const { agent: launched, env } = term.launch
+    const info = term.agent
+    const runtime = launched?.runtime ? { runtime: launched.runtime } : {}
+    // 还没有消息的会话不能 --resume。沿用原会话 id 重新新建或分支；只写过本地命令的记录已占用该 id，换一个新的。
+    // 已完成过回合却读不到记录时仍按续接处理，不能换成空会话。
+    const started = recorded ? page.entries.length > 0 || !!page.before : status.state === 'done'
+    const agent: TermAgentLaunch = started ? { kind: 'claude', ...runtime, from: sessionId }
+      : info?.fork && info.from ? { kind: 'claude', ...runtime, from: info.from, fork: true, ...(info.forkName ? { forkName: info.forkName } : {}) }
+        : { kind: 'claude', ...runtime, ...(launched?.model ? { model: launched.model } : {}),
+          ...(launched?.effort ? { effort: launched.effort } : {}), ...(info?.newChat ? { newChat: true as const } : {}) }
+    // CLI 里 /cd 过的会话按记录所在的项目目录续接，否则 --resume 找不到它。
+    const file = chat.transcriptPath(sessionId)
+    const project = file && path.basename(path.dirname(file))
+    const cwd = [term.cwd, term.agentCwd].find((dir) => dir && dir.replace(/[^a-zA-Z0-9]/g, '-') === project) ?? term.agentCwd ?? term.cwd
+    const req: OpenRequest = { cwd, agent, args: [], cols: term.cols, rows: term.rows, env, backend: term.launch.backend }
+    // 重启期间另一端续接同一会话时等待结果，不能再起一个 CLI 同时写入。
+    const key = JSON.stringify([prewarmPathKey(term.cwd), chat.configDir, sessionId])
+    const pending = this.respawnFullAccess(term, req, recorded || started ? undefined : sessionId)
+    this.resuming.set(key, pending)
+    try {
+      await pending
+    } finally {
+      this.resuming.delete(key)
+      this.onWorkEnded?.()
+    }
+    return {}
+  }
+
+  private async respawnFullAccess(term: Terminal, req: OpenRequest, sessionId?: string): Promise<Terminal> {
+    const exited = new Promise<PtyExit>((resolve) => { term.restarting = resolve })
+    term.proc?.kill()
+    const exit = await exited
+    try {
+      if (term.closing || this.stopped) throw termError('term_exited', '终端已退出')
+      return await this.spawn(term.id, req, null, { term, ...(sessionId ? { sessionId } : {}) })
+    } catch (error) {
+      // 会话记录仍在，按普通退出处理，用户可从列表续接。
+      term.restarting = undefined
+      this.finishExit(term, exit)
+      throw error
+    }
   }
 
   chatInput(params: TerminalChatInputParams) {
@@ -544,6 +637,13 @@ export class TerminalManager {
     return result
   }
 
+  /** CLI 状态栏按会话报告的上下文读数，只更新已绑定该会话的终端。 */
+  ingestStatusLine(context: StatusLineContext): void {
+    for (const term of this.terminals.values()) {
+      if (term.chat && term.agent?.sessionId === context.sessionId && term.chat.updateContextLimits(context)) this.notifyChat(term)
+    }
+  }
+
   /** 合并同一时刻的多次变化（连续按键、分段粘贴），只通知一次聊天补读。 */
   private notifyChat(term: Terminal): void {
     if (term.chatNotify) return
@@ -556,7 +656,7 @@ export class TerminalManager {
   }
 
   private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
-    if (!term.proc || term.closing) throw termError('term_exited', '终端已退出')
+    if (!term.proc || term.closing || term.restarting) throw termError('term_exited', '终端已退出')
     if (data.byteLength === 0) return { acceptedBytes: 0 }
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
@@ -666,7 +766,9 @@ export class TerminalManager {
     this.claudeHooks?.close()
   }
 
-  private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null): Promise<Terminal> {
+  /** restart：接着用原终端的 id、输出序号、订阅和排队重新启动 CLI，并开放完全访问。 */
+  private async spawn(id: string, req: OpenRequest, prewarmEntry: PrewarmEntry | null = null,
+    restart?: { term: Terminal; sessionId?: string }): Promise<Terminal> {
     await this.checkCwd(req.cwd)
     const backend = await this.resolveBackend(req.backend)
     const agent = req.agent
@@ -692,8 +794,13 @@ export class TerminalManager {
         : null
     let plan
     try {
-      const extras = hookLease ? { ...hookLease, markClaudeExit: agent?.kind === 'claude' } : undefined
-      plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable }, extras, version) : null
+      const extras = hookLease || restart ? {
+        args: [...(hookLease?.args ?? []), ...(restart ? ['--dangerously-skip-permissions'] : [])],
+        env: hookLease?.env ?? {}, markClaudeExit: agent?.kind === 'claude',
+      } : undefined
+      const presetId = restart?.sessionId
+      plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable,
+        ...(presetId ? { newSessionId: () => presetId } : {}) }, extras, version) : null
     } catch (error) {
       hookLease?.release()
       throw error
@@ -722,34 +829,48 @@ export class TerminalManager {
       proc.kill()
       throw termError('term_spawn_failed', 'daemon 正在退出')
     }
+    const previous = restart?.term
+    if (previous && this.terminals.get(id) !== previous) {
+      // 重启期间用户关闭了终端。
+      hookLease?.release()
+      proc.kill()
+      throw termError('term_not_found', `终端已关闭: ${id}`)
+    }
     const term: Terminal = {
       id,
-      cwd: req.cwd,
+      cwd: previous?.cwd ?? req.cwd,
       shell,
       args,
       ...(plan ? { agent: plan.info } : {}),
       backend: proc.backend,
       supportsResize: proc.supportsResize,
       pid: proc.pid,
-      startedAt: this.now(),
+      // 客户端以启动时刻识别终端，草稿与视图随之保留。
+      startedAt: previous?.startedAt ?? this.now(),
       cols: req.cols,
       rows: req.rows,
       proc,
       closing: false,
-      buffer: new TermOutputBuffer(this.bufferBytes !== undefined ? { maxRawBytes: this.bufferBytes } : {}),
+      buffer: previous?.buffer ?? new TermOutputBuffer(this.bufferBytes !== undefined ? { maxRawBytes: this.bufferBytes } : {}),
       coalescer: new OutputCoalescer(),
       flushTimer: null,
       retentionTimer: null,
-      subscribers: new Set(),
+      subscribers: previous?.subscribers ?? new Set(),
       exit: null,
       exitedAt: null,
-      snapshot: null,
+      snapshot: previous?.snapshot ?? null,
+      launch: req,
+      ...(previous ? {
+        fullAccess: true as const, processStartedAt: this.now(), agentCwd: previous.agentCwd, queue: previous.queue,
+        ...(previous.prewarmed ? { prewarmed: true as const } : {}),
+      } : {}),
       hidden: prewarmEntry !== null,
       prewarmEntry,
       activity: new TerminalActivity(),
       inference: new AgentStatusInference(),
       program: new ProgramStatusTracker(),
       hooks: new ClaudeHookTracker(),
+      liveReply: new ClaudeLiveReply(),
       ...(agent?.kind === 'claude' ? { chat: new ClaudeTerminalChat(
         claudeConfigDir,
         AGENT_CAPABILITIES.claude.terminalFastMode && claudeVersionReaches(version, '2.1.280') === true,
@@ -769,6 +890,8 @@ export class TerminalManager {
       lastActiveAt: this.now(),
       urls: new LocalUrlTracker(),
     }
+    // 清掉上一个 CLI 的画面和终端模式，新画面从头绘制。
+    if (previous) this.emitChunk(term, Buffer.from('\x1bc'))
     hookTarget = term
     if (startup) this.onClaudeHook(term, startup)
     term.statusKey = statusKey(this.status(term))
@@ -776,10 +899,15 @@ export class TerminalManager {
     if (!term.hidden) this.register(term, req.agent)
     proc.onData((chunk) => this.onData(term, chunk))
     proc.onExit((exit) => this.onExit(term, exit))
+    if (previous) {
+      this.refreshStatus(term, true)
+      this.notifyChat(term)
+    }
     return term
   }
 
   private onData(term: Terminal, chunk: Buffer): void {
+    if (term.restarting) return
     if (term.watcher) term.watcher(chunk.toString('utf8'))
     const entry = term.prewarmEntry
     if (term.hidden && entry?.key === ROAMING_KEY) this.observeRoaming(entry, term, chunk)
@@ -862,6 +990,13 @@ export class TerminalManager {
    * 不跟随的话侧栏仍把终端关联在旧会话上，休眠后也会续接旧会话。SessionEnd 属于被结束的旧会话，不据此切换。
    */
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
+    if (term.restarting) return
+    if (event.name === 'MessageDisplay') {
+      // 只更新聊天里的临时正文，不参与状态、输入归属和会话跟随判断。
+      if (event.sessionId === term.agent?.sessionId && term.liveReply.hook(event)) this.notifyChat(term)
+      return
+    }
+    term.liveReply.hook(event)
     const revision = term.chat?.revision
     term.chat?.hook(event)
     // 提交、结束和审批都会换输入版本。会话文件尚未出现或监听未建立时，聊天也据此立即补读。
@@ -905,6 +1040,7 @@ export class TerminalManager {
     term.chatWatch?.close()
     term.chatWatch = undefined
     delete term.forkTranscript
+    term.liveReply.clear()
     term.agent = { kind, sessionId: id, ...(forkName ? { forkName } : {}) }
     delete term.sessionStale
     term.sessionWatcher?.()
@@ -966,9 +1102,20 @@ export class TerminalManager {
     term.program.reset()
     term.inference.reset()
     term.hooks.reset()
+    term.liveReply.clear()
     term.hookLease?.release()
     term.hookLease = null
     term.activity.busy = false
+    if (term.restarting) {
+      clearTimeout(term.chatNotify)
+      term.chatNotify = undefined
+      term.restarting(exit)
+      return
+    }
+    this.finishExit(term, exit)
+  }
+
+  private finishExit(term: Terminal, exit: PtyExit): void {
     this.refreshStatus(term)
     term.watcher?.('')
     term.exit = { code: exit.code, signal: exit.signal, ...(term.hibernating ? { reason: 'hibernated' as const } : {}) }
@@ -1155,7 +1302,7 @@ export class TerminalManager {
       pid: term.pid,
       backend: term.backend,
       supportsResize: term.supportsResize,
-      alive: term.proc !== null,
+      alive: term.proc !== null || !!term.restarting,
       ...(term.chat ? { terminalChat: true } : {}),
       ...(term.exit ? { exit: { ...term.exit } } : {}),
       lastSeq: term.buffer.lastSeq,
@@ -1604,7 +1751,8 @@ export class TerminalManager {
     const reserved = this.reserveRoaming(candidate)
     if (reserved) return this.relocateOrSpawn(id, req, reserved)
     // 新终端聊天直接启动项目里的 CLI，避免等跨项目预热超时后才启动。
-    if (req.agent?.newChat && !req.agent.from) return this.spawn(id, req)
+    // 分支领取后还要依次切目录、续接、分支，再等预热只会更慢；直接启动可先显示来源历史。
+    if (req.agent?.fork || (req.agent?.newChat && !req.agent.from)) return this.spawn(id, req)
 
     const { spec } = candidate
     this.roamingWaiters.add(spec)

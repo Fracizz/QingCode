@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatSkill } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
+import { inferAutoCompactWindow } from '../claude/contextWindows'
+import type { StatusLineContext } from '../claude/statusLine'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -69,6 +71,12 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   return { ...binding, action, revision, sendId, text }
 }
 
+export function parseChatRestart(p: Record<string, unknown>): TerminalChatRestartParams {
+  const { termId, sessionId, projectRoot } = parseChatRead({ termId: p.termId, sessionId: p.sessionId, projectRoot: p.projectRoot })
+  if (typeof p.revision !== 'string' || !p.revision || p.access !== 'fullAccess') invalid()
+  return { termId, sessionId, projectRoot, revision: p.revision, access: 'fullAccess' }
+}
+
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
   if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
@@ -114,7 +122,10 @@ export class ClaudeTerminalChat {
   private exited = false
   /** 最近一次真正写出回车的发送 ID。 */
   private written?: string
+  /** 最近一次粘贴及其结果。响应在弱网中丢失后，客户端用同一版本和发送 ID 重发时返回原结果，不再写入。回车仍拒绝重复请求，由客户端按回执核对。 */
+  private last?: { request: TerminalChatInputParams; result: TerminalChatInputResult }
   private transcript?: { sessionId: string; path: string }
+  private limits?: { sessionId: string; modelContextWindow: number; autoCompactWindow: number }
   private tail = ''
   /**
    * 启动阶段识别到的档位。CLI 只在启动时于输入框旁短暂画出档位，随后可能被额度等提示占位，客户端晚到、
@@ -143,6 +154,21 @@ export class ClaudeTerminalChat {
   /** 尚无上报模型时给客户端的启动参数占位。 */
   get launchModelHint(): string | undefined {
     return this.model ? undefined : this.launchModel
+  }
+
+  /** 记下状态栏报告的窗口，返回是否有变化。读数不足以反推时保留上次结果。 */
+  updateContextLimits({ sessionId, inputTokens, usedPercent, contextWindowSize }: StatusLineContext): boolean {
+    const current = this.limits?.sessionId === sessionId && this.limits.modelContextWindow === contextWindowSize ? this.limits : undefined
+    const autoCompactWindow = inferAutoCompactWindow(inputTokens, usedPercent, contextWindowSize, current?.autoCompactWindow)
+    if (autoCompactWindow === null || autoCompactWindow === current?.autoCompactWindow) return false
+    this.limits = { sessionId, modelContextWindow: contextWindowSize, autoCompactWindow }
+    return true
+  }
+
+  contextLimits(sessionId: string): TerminalChatReadResult['contextLimits'] {
+    if (this.limits?.sessionId !== sessionId) return
+    const { modelContextWindow, autoCompactWindow } = this.limits
+    return { modelContextWindow, autoCompactWindow }
   }
 
   /** 主会话 Hook 上报的会话文件，只对同一会话有效。 */
@@ -215,12 +241,15 @@ export class ClaudeTerminalChat {
       else if (Date.now() >= this.compactExpires) this.compactExpires = this.queueTurn = undefined
       return
     }
-    if (status?.source !== 'hook' || status.state !== (this.queueFinished ? 'done' : 'working')) return
-    return this.queueTurn
+    if (status?.source !== 'hook') return
+    // 恢复会话或中断后手动压缩，结束时 Hook 状态仍是空闲而非完成。标识仍在说明没有新的输入，同样可以发送。
+    const matches = this.queueFinished ? status.state === 'done' || status.state === 'idle' : status.state === 'working'
+    return matches ? this.queueTurn : undefined
   }
 
+  // 原轮结束后 CLI 仍可能显示运行中（压缩收尾、后台任务唤醒），此时新排队的消息也要绑定原轮，不能直接暂停。
   get pendingQueueTurn() {
-    return this.queueFinished && this.compactExpires === undefined ? undefined : this.queueTurn ?? this.reopenTurn
+    return this.queueTurn ?? (this.queueFinished ? undefined : this.reopenTurn)
   }
 
   invalidate(): void {
@@ -394,6 +423,13 @@ export class ClaudeTerminalChat {
       return { revision }
     }
     this.releaseStale()
+    const last = this.last
+    // 版本仍是那次写入的结果，说明之后没有任何输入或 Hook。
+    if (last && last.result.revision === this.revision && p.sessionId === this.confirmed && p.revision === last.request.revision &&
+      p.sendId === last.request.sendId && p.action === last.request.action && p.text === last.request.text) {
+      this.ownerExpires = Date.now() + OWNER_HOLD_MS
+      return last.result
+    }
     // 聊天开始输入后画面不再是启动画面。
     this.startup = undefined
     const insert = p.action === 'insert'
@@ -455,12 +491,15 @@ export class ClaudeTerminalChat {
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
     // 压缩不开始新的一轮，后面的排队消息沿用已结束的原轮，等压缩完成后继续发送。
+    // 刚恢复的会话或中断后没有可沿用的原轮，写出压缩时新建标识，否则压缩期间排队的消息只能暂停。
     const compact = p.action === 'command' ? isTerminalCompactCommand(p.text ?? '') : p.action === 'submit' && this.command === 'compact'
-    const keepTurn = compact && this.queueFinished ? this.queueTurn : undefined
+    const compacting = compact && p.action === 'submit'
+    const keepTurn = (compact && this.queueFinished ? this.queueTurn : undefined) ?? (compacting ? randomUUID() : undefined)
     if (!steer) {
+      if (compacting) this.queueFinished = true
       this.queueTurn = keepTurn
       this.reopenTurn = undefined
-      this.compactExpires = keepTurn && p.action === 'submit' ? Date.now() + COMPACT_HOLD_MS : undefined
+      this.compactExpires = compacting ? Date.now() + COMPACT_HOLD_MS : undefined
     }
     this.steering = steerPart
     // 覆盖客户端最长的回显等待（5 秒加按正文长度最多 20 秒）。每段写入都顺延。
@@ -487,6 +526,8 @@ export class ClaudeTerminalChat {
       throw error
     }
     if (action === 'submit') this.written = p.sendId
-    return (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+    const result = (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+    this.last = action === 'paste' || action === 'image' || action === 'skill' ? { request: p, result } : undefined
+    return result
   }
 }

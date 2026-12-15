@@ -150,7 +150,7 @@ export function SubagentLauncher({ entries, threads, rpc, inDeliveryCard, ...ren
           {active > 0 && <span className="shrink-0 text-ui-xs text-qn-accent">{t('{count} 个活动中', { count: active })}</span>}
           <ChevronRight size={12} className="shrink-0 text-qn-muted" aria-hidden />
         </button> : <IconButton label={t('子代理')} tooltipSide="bottom"
-          className={entries.length ? 'w-auto gap-1.5 px-2 text-violet-300' : undefined}>
+          className={entries.length ? 'w-auto gap-1.5 px-2 text-qn-accent' : undefined}>
           <Bot size={17} strokeWidth={1.8} aria-hidden />
           {entries.length > 0 && <span className="text-ui-sm tabular-nums" aria-hidden>{entries.length}</span>}
           {active > 0 && <StatusDot className="bg-qn-accent" />}

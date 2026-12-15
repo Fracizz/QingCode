@@ -1,6 +1,6 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
-  AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
+  AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
   insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type TerminalChatState, type UserInput,
@@ -166,28 +166,22 @@ export function Composer({
   const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const editorHost = useAtomicComposer(textarea, mirror, () => setCaret(textarea.current?.selectionStart ?? null))
   const pendingCaret = useRef<number | null>(null)
+  // 终端聊天每次渲染都传入新的图片数组，按文件名缓存，避免反复重建标签。
+  const imageNames = JSON.stringify((terminal?.images ?? images).map(({ name }) => name))
   const { imageTokens, imagePattern } = useMemo(() => {
-    const imageTokens = new Map(images.map((image) => [imagePlaceholder(image.name), image.name]))
+    const imageTokens = new Map((JSON.parse(imageNames) as string[]).map((name) => [imagePlaceholder(name), name]))
     return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
-  }, [images])
+  }, [imageNames])
   // 手动输入和菜单选中的技能使用同一套标记，选过的技能在列表加载前仍可识别。
   const knownSkills = useMemo(() => [...pickedSkills, ...(skills ?? [])], [pickedSkills, skills])
-  // 终端聊天的技能来自当前 PTY，只有开头的 /技能名 才是调用，与电脑端一致只在这种草稿里上色。
+  // 终端聊天的技能来自当前 PTY，开头和正文中段的 /技能名 与电脑端一样上色，`!` 开头的 Shell 命令除外。
   // 仅用于显示：技能随正文原样写入终端，不拆成 skill 输入。
   const terminalSkills = terminal?.state?.skills
-  const terminalSkillDraft = !!terminalSkills?.length && /^\s*\//u.test(text)
-  const styledSkills = useMemo(() => terminalSkillDraft && terminalSkills
+  const styleTerminalSkills = !!terminalSkills?.length && !/^[\s\p{Cf}]*!/u.test(text)
+  const styledSkills = useMemo(() => styleTerminalSkills && terminalSkills
     ? [...knownSkills, ...terminalSkills.map(({ name, description, scope }) => ({ name, description, scope, path: '' }))]
-    : knownSkills, [knownSkills, terminalSkillDraft, terminalSkills])
-  const tokenParts = useMemo(() => {
-    const parts = splitComposerTokens(text, imagePattern, styledSkills)
-    if (styledSkills === knownSkills) return parts
-    // 终端技能只认首个标记，正文中段的同名文字按普通文本显示。
-    const terminalNames = new Set(terminalSkills?.map(({ name }) => name))
-    const first = parts.findIndex((part) => part.text.trim())
-    return parts.map((part, index) => part.kind === 'skill' && index !== first && terminalNames.has(part.text.slice(1)) &&
-      !knownSkills.some(({ name }) => name === part.text.slice(1)) ? { ...part, kind: 'text' as const } : part)
-  }, [text, imagePattern, styledSkills, knownSkills, terminalSkills])
+    : knownSkills, [knownSkills, styleTerminalSkills, terminalSkills])
+  const tokenParts = useMemo(() => splitComposerTokens(text, imagePattern, styledSkills), [text, imagePattern, styledSkills])
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   useLayoutEffect(() => {
     if (textarea.current && imagePattern) return bindImageSelection(textarea.current, imagePattern)
@@ -203,9 +197,15 @@ export function Composer({
   const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
   const terminalQuery = terminal && slashOpen && !terminal.images.length && !annotations.length
     ? /^\s*\/(\S*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
-  const slashQuery = terminalQuery ?? commandQuery ?? skillQuery
+  // 正文中段只补全技能名，内置命令仅在草稿开头有效。
+  const terminalSkillQuery = terminal && slashOpen && canCompleteTerminalSkill(text, terminal.state?.pathMessages)
+    ? /\S\s+\/([^\s/]*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
+  const slashQuery = terminalQuery ?? terminalSkillQuery ?? commandQuery ?? skillQuery
   const commandMatches: SlashEntry[] = [
     ...(terminalQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalQuery)
+      .map((command) => ({ kind: 'native' as const, command, badge: command.badge }))),
+    ...(terminalSkillQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalSkillQuery, true)
+      .filter((command) => !hasSkillToken(text, command.name))
       .map((command) => ({ kind: 'native' as const, command, badge: command.badge }))),
     ...(commandQuery === undefined ? [] : matchingChatCommands(commandQuery, agent)
       .filter(({ id }) => !commands?.hidden?.includes(id))
@@ -402,7 +402,7 @@ export function Composer({
     const name = entry.kind === 'native' ? entry.command.name : entry.skill.name
     if (entry.kind === 'skill' && !pickedSkills.some((item) => item.name === name)) updateSkills([...pickedSkills, entry.skill])
     // 查询词里没有 /，最后一个 / 就是正在输入的片段开头。
-    const next = insertSkillToken(text, terminal ? 0 : text.lastIndexOf('/'), text.length, name)
+    const next = insertSkillToken(text, terminalQuery !== undefined ? 0 : text.lastIndexOf('/'), text.length, name)
     onChangeText(next.text)
     setCaret(next.caret)
     requestAnimationFrame(() => {
@@ -684,7 +684,9 @@ export function Composer({
                 if (kind === 'text') return <span key={index} aria-hidden>{token}</span>
                 const image = kind === 'attachment'
                 const skill = image ? undefined : styledSkills.find((entry) => entry.name === token.slice(1))
-                const open = image ? () => imagePreviewTriggers.current.get(token)?.click()
+                // 恢复的终端草稿只有文件名，没有可打开的预览。
+                const previewable = !terminal || terminal.images.some(({ name, preview }) => preview && name === imageTokens.get(token))
+                const open = image ? previewable ? () => imagePreviewTriggers.current.get(token)?.click() : undefined
                   : skill?.path && onOpenSkill ? () => onOpenSkill(skill.path) : undefined
                 const label = <>{token}<i aria-hidden><span data-label={image ? token.slice(1, -1) : token}>{image && <ImageIcon className="qn-reference-icon" />}</span></i></>
                 const className = image ? 'qn-composer-attachment-reference qn-composer-image-reference' : 'qn-composer-skill-reference'

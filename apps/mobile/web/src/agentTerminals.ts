@@ -1,6 +1,6 @@
 // 手机对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，但点开时转到终端，
 // 对话页只读，避免手机在对话里续用同一会话、与仍在运行的 CLI 同写。与电脑侧栏同一规则。
-import { AGENT_CAPABILITIES, isTerminalRunning, t, terminalThreadKey, terminalThreadLinks, type TerminalThreadLink } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isTerminalRunning, t, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -28,6 +28,12 @@ type AgentTerminalsState = { projects: Record<string, ProjectLinks> }
 export const useAgentTerminals = create<AgentTerminalsState>(() => ({ projects: {} }))
 
 const projectKey = (desktopId: string, targetId: string, projectId: string) => JSON.stringify([desktopId, targetId, projectId])
+
+/** 读列表时附上新建 Claude 会话将用的模型与强度，电脑据此准备同规格的预热终端，新建时才能直接领取。 */
+export function terminalListParams(desktopId: string | null, targetId: string): { launchModel?: TerminalLaunchModel } {
+  const launchModel = desktopId ? useApp.getState().terminalLaunchModel(desktopId, targetId) : {}
+  return Object.keys(launchModel).length ? { launchModel } : {}
+}
 
 /** 用最新的终端列表整体替换该项目的关联；终端页读到列表后也经这里同步。 */
 export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId: string, project: Pick<Project, 'id' | 'targetId'>, terminals: readonly T[]): void {
@@ -197,7 +203,7 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
   const key = projectKey(desktopId, project.targetId, project.id)
   const previous = useAgentTerminals.getState().projects[key]?.chats
   try {
-    const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', {}, desktopId)
+    const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId)
     // 轮询发出后终端页可能刚新建或关闭终端，旧快照不能覆盖新列表。
     if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
       publishProjectTerminals(desktopId, project, result.terminals)

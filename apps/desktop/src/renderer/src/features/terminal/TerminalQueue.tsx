@@ -107,6 +107,14 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
     next.splice(to, 0, ...next.splice(from, 1))
     void change(next)
   }
+  // 暂时发不出时按钮仍可点按并说明原因，不让它看起来坏掉。
+  const sendBlocked = locked ? state?.sending || state?.queueBusy ? t('队列正在同步，请稍候。') : t('当前终端暂时无法输入，请稍后重试。')
+    : !state?.writable && !state?.canStashPrompt ? t('当前终端暂时无法输入，请稍后重试或转到终端检查。') : undefined
+  const sendFirst = async () => {
+    if (sendBlocked) return explain(0, sendBlocked)
+    setNotice(undefined)
+    if (await controller.current?.sendQueue?.() === false) explain(0, t('消息未发出，已留在队列。请稍后重试或转到终端检查。'))
+  }
   const canSendFirst = state?.queuePaused && !state.working && !state.blocked && !state.queueUnverified && !edit
   const queueStatus = (state?.queueError || state?.queueUnverified) && <div className="mb-1 space-y-1 py-1 text-xs text-qn-warn">
     {state?.queueError && <p role="alert" className="w-full wrap-anywhere text-qn-warn">{state.queueError}</p>}
@@ -128,7 +136,8 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             const steer = mode === 'steer'
             const available = steer ? state.canSteer : state.canInsert
             const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
-              : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。') : undefined
+              : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。')
+              : steer && !images.length && terminalSkillInvocation(text) ? t('技能不能引导。可用「插入」，或等本轮结束自动发送。') : undefined
             const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available ||
               !canSendTerminalQueueItem(item, mode, !!state.steerImages, !!state.pathMessages)
             const reason = restriction ?? (state.queueUnverified ? t('请先在终端核对上次排队消息。')
@@ -179,7 +188,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             footer={notice?.index === index && <p role="status" className="px-0.5 pb-1 text-ui-xs text-qn-warn wrap-anywhere">{notice.text}</p>} actions={<>
             {!mobile && edit?.index === index && !editor.stale && <Badge>{t('编辑中')}</Badge>}
             {index === 0 && canSendFirst && <button type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
-              disabled={locked || !state.writable} onClick={() => void controller.current?.sendQueue?.()}>{t('立即发送')}</button>}
+              aria-disabled={!!sendBlocked} onClick={() => void sendFirst()}>{t('立即发送')}</button>}
             {(mobile ? liveActions.slice(0, 1) : liveActions).map(({ label, Icon, hint, disabled, pending, onSelect }, order) => (
               <button key={order} type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}
                 disabled={mobile && disabled} aria-disabled={disabled} aria-busy={pending || undefined}

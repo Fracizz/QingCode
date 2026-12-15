@@ -14,7 +14,7 @@ import {
   parseWriteParams,
 } from './logic'
 import { ClaudeHookServer } from './claudeHookServer'
-import { parseChatInput, parseChatRead } from './terminalChat'
+import { parseChatInput, parseChatRead, parseChatRestart } from './terminalChat'
 import { parseQueue } from './chatQueue'
 import { TerminalManager } from './manager'
 import { normalizeHibernateMs } from './hibernate'
@@ -53,6 +53,7 @@ export const terminalHandlers: WorkspaceHandlers = {
   'term.chatQueue': async (p) => terminalManager().chatQueue(parseQueue(p)),
   'term.chatRead': async (p) => terminalManager().chatRead(parseChatRead(p)),
   'term.chatInput': async (p) => terminalManager().chatInput(parseChatInput(p)),
+  'term.chatRestart': async (p) => terminalManager().restartFullAccess(parseChatRestart(p)),
   'term.write': async (p) => {
     const { termId, data } = parseWriteParams(p)
     return terminalManager().write(termId, data)

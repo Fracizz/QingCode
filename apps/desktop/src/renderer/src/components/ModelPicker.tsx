@@ -55,7 +55,6 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const open = controlledOpen ?? ownOpen
   const setOpen = onOpenChange ?? setOwnOpen
   const ensureOpen = useCodex((s) => s.ensureOpen)
-  const hiddenList = useSetting((settings) => settings.general.hiddenModels?.[agent])
   const savedConfig = useCodex((s) => {
     const thread = threadId ? s.sessions[key]?.state?.threads[threadId] : undefined
     return thread?.lastTurnConfig ?? thread?.savedConfig
@@ -116,7 +115,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   // Claude 快速模式会额外计费，开启前单独确认。换会话或模型后作废。
   const [confirmFast, setConfirmFast] = useState(false)
   useEffect(() => { setConfirmFast(false) }, [targetId, agent, threadId, selection.model?.model, speeds.length])
-  const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, effortLabel(selection.effort))
   const empty = models.length === 0 && !list?.loading && !list?.error
   if (!rpc || (!open && empty && agent !== 'pi')) return null
 

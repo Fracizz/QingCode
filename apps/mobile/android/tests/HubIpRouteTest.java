@@ -12,21 +12,27 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.ExtendedSSLSession;
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 
 public final class HubIpRouteTest {
   private static final String DEVICE = "0123456789abcdef0123456789abcdef";
   private static final String IP = "127.0.0.1";
   private static final String ROUTE = DEVICE + "." + IP + ".qnhub.invalid";
+
+  private static final HostnameVerifier ANY_HOST = (host, session) -> true;
 
   public static void main(String[] args) throws Exception {
     char[] password = "test-only".toCharArray();
@@ -41,11 +47,13 @@ public final class HubIpRouteTest {
     SSLContext serverContext = SSLContext.getInstance("TLS");
     serverContext.init(keys.getKeyManagers(), null, null);
     AtomicInteger requests = new AtomicInteger();
+    Set<Integer> clientPorts = ConcurrentHashMap.newKeySet();
     HttpsServer server = HttpsServer.create(new InetSocketAddress(IP, 0), 0);
     server.setHttpsConfigurator(new HttpsConfigurator(serverContext));
     server.createContext("/", exchange -> {
       try (exchange) {
         requests.incrementAndGet();
+        clientPorts.add(exchange.getRemoteAddress().getPort());
         ExtendedSSLSession session = (ExtendedSSLSession) ((HttpsExchange) exchange).getSSLSession();
         List<SNIServerName> names = session.getRequestedServerNames();
         String name = names.isEmpty() ? "" : ((SNIHostName) names.get(0)).getAsciiName();
@@ -78,6 +86,23 @@ public final class HubIpRouteTest {
       } catch (SSLHandshakeException expected) {
         check(requests.get() == 5, "HTTP sent before certificate verification");
       }
+      clientPorts.clear();
+      PinnedFactories factories = new PinnedFactories();
+      URL rpc = new URL("https", ROUTE, port, "/rpc");
+      URL other = new URL("https", "f" + ROUTE.substring(1), port, "/rpc");
+      for (int i = 0; i < 3; i++) request(rpc, factories.get("rpc", i,
+        () -> HubIpRoute.routed(rpc, context(trust).getSocketFactory())), true);
+      check(clientPorts.size() == 1, "sequential RPCs opened " + clientPorts.size() + " connections");
+      String name = request(other, factories.get("other", 3,
+        () -> HubIpRoute.routed(other, context(trust).getSocketFactory())), true);
+      check(name.startsWith("f" + ROUTE.substring(1)) && clientPorts.size() == 2, "devices on one Hub shared a connection");
+      request(rpc, factories.get("rpc", PinnedFactories.REUSE_MS,
+        () -> HubIpRoute.routed(rpc, context(trust).getSocketFactory())), true);
+      check(clientPorts.size() == 3, "expired factory reused a connection");
+      factories.drop("rpc");
+      request(rpc, factories.get("rpc", PinnedFactories.REUSE_MS,
+        () -> HubIpRoute.routed(rpc, context(trust).getSocketFactory())), true);
+      check(clientPorts.size() == 4, "failed connection reused");
       System.out.println("Hub IPv4 route TLS tests passed");
     } finally {
       server.stop(0);
@@ -91,15 +116,19 @@ public final class HubIpRouteTest {
   }
 
   private static String request(URL url, SSLContext context) throws Exception {
-    HttpsURLConnection connection = HubIpRoute.open(url, context.getSocketFactory());
-    connection.setHostnameVerifier((host, session) -> true);
+    return request(url, context.getSocketFactory(), false);
+  }
+
+  private static String request(URL url, SSLSocketFactory factory, boolean keep) throws Exception {
+    HttpsURLConnection connection = HubIpRoute.open(url, factory);
+    connection.setHostnameVerifier(ANY_HOST);
     connection.setConnectTimeout(3000);
     connection.setReadTimeout(3000);
     connection.setRequestProperty("Authorization", "Bearer test-only");
     try (InputStream input = connection.getInputStream()) {
       return new String(input.readAllBytes(), StandardCharsets.UTF_8);
     } finally {
-      connection.disconnect();
+      if (!keep) connection.disconnect();
     }
   }
 

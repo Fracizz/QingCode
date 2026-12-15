@@ -107,3 +107,8 @@
   color: var(--color-qn-accent);
   font-size: 12.5px;
 }
+
+/* 仍可点按查看原因，不用 disabled。 */
+.qn-queue-steer[aria-disabled="true"]:not(:disabled) {
+  color: var(--color-qn-muted);
+}

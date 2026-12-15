@@ -67,6 +67,8 @@ type AccessPickerProps = {
   mode?: TerminalPermissionMode
   supported: boolean
   fullAccessAvailable?: boolean
+  /** 启用完全访问会重启当前对话 */
+  fullAccessRestart?: boolean
   disabled: boolean
   onChange: (mode: TerminalPermissionMode) => void
 }
@@ -84,7 +86,7 @@ type AccessChoice = {
 function pickerChoices(props: AccessPickerProps): AccessChoice[] {
   if (props.terminal) {
     return accessOptions.claude.map((option) => {
-      const unavailable = option.mode === 'fullAccess' && props.fullAccessAvailable === false
+      const unavailable = option.mode === 'fullAccess' && props.fullAccessAvailable === false && !props.fullAccessRestart
       return {
         ...option,
         hint: unavailable ? t('当前 Claude 会话未开放完全访问。') : terminalPermissionHint(option.mode),
@@ -140,7 +142,9 @@ export function AccessModePicker(props: AccessPickerProps) {
           {pending ? (
             <>
               <p className="mb-4 text-sm">{pending.warning} {deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}</p>
-              {props.terminal && <p className="mb-4 text-sm text-qn-muted">{t('此模式需要在 Claude CLI 启动时已开放。')}</p>}
+              {props.terminal && <p className="mb-4 text-sm text-qn-muted">{props.fullAccessRestart
+                ? t('启用会重启当前对话：Claude 将退出并在原终端续接，历史保留，正在后台运行的任务会结束。')
+                : t('此模式需要在 Claude CLI 启动时已开放。')}</p>}
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setConfirm(null)}>{t('取消')}</Button>
                 <Button
@@ -148,7 +152,7 @@ export function AccessModePicker(props: AccessPickerProps) {
                   className="bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
                   disabled={disabled || pending.disabled}
                   onClick={() => select(pending.select)}
-                >{t('启用')}</Button>
+                >{props.terminal && props.fullAccessRestart ? t('重启并启用') : t('启用')}</Button>
               </div>
             </>
           ) : (

@@ -1,6 +1,6 @@
 import { IpcClient } from '../client'
 import { resolvePaths } from '../paths'
-import { statusLineWindows, statusLineProfile } from './statusLine'
+import { statusLineContext, statusLineWindows, statusLineProfile } from './statusLine'
 import { asRecord } from '../agentV2'
 
 const MAX_INPUT_BYTES = 256 * 1024
@@ -20,7 +20,8 @@ export async function publishClaudeStatusLine(stateDir?: string): Promise<void> 
   try {
     const raw = asRecord(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     const { primary, secondary } = statusLineWindows(raw?.rate_limits)
-    if (!primary && !secondary) return
+    const context = statusLineContext(raw)
+    if (!primary && !secondary && !context) return
     const client = await IpcClient.connect(resolvePaths(stateDir), undefined, IPC_TIMEOUT_MS)
     try {
       await client.request('claude.statusline.publish', {
@@ -29,6 +30,14 @@ export async function publishClaudeStatusLine(stateDir?: string): Promise<void> 
           five_hour: primary && { used_percentage: primary.usedPercent, resets_at: primary.resetsAt },
           seven_day: secondary && { used_percentage: secondary.usedPercent, resets_at: secondary.resetsAt },
         },
+        // 只传额度和上下文读数，完整状态栏载荷留在本进程。
+        ...(context ? { context: {
+          session_id: context.sessionId,
+          context_window: {
+            context_window_size: context.contextWindowSize, used_percentage: context.usedPercent,
+            current_usage: { input_tokens: context.inputTokens },
+          },
+        } } : {}),
       }, IPC_TIMEOUT_MS)
     } finally {
       client.close()

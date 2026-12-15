@@ -713,6 +713,19 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
         cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' }, runtime: { codexPath: executable },
       })
       const params = { cwd: root, id: task.id }
+      if (!continuing) {
+        // 启用的重置卡任务保存后立即核对重置卡，假 Codex 的卡已进入过期前一分钟。
+        const card = await creator.req('schedule.upsert', {
+          cwd: root, name: '重置卡', agent: 'codex', kind: 'resetCredit', prompt: '', enabled: true,
+          resetCreditAcknowledged: true, runtime: { codexPath: executable },
+        })
+        const cardRuns = { cwd: root, id: card.id }
+        await until(async () => ((await creator.req('schedule.runs', cardRuns)) as unknown as unknown[]).length > 0)
+        expect(await creator.req('schedule.runs', cardRuns)).toMatchObject([
+          { status: 'succeeded', reason: 'resetCreditRedeemed', kind: 'resetCredit' },
+        ])
+        await creator.req('schedule.delete', cardRuns)
+      }
       const run = await creator.req('schedule.runNow', params)
       expect(run.runId).toBeTypeOf('string')
       creator.close()

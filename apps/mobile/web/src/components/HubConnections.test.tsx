@@ -168,6 +168,52 @@ it('只有局域网配对时也通过 Hub 连接，保存失败则留在弹窗�
   expect(host.querySelector('dialog[open]')).toBeNull()
 })
 
+it('当前电脑已经过 Hub 连接时显示已连接，不再提示连接，也不重复 Hub 地址和在线时间', async () => {
+  mockHub(true)
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  const connection: Connection = {
+    id: 'hub', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: desktop.host, port: desktop.port, createdAt: 1,
+  }
+  useApp.setState({ connections: [connection], activeId: 'hub', eventsConnected: true, needsRepair: {}, routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  const dialog = host.querySelector('dialog[open]')!
+  const card = dialog.querySelector('li')!
+  expect(card.querySelector('.qn-badge')?.textContent).toBe('已连接')
+  expect(card.querySelector('[aria-label="连接 Work PC"]')).toBeNull()
+  expect(card.textContent).not.toContain(endpoint)
+  expect(card.textContent).not.toContain('最近在线')
+  await act(() => button('查看主机', card).click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('hub', desktop.host, desktop.port)
+  expect(host.querySelector('dialog[open]')).toBeNull()
+
+  // 事件流断开后恢复为可连接。
+  await act(() => useApp.setState({ eventsConnected: false }))
+  await act(() => button('QingCode Hub').click())
+  expect(host.querySelector('dialog[open] li .qn-badge')?.textContent).toBe('在线')
+  button('连接 Work PC')
+})
+
+it('当前经局域网连接时说明线路并可改用 Hub，已配对但离线的电脑不提供连接按钮', async () => {
+  mockHub(true)
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  const lanConnection: Connection = {
+    id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
+  }
+  const offline = { ...lanConnection, id: 'offline', name: laptop.name, fp: laptop.fingerprint, host: laptop.host, port: laptop.port }
+  useApp.setState({ connections: [lanConnection, offline], activeId: 'lan', eventsConnected: true, needsRepair: {}, routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  const [current, other] = host.querySelectorAll('dialog[open] li')
+  expect(current!.querySelector('.qn-badge')?.textContent).toBe('已连接')
+  expect(current!.textContent).toContain('当前使用 192.168.1.2:38500，未经过 Hub。')
+  expect(other!.querySelector('.qn-badge')?.textContent).toBe('离线')
+  expect(other!.textContent).toContain('电脑未连接到 Hub')
+  expect([...other!.querySelectorAll('button')].map((item) => item.textContent)).toEqual(['撤销'])
+  await act(() => button('改用 Hub 连接', current!).click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('lan', desktop.host, desktop.port)
+})
+
 it('浏览器构建不显示 Hub 入口，即使环境存在同名原生桥', async () => {
   env.browser = true
   const native = mockHub(false)

@@ -1,7 +1,7 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
-import { isQueueMessage, isTerminalCompactCommand, isTerminalLiveText } from '../../protocol/src/terminalChat'
+import { isQueueMessage, isTerminalCompactCommand, isTerminalLiveText, terminalSkillInvocation } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
@@ -22,10 +22,11 @@ function queueMessage(items: readonly TerminalQueueItem[]) {
   return { images, text: appendImageNote(body, images.map((file) => basename(file))) }
 }
 
-/** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。 */
+/** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。技能须在空闲时单独提交，只能插入。 */
 export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert', steerImages = false, pathMessages = false) {
   const images = mode === 'insert' || steerImages
   if (item.images.length && images && !item.text.trim()) return true
+  if (mode === 'insert' && !item.images.length && terminalSkillInvocation(item.text)) return true
   return (images || !item.images.length) && isTerminalLiveText(queueMessage([item]).text, pathMessages)
 }
 

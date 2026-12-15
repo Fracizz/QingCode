@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from '../client'
@@ -9,7 +9,7 @@ import type { Connection } from '../types'
 import { startWorkspaceObserver, useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
 import { ChatPage } from './ChatPage'
 import { ConnectionsPage } from './ConnectionPages'
-import { PullToRefresh } from './PullToRefresh'
+import { PullToRefresh, usePullToRefresh } from './PullToRefresh'
 import { SessionSwitcher } from './SessionSwitcher'
 import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
@@ -70,6 +70,26 @@ describe('下拉刷新手势', () => {
     await act(() => finish())
     expect(main.getAttribute('aria-busy')).toBe('false')
     expect(host.querySelector('[role="status"]')).toBeNull()
+  })
+
+  it('拖动过程只更新提示，不重绘所在页面', async () => {
+    let renders = 0
+    function Page() {
+      const scroll = useRef<HTMLElement>(null)
+      const { indicator } = usePullToRefresh(scroll, {})
+      renders++
+      return <><main ref={scroll}>内容</main>{indicator}</>
+    }
+    await act(() => root.render(<Page />))
+    const main = host.querySelector('main')!
+    const before = renders
+    await act(() => { touch(main, 'touchstart', start) })
+    for (const clientY of [80, 110, 140, 180]) await act(() => { touch(main, 'touchmove', { ...start, clientY }) })
+    expect(host.querySelector('[role="status"]')).not.toBeNull()
+    expect(renders).toBe(before)
+    await act(() => { touch(main, 'touchcancel', down, []) })
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    expect(renders).toBe(before)
   })
 
   it('普通滚动、横滑、输入、浮层和取消的触摸不刷新', async () => {

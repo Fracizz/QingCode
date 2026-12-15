@@ -1,6 +1,6 @@
 import type { UserInput } from './codex-types'
 import type { ItemView } from './conversationState'
-import { attachmentReferenceText, attachmentTextPattern, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
+import { attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
 import { basename, isImagePath } from './fileLocations'
 import { hasSkillToken, takeSkillTokens } from './skillTokens'
 
@@ -49,9 +49,7 @@ export function queuedMessageDraft(text: string, input: readonly UserInput[]) {
   const images = queuedImages(input, splitNotes(text, imageCount(input)).images).filter((image): image is QueuedMessageImage => !!image.dataUrl)
   const body = formatQueuedMessageText(text, input, { trim: false })
   if (!body.trim() && images.length) return { text: images.map(({ name }) => imagePlaceholder(name)).join(' '), images }
-  const labels = new Map(images.map(({ name }) => [attachmentReferenceText(name), imagePlaceholder(name)]))
-  const pattern = attachmentTextPattern(labels.keys())
-  return { text: pattern ? body.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token) : body, images }
+  return { text: attachmentDraftText(body, images), images }
 }
 
 export function editQueuedMessage(original: string, draft: string, input: readonly UserInput[],

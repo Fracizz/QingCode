@@ -3,6 +3,30 @@ import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../..
 
 export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion'; text: string }
 
+// 无人值守时 CLI 在审批说明里逐秒倒数，如「will automatically block this request in 0:31」。窄屏会在任意空白处折行。
+const countdown = /\bautomatically\s[^?]{1,60}?\sin\s+(\d+(?::\d{2})+)/giu
+
+// 命令正文也可能含同样的句子，CLI 自己的说明总在最后。
+function panelCountdown(text: string) {
+  const match = Array.from(text.matchAll(countdown)).at(-1)
+  if (!match) return
+  const end = match.index + match[0].length
+  return { time: match[1]!, start: end - match[1]!.length, end }
+}
+
+/** 识别同一张面板用的文本：只忽略倒计时的数字，其余内容须完全一致。 */
+export function panelIdentity(text: string): string {
+  const found = panelCountdown(text)
+  return found ? text.slice(0, found.start) + text.slice(found.end) : text
+}
+
+/** 审批卡片在倒计时期间保持不变，只把说明里的剩余时间换成终端当前显示的值。 */
+export function withLiveCountdown(detail: string, panel: string | undefined): string {
+  const shown = panelCountdown(detail)
+  const live = shown && panel ? panelCountdown(panel) : undefined
+  return shown && live ? detail.slice(0, shown.start) + live.time + detail.slice(shown.end) : detail
+}
+
 const divider = /^\s*[─▔]{8,}\s*$/u
 const prompt = /^\s*❯(?:\s|$)/u
 const textOnly = (line: string) => line.replace(/^\s*│\s?|\s*│\s*$/gu, '').trimEnd()
@@ -123,7 +147,7 @@ function autoModePanel(lines: string[], working: boolean): TerminalPanel | undef
     return { kind: 'mode', text }
   }
   // 允许问题和底栏软折行，原生选项仍须各占一行，底栏之后不能有新输出。
-  const form = /\nDo\s+you\s+want\s+to\s+proceed\?\n((?:❯[ \t]+No\nYes|No\n❯[ \t]+Yes)\ntab\s+to\s+amend\s+·\s+esc\s+to\s+cancel)$/iu.exec(text)
+  const form = /\nDo\s+you\s+want\s+to\s+proceed\?\n((?:❯[ \t]+No\nYes|No\n❯[ \t]+Yes)\ntab\s+to\s+amend\s+·(?:[^·❯]{1,60}·)*\s+esc\s+to\s+cancel)$/iu.exec(text)
   if (!form || rows[0] !== 'Tool use') return
   const details = text.slice(0, form.index)
   if (!details.replace(/\s+/gu, ' ').endsWith('this one needs your approval')) return
@@ -149,6 +173,15 @@ function decision(lines: string[], kind: 'permission' | 'question'): TerminalPan
   if (text.length <= 4096 && /[?？]|Enter to (?:confirm|select|submit)|space to toggle/iu.test(text)) return { kind, text }
 }
 
+// 审批 Hook 可能丢失、晚到，或被随后的提交、子任务和其他工具事件盖过，这时状态仍是运行中或已结束，聊天会一直显示运行却不提示。
+// 没有阻塞状态佐证时只认屏幕末尾的完整审批：确认问题、从 Yes 到 No 的编号选项和底栏都在，且之后没有新输出。
+const openApproval = /\bDo\s+you\s+want\s+to\s[^?]*\?\n\s*(?:❯\s*)?1\.\s+Yes\b[^]*\n\s*(?:❯\s*)?[2-9]\.\s+No\b[^]*\besc\s+to\s+cancel$/iu
+
+function unreportedApproval(lines: string[]): TerminalPanel | undefined {
+  const panel = decision(lines, 'permission')
+  return panel && openApproval.test(panel.text) ? panel : undefined
+}
+
 export type TerminalPanelOption = { index: number; label: string; selected: boolean }
 
 /**
@@ -171,11 +204,15 @@ export function terminalPanelOptions(panel: TerminalPanel | undefined): Terminal
   return options.length >= 2 && options.every((option, i) => option.index === i + 1) ? options : []
 }
 
-/** 只读当前面板。普通审批与提问需阻塞 Hook，Auto 模式的完整面板可能先于阻塞事件出现。 */
+/** 只读当前面板。提问需阻塞 Hook，审批面板完整时以屏幕为准，不依赖阻塞事件。 */
 export function readTerminalPanel(lines: string[], status?: TermAgentStatus, command?: string): TerminalPanel | undefined {
   if (status?.source === 'hook' && (status.state === 'working' || (status.state === 'blocked' && status.kind === 'permission'))) {
     const auto = autoModePanel(lines, status.state === 'working')
     if (auto) return auto
+  }
+  if (status?.source === 'hook' && status.state !== 'blocked') {
+    const approval = unreportedApproval(lines)
+    if (approval) return approval
   }
   if (status?.state === 'blocked') {
     if (status.source === 'hook' && (status.kind === 'permission' || status.kind === 'question')) {

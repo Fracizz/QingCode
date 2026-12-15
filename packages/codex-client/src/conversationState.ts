@@ -19,6 +19,8 @@ export type ThreadView = {
   status: 'idle' | 'running' | 'error'
   activity?: ThreadActivity
   activeTurnId: string | null
+  /** 运行中最近一次收到进展的本机时间，用于提示轮次可能卡住。 */
+  lastProgressAtMs?: number
   items: ItemView[]
   pendingApprovals: ApprovalView[]
   error?: string
@@ -307,6 +309,16 @@ export function dropOptimisticUsers(s: ConversationState, threadIds: string[], i
 /** 切换目标 / 会话 / 回到新会话时清掉遗留的草稿占位。 */
 export function clearDraftThread(s: ConversationState): ConversationState {
   return dropOptimisticUsers(s, [DRAFT_THREAD_ID])
+}
+
+/** 记录的精度。流式增量每秒几十条，不必每条都更新。 */
+const PROGRESS_PRECISION_MS = 5_000
+
+export function withProgress(thread: ThreadView): ThreadView {
+  const now = Date.now()
+  const last = thread.lastProgressAtMs
+  return thread.status !== 'running' || (last !== undefined && now >= last && now - last < PROGRESS_PRECISION_MS)
+    ? thread : { ...thread, lastProgressAtMs: now }
 }
 
 export function withThread(

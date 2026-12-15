@@ -8,6 +8,7 @@ import { DirectoryPicker } from './components/DirectoryPicker'
 import { ForceUpdateDialog } from './components/ForceUpdateDialog'
 import { SshNodeInstallDialog } from './components/SshNodeInstallDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
+import { ImportProjectSourcesDialog } from './components/ImportProjectSourcesDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
@@ -46,6 +47,7 @@ import { closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
+import { useProjectSources } from './store/projectSources'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
 import { needsSshPassword, useTargets, type ConnectCredentials } from './store/targets'
@@ -53,7 +55,7 @@ import { useUi } from './store/ui'
 
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
-import { startConversation } from './features/terminal/agentConversation'
+import { prefersTerminal, startConversation } from './features/terminal/agentConversation'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -141,7 +143,7 @@ export default function App() {
   const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
     && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
     && !localProjects.error && localProjects.projects.length === 0
-  // 引导进行中的步骤：选好位置后进入「检查 Agent」。远程路线保存连接后仍停在第一步，直到选好目录。
+  // 引导进行中的步骤：选好位置后进入「准备 AI 助手」。远程路线保存连接后仍停在第一步，直到选好目录。
   const [wizard, setWizard] = useState<{ step: 'project' | 'agents'; targetId: string } | null>(null)
   const wizardRef = useRef(wizard)
   wizardRef.current = wizard
@@ -166,6 +168,7 @@ export default function App() {
     memberPaths: string[]
   } | null>(null)
   const projectGroupRequest = useUi((s) => s.projectGroupRequest)
+  const importingSources = useProjectSources((s) => s.dialogOpen)
 
   const [targetForm, setTargetForm] = useState<{
     open: boolean
@@ -205,7 +208,7 @@ export default function App() {
     if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()
   }, [view, preview])
 
-  // 命令面板和设置页共用：回到工作区新对话，显示引导的「检查 Agent」一步。
+  // 命令面板和设置页共用：回到工作区新对话，显示引导的「准备 AI 助手」一步。
   const openAgentCheck = () => {
     closeSettings()
     useCodex.getState().startDraft()
@@ -410,7 +413,14 @@ export default function App() {
   }
   const finishAgentCheck = async (targetId: string, agent?: AgentKind) => {
     endWizard()
-    if (agent) await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+    if (agent) {
+      await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+      const { currentTargetId, currentCwd } = useCodex.getState()
+      // 默认在终端运行的 Agent（如 Claude）没有草稿，留在草稿页会落到未安装的其他 Agent，这里直接打开它的对话。
+      if (currentTargetId === targetId && currentCwd && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
+        startConversation({ agent, targetId, cwd: currentCwd })
+      }
+    }
     // 引导里可能刚安装或登录过，强制重新探测，让新对话直接用上默认 Agent。
     void useCodex.getState().probeAgents(targetId, true)
   }
@@ -436,6 +446,18 @@ export default function App() {
   const revealProject = ({ targetId, id }: Project) => {
     useUi.getState().revealThreadList({ targetId, projectId: id, threadKey: null, focusProject: true })
   }
+  const onProjectSaved = (saved: Project, fromCreateDialog: boolean) => {
+    const { targetId } = saved
+    if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
+    finishFirstRun()
+    if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
+    if (fromCreateDialog) {
+      createdProject.current = saved
+      setProjectDraft(null)
+    } else {
+      revealProject(saved)
+    }
+  }
   const saveProject = async (
     project: NonNullable<typeof pendingProject>,
     trusted?: boolean,
@@ -446,15 +468,7 @@ export default function App() {
     const saved = await save()
     if (fromCreateDialog) setSavingProject(false)
     if (saved) {
-      if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
-      finishFirstRun()
-      if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
-      if (fromCreateDialog) {
-        createdProject.current = saved
-        setProjectDraft(null)
-      } else {
-        revealProject(saved)
-      }
+      onProjectSaved(saved, fromCreateDialog)
     } else {
       const error = projectListOf(useProjects.getState(), targetId).error ?? t('添加项目失败')
       if (fromCreateDialog) setProjectSaveError(error)
@@ -578,6 +592,10 @@ export default function App() {
                     requestConnect(LOCAL_TARGET.id)
                   }}
                   onRemote={() => setTargetForm({ open: true, editing: null, browseAfterSave: true, fromWizard: true })}
+                  onImport={() => {
+                    setWizard({ step: 'project', targetId: LOCAL_TARGET.id })
+                    useProjectSources.getState().open()
+                  }}
                   onDismiss={endWizard}
                 />
               ) : undefined}
@@ -761,6 +779,14 @@ export default function App() {
           onChoose={(trusted) => {
             setPendingWorkspace(null)
             void importProjects(pendingWorkspace.project, { mode: 'group', trusted, memberPaths: pendingWorkspace.memberPaths })
+          }}
+        />
+      )}
+      {importingSources && (
+        <ImportProjectSourcesDialog
+          onImported={(project) => {
+            onProjectSaved(project, projectDraft !== null)
+            requestConnect(project.targetId)
           }}
         />
       )}

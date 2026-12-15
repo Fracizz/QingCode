@@ -124,6 +124,12 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
 
     await open('项目')
     expect(option('未信任项目')).toBeUndefined()
+    const projectSearch = document.querySelector<HTMLInputElement>('input[aria-label="搜索项目名称或路径"]')!
+    await enter(projectSearch, '/othr')
+    expect(option('当前项目')).toBeUndefined()
+    await enter(projectSearch, '不存在')
+    expect(document.body.textContent).toContain('没有匹配的项目')
+    await enter(projectSearch, '另项 本机')
     await choose('另一个项目')
     expect(refreshThreads).toHaveBeenLastCalledWith({ targetId: 'local', cwd: '/other' })
     expect(trigger('选择对话').textContent).toContain('选择当前项目的对话')

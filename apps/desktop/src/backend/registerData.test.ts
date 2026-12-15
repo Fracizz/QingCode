@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { backendConfig } from './config'
 import { registerDataMethods } from './registerData'
 import { BackendRouter, RouterError, type WirePort } from './router'
+import { writeProjects } from './projectStore'
 import { scheduleProjectMutation } from './scheduleProjects'
 import { readSecretStore } from './secretStore'
 import { writeTargets } from './targetStore'
@@ -56,6 +57,23 @@ async function call(port: FakePort, router: BackendRouter, id: number, method: s
 }
 
 describe('registerDataMethods', () => {
+  it('批量添加本机目录：跳过失效目录，已保存的项目不改信任和名称', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const [saved, fresh] = await Promise.all(['saved', 'fresh'].map((name) => mkdtemp(join(userData, `${name}-`))))
+    const existing = await router.invoke('projects.save', { targetId: 'local', path: saved!, name: '原名', trusted: false })
+    const result = await router.invoke('projects.addLocal', {
+      projects: [{ path: fresh!, name: '新项目', lastUsedAt: 7 }, { path: saved!, name: '改名' }, { path: join(userData, 'gone') }],
+      trusted: true,
+    })
+    await writeProjects(userData, [])
+    expect(result).toEqual([
+      expect.objectContaining({ targetId: 'local', path: fresh, name: '新项目', lastOpenedAt: 7, trusted: true }),
+      existing,
+    ])
+    await expect(router.invoke('projects.addLocal', { projects: [{ path: 'relative' }], trusted: true })).rejects.toBeInstanceOf(RouterError)
+  })
+
   it('注册项目方法且不被占位覆盖', async () => {
     const port = new FakePort()
     const router = new BackendRouter()

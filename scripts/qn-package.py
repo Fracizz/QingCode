@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在 Windows 构建 QingCode Next，并把校验后的安装包和 APK 取回当前项目。"""
+"""在 Windows 构建 QingCode Next，把校验后的安装包和 APK 取回当前项目，并附上本机编译的 Hub 部署包。"""
 
 import argparse
 import hashlib
@@ -7,10 +7,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from uuid import uuid4
+
+# 不在源码目录留下 __pycache__。
+sys.dont_write_bytecode = True
+from package_hub import package_hub  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +63,14 @@ def build_remote(args, branch, commit, transfer):
     return version
 
 
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as artifact:
+        while chunk := artifact.read(1024 * 1024):
+            digest.update(chunk)
+    return f"{digest.hexdigest()}  {path.name}"
+
+
 def store_artifacts(staged, release, version, names):
     manifest = staged / "SHA256SUMS"
     hashes = []
@@ -65,11 +78,7 @@ def store_artifacts(staged, release, version, names):
         path = staged / name
         if not path.stat().st_size:
             raise ValueError(f"产物为空：{name}")
-        digest = hashlib.sha256()
-        with path.open("rb") as artifact:
-            while chunk := artifact.read(1024 * 1024):
-                digest.update(chunk)
-        hashes.append(f"{digest.hexdigest()}  {name}")
+        hashes.append(file_hash(path))
     if hashes != manifest.read_text(encoding="ascii").splitlines():
         raise ValueError("本机产物与 SHA256SUMS 不匹配")
 
@@ -87,7 +96,7 @@ def store_artifacts(staged, release, version, names):
         raise
 
 
-def retrieve(version, target, transfer):
+def retrieve(version, target, transfer, commit):
     release = ROOT / "release"
     release.mkdir(parents=True, exist_ok=True)
     names = []
@@ -99,6 +108,13 @@ def retrieve(version, target, transfer):
         staged = Path(work)
         for name in [*names, "SHA256SUMS"]:
             run(["agent-cli-x", "get", BUILD_PEER, f"{TRANSFER_WORKSPACE}{transfer}/{name}", str(staged / name)])
+        if target == "all":
+            hub = package_hub(version, staged, commit)
+            names += hub
+            # Hub 用户在 Linux 上用 sha256sum 校验，清单统一使用 LF。
+            manifest = staged / "SHA256SUMS"
+            lines = [*manifest.read_text(encoding="ascii").splitlines(), *(file_hash(staged / name) for name in hub)]
+            manifest.write_bytes(("\n".join(lines) + "\n").encode("ascii"))
         store_artifacts(staged, release, version, names)
     run(["node", str(ROOT / "apps/desktop/build/release-retention.mjs")])
     print(f"已取回并校验 {version}，产物位于 {release}")
@@ -116,13 +132,15 @@ def main():
     use_utf8_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=("all", "desktop", "android"), default="all",
-                        help="构建目标，默认 all")
+                        help="构建目标，默认 all（Windows、Android 和 Hub 部署包）")
     parser.add_argument("--stable", action="store_true", help="打正式版，默认 beta（BT）")
     parser.add_argument("--base-version", help="指定基础版本 X.Y.Z，默认沿用归档中的基础版本")
-    parser.add_argument("--remote-only", action="store_true", help="仅保留构建机产物，默认取回本机")
+    parser.add_argument("--remote-only", action="store_true", help="仅保留构建机产物，默认取回本机。不含 Hub 部署包")
     args = parser.parse_args()
     if args.base_version and not re.fullmatch(BASE_VERSION, args.base_version):
         parser.error("--base-version 必须为 X.Y.Z")
+    if args.target == "all" and not args.remote_only and not shutil.which("go"):
+        parser.error("编译 Hub 部署包需要在本机安装 Go 1.22 或更新版本")
 
     transfer = f"qn-package-{uuid4().hex[:12]}"
     try:
@@ -132,7 +150,7 @@ def main():
         if args.remote_only:
             print(f"{version} 已保存在构建机 {TRANSFER_WORKSPACE}{transfer}")
         else:
-            retrieve(version, args.target, transfer)
+            retrieve(version, args.target, transfer, commit)
         if args.stable:
             print("插件下载清单：https://github.com/Fracizz/QingCode/blob/next/docs/plugin-downloads.md")
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:

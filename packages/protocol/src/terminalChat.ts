@@ -56,6 +56,10 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 分支自己的记录写出前，临时返回创建分支时继承的历史。 */
   inheritedHistory?: true
   chatEvents?: true
+  /** 正在生成、尚未写入会话文件的回复（Markdown 原文）。CLI 支持 MessageDisplay Hook 时提供。 */
+  liveReply?: { id: string; text: string }
+  /** CLI 状态栏报告的本会话窗口，优先于 tokenUsage 里按模型估算的值。未转发状态栏时缺省。 */
+  contextLimits?: { modelContextWindow: number; autoCompactWindow: number }
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
   model?: string
@@ -69,6 +73,13 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   modelIds?: boolean
   /** 目标支持在空闲的 Claude 输入框中逐次切换权限模式。 */
   permissionCycle?: boolean
+  /**
+   * CLI 只有启动时带放权参数才能进入完全访问。restart：经用户确认后可用 term.chatRestart 重启本会话开放；
+   * granted：本次 CLI 已由用户确认重启并开放。缺省表示目标不支持重启。
+   */
+  fullAccess?: 'restart' | 'granted'
+  /** 在原终端里重启过 CLI 时，当前 CLI 的启动时刻。终端的 startedAt 不变。 */
+  processStartedAt?: number
   /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
   effortPicker?: boolean
   /** 当前 CLI 与目标服务支持只读的 /effort status。 */
@@ -130,6 +141,8 @@ export type TerminalChatInputParams = Binding & {
   text?: string
   sendId: string
 }
+/** 用户在聊天里确认启用完全访问后，结束空闲的 CLI 并在原终端带放权参数续接同一会话。其他启动入口不接受放权。 */
+export type TerminalChatRestartParams = Binding & { revision: string; access: 'fullAccess' }
 export type TerminalChatInputResult = { revision: string; bodyDigest?: string }
 
 /**
@@ -184,6 +197,16 @@ export function isTerminalChatSkill(text: string, skills: readonly TerminalChatS
   if (!skills?.length) return false
   const name = terminalSkillInvocation(text)
   return !!name && skills.some((skill) => skill.name === name)
+}
+
+/**
+ * 草稿里的 `/` 片段能否补全技能名。正文中段的 `/技能名` 随普通消息发送，由 Claude 自行识别；
+ * 以命令开头的草稿只在写命令名，或给技能写参数时补全，避免补出无法提交的嵌套指令。
+ */
+export function canCompleteTerminalSkill(text: string, pathMessages = false): boolean {
+  if (!isTerminalDirective(text, pathMessages)) return /(?:^|\s)\//u.test(text)
+  const draft = text.trimStart()
+  return draft.startsWith('/') && (!/\s/u.test(draft) || !!terminalSkillInvocation(draft))
 }
 
 /** 手动压缩命令，可附带单行的保留重点。是唯一可排队的内置命令。 */

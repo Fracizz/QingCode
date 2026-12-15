@@ -1,16 +1,18 @@
 import { expect, it } from 'vitest'
 import { terminalHistory } from './terminalHistory'
 
-it('只允许完整的普通用户正文重发，恢复卡、截短正文和图片摘要不能作为普通提问', () => {
+it('只允许完整的普通用户正文重发，图片须完整内嵌，恢复卡、截短正文和图片摘要不能作为普通提问', () => {
   const history = terminalHistory([
     { id: 'question', kind: 'user', text: '原始正文' },
     { id: 'image', kind: 'user', text: '看看', imageCount: 1 },
+    { id: 'embedded', kind: 'user', text: '[Image #3] 看看', imageCount: 1, images: ['data:image/png;base64,AA=='] },
+    { id: 'partial', kind: 'user', text: '看看', imageCount: 2, images: ['data:image/png;base64,AA=='] },
     { id: 'truncated', kind: 'user', text: '截短正文…', bodyDigest: 'long' },
     { id: 'command', kind: 'user', text: ' /model' },
     { id: 'shell', kind: 'user', text: '!ls' },
     { id: 'answer', kind: 'tool', name: 'AskUserQuestion', toolId: 'q' },
   ])
-  expect([...history.editable]).toEqual(['question'])
+  expect([...history.editable]).toEqual(['question', 'embedded'])
   expect(history.interruptedUserId).toBeUndefined()
 })
 

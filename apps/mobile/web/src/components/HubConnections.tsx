@@ -6,6 +6,7 @@ import { formatConnectionAddress, normalizeFingerprint } from '../link'
 import { connectionName } from '../names'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
+import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
 import { formatBytes } from '../viewer'
 import { Badge, Button, Card, Dialog, Field, Loading, Note } from './ui'
@@ -32,6 +33,8 @@ function pairedConnection(device: HubDevice, connections: Connection[]): Connect
 
 export function HubConnections({ onClose }: { onClose: () => void }) {
   const connections = useApp((s) => s.connections)
+  const activeId = useApp((s) => s.activeId)
+  const gatewayConnected = useApp(gatewayAvailable)
   const routeViaHub = useApp((s) => s.routeViaHub)
   const openAddForm = useApp((s) => s.openAddForm)
   const [status, setStatus] = useState<HubStatus | null>(null)
@@ -128,15 +131,18 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
         )}
         {status?.endpoint && (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="qn-mono min-w-0 flex-1 break-all text-qn-muted">{status.endpoint}</span>
-              <Button disabled={pending} onClick={logout}>{t('退出登录')}</Button>
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs text-qn-muted">{t('已登录')}</p>
+                <p className="qn-mono break-all text-sm">{status.endpoint}</p>
+              </div>
+              <Button variant="ghost" className="shrink-0 text-qn-muted" disabled={pending} onClick={logout}>{t('退出登录')}</Button>
             </div>
             <section aria-label={t('Hub 设备')}>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h3 className="qn-label">{t('Hub 设备')}</h3>
                 <Button variant="ghost" className="qn-header-icon" aria-label={t('刷新 Hub 设备')} disabled={pending} onClick={refresh}>
-                  <RefreshCw size={18} aria-hidden />
+                  <RefreshCw size={18} className={loading ? 'qn-spin' : undefined} aria-hidden />
                 </Button>
               </div>
               {loading && !devices && <Loading text={t('正在读取 Hub 设备…')} />}
@@ -145,22 +151,33 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                 {devices.map((device) => {
                   const name = connectionName(device.name)
                   const connection = pairedConnection(device, connections)
+                  const active = gatewayConnected ? pairedConnection(device, connections.filter(({ id }) => id === activeId)) : undefined
+                  const viaHub = active?.host === device.host && active.port === device.port
+                  // 配对事件流已建立时以它为准，Hub 列表里的在线状态可能还没刷新。
+                  const reachable = Boolean(active) || device.online
+                  const address = formatConnectionAddress(device.host, device.port)
+                  const details = [device.user && `@${device.user}`, t('已传输 {size}', { size: formatBytes(device.bytes) })]
+                    .filter(Boolean).join(' · ')
                   return (
                     <li key={device.id}>
                       <Card>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 break-words">
                             <h4 className="font-medium">{name}</h4>
-                            <p className="qn-mono break-all text-xs text-qn-muted">{formatConnectionAddress(device.host, device.port)}</p>
-                            {device.user && <p className="text-xs text-qn-muted">@{device.user}</p>}
-                            <p className="mt-1 text-xs text-qn-muted">{t('已传输 {size}', { size: formatBytes(device.bytes) })}</p>
-                            {device.lastSeenAt > 0 && <p className="text-xs text-qn-muted">{t('最近在线 {time}', {
+                            {/* 纯 IP 模式下电脑与 Hub 同址，上方已显示过，不再重复。 */}
+                            {address !== status.endpoint && <p className="qn-mono break-all text-xs text-qn-muted">{address}</p>}
+                            <p className="mt-1 text-xs text-qn-muted">{details}</p>
+                            {!reachable && device.lastSeenAt > 0 && <p className="text-xs text-qn-muted">{t('最近在线 {time}', {
                               time: new Date(device.lastSeenAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN'),
                             })}</p>}
                           </div>
-                          <Badge tone={device.online ? 'ok' : 'muted'}>{device.online ? t('在线') : t('离线')}</Badge>
+                          <Badge tone={reachable ? 'ok' : 'muted'}>{active ? t('已连接') : device.online ? t('在线') : t('离线')}</Badge>
                         </div>
                         {!connection && <p className="mt-3 text-sm text-qn-muted">{t('请在这台电脑的 Hub 设置生成一次性配对二维码，然后扫码导入。')}</p>}
+                        {active && !viaHub && <p className="mt-3 text-sm text-qn-muted">{t('当前使用 {address}，未经过 Hub。', {
+                          address: formatConnectionAddress(active.host, active.port),
+                        })}</p>}
+                        {connection && !reachable && <p className="mt-3 text-sm text-qn-muted">{t('电脑未连接到 Hub，上线后刷新即可连接。')}</p>}
                         {confirmRevoke === device.id ? (
                           <div className="mt-3 space-y-2">
                             <p className="text-sm text-qn-muted">{t('撤销后会断开通过 Hub 访问这台电脑的连接。')}</p>
@@ -170,8 +187,9 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                             </div>
                           </div>
                         ) : (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <Button disabled={pending} onClick={() => {
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            {(!connection || viaHub || device.online) && <Button variant={connection && !active ? 'primary' : 'default'} disabled={pending}
+                              aria-label={connection && !active ? t('连接 {name}', { name }) : undefined} onClick={() => {
                               if (!connection) {
                                 onClose()
                                 openAddForm()
@@ -182,8 +200,8 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                                 await routeViaHub(connection.id, device.host, device.port)
                                 onClose()
                               }, t('保存连接失败'))
-                            }}>{connection ? t('连接 {name}', { name }) : t('扫码或手动添加')}</Button>
-                            <Button variant="ghost" className="text-qn-danger" disabled={pending}
+                            }}>{!connection ? t('扫码或手动添加') : viaHub ? t('查看主机') : active ? t('改用 Hub 连接') : t('连接')}</Button>}
+                            <Button variant="ghost" className="ms-auto text-qn-danger" disabled={pending}
                               aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(device.id)}>{t('撤销')}</Button>
                           </div>
                         )}

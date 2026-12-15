@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { createTerminalChat, type TerminalChatState } from './terminalChat'
 import { customAnswerEcho, terminalDecision } from './terminalDecision'
-import { readTerminalPanel } from './terminalLive'
+import { panelIdentity, readTerminalPanel, withLiveCountdown } from './terminalLive'
 
 const divider = '─'.repeat(46)
 const question = [divider, '  Ask · 水果', '  选什么？', '  ❯ 1. 苹果', '       苹果', '    2. 梨',
@@ -185,6 +185,65 @@ it('CLI 重绘推高帧号时保持同一张卡片，点选前自动补读本帧
   await send
   expect(input).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ decisionSeq: 9, action: 'respond', text: '2' }))
   chat.dispose()
+})
+
+it('审批倒计时逐秒重绘时保持同一张卡片，说明显示当前剩余时间，点选遇到新帧自动重试', async () => {
+  vi.useFakeTimers()
+  let left = 31
+  let seq = 7
+  // 先让目标凭据落后于屏幕，点选时再跟上。
+  let synced = false
+  let current!: TerminalChatState
+  const rows = () => [divider, ' Bash command', ' rm -f "$S"/*.py', ' Dangerous rm operation',
+    ` ⚠ Claude Code will automatically block this request in 0:${left}, to avoid holding up an unattended session`,
+    ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel']
+  const tick = () => { left--; seq++ }
+  const input = vi.fn(async ({ decisionSeq }: { decisionSeq?: number }) => {
+    if (input.mock.calls.length === 1) tick()
+    if (decisionSeq !== seq) throw new Error('旧帧')
+    return { revision: 'r2' }
+  })
+  const chat = createTerminalChat(
+    { input, read: async () => ({ ...page('permission'), decision: { kind: 'permission', seq: synced ? seq : 7 } }), screenSeq: () => seq },
+    rows, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(1500)
+  const card = current.decision!
+  expect(card.detail).toContain('0:31')
+  for (let i = 0; i < 5; i++) {
+    tick()
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(current.decision).toBe(card)
+    expect(withLiveCountdown(card.detail, current.panel?.text)).toContain(`in 0:${left},`)
+  }
+  synced = true
+  const send = chat.respond!(card, '1')
+  await vi.advanceTimersByTimeAsync(500)
+  await send
+  expect(input.mock.calls.map(([{ decisionSeq }]) => decisionSeq)).toEqual([12, 13])
+  expect(current.error).toBeNull()
+  chat.dispose()
+})
+
+it.each([
+  [' tab to amend · ctrl+x r to report', ' unwanted prompt · esc to cancel'],
+  [' tab to amend · ctrl+x r to', ' report unwanted prompt · esc', ' to cancel'],
+  [' tab to amend ·', ' ctrl+x r to report unwanted prompt ·', ' esc to cancel'],
+])('审批底栏在窄屏任意位置折行时仍可在聊天里点选', (...footer) => {
+  const rows = [divider, ' Bash command', ' rm -f "$S"/*.py', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ...footer]
+  expect(view(rows, page('permission'))?.options).toEqual([
+    { value: '1', label: '允许本次操作', selected: true }, { value: '2', label: '拒绝', selected: false },
+  ])
+  expect(view(rows.slice(0, -1), page('permission'))).toBeUndefined()
+})
+
+it('倒计时以外的内容变化仍视为新面板', () => {
+  const text = (command: string, time: string) => `${command}\nwill automatically block this request\nin ${time}, to avoid`
+  expect(panelIdentity(text('rm a', '1:00'))).toBe(panelIdentity(text('rm a', '0:59')))
+  expect(panelIdentity(text('rm a', '1:00'))).not.toBe(panelIdentity(text('rm b', '1:00')))
+  // 命令正文里的同样句子不参与忽略。
+  expect(panelIdentity(text('echo automatically stop in 0:10', '0:30'))).not.toBe(panelIdentity(text('echo automatically stop in 0:20', '0:30')))
+  expect(withLiveCountdown('无倒计时', text('rm a', '0:30'))).toBe('无倒计时')
 })
 
 it('补读后仍对不上本帧时不提交，提示用户核对', async () => {

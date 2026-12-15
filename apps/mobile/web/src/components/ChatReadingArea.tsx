@@ -33,7 +33,7 @@ export function ChatReadingArea({
         <div ref={scrollRef} className={refresh ? 'qn-body qn-scroll qn-pull-scroll' : 'qn-body qn-scroll'}
           onScroll={updateScroll} aria-label={label} aria-busy={refresh?.refreshing}>
           {notice}
-          {empty && <Empty>{t('发送消息开始对话。')}</Empty>}
+          {empty && <Empty>{t('在下面说出你想做的事，比如「介绍一下这个项目」。')}</Empty>}
           <div ref={contentRef} className="space-y-4">
             {(firstVisible > 0 || hasEarlier) && (
               <Button variant="ghost" className="mx-auto flex" disabled={historyLoading || (offline && firstVisible === 0)}

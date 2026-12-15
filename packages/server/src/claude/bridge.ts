@@ -23,7 +23,7 @@ import { SteerHistoryStore } from '../steerHistory'
 import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
-import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
+import { lastReplyModel, parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
 import { isClaudeAuthCommand, updateBackgroundTasks, rewindResponse, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { fileRevision, HistoryMessageCache, type HistoryRevision } from '../historyMessages'
@@ -973,24 +973,30 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const reader = this.sessionReader(scope)
     const dir = source.meta.cwd
     let boundary: string | undefined
+    let historyModel = source.historyModel ?? null
     if (lastTurnId) {
-      const history = sessionMessagesToThread(source.meta, await this.readMessages(source),
+      const sourceMessages = await this.readMessages(source)
+      const history = sessionMessagesToThread(source.meta, sourceMessages,
         {}, source.state.taskNotifications.deliveryIds, source.steerHistory)
       const messageId = source.turnMessageIds.get(lastTurnId)
       boundary = history.forkPoints.find((point) =>
         point.turnId === lastTurnId || (messageId && point.firstMessageId === messageId))?.lastMessageId
       if (!boundary) throw new AgentRpcError(-32602, '在 Claude 历史中找不到所选轮次')
+      const end = sourceMessages.findIndex((message) => scalarText(asRecord(message)?.uuid) === boundary)
+      historyModel = lastReplyModel(sourceMessages.slice(0, end + 1))
     }
     if (ephemeral && boundary) {
       const id = randomUUID()
       const meta: SessionMeta = { id, cwd: dir, preview: '', createdAt: nowSeconds(), ephemeral: true }
       const branch = makeSession(scope, meta, false, source.settings)
       branch.temporaryFork = { sourceId: threadId, throughMessageId: boundary }
-      const thread = buildClaudeThread(meta, [], threadModelConfig(source.settings))
+      branch.historyModel = historyModel
+      const reported = { ...source.settings, model: source.settings.model ?? historyModel }
+      const thread = buildClaudeThread(meta, [], threadModelConfig(reported))
       scope.sessions.set(id, branch)
       scope.metas.set(id, meta)
       this.notify({ method: 'thread/started', params: { thread } })
-      return threadStartResult(meta, source.settings, thread)
+      return threadStartResult(meta, reported, thread)
     }
     if (!reader.forkSession) throw new AgentRpcError(-32601, 'Claude 不支持创建对话分支')
     const { sessionId } = await reader.forkSession(threadId, { dir, upToMessageId: boundary ?? source.historyCut?.keepThroughId })
@@ -1002,9 +1008,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     scope.sessions.set(sessionId, branch)
     scope.metas.set(sessionId, meta)
     const messages = params.excludeTurns === true ? [] : await reader.getSessionMessages(sessionId, { dir })
-    const thread = sessionMessagesToThread(meta, messages, threadModelConfig(settings), undefined, branch.steerHistory).thread
+    // 没有显式指定模型的会话（如在终端里开的）按历史里实际使用的模型回报，否则客户端只能显示账号默认。
+    branch.historyModel = lastReplyModel(messages) ?? historyModel
+    const reported = { ...settings, model: settings.model ?? branch.historyModel }
+    const thread = sessionMessagesToThread(meta, messages, threadModelConfig(reported), undefined, branch.steerHistory).thread
     this.notify({ method: 'thread/started', params: { thread } })
-    return threadStartResult(meta, settings, thread)
+    return threadStartResult(meta, reported, thread)
   }
 
   private async startTurn(

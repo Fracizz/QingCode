@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstRunAgentNeedsLogin, firstRunAgentUsable, firstRunDefaultAgent } from './firstRunAgents'
+import { firstRunAgentAuthUnknown, firstRunAgentNeedsLogin, firstRunAgentUsable, firstRunDefaultAgent } from './firstRunAgents'
 
 describe('首次使用引导的 Agent 检查', () => {
   it('已安装且认证已确认才算可用，pi 安装即可用', () => {
@@ -18,6 +18,15 @@ describe('首次使用引导的 Agent 检查', () => {
     expect(firstRunAgentNeedsLogin('codex', { found: true, auth: 'unknown' })).toBe(false)
     expect(firstRunAgentNeedsLogin('codex', { found: false, auth: 'required' })).toBe(false)
     expect(firstRunAgentNeedsLogin('pi', { found: true, auth: 'required' })).toBe(false)
+  })
+
+  it('已安装但登录状态不明时单独提示，不与未登录混淆', () => {
+    expect(firstRunAgentAuthUnknown('codex', { found: true, auth: 'unknown' })).toBe(true)
+    expect(firstRunAgentAuthUnknown('codex', { found: true })).toBe(true)
+    expect(firstRunAgentAuthUnknown('codex', { found: true, auth: 'required' })).toBe(false)
+    expect(firstRunAgentAuthUnknown('claude', { found: true, auth: 'loggedIn' })).toBe(false)
+    expect(firstRunAgentAuthUnknown('claude', { found: false })).toBe(false)
+    expect(firstRunAgentAuthUnknown('pi', { found: true })).toBe(false)
   })
 
   it('默认 Agent 保留仍可用的手动选择，否则取第一个可用的', () => {

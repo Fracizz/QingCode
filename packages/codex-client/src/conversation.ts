@@ -12,7 +12,7 @@ import {
   optionalNumber, parsePiExtensionUi, positive, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
 } from './conversationPayload'
 import {
-  applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withStatus, withThread,
+  applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withProgress, withStatus, withThread,
   type ConversationState, type ItemView, type ThreadView, type TurnRetry,
 } from './conversationState'
 import { parsePlan } from './plan'
@@ -149,6 +149,14 @@ function turnRetry(value: unknown): TurnRetry {
 }
 
 export function applyNotification(s: ConversationState, n: ServerNotification): ConversationState {
+  const next = reduceNotification(s, n)
+  // 后台任务快照、扩展界面等通知不代表本轮有进展。
+  if (!/^(?:item|turn|thread)\//.test(scalarText(n?.method))) return next
+  const id = threadIdFrom(asRecord(n.params) ?? {})
+  return ownThread(next, id) ? withThread(next, id, withProgress) : next
+}
+
+function reduceNotification(s: ConversationState, n: ServerNotification): ConversationState {
   const envelope = asRecord(n as unknown)
   if (!envelope) return s
   const method = scalarText(envelope.method)

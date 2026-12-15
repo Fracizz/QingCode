@@ -1102,6 +1102,8 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message', 'reply'],
       observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null }] }))
     expect(progress()).not.toContain('尚未收到 Codex 输出')
+    await act(() => setTurn({ ...thread, lastProgressAtMs: Date.now() - 6 * 60_000 }))
+    expect(progress()).toBe('已 6 分钟没有新进展，可继续等待或停止本轮')
     const retryError = 'Reconnecting... 2/5\n429: {"message":"Rate limit exceeded","request_id":"req-123"}'
     await act(() => setTurn({ ...thread, error: retryError }))
     expect(progress()).toBeUndefined()

@@ -64,6 +64,9 @@ export default {
   '访问模式': 'Access mode',
   '启用{mode}？': 'Enable {mode}?',
   '仅应用于当前对话。': 'Applies to this session only.',
+  '启用会重启当前对话：Claude 将退出并在原终端续接，历史保留，正在后台运行的任务会结束。仅应用于当前对话。': 'Enabling this restarts the session: Claude exits and resumes in the same terminal. History is kept, but background tasks will end. Applies to this session only.',
+  '重启并启用': 'Restart and enable',
+  '未开放': 'Unavailable',
   '仅应用于当前对话，从下一轮开始生效。': 'Applies to this session only, starting from the next turn.',
   '访问模式：{mode}，修改从下一轮开始生效': 'Access mode: {mode}. Changes take effect from the next turn',
 
@@ -412,6 +415,7 @@ export default {
   '设置': 'Settings',
   '移动端访问': 'Mobile access',
   '应用': 'App',
+  '导入 Codex 和 Cursor 项目': 'Import Codex and Cursor projects',
   '导入旧版 QingCode 数据': 'Import legacy QingCode data',
   '重新加载窗口': 'Reload window',
 

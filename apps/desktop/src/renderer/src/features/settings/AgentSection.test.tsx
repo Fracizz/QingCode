@@ -214,7 +214,7 @@ it('选中未连接的远程目标时可直接连接，默认 Agent 已停用时
 
   try {
     await act(() => root.render(<AgentSection visible={() => true} searching={false} onCheckAgents={checkAgents} />))
-    // 安装与登录说明里可回到首次使用引导的「检查 Agent」一步。
+    // 安装与登录说明里可回到首次使用引导的「准备 AI 助手」一步。
     const guide = Array.from(host.querySelectorAll('button')).find((item) => item.textContent === '按引导检查 Agent')!
     await act(() => guide.click())
     expect(checkAgents).toHaveBeenCalledOnce()

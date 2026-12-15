@@ -3,6 +3,7 @@ import { Check, Copy, Eye, EyeOff, Globe, Plus, QrCode, RotateCw, ShieldCheck, S
 import { t, translateMessage } from '@qn/codex-client'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
+import { cn } from '../lib/cn'
 import {
   buildAddressOptions,
   buildSettingsPatch,
@@ -25,6 +26,8 @@ import { ConnectionQr } from './ConnectionQr'
 import { HubSettings } from './HubSettings'
 import { Select, TabsContent, TabsList, TabsRoot, TabsTrigger } from './primitives'
 import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
+
+const PAIR_CHECK_MS = 3000
 
 function Section({ title, action, children }: { title: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
@@ -112,6 +115,7 @@ export function MobileSettings() {
   const [confirmRegen, setConfirmRegen] = useState(false)
   const [tab, setTab] = useState('settings')
   const [pairQr, setPairQr] = useState<{ address: string; rows: string[] } | null>(null)
+  const [pairedNow, setPairedNow] = useState(false)
   const [loadingQr, setLoadingQr] = useState(false)
   const [copiedWebLink, setCopiedWebLink] = useState<{ link: string } | null>(null)
   const [selectedLink, setSelectedLink] = useState('')
@@ -153,6 +157,28 @@ export function MobileSettings() {
   const passwordError =
     draft?.password && !isValidPairingCode(draft.password) ? t('配对密码需为 6–20 位且不含空白字符') : null
   const status = gatewayStatus(settings)
+  // 只看已保存的设置，勾选后没点保存不算完成。
+  const accessReady = !!settings?.enabled && settings.hasPassword && !dirty
+  const qrShown = pairQr?.address === address && !dirty
+  const guideSteps = [
+    { text: t('勾选「启用手机直连」，自己设一个 6–20 位的配对密码，再点「保存设置」。'), done: accessReady },
+    { text: t('在下方「Android 配对」里点「二维码」。'), done: accessReady && qrShown },
+    { text: t('在手机上打开 QingCode，点「扫码连接」，对准二维码。'), done: pairedNow },
+  ]
+  const guideStep = pairedNow ? -1 : guideSteps.findIndex((step) => !step.done)
+  const awaitingFirstPhone = !!settings && qrShown && devices.length === 0
+  useEffect(() => {
+    if (!awaitingFirstPhone) return
+    // 展示二维码期间查询是否已配对，让用户在电脑上也能看到连接成功。
+    const timer = window.setInterval(() => {
+      void call('mobile.devices').then((next) => {
+        if (!next.length) return
+        useMobile.setState({ devices: next })
+        setPairedNow(true)
+      }, () => undefined)
+    }, PAIR_CHECK_MS)
+    return () => window.clearInterval(timer)
+  }, [awaitingFirstPhone])
   const webLinks = buildWebLinkOptions(settings, options)
   const webLink = webLinks.find((item) => item.value === selectedLink)?.value ?? webLinks[0]?.value
   const copied = !!webLink && copiedWebLink?.link === webLink
@@ -252,6 +278,27 @@ export function MobileSettings() {
           </TabsList>
 
           <TabsContent value="settings" className="space-y-4">
+            {settings && (devices.length === 0 || pairedNow) && (
+              <section aria-label={t('第一次连接手机')} className="rounded-xl bg-qn-inset px-4 py-3">
+                <h3 className="text-ui font-medium text-qn-text">{pairedNow ? t('手机连上了，现在可以在手机上继续对话') : t('第一次连接手机？照这三步做')}</h3>
+                <ol className="mt-2 space-y-1.5 text-ui-sm leading-5 text-qn-muted">
+                  {guideSteps.map((step, index) => (
+                    <li key={step.text} className="flex gap-2" aria-current={index === guideStep ? 'step' : undefined}>
+                      <span aria-hidden className={cn(
+                        'flex size-5 shrink-0 items-center justify-center rounded-full text-ui-xs',
+                        index === guideStep ? 'bg-qn-brand text-qn-bg' : 'bg-qn-fg/[0.06] text-qn-muted',
+                      )}>
+                        {step.done || pairedNow ? <Check size={12} /> : index + 1}
+                      </span>
+                      <span className={cn('min-w-0', index === guideStep && 'text-qn-text')}>{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-2 text-ui-sm leading-5 text-qn-muted">
+                  {t('手机和电脑要连同一个 Wi-Fi。不在一起时，用上方的「QingCode Hub」或「连接地址」。iPhone 请用下面的「手机网页版」。')}
+                </p>
+              </section>
+            )}
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <Checkbox checked={draft?.enabled ?? false} onChange={(value) => patch({ enabled: value })}>

@@ -171,6 +171,15 @@ describe('fs.search（Node 兜底遍历）', () => {
 })
 
 describe('fs.search 的 rg 路径与取消', () => {
+  it('匹配行含 U+2028 时不丢结果', async () => {
+    const fake = fakeCtx()
+    const dir = tempDir()
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'needle 1\nneedle \u2028 2\nneedle 3\n')
+    const { searchId } = startSearch({ root: dir, query: 'needle', mode: 'content' }, fake.ctx, { rgAvailable: true })
+    await waitFor(() => doneOf(fake, searchId) !== undefined, 5000)
+    expect(matchesOf(fake, searchId).map((match) => match.line)).toEqual([1, 2, 3])
+  })
+
   it('优先 rg 时仍能按内容搜到结果（缺 rg 自动退化为 Node 遍历）', async () => {
     const fake = fakeCtx()
     const dir = tempDir()

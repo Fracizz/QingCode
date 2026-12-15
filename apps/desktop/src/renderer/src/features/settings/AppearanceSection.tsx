@@ -11,7 +11,7 @@ import {
   isSessionPreviewCount,
 } from '../../../../shared/backendApi'
 import { Segmented, SettingRow, Switch } from './fields'
-import { FontFamilyPicker } from './FontFamilyPicker'
+import { SearchSelect } from '../../components/SearchSelect'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
 import { useSettings } from './settingsStore'
@@ -166,7 +166,12 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
               <SettingRow key={id} title={area} description={description} controlClassName={familyId ? 'sm:w-80' : 'sm:w-36'}>
                 {familyId ? (
                   <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-2">
-                    <FontFamilyPicker
+                    <SearchSelect
+                      searchLabel={t('搜索字体')}
+                      searchPlaceholder={t('搜索字体…')}
+                      emptyText={t('没有匹配的字体')}
+                      align="end"
+                      contentClassName="w-68"
                       label={familyTitle}
                       value={general[familyId]}
                       options={fontOptions(general[familyId], familyId === 'terminalFontFamily')}

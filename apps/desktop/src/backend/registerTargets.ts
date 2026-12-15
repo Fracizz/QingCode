@@ -16,6 +16,7 @@ import { normalizeProjectPath, readProjects } from './projectStore'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { registerPluginMethods } from './registerPlugins'
 import { registerUsageReportMethods } from './registerUsageReports'
+import { readLocalSshHosts } from './localSshHosts'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
 import { loadSecret } from './secretStore'
@@ -204,6 +205,8 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       throw new RouterError('connect_failed', redactToken(err instanceof Error ? err.message : String(err)))
     }
   })
+
+  router.register('ssh.localHosts', () => readLocalSshHosts())
 
   router.register('target.forceUpdate', (params) => manager.forceUpdate(requireId(params)))
 
@@ -416,13 +419,14 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
         const continuing = typeof value.threadId === 'string'
         const hasSkills = Array.isArray(value.skills) && value.skills.length > 0
         const warmup = value.kind === 'warmup'
-        const autoRedeem = value.autoRedeemResetCredit === true
-        if (continuing || hasSkills || warmup || autoRedeem) {
-          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、预热或自动兑换。
+        const resetCredit = value.kind === 'resetCredit'
+        const interval = warmup && isRecord(value.cadence) && value.cadence.intervalHours !== undefined
+        if (continuing || hasSkills || warmup || resetCredit) {
+          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、任务类型或预热间隔。
           const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
           if (!isRecord(capabilities) || (continuing && capabilities.continueThread !== true) ||
             (hasSkills && capabilities.skills !== true) || (warmup && capabilities.warmup !== true) ||
-            (autoRedeem && capabilities.autoResetCredit !== true)) {
+            (interval && capabilities.warmupInterval !== true) || (resetCredit && capabilities.resetCredit !== true)) {
             throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
           }
         }

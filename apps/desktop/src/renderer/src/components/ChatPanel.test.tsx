@@ -1710,6 +1710,16 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     expectProgress('正在思考…')
     expect(host.textContent).not.toContain('尚未收到 Codex 输出')
 
+    const setProgressAt = (lastProgressAtMs: number) => act(() => useCodex.setState((state) => {
+      const session = state.sessions[key]!
+      const threads = Object.fromEntries(Object.entries(session.state.threads).map(([id, view]) => [id, { ...view, lastProgressAtMs }]))
+      return { sessions: { ...state.sessions, [key]: { ...session, state: { threads } } } }
+    }))
+    await setProgressAt(Date.now() - 6 * 60_000)
+    expect(host.textContent?.match(/已 6 分钟没有新进展，可继续等待或停止本轮/g)).toHaveLength(2)
+    await setProgressAt(Date.now())
+    expect(host.textContent).not.toContain('没有新进展')
+
     await update((threadId) => ({ method: 'thread/status/changed', params: {
       threadId, status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
     } }))

@@ -449,6 +449,8 @@ export interface WorkspaceMethods {
   'term.chatQueue': { params: import('./terminalChat').TerminalQueueParams; result: import('./terminalChat').TerminalQueueSnapshot }
   'term.chatRead': { params: import('./terminalChat').TerminalChatReadParams; result: import('./terminalChat').TerminalChatReadResult }
   'term.chatInput': { params: import('./terminalChat').TerminalChatInputParams; result: import('./terminalChat').TerminalChatInputResult }
+  /** 仅由用户在会话内确认「完全访问」触发；终端 id 与输出序号保持连续 */
+  'term.chatRestart': { params: import('./terminalChat').TerminalChatRestartParams; result: Record<string, never> }
   'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */
   'term.resize': {
