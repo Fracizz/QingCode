@@ -119,7 +119,7 @@ it('项目对话数控制整组折叠，显示更多只调整预览条数，搜�
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
   }
   const project = { id: 'demo', targetId: 'local', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
-  const threads = Array.from({ length: 12 }, (_, index): WorkspaceThread => ({
+  const threads = Array.from({ length: 23 }, (_, index): WorkspaceThread => ({
     id: `thread-${index}`, title: `对话 ${index + 1}`, preview: '', cwd: project.path,
     updatedAt: index, agent: 'codex', targetId: project.targetId, projectId: project.id,
   }))
@@ -141,17 +141,24 @@ it('项目对话数控制整组折叠，显示更多只调整预览条数，搜�
     const title = host.querySelector<HTMLButtonElement>('button.qn-group-title')!
     const groupList = host.querySelector<HTMLElement>(`[id="${groupToggle.getAttribute('aria-controls')}"]`)!
     expect(title.nextElementSibling).toBe(groupToggle)
-    expect(groupToggle.textContent).toBe('12')
-    expect(groupToggle.getAttribute('aria-label')).toBe('示例项目，12 条对话')
+    expect(groupToggle.textContent).toBe('23')
+    expect(groupToggle.getAttribute('aria-label')).toBe('示例项目，23 条对话')
     expect(groupToggle.getAttribute('aria-expanded')).toBe('true')
     expect(rows()).toHaveLength(6)
-    expect(more().textContent).toBe('显示更多（6 条）')
+    expect(more().textContent).toBe('显示更多（17 条）')
 
     await act(() => useMobilePreferences.setState({ sessionPreviewCount: 10 }))
     expect(rows()).toHaveLength(10)
-    expect(more().textContent).toBe('显示更多（2 条）')
+    expect(more().textContent).toBe('显示更多（13 条）')
     await act(() => more().click())
-    expect(rows()).toHaveLength(12)
+    expect(rows()).toHaveLength(20)
+    expect(more().textContent).toBe('显示更多（3 条）')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="收起 · 示例项目"]')!.click())
+    expect(rows()).toHaveLength(10)
+    await act(() => more().click())
+    await act(() => more().click())
+    expect(rows()).toHaveLength(23)
+    expect(more().textContent).toBe('收起')
     expect(groupToggle.getAttribute('aria-expanded')).toBe('true')
     await act(() => more().click())
     expect(rows()).toHaveLength(10)

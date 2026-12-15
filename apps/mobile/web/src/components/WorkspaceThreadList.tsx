@@ -1,4 +1,4 @@
-import { attentionStatus, isTerminalRunning, t } from '@qn/codex-client'
+import { attentionStatus, isTerminalRunning, projectThreadPreview, t } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useId, useState } from 'react'
 import { terminalLinkOf, useAgentTerminals, useProjectTerminalSync } from '../agentTerminals'
@@ -72,16 +72,12 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
   // 展开的项目分组才同步终端：收起时行不显示，不必轮询。
   useProjectTerminalSync(project)
   const previewCount = useMobilePreferences((s) => s.sessionPreviewCount)
-  const [expanded, setExpanded] = useState(false)
-  const remaining = threads.length - previewCount
-  const showPreview = !searching && !expanded && remaining > 0
-  const shown = showPreview ? threads.slice(0, previewCount) : threads
-  // 和电脑侧栏一样，预览条数用完时保留当前对话。
-  if (showPreview && selectedKey) {
-    const selectedIndex = threads.findIndex((thread) => workspaceThreadKey(thread) === selectedKey)
-    if (selectedIndex >= previewCount) shown[previewCount - 1] = threads[selectedIndex]!
-  }
-  const label = expanded ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
+  const [pages, setPages] = useState(0)
+  const selectedIndex = selectedKey ? threads.findIndex((thread) => workspaceThreadKey(thread) === selectedKey) : -1
+  const { shown, remaining, canCollapse } = searching
+    ? { shown: threads, remaining: 0, canCollapse: false }
+    : projectThreadPreview(threads, previewCount, pages, selectedIndex)
+  const label = t('显示更多（{count} 条）', { count: remaining })
 
   return (
     <div className="qn-list-group qn-list-plain">
@@ -94,11 +90,21 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
         {(thread) => <WorkspaceThreadRow thread={thread} project={project} selected={workspaceThreadKey(thread) === selectedKey}
           onOpen={() => onOpen(thread)} />}
       </SortableList>
-      {!searching && remaining > 0 && (
-        <button type="button" className="qn-session-more qn-pressable" aria-label={`${label} · ${project.name}`}
-          aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-          {label}<ChevronDown size={16} aria-hidden />
-        </button>
+      {(remaining > 0 || canCollapse) && (
+        <div className="flex">
+          {remaining > 0 && (
+            <button type="button" className="qn-session-more qn-pressable" aria-label={`${label} · ${project.name}`}
+              aria-expanded={false} onClick={() => setPages(pages + 1)}>
+              {label}<ChevronDown size={16} aria-hidden />
+            </button>
+          )}
+          {canCollapse && (
+            <button type="button" className="qn-session-more qn-pressable" aria-label={`${t('收起')} · ${project.name}`}
+              aria-expanded onClick={() => setPages(0)}>
+              {t('收起')}<ChevronDown size={16} aria-hidden />
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
