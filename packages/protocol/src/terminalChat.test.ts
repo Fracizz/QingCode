@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { isTerminalDirective, isTerminalLiveText } from './terminalChat'
+import { isQueueMessage, isTerminalDirective, isTerminalLiveText } from './terminalChat'
 
 it.each([
   '/server-mgmt/ccusage 新增重启', '/server-mgmt/ccusage', ' /home/', '/src/a.ts:12 有问题', '/compact/foo', '// 注释', '普通 /compact',
@@ -18,4 +18,14 @@ it.each([
 it('目标未声明支持时，路径开头的正文仍按命令处理', () => {
   expect(isTerminalDirective('/server-mgmt/ccusage 新增重启')).toBe(true)
   expect(isTerminalLiveText('/server-mgmt/ccusage 新增重启')).toBe(false)
+})
+
+it('排队正文按能力接受路径和技能，其他命令始终拦截', () => {
+  const path = '/server-mgmt/ccusage 新增重启'
+  const skill = '/commit-push all 打包'
+  expect(isQueueMessage(path)).toBe(true)
+  expect(isQueueMessage(path, [], { allowSkill: true, pathMessages: false })).toBe(false)
+  expect(isQueueMessage(skill)).toBe(false)
+  expect(isQueueMessage(skill, [], { allowSkill: true, pathMessages: false })).toBe(true)
+  for (const text of ['/compact', '!ls', skill + '\n第二行', '']) expect(isQueueMessage(text, [], { allowSkill: true })).toBe(false)
 })

@@ -1,6 +1,7 @@
 import { customAnswerEcho, decisionValueAllowed, terminalDecision, type TerminalDecisionView } from './terminalDecision'
 import { ChatQueue } from './terminalQueue'
-import { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, type TerminalChatSkill } from '../../protocol/src/terminalChat'
+import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill,
+  isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { t, translateMessage } from '../../protocol/src/i18n'
 import { claudeModelName, effortLabel } from './modelText'
 import type { ModelOption } from './modelSelection'
@@ -94,6 +95,7 @@ export type TerminalChatState = {
   queueItems?: TerminalQueueItem[]
   queueVersion?: string
   queueItemDelivery?: boolean
+  queueSkills?: boolean
   queueBusy?: boolean
   queueError?: string
   queuePaused?: boolean
@@ -176,38 +178,6 @@ const SUBMITTED_FALLBACKS = 60
 
 /** 输入框短暂读不出时沿用上次读数的时长。 */
 const LIVE_PROMPT_GRACE_MS = 1500
-
-/** 模型选择器里暂选、尚未写入终端的模型与思考强度。 */
-export type TerminalModelStage = { model?: string; effort?: string }
-
-/**
- * 与主聊一致，先暂选模型和思考强度，确认后再写入终端。
- * 暂选模型时按新模型列出强度；强度不被新模型支持时丢弃。速度要等新模型回报后再切换，暂选期间不提供。
- */
-export function terminalModelStaging(models: ModelOption[], model: string | undefined, modelIds: boolean,
-  hidden: readonly string[] | undefined,
-  capabilities: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode' | 'launchModel' | 'effort'> | undefined,
-  stage: TerminalModelStage) {
-  const choices = terminalModelChoices(models, model, modelIds, hidden, capabilities)
-  const stagedModel = stage.model && stage.model !== choices.selected &&
-    choices.options.some((item) => item.model === stage.model) ? stage.model : undefined
-  const target = stagedModel ? terminalModelChoices(models, stagedModel, modelIds, hidden, capabilities) : choices
-  const supports = (value: string | undefined) => !!value && target.efforts.some((item) => item.value === value)
-  const currentEffort = supports(capabilities?.effort) ? capabilities?.effort : undefined
-  const stagedEffort = supports(stage.effort) ? stage.effort : undefined
-  // 换模型后 CLI 可能沿用原档位，仍要按用户选的档位补调一次。
-  const effort = stagedEffort && (stagedModel || stagedEffort !== capabilities?.effort) ? stagedEffort : undefined
-  return {
-    choices,
-    model: stagedModel,
-    efforts: target.efforts,
-    selectedModel: stagedModel ?? choices.selected,
-    selectedEffort: stagedEffort ?? currentEffort,
-    speeds: stagedModel ? [] : choices.speeds,
-    effort,
-    changed: !!(stagedModel || effort),
-  }
-}
 
 export function terminalSpeedConfirmation(fast: boolean) {
   return fast
@@ -754,6 +724,7 @@ export function createTerminalChat(
       value = value === 'yes' ? 'down' : 'up'
     }
     if (view.review && value === 'confirm') value = 'next'
+    if (view.multi && view.customText && value === 'confirm') value = 'up'
     suspendQueue()
     actionError = null
     update({ sending: true, error: null })
@@ -1450,7 +1421,8 @@ export function createTerminalChat(
     const effort = setting && 'effort' in setting ? setting.effort : undefined
     if (effort !== undefined && (!state.commandPicker || !state.effortPicker || !terminalEffortLevels.includes(effort))) return false
     if (speed && !state.fastModeCommand) return false
-    const skill = !stop && !images.length && isTerminalChatSkill(text, state.skills)
+    // 接回队列的客户端可能从未加载技能。先识别形状，写入前再按最新目录核对。
+    const skill = !stop && !images.length && (queued ? !!terminalSkillInvocation(text) : isTerminalChatSkill(text, state.skills))
     const side = !stop && !images.length && !!state.sideQuestion && isTerminalSideQuestion(text.trim())
     const command = skill || side || !stop && !images.length &&
       isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker, effortStatus && !!latest?.effortStatus)
@@ -1526,6 +1498,7 @@ export function createTerminalChat(
       if (skill && (!isTerminalChatSkill(text, start.skills) || start.status?.source !== 'hook' ||
         (start.status.state !== 'idle' && start.status.state !== 'done'))) {
         actionError = t('技能已不可用，请重新选择或前往终端。')
+        if (queued) pauseQueue()
         // 尚未写入终端，撤下预览气泡，正文由输入框恢复。
         if (message && state.submission?.item.id === message.id) update({ submission: undefined })
         return false
@@ -1970,7 +1943,9 @@ export function createTerminalChat(
       try { await refresh(false, true) } finally { update({ skillsLoading: false }) }
     },
     enqueue(text, images = []) {
-      if (!state.canQueue || state.sending || queue.unverified) return false
+      if (!state.canQueue || state.sending || queue.unverified ||
+        !isQueueMessage(text, images, { allowSkill: state.queueSkills && isTerminalChatSkill(text, state.skills),
+          pathMessages: !!state.pathMessages })) return false
       // 新队列可绑定暂时不可写的原轮。已失去归属的旧消息等空闲后由用户确认发送。
       const turn = state.queueItems?.length ? queue.scheduledTurn
         : latest?.queuePendingTurn ?? (latest?.status?.source === 'hook' ? latest.queueTurn : undefined)

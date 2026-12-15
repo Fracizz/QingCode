@@ -1,7 +1,7 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
-import { isTerminalDirective, isTerminalLiveText } from '../../protocol/src/terminalChat'
+import { isQueueMessage, isTerminalLiveText } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
@@ -15,11 +15,6 @@ type Submit = (text: string, options: {
   onAttempt: (attempted?: boolean) => void
   onLateConfirmation: (nextTurn?: string) => void
 }) => Promise<boolean>
-
-/** pathMessages：目标接受以路径开头的正文。界面按目标能力传入，已入队的内容由目标自行核对。 */
-export function isQueueMessage(text: string, images: readonly string[] = [], pathMessages = true) {
-  return (!!text.trim() || !!images.length) && !isTerminalDirective(text, pathMessages)
-}
 
 function queueMessage(items: readonly TerminalQueueItem[]) {
   const images = items.flatMap((row) => row.images)
@@ -126,7 +121,7 @@ export class ChatQueue {
     const claimed = snapshot?.busy && !this.hold ? snapshot.claimed : undefined
     this.update({ ...visibleQueue(items, claimed), queueVersion: this.version,
       queuePaused: !!items.length && !this.turn && !this.suspended, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
-      queueItemDelivery: this.canDeliverItem,
+      queueItemDelivery: this.canDeliverItem, queueSkills: !!snapshot?.skillDelivery,
       queueError: undefined })
   }
 
@@ -138,7 +133,7 @@ export class ChatQueue {
 
   replace(items: TerminalQueueItem[], version: string, turn?: string): boolean | Promise<boolean> {
     if (this.busy || !this.active() || version !== this.version) return false
-    if (items.some(({ text, images }) => !isQueueMessage(text, images))) return false
+    if (items.some(({ text, images }) => !isQueueMessage(text, images, { allowSkill: this.snapshot?.skillDelivery }))) return false
     if (items.length > 64 || items.reduce((n, row) => n + row.images.length, 0) > 50 ||
         new TextEncoder().encode(JSON.stringify(items)).length > 1024 * 1024 - 512) {
       this.update({ queueError: t('队列过长，请缩短正文或减少附件。') })

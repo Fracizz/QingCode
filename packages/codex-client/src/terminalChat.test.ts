@@ -1857,6 +1857,58 @@ describe('Claude 终端聊天下一轮排队', () => {
     chat.dispose()
   })
 
+  it.each([true, false])('接回技能队列时重新核对技能，仍可用=%s', async (available) => {
+    vi.useFakeTimers()
+    const text = '/commit-push all 打包'
+    const skills = [{ name: 'commit-push', scope: 'user', description: '打包' }] as const
+    const next = { text: '下一条普通消息', images: [] }
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true,
+      status: { state: 'working', source: 'hook' }, queueTurn: 'current' }
+    let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [], sharedTurn: true, itemDelivery: true, skillDelivery: true }
+    const queue = vi.fn<NonNullable<TerminalChatRpc['queue']>>(async (p) => {
+      expect(p.version).toBe(snapshot.version)
+      if (p.action === 'claimItem') expect(p.index).toBe(0)
+      snapshot = { ...snapshot, version: snapshot.version + '1', busy: p.action === 'claimItem',
+        items: p.action === 'replace' ? p.items : p.action === 'complete' ? snapshot.items.slice(1) : snapshot.items,
+        turn: p.action === 'claimItem' ? snapshot.turn : 'turn' in p ? p.turn : undefined }
+      return snapshot
+    })
+    const attach = (provided: boolean) => {
+      const client = fixture(undefined, page, undefined, queue)
+      client.read.mockImplementation(async (params) => ({ ...page, queue: snapshot,
+        skills: params?.includeSkills && provided ? [...skills] : undefined }))
+      return client
+    }
+    const original = attach(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await original.chat.enqueue?.(text)).toBe(false)
+    await original.chat.loadSkills?.()
+    expect(await original.chat.enqueue?.('/unknown')).toBe(false)
+    expect(await original.chat.enqueue?.(text, ['/tmp/image.png'])).toBe(false)
+    expect(await original.chat.enqueue?.(text)).toBe(true)
+    expect(await original.chat.enqueue?.(next.text)).toBe(true)
+    original.chat.dispose()
+
+    const reopened = attach(available)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(reopened.state().skills).toBeUndefined()
+    expect(reopened.input).not.toHaveBeenCalled()
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(reopened.read).toHaveBeenCalledWith(expect.objectContaining({ includeSkills: true }))
+    if (available) {
+      expect(reopened.input.mock.calls.map(([p]) => p.action)).toEqual(['skill', 'submit'])
+      expect(reopened.input.mock.calls[0]?.[0].text).toBe(text)
+      expect(snapshot.items).toEqual([next])
+    } else {
+      expect(reopened.input).not.toHaveBeenCalled()
+      expect(snapshot.items).toEqual([{ text, images: [] }, next])
+      expect(reopened.state().error).toContain('技能已不可用')
+    }
+    expect(reopened.state().queuePaused).toBe(true)
+    reopened.chat.dispose()
+  })
+
   it('运行时读屏暂不可用也能排队图片，原轮结束后等完整画面再发送', async () => {
     const { chat, page, input, state, show } = await working()
     show(null)

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { isTerminalDirective } from '@qn/protocol'
+import { isQueueMessage } from '@qn/protocol'
 import type { TermChatQueueSummary, TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot } from '@qn/protocol'
 import { MAX_WRITE_BYTES, termError } from './logic'
 import { parseChatRead } from './terminalChat'
@@ -12,8 +12,7 @@ function invalid(): never {
 function parseItem(value: unknown): TerminalQueueItem {
   if (!value || typeof value !== 'object') invalid()
   const { text, images } = value as Partial<TerminalQueueItem>
-  if (typeof text !== 'string' || isTerminalDirective(text, true) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text) ||
-      !Array.isArray(images) || (!text.trim() && !images.length) || images.some((file) =>
+  if (typeof text !== 'string' || !Array.isArray(images) || !isQueueMessage(text, images, { allowSkill: true }) || images.some((file) =>
         typeof file !== 'string' || file.length > 4096 || !path.isAbsolute(file) || /[\x00-\x1f\x7f-\x9f]/u.test(file) ||
         !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(file))) invalid()
   return { text, images }
@@ -40,11 +39,12 @@ export function parseQueue(p: Record<string, unknown>): TerminalQueueParams {
 }
 
 const sameItems = (a: TerminalQueueItem[], b: TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
+const capabilities = { itemDelivery: true, skillDelivery: true, sharedTurn: true } as const
 
 // 当前终端保存队列和已确认的主轮，客户端领取后才可投递。
 export class TerminalChatQueue {
   private session?: string
-  private snapshot: TerminalQueueSnapshot = { version: randomUUID(), items: [], itemDelivery: true, sharedTurn: true }
+  private snapshot: TerminalQueueSnapshot = { ...capabilities, version: randomUUID(), items: [] }
   private deadline = 0
   private claimedIndex?: number
   /** 已过期的领取版本。原领取方迟到的完成回执仍可清除未被改动的内容。 */
@@ -54,7 +54,7 @@ export class TerminalChatQueue {
     if (sessionId !== this.session) {
       this.session = sessionId
       this.lapsed = this.claimedIndex = undefined
-      this.snapshot = { version: randomUUID(), items: [], itemDelivery: true, sharedTurn: true }
+      this.snapshot = { ...capabilities, version: randomUUID(), items: [] }
     }
     // 领取方可能已提交后断线。到期只解锁编辑，保留待核对标记，不能让任何一端直接重发。
     if (this.snapshot.busy && now >= this.deadline) {
@@ -78,7 +78,7 @@ export class TerminalChatQueue {
     const remaining = () => this.claimedIndex === undefined ? [] : current.items.filter((_, index) => index !== this.claimedIndex)
     if (params.action === 'complete' && current.unverified && params.version === this.lapsed) {
       const items = remaining()
-      this.snapshot = { version: randomUUID(), items, itemDelivery: true, sharedTurn: true, turn: items.length ? turn : undefined }
+      this.snapshot = { ...capabilities, version: randomUUID(), items, turn: items.length ? turn : undefined }
       this.lapsed = this.claimedIndex = undefined
       return this.snapshot
     }
@@ -100,7 +100,7 @@ export class TerminalChatQueue {
       this.claimedIndex = params.action === 'claimItem' ? params.index : suspectIndex >= 0 ? suspectIndex : undefined
     }
     if (claiming) this.deadline = now + 120_000
-    this.snapshot = { version: randomUUID(), items, itemDelivery: true, sharedTurn: true,
+    this.snapshot = { ...capabilities, version: randomUUID(), items,
       turn: items.length && !keep ? (claiming ? current.turn : turn) : undefined, ...(claiming ? { busy: true } : {}),
       ...(params.action === 'claimItem' ? { claimed: params.index } : {}),
       ...(keep ? { unverified: true as const } : {}) }

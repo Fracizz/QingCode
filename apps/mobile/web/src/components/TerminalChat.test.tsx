@@ -353,6 +353,7 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
       ensureOpen: vi.fn(async () => true),
       models: { [sessionKey('local', 'claude')]: { loading: false, error: null, models: toModelOptions([
         { model: 'vendor/V2', displayName: '工作模型', resolvedModel: 'custom-v2' },
+        { model: 'sonnet', displayName: 'Sonnet' },
         { model: 'bad /logout' }, { model: 'hidden', hidden: true },
       ], 'claude') } },
     }))
@@ -362,16 +363,18 @@ it('模型弹层按目标展示已确认模型，只向当前终端发送合法�
     expect(button('切换模型').querySelector('.qn-composer-effort')).toBeNull()
     expect(button('切换模型').getAttribute('aria-description')).not.toContain('推理强度')
     await act(() => button('切换模型').click())
-    const options = host.querySelectorAll<HTMLElement>('[role="option"]')
-    expect(options).toHaveLength(1)
-    expect(options[0]?.getAttribute('aria-selected')).toBe('true')
-    // 点当前模型不算改动，不发命令也不出现确认按钮。
-    await act(() => options[0]!.click())
+    const options = [...host.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(options).toHaveLength(2)
+    const current = options.find((option) => option.textContent === '工作模型')!
+    expect(current.getAttribute('aria-selected')).toBe('true')
+    await act(() => current.click())
     expect(send).not.toHaveBeenCalled()
+    await act(() => options.find((option) => option.textContent === 'Sonnet')!.click())
+    expect(send).toHaveBeenLastCalledWith('/model sonnet', undefined)
+    expect(current.getAttribute('aria-selected')).toBe('true')
     expect(button('确认切换')).toBeUndefined()
     expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
     expect(chatInput().value).toBe('保留草稿')
-    await act(() => button('切换模型').click())
     await act(() => button('在终端中调整思考强度').click())
     expect(send).toHaveBeenLastCalledWith('/effort', undefined)
     expect(host.querySelector('.qn-terminal-raw')?.hasAttribute('inert')).toBe(true)
@@ -434,14 +437,16 @@ it('在聊天内调整会话强度并确认或取消模型切换，保留草稿�
 
 it('模型弹层在当前会话直接选强度，快速模式先确认，取消时不发送', async () => {
   const setModelOption = vi.fn().mockResolvedValue(true)
+  const ready = { ...state, model: 'Opus 5.5', modelIds: true, effortPicker: true, commandPicker: true,
+    effort: 'high', fastModeCommand: true, fastMode: false }
+  let publish!: (value: TerminalChatState) => void
   const methods = ['showModal', 'close'] as const
   for (const method of methods) Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value: vi.fn() })
   try {
-    createChat.mockImplementation((_rpc, _screen, push) => ({
-      start: () => push({ ...state, model: 'Opus 5.5', modelIds: true, effortPicker: true, commandPicker: true,
-        effort: 'high', fastModeCommand: true, fastMode: false }),
-      setModelOption, dispose() {},
-    }))
+    createChat.mockImplementation((_rpc, _screen, push) => {
+      publish = push
+      return { start: () => push(ready), setModelOption, dispose() {} }
+    })
     await mount('chat')
     flushXterm()
     await act(() => useApp.setState({
@@ -457,17 +462,22 @@ it('模型弹层在当前会话直接选强度，快速模式先确认，取消�
     expect(button('高').getAttribute('aria-checked')).toBe('true')
     expect(button('标准').getAttribute('aria-checked')).toBe('true')
     await act(() => button('快速').click())
-    expect(host.textContent).toContain('额外计费')
+    expect(host.querySelector('dialog[aria-label="模型与推理强度"]')).toBeNull()
+    expect(host.querySelector('dialog[aria-label="速度"]')?.textContent).toContain('额外计费')
     await act(() => button('取消').click())
     expect(setModelOption).not.toHaveBeenCalled()
-    // 与主聊一致：点强度只暂选，弹层保持打开，确认后才写入终端。
+    await act(() => button('切换模型').click())
     await act(() => button('中').click())
-    expect(setModelOption).not.toHaveBeenCalled()
-    expect(button('中').getAttribute('aria-checked')).toBe('true')
-    await act(() => button('确认切换').click())
     expect(setModelOption).toHaveBeenCalledExactlyOnceWith('Opus 5.5', { effort: 'medium' })
+    expect(button('高').getAttribute('aria-checked')).toBe('true')
+    expect(button('确认切换')).toBeUndefined()
+    await act(() => publish({ ...ready, writable: false, sending: true }))
+    expect(button('中').disabled).toBe(true)
+    await act(() => publish({ ...ready, effort: 'medium' }))
+    expect(button('中').getAttribute('aria-checked')).toBe('true')
     expect(chatInput().value).toBe('保留草稿')
   } finally {
+    await act(() => root.render(null))
     for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
   }
 })
@@ -1192,6 +1202,13 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     await act(() => chatInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })))
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('第一条', [])
     expect(inputHistory.getEntries(JSON.stringify(['desktop', null, project.targetId, project.id]))[0]).toBe('第一条')
+    expect(chatInput().value).toBe('')
+    await act(() => editMessage('/commit-push all 打包'))
+    expect(button('排队').disabled).toBe(true)
+    await act(() => publish({ ...busy, queueSkills: true, skills: [{ name: 'commit-push', scope: 'user', description: '打包' }] }))
+    expect(button('排队').disabled).toBe(false)
+    await act(() => button('排队').click())
+    expect(enqueue).toHaveBeenLastCalledWith('/commit-push all 打包', [])
     expect(chatInput().value).toBe('')
     await act(() => publish({ ...busy, queueItems: [{ text: '第一条', images: [] }], queueVersion: 'v1', queueItemDelivery: true }))
     await act(() => editMessage('保留这条'))

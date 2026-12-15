@@ -7,6 +7,10 @@ import { readTerminalPanel } from './terminalLive'
 const divider = '─'.repeat(46)
 const question = [divider, '  Ask · 水果', '  选什么？', '  ❯ 1. 苹果', '       苹果', '    2. 梨',
   '    3. Type something else', '  enter to select · esc to cancel']
+const windowsEditor = [divider, '  Ask · 菜单表现', '  手机 Claude 终端聊天的菜单是什么样？',
+  '    1. 滑到底也没有', '       完全读不到技能', '    2. 滑动后能看到', '       技能排在后面', '    3. 没试过',
+  '  ❯ 4. Type something else', '  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Notepad · esc to cancel']
+const windowsAnswer = '输入后 无法显示技能的样式'
 const approval = [divider, ' Create file', ' test.txt', '  1 example', ' Do you want to create test.txt?',
   ' ❯ 1. Yes', '   2. Yes, and switch to accept edits', '      for this session', '   3. No', ' tab to amend · esc to cancel']
 const page = (kind: 'question' | 'permission' = 'question'): TerminalChatReadResult => ({
@@ -76,6 +80,52 @@ it('自定义回答仅接受同一提问下的完整回显', () => {
   expect(customAnswerEcho(before, after, '梨')).toBe(true)
   expect(customAnswerEcho(before, after, '梨子')).toBe(false)
   expect(customAnswerEcho(before, after.replace('水果？', '其他？'), '梨')).toBe(false)
+})
+
+it('Windows 自定义选项和窄屏折行保持结构化卡片，已有回答可直接确认', () => {
+  expect(view(windowsEditor)).toMatchObject({ title: '菜单表现', custom: true, backToOptions: true, options: [] })
+  const wrapped = [...windowsEditor.slice(0, -2), '  ❯ 4. 输入后', '       无法显示技能的样式',
+    '  ↑/↓ to navigate · enter to', '  submit · ctrl+g to edit in', '  Notepad · esc to cancel']
+  expect(view(wrapped)).toMatchObject({ custom: false, customText: '输入后\n  无法显示技能的样式', confirm: '提交回答' })
+  const original = readTerminalPanel(windowsEditor, page().status)!.text
+  const echo = readTerminalPanel(wrapped, page().status)!.text
+  expect(customAnswerEcho(original, echo, windowsAnswer)).toBe(true)
+  expect(customAnswerEcho(original.replace('↑/↓ to navigate · ', ''), echo, windowsAnswer)).toBe(true)
+  expect(customAnswerEcho(original, echo, windowsAnswer + '？')).toBe(false)
+  expect(customAnswerEcho(original, echo.replace('技能排在后面', '技能排在前面'), windowsAnswer)).toBe(false)
+  expect(customAnswerEcho(original, echo.replace('❯ 4.', '❯ 3.'), windowsAnswer)).toBe(false)
+  expect(view(wrapped.slice(0, -1))).toBeUndefined()
+})
+
+it.each(['完整回显', '已经填入', '部分回显'])('Windows 自定义回答的提交核对（%s）', async (scenario) => {
+  vi.useFakeTimers()
+  let seq = 7
+  let revision = 'r1'
+  const alreadyEchoed = scenario === '已经填入'
+  const partial = scenario === '部分回显'
+  const echoed = windowsEditor.map((row) => row.replace('Type something else', partial ? windowsAnswer.slice(0, 3) : windowsAnswer))
+  let lines = alreadyEchoed ? echoed : windowsEditor
+  const input = vi.fn(async ({ text }: { text?: string }) => {
+    if (text === 'text:' + windowsAnswer) lines = echoed
+    seq++
+    revision = 'r' + seq
+    return { revision }
+  })
+  let current!: TerminalChatState
+  const chat = createTerminalChat({ input, screenSeq: () => seq,
+    read: async () => ({ ...page(), revision, decision: { kind: 'question', seq } }) },
+  () => lines, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(current.decision).toBeDefined()
+  const sent = chat.respond!(current.decision!, alreadyEchoed ? 'confirm' : 'text:' + windowsAnswer)
+  await vi.advanceTimersByTimeAsync(partial ? 3700 : 350)
+  await sent
+  const calls = [expect.objectContaining({ revision: 'r1', decisionSeq: 7, text: alreadyEchoed ? 'confirm' : 'text:' + windowsAnswer })]
+  if (!partial && !alreadyEchoed) calls.push(expect.objectContaining({ revision: 'r8', decisionSeq: 8, text: 'submitText' }))
+  expect(input.mock.calls.map(([params]) => params)).toEqual(calls)
+  expect(current.error).toBe(partial ? '未确认本次操作，请核对最新面板。' : null)
+  chat.dispose()
 })
 
 it('卡片没有自动输入。屏幕变化、连续点击和旧卡片不会重复提交，权限选择只送一个编号', async () => {

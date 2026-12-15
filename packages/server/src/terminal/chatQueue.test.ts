@@ -98,7 +98,9 @@ it('领取过期后原领取方迟到的完成回执只清除未被改动的内�
 })
 
 it.each([
-  { text: ' /login', images: [] }, { text: '!echo', images: [] },
+  { text: ' /login', images: [] }, { text: '!echo', images: [] }, { text: '/compact', images: [] },
+  { text: '/commit-push !echo', images: [] }, { text: '/commit-push\nall', images: [] },
+  { text: '/commit-push all', images: [resolve('queued.png')] },
   { text: '', images: [] }, { text: 'x', images: ['relative.png'] },
   { text: 'x', images: [resolve('file.txt')] }, { text: 'x', images: Array(51).fill(resolve('x.png')) },
 ])('共享队列拒绝命令、空消息和无效图片 %#', (item) => {
@@ -108,6 +110,17 @@ it.each([
 it('共享队列接受以路径开头的正文', () => {
   const item = { text: '/server-mgmt/ccusage 新增重启', images: [] }
   expect(parseQueue({ ...binding, action: 'replace', version: sessionId, items: [item] })).toMatchObject({ items: [item] })
+})
+
+it('共享队列将单行技能存为独立条目', () => {
+  const queue = new TerminalChatQueue()
+  const { version, skillDelivery } = queue.read(sessionId, 0)
+  expect(skillDelivery).toBe(true)
+  const skill = { text: '/commit-push all 打包', images: [] }
+  const next = queue.change(parseQueue({ ...binding, action: 'replace', version, items: [skill, ...items] }), 1)
+  const claim = queue.change({ ...binding, action: 'claimItem', version: next.version, index: 0 }, 2)
+  const done = queue.change({ ...binding, action: 'complete', version: claim.version }, 3)
+  expect(done).toMatchObject({ skillDelivery: true, items })
 })
 
 it('摘要只报告当前会话的待发数量，绑定原轮才可代发，领取过期后不再可代发', () => {

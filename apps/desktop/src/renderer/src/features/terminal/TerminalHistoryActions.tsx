@@ -1,11 +1,8 @@
 import {
   isTerminalChatSkill, isTerminalLiveText, t, type ItemView, type TerminalChatController, type TerminalChatState,
 } from '@qn/codex-client'
-import { GitBranch, History, RotateCcw, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { lateRevisionConfirmation } from '../composer/useMessageRevision'
-import './terminalDialog.css'
 
 type HistoryOptions = {
   state: TerminalChatState | null
@@ -89,49 +86,4 @@ export function useTerminalHistory(options: HistoryOptions) {
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
   }, [history, scope, writable, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending, state?.skills])
-}
-
-export function TerminalHistoryActions({ fork, rewind, registerBackHandler }: {
-  fork?: () => void
-  rewind?: () => void
-  registerBackHandler?: (back: () => void) => () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
-  const label = t('分支与回退')
-  useLayoutEffect(() => {
-    const node = dialog.current
-    if (!open || !node) return
-    if (node.showModal) node.showModal()
-    else node.open = true
-    return () => node.close?.()
-  }, [open])
-  useEffect(() => open ? registerBackHandler?.(() => setOpen(false)) : undefined, [open, registerBackHandler])
-  return <>
-    <button type="button" aria-label={label} aria-expanded={open} aria-haspopup="dialog" data-qn-tip={label}
-      onClick={() => setOpen(true)}><History size={16} aria-hidden /></button>
-    {open && createPortal(
-      <dialog ref={dialog} className="qn-terminal-tasks qn-no-drag qn-scroll" aria-label={label}
-        onCancel={(event) => { event.preventDefault(); setOpen(false) }}
-        onKeyDown={(event) => event.stopPropagation()}
-        onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) setOpen(false) }}>
-        <div>
-          <header><strong>{label}</strong>
-            <button type="button" aria-label={t('关闭')} onClick={() => setOpen(false)}><X size={18} aria-hidden /></button>
-          </header>
-          {fork && <section>
-            <button type="button" onClick={() => { setOpen(false); fork() }}>
-              <GitBranch size={16} aria-hidden />{t('从当前对话创建分支')}
-            </button>
-            <p>{t('分支在新终端打开，原对话会保留。要从更早的位置继续，请在分支中运行 /rewind 并只恢复对话。')}</p>
-          </section>}
-          {rewind && <section>
-            <button type="button" onClick={() => { setOpen(false); rewind() }}>
-              <RotateCcw size={16} aria-hidden />{t('打开回退菜单')}
-            </button>
-            <p>{t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}</p>
-          </section>}
-        </div>
-      </dialog>, document.body)}
-  </>
 }

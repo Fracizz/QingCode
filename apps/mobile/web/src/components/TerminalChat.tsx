@@ -198,6 +198,7 @@ export function TerminalChat({
     onSent: jumpToLatest, onTerminal: onInline, onError: setActionError,
   })
   const canCommand = canInput && state?.writable && !working && !uploading && !action && !state.sending
+  const modelDisabled = !canCommand && !(working && canInput && state?.writable)
   const compactBlocked = working || state?.sending || state?.queueBusy || state?.queued?.length || state?.queueItems?.length || uploading || action
     ? t('请先等待当前操作结束') : !canCommand ? t('请到终端检查提示或未发送的输入。') : null
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
@@ -218,15 +219,19 @@ export function TerminalChat({
   const canResume = !draft.images.length && state?.resumeText === message
   const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || (state?.canStashPrompt && !command)) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
+  const queueable = isQueueMessage(message, imagePaths, {
+    allowSkill: state?.queueSkills && !draft.annotations?.length && isTerminalChatSkill(message, state.skills),
+    pathMessages: !!state?.pathMessages,
+  })
   const canQueue = !!(working && canInput && state?.canQueue && !state.queueBusy && !state.queueUnverified &&
-    !state.sending && !action && !uploading && !composing && isQueueMessage(message, imagePaths, !!state.pathMessages))
+    !state.sending && !action && !uploading && !composing && queueable)
 
   const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message, state?.pathMessages)
   const canSteer = liveText && !!state?.canSteer
   const canInsert = liveText && !!state?.canInsert
   const hasDraft = Boolean(message.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
-  const queueBlockedHint = !hasDraft ? undefined : directive
+  const queueBlockedHint = !hasDraft ? undefined : !queueable && directive
     ? t('命令需等本轮结束后发送。')
     : !state?.canQueue ? t('当前终端无法排队，请等本轮结束后发送。') : undefined
 
@@ -442,20 +447,20 @@ export function TerminalChat({
             <AccessModePicker terminal mode={state?.permissionMode} supported={!!state?.canCyclePermission}
               fullAccessAvailable={state?.fullAccessAvailable} disabled={!canCommand}
               onChange={setPermissionMode} />
-            <ModelPicker targetId={targetId} agent="claude" terminal={{
+            <ModelPicker key={revisionScope} targetId={targetId} agent="claude" terminal={{
               model: state?.model, launchModel: state?.launchModel, modelIds: !!state?.modelIds, effort: state?.effort,
               effortPicker: !!state?.effortPicker, commandPicker: !!state?.commandPicker,
               fastMode: state?.fastMode, fastModeCommand: state?.fastModeCommand,
               // 运行中仍可打开弹层查看当前设置，说明本轮结束后才能切换，避免按钮无反应。
-              disabled: !canCommand && !(working && canInput && state?.writable),
-              lockedReason: !canCommand && working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined,
+              disabled: modelDisabled, unavailable: !canInput || !!state?.picker,
+              lockedReason: working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。')
+                : action || state?.sending ? t('正在发送…') : modelDisabled ? t('请到终端检查提示或未发送的输入。') : undefined,
               send: submit,
-              setOption: (setting) => {
+              setOption: async (setting) => {
                 const current = controller.current
-                if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return false
+                if (!current || !state?.model || !canCommand || document.hidden || actionPending.current) return
                 setActionError(null)
-                void current.setModelOption(state.model, setting)
-                return true
+                await current.setModelOption(state.model, setting)
               },
             }} />
           </>}

@@ -1,4 +1,5 @@
-import { basename, canSendTerminalQueueItem, isQueueMessage, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
+import { basename, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, t, terminalSkillInvocation,
+  type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
 import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, GitBranch, ListStart, LoaderCircle, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
@@ -209,7 +210,9 @@ export function useTerminalQueueEdit(state: TerminalChatState | null, controller
   const version = state?.queueVersion
   const locked = disabled || !!state?.sending || !!state?.queueBusy
   const stale = !!edit && edit.version !== version
-  const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images, !!state?.pathMessages) &&
+  const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images,
+    { pathMessages: !!state?.pathMessages, allowSkill: state?.queueSkills && (isTerminalChatSkill(edit.item.text, state.skills) ||
+      terminalSkillInvocation(edit.item.text) === terminalSkillInvocation(edit.original.text)) }) &&
     (edit.item.text !== edit.original.text || edit.item.images.length !== edit.original.images.length))
 
   async function start(index: number) {
