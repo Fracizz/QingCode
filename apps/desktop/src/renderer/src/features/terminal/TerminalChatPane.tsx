@@ -1,6 +1,6 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue, useTerminalQueueEdit } from './TerminalQueue'
-import { TerminalHistoryActions, useTerminalHistory } from './TerminalHistoryActions'
+import { useTerminalHistory } from './TerminalHistoryActions'
 import { openAgentTerminal } from './agentConversation'
 import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
@@ -30,7 +30,7 @@ import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, MenuSeparator, menuItemClass } from '../../components/primitives'
 import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
 import { SessionStatusBadge } from '../../components/shell/SessionStatusBadge'
-import { ErrorNote, IconButton, Spinner } from '../../components/ui'
+import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { useRevisionSlashDraft } from '../composer/useMessageRevision'
 import { call, on } from '../../lib/backend'
@@ -492,8 +492,11 @@ export function TerminalChatPane({
     }
   }
 
-  const canQueue = !!(connected && state?.canQueue && !state.queueUnverified && !state.queueBusy && !state.sending &&
-    !pending && !/^[\s\p{Cf}]*[!/]/u.test(text) && (text.trim() || attachments.length || annotations.length))
+  const canQueueBody = (body: string, images: string[]) => isQueueMessage(body, images,
+    state?.queueSkills && !attachments.length && !annotations.length && isTerminalChatSkill(body, state.skills))
+  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments, true)
+  const canQueue = !!(connected && queuedDraft && !state?.queueUnverified && !state?.queueBusy && !state?.sending && !pending &&
+    canQueueBody(annotations.length ? buildAnnotatedMessage(annotations, queuedDraft.text) : queuedDraft.text, queuedDraft.images))
   const liveText = canQueue && writable && !attachments.length && !annotations.length && isTerminalLiveText(text)
   const canSteer = liveText && !!state?.canSteer
   const canInsert = liveText && !!state?.canInsert
@@ -506,7 +509,7 @@ export function TerminalChatPane({
     const message = terminalChatMessage(value, attachments, mode === 'queue')
     if (!message) return false
     const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
-    if (!isQueueMessage(body, message.images)) return false
+    if (!canQueueBody(body, message.images)) return false
     const pendingDraft = mode === 'queue' ? undefined : takeTerminalDraft(original, { text: '', attachments: [] }, setDraft)
     const clear = () => {
       if (controller.current !== chat) return
@@ -593,12 +596,11 @@ export function TerminalChatPane({
       onClick={() => void useTerminalSideChats.getState().open(sideOwner, sideRequest())}>
       <PanelRightOpen size={14} aria-hidden />
     </IconButton>}
-    {!compact && state?.history?.hasUser && (fork || history.rewind) && <TerminalHistoryActions fork={fork} rewind={history.rewind} />}
     {!!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
       Markdown={ReplyMarkdown} renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />}
   </>
   const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle}
-    fork={compact && state?.history?.hasUser ? fork : undefined} rewind={compact ? history.rewind : undefined}
+    fork={state?.history?.hasUser ? fork : undefined} rewind={compact || state?.history?.hasUser ? history.rewind : undefined}
     side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
@@ -713,7 +715,8 @@ export function TerminalChatPane({
                 onSelect={() => void sendCommand('/permissions')}>{t('管理权限规则')}</MenuItem>
             </AccessMenu>
           </>}
-          model={<TerminalModelMenu targetId={targetId} disabled={!writable} state={state} sendCommand={sendCommand}
+          model={<TerminalModelMenu key={revisionScope} targetId={targetId} disabled={!writable}
+            unavailable={!connected || !!state?.blocked || !!state?.picker} state={state} sendCommand={sendCommand}
             setOption={(setting) => {
               const model = state?.model
               if (!canCommand || submitting.current || !model) return
@@ -781,9 +784,10 @@ export function TerminalChatPane({
   )
 }
 
-function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }: {
+function TerminalModelMenu({ targetId, disabled, unavailable, state, sendCommand, setOption }: {
   targetId: string
   disabled: boolean
+  unavailable: boolean
   state: TerminalChatState | null
   sendCommand: (text: string) => Promise<boolean>
   setOption: (setting: TerminalModelSetting) => void
@@ -797,16 +801,13 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
   const choices = terminalModelChoices(models, model, !!state?.modelIds, hidden, state ?? undefined)
   const effortPending = choices.canReadEffort && !effort
   // 运行中可以查看和搜索。变更仍需 CLI 空闲，不能将选择作为下一轮偏好写入。
-  const locked = !!state?.working
+  const locked = disabled || !!state?.working
+  const lockedReason = state?.working ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。')
+    : state?.sending ? t('正在发送…') : disabled ? t('请到终端检查提示或未发送的输入。') : undefined
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
-  useEffect(() => { setPendingSpeed(undefined) }, [open, locked, model, fastMode, choices.speeds.length])
+  useEffect(() => { setPendingSpeed(undefined) }, [unavailable, locked, model, fastMode, choices.speeds.length])
+  useEffect(() => { if (unavailable) setOpen(false) }, [unavailable])
   const inline = choices.efforts.length > 0
-  const apply = (setting: TerminalModelSetting) => {
-    if (disabled || locked) return
-    setOpen(false)
-    setOption(setting)
-  }
-  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
 
   // 复用目标连接预取的列表。首次打开或读取失败时补查元数据，不创建 SDK 对话。
   const load = async (refresh = false) => {
@@ -817,19 +818,19 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
     if (session?.opened && !store.lists[key]?.loading) await store.load(targetId, 'claude', session.rpc, true, refresh)
   }
   const run = (command: string) => {
-    if (disabled || locked) return
+    if (locked) return
     setOpen(false)
     void sendCommand(command)
   }
 
-  return (
-    <ModelPickerPopover agent="claude" open={open} setOpen={(next) => {
+  return <>
+    <ModelPickerPopover agent="claude" open={open && !unavailable} setOpen={(next) => {
       setOpen(next)
       if (next) void load()
     }} models={choices.options} selectedModel={choices.selected} loading={list?.loading} error={list?.error}
       source={state?.modelIds ? choices.options[0]?.aliasFallback ? t('模型别名') : t('目标机模型缓存') : undefined}
-      pick={(id) => run('/model ' + id)} reload={() => void load(true)}
-      lockedReason={locked ? t('Claude 正在运行，本轮结束后可切换模型与思考强度。') : undefined}
+      pick={(id) => { if (!locked && id !== choices.selected) void sendCommand('/model ' + id) }} reload={() => void load(true)}
+      lockedReason={lockedReason}
       actions={inline && <IconButton disabled={locked} size="sm" label={t('在终端中选择模型')} onClick={() => run('/model')}>
         <SquareTerminal size={14} aria-hidden />
       </IconButton>}
@@ -838,18 +839,12 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
         speed: fastMode ? { label: t('快速'), boltCount: 1 } : undefined }}>
       <ModelSettings disabled={locked} efforts={choices.efforts} selectedEffort={effort} speeds={choices.speeds}
         selectedSpeed={choices.speedId}
-        onEffort={(value) => { if (value !== effort) apply({ effort: value }) }}
-        onSpeed={(id) => setPendingSpeed(id === choices.speedId ? undefined : id === 'fast')}>
-        {!locked && pendingSpeed !== undefined && choices.speeds.length > 0 && (
-          <div className="space-y-2">
-            <p role="status" className="text-ui-sm text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="qn-button-subtle" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</button>
-              <button type="button" className="qn-button" onClick={() => apply({ fastMode: pendingSpeed })}>{t('确认切换')}</button>
-            </div>
-          </div>
-        )}
-      </ModelSettings>
+        onEffort={(value) => { if (!locked && value !== effort) setOption({ effort: value }) }}
+        onSpeed={(id) => {
+          if (locked || id === choices.speedId) return
+          setOpen(false)
+          setPendingSpeed(id === 'fast')
+        }} />
       {(!inline || effortPending) && <div className="shrink-0 border-t border-qn-border p-1.5">
         {!inline && <button type="button" disabled={locked} className={cn(menuItemClass, 'w-full text-qn-text hover:bg-qn-hover focus-visible:bg-qn-hover')} onClick={() => run('/model')}>
           <SquareTerminal size={16} className="text-qn-muted" aria-hidden />{t('在终端中选择模型')}
@@ -860,5 +855,17 @@ function TerminalModelMenu({ targetId, disabled, state, sendCommand, setOption }
         </button>}
       </div>}
     </ModelPickerPopover>
-  )
+    {!unavailable && !locked && pendingSpeed !== undefined && choices.speeds.length > 0 && (
+      <Modal title={t('速度')} onClose={() => setPendingSpeed(undefined)}
+        footer={<div className="flex justify-end gap-2">
+          <button type="button" className="qn-button-subtle" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</button>
+          <button type="button" className="qn-button" onClick={() => {
+            setPendingSpeed(undefined)
+            setOption({ fastMode: pendingSpeed })
+          }}>{t('确认切换')}</button>
+        </div>}>
+        <p className="text-ui text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
+      </Modal>
+    )}
+  </>
 }

@@ -1,7 +1,7 @@
 import { appendImageNote } from './attachmentText'
 import { basename } from './fileLocations'
 import { t } from '../../protocol/src/i18n'
-import { isTerminalLiveText } from '../../protocol/src/terminalChat'
+import { isQueueMessage, isTerminalLiveText } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
@@ -14,10 +14,6 @@ type Submit = (text: string, options: {
   onAttempt: () => void
   onLateConfirmation: (nextTurn?: string) => void
 }) => Promise<boolean>
-
-export function isQueueMessage(text: string, images: readonly string[] = []) {
-  return (!!text.trim() || !!images.length) && !/^[\s\p{Cf}]*[!/]/u.test(text)
-}
 
 function queueMessage(items: readonly TerminalQueueItem[]) {
   const images = items.flatMap((row) => row.images)
@@ -114,7 +110,7 @@ export class ChatQueue {
     this.serial++
     this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
       queuePaused: !!items.length && !this.turn && !this.suspended, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
-      queueItemDelivery: this.canDeliverItem,
+      queueItemDelivery: this.canDeliverItem, queueSkills: !!snapshot?.skillDelivery,
       queueError: undefined })
   }
 
@@ -126,7 +122,7 @@ export class ChatQueue {
 
   replace(items: TerminalQueueItem[], version: string, turn?: string): boolean | Promise<boolean> {
     if (this.busy || !this.active() || version !== this.version) return false
-    if (items.some(({ text, images }) => !isQueueMessage(text, images))) return false
+    if (items.some(({ text, images }) => !isQueueMessage(text, images, this.snapshot?.skillDelivery))) return false
     if (items.length > 64 || items.reduce((n, row) => n + row.images.length, 0) > 50 ||
         new TextEncoder().encode(JSON.stringify(items)).length > 1024 * 1024 - 512) {
       this.update({ queueError: t('队列过长，请缩短正文或减少附件。') })

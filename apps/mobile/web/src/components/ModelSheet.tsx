@@ -13,7 +13,7 @@ const SEARCH_THRESHOLD = 8
 
 /**
  * 输入区的"模型 · 推理强度"入口 + 底部弹层。
- * 数据来自当前会话 Agent 的 model/list，Claude 终端的快速模式由 CLI 单独确认。
+ * 数据来自当前会话 Agent 的 model/list，Claude 终端的速度切换单独确认。
  */
 export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChange, terminal }: {
   terminal?: {
@@ -28,7 +28,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     fastModeCommand?: boolean
     setOption: (setting: TerminalModelSetting) => Promise<void>
     disabled: boolean
-    /** 运行中暂不能切换：仍可打开弹层查看当前设置，并说明原因。 */
+    unavailable: boolean
+    /** 运行中或切换尚未完成时，仍可查看选项。 */
     lockedReason?: string
     send: (command: string) => Promise<void>
   }
@@ -57,7 +58,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const setModelPrefs = useApp((s) => s.setModelPrefs)
   const setPrefs = (target: string, kind: AgentKind, next: ModelPrefs) => setModelPrefs(target, kind, next, threadId)
   const [ownOpen, setOwnOpen] = useState(false)
-  const open = !terminal?.disabled && (controlledOpen ?? ownOpen)
+  const open = !terminal?.unavailable && (controlledOpen ?? ownOpen)
   const setOpen = onOpenChange ?? setOwnOpen
   const [query, setQuery] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -68,8 +69,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   useEffect(() => {
     if (!open) setQuery('')
-    if (terminal?.disabled) setOwnOpen(false)
-  }, [open, terminal?.disabled])
+    if (terminal?.unavailable) setOwnOpen(false)
+  }, [open, terminal?.unavailable])
 
   // 终端聊天只在用户打开选择器时取模型元数据。切换仍交给原 PTY。
   const terminalPicker = !!terminal
@@ -109,7 +110,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }, [open, opened])
 
   const models = list?.models ?? []
-  const locked = !!terminal?.lockedReason
+  const locked = !!(terminal?.disabled || terminal?.lockedReason)
   const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, hidden, terminal)
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const selectedModel = choices ? choices.selected : selection.model?.model
@@ -126,11 +127,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const speedId = choices ? choices.speedId : selection.serviceTier
   const selectedSpeed = speeds.find((speed) => speed.id === speedId)
   const [pendingSpeed, setPendingSpeed] = useState<boolean>()
-  useEffect(() => { setPendingSpeed(undefined) }, [open, terminal?.model, terminal?.fastMode, speeds.length])
+  useEffect(() => { setPendingSpeed(undefined) }, [locked, terminal?.unavailable, terminal?.model, terminal?.fastMode, speeds.length])
   function apply(setting: TerminalModelSetting) {
-    if (!terminal || terminal.disabled || locked) return
-    close()
-    void terminal.setOption(setting)
+    if (terminal && !locked) void terminal.setOption(setting)
   }
   const { name, effort } = choices
     ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(currentEffort) }
@@ -232,8 +231,10 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         aria-selected={selected}
                         disabled={locked}
                         className="qn-row px-3 py-2 active:bg-qn-raised focus-visible:outline-offset-[-2px]"
-                        onClick={() => terminal ? runTerminal('/model ' + model.model)
-                          : setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
+                        onClick={() => {
+                          if (!terminal) setPrefs(targetId, agent, pickModel(models, prefs, model.model))
+                          else if (!locked && !selected) void terminal.send('/model ' + model.model)
+                        }}
                       >
                         <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
                         <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
@@ -251,19 +252,15 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                       <button key={speed.id ?? ''} type="button" role="radio" aria-checked={speedId === speed.id} disabled={locked}
                         onClick={() => {
                           if (!terminal) setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })
-                          else setPendingSpeed(speedId === speed.id ? undefined : speed.id === 'fast')
+                          else if (!locked && speedId !== speed.id) {
+                            close()
+                            setPendingSpeed(speed.id === 'fast')
+                          }
                         }}>
                         {speed.label}
                       </button>
                     ))}
                   </div>
-                  {terminal && pendingSpeed !== undefined && <>
-                    <p role="status" className="qn-hint text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
-                    <div className="mt-2 flex justify-end gap-2">
-                      <Button variant="ghost" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</Button>
-                      <Button variant="primary" disabled={locked} onClick={() => apply({ fastMode: pendingSpeed })}>{t('确认切换')}</Button>
-                    </div>
-                  </>}
                   {!terminal && selectedSpeed?.description && <p className="qn-hint text-qn-muted">{selectedSpeed.description}</p>}
                 </div>
               )}
@@ -284,6 +281,18 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
             <Button variant="primary" className="w-full" onClick={close}>
               {t('完成')}
             </Button>
+          </div>
+        </Dialog>
+      )}
+      {terminal && !terminal.unavailable && !locked && pendingSpeed !== undefined && speeds.length > 0 && (
+        <Dialog title={t('速度')} onClose={() => setPendingSpeed(undefined)}>
+          <p className="qn-hint text-qn-muted">{terminalSpeedConfirmation(pendingSpeed)}</p>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</Button>
+            <Button variant="primary" onClick={() => {
+              setPendingSpeed(undefined)
+              apply({ fastMode: pendingSpeed })
+            }}>{t('确认切换')}</Button>
           </div>
         </Dialog>
       )}

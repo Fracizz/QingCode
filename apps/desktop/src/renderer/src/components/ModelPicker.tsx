@@ -135,7 +135,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   )
 }
 
-export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, disabled, children }: {
+export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, disabled }: {
   efforts: ModelOption['efforts']
   selectedEffort?: string | null
   speeds: ReturnType<typeof modelSpeedOptions>
@@ -143,7 +143,6 @@ export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, 
   disabled?: boolean
   onEffort: (value: string) => void
   onSpeed: (id: string | null) => void
-  children?: ReactNode
 }) {
   if (!efforts.length && !speeds.length) return null
   // 七档时收紧间距，英文名称较长，让分段控件独占一行并按按钮换行。
@@ -204,7 +203,6 @@ export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, 
           </div>
         </div>
       )}
-      {children}
     </div>
   )
 }

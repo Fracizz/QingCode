@@ -9,6 +9,8 @@ export type TerminalQueueSnapshot = {
   items: TerminalQueueItem[]
   /** 支持单独领取和完成一条排队消息。 */
   itemDelivery?: true
+  /** 支持将单行技能调用作为独立的排队条目。 */
+  skillDelivery?: true
   /** 已安排在这个主轮正常结束后发送，可由另一端接回。 */
   turn?: string
   /** 目标能保存排队轮次，旧目标由当前客户端维持。 */
@@ -164,6 +166,13 @@ export function isTerminalChatSkill(text: string, skills: readonly TerminalChatS
   if (!skills?.length) return false
   const name = terminalSkillInvocation(text)
   return !!name && skills.some((skill) => skill.name === name)
+}
+
+/** 校验队列存储格式。技能仍须在提交前按当前 PTY 的技能列表核对。 */
+export function isQueueMessage(text: string, images: readonly string[] = [], allowSkill = false): boolean {
+  if (allowSkill && !images.length && terminalSkillInvocation(text)) return true
+  return (!!text.trim() || !!images.length) && !/^[\s\p{Cf}]*[!/]/u.test(text) &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text)
 }
 
 /** 临时提问只允许单行正文，禁止控制字符和嵌套指令。 */

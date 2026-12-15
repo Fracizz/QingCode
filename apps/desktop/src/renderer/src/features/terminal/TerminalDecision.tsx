@@ -131,9 +131,15 @@ function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props)
           event.preventDefault()
           if (!event.repeat) submitText()
         }} />}
+      {decision.customText && <div className="mb-2 text-sm">
+        <div className="text-qn-muted">{t('自定义回答')}</div>
+        <p className="whitespace-pre-wrap wrap-anywhere">{decision.customText}</p>
+      </div>}
       <div className="flex flex-wrap justify-end gap-2">
         <ChatRequestButton mobile={mobile} className="mr-auto" disabled={busy}
           onClick={onTerminal}>{t('前往终端')}</ChatRequestButton>
+        {decision.backToOptions && <ChatRequestButton mobile={mobile} disabled={busy}
+          onClick={() => onRespond('up')}>{t('返回选项')}</ChatRequestButton>}
         {decision.previous && <ChatRequestButton mobile={mobile} disabled={busy}
           onClick={() => onRespond('previous')}>{t('上一题')}</ChatRequestButton>}
         {decision.cancel && <ChatRequestButton mobile={mobile} disabled={busy}

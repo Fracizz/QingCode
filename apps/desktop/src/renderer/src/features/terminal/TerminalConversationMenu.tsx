@@ -50,7 +50,8 @@ export function TerminalConversationMenu({ targetId, agent, sessionId, title, fo
     </MenuTrigger>
     <MenuContent align="end">
       {fork && <MenuItem icon={<GitBranch size={14} />} onSelect={fork}>{t('创建分支对话')}</MenuItem>}
-      {rewind && <MenuItem icon={<RotateCcw size={14} />} onSelect={rewind}>{t('打开回退菜单')}</MenuItem>}
+      {rewind && <MenuItem icon={<RotateCcw size={14} />} onSelect={rewind}
+        data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>{t('打开回退菜单')}</MenuItem>}
       {side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={side}>{t('开启侧边对话')}</MenuItem>}
       <MenuItem icon={<Copy size={14} />} disabled={busy} onSelect={() => void copy('markdown')}>{t('复制完整对话为 Markdown')}</MenuItem>
       {AGENT_CAPABILITIES[agent].sessionStoragePath && <MenuItem icon={<FileText size={14} />} disabled={busy}

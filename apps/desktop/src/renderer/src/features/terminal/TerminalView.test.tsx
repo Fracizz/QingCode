@@ -556,12 +556,24 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(modelOptions().map((item) => item.textContent)).toEqual(['工作模型'])
+    const beforePick = chat.send.mock.calls.length
+    await act(() => modelOptions()[0]!.click())
+    expect(chat.send.mock.calls).toHaveLength(beforePick)
+    await act(() => chat.state?.({ ...state, model: 'sonnet', modelIds: true }))
     await act(() => modelOptions()[0]!.click())
     expect(chat.send).toHaveBeenLastCalledWith('/model Gateway/Model-V2[1m]')
+    expect(search.value).toBe('custom-v2')
+    expect(modelAction('确认切换')).toBeUndefined()
+    expect(modelOptions()[0]?.getAttribute('aria-selected')).toBe('false')
+    await act(() => chat.state?.({ ...state, sending: true, writable: false, model: 'sonnet', modelIds: true }))
+    expect(modelOptions()[0]?.hasAttribute('disabled')).toBe(true)
+    await act(() => chat.state?.({ ...state, model: 'claude-custom-v2', modelIds: true }))
+    expect(modelOptions()[0]?.getAttribute('aria-selected')).toBe('true')
     expectChatOnly()
     expect(input().value).toBe('检查改动')
     await act(() => chat.state?.(state))
     expect(button('切换模型').textContent).toBe('模型')
+    await openModels()
     await openModels()
     expect(modelOptions().map((item) => item.textContent)).toEqual(['Sonnet'])
     const model = modelOptions()[0]
@@ -571,7 +583,6 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expectChatOnly()
     expect(button('切换模型').textContent).toBe('模型')
     expect(useCodex.getState().notice).toBe(noticeBeforeModel)
-    await openModels()
     await act(() => modelAction('在终端中选择模型').click())
     expect(chat.send).toHaveBeenLastCalledWith('/model')
     expectChatOnly()
@@ -637,7 +648,8 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(modelAction('标准').getAttribute('aria-checked')).toBe('false')
     expect(modelAction('调整思考强度')).toBeUndefined()
     await act(() => modelAction('快速').click())
-    expect(document.body.textContent).toContain('额外计费')
+    expect(modelOptions()).toEqual([])
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('额外计费')
     expect(chat.setModelOption).not.toHaveBeenCalled()
     await act(() => modelAction('确认切换').click())
     expect(chat.setModelOption).toHaveBeenCalledExactlyOnceWith('Opus 5.5', { fastMode: true })
@@ -647,11 +659,12 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(modelAction('快速').getAttribute('aria-checked')).toBe('true')
     await act(() => modelAction('中').click())
     expect(chat.setModelOption).toHaveBeenLastCalledWith('Opus 5.5', { effort: 'medium' })
+    expect(modelAction('高').getAttribute('aria-checked')).toBe('true')
+    expect(modelAction('确认切换')).toBeUndefined()
     expect(input().value).toBe('检查改动')
     expect(button('切换模型').textContent).toContain('· 高')
     await act(() => chat.state?.({ ...opus, effort: undefined }))
     expect(button('切换模型').textContent).toBe('Opus 5.5· 档位待确认')
-    await openModels()
     expect(modelAction('高').getAttribute('aria-checked')).toBe('false')
     await act(() => modelAction('查看当前思考强度').click())
     expect(chat.send).toHaveBeenLastCalledWith('/effort')
@@ -1171,13 +1184,13 @@ it.each([false, true])('CLI 原生提示在输入框附近显示（紧凑侧聊 
   }
 })
 
-it('终端历史编辑和继续保留输入框，回退只打开菜单，分支从当前会话新建', async () => {
+it.each([false, true])('终端历史编辑和继续保留输入框，回退只打开菜单，分支从当前会话新建（紧凑视图 %s）', async (compact) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const info: TermInfo = {
-    termId: 'history-actions', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    termId: `history-actions-${compact}`, cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
     backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
     agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
   }
@@ -1203,7 +1216,7 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
   const edit = () => host.querySelector<HTMLTextAreaElement>('[aria-label="编辑已发送的消息"]')
   try {
     await act(() => root.render(<TooltipProvider>
-      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact={compact}
         visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={onTerminal} onHandleHere={onHandleHere} />
     </TooltipProvider>))
     const input = host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
@@ -1240,13 +1253,19 @@ it('终端历史编辑和继续保留输入框，回退只打开菜单，分支�
     await press('重新发送')
     expect(edit()).toBeNull()
     expect(input.value).toBe('未发送的草稿')
-    await press('分支与回退')
-    await press('打开回退菜单')
+    const actions = host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!
+    const select = async (label: string) => {
+      await act(() => actions.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent?.trim() === label)
+      expect(item).toBeDefined()
+      await act(() => item!.click())
+    }
+    expect(host.querySelector('[aria-label="分支与回退"]')).toBeNull()
+    await select('打开回退菜单')
     expect(send).toHaveBeenLastCalledWith('/rewind')
     expect(onHandleHere).toHaveBeenCalledTimes(2)
     expect(input.value).toBe('未发送的草稿')
-    await press('分支与回退')
-    await press('从当前对话创建分支')
+    await select('创建分支对话')
     expect(open).toHaveBeenCalledExactlyOnceWith({ targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'one', fork: true } })
   } finally {
     await act(() => root.unmount())
@@ -1469,6 +1488,17 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     await type('旧版终端走队列')
     await act(() => host.querySelector<HTMLButtonElement>('.qn-composer-surface button[aria-label="排队"]')!.click())
     expect(enqueue).toHaveBeenLastCalledWith('旧版终端走队列', [])
+
+    const queueButton = () => host.querySelector<HTMLButtonElement>('.qn-composer-surface button[aria-label="排队"]')!
+    await type('/commit-push all 打包')
+    expect(queueButton().disabled).toBe(true)
+    await act(() => publish({ ...state, queueSkills: true, skills: [{ name: 'commit-push', scope: 'user', description: '打包' }] }))
+    expect(queueButton().disabled).toBe(false)
+    await act(() => queueButton().click())
+    expect(enqueue).toHaveBeenLastCalledWith('/commit-push all 打包', [])
+    expect(input().value).toBe('')
+    await type('/permissions')
+    expect(queueButton().disabled).toBe(true)
 
     await act(() => publish({ ...state, writable: false, canAutoQueue: false, canSteer: false, canInsert: false, queuePaused: true }))
     chat.upload.mockResolvedValueOnce({ paths: ['/work/image.png'], skipped: [], pasted: [false], sourceIndices: [0] })

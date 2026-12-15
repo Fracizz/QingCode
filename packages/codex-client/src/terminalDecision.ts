@@ -1,6 +1,6 @@
 import { t } from '../../protocol/src/i18n'
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
-import type { TerminalPanel } from './terminalLive'
+import { matchesPromptBody, type TerminalPanel } from './terminalLive'
 
 export type TerminalDecisionView = {
   revision: string
@@ -12,11 +12,38 @@ export type TerminalDecisionView = {
   singleChoice?: boolean
   multi?: boolean
   custom?: boolean
+  customText?: string
+  backToOptions?: boolean
   previous?: boolean
   next?: boolean
   review?: boolean
   confirm?: string
   cancel?: string
+}
+
+const customPlaceholder = 'Type something else'
+
+function questionEditor(rows: string[]) {
+  // Windows 使用 Notepad，其他系统可使用 Vim 或配置的编辑器。窄屏会把同一条底栏折成多行。
+  for (let footer = Math.max(1, rows.length - 6); footer < rows.length; footer++) {
+    const hints = rows.slice(footer).join(' ').trim().replace(/\s+/gu, ' ')
+    const match = /^(?:(↑\/↓ to navigate) · )?enter to (submit|confirm)( · ctrl\+g to edit in [^·]+)? · esc to cancel$/iu.exec(hints)
+    if (!match) continue
+    const multi = match[2]!.toLowerCase() === 'confirm'
+    if (!multi || match[3]) return { footer, multi, navigable: !!match[1] }
+  }
+}
+
+function questionInput(rows: string[], editor: NonNullable<ReturnType<typeof questionEditor>>) {
+  const option = rows.findLastIndex((row, index) => index < editor.footer && /^\s*❯\s*[1-9]\.\s/u.test(row))
+  const match = /^(\s*❯\s*[1-9]\.\s+)(?:\[([ ✔✓x])\]\s+)?(\S.*)$/u.exec(rows[option] ?? '')
+  if (!match || (match[2] != null) !== editor.multi) return
+  const last = rows[editor.footer - 1]!
+  const navigation = editor.multi && /^\s+(?:Next|Submit)$/u.test(last) ? last : ''
+  const continuation = rows.slice(option + 1, editor.footer - Number(!!navigation))
+  if (continuation.some((row) => !/^\s{3,}\S/u.test(row) || /^\s*(?:❯|[1-9]\.\s)/u.test(row))) return
+  return { question: [...rows.slice(0, option), match[1]].join('\n'), checked: !!match[2]?.trim(), navigation,
+    text: [match[3]!, ...continuation.map((row) => '  ' + row.trimStart())].join('\n') }
 }
 
 // 按原生菜单的编号转发用户点选。标题、问题、命令及持久授权的限定语均保留，不推断或预选答案。
@@ -44,10 +71,11 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   const ask = kind === 'question'
   const first = rows[0]?.trim() ?? ''
   if (ask && !/^Ask(?:\s|$)/u.test(first)) return
-  const footer = rows.findLastIndex((line) => /(?:enter to (?:select|confirm|submit)|space to toggle|tab to amend|esc to cancel)/iu.test(line))
+  const editor = ask ? questionEditor(rows) : undefined
+  const footer = editor?.footer ?? rows.findLastIndex((line) => /(?:enter to (?:select|confirm|submit)|space to toggle|tab to amend|esc to cancel)/iu.test(line))
   if (footer < 1) return
   let end = footer
-  while (end > 0 && /(?: ·| · esc| · esc to|ctrl\+g to edit in Vim)$/iu.test(rows[end - 1]!)) end--
+  while (!editor && end > 0 && /(?: ·| · esc| · esc to)$/iu.test(rows[end - 1]!)) end--
   const hints = rows.slice(end).join(' ').replace(/\s+/gu, ' ')
   if (!/esc to cancel$/iu.test(hints)) return
   const menu = rows.slice(0, end)
@@ -87,15 +115,17 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
       { value: '1', label: t('提交回答') }, { value: '2', label: t('取消') },
     ] }
   }
-  if (/enter to submit/iu.test(hints)) {
-    if (selected[0] !== options.at(-1) || selected[0]?.label !== 'Type something else') return
-    return { ...base, title, detail, options: [], custom: true }
-  }
   const multi = options.some((option) => option.checked != null)
   if (multi && !options.every((option) => option.checked != null)) return
-  if (multi && /enter to confirm · ctrl\+g to edit in Vim/iu.test(hints)) {
-    if (selected[0] !== options.at(-1) || selected[0]?.label !== 'Type something else') return
-    return { ...base, title, detail, options: [{ value: 'up', label: t('返回选项') }], custom: true, multi }
+  if (editor) {
+    const input = questionInput(rows, editor)
+    if (!input || multi !== editor.multi || selected[0] !== options.at(-1)) return
+    const custom = input.text === customPlaceholder
+    if (multi && input.checked === custom) return
+    return { ...base, title, detail, options: [], custom, multi,
+      backToOptions: multi ? custom : editor.navigable,
+      customText: custom ? undefined : input.text,
+      confirm: custom ? undefined : multi ? t('加入选择') : t('提交回答') }
   }
   if (!multi && !/enter to select/iu.test(hints)) return
   if (multi && !(focusSubmit ? /enter to confirm/iu : /space to toggle/iu).test(hints)) return
@@ -103,7 +133,7 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
     if (option.description === option.label) delete option.description
   }
   const last = options.at(-1)!
-  if (last.label === 'Type something else') {
+  if (last.label === customPlaceholder) {
     last.label = t('自定义回答')
     last.other = true
     // 多选中数字只会勾选占位符。移动到自定义行后由 CLI 切换到文本输入。
@@ -122,20 +152,21 @@ export function decisionValueAllowed(view: TerminalDecisionView, value: string):
   if (value === 'cancel') return !!view.cancel
   if (value === 'next') return !!view.next
   if (value === 'previous') return !!view.previous
+  if (value === 'up' && view.backToOptions) return true
   if (value.startsWith('text:')) return !!view.custom && !!value.slice(5).trim()
   return view.options.some((o) => o.value === value)
 }
 
 // 自定义回答先粘贴，只有同一问题的最后一项完整回显了用户正文才允许提交。
 export function customAnswerEcho(before: string, after: string, body: string): boolean {
-  const marker = /❯\s*[1-9]\.\s+(\[ \]\s+)?Type something else\s+(?:(?:Next|Submit)\s+)?(?=enter to (?:submit|confirm))/iu.exec(before)
-  if (!marker || !after.startsWith(before.slice(0, marker.index))) return false
-  const prefix = marker[0].split('Type something else')[0]!.replace('[ ]', '[✔]')
-  const rows = after.slice(marker.index).replace(/^([❯\s\d.]+)\[[✓x]\]/u, '$1[✔]')
-  if (!rows.startsWith(prefix)) return false
-  const footer = rows.lastIndexOf(marker[1] ? '\n  enter to confirm' : '\n  enter to submit')
-  if (footer < 0 || !/esc to cancel$/iu.test(rows.slice(footer).replace(/\s+/gu, ' '))) return false
-  let visible = rows.slice(prefix.length, footer).trimEnd()
-  if (marker[1]) visible = visible.replace(/\n +(?:Next|Submit)$/u, '').trimEnd()
-  return visible.replace(/\n +/gu, '') === body
+  const beforeRows = before.split('\n')
+  const afterRows = after.split('\n')
+  const beforeEditor = questionEditor(beforeRows)
+  const afterEditor = questionEditor(afterRows)
+  if (!beforeEditor || !afterEditor || beforeEditor.multi !== afterEditor.multi) return false
+  const original = questionInput(beforeRows, beforeEditor)
+  const echoed = questionInput(afterRows, afterEditor)
+  return !!original && !!echoed && original.text === customPlaceholder && !original.checked &&
+    echoed.text !== customPlaceholder && echoed.checked === beforeEditor.multi && original.question === echoed.question &&
+    original.navigation === echoed.navigation && matchesPromptBody(echoed.text, body)
 }

@@ -105,11 +105,8 @@ export default {
   '未能提交选择，请切到终端检查。': 'Could not submit the choice. Check the terminal.',
   '在终端回答': 'Answer in terminal',
   '创建分支对话': 'Fork conversation',
-  '分支与回退': 'Branch and rewind',
   '打开回退菜单': 'Open rewind menu',
   '请在聊天输入框中单独发送命令或技能。': 'Send commands or skills separately from the chat composer.',
-  '分支在新终端打开，原对话会保留。要从更早的位置继续，请在分支中运行 /rewind 并只恢复对话。':
-    'The branch opens in a new terminal and keeps the original conversation intact. To continue from an earlier point, run /rewind in the branch and restore the conversation only.',
   '在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。':
     'Choose a message and what to restore in the terminal. Restoring code changes files in the working directory.',
   '移除附件 {name}': 'Remove attachment {name}',

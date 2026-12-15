@@ -1,6 +1,7 @@
 import { customAnswerEcho, decisionValueAllowed, terminalDecision, type TerminalDecisionView } from './terminalDecision'
 import { ChatQueue } from './terminalQueue'
-import { CLAUDE_TERMINAL_COMMANDS, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill, isTerminalLiveText, type TerminalChatSkill } from '../../protocol/src/terminalChat'
+import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, isTerminalSideQuestion, isTerminalChatSkill,
+  isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { t, translateMessage } from '../../protocol/src/i18n'
 import { claudeModelName, effortLabel } from './modelText'
 import type { ModelOption } from './modelSelection'
@@ -85,6 +86,7 @@ export type TerminalChatState = {
   queueItems?: TerminalQueueItem[]
   queueVersion?: string
   queueItemDelivery?: boolean
+  queueSkills?: boolean
   queueBusy?: boolean
   queueError?: string
   queuePaused?: boolean
@@ -625,6 +627,7 @@ export function createTerminalChat(
       value = value === 'yes' ? 'down' : 'up'
     }
     if (view.review && value === 'confirm') value = 'next'
+    if (view.multi && view.customText && value === 'confirm') value = 'up'
     suspendQueue()
     actionError = null
     update({ sending: true, error: null })
@@ -1232,7 +1235,8 @@ export function createTerminalChat(
     const effort = setting && 'effort' in setting ? setting.effort : undefined
     if (effort !== undefined && (!state.commandPicker || !state.effortPicker || !terminalEffortLevels.includes(effort))) return false
     if (speed && !state.fastModeCommand) return false
-    const skill = !stop && !images.length && isTerminalChatSkill(text, state.skills)
+    // 接回队列的客户端可能从未加载技能。先识别形状，写入前再按最新目录核对。
+    const skill = !stop && !images.length && (queued ? !!terminalSkillInvocation(text) : isTerminalChatSkill(text, state.skills))
     const side = !stop && !images.length && !!state.sideQuestion && isTerminalSideQuestion(text.trim())
     const command = skill || side || !stop && !images.length &&
       isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker, effortStatus && !!latest?.effortStatus)
@@ -1298,6 +1302,7 @@ export function createTerminalChat(
       if (skill && (!isTerminalChatSkill(text, start.skills) || start.status?.source !== 'hook' ||
         (start.status.state !== 'idle' && start.status.state !== 'done'))) {
         actionError = t('技能已不可用，请重新选择或前往终端。')
+        if (queued) pauseQueue()
         // 尚未写入终端，撤下预览气泡，正文由输入框恢复。
         if (message && state.submission?.item.id === message.id) update({ submission: undefined })
         return false
@@ -1707,7 +1712,8 @@ export function createTerminalChat(
       try { await refresh(false, true) } finally { update({ skillsLoading: false }) }
     },
     enqueue(text, images = []) {
-      if (!state.canQueue || state.sending || queue.unverified) return false
+      if (!state.canQueue || state.sending || queue.unverified ||
+        !isQueueMessage(text, images, state.queueSkills && isTerminalChatSkill(text, state.skills))) return false
       // 新队列可绑定暂时不可写的原轮。已失去归属的旧消息等空闲后由用户确认发送。
       const turn = state.queueItems?.length ? queue.scheduledTurn
         : latest?.queuePendingTurn ?? (latest?.status?.source === 'hook' ? latest.queueTurn : undefined)
