@@ -409,6 +409,8 @@ export default {
   '已用': 'Used',
   '剩余': 'Remaining',
   '窗口上限': 'Window limit',
+  '自动压缩窗口': 'Auto-compact window',
+  '模型完整窗口': 'Full model window',
   '输入': 'Input',
   '输出': 'Output',
   '其中缓存命中': 'of which cached',

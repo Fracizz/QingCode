@@ -42,7 +42,10 @@ export function historyImageFiles(item: UserItem): File[] | null {
 export function useTerminalHistory(options: HistoryOptions) {
   const { state, enabled, scope } = options
   const history = state?.history
-  const writable = enabled && !!state?.writable && !state.working && !state.sending && !state.blocked && !state.queueBusy
+  const idle = enabled && !!state && !state.working && !state.sending && !state.blocked && !state.queueBusy
+  const writable = idle && !!state.writable
+  // 刚发出就停止时，CLI 会把原文退回自己的输入框，此时不可直接写入。重发与输入框发送一样，先由 CLI 暂存这份草稿。
+  const canEdit = writable || (idle && !!state.canStashPrompt)
   const canUpload = !!options.uploadImages
   const latest = useRef(options)
   useLayoutEffect(() => { latest.current = options })
@@ -51,7 +54,7 @@ export function useTerminalHistory(options: HistoryOptions) {
       const { controller, pending, onError, uploadImages } = latest.current
       const previews = item?.images?.length ? item.images : undefined
       const current = controller.current
-      if (!writable || !current || pending.current || document.hidden) return false
+      if (!(action === 'edit' ? canEdit : writable) || !current || pending.current || document.hidden) return false
       // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加单行参数。其余命令仍只能从输入框发起。
       if (action === 'edit' && !isTerminalLiveText(text, latest.current.state?.pathMessages) &&
         (previews || !isTerminalChatSkill(text, latest.current.state?.skills))) {
@@ -120,7 +123,7 @@ export function useTerminalHistory(options: HistoryOptions) {
         retryAction,
         revisionScope: scope,
         // 编辑器单独给出的正文不含附图编号，优先用带编号的完整正文，图片与文件名才能对应。
-        onEdit: writable && history.editable.has(item.id) && (!item.images?.length || canUpload)
+        onEdit: canEdit && history.editable.has(item.id) && (!item.images?.length || canUpload)
           ? (text: string, input: UserInput[]) => submit(input.find((entry) => entry.type === 'text')?.text ?? text, 'edit', item) : undefined,
         editNote: t('修改后的消息将在当前对话开启新一轮。'),
         continueAction: item.id === history.interruptedUserId ? continueAction : undefined,
@@ -131,5 +134,5 @@ export function useTerminalHistory(options: HistoryOptions) {
       continueAction,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
-  }, [history, scope, writable, canUpload, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending, state?.skills])
+  }, [history, scope, writable, canEdit, canUpload, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending, state?.skills])
 }

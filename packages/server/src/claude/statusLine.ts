@@ -1,6 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { asRecord, finite } from '../agentV2'
+import { isClaudeSessionId } from './transcriptPath'
 
 const PUBLISH_INTERVAL_MS = 15_000
 
@@ -22,13 +23,30 @@ function parseWindow(value: unknown, windowDurationMins: number): Window | null 
   return { usedPercent, resetsAt, windowDurationMins }
 }
 
-/** 只传递 CLI 文档列出的两个订阅窗口，完整状态栏载荷留在本进程。 */
+/** 额度只取 CLI 文档列出的两个订阅窗口。 */
 export function statusLineWindows(value: unknown): Windows {
   const limits = asRecord(value)
   return {
     primary: parseWindow(limits?.five_hour, 300),
     secondary: parseWindow(limits?.seven_day, 10_080),
   }
+}
+
+export type StatusLineContext = { sessionId: string; inputTokens: number; usedPercent: number; contextWindowSize: number }
+
+/** 会话的上下文读数。首次回复前和压缩后 CLI 不给 current_usage，此时没有读数。 */
+export function statusLineContext(value: unknown): StatusLineContext | null {
+  const row = asRecord(value)
+  const context = asRecord(row?.context_window)
+  const usage = asRecord(context?.current_usage)
+  const sessionId = row?.session_id
+  const usedPercent = finite(context?.used_percentage)
+  const contextWindowSize = finite(context?.context_window_size)
+  if (typeof sessionId !== 'string' || !isClaudeSessionId(sessionId) || !usage ||
+    usedPercent === null || usedPercent < 0 || contextWindowSize === null || contextWindowSize <= 0) return null
+  const inputTokens = [usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens]
+    .reduce<number>((sum, count) => sum + Math.max(0, finite(count) ?? 0), 0)
+  return inputTokens > 0 ? { sessionId, inputTokens, usedPercent, contextWindowSize } : null
 }
 
 function active(reading: ObservedWindow | null, now: number): ObservedWindow | null {

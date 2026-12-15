@@ -33,7 +33,9 @@ import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
 import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
+import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
+import type { StatusLineContext } from '../claude/statusLine'
 import { terminalSkills } from '../claude/skills'
 import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
@@ -470,6 +472,11 @@ export class TerminalManager {
     if (AGENT_CAPABILITIES.claude.terminalChatUsage && (page.reset || (!params.before && !params.after))) {
       page.tokenUsage ??= null
     }
+    // 旧版 CLI 用满模型窗口才压缩，不套用默认的自动压缩窗口。
+    if (page.tokenUsage && claudeVersionReaches(term.claudeVersion, AUTO_COMPACT_DEFAULT_SINCE) === false) {
+      delete page.tokenUsage.autoCompactWindow
+    }
+    const contextLimits = AGENT_CAPABILITIES.claude.terminalChatUsage ? chat.contextLimits(params.sessionId) : undefined
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     if (!inherited && page.entries.length) delete term.forkTranscript
@@ -495,6 +502,7 @@ export class TerminalManager {
     const launchModel = chat.launchModelHint
     return { ...page, deliveryCheck: !inherited && AGENT_CAPABILITIES.claude.terminalDeliveryCheck,
       ...(inherited ? { inheritedHistory: true as const } : {}), ...(watching ? { chatEvents: true as const } : {}),
+      ...(contextLimits ? { contextLimits } : {}),
       model, ...(launchModel ? { launchModel } : {}),
       effort: chat.currentEffort(reportedEffort), effortRevision: chat.effortRevision, modelIds: true, pathMessages: true,
       permissionCycle: AGENT_CAPABILITIES.claude.terminalPermissionCycle, skills,
@@ -620,6 +628,13 @@ export class TerminalManager {
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
     return result
+  }
+
+  /** CLI 状态栏按会话报告的上下文读数，只更新已绑定该会话的终端。 */
+  ingestStatusLine(context: StatusLineContext): void {
+    for (const term of this.terminals.values()) {
+      if (term.chat && term.agent?.sessionId === context.sessionId && term.chat.updateContextLimits(context)) this.notifyChat(term)
+    }
   }
 
   /** 合并同一时刻的多次变化（连续按键、分段粘贴），只通知一次聊天补读。 */

@@ -61,7 +61,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, compact, pan
                   <span className={`shrink-0 tabular-nums ${percent >= 75 ? color : ''}`}>{percent}%</span>
                 </div>
                 <progress className={`qn-meter ${meterColor}`} aria-label={label} max={100} value={percent} />
-                <dl className="qn-settings-group grid grid-cols-3 gap-2 px-3 py-2" aria-label="Tokens">
+                <dl className={`qn-settings-group grid gap-2 px-3 py-2 ${details.overview.stats.length > 3 ? 'grid-cols-2' : 'grid-cols-3'}`} aria-label="Tokens">
                   {details.overview.stats.map(({ label, count }) => (
                     <div key={label} className="min-w-0">
                       <dt className="text-xs text-qn-muted">{label}</dt>

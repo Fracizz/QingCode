@@ -153,7 +153,7 @@ export type {
 } from './schedule'
 export {
   defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
-  scheduleAccessModes, scheduleKinds, scheduleSkillsInPrompt, supportsExpiringResetCredit,
+  SCHEDULE_INTERVAL_HOURS, scheduleAccessModes, scheduleDayMinutes, scheduleKinds, scheduleSkillsInPrompt,
   SCHEDULE_MODEL_MAX, SCHEDULE_WARMUP_PROMPT,
 } from './schedule'
 

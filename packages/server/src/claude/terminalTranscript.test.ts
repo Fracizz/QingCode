@@ -289,7 +289,7 @@ describe('Claude 终端历史', () => {
       reply(2), reply(30), { ...reply(3), isSidechain: true }, { ...reply(4), agentId: 'child' },
       { ...reply(5), sessionId: OTHER }, reply(6, '<synthetic>'), reply(-1)))
     const latest = await readTerminalTranscript(SESSION, config)
-    expect(latest.tokenUsage).toMatchObject({ estimated: true, modelContextWindow: 1_000_000,
+    expect(latest.tokenUsage).toMatchObject({ estimated: true, modelContextWindow: 1_000_000, autoCompactWindow: 400_000,
       last: { totalTokens: 200, inputTokens: 180, cachedInputTokens: 100, cacheWriteInputTokens: 50, outputTokens: 20 } })
     expect((await readTerminalTranscript(SESSION, config, { before: latest.before })).tokenUsage).toBeUndefined()
     await appendFile(file, jsonl(reply(10), { type: 'system', subtype: 'compact_boundary' }))

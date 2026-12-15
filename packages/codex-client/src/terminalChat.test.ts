@@ -312,6 +312,11 @@ it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', a
   delete page.tokenUsage
   await vi.advanceTimersByTimeAsync(3000)
   expect(state().tokenUsage).toEqual(reading)
+  // 状态栏读数可能晚于回复到达，空增量也要更新窗口。
+  page.contextLimits = { modelContextWindow: 1_000_000, autoCompactWindow: 400_000 }
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().tokenUsage).toEqual({ ...reading, ...page.contextLimits })
+  delete page.contextLimits
   page.tokenUsage = null
   await vi.advanceTimersByTimeAsync(3000)
   expect(state().tokenUsage).toBeNull()

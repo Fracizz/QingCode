@@ -32,6 +32,7 @@ import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
 import { AGENT_REQ_METHODS } from './agentctl/policy'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
+import { statusLineContext } from './claude/statusLine'
 import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
@@ -670,6 +671,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const directory = parseAgentConfigDir(p?.directory, 'CLAUDE_CONFIG_DIR')
           if (!directory) return sendErr(session, id, 'params', 'claude.statusline.publish 需要配置目录')
           if (hosts.claude instanceof ClaudeBridge) hosts.claude.ingestStatusLine(directory, p?.windows)
+          const context = statusLineContext(p?.context)
+          if (context) terminalManager().ingestStatusLine(context)
           return sendOk(session, id, {})
         }
         case 'direct.reload':

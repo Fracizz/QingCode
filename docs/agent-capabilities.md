@@ -95,7 +95,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起可开启实验能力，重启后列出及停止后台终端。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`，终端聊天运行中可排队。pi 可填写保留重点。 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
-| 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，按回复模型的内置窗口估算，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
+| 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |
 

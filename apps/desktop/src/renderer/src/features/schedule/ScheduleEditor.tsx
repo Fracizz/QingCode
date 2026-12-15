@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 import { t } from '@qn/codex-client'
 import {
   defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleKind, scheduleAccessModes, scheduleKinds,
-  scheduleSkillsInPrompt, supportsExpiringResetCredit, SCHEDULE_WARMUP_PROMPT,
+  scheduleSkillsInPrompt, SCHEDULE_INTERVAL_HOURS, SCHEDULE_WARMUP_PROMPT,
   type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleKind,
   type ScheduleSkill, type ScheduleSummary,
 } from '@qn/protocol'
@@ -18,7 +18,7 @@ import { useSettings } from '../settings/settingsStore'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { AccessModeIcon } from '../access/accessIcons'
 import {
-  accessHint, accessLabels, AGENTS, formatTime, kindHint, kindLabels, scheduleCall, scheduleError, type ScheduleProject,
+  accessHint, accessLabels, AGENTS, dayTimesText, formatTime, kindHint, kindLabels, scheduleCall, scheduleError, type ScheduleProject,
 } from './scheduleApi'
 import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
@@ -32,7 +32,7 @@ function projectOption(project: ScheduleProject) {
   }
 }
 
-const KINDS: readonly ScheduleKind[] = ['prompt', 'warmup']
+const KINDS: readonly ScheduleKind[] = ['prompt', 'warmup', 'resetCredit']
 
 /** 表单分组：标题说明这一组决定什么，组间用分隔线隔开。 */
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -52,7 +52,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
 }) {
   const [name, setName] = useState(task?.name ?? '')
   // 预热任务存的是固定提示词，切回提示词任务时不该把它带进输入框。
-  const [prompt, setPrompt] = useState(() => task?.kind === 'warmup'
+  const [prompt, setPrompt] = useState(() => task?.kind && task.kind !== 'prompt'
     ? '' : formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
   const [pickedSkills, setPickedSkills] = useState<ScheduleSkill[]>(task?.skills ?? [])
   const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
@@ -61,16 +61,15 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const cwd = project?.path ?? ''
   const settings = useSettings((state) => state.settings.agents[targetId])
   const [kind, setKind] = useState<ScheduleKind>(task ? parseScheduleKind(task.agent, task.kind) : 'prompt')
-  const warmup = kind === 'warmup'
-  // 先选任务类型，再列出支持它的 Agent：没有额度窗口的 Agent 不出现在预热里。
+  const custom = kind === 'prompt'
+  const resetCredit = kind === 'resetCredit'
+  // 先选任务类型，再列出支持它的 Agent：没有额度窗口的 Agent 不出现在预热里，重置卡只有 Codex 有。
   const agentsFor = (value: ScheduleKind) => (Object.keys(AGENTS) as AgentKind[])
     .filter((item) => scheduleKinds(item).includes(value))
     .map((item) => ({ value: item, label: AGENTS[item], disabled: settings?.[item]?.enabled === false }))
   const agents = agentsFor(kind)
   const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
-  const [redeemExpiring, setRedeemExpiring] = useState(task?.redeemExpiringResetCredit === true)
   const [resetCreditAcknowledged, setResetCreditAcknowledged] = useState(false)
-  const redeemable = supportsExpiringResetCredit(agent, kind)
   const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
   const [threadId, setThreadId] = useState(task?.threadId ?? '')
   const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
@@ -94,20 +93,25 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const accessModes = scheduleAccessModes(agent)
   // 切换 Agent 后沿用仍然支持的档位，否则回到该 Agent 的默认档位。
   const access = accessChoice && accessModes.includes(accessChoice) ? accessChoice : defaultScheduleAccess(agent)
-  const [cadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
+  const [baseCadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
     frequency: 'weekdays', time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 1,
   })
+  // 间隔只用于预热。新建时默认与五小时窗口衔接，已有的单次预热任务保持原样。
+  const [intervalHours, setIntervalHours] = useState(task?.kind === 'warmup' ? task.cadence?.intervalHours ?? 0 : 5)
+  const cadence = useMemo<ScheduleCadence>(() => ({
+    ...baseCadence, intervalHours: kind === 'warmup' && intervalHours ? intervalHours : undefined,
+  }), [baseCadence, kind, intervalHours])
   const [preview, setPreview] = useState<number[]>([])
   const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const validTime = scheduleTimeFormat.test(cadence.time)
-  const previewReady = !!targetId && validTime && !!cadence.timeZone
+  const previewReady = !resetCredit && !!targetId && validTime && !!cadence.timeZone
 
   function changeAgent(value: AgentKind): void {
     setAgent(value); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
     setPiAcknowledged(false); setFullAccessAcknowledged(false)
-    setRedeemExpiring(false); setResetCreditAcknowledged(false)
+    setResetCreditAcknowledged(false)
   }
 
   function changeKind(value: ScheduleKind): void {
@@ -123,10 +127,10 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     if (!name.trim()) return t('请填写任务名称。')
     if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
     if (agent === 'pi' && !piAcknowledged) return t('请确认 Pi 的工具执行权限')
-    if (!warmup && access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
-    if (redeemable && redeemExpiring && !resetCreditAcknowledged) return t('请确认在重置卡过期前自动使用')
-    if (!warmup && continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
-    if (!warmup && !prompt.trim()) return t('请填写每次运行时要发送的提示词。')
+    if (custom && access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
+    if (resetCredit) return resetCreditAcknowledged ? '' : t('请确认在重置卡过期前自动使用')
+    if (custom && continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
+    if (custom && !prompt.trim()) return t('请填写每次运行时要发送的提示词。')
     if (!cadence.time) return t('请填写运行时间。')
     if (!validTime) return t('请以 HH:MM 格式填写运行时间。')
     if (!cadence.timeZone) return t('请填写时区。')
@@ -173,14 +177,14 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     try {
       await onSave(project, {
         id: task?.id, cwd, name, agent, kind,
-        // 预热的提示词、对话、技能与模型都由目标机按最小开销固定。
-        prompt: warmup ? SCHEDULE_WARMUP_PROMPT : prompt,
-        threadId: warmup || !continuing ? null : threadId,
-        skills: warmup ? [] : scheduleSkillsInPrompt(prompt, pickedSkills),
-        cadence, enabled, access,
-        model: warmup ? null : model || null, effort: warmup ? null : model && effort ? effort : null,
+        // 预热的提示词、对话、技能与模型都由目标机按最小开销固定；重置卡任务不发提示词，也没有定时规则。
+        prompt: custom ? prompt : resetCredit ? '' : SCHEDULE_WARMUP_PROMPT,
+        threadId: custom && continuing ? threadId : null,
+        skills: custom ? scheduleSkillsInPrompt(prompt, pickedSkills) : [],
+        enabled, access,
+        model: custom && model ? model : null, effort: custom && model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
-        ...(redeemable ? { redeemExpiringResetCredit: redeemExpiring, resetCreditAcknowledged } : {}),
+        ...(resetCredit ? { resetCreditAcknowledged } : { cadence }),
       })
     } catch (err) {
       setError(scheduleError(err))
@@ -195,7 +199,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   }))
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
-    description={t('每次运行都会消耗你的 Agent 额度。')}
+    description={resetCredit ? t('不用设置运行时间，目标机按重置卡的过期时间处理。') : t('每次运行都会消耗你的 Agent 额度。')}
     footer={<div className="flex items-center gap-3">
       <p id="qn-schedule-feedback" role="status"
         className={`min-w-0 flex-1 wrap-anywhere text-ui-sm ${feedbackFailed ? 'text-qn-danger' : 'text-qn-muted'}`}>
@@ -224,9 +228,11 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           searchLabel={t('搜索项目名称或路径')} searchPlaceholder={t('搜索项目名称或路径')} emptyText={t('没有匹配的项目')}
           placeholder={t('选择已信任的项目')} disabled={!!task || saving}
           onValueChange={(value) => {
-            setProjectId(value); setThreadId(''); setPickedSkills([]); setPiAcknowledged(false); setPreview([]); setPreviewError('')
+            setProjectId(value); setThreadId(''); setPickedSkills([]); setPiAcknowledged(false); setResetCreditAcknowledged(false)
+            setPreview([]); setPreviewError('')
           }} />
         {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
+        {resetCredit && <p className="text-qn-muted">{t('重置卡属于目标机上的 Codex 账号，项目只用来确定目标机和归类任务。')}</p>}
       </div>
       <div className="space-y-1">
         <span>Agent</span>
@@ -237,7 +243,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         {accessModes.length === 0 && <p className="text-qn-warn">{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</p>}
         {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
       </div>
-      {!warmup && <Section title={t('运行内容')}>
+      {custom && <Section title={t('运行内容')}>
         <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
           value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
           onPick={(skill) => setPickedSkills((current) => [...current.filter(({ name }) => name !== skill.name), skill])} />
@@ -311,7 +317,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           {t('我确认允许 Pi 在此项目中按自身配置执行工具')}
         </Checkbox>}
       </Section>}
-      <Section title={t('时间安排')}>
+      {!resetCredit && <Section title={t('时间安排')}>
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-1">
             <span>{t('频率')}</span>
@@ -325,6 +331,18 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         </div>
         {cadence.frequency === 'weekly' && <Select aria-label={t('星期')} value={String(cadence.weekday ?? 1)} className="w-full"
           options={weekdays} onValueChange={(day) => setCadence({ ...cadence, weekday: Number(day) })} />}
+        {kind === 'warmup' && <div className="space-y-1">
+          <span>{t('当天重复')}</span>
+          <Select aria-label={t('当天重复')} value={String(intervalHours)} className="w-full"
+            options={[
+              { value: '0', label: t('只运行一次') },
+              ...SCHEDULE_INTERVAL_HOURS.map((hours) => ({ value: String(hours), label: t('每 {hours} 小时一次', { hours }) })),
+            ]}
+            onValueChange={(value) => setIntervalHours(Number(value))} />
+          {cadence.intervalHours && validTime && <p className="text-qn-muted">
+            {t('当天运行 {times}。上次预热的五小时窗口还没重置时，会顺延或跳过。', { times: dayTimesText(cadence) })}
+          </p>}
+        </div>}
         <label className="block space-y-1">
           <span>{t('时区')} <span aria-hidden="true">*</span></span>
           <input className="qn-input w-full" required maxLength={100} value={cadence.timeZone} placeholder="Asia/Shanghai"
@@ -333,24 +351,14 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         {preview.length > 0 && <p className="text-ui-sm text-qn-muted">
           {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
         </p>}
-      </Section>
-      {redeemable && <Section title={t('重置卡')}>
-        <div className="space-y-1">
-          <Checkbox checked={redeemExpiring}
-            onChange={(checked) => { setRedeemExpiring(checked); setResetCreditAcknowledged(false) }}>
-            {t('重置卡过期前自动使用')}
-          </Checkbox>
-          <p className="text-qn-muted">
-            {t('每张 Codex 重置卡过期前 1 分钟，目标机会自动用掉它来重置额度；当时没有需要重置的额度则不使用。仅在任务启用且目标机运行时生效。')}
-          </p>
-        </div>
-        {redeemExpiring && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
+      </Section>}
+      <div className="space-y-3 border-t border-qn-border pt-4">
+        {resetCredit && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
           {t('我确认目标机可以在无人值守时动用我账号里的重置卡')}
         </Checkbox>}
-      </Section>}
-      <div className="border-t border-qn-border pt-4">
         <Checkbox checked={enabled} onChange={setEnabled}>
-          {warmup ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')}
+          {resetCredit ? t('启用后，目标机将在重置卡过期前自动使用')
+            : kind === 'warmup' ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')}
         </Checkbox>
       </div>
     </form>

@@ -161,7 +161,18 @@ export default {
   '请确认在重置卡过期前自动使用': 'Confirm that reset credits may be used automatically before they expire.',
   '运行内容': 'What to run',
   '时间安排': 'Schedule',
-  '重置卡过期前自动使用': 'Use reset credits automatically before they expire',
+  '使用重置卡': 'Use reset credits',
+  '当天重复': 'Repeat during the day',
+  '只运行一次': 'Run once',
+  '每 {hours} 小时一次': 'Every {hours} hours',
+  '当天运行 {times}。上次预热的五小时窗口还没重置时，会顺延或跳过。':
+    'Runs at {times}. A run is delayed or skipped while the five-hour window from the last warm-up has not reset.',
+  '不用设置运行时间，目标机按重置卡的过期时间处理。': 'No run time needed: the host acts when a reset credit is about to expire.',
+  '重置卡属于目标机上的 Codex 账号，项目只用来确定目标机和归类任务。':
+    'Reset credits belong to the Codex account on the host. The project only picks the host and groups the task.',
+  '启用后，目标机将在重置卡过期前自动使用': 'When enabled, the host uses reset credits before they expire',
+  '暂未读到重置卡': 'reset credits not read yet',
+  '使用重置卡的任务不能立即运行': 'Reset credit tasks cannot be run on demand.',
   '每张 Codex 重置卡过期前 1 分钟，目标机会自动用掉它来重置额度；当时没有需要重置的额度则不使用。仅在任务启用且目标机运行时生效。':
     'One minute before a Codex reset credit expires, the host uses it to reset your limits. It is left unused if there is nothing to reset. Works only while this task is enabled and the host is running.',
   '我确认目标机可以在无人值守时动用我账号里的重置卡': 'I confirm the host may spend reset credits from my account while unattended',

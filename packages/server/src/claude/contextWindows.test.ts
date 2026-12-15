@@ -2,11 +2,43 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ContextWindowStore, defaultModelWindow, modelKey, parseContextWindowRecord, resultModelWindow } from './contextWindows'
+import { ContextWindowStore, defaultAutoCompactWindow, defaultModelWindow, inferAutoCompactWindow, modelKey, parseContextWindowRecord, resultModelWindow } from './contextWindows'
 
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+describe('Claude 自动压缩窗口', () => {
+  it('从状态栏百分比反推，算回的百分比与 CLI 一致', () => {
+    expect(inferAutoCompactWindow(265_200, 66, 1_000_000)).toBe(400_000)
+    expect(inferAutoCompactWindow(265_200, 27, 1_000_000)).toBe(1_000_000)
+    for (const window of [200_000, 400_000, 455_000, 500_000, 1_000_000]) {
+      let inferred: number | undefined
+      for (let tokens = 20_000; tokens < window * 0.99; tokens += 7_777) {
+        const percent = Math.round(tokens / window * 100)
+        inferred = inferAutoCompactWindow(tokens, percent, 1_000_000, inferred) ?? undefined
+        expect(Math.round(tokens / inferred! * 100)).toBe(percent)
+      }
+      expect(inferred).toBe(window)
+    }
+  })
+
+  it('沿用仍然相符的上次结果，0% 和封顶值不反推', () => {
+    expect(inferAutoCompactWindow(20_000, 4, 1_000_000)).toBe(500_000)
+    expect(inferAutoCompactWindow(20_000, 4, 1_000_000, 455_000)).toBe(455_000)
+    expect(inferAutoCompactWindow(1_000, 0, 1_000_000)).toBeNull()
+    expect(inferAutoCompactWindow(500_000, 100, 1_000_000)).toBeNull()
+  })
+
+  it('没有读数时只对默认 400K 的 1M 模型估算，已超过时不猜', () => {
+    expect(defaultAutoCompactWindow('claude-opus-5-5', 1_000_000, 265_200)).toBe(400_000)
+    expect(defaultAutoCompactWindow('claude-haiku-5-5-20261001', 1_000_000, 1)).toBe(400_000)
+    expect(defaultAutoCompactWindow('claude-opus-5-5', 1_000_000, 400_001)).toBeUndefined()
+    expect(defaultAutoCompactWindow('claude-sonnet-4-6', 1_000_000, 1)).toBeUndefined()
+    expect(defaultAutoCompactWindow('claude-sonnet-5', 200_000, 1)).toBeUndefined()
+    expect(defaultAutoCompactWindow('custom', null, 1)).toBeUndefined()
+  })
 })
 
 describe('Claude 上下文窗口记录', () => {

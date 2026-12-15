@@ -975,6 +975,9 @@ export function createTerminalChat(
       }
       let tokenUsage = state.tokenUsage
       if (page.reset || (!earlier && (!after || page.tokenUsage !== undefined))) tokenUsage = page.tokenUsage
+      const limits = page.contextLimits
+      if (limits && tokenUsage && (tokenUsage.autoCompactWindow !== limits.autoCompactWindow ||
+        tokenUsage.modelContextWindow !== limits.modelContextWindow)) tokenUsage = { ...tokenUsage, ...limits }
       let items = state.items
       let subagents = state.subagents
       let backgroundTasks = state.backgroundTasks

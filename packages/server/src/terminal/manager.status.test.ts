@@ -518,6 +518,31 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  it.each([['2.1.333', undefined], ['2.1.347', 400_000]])('CLI %s 按版本估算自动压缩窗口，状态栏读数优先', async (version, fallback) => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager } = hookManager({ sessionId, version })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-context-'))
+    try {
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), makeCtx(1).ctx)
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      await writeFile(path.join(project, sessionId + '.jsonl'), JSON.stringify({ uuid: 'a', type: 'assistant', sessionId,
+        message: { model: 'claude-opus-5-5', content: 'ok', usage: { input_tokens: 265_200, output_tokens: 10 } } }) + '\n')
+      const page = await manager.chatRead({ termId, sessionId })
+      expect(page.tokenUsage?.autoCompactWindow).toBe(fallback)
+      expect(page.contextLimits).toBeUndefined()
+      const reading = { inputTokens: 265_200, usedPercent: 53, contextWindowSize: 1_000_000 }
+      manager.ingestStatusLine({ ...reading, sessionId: '79f01ea0-0ec4-416c-8692-803ff6c76c93' })
+      expect((await manager.chatRead({ termId, sessionId, after: page.after })).contextLimits).toBeUndefined()
+      manager.ingestStatusLine({ ...reading, sessionId })
+      expect((await manager.chatRead({ termId, sessionId, after: page.after })).contextLimits)
+        .toEqual({ modelContextWindow: 1_000_000, autoCompactWindow: 500_000 })
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('主记录和子目录变化均唤醒原订阅，补读沿用游标，脱离和换绑停止通知', async () => {
     vi.useRealTimers()
     const dir = await mkdtemp(path.join(tmpdir(), 'qn-watch-'))

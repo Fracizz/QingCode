@@ -90,7 +90,7 @@ export function ContextUsageDetails({ thread, agent, terminal }: UsageSource) {
             <div className={cn('h-full rounded-full', percent >= 90 ? 'bg-qn-danger' : percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent')}
               style={{ width: `${percent}%` }} />
           </div>
-          <dl className="grid grid-cols-3 gap-2 rounded-lg bg-qn-inset px-2.5 py-1.5" aria-label="Tokens">
+          <dl className={cn('grid gap-2 rounded-lg bg-qn-inset px-2.5 py-1.5', overview.stats.length > 3 ? 'grid-cols-2' : 'grid-cols-3')} aria-label="Tokens">
             {overview.stats.map(({ label, count }) => (
               <div key={label} className="min-w-0">
                 <dt className="text-ui-xs text-qn-muted">{label}</dt>

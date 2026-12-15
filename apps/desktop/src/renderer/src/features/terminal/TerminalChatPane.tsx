@@ -112,6 +112,9 @@ type Props = {
   onLaunchSettled?: () => void
 }
 
+/** 已填入输入框的预填内容。侧聊收起再展开、切走再回来都会重新挂载，不能据组件内状态判断，否则已发送的内容会再次出现。 */
+const appliedSeeds = new WeakSet<TerminalSideSeed>()
+
 export function TerminalChatPane({
   agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, subscribeScreen, onShowTerminal,
   onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, compact = false, toolsHost, launch, onLaunchSettled,
@@ -159,11 +162,12 @@ export function TerminalChatPane({
     else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
   const { text, attachments, annotations = [] } = draft
-  const seeded = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (!seed || seeded.current === seed.id) return
-    seeded.current = seed.id
-    setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, seed.text) }))
+    if (!seed || appliedSeeds.has(seed)) return
+    appliedSeeds.add(seed)
+    // 引用后的空行要保留，否则接着输入的问题会并进引用行。
+    const gap = seed.text.endsWith('\n\n') ? '\n\n' : ''
+    setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, seed.text) + gap }))
     textarea.current?.focus()
     // setDraft 每次渲染重建，只按新的 id 触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps

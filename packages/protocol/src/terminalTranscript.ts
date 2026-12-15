@@ -93,6 +93,8 @@ export type TerminalTranscriptPage = {
   tokenUsage?: {
     last: { totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number }
     modelContextWindow: number | null
+    /** CLI 触发自动压缩的窗口，占用百分比以它为准。缺省时按模型窗口计算。 */
+    autoCompactWindow?: number
     estimated: true
   } | null
   /** 增量页中的唯一入队正文摘要。多条或无法识别时为 null，不进入聊天记录。 */

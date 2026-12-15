@@ -1744,6 +1744,111 @@ it('终端聊天长记录按主聊窗口翻页，阅读旧页时可定位到最�
   }
 })
 
+it('侧聊预填的引用只填一次，收起再展开不重复，发送后不再出现', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  let root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'side-seed', cwd: '/work', shell: '/bin/sh', args: [], pid: 7,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: true,
+    error: null, notice: null,
+  }
+  const send = vi.fn().mockResolvedValue(true)
+  chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), send, dispose: vi.fn() }))
+  const seed = { id: 1, text: '> 引用\n\n' }
+  const render = (next: typeof seed) => act(() => root.render(<TooltipProvider>
+    <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={next}
+      visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
+  </TooltipProvider>))
+  const reopen = async (next = seed) => {
+    await act(() => root.unmount())
+    root = createRoot(host)
+    await render(next)
+  }
+  const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+  try {
+    await render(seed)
+    // 引用后留出空行，接着输入的问题不会并进引用。
+    expect(input().value).toBe('> 引用\n\n')
+    await reopen()
+    expect(input().value).toBe('> 引用\n\n')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '> 引用\n\n问题')
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label^="发送"]')!.click() })
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0]![0]).toBe('> 引用\n\n问题')
+    expect(input().value).toBe('')
+    await reopen()
+    expect(input().value).toBe('')
+    // 再次引用同一段是新的请求，照常填入。
+    await reopen({ id: 2, text: seed.text })
+    expect(input().value).toBe('> 引用\n\n')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    chat.create.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('刚发出就停止、原文退回终端输入框时，仍可编辑这条消息重发', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'history-restored', cwd: '/work', shell: '/bin/sh', args: [], pid: 6,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  // CLI 不写中断记录，只把原文放回输入框，所以没有 interruptedUserId，也不能直接写入。
+  const state: TerminalChatState = {
+    items: [{ kind: 'user', id: 'u', text: '原始问题' }], rewindPicker: true,
+    history: { hasUser: true, editable: new Set(['u']) },
+    loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: false,
+    error: null, notice: null,
+  }
+  const send = vi.fn().mockResolvedValue(true)
+  let push!: (next: TerminalChatState) => void
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => {
+    push = receive
+    return { start: () => receive(state), send, dispose: vi.fn() }
+  })
+  const button = (label: string) => [...host.querySelectorAll('button')]
+    .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} onHandleHere={vi.fn()} />
+    </TooltipProvider>))
+    // 目标不支持暂存时无法越过终端里的草稿。
+    expect(button('编辑消息')).toBeUndefined()
+    await act(() => push({ ...state, canStashPrompt: true }))
+    // 回退菜单要求空输入框，此时不提供。
+    expect(button('打开回退菜单')).toBeUndefined()
+    await act(() => button('编辑消息')!.click())
+    const field = host.querySelector<HTMLTextAreaElement>('[aria-label="编辑已发送的消息"]')!
+    expect(field.value).toBe('原始问题')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '原始问题 只读分析')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => button('重新发送')!.click())
+    expect(send).toHaveBeenCalledExactlyOnceWith('原始问题 只读分析', undefined, expect.any(Function))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 CLI 回退菜单', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

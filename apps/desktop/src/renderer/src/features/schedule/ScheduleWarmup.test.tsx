@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('按任务类型收起无关设置，只有 Codex 预热任务能在重置卡过期前自动使用且需要再次确认', async () => {
+it('按任务类型收起无关设置，使用重置卡是独立类型，不需要时间安排但需要再次确认', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -67,7 +67,6 @@ it('按任务类型收起无关设置，只有 Codex 预热任务能在重置卡
 
     // pi 没有额度窗口：切到预热时换成支持的 Agent，列表里也不再出现 pi。
     await choose('Agent', 'Pi')
-    expect(checkbox('重置卡过期前自动使用')).toBeUndefined()
     await act(() => kindButton('额度预热').click())
     expect(trigger('Agent')!.textContent).toContain('Codex')
     await act(() => trigger('Agent')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
@@ -87,12 +86,20 @@ it('按任务类型收起无关设置，只有 Codex 预热任务能在重置卡
     expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
       kind: 'warmup', prompt: SCHEDULE_WARMUP_PROMPT, threadId: null, skills: [], model: null, effort: null,
     }))
-    expect(onSave).toHaveBeenLastCalledWith(project, expect.not.objectContaining({ redeemExpiringResetCredit: true }))
+    expect(dialog().textContent).toContain('时间安排')
+    // 新建预热默认每 5 小时一次，也可改回当天只运行一次。
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({ cadence: expect.objectContaining({ intervalHours: 5 }) }))
+    expect(dialog().textContent).toContain('当天运行 09:00 · 14:00 · 19:00')
+    expect(checkbox('动用我账号里的重置卡')).toBeUndefined()
 
     await act(async () => root.render(<TooltipProvider>
       <ScheduleEditor key="warmup" projects={[project]} initialProject={project} task={task({ kind: 'warmup' })} onClose={() => {}} onSave={onSave} />
     </TooltipProvider>))
-    await act(() => checkbox('重置卡过期前自动使用')!.click())
+    // 已有的单次预热任务不会被改成按间隔运行。
+    expect(trigger('当天重复')!.textContent).toContain('只运行一次')
+    await act(() => kindButton('使用重置卡').click())
+    expect(dialog().textContent).not.toContain('时间安排')
+    expect(dialog().querySelector('textarea')).toBeNull()
     save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     expect(save.disabled).toBe(true)
     expect(dialog().querySelector('[role="status"]')!.textContent).toContain('请确认在重置卡过期前自动使用')
@@ -100,20 +107,21 @@ it('按任务类型收起无关设置，只有 Codex 预热任务能在重置卡
     expect(save.disabled).toBe(false)
     await act(async () => { save.click() })
     expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
-      kind: 'warmup', redeemExpiringResetCredit: true, resetCreditAcknowledged: true,
+      kind: 'resetCredit', agent: 'codex', prompt: '', resetCreditAcknowledged: true,
     }))
+    expect(onSave).toHaveBeenLastCalledWith(project, expect.not.objectContaining({ cadence: expect.anything() }))
 
     await act(async () => root.render(<TooltipProvider>
       <ScheduleEditor key="prompt" projects={[project]} initialProject={project} task={task()} onClose={() => {}} onSave={onSave} />
     </TooltipProvider>))
     await enterPrompt()
-    expect(dialog().textContent).not.toContain('重置卡')
+    expect(checkbox('动用我账号里的重置卡')).toBeUndefined()
     save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
     expect(save.disabled).toBe(false)
 
     await act(async () => { save.click() })
     expect(onSave).toHaveBeenLastCalledWith(project, expect.objectContaining({
-      kind: 'prompt', prompt: '检查进展',
+      kind: 'prompt', prompt: '检查进展', cadence: expect.not.objectContaining({ intervalHours: expect.anything() }),
     }))
   } finally {
     await act(() => root.unmount())
@@ -123,7 +131,7 @@ it('按任务类型收起无关设置，只有 Codex 预热任务能在重置卡
   }
 })
 
-it('卡片标出预热类型与读到的窗口，以及过期前自动用卡', async () => {
+it('卡片标出预热类型与读到的窗口，重置卡任务显示过期时间且不能立即运行', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const warmupRun: ScheduleRun = {
     id: 'r', agent: 'codex', scheduledAt: 1, startedAt: 1, finishedAt: 2, status: 'succeeded', kind: 'warmup',
@@ -137,14 +145,21 @@ it('卡片标出预热类型与读到的窗口，以及过期前自动用卡', a
   try {
     await act(async () => {
       root.render(<TooltipProvider><ScheduleTaskList targetId="local" busy={false} projectOf={() => project} onChanged={() => {}}
-        tasks={[task({ kind: 'warmup', lastRun: warmupRun }), task({
-          id: 'b', kind: 'warmup', redeemExpiringResetCredit: true, resetCreditExpiresAt: Date.parse('2026-12-20T06:00:00Z'),
+        tasks={[task({
+          kind: 'warmup', lastRun: warmupRun, cadence: { frequency: 'daily', time: '06:30', timeZone: 'UTC', intervalHours: 6 },
+        }), task({
+          id: 'b', kind: 'resetCredit', cadence: undefined, resetCreditExpiresAt: Date.parse('2026-12-20T06:00:00Z'),
         })]} /></TooltipProvider>)
     })
     const [card, redeemCard] = [...host.querySelectorAll('article')] as [HTMLElement, HTMLElement]
     expect(card.textContent).toContain('额度预热')
     expect(card.textContent).not.toContain('重置卡')
-    expect(redeemCard.textContent).toContain('重置卡过期前自动使用 · 最近一张将于')
+    expect(card.textContent).toContain('立即运行')
+    expect(redeemCard.textContent).toContain('使用重置卡')
+    expect(redeemCard.textContent).toContain('最近一张将于')
+    expect(redeemCard.textContent).not.toContain('已暂停')
+    expect(redeemCard.textContent).not.toContain('立即运行')
+    expect(card.textContent).toContain('每 6 小时一次 · 06:30 · 12:30 · 18:30')
     expect(card.textContent).toContain('5 小时 剩余 97%')
     expect(card.textContent).toContain('每周 剩余 59%')
     // 预热固定用临时对话与默认档位，卡片不再重复这两项。

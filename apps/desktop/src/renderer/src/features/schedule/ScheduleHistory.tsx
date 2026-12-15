@@ -77,7 +77,7 @@ export function HistoryDialog({ targetId, project, task, close }: {
           <p className="text-qn-text">{statuses[run.status]}</p>
           <p className="wrap-anywhere text-qn-muted">
             {formatTime(run.startedAt ?? run.scheduledAt ?? run.finishedAt!)} · {AGENTS[run.agent]}
-            {run.kind === 'warmup' && <> · {kindLabels.warmup}</>}
+            {run.kind && run.kind !== 'prompt' && <> · {kindLabels[run.kind]}</>}
             {run.reason && <> · {reasons[run.reason]}</>}
           </p>
           {run.warmup && <p className="wrap-anywhere text-qn-muted">{warmupText(run.warmup)}</p>}

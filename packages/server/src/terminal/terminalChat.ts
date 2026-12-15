@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
-import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
+import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
+import { inferAutoCompactWindow } from '../claude/contextWindows'
+import type { StatusLineContext } from '../claude/statusLine'
 import { isClaudeSessionId } from '../claude/transcriptPath'
 import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -121,6 +123,7 @@ export class ClaudeTerminalChat {
   /** 最近一次真正写出回车的发送 ID。 */
   private written?: string
   private transcript?: { sessionId: string; path: string }
+  private limits?: { sessionId: string; modelContextWindow: number; autoCompactWindow: number }
   private tail = ''
   /**
    * 启动阶段识别到的档位。CLI 只在启动时于输入框旁短暂画出档位，随后可能被额度等提示占位，客户端晚到、
@@ -149,6 +152,21 @@ export class ClaudeTerminalChat {
   /** 尚无上报模型时给客户端的启动参数占位。 */
   get launchModelHint(): string | undefined {
     return this.model ? undefined : this.launchModel
+  }
+
+  /** 记下状态栏报告的窗口，返回是否有变化。读数不足以反推时保留上次结果。 */
+  updateContextLimits({ sessionId, inputTokens, usedPercent, contextWindowSize }: StatusLineContext): boolean {
+    const current = this.limits?.sessionId === sessionId && this.limits.modelContextWindow === contextWindowSize ? this.limits : undefined
+    const autoCompactWindow = inferAutoCompactWindow(inputTokens, usedPercent, contextWindowSize, current?.autoCompactWindow)
+    if (autoCompactWindow === null || autoCompactWindow === current?.autoCompactWindow) return false
+    this.limits = { sessionId, modelContextWindow: contextWindowSize, autoCompactWindow }
+    return true
+  }
+
+  contextLimits(sessionId: string): TerminalChatReadResult['contextLimits'] {
+    if (this.limits?.sessionId !== sessionId) return
+    const { modelContextWindow, autoCompactWindow } = this.limits
+    return { modelContextWindow, autoCompactWindow }
   }
 
   /** 主会话 Hook 上报的会话文件，只对同一会话有效。 */

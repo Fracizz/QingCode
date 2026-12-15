@@ -12,7 +12,7 @@ import { unwrapPasted } from './injected'
 import { promptDigest, TERMINAL_TEXT_LIMIT } from './terminalPromptDigest'
 import { isLocalSlashCommand, parseLocalCommand } from './localCommand'
 import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
-import { defaultModelWindow } from './contextWindows'
+import { defaultAutoCompactWindow, defaultModelWindow } from './contextWindows'
 import { tokenBreakdown } from './tokenUsage'
 import { readSubagents } from './terminalSubagentFiles'
 
@@ -421,7 +421,9 @@ function contextReading(row: JsonRecord): TerminalTranscriptPage['tokenUsage'] {
   }
   const last = tokenBreakdown(usage)
   if (!Number.isSafeInteger(last.totalTokens) || last.totalTokens <= 0) return
-  return { last, modelContextWindow: defaultModelWindow(model, last.totalTokens), estimated: true }
+  const modelContextWindow = defaultModelWindow(model, last.totalTokens)
+  const autoCompactWindow = defaultAutoCompactWindow(model, modelContextWindow, last.totalTokens)
+  return { last, modelContextWindow, ...(autoCompactWindow ? { autoCompactWindow } : {}), estimated: true }
 }
 
 function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean, includeImages: boolean): TerminalTranscriptEntry[] {

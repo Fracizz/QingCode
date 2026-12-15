@@ -56,6 +56,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 分支自己的记录写出前，临时返回创建分支时继承的历史。 */
   inheritedHistory?: true
   chatEvents?: true
+  /** CLI 状态栏报告的本会话窗口，优先于 tokenUsage 里按模型估算的值。未转发状态栏时缺省。 */
+  contextLimits?: { modelContextWindow: number; autoCompactWindow: number }
   status?: TermAgentStatus
   /** 主会话最近上报的模型。未返回时不能据默认项推断。 */
   model?: string

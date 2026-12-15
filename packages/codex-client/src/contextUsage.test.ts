@@ -9,6 +9,17 @@ describe('上下文占用', () => {
     expect(contextUsage({ modelContextWindow: 100, last: { totalTokens: 500 } })?.percent).toBe(100)
   })
 
+  it('有自动压缩窗口时与 CLI 状态栏一致，只计输入 token', () => {
+    const reading = { last: { totalTokens: 271_000, inputTokens: 265_200 }, modelContextWindow: 1_000_000, autoCompactWindow: 400_000 }
+    expect(contextUsage(reading)).toEqual({ percent: 66, used: 265_200, window: 400_000, modelWindow: 1_000_000 })
+    expect(contextUsageDetails(reading, 'claude').overview?.stats).toEqual([
+      { label: '已用', count: 265_200 }, { label: '剩余', count: 134_800 },
+      { label: '自动压缩窗口', count: 400_000 }, { label: '模型完整窗口', count: 1_000_000 },
+    ])
+    expect(contextUsageDetails({ ...reading, autoCompactWindow: 1_000_000 }, 'claude').overview?.stats.at(-1))
+      .toEqual({ label: '窗口上限', count: 1_000_000 })
+  })
+
   it('缺少完整用量时不显示占用', () => {
     expect(contextUsage({ modelContextWindow: null, last: { totalTokens: 0 } })).toBeNull()
     expect(contextUsage({ modelContextWindow: 100, last: {} })).toBeNull()
