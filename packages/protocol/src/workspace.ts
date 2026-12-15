@@ -361,7 +361,12 @@ export type TermInfo = {
   prewarmed?: true
   /** Agent 在 CLI 里切换后的当前目录（如 Claude 的 /cd），与 cwd 不同时才有；客户端据此解析输出里的相对路径。变化经 evt term.activity 推送 */
   agentCwd?: string
+  /** Claude 终端聊天的共享队列摘要：有待发消息时才有。客户端据此在聊天隐藏或卸载时仍可代发，变化经 evt term.activity 推送 */
+  chatQueue?: TermChatQueueSummary
 }
+
+/** 当前会话的待发队列。scheduled 表示已绑定原轮、原轮正常结束后可自动发送；暂停或待核对时为 false。 */
+export type TermChatQueueSummary = { sessionId: string; items: number; scheduled: boolean }
 
 /* 对话列表发现终端时只传关联与展示字段，不下发启动参数、进程信息或终端输出里的地址。 */
 export type TerminalThreadInfo = Pick<TermInfo, 'termId' | 'agent' | 'cwd' | 'startedAt' | 'alive' | 'exit' | 'busy' | 'status' | 'terminalChat'>
@@ -425,6 +430,8 @@ export type TermActivityEvt = {
   agent?: TermAgentInfo
   /** Agent 当前目录变化时附带（回到启动目录时为启动目录） */
   agentCwd?: string
+  /** 同 TermInfo.chatQueue；新版服务每次活动都带上当前摘要，缺省表示没有待发消息 */
+  chatQueue?: TermChatQueueSummary
 }
 /** evt `term.url`：终端输出里新出现的本地服务地址，发送范围同 term.activity；url 保留原始 host（0.0.0.0 由客户端换成 localhost），host 为 URL 形式（IPv6 带方括号） */
 export type TermUrlEvt = { termId: string; url: string; host: string; port: number }

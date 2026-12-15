@@ -128,7 +128,7 @@ it.each([
   refreshThreads.mockClear()
   await act(() => pull(host.querySelector(`main[aria-label="${label}"]`)!))
   if (page === 'threads') {
-    expect(refreshThreads).toHaveBeenCalledOnce()
+    expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ untilFirstPage: true })
     expect(loadProjects).not.toHaveBeenCalled()
   } else if (page === 'connections') {
     expect(host.querySelector('.qn-connection-card > .qn-dot:last-child')).not.toBeNull()

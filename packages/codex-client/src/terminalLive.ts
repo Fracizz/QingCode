@@ -15,7 +15,8 @@ export function matchesPromptBody(visible: string, text: string): boolean {
   // CLI 软折行不裁空格：断点处的连续空格可能留在上一行末（读屏时被裁掉）、独占一行，或折到下一行行首。
   // slack 记录已在断点吸收、仍可对应下一行行首空格的数量。
   let slack = 0
-  const rows = visible.split('\n')
+  // ConPTY 可能用空格把折行前的一行补满，读屏保留这些显式空格。行尾空格一律按断点处理。
+  const rows = visible.split('\n').map((row) => row.replace(/ +$/u, ''))
   for (const [index, row] of rows.entries()) {
     let body = row
     if (index > 0) {

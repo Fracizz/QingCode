@@ -71,7 +71,8 @@ export function ThreadsPage() {
         }
       />
       <PullToRefresh className="qn-body qn-scroll" label={t('项目对话')}
-        disabled={!desktopId || !!needsRepair || (connected && loading)} connection="reuse" onRefresh={refreshThreads}>
+        disabled={!desktopId || !!needsRepair || (connected && loading)} connection="reuse"
+        onRefresh={() => refreshThreads({ untilFirstPage: true })}>
         {threadsError ? (
           <Note message={threadsError} tone="error" actionLabel={t('重试')} onAction={() => void refreshThreads()} />
         ) : (

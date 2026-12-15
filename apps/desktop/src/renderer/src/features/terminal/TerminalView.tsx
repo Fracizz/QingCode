@@ -24,6 +24,7 @@ import { TerminalChatPane, type TerminalChatHeader } from './TerminalChatPane'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { resolveTerminalGpuAcceleration } from './terminalGpu'
 import { initialTerminalStatus, mountTerminalSession, type LargePasteChoice } from './terminalSession'
+import { registerTerminalScreen } from './terminalQueueRunner'
 import { TerminalComposer, type ComposerSeed } from './TerminalComposer'
 import { TerminalShortcutBar, TerminalShortcutBarExpand } from './TerminalShortcutBar'
 import { terminalKeyForEvent, useTerminalShortcutBar } from './terminalShortcutBarState'
@@ -262,7 +263,10 @@ export default function TerminalView({
       onScreenParsed: () => screenParsed.current?.(),
     })
     session.current = mounted
+    // 聊天面板卸载后，排队消息的后台代发借用这块已接回的画面，不在同一连接上重复接回。
+    const release = registerTerminalScreen(targetId, termId, { screen: readChatScreen, screenSeq, subscribeScreen })
     return () => {
+      release()
       session.current = null
       mounted.dispose()
     }

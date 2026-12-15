@@ -2,7 +2,6 @@ import { t, type TerminalChatState } from '@qn/codex-client'
 import { SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { LoadingIcon } from '../../components/LoadingIcon'
-import { TurnElapsed } from '../../components/TurnElapsed'
 import { TerminalDecision } from './TerminalDecision'
 import './terminalLive.css'
 
@@ -30,31 +29,26 @@ export function TerminalHistoryLoading() {
 }
 
 // 按本端连续等待的时间提示，避免用远端时间戳或历史消息的时间推断卡住。
-function WaitingForReply({ onTerminal, startedAtMs, children }: { onTerminal: () => void; startedAtMs?: number; children?: ReactNode }) {
+function WaitingForReply({ onTerminal, children }: { onTerminal: () => void; children?: ReactNode }) {
   const [quiet, setQuiet] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setQuiet(true), 60_000)
     return () => clearTimeout(timer)
   }, [])
   if (!quiet) return children
-  return <>
-    <div className="qn-terminal-live-title">
-      <span role="status">{t('已等待 1 分钟，聊天中尚未显示回复')}</span>
-      <button type="button" onClick={onTerminal}><SquareTerminal size={15} aria-hidden />{t('前往终端')}</button>
-    </div>
-    <TurnElapsed startedAtMs={startedAtMs} />
-  </>
+  return <div className="qn-terminal-live-title">
+    <span role="status">{t('已等待 1 分钟，聊天中尚未显示回复')}</span>
+    <button type="button" onClick={onTerminal}><SquareTerminal size={15} aria-hidden />{t('前往终端')}</button>
+  </div>
 }
 
 /** 两端共享的瞬时内容，不写入会话历史，也不参与搜索。 */
-export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile, startedAtMs, children }: {
+export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile, children }: {
   state: TerminalChatState | null
   onCloseSide?: () => void
   onRespond?: (value: string) => void
   onTerminal: () => void
   mobile?: boolean
-  /** 本轮开始工作的时刻；进度行没出现的分支由这里补一行用时。 */
-  startedAtMs?: number
   children?: ReactNode
 }) {
   if (!state) return null
@@ -81,18 +75,15 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
   if (!preview || state.items.findLast((item) => item.kind !== 'reasoning')?.kind !== 'user') {
     const last = state.items.at(-1)
     return last?.kind === 'user' && !state.error && !state.notice
-      ? <WaitingForReply key={last.id} onTerminal={onTerminal} startedAtMs={startedAtMs}>{children}</WaitingForReply>
+      ? <WaitingForReply key={last.id} onTerminal={onTerminal}>{children}</WaitingForReply>
       : children
   }
   // PTY 里是已经排版的可见字符，沿用聊天正文的样式与流式指示，等转录到达再渲染 Markdown。
-  return <>
-    <section aria-label={t('回复预览')}
-      className={`qn-markdown qn-streaming whitespace-pre-wrap break-words ${mobile ? 'text-sm'
-        : 'font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose'}`}>
-      <p>{preview}</p>
-    </section>
-    <TurnElapsed startedAtMs={startedAtMs} />
-  </>
+  return <section aria-label={t('回复预览')}
+    className={`qn-markdown qn-streaming whitespace-pre-wrap break-words ${mobile ? 'text-sm'
+      : 'font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose'}`}>
+    <p>{preview}</p>
+  </section>
 }
 
 export function TerminalDeliveryStatus({ state }: { state: TerminalChatState | null }) {

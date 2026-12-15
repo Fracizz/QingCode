@@ -29,8 +29,6 @@ type ChatTranscriptProps = {
   continueTurn: () => Promise<void>
   interrupted: boolean
   progress: string | null
-  /** 本轮计时起点，进度行据此显示已用时。 */
-  progressStartedAtMs?: number
   submittingId?: string
   onCancelSubmit?: () => void
   turnError: string | undefined
@@ -44,7 +42,7 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, interrupted, progress, progressStartedAtMs, submittingId, onCancelSubmit, turnError, retry, requestsOffline,
+  currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, retry, requestsOffline,
   replyOffline, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
@@ -89,7 +87,7 @@ export function ChatTranscript({
             if (reply) void send(reply, [], false, 'steer', { keepDraft: true })
           }} />
       }} />
-    {progress && <ReplyProgress text={progress} startedAtMs={progressStartedAtMs} />}
+    {progress && <ReplyProgress text={progress} />}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
     {(turnError || retry) && <TurnErrorCard key={`error:${chatKey}`} message={turnError} retrying={view?.status === 'running'} retry={retry} />}

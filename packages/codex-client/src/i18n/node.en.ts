@@ -341,6 +341,9 @@ export default {
     "Enable the mobile terminal in the computer's mobile connection settings",
   '手机终端授权已变化，请重试': 'Mobile terminal authorization has changed. Retry',
   '终端不属于当前设备或项目': 'The terminal does not belong to this device or project',
+  '只有新建 Claude 会话可以指定模型': 'Only a new Claude session can specify a model',
+  '模型 ID 无效': 'Invalid model ID',
+  '思考强度无效': 'Invalid reasoning effort',
   '未知手机终端操作': 'Unknown mobile terminal operation',
 
   // 桌面主进程（原生对话框、托盘与下载）

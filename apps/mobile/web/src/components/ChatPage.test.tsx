@@ -1098,8 +1098,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message'], observedStartAtMs: Date.now() - 60_000,
         startedAtMs: null, durationMs: null }] })
     })
-    // 进度行后面接本轮已用时。
-    expect(progress()).toMatch(/^已等待 1 分钟，尚未收到 Codex 输出 · 1m \d+s$/u)
+    expect(progress()).toBe('已等待 1 分钟，尚未收到 Codex 输出')
     await act(() => setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message', 'reply'],
       observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null }] }))
     expect(progress()).not.toContain('尚未收到 Codex 输出')

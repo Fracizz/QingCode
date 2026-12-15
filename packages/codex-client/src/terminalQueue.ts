@@ -34,6 +34,12 @@ export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' 
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)
 
+/** 正在投递的消息不在队列里显示。领取期间各项操作都被锁定，显示序号与内部序号不一致不影响操作。 */
+function visibleQueue(items: TerminalQueueItem[], hidden?: number | 'all') {
+  const rows = hidden === 'all' ? [] : hidden === undefined ? items : items.filter((_, i) => i !== hidden)
+  return { queued: rows.map((item) => item.text), queueItems: rows }
+}
+
 // 支持共享轮次的目标保存发送安排，可见客户端核对原轮后按版本领取。
 export class ChatQueue {
   private snapshot?: TerminalQueueSnapshot
@@ -63,6 +69,8 @@ export class ChatQueue {
 
   get busy() { return this.pending || !!this.snapshot?.busy }
   get scheduledTurn() { return this.turn ?? this.suspended }
+  /** 有已绑定原轮的待发消息，或正在领取：后台代发据此决定是否继续回读。 */
+  get waiting() { return this.pending || (!!this.scheduledTurn && !!this.items.length) }
   get version() { return this.snapshot?.version ?? String(this.serial) }
   get unverified() { return !!this.hold || this.suspect || !!this.snapshot?.unverified }
   // 旧服务只能完成整队。只有队列恰好一条时可沿用原领取。
@@ -112,7 +120,9 @@ export class ChatQueue {
     this.turn = items.length && !this.unverified ? turn : undefined
     this.suspended = undefined
     this.serial++
-    this.update({ queued: items.map((item) => item.text), queueItems: items, queueVersion: this.version,
+    // 待核对时仍要显示原消息，供用户删除或修改。
+    const claimed = snapshot?.busy && !this.hold ? snapshot.claimed : undefined
+    this.update({ ...visibleQueue(items, claimed), queueVersion: this.version,
       queuePaused: !!items.length && !this.turn && !this.suspended, queueBusy: this.busy, queueUnverified: this.unverified && !!items.length,
       queueItemDelivery: this.canDeliverItem,
       queueError: undefined })
@@ -203,7 +213,9 @@ export class ChatQueue {
     const { images, text } = queueMessage(index === undefined ? batch : [batch[index]!])
     const remaining = index === undefined ? [] : batch.filter((_, i) => i !== index)
     this.pending = true
-    this.update({ queueBusy: true })
+    // 自动发送时正文已显示为待发送气泡，队列里先隐藏，避免同一条既显示已发又显示排队。
+    // 引导和插入在原行按钮上显示进度，保留原行。
+    this.update({ queueBusy: true, ...(mode ? {} : visibleQueue(batch, index ?? 'all')) })
     let attempted = false
     let received = false
     let late: (() => void) | undefined

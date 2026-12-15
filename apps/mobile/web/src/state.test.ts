@@ -123,7 +123,7 @@ describe('parseConnections', () => {
 })
 
 describe('toThreadSummaries / formatTime', () => {
-  it('按创建时间倒序（缺失时退回更新时间），兼容秒级时间戳', () => {
+  it('按更新时间倒序（与电脑侧栏一致），兼容秒级时间戳', () => {
     const summaries = toThreadSummaries({
       data: [
         { id: 'old', preview: '第一行\n第二行', cwd: '/a', updatedAt: 1_600_000_000 },
@@ -134,15 +134,15 @@ describe('toThreadSummaries / formatTime', () => {
     })
     expect(summaries.map((item) => item.id)).toEqual(['new', 'old', 'opened'])
     expect(summaries[1]?.title).toBe('第一行')
-    // 有创建时间时按创建时间排序，最近活动时间不影响顺序。
+    // 有创建时间时仍按更新时间排序，创建时间只用于展示。
     const created = toThreadSummaries({
       data: [
         { id: 'first', preview: 'a', createdAt: 1_600_000_000, updatedAt: 1_900_000_000 },
         { id: 'second', preview: 'b', createdAt: 1_700_000_000, updatedAt: 1_700_000_000 },
       ],
     })
-    expect(created.map((item) => item.id)).toEqual(['second', 'first'])
-    expect(created[1]?.createdAt).toBe(1_600_000_000_000)
+    expect(created.map((item) => item.id)).toEqual(['first', 'second'])
+    expect(created[0]?.createdAt).toBe(1_600_000_000_000)
     expect(formatTime(0)).toBe('—')
     expect(formatTime(1_700_000_000_000)).not.toBe('—')
   })

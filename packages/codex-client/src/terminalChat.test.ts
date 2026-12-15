@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
+import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import { claudePrompt, createTerminalChat, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
   type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
@@ -28,11 +28,13 @@ function fixture(subscribe?: TerminalChatRpc['subscribe'], initial?: TerminalCha
     page.revision += '1'
     return { revision: page.revision }
   })
-  const read = vi.fn(async () => ({ ...page }))
+  // 向前翻页只返回测试放进 older 的记录；快速打开后的后台补读默认读不到更早的消息。
+  const older: TerminalChatReadResult['entries'] = []
+  const read = vi.fn(async (params: TerminalChatReadParams) => params.before !== undefined ? { ...page, entries: older.splice(0) } : { ...page })
   const readScreen = vi.fn(() => screen)
   const chat = createTerminalChat({ input, read, subscribe, subscribeScreen, queue }, readScreen, (s) => { state = s }, { termId: 't', sessionId: 's' })
   chat.start()
-  return { chat, page, read, input, readScreen, state: () => state, show: (next: string[] | null) => { screen = next } }
+  return { chat, page, older, read, input, readScreen, state: () => state, show: (next: string[] | null) => { screen = next } }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -116,6 +118,54 @@ it('重新挂载先恢复同一终端的记录，补读失效游标时替换缓�
     items: [expect.objectContaining(latestUser)], loading: false, writable: false,
   }))
   restored.dispose()
+})
+
+it('快速打开先显示最近一小页，空闲后在后台补读一页更早记录，缓存恢复时不再整页重读', async () => {
+  vi.useFakeTimers()
+  const binding = { termId: 't', sessionId: 's' }
+  const key = 'quick-open'
+  const recent = { kind: 'user', id: 'recent', text: '最近' } as const
+  const old = { kind: 'user', id: 'old', text: '更早' } as const
+  const read = vi.fn<TerminalChatRpc['read']>(async (params) => params.before === 'p1'
+    ? { revision: '0', writable: true, entries: [old], before: 'p2' }
+    : { revision: '0', writable: true, entries: params.after ? [] : [recent], before: 'p1', after: 'end' })
+  const publish = vi.fn<(state: TerminalChatState) => void>()
+  const chat = createTerminalChat({ read, input: vi.fn() }, () => lines(), publish, binding, key)
+  chat.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ quick: true }))
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ items: [expect.objectContaining(recent)], historyBefore: 'p1' }))
+  await vi.advanceTimersByTimeAsync(300)
+  expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ before: 'p1' }))
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({
+    items: [expect.objectContaining(old), expect.objectContaining(recent)], historyBefore: 'p2',
+  }))
+  // 每次整页替换只补读一次，之后的翻页由用户滚动触发。
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(read.mock.calls.filter(([params]) => params.before !== undefined)).toHaveLength(1)
+  chat.dispose()
+
+  read.mockClear()
+  const restored = createTerminalChat({ read, input: vi.fn() }, () => lines(), publish, binding, key)
+  restored.start()
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ loading: false, historyBefore: 'p2' }))
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(read.mock.calls.every(([params]) => params.after === 'end' && params.before === undefined)).toBe(true)
+  restored.dispose()
+})
+
+it('隐藏时不在后台补读更早记录，回到前台后再补', async () => {
+  vi.useFakeTimers()
+  const { chat, read } = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  chat.setVisible?.(false)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(read.mock.calls.some(([params]) => params.before !== undefined)).toBe(false)
+  chat.setVisible?.(true)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(read.mock.calls.filter(([params]) => params.before === 'first')).toHaveLength(1)
+  chat.dispose()
 })
 
 it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不可输入和既有会话提示', async () => {
@@ -632,6 +682,16 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints([...lines(), '※ Tip: press ctrl+r to view full output']))
       .toEqual(['※ Tip: press ctrl+r to view full output'])
   })
+  it('不显示用户配置的 statusLine', () => {
+    const status = 'git:test | Opus 5.5 medium | 5h:59% 09:30 · 7d:88% 12-14 21:00 · ←…'
+    const input = ['❯ old', rule, '❯ ', rule]
+    // statusLine 在权限档位与按键提示行之上，固定行之后的原生提示照常显示。
+    expect(terminalInputHints([...input, 'git:main | ~/repo', '⏵⏵ auto mode on (shift+tab to cycle) · Context left until auto-compact: 9%', tip]))
+      .toEqual(['Context left until auto-compact: 9%', tip])
+    // 读不到固定行时，按额度百分比识别 statusLine。
+    expect(terminalInputHints([...input, status])).toEqual([])
+    expect(terminalInputHints([...input, status, tip])).toEqual([tip])
+  })
   it('补全列表、选择面板和读不到输入框时不取提示', () => {
     expect(terminalInputHints([...lines('/mo'), '❯ /model'])).toEqual([])
     expect(terminalInputHints([...lines(), tip, 'esc to cancel'])).toEqual([])
@@ -1014,6 +1074,11 @@ describe('终端聊天', () => {
     ['说明 loading 管理\n\nClaude  ，fix', '说明 loading 管理\n\n  Claude\n   ，fix'],
     // 单个空格也会在中文恰好占满一行时折到下一行行首。
     ['优化进入Claude 终端聊天 不够流畅 每次打开都会卡一下', '优化进入Claude 终端聊天 不够流畅\n   每次打开都会卡一下'],
+    // Windows ConPTY 实录：折行前一行用空格补满到行尾，读屏保留这些显式空格。
+    ['修复手机电脑 Claude 终端聊天 排队信息不能后台自动下发，全面扫描Claude 终端聊天没有对齐Codex chat 能力的部分 补齐',
+      '修复手机电脑 Claude 终端聊天 排队信息不能后台自动下发，全面扫描Claude         \n  终端聊天没有对齐Codex chat 能力的部分 补齐'],
+    ['修复手机电脑 Claude 终端聊天 排队信息不能后台自动下发，全面扫描Claude 终端聊天没有对齐Codex chat 能力的部分 补齐',
+      '修复手机电脑 Claude 终端聊天\n  排队信息不能后台自动下发，全面扫描Claude\n  终端聊天没有对齐Codex chat 能力的部分     \n  补齐'],
   ])('接受 Claude 的缩进、折行和 Tab 展示 %j', async (text, visible) => {
     vi.useFakeTimers()
     const { chat, page, input, show } = fixture()
@@ -1234,16 +1299,17 @@ describe('终端聊天', () => {
   })
   it('向前翻页不覆盖增量游标，重置后丢弃旧记录', async () => {
     vi.useFakeTimers()
-    const { chat, page, state, read } = fixture()
+    const { chat, page, older, state, read } = fixture()
     page.entries = [{ id: 'new', kind: 'user', text: 'new' }]
     await vi.advanceTimersByTimeAsync(1200)
-    page.entries = [{ id: 'old', kind: 'user', text: 'old' }]
+    page.entries = []
+    older.push({ id: 'old', kind: 'user', text: 'old' })
     await chat.earlier()
     expect(state().items.map((item) => item.id)).toEqual(['old', 'new'])
     page.reset = true
     page.entries = []
     await vi.advanceTimersByTimeAsync(1300)
-    expect(read).toHaveBeenLastCalledWith({ termId: 't', sessionId: 's', after: 'end', includeImages: true })
+    expect(read).toHaveBeenLastCalledWith({ termId: 't', sessionId: 's', after: 'end', includeImages: true, quick: true })
     expect(state().items).toEqual([])
     chat.dispose()
   })
@@ -1467,6 +1533,66 @@ describe('Claude 终端聊天下一轮排队', () => {
     expect(reopened.input.mock.calls.filter(([p]) => p.action === 'paste').map(([p]) => p.text)).toEqual(['第一条', '第二条'])
     expect(snapshot.items).toEqual([])
     reopened.chat.dispose()
+  })
+
+  it.each([
+    { background: true, sent: true },
+    { background: false, sent: false },
+  ])('聊天隐藏后可后台代发=$background：原轮结束时排队消息照常发送', async ({ background, sent }) => {
+    const { chat, page, input, state } = await working()
+    expect(chat.enqueue?.('切走后也要发')).toBe(true)
+    chat.setVisible?.(false, background)
+    await vi.advanceTimersByTimeAsync(600)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(sent ? ['paste', 'submit'] : [])
+    expect(state().queued).toEqual(sent ? [] : ['切走后也要发'])
+    // 回到聊天后原轮未变，未代发的消息接着自动发送。
+    chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it('后台代发途中切回聊天不打断本次提交，失去写入能力才放弃', async () => {
+    const { chat, page, input, state } = await working()
+    expect(chat.enqueue?.('继续写')).toBe(true)
+    chat.setVisible?.(false, true)
+    page.status = { state: 'done', source: 'hook' }
+    let pasted = false
+    const original = input.getMockImplementation()!
+    input.mockImplementation(async (params) => {
+      if (params.action === 'paste') {
+        pasted = true
+        chat.setVisible?.(true)
+      }
+      return original(params)
+    })
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(pasted).toBe(true)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state().queued).toEqual([])
+    chat.dispose()
+  })
+
+  it('后台空闲的聊天不为每次输出回读，只在收到可代发的排队通知时补读', async () => {
+    vi.useFakeTimers()
+    let emit: ((name: string, payload: unknown) => void) | undefined
+    const { chat, page, read } = fixture((listener) => { emit = listener; return () => { emit = undefined } })
+    page.status = { state: 'working', source: 'hook' }
+    page.chatEvents = true
+    await vi.advanceTimersByTimeAsync(0)
+    chat.setVisible?.(false, true)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const reads = read.mock.calls.length
+    emit?.('term.chatChanged', { termId: 't', sessionId: 's' })
+    emit?.('term.activity', { termId: 't', busy: true })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(read.mock.calls.length).toBe(reads)
+    emit?.('term.activity', { termId: 't', busy: false, chatQueue: { sessionId: 's', items: 1, scheduled: true } })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(read.mock.calls.length).toBe(reads + 1)
+    chat.dispose()
   })
 
   it('仅显式排队的文本可合并，取回的消息不发，原轮结束后只提交一次', async () => {
@@ -1764,33 +1890,5 @@ it('临时提问只对支持的空闲目标开放，关闭前复核同一面板�
   expect(input.mock.calls.map(([call]) => call.action)).toEqual(['command', 'submit', 'cancelPicker'])
   expect(input.mock.calls[2]![0].sendId).toBe(input.mock.calls[0]![0].sendId)
   expect(state().panel).toBeUndefined()
-  chat.dispose()
-})
-
-it('终端聊天记录本轮开始工作的时刻，等待审批时继续计时，空闲后清除', async () => {
-  vi.useFakeTimers()
-  const { chat, page, state } = fixture(undefined, {
-    entries: [], writable: true, revision: '0', status: { source: 'hook', state: 'idle' },
-  })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(state().workingSince).toBeUndefined()
-
-  page.status = { source: 'hook', state: 'working' }
-  await vi.advanceTimersByTimeAsync(1300)
-  const since = state().workingSince
-  expect(state().working).toBe(true)
-  // 起点按本客户端首次看到运行状态的时刻记，落在本次轮询窗口内。
-  expect(typeof since).toBe('number')
-  expect(Date.now() - since!).toBeLessThanOrEqual(1300)
-
-  // 等待审批仍属同一轮，计时不重新开始。
-  page.status = { source: 'hook', state: 'blocked' }
-  await vi.advanceTimersByTimeAsync(2000)
-  expect(state()).toMatchObject({ blocked: true, workingSince: since })
-
-  page.status = { source: 'hook', state: 'idle' }
-  await vi.advanceTimersByTimeAsync(2000)
-  expect(state()).toMatchObject({ working: false, blocked: false })
-  expect(state().workingSince).toBeUndefined()
   chat.dispose()
 })

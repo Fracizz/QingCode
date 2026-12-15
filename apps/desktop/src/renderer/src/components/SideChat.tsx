@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Component
 import { ChevronDown, GitBranch, ListChecks, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningTurnStartedAtMs, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -31,7 +31,6 @@ import { ChatTargetNote } from './ChatTargetNote'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { TurnProgress, TurnStopped } from './MessageItem'
-import { TurnElapsed } from './TurnElapsed'
 import { ModelPicker } from './ModelPicker'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
@@ -147,7 +146,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
     && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
-  const turnStartedAtMs = runningTurnStartedAtMs(view)
   const capabilities = AGENT_CAPABILITIES[agent]
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
   const quotaBlocked = useRateLimits((s) => capabilities.nativeReview && !!sideTargetId && codexQuotaBlocked(s.byTarget[sideTargetId]?.snapshot))
@@ -334,9 +332,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         ) : (
           <ChatHistoryWindow history={history} latest={<>
             {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
-            {showProgress ? <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} startedAtMs={turnStartedAtMs} />
-              : <TurnElapsed startedAtMs={turnStartedAtMs} />}
+            {showProgress && <TurnProgress activity={running ? view.activity : undefined}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
             {chat && chatKey && <ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
               respondApproval={respondApproval} respondUserInput={respondUserInput} />}

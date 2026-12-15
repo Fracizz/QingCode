@@ -1,5 +1,5 @@
 import { basename, canSendTerminalQueueItem, isQueueMessage, t, type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
-import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, ListStart, LoaderCircle, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, GitBranch, ListStart, LoaderCircle, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
@@ -50,7 +50,10 @@ const desktopControls: Omit<TerminalQueueControls, 'Editor'> = {
   </IconButton>,
 }
 
-export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, sideContinue, disabled, editor, mobileControls }: {
+/** 与主聊排队消息的「新对话开始 / 新对话继续」一致：start 开空白会话，continue 从当前会话分支。 */
+export type TerminalQueueNewChat = { start?: (item: TerminalQueueItem) => void; continue?: (item: TerminalQueueItem) => void }
+
+export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, sideContinue, newChat, disabled, editor, mobileControls }: {
   state: TerminalChatState | null
   controller: RefObject<TerminalChatController | null>
   draft: string
@@ -58,6 +61,8 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
   setDraft: (text: string) => void
   /** 与主聊一致的「侧边栏继续」：出队后把正文交给侧边对话，没有侧聊能力时不提供。 */
   sideContinue?: (text: string) => void
+  /** 出队后在新的终端对话里打开，正文和图片填入新对话的输入框，由用户确认发送。 */
+  newChat?: TerminalQueueNewChat
   disabled: boolean
   editor: ReturnType<typeof useTerminalQueueEdit>
   mobileControls?: TerminalQueueControls
@@ -152,6 +157,19 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
               if (await change(items.filter((_, i) => i !== index))) sideContinue(text)
             },
           })
+          for (const [mode, label, Icon, open] of [
+            ['start', t('新对话开始'), MessageSquarePlus, newChat?.start],
+            ['continue', t('新对话继续'), GitBranch, newChat?.continue],
+          ] as const) {
+            if (!newChat) break
+            actions.push({
+              label, Icon, disabled: !open,
+              hint: open ? t('移到新对话的输入框，由你确认发送') : mode === 'continue' ? t('当前对话不支持创建分支') : t('当前无法新建对话'),
+              onSelect: async () => {
+                if (open && await change(items.filter((_, i) => i !== index))) open(item)
+              },
+            })
+          }
           if (index > 0) actions.push({ label: t('上移排队消息'), Icon: ArrowUp, onSelect: () => move(index, index - 1) })
           if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => move(index, index + 1) })
           // 队列跨端更新后关掉旧菜单，避免原索引已指向另一条消息。

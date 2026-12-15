@@ -326,7 +326,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       termId: info.termId, sessionId: 'one',
     }, JSON.stringify(['host', info.termId, 'one', info.startedAt]))
     expect(chat.start).toHaveBeenCalledOnce()
-    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true, expect.any(Boolean))
     const screen = chat.create.mock.calls[0]![1] as () => string[] | null
     expect(screen()).toEqual(['当前 PTY 的屏幕'])
     expect(raw.closest('[inert]')).not.toBeNull()
@@ -364,13 +364,13 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await press('前往终端')
     expect(host.querySelector('[data-pane="primary"] textarea')).toBe(raw)
     expect(raw.closest('[inert]')).toBeNull()
-    expect(chat.setVisible).toHaveBeenLastCalledWith(false)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
     expect(document.activeElement).toBe(raw)
     await press('聊天')
     await act(() => chat.state?.(state))
     expect(raw.closest('[inert]')?.querySelector('[role="toolbar"]')).toBe(toolbar)
     expect(session.setVisible).toHaveBeenCalledTimes(ptyVisibilityChanges)
-    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true, expect.any(Boolean))
     expect(input().value).toBe('保留我的草稿')
     expect(view.scrollTop).toBe(137)
     await press('回到底部')
@@ -384,11 +384,11 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
 
     await render(false)
     expect(screen()).toBeNull()
-    expect(chat.setVisible).toHaveBeenLastCalledWith(false)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
     expect(button('发送').disabled).toBe(true)
     expect(input().value).toBe('保留我的草稿')
     await render(true)
-    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true, expect.any(Boolean))
     expect(button('发送').disabled).toBe(false)
 
     expect(input().placeholder).toBe('和 Claude 一起工作，输入 / 使用命令，@ 引用文件')

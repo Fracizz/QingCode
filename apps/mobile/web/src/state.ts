@@ -372,15 +372,12 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
       ...(forkedFrom ? { forkedFrom } : {}),
     })
   }
-  return summaries.sort(byCreatedAt)
+  return summaries.sort(byUpdatedAt)
 }
 
-/** 会话创建时间；缺失时退回 updatedAt，保证旧缓存也能排序。 */
-export const threadCreatedAt = (thread: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>) => thread.createdAt ?? thread.updatedAt
-
-/** 按创建时间从新到旧排列。 */
-export const byCreatedAt = (a: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>, b: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>) =>
-  threadCreatedAt(b) - threadCreatedAt(a)
+/** 按更新时间从新到旧排列，与电脑侧栏的会话顺序一致。 */
+export const byUpdatedAt = (a: Pick<ThreadSummary, 'updatedAt'>, b: Pick<ThreadSummary, 'updatedAt'>) =>
+  b.updatedAt - a.updatedAt
 
 /** 目录浏览：Windows 与 POSIX 路径都要能回到上一级。 */
 export function parentPath(path: string): string | null {

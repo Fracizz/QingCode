@@ -512,8 +512,11 @@ describe('模拟网关全链路', () => {
     expect(discoveryRequests).toContainEqual({
       targetId: 'local', method: 'codex.status', params: { agent: 'pi' },
     })
-    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.status')).toHaveLength(3)
-    expect(discoveryRequests).not.toContainEqual(expect.objectContaining({ method: 'codex.open' }))
+    // Claude 默认只读元数据，daemon 总报告未运行，首页直接打开它；Codex 和 pi 只接已运行的。
+    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.status')).toHaveLength(2)
+    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.open')).toEqual([
+      { targetId: 'local', method: 'codex.open', params: { agent: 'claude' } },
+    ])
     expect(discoveryRequests).not.toContainEqual(expect.objectContaining({
       method: 'codex.attach', params: expect.objectContaining({ agent: 'pi' }),
     }))
@@ -538,6 +541,15 @@ describe('模拟网关全链路', () => {
     }
     await expect(staleDiscovery).resolves.toEqual([])
     discovery.mockRestore()
+
+    // 下拉刷新是明确请求：未运行的 Agent 也打开读取；这里 pi 未安装，打开失败后只是没有结果。
+    const manualDiscovery = vi.spyOn(gateway, 'rpc')
+    const manualThreads = await state().discoverWorkspaceSessions([discoveryProject], true)
+    expect(manualThreads.map((thread) => thread.agent).sort()).toEqual(['claude', 'codex'])
+    expect(manualDiscovery.mock.calls).toContainEqual([
+      edited, 'server.req', { targetId: 'local', method: 'codex.open', params: { agent: 'pi' } },
+    ])
+    manualDiscovery.mockRestore()
 
     state().requestConnect('ssh-93')
     expect(state().credential?.targetId).toBe('ssh-93')
@@ -597,6 +609,60 @@ describe('模拟网关全链路', () => {
     }
     await state().refreshThreads()
     expect(state().agentErrors.codex).toBeUndefined()
+
+    // 其他读取失败同样保留正在显示的会话，不能一次抖动就把整组清空。
+    const listFailure = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string } }
+      if (method !== 'codex.send' || request.agent !== 'codex' || request.msg?.method !== 'thread/list') return gatewayRpc(...args)
+      state().handleGatewayEvent({ name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: request.msg.id, error: { code: -32000, message: 'rollout 读取失败' } },
+      } })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await state().refreshThreads()
+      expect(state().agentErrors.codex).toBeTruthy()
+      expect(state().threadsError).toBeNull()
+      expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
+    } finally {
+      listFailure.mockRestore()
+    }
+
+    // 下拉刷新只等各 Agent 的首页，Codex 的后续分页在后台继续合并。
+    let releaseSecondPage!: () => void
+    const secondPageGate = new Promise<void>((resolve) => { releaseSecondPage = resolve })
+    const twoPages = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string; params: { cursor?: string } } }
+      if (method !== 'codex.send' || request.agent !== 'codex' || request.msg?.method !== 'thread/list') return gatewayRpc(...args)
+      const { id, params: listParams } = request.msg
+      const reply = (result: unknown) => state().handleGatewayEvent({ name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null, msg: { id, result },
+      } })
+      const thread = (threadId: string, updatedAt: number) => ({
+        id: threadId, preview: threadId, name: threadId, cwd: 'D:\\code\\qingcode-next', createdAt: updatedAt, updatedAt,
+        status: { type: 'idle' }, turns: [], modelProvider: 'openai', source: 'cli', path: null, cliVersion: '0', gitInfo: null,
+      })
+      if (listParams.cursor) void secondPageGate.then(() => reply({ data: [thread('t-older', 1)], nextCursor: null, backwardsCursor: null }))
+      else reply({ data: [thread('t-demo', 2)], nextCursor: 'page-2', backwardsCursor: null })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await state().refreshThreads({ untilFirstPage: true })
+      expect(state().threadsLoading).toBe(true)
+      expect(state().threads.some((item) => item.id === 't-demo')).toBe(true)
+      const full = state().refreshThreads()
+      releaseSecondPage()
+      await full
+      expect(state().threadsLoading).toBe(false)
+      expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toContain('codex:t-older')
+    } finally {
+      releaseSecondPage()
+      twoPages.mockRestore()
+    }
+    await state().refreshThreads()
 
     const cursors: (string | null)[] = []
     // 打开 Claude 会话后会另外按轮次摘要到更早的页里补读计划清单。

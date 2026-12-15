@@ -1,13 +1,13 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
-import { TerminalQueue, useTerminalQueueEdit } from './TerminalQueue'
+import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
 import { TerminalHistoryActions, useTerminalHistory } from './TerminalHistoryActions'
 import { openAgentTerminal } from './agentConversation'
 import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  basename, imageDataUrl, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, createTerminalChat, isImagePath, retainDraftAttachments,
+  basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  terminalCommandOptions, isTerminalComposerCommand, isTerminalChatSkill, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
   agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel, terminalPermissionModes,
   takeTerminalDraft, terminalForkReplyId, terminalModelStaging, terminalSubagentEntries, terminalSubmittingId, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, type TerminalModelStage, terminalSpeedConfirmation,
@@ -54,8 +54,10 @@ import { serverCall } from '../workspace/serverCall'
 import { removeChatAttachments, terminalChatMessage, type TerminalChatAttachment, type TerminalChatDraft } from './terminalChatDraft'
 import { isTerminalDockExpanded } from './dockState'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
+import { noteTerminalQueue, registerTerminalChat } from './terminalQueueRunner'
 import { prepareTerminalAttachments } from './terminalAttachmentUpload'
 import { appendComposerSeed } from './terminalComposerModel'
+import { useRememberTerminalModel } from './terminalModelPrefs'
 import { terminalDraftKey } from './terminalChatDraft'
 import { terminalQuoteText } from '../composer/projectMention'
 import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
@@ -110,7 +112,10 @@ export function TerminalChatPane({
 }: Props) {
   const { termId } = info
   const cwd = info.agentCwd ?? info.cwd
-  const [state, setState] = useState<TerminalChatState | null>(null)
+  const [state, setState] = useState<TerminalChatState | null>(
+    () => cachedTerminalChatState(terminalDraftKey(targetId, termId, sessionId, info.startedAt)))
+  // 与主聊天发送后一样，会话里确认的模型或强度切换成为下次新建 Claude 终端对话的默认。
+  useRememberTerminalModel(agent === 'claude', targetId, sessionId, state?.model, state?.effort)
   const waitingForNewChat = launch?.newChat && (!state || state.loading || state.starting)
   useEffect(() => {
     if (launch?.newChat && !waitingForNewChat) onLaunchSettled?.()
@@ -239,7 +244,8 @@ export function TerminalChatPane({
   }, [showWelcome, temporaryTerminal, visible, scroll])
   const context = useMemo(() => ({ targetId, cwd }), [targetId, cwd])
   const syncChatVisibility = useEffectEvent((chat: TerminalChatController) => {
-    chat.setVisible?.(visible && ready && !document.hidden)
+    // 切到终端、其他标签或窗口最小化后仍连着可写的 PTY，排队消息照常在原轮结束时发出，与主聊一致。
+    chat.setVisible?.(visible && ready && !document.hidden, ready && ptyWritable)
   })
 
   useEffect(() => {
@@ -266,15 +272,19 @@ export function TerminalChatPane({
         beforePage.current = null
         page.reveal()
       }
+      noteTerminalQueue(targetId, termId, sessionId, next)
       setState(next)
     }, { termId, sessionId }, draftKey)
     controller.current = chat
+    // 面板挂载期间由这个控制器代发排队消息；卸载后仍有待发消息时交给电脑后台接手。
+    const release = registerTerminalChat(targetId, termId, sessionId)
     syncChatVisibility(chat)
     chat.start()
     return () => {
       current = false
       controller.current = null
       chat.dispose()
+      release()
     }
   }, [targetId, termId, sessionId, draftKey, screen, screenSeq, subscribeScreen])
 
@@ -286,7 +296,7 @@ export function TerminalChatPane({
     sync()
     document.addEventListener('visibilitychange', sync)
     return () => document.removeEventListener('visibilitychange', sync)
-  }, [visible, ready, targetId, termId, sessionId, screen])
+  }, [visible, ready, ptyWritable, targetId, termId, sessionId, screen])
 
   useLayoutEffect(() => {
     if (visible && focused && !pane.current?.contains(document.activeElement)) textarea.current?.focus()
@@ -328,10 +338,18 @@ export function TerminalChatPane({
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
     .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
-  const openFork = useCallback((initialView?: 'chat') => {
-    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle(), initialView ? { initialView } : undefined)
+  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem) => {
+    const seed = draft ? { draft: draft.text, draftFiles: draft.images } : {}
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle(),
+      initialView || draft ? { ...seed, ...(initialView ? { initialView } : {}) } : undefined)
   }, [targetId, projectCwd, cwd, agent, sessionId, forkTitle])
   const fork = ready && AGENT_CAPABILITIES[agent].fork && isAgentSessionId(sessionId) ? () => openFork() : undefined
+  // 与主聊排队消息一致：「新对话开始」开空白终端对话，「新对话继续」从当前会话分支，正文和图片预填到新对话输入框。
+  const queueNewChat: TerminalQueueNewChat | undefined = ready ? {
+    start: (item) => openAgentTerminal(targetId, projectCwd || cwd, newTerminalConversation(agent, 'chat'), undefined,
+      { draft: item.text, draftFiles: item.images, initialView: 'chat' }),
+    continue: fork ? (item) => openFork('chat', item) : undefined,
+  } : undefined
   const forkReplyId = fork && terminalForkReplyId(state)
   const forkFromMessage = useCallback((id: string) => {
     if (id === forkReplyId) return () => openFork('chat')
@@ -590,10 +608,10 @@ export function TerminalChatPane({
 
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
   const pendingCard = decision && { key: decision.revision, label: decision.kind === 'question' ? t('待回答') : t('待审批') }
-  const live = ready && <TerminalLive state={state} startedAtMs={state?.workingSince}
+  const live = ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-    onTerminal={onShowTerminal}><TurnProgress startedAtMs={state?.workingSince} /></TerminalLive>
+    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>
   const tools = visible && <>
     {/* 与主聊一致：默认不占顶栏，从「对话操作」开启；侧聊已收起时才显示展开按钮，可见时由侧聊顶栏收起。 */}
     {canSide && sideExists && !sideOpen && <IconButton size="sm" label={t('展开侧边对话')} tooltipSide="bottom" aria-expanded={false}
@@ -765,6 +783,7 @@ export function TerminalChatPane({
               <TerminalQueue state={state} controller={controller} editor={queueEdit} draft={text}
                 hasAttachments={!!attachments.length || !!annotations.length} disabled={!connected}
                 sideContinue={canSide ? (value) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(value)) : undefined}
+                newChat={queueNewChat}
                 setDraft={(value) => {
                   setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
                   textarea.current?.focus()

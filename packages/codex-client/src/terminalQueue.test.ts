@@ -14,7 +14,7 @@ function pair(itemDelivery?: true) {
     const items = p.action === 'replace' ? p.items : p.action === 'complete'
       ? (claimed === undefined ? [] : snapshot.items.filter((_, i) => i !== claimed)) : snapshot.items
     claimed = p.action === 'claimItem' ? p.index : undefined
-    snapshot = { version: 'v' + ++next, items, itemDelivery, busy: p.action === 'claim' || p.action === 'claimItem' }
+    snapshot = { version: 'v' + ++next, items, itemDelivery, busy: p.action === 'claim' || p.action === 'claimItem', claimed }
     return snapshot
   })
   function client() {
@@ -54,6 +54,35 @@ describe('终端聊天双端排队', () => {
     await vi.waitFor(() => expect(b.state.queueItems).toEqual([{ text, images: [] }]))
     expect(b.state).toMatchObject({ queuePaused: true, queueBusy: false, queueUnverified: false })
     expect(queue.mock.calls.map(([p]) => p.action)).toEqual(['replace', 'replace', 'claimItem', 'complete'])
+  })
+
+  it('自动发送期间各端隐藏正在投递的消息，失败恢复，待核对时仍显示', async () => {
+    const { a, b } = pair(true)
+    await a.q.add('第一条', [], 'turn')
+    await a.q.add('第二条', [], 'turn')
+    b.sync()
+    let during: unknown
+    let otherSide: unknown
+    // 共享轮次的目标逐条领取队首。
+    expect(await a.q.send(async () => {
+      during = a.state.queued
+      b.sync()
+      otherSide = b.state.queued
+      return true
+    }, 'turn', 0)).toBe(true)
+    expect(during).toEqual(['第二条'])
+    expect(otherSide).toEqual(['第二条'])
+    expect(a.state.queued).toEqual(['第二条'])
+    expect(await a.q.send(async () => {
+      during = a.state.queued
+      return false
+    }, undefined, 0)).toBe(false)
+    expect(during).toEqual([])
+    expect(a.state.queued).toEqual(['第二条'])
+    expect(await a.q.send(async (_, options) => { options.onAttempt(); return false }, undefined, 0)).toBe(false)
+    expect(a.state).toMatchObject({ queued: ['第二条'], queueUnverified: true })
+    b.sync()
+    expect(b.state.queued).toEqual([])
   })
 
   it('旧目标共享队列只有一条时可沿用原领取，多条时不领取整队', async () => {

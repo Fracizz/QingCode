@@ -652,6 +652,12 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   background: rgb(0 0 0 / 63%);
 }
 
+/* 后台页仍在完成发送：保留布局尺寸，只隐藏并屏蔽交互。 */
+.qn-dialog[data-background] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .qn-dialog-panel {
   width: 100%;
   max-width: 560px;
