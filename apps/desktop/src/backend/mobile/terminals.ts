@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, normalizeTerminalForkName, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalModelId, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
@@ -65,6 +65,18 @@ function parseAgent(value: unknown): Omit<TermAgentLaunch, 'runtime'> | undefine
     }
   }
   if (value.newChat === true && !launch.from && AGENT_CAPABILITIES[launch.kind].terminalChat) launch.newChat = true
+  // 新建 Claude 会话可带手机记住的模型与强度；续接沿用原会话配置。daemon 会再按版本决定是否传 --effort。
+  if (value.model !== undefined || value.effort !== undefined) {
+    if (launch.kind !== 'claude' || launch.from) throw new RouterError('invalid_params', '只有新建 Claude 会话可以指定模型')
+    if (value.model !== undefined) {
+      if (typeof value.model !== 'string' || !isTerminalModelId(value.model)) throw new RouterError('invalid_params', '模型 ID 无效')
+      launch.model = value.model
+    }
+    if (value.effort !== undefined) {
+      if (typeof value.effort !== 'string' || !TERMINAL_EFFORT_LEVELS.includes(value.effort)) throw new RouterError('invalid_params', '思考强度无效')
+      launch.effort = value.effort
+    }
+  }
   return launch
 }
 
@@ -257,7 +269,8 @@ export class MobileTerminals {
         const binding = { termId, sessionId, projectRoot: project.root }
         const result = method === 'mobile.term.chatRead'
           ? await req('term.chatRead', { ...binding, before, after, subagentCursor, queueVersion: project.params.queueVersion,
-            includeImages: includeImages === true || undefined, includeSkills: includeSkills === true || undefined })
+            includeImages: includeImages === true || undefined, includeSkills: includeSkills === true || undefined,
+            quick: project.params.quick === true || undefined })
           : await req('term.chatInput', { ...binding, action, text, revision: inputRevision, sendId, decisionSeq: project.params.decisionSeq,
             ...(action === 'clearRestoredPrompt' || action === 'stashPrompt' ? { screenSeq: project.params.screenSeq } : {}) })
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')

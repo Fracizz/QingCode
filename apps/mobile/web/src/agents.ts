@@ -1,6 +1,6 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
 import { agentChatEnabled, AGENT_CAPABILITIES, readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, t, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { byCreatedAt, type ThreadSummary } from './state'
+import { byUpdatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
 
 export { agentLabel, agentPlaceholder } from '@qn/codex-client'
@@ -165,12 +165,12 @@ export function pickDefaultAgent(
   return usable[0] ?? candidates[0] ?? DEFAULT_AGENT
 }
 
-/** 各 Agent 会话按创建时间降序合并；同时间按 Agent 名排序保证稳定。 */
+/** 各 Agent 会话按更新时间降序合并（与电脑侧栏一致）；同时间按 Agent 名排序保证稳定。 */
 export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadSummary[] {
   return lists
     .flat()
     .slice()
-    .sort((a, b) => byCreatedAt(a, b) || a.agent.localeCompare(b.agent))
+    .sort((a, b) => byUpdatedAt(a, b) || a.agent.localeCompare(b.agent))
 }
 
 /** 服务端列表里有名称或摘要；刚建好、摘要还没写入的会话只有「未命名对话」占位。 */

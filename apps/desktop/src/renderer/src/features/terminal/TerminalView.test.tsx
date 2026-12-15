@@ -326,7 +326,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
       termId: info.termId, sessionId: 'one',
     }, JSON.stringify(['host', info.termId, 'one', info.startedAt]))
     expect(chat.start).toHaveBeenCalledOnce()
-    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true, expect.any(Boolean))
     const screen = chat.create.mock.calls[0]![1] as () => string[] | null
     expect(screen()).toEqual(['当前 PTY 的屏幕'])
     expect(raw.closest('[inert]')).not.toBeNull()
@@ -364,13 +364,13 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await press('前往终端')
     expect(host.querySelector('[data-pane="primary"] textarea')).toBe(raw)
     expect(raw.closest('[inert]')).toBeNull()
-    expect(chat.setVisible).toHaveBeenLastCalledWith(false)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
     expect(document.activeElement).toBe(raw)
     await press('聊天')
     await act(() => chat.state?.(state))
     expect(raw.closest('[inert]')?.querySelector('[role="toolbar"]')).toBe(toolbar)
     expect(session.setVisible).toHaveBeenCalledTimes(ptyVisibilityChanges)
-    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true, expect.any(Boolean))
     expect(input().value).toBe('保留我的草稿')
     expect(view.scrollTop).toBe(137)
     await press('回到底部')
@@ -384,11 +384,11 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
 
     await render(false)
     expect(screen()).toBeNull()
-    expect(chat.setVisible).toHaveBeenLastCalledWith(false)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
     expect(button('发送').disabled).toBe(true)
     expect(input().value).toBe('保留我的草稿')
     await render(true)
-    expect(chat.setVisible).toHaveBeenLastCalledWith(true)
+    expect(chat.setVisible).toHaveBeenLastCalledWith(true, expect.any(Boolean))
     expect(button('发送').disabled).toBe(false)
 
     expect(input().placeholder).toBe('和 Claude 一起工作，输入 / 使用命令，@ 引用文件')
@@ -670,8 +670,32 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.send).toHaveBeenLastCalledWith('/effort')
     await act(() => chat.state?.({ ...opus, effort: 'medium' }))
     expect(button('切换模型').textContent).toContain('· 中')
+    // 模型回执到达后，菜单显示新模型支持的档位，可继续直接选取。
+    await act(() => {
+      useModels.setState({ lists: {
+        'claude:host': { loading: false, error: null, models: toModelOptions([
+          { model: 'opus', displayName: 'Opus 5.5', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }] },
+          { model: 'sonnet', displayName: 'Sonnet 5.5', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] },
+        ], 'claude') },
+      } })
+    })
+    await openModels()
+    await act(() => modelOptions().find((item) => item.textContent?.includes('Sonnet'))!.click())
+    const optionCalls = chat.setModelOption.mock.calls.length
+    expect(chat.send).toHaveBeenLastCalledWith('/model sonnet')
+    expect(modelAction('低')).toBeUndefined()
+    await act(() => chat.state?.({ ...opus, model: 'sonnet', effort: 'medium' }))
+    expect(chat.setModelOption.mock.calls).toHaveLength(optionCalls)
+    expect(modelAction('低')).toBeTruthy()
+    expect(modelAction('中')).toBeUndefined()
+    await act(() => modelAction('高').click())
+    expect(chat.setModelOption).toHaveBeenLastCalledWith('sonnet', { effort: 'high' })
+    expect(chat.setModelOption.mock.calls).toHaveLength(optionCalls + 1)
+    await act(() => chat.state?.({ ...opus, model: 'sonnet', effort: 'high' }))
+    expect(chat.setModelOption.mock.calls).toHaveLength(optionCalls + 1)
     expect(input().value).toBe('检查改动')
     expectChatOnly()
+    await openModels()
     await act(() => chat.state?.({ ...state, permissionMode: 'auto', canCyclePermission: true }))
     const openPermissions = () => act(() => button('权限设置').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
     await openPermissions()

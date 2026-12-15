@@ -1,19 +1,19 @@
 import { TerminalDeliveryStatus, TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
-import { TerminalQueue, useTerminalQueueEdit } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
+import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, createTerminalChat,
+  isTerminalComposerCommand, isTerminalChatSkill, agentLabel, agentPlaceholder, cachedTerminalChatState, createTerminalChat,
   inputHistory, splitDraftQuotes, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { basename } from '../fileLinks'
@@ -26,6 +26,8 @@ import { ChatSurface } from './ChatSurface'
 import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
 import { useApp } from '../store'
+import { TerminalLaunchSending } from '../terminalLaunch'
+import { useRememberTerminalModel } from '../terminalModelPrefs'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import { TranscriptRows } from './ChatTranscript'
@@ -41,7 +43,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft,
-  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, onStartupSettled, uploading, pickImages,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -64,6 +66,7 @@ export function TerminalChat({
   onUnsupported: () => void
   onHistoryReady: (sessionId: string | undefined) => void
   onContinueInNewChat?: () => void
+  queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void
   uploading: boolean
   pickImages?: () => void
@@ -73,7 +76,9 @@ export function TerminalChat({
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === desktopId)?.fp)
   const historyKey = JSON.stringify([desktopId, fingerprint, targetId, id, termId, sessionId, info.startedAt])
   const [chatFont] = useState(readChatFont)
-  const [state, setState] = useState<TerminalChatState | null>(null)
+  const [state, setState] = useState<TerminalChatState | null>(() => cachedTerminalChatState(historyKey))
+  // 与主聊天发送后一样，会话里确认的模型或强度切换成为下次新建 Claude 终端对话的默认。
+  useRememberTerminalModel(desktopId, targetId, sessionId, state?.model, state?.effort)
   const waitingForNewChat = !!onStartupSettled && (!state || state.loading || state.starting)
   useEffect(() => {
     if (onStartupSettled && !waitingForNewChat) onStartupSettled()
@@ -81,6 +86,14 @@ export function TerminalChat({
   const hasUser = state?.history?.hasUser
   useEffect(() => { onHistoryReady(hasUser ? sessionId : undefined) }, [hasUser, sessionId, onHistoryReady])
   const [action, setAction] = useState<'send' | 'stop' | null>(null)
+  // 引导和插入不占用 action，单独记一笔；草稿放回输入框之后才算本次发送结束。
+  const [liveSending, setLiveSending] = useState(false)
+  const reportSending = useContext(TerminalLaunchSending)
+  const sendToken = useRef({})
+  const sendingNow = !!state?.sending || action === 'send' || liveSending
+  // 离开终端页时仍在发送，页面转入后台继续核对与投递，结束后再卸载。
+  useEffect(() => { reportSending?.(sendToken.current, sendingNow) }, [reportSending, sendingNow])
+  useEffect(() => () => reportSending?.(sendToken.current, false), [reportSending])
   const [actionError, setActionError] = useState<string | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [quoteDraft, quote] = useState<string | null>(null)
@@ -92,7 +105,8 @@ export function TerminalChat({
   unsupported.current = onUnsupported
   const view = useRef<HTMLDivElement>(null)
   const syncChatVisibility = useEffectEvent((chat: TerminalChatController) => {
-    chat.setVisible?.(visible && ready && !document.hidden)
+    // 切到原始终端或开启后台连接退到后台时，仍连着可写的终端就继续代发排队消息。
+    chat.setVisible?.(visible && ready && !document.hidden, ready && terminalWritable)
   })
 
   useEffect(() => {
@@ -134,7 +148,7 @@ export function TerminalChat({
     updateVisibility()
     document.addEventListener('visibilitychange', updateVisibility)
     return () => document.removeEventListener('visibilitychange', updateVisibility)
-  }, [desktopId, id, targetId, termId, sessionId, readScreen, visible, ready])
+  }, [desktopId, id, targetId, termId, sessionId, readScreen, visible, ready, terminalWritable])
 
   useLayoutEffect(() => {
     const focused = document.activeElement
@@ -238,6 +252,7 @@ export function TerminalChat({
       else setDraft((latest) => latest === draft ? emptyDraft : latest)
     }
     actionPending.current = true
+    if (mode !== 'queue') setLiveSending(true)
     setActionError(null)
     let accepted = false
     try {
@@ -247,6 +262,7 @@ export function TerminalChat({
       if (controller.current === current) setActionError(friendlyError(error, t('发送失败')))
     } finally {
       if (!accepted) pendingDraft?.restore()
+      if (controller.current === current) setLiveSending(false)
       actionPending.current = false
     }
   }
@@ -354,20 +370,19 @@ export function TerminalChat({
               showStreamingDots: item.kind === 'agent' && item.streaming,
             }
           }}>
-          {visible && ready && waitingForNewChat && <Loading text={t('新建等待中')} />}
           {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
-          {ready && lastVisible === timeline.length && <TerminalLive mobile state={state} startedAtMs={state?.workingSince}
+          {ready && lastVisible === timeline.length && <TerminalLive mobile state={state}
             onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
             onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
             onTerminal={onTerminal}>
-            {progress && <ReplyProgress text={progress} startedAtMs={state?.workingSince} />}
+            {progress && <ReplyProgress text={progress} />}
           </TerminalLive>}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
         </TranscriptRows>
       </ChatReadingArea>}
-      queue={<TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls}
+      queue={<TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
           hasAttachments={!!draft.images.length} editor={queueEdit}
           disabled={queueDisabled}
           setDraft={(text) => {

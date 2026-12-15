@@ -733,6 +733,8 @@ export default {
   '在侧边栏发送': 'Send in side panel',
   '侧边栏继续': 'Continue in side chat',
   '移到侧边对话的输入框，由你确认发送': 'Moves it to the side chat composer; you confirm the send',
+  '移到新对话的输入框，由你确认发送': 'Moves it to the composer of a new chat; you confirm the send',
+  '当前无法新建对话': 'Cannot start a new chat right now',
   '终端分支': 'Terminal branch',
   '暂无可复制的回复': 'No reply to copy yet',
   '正在创建分支对话…': 'Creating branch chat…',

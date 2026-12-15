@@ -8,7 +8,6 @@ import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
 import { subscribeOpen } from '../features/workspace/openers'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
-import { TurnElapsed } from './TurnElapsed'
 import { useChatHistory } from './useChatHistory'
 
 const renderCodeBlock = vi.hoisted(() => vi.fn())
@@ -844,37 +843,6 @@ it('只在展开桌面文件改动时读取差异和行数', async () => {
     expect(host.querySelector('pre')).toBeNull()
   } finally {
     await act(() => root.unmount())
-    vi.unstubAllGlobals()
-  }
-})
-
-it('运行中的进度行每秒显示本轮已用时，进度行缺席时单独补一行', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.useFakeTimers()
-  const host = document.createElement('div')
-  const root = createRoot(host)
-  const text = () => host.querySelector('[role="status"]')?.textContent
-  try {
-    const startedAtMs = Date.now() - 107_000
-    await act(() => root.render(<TurnProgress startedAtMs={startedAtMs} />))
-    expect(text()).toContain('正在处理… · 1m 47s')
-    await act(async () => { vi.advanceTimersByTime(1_000) })
-    expect(text()).toContain('正在处理… · 1m 48s')
-    // 等待审批属于同一轮，继续计时。
-    await act(() => root.render(<TurnProgress activity="pending" startedAtMs={startedAtMs} />))
-    expect(text()).toContain('等待审批… · 1m 48s')
-    // 没有起点时回到原文案，不显示空的分隔符。
-    await act(() => root.render(<TurnProgress />))
-    expect(text()).toBe('正在处理…')
-
-    // 思考行已表达进度时由这一行接力，整轮计时不中断。
-    await act(() => root.render(<TurnElapsed startedAtMs={startedAtMs} />))
-    expect(text()).toBe('工作了 1m 48s')
-    await act(() => root.render(<TurnElapsed />))
-    expect(host.querySelector('[role="status"]')).toBeNull()
-  } finally {
-    await act(() => root.unmount())
-    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

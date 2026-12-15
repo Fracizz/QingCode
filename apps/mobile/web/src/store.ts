@@ -27,7 +27,6 @@ import {
   isOversizeHistoryResponse,
   isMessageDeliveryUnconfirmed,
   isMissingPiExecutable,
-  isThreadListTimeout,
   listBackgroundTasks,
   listModels,
   listThreads,
@@ -38,6 +37,7 @@ import {
   prependThreadHistory,
   projectPathKey,
   QUOTA_ACTIVITY_EVENT,
+  readConversationMarkdown,
   readConversationStoragePath,
   readEarlierPlan,
   readQuotaActivity,
@@ -67,7 +67,9 @@ import {
   type ServerNotification,
   type ServerRequest,
   type UserInput,
+  type TerminalLaunchModel,
   t,
+  terminalLaunchModel,
   translateMessage,
 } from '@qn/codex-client'
 import {
@@ -104,6 +106,7 @@ import { getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
 import {
   parsePrefs,
+  prefsFor,
   putThreadPrefs,
   threadPrefsKey,
   toModelOptions,
@@ -336,9 +339,13 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   browseDirectory: (path: string) => Promise<void>
   closeDirectory: () => void
   chooseDirectory: () => Promise<void>
-  /** skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。 */
-  refreshThreads: (options?: { skipFailed?: boolean }) => Promise<void>
-  discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean, onlyAgent?: AgentKind) => Promise<DiscoveredThread[]>
+  /**
+   * skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。
+   * untilFirstPage：各 Agent 的首页到达就返回（下拉刷新用），其余分页在后台继续合并。
+   */
+  refreshThreads: (options?: { skipFailed?: boolean; untilFirstPage?: boolean }) => Promise<void>
+  /** manual：下拉刷新，打开目标机上尚未运行的 Agent 读取会话。 */
+  discoverWorkspaceSessions: (projects: readonly Project[], manual?: boolean, onlyAgent?: AgentKind) => Promise<DiscoveredThread[]>
   newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openLocalDraft: (agent: AgentKind, workspace: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openSavedLocalDraft: (id: string, workspace: WorkspaceProject) => boolean
@@ -350,6 +357,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   restoreLocalConversation: (chat?: SavedChat) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   readStoragePath: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<string | null>
+  /** 不打开对话页，直接读完整会话导出 Markdown；终端聊天的「对话操作」使用。 */
+  readConversationText: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'> & { title: string }) => Promise<string | null>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
   archiveMissingThread: (missing: MissingThread) => Promise<void>
@@ -378,6 +387,10 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   setModelPrefs: (targetId: string, agent: AgentKind, prefs: ModelPrefs, threadId: string | null) => void
   /** 只把选择固定到会话上（发送时使用），不改默认。 */
   rememberThreadPrefs: (targetId: string, agent: AgentKind, threadId: string, prefs: ModelPrefs) => void
+  /** 新建 Claude 终端对话的启动模型与强度，取该电脑上 Claude 的新会话默认。 */
+  terminalLaunchModel: (desktopId: string, targetId: string) => TerminalLaunchModel
+  /** 终端里确认的模型或强度切换，与主聊天发送后一样记为 Claude 的新会话默认。 */
+  rememberTerminalModel: (desktopId: string, targetId: string, patch: TerminalLaunchModel) => void
   addAnnotation: (quote: string, comment?: string, expectedDraftKey?: string) => void
   updateAnnotation: (id: string, comment: string) => void
   removeAnnotation: (id: string) => void
@@ -468,7 +481,9 @@ export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 export const useApp = create<AppState>((set, get, api) => {
   let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
   let agentSettingsRead: { scope: string; expiresAt: number; pending?: Promise<void> } | undefined
-  let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController; revision: number } | undefined
+  let threadRefresh: {
+    scope: string; agents: AgentKind[]; promise: Promise<void>; firstPages: Promise<void>; controller: AbortController; revision: number
+  } | undefined
   /** 会话列表可能已变化（新建、首条消息、轮次结束）时递增；进行中的旧刷新不再被复用。 */
   let threadListRevision = 0
   const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
@@ -1016,6 +1031,17 @@ export const useApp = create<AppState>((set, get, api) => {
     }
     if (session.agent !== 'codex' && get().activeId === desktopId) migrateLocalArchives(desktopId, session, threads)
     return threads.filter((thread) => !isArchived(desktopId, session.targetId, thread))
+  }
+
+  /** 首页查找会话时按需打开 Agent。目标未就绪时交给就绪后的补查；自动刷新不反复拉起已确认打不开的 Agent。 */
+  const openForDiscovery = async (targetId: string, agent: AgentKind, epoch: number, manual: boolean): Promise<AgentSession | null> => {
+    const state = get()
+    const target = state.targetStates[targetId]
+    if (target && target.state !== 'ready') return null
+    if (!manual && unavailableAgents(state, targetId, [agent]).size) return null
+    if (!(await get().ensureOpen(targetId, agent)) || epoch !== desktopConnection.desktopEpoch) return null
+    const session = get().sessions[sessionKey(targetId, agent)]
+    return session?.opened ? session : null
   }
 
   const clearArchivedThreads = (desktopId: string): void => {
@@ -2141,73 +2167,86 @@ export const useApp = create<AppState>((set, get, api) => {
         get().selectedProjectId === selectedProjectId && (currentCwd(get()) || undefined) === cwd
       // 列表在旧请求发出后又有变化（如刚发出首条消息）时，等它结束再补拉一次，避免要手动刷新两次。
       if (inFlight?.scope === scope) {
-        if (inFlight.revision === threadListRevision && agents.every((agent) => inFlight.agents.includes(agent))) return inFlight.promise
+        if (inFlight.revision === threadListRevision && agents.every((agent) => inFlight.agents.includes(agent))) {
+          return options?.untilFirstPage ? inFlight.firstPages : inFlight.promise
+        }
         return inFlight.promise.then(() => { if (sameScope()) return get().refreshThreads(options) })
       }
       inFlight?.controller.abort()
       const controller = new AbortController()
       const token = ++refreshToken
       const isCurrent = () => token === refreshToken && sameScope()
+      // 每个 Agent 收到首页或读完（含失败）即算到达；Codex 的后续分页较慢，下拉刷新不必等完。
+      const arrived: Array<() => void> = []
+      const firstPages = Promise.all(agents.map(() => new Promise<void>((resolve) => { arrived.push(resolve) }))).then(() => undefined)
+      // 读取失败或暂未打开时沿用正在显示的行，避免一次抖动把整组会话清空，重新进入页面后看不到。
+      const shownRows = (agent: AgentKind) => isCurrent() ? get().threads.filter((row) => row.agent === agent) : []
+      type AgentThreads = { agent: AgentKind; threads: ThreadSummary[]; error: string | null }
+      const readAgentThreads = async (agent: AgentKind, onFirstPage: () => void): Promise<AgentThreads> => {
+        if (!(await get().ensureOpen(targetId, agent))) {
+          const message = get().sessions[sessionKey(targetId, agent)]?.openError
+          if (isMissingAgentExecutable(message)) return { agent, threads: [], error: null }
+          return { agent, threads: shownRows(agent), error: message ?? t('{agent} 未就绪', { agent: agentLabel(agent) }) }
+        }
+        const session = get().sessions[sessionKey(targetId, agent)]
+        if (!session) return { agent, threads: shownRows(agent), error: t('{agent} 未就绪', { agent: agentLabel(agent) }) }
+        const pages: ThreadSummary[][] = []
+        try {
+          const threads = await listVisibleThreads(activeId, session, cwd, undefined, {
+            signal: controller.signal,
+            // Claude 和 pi 的旧版单页接口没有游标，需保留整页。
+            ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
+            onPage: (page) => {
+              if (!isCurrent()) return
+              const threads = toThreadSummaries(page, agent)
+                .filter((thread) => !isArchived(activeId, targetId, thread))
+              // pages 保留服务端原样，最终由 withLocalThreads 判断占位能否移除。
+              pages.push(threads)
+              if (pages.length === 1) {
+                const listed = new Set(threads.map(({ id }) => id))
+                set((state) => ({
+                  threads: mergeThreadSummaries([withLocalTitles(activeId, targetId, threads),
+                    state.threads.filter((row) => row.agent !== agent || !listed.has(row.id))]),
+                }))
+                onFirstPage()
+              }
+            },
+          })
+          return { agent, threads, error: null }
+        } catch (err) {
+          // 超时或中途失败时，已读到的分页加上正在显示的行，不把还没读到的会话当成已删除。
+          const listed = pages.flat()
+          const ids = new Set(listed.map(({ id }) => id))
+          const threads = mergeThreadSummaries([listed, shownRows(agent).filter((row) => !ids.has(row.id))])
+          return { agent, threads, error: friendlyError(err, t('加载对话列表失败')) }
+        }
+      }
       const promise = Promise.resolve().then(async () => {
         if (!isCurrent()) return
         const previousErrors = get().agentErrors
         set({ threadsLoading: true, threadsError: null })
         // 各 Agent 并行打开并读取各自的会话列表。未安装的 Agent 直接跳过。
-        const results = await Promise.all(
-          agents.map(async (agent): Promise<{ agent: AgentKind; threads: ThreadSummary[]; error: string | null }> => {
-            if (!(await get().ensureOpen(targetId, agent))) {
-              const message = get().sessions[sessionKey(targetId, agent)]?.openError
-              const error = isMissingAgentExecutable(message) ? null : message ?? t('{agent} 未就绪', { agent: agentLabel(agent) })
-              return { agent, threads: [], error }
-            }
-            const session = get().sessions[sessionKey(targetId, agent)]
-            if (!session) return { agent, threads: [], error: t('{agent} 未就绪', { agent: agentLabel(agent) }) }
-            const pages: ThreadSummary[][] = []
-            try {
-              const threads = await listVisibleThreads(activeId, session, cwd, undefined, {
-                signal: controller.signal,
-                // Claude 和 pi 的旧版单页接口没有游标，需保留整页。
-                ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
-                onPage: (page) => {
-                  if (!isCurrent()) return
-                  const threads = toThreadSummaries(page, agent)
-                    .filter((thread) => !isArchived(activeId, targetId, thread))
-                  // pages 保留服务端原样，最终由 withLocalThreads 判断占位能否移除。
-                  pages.push(threads)
-                  if (pages.length === 1) {
-                    const listed = new Set(threads.map(({ id }) => id))
-                    set((state) => ({
-                      threads: mergeThreadSummaries([withLocalTitles(activeId, targetId, threads),
-                        state.threads.filter((row) => row.agent !== agent || !listed.has(row.id))]),
-                    }))
-                  }
-                },
-              })
-              return { agent, threads, error: null }
-            } catch (err) {
-              let threads = pages[0] ?? []
-              if (isCurrent() && isThreadListTimeout(err)) {
-                const listed = pages.flat()
-                const ids = new Set(listed.map(({ id }) => id))
-                const cached = get().threads.filter((row) => row.agent === agent && !ids.has(row.id))
-                threads = mergeThreadSummaries([listed, cached])
-              }
-              return { agent, threads, error: friendlyError(err, t('加载对话列表失败')) }
-            }
-          }),
-        )
+        const results = await Promise.all(agents.map(async (agent, index) => {
+          try {
+            return await readAgentThreads(agent, arrived[index]!)
+          } finally {
+            arrived[index]!()
+          }
+        }))
         if (!isCurrent()) return
         const agentErrors: Partial<Record<AgentKind, string>> = {}
+        const kept: ThreadSummary[][] = []
         for (const agent of skipped) {
           const openError = get().sessions[sessionKey(targetId, agent)]?.openError
           if (isMissingAgentExecutable(openError)) continue
+          kept.push(shownRows(agent))
           const previous = previousErrors[agent] ?? openError
           if (previous) agentErrors[agent] = previous
         }
         for (const result of results) if (result.error) agentErrors[result.agent] = result.error
         const allFailed = skipped.size === 0 && results.length > 0 && results.every((result) => result.error !== null && !result.threads.length)
         set({
-          threads: withLocalThreads(activeId, targetId, cwd, mergeThreadSummaries(results.map((result) => result.threads)))
+          threads: withLocalThreads(activeId, targetId, cwd, mergeThreadSummaries([...results.map((result) => result.threads), ...kept]))
             .filter((thread) => !isArchived(activeId, targetId, thread)),
           threadsLoading: false,
           agentErrors,
@@ -2217,12 +2256,15 @@ export const useApp = create<AppState>((set, get, api) => {
               })).join('\n')
             : null,
         })
-      }).finally(() => { if (threadRefresh?.promise === promise) threadRefresh = undefined })
-      threadRefresh = { scope, agents, promise, controller, revision: threadListRevision }
-      return promise
+      }).finally(() => {
+        for (const resolve of arrived) resolve()
+        if (threadRefresh?.promise === promise) threadRefresh = undefined
+      })
+      threadRefresh = { scope, agents, promise, firstPages, controller, revision: threadListRevision }
+      return options?.untilFirstPage ? firstPages : promise
     },
 
-    discoverWorkspaceSessions: async (projects, refreshSettings = false, onlyAgent) => {
+    discoverWorkspaceSessions: async (projects, manual = false, onlyAgent) => {
       const conn = activeConnection(get())
       if (!conn || get().page !== 'workspace' || !get().eventsConnected || !projects.length) return []
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return []
@@ -2240,7 +2282,8 @@ export const useApp = create<AppState>((set, get, api) => {
         paths.set(projectPathKey(project.path), project)
         candidates.set(project.targetId, paths)
       }
-      await get().loadAgentSettings(refreshSettings ? 'refresh' : 'reuse')
+      // 下拉刷新时调用方已与项目列表并行重读设置，这里复用进行中或刚读到的结果。
+      await get().loadAgentSettings('reuse')
       if (!isCurrent()) return []
       const discovery = await Promise.allSettled([...candidates].flatMap(([targetId, paths]) => {
         const linkEpoch = targetLinkEpochs.get(targetId)
@@ -2251,13 +2294,17 @@ export const useApp = create<AppState>((set, get, api) => {
           const restartEpoch = get().sessions[key]?.restartEpoch
           const isTargetCurrent = () => isCurrent() && linkEpoch === targetLinkEpochs.get(targetId)
             && restartEpoch === get().sessions[key]?.restartEpoch && targetAgents(get(), targetId).includes(agent)
+          // Claude 默认只读会话元数据，打开不会启动 CLI，但 daemon 对它总是报告未运行，只接已运行的 Agent 会漏掉电脑上的会话。
+          // 下拉刷新是用户明确要求，未运行的 Codex 和 pi 也一并打开。
+          const opens = manual || agent === 'claude'
           // 活动触发的读取独立于进入工作台时已发出的查询，后者可能在新轮次保存前取到了旧时间。
-          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch, pathKeys, onlyAgent])
+          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch, pathKeys, onlyAgent, opens])
           let pending = workspaceDiscoveries.get(scope)
           if (!pending) {
             // 项目列表返回后仍可触发刷新，同范围的会话查找共用已发出的请求。
             pending = (async () => {
-              const session = await agentSessions.attachExisting(conn, targetId, agent, epoch)
+              const session = opens ? await openForDiscovery(targetId, agent, epoch, manual)
+                : await agentSessions.attachExisting(conn, targetId, agent, epoch)
               if (!session || !isTargetCurrent()) return []
               return listVisibleThreads(conn.id, session, cwds, 100, {
                 isCurrent: () => isTargetCurrent() && get().sessions[key]?.transport === session.transport && get().sessions[key]?.opened === true,
@@ -2784,6 +2831,17 @@ export const useApp = create<AppState>((set, get, api) => {
       return path
     },
 
+    readConversationText: async (targetId, thread) => {
+      const epoch = desktopConnection.desktopEpoch
+      const isCurrent = () => epoch === desktopConnection.desktopEpoch
+      const text = await desktopConnection.whileConnected(async () => {
+        const session = await conversationSession(targetId, thread.agent, epoch)
+        return readConversationMarkdown({ rpc: session.rpc, threadId: thread.id, title: thread.title, agent: agentLabel(thread.agent), isCurrent })
+      })
+      if (!isCurrent()) throw new Error(t('电脑连接已切换'))
+      return text
+    },
+
     archiveConversation: async (targetId, thread) => {
       const conn = activeConnection(get())
       if (!conn) throw new Error(t('尚未选择电脑'))
@@ -3129,6 +3187,21 @@ export const useApp = create<AppState>((set, get, api) => {
         return
       }
       if (threadId) get().rememberThreadPrefs(targetId, agent, threadId, prefs)
+    },
+
+    terminalLaunchModel: (desktopId, targetId) => {
+      const state = get()
+      const sessionId = sessionKey(targetId, 'claude')
+      const active = state.activeId === desktopId
+      const table = active ? state.modelPrefs : (desktopModelPrefs[desktopId] ?? {})
+      return terminalLaunchModel(prefsFor(table, 'claude', sessionId, null), active ? state.models[sessionId]?.models ?? [] : [])
+    },
+
+    rememberTerminalModel: (desktopId, targetId, patch) => {
+      const state = get()
+      const table = state.activeId === desktopId ? state.modelPrefs : (desktopModelPrefs[desktopId] ?? {})
+      const base = prefsFor(table, 'claude', sessionKey(targetId, 'claude'), null)
+      saveModelPrefs({ ...table, claude: { model: base.model, effort: base.effort, serviceTier: null, ...patch } }, desktopId)
     },
 
     rememberThreadPrefs: (targetId, agent, threadId, prefs) => {

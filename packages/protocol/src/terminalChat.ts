@@ -16,6 +16,8 @@ export type TerminalQueueSnapshot = {
   /** 目标能保存排队轮次，旧目标由当前客户端维持。 */
   sharedTurn?: true
   busy?: boolean
+  /** 单条领取中的序号。投递期间各端先不在队列里显示这条，释放或待核对时恢复。 */
+  claimed?: number
   /** 领取方超时未报告结果，内容可能已送达。改动正文前不能再次领取。 */
   unverified?: true
 }
@@ -36,6 +38,8 @@ export type TerminalChatReadParams = Binding & {
   includeImages?: true
   /** 仅打开斜杠菜单或即将提交技能时读取，不随历史轮询反复扫描。 */
   includeSkills?: true
+  /** 首次打开或游标失效时只返回最近的一小页，客户端随后在后台翻页补齐；带有效游标的读取不受影响，旧服务忽略。 */
+  quick?: true
 }
 export type TerminalChatSkill = { name: string; description: string; scope: 'user' | 'repo'; argumentHint?: string }
 /** term.chatChanged 只唤醒绑定的终端视图，正文仍走已授权的 chatRead。 */

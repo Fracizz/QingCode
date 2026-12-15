@@ -1,7 +1,7 @@
 import { isActiveThread, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
-import { mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
+import { AGENTS, mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
@@ -150,9 +150,14 @@ function persistWorkspace(onError?: () => void) {
   }).catch(() => onError?.())
 }
 
-async function refreshWorkspaceSessions(connection: Connection, items: Project[], refreshSettings: boolean, agent?: AgentKind): Promise<void> {
+async function refreshWorkspaceSessions(connection: Connection, items: Project[], manual: boolean, agent?: AgentKind): Promise<void> {
+  // 各 Agent 分开查询，先返回的先显示，不等最慢的那个。
+  if (!agent) {
+    await Promise.all(AGENTS.map((kind) => refreshWorkspaceSessions(connection, items, manual, kind)))
+    return
+  }
   const { id: desktopId } = connection
-  const discovered = await useApp.getState().discoverWorkspaceSessions(items, refreshSettings, agent)
+  const discovered = await useApp.getState().discoverWorkspaceSessions(items, manual, agent)
   const app = useApp.getState()
   const workspace = useWorkspace.getState()
   if (app.activeId !== desktopId || app.page !== 'workspace' || workspace.tab !== 'sessions' || !app.connections.includes(connection)) return
@@ -196,6 +201,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         [desktopId]: { ...(state.projects[desktopId] ?? defaultProjects), ...value },
       },
     }))
+    // 会话查找要用最新的 Agent 设置，与项目列表并行读取，不排在其后。
+    if (refreshSettings) void useApp.getState().loadAgentSettings('refresh')
     try {
       const cached = get().projects[desktopId]
       let items: Project[]
@@ -544,6 +551,15 @@ export function startWorkspaceObserver(): () => void {
     ))
   })
 
+  // 冷启动或重连时目标常晚于首次查找才连上，那次查找会跳过它；就绪后补查，不必手动下拉才看到电脑上的会话。
+  const rediscoverTarget = (desktopId: string, targetId: string) => {
+    const app = useApp.getState()
+    if (stop || app.page !== 'workspace' || !app.eventsConnected || useWorkspace.getState().tab !== 'sessions') return
+    const connection = app.connections.find(({ id }) => id === desktopId)
+    const projects = useWorkspace.getState().projects[desktopId]?.items.filter((project) => project.targetId === targetId)
+    if (connection && projects?.length) void refreshWorkspaceSessions(connection, projects, false).catch(() => undefined)
+  }
+
   const canRefreshRecentOrder = (desktopId: string) => {
     const app = useApp.getState()
     const workspace = useWorkspace.getState()
@@ -675,7 +691,9 @@ export function startWorkspaceObserver(): () => void {
     if (now.targetStates !== before.targetStates || now.activeId !== before.activeId) {
       for (const [id, value] of Object.entries(now.targetStates)) {
         const wasReady = now.activeId === before.activeId && before.targetStates[id]?.state === 'ready'
-        if (value.state === 'ready' && !wasReady) void pullUnread(now.activeId, id)
+        if (value.state !== 'ready' || wasReady) continue
+        void pullUnread(now.activeId, id)
+        if (now.activeId === before.activeId) rediscoverTarget(now.activeId, id)
       }
     }
     const listed = targetId && projectId && now.threads !== before.threads

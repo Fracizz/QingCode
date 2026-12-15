@@ -25,6 +25,8 @@ const HISTORY_PAGE = { entries: 400, bytes: 2 * 1024 * 1024, scanBytes: 16 * 102
 const LIVE_PAGE = { entries: 100, bytes: 512 * 1024, scanBytes: 4 * 1024 * 1024 }
 // 图片单独限额，给手机响应中的正文和子任务留出空间。超大的单条消息仍可按数量显示。
 const PAGE_IMAGE_BYTES = 4 * 1024 * 1024
+// 快速打开：首次打开或游标失效时只回最近一小页，先让对话出现，更早的记录由客户端随后在后台按常规页补齐。
+const QUICK_PAGE = { entries: 80, bytes: 256 * 1024, scanBytes: 2 * 1024 * 1024, imageBytes: 1024 * 1024 }
 const ANCHOR_BYTES = 4096
 const DIFF_CHARS = 32_768
 
@@ -489,10 +491,12 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
 
 async function readPage(
   file: FileHandle, identity: string, sessionId: string, stats: TranscriptBounds, includeImages: boolean, direction?: Direction, cursor?: Cursor,
+  quick = false,
 ): Promise<TranscriptPage> {
   const page: TranscriptPage = { entries: [] }
   const backwards = direction !== 'after'
-  const limit = backwards ? HISTORY_PAGE : LIVE_PAGE
+  const limit = !direction && quick ? QUICK_PAGE : backwards ? HISTORY_PAGE : LIVE_PAGE
+  const imageLimit = !direction && quick ? QUICK_PAGE.imageBytes : PAGE_IMAGE_BYTES
   const rows: TerminalTranscriptEntry[][] = []
   let count = 0
   let bytes = 0
@@ -515,7 +519,8 @@ async function readPage(
       const images = entry.kind === 'user' ? entry.images : undefined
       const payload = images?.reduce((sum, url) => sum + url.length, 0) ?? 0
       const size = Buffer.byteLength(JSON.stringify(images ? { ...entry, images: undefined } : entry)) + 1
-      if (count === limit.entries || bytes + size > limit.bytes || imageBytes + payload > PAGE_IMAGE_BYTES) break
+      // 每页至少带一条，单条超过快速页的限额时也能前进。
+      if (count === limit.entries || (count > 0 && (bytes + size > limit.bytes || imageBytes + payload > imageLimit))) break
       imageBytes += payload
       row.push(entry)
       count++
@@ -587,7 +592,8 @@ export function captureTerminalForkTranscript(sessionId: string, configDir?: str
 }
 
 export async function readTerminalTranscript(
-  sessionId: string, configDir?: string, cursor?: { before?: string; after?: string; subagentCursor?: string; includeImages?: true },
+  sessionId: string, configDir?: string,
+  cursor?: { before?: string; after?: string; subagentCursor?: string; includeImages?: true; quick?: true },
   onResolved?: (file: string, subagentsDir?: string) => void, fork?: TerminalForkTranscript,
 ): Promise<TranscriptPage> {
   const sourceId = fork?.sessionId ?? sessionId
@@ -606,7 +612,8 @@ export async function readTerminalTranscript(
     // 未写换行的尾行可能有图片。文件没变化时直接沿用游标，避免每次轮询都重读附件。
     const page: TranscriptPage = direction === 'after' && position?.atEnd && position.fileSize === bounds.size
       ? { entries: [], after: cursor?.after, ...(position.offset < bounds.size ? { incompleteTail: true as const } : {}) }
-      : await readPage(handle, identity, sourceId, bounds, cursor?.includeImages === true, position ? direction : undefined, position)
+      : await readPage(handle, identity, sourceId, bounds, cursor?.includeImages === true, position ? direction : undefined, position,
+        cursor?.quick === true)
     const children = !fork && onResolved && AGENT_CAPABILITIES.claude.terminalSubagents && direction !== 'before'
       ? await readSubagents(config, file, handle, stats, sessionId, visibleText)
         .catch(() => ({ agents: [], directory: undefined }))

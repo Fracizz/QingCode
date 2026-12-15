@@ -1,5 +1,6 @@
-import { formatMention, inputHistory, t } from '@qn/codex-client'
-import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
+import { AGENT_CAPABILITIES, formatMention, inputHistory, t } from '@qn/codex-client'
+import type { TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
+import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, FileText, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -49,6 +50,8 @@ type ChatView = {
   onTerminal: () => void
   onUnsupported: () => void
   onContinueInNewChat?: () => void
+  /** 排队消息「新对话开始 / 新对话继续」。 */
+  queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void
 }
 
@@ -75,6 +78,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const projectRef = useRef(project)
   const infoRef = useRef(info)
   const controls = useRef<TerminalControls | null>(null)
+  const [copying, setCopying] = useState(false)
   const connected = useApp((s) => s.eventsConnected)
   const targetState = useApp((s) => s.targetStates[project.targetId]?.state)
   const requestConnect = useApp((s) => s.requestConnect)
@@ -340,6 +344,30 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       onAction={() => controls.current?.attach()} />}
   </>
 
+  // 与主聊「对话操作」一致：从会话记录导出，不依赖当前屏幕。
+  async function copyConversation(format: 'markdown' | 'storagePath') {
+    const agent = info.agent?.kind
+    if (!chat || !agent || copying) return
+    onCloseMenu()
+    setCopying(true)
+    try {
+      const thread = { id: chat.sessionId, agent, title: t('未命名对话') }
+      const content = format === 'storagePath'
+        ? await useApp.getState().readStoragePath(project.targetId, thread)
+        : await useApp.getState().readConversationText(project.targetId, thread)
+      if (!content) {
+        toast(format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息'), { tone: 'warn' })
+        return
+      }
+      await copyWithFeedback(content, { showSuccessInApp: true,
+        success: format === 'storagePath' ? t('已复制对话存储路径') : t('已复制完整对话 Markdown') })
+    } catch (error) {
+      toast(friendlyError(error, t('复制失败')), { tone: 'error' })
+    } finally {
+      setCopying(false)
+    }
+  }
+
   return (
     <>
       {!chatVisible && connectionFeedback}
@@ -351,6 +379,9 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           {chatActive && <SheetAction icon={Search} onClick={() => { onCloseMenu(); openChatFind.current?.() }}>{t('查找对话正文')}</SheetAction>}
           {onFork && (!chatVisible || forkableSession === chat.sessionId) && <SheetAction icon={GitBranch} disabled={uploading || writing}
             onClick={() => { onCloseMenu(); onFork() }}>{t('创建分支对话')}</SheetAction>}
+          {chatVisible && <SheetAction icon={Copy} disabled={copying} onClick={() => void copyConversation('markdown')}>{t('复制完整对话为 Markdown')}</SheetAction>}
+          {chatVisible && info.agent && AGENT_CAPABILITIES[info.agent.kind].sessionStoragePath && <SheetAction icon={FileText} disabled={copying}
+            onClick={() => void copyConversation('storagePath')}>{t('复制对话存储路径')}</SheetAction>}
           {chatActive && historyEntries.length > 0 && <SheetAction icon={History} disabled={uploading}
             onClick={() => { onCloseMenu(); setHistorySession(chat.sessionId) }}>{t('输入历史')}</SheetAction>}
           {!chatVisible && <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>}
@@ -525,7 +556,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
           draft={chat.draft} setDraft={chat.setDraft}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
-          onContinueInNewChat={chat.onContinueInNewChat}
+          onContinueInNewChat={chat.onContinueInNewChat} queueNewChat={chat.queueNewChat}
           onStartupSettled={onStartupSettled}
           pickImages={canUpload ? () => pickImages(chat) : undefined} />}
       </div>

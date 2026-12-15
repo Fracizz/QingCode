@@ -138,6 +138,22 @@ describe('手机终端对话模式', () => {
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
   })
 
+  it('新建 Claude 会话透传手机记住的模型与强度，续接或非法值拒绝', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget({})
+    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', newChat: true, model: 'claude-opus-5-5[1m]', effort: 'max' } })
+    expect(calls[0]!.params.agent).toMatchObject({ kind: 'claude', model: 'claude-opus-5-5[1m]', effort: 'max' })
+    for (const agent of [
+      { kind: 'claude', from: 'old', model: 'claude-opus-5-5' },
+      { kind: 'pi', effort: 'high' },
+      { kind: 'claude', model: 'bad model' },
+      { kind: 'claude', effort: 'turbo' },
+    ]) {
+      await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })).rejects.toMatchObject({ code: 'invalid_params' })
+    }
+  })
+
   it('仅新建 Claude 聊天透传入口标记', async () => {
     const mobile = new MobileTerminals()
     mobile.setEnabled(true)
@@ -272,6 +288,9 @@ it('手机终端聊天沿用终端授权，项目路径和参数由网关限定'
   await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, includeSkills: true, skills: [{ name: 'login' }] })
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
     params: { termId: 'agent', sessionId: 'sid', includeSkills: true, projectRoot: '/work/demo' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, quick: true })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', quick: true, projectRoot: '/work/demo' } })
 })
 
 it('手机共享终端队列沿用项目授权，不能覆盖主机、项目或传递终端按键', async () => {

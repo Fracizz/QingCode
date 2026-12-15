@@ -104,6 +104,25 @@ export default function App() {
   const forgetSecret = useTargets((s) => s.forgetSecret)
   const respondHostKey = useTargets((s) => s.respondHostKey)
 
+  useEffect(() => {
+    // Claude 终端聊天的排队消息与主聊一样在后台发出：聊天面板卸载或消息由手机排入时由电脑接手。
+    // 按需加载，避免把 xterm 打进首屏。
+    let stop: (() => void) | undefined
+    let active = true
+    const readyTargets = () => Object.entries(useTargets.getState().states)
+      .filter(([, state]) => state.state === 'ready').map(([id]) => id)
+    void import('./features/terminal/terminalQueueRunner').then(({ startTerminalQueueRunner }) => {
+      if (!active) return
+      stop = startTerminalQueueRunner(readyTargets, (listener) => useTargets.subscribe((next, previous) => {
+        if (next.states !== previous.states) listener()
+      }))
+    })
+    return () => {
+      active = false
+      stop?.()
+    }
+  }, [])
+
   const sidebarCollapsed = useUi((s) => s.sidebarCollapsed)
   const pickerOpen = useUi((s) => s.directoryPickerOpen)
   const pickerTargetId = useUi((s) => s.directoryPickerTarget) ?? selectedId

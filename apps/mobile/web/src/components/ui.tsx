@@ -1,6 +1,6 @@
-import { subscribeToElapsedTick, t, translateMessage, turnElapsedDuration } from '@qn/codex-client'
+import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
 import { registerToastHost } from '../toast'
@@ -165,6 +165,7 @@ export function Dialog({
   placement = 'bottom',
   openedByLongPress = false,
   className = '',
+  background = false,
 }: {
   title: string
   headerActions?: ReactNode
@@ -175,6 +176,8 @@ export function Dialog({
   placement?: 'bottom' | 'full'
   openedByLongPress?: boolean
   className?: string
+  /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
+  background?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const waitingForPress = useRef(openedByLongPress)
@@ -183,6 +186,16 @@ export function Dialog({
   useLayoutEffect(() => {
     const node = ref.current
     if (!node) return
+    if (background) {
+      // 非模态打开不会让页面其余部分失效；尺寸不变，内部终端不会因此缩放。
+      // 先隐藏再打开，show() 的自动聚焦不会落到不可见的控件上。
+      node.dataset.background = ''
+      node.show()
+      return () => {
+        delete node.dataset.background
+        node.close()
+      }
+    }
     // 先让原生弹窗在面板的最终位置完成聚焦，再在同一帧开启入场动画。
     node.showModal()
     // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
@@ -196,7 +209,7 @@ export function Dialog({
       node.close()
       unregisterToastHost()
     }
-  }, [])
+  }, [background])
 
   // 底部弹层：内容滚到顶时向下拖动跟手，超过 80px 松手关闭，否则回弹。
   const drag = useRef<{ x: number; y: number; dy: number } | null>(null)
@@ -294,16 +307,27 @@ export function ThinkingIndicator({ size = 14, className = '' }: { size?: number
   )
 }
 
-export function ReplyProgress({ text, startedAtMs }: { text: string; startedAtMs?: number }) {
-  // 只有这一行订阅每秒心跳，长会话不会整屏重排。
-  const subscribe = useCallback(
-    (notify: () => void) => startedAtMs === undefined ? () => {} : subscribeToElapsedTick(notify),
-    [startedAtMs],
+export function ReplyProgress({ text }: { text: string }) {
+  return <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{text}</div>
+}
+
+/**
+ * 新建终端对话从点击到可以输入只显示这一处等待：加载页面、创建终端、等 CLI 就绪各阶段共用同一位置，
+ * 转圈按点击时刻续上相位，换层接管时不会看起来像又开始了一次等待。
+ */
+export function LaunchWait({ text, since, onBack }: { text: string; since: number; onBack?: () => void }) {
+  const [delay] = useState(() => `${Math.min(0, since - Date.now())}ms`)
+  return (
+    <div className="qn-launch-wait">
+      {onBack && <Button variant="ghost" className="qn-header-icon qn-launch-wait-back" onClick={onBack} aria-label={t('返回')}>
+        <ChevronLeft size={22} strokeWidth={1.9} />
+      </Button>}
+      <div className="qn-launch-wait-status" role="status" aria-live="polite">
+        <LoaderCircle size={20} strokeWidth={2.5} aria-hidden="true" className="qn-spin shrink-0" style={{ animationDelay: delay }} />
+        {text}
+      </div>
+    </div>
   )
-  const elapsed = useSyncExternalStore(subscribe, () => turnElapsedDuration(startedAtMs))
-  return <div className="qn-thinking qn-replying" role="status">
-    <ThinkingIndicator />{elapsed === null ? text : `${text} · ${elapsed}`}
-  </div>
 }
 
 export function Loading({ text = t('正在加载…') }: { text?: string }) {

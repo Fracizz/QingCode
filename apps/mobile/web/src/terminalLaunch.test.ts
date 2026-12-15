@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { MobileAgentSettings } from './agents'
-import { canContinueInTerminal, newConversationRoute, terminalPastePath, terminalRelativePath } from './terminalLaunch'
+import type { Project } from './types'
+import {
+  canContinueInTerminal, closeTerminalLaunch, focusTerminal, launchTerminal, newConversationRoute, reportTerminalLaunchSending,
+  terminalPastePath, terminalRelativePath, useTerminalLaunch, waitsForBackground,
+} from './terminalLaunch'
 
 describe('终端上传路径缩短', () => {
   it('在启动目录下改用相对路径，保留原分隔符', () => {
@@ -79,5 +83,30 @@ describe('上传路径转义', () => {
 
   it('含控制字符时拒绝', () => {
     expect(terminalPastePath('/srv/a\nb', 'pty')).toBeNull()
+  })
+})
+
+describe('离开终端页时的后台发送', () => {
+  const project = { id: 'p1', targetId: 't1', name: 'app' } as Project
+
+  it('发送未结束时转入后台，结束后卸载；空闲时直接关闭', () => {
+    useTerminalLaunch.setState({ request: null, background: [] })
+    focusTerminal('d1', project, 'term1')
+    const page = useTerminalLaunch.getState().request!
+    const token = {}
+    reportTerminalLaunchSending(page.id, token, true)
+    closeTerminalLaunch()
+    expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [page] })
+    // 同一项目的新页面要等后台发送结束，其他项目不受影响。
+    launchTerminal('d1', project)
+    expect(waitsForBackground(useTerminalLaunch.getState().request!, useTerminalLaunch.getState().background)).toBe(true)
+    expect(waitsForBackground({ ...page, project: { ...project, id: 'p2' } }, [page])).toBe(false)
+    reportTerminalLaunchSending(page.id, token, false)
+    expect(useTerminalLaunch.getState().background).toEqual([])
+    const next = useTerminalLaunch.getState().request!
+    closeTerminalLaunch()
+    expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [] })
+    reportTerminalLaunchSending(next.id, token, false)
+    expect(useTerminalLaunch.getState().background).toEqual([])
   })
 })

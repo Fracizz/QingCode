@@ -34,7 +34,7 @@ import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadRe
 import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import { terminalSkills } from '../claude/skills'
-import type { TerminalQueueParams } from '@qn/protocol'
+import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
 import { ClaudeTerminalChat } from './terminalChat'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
@@ -417,6 +417,8 @@ export class TerminalManager {
     const turn = writable ? chat.pendingQueueTurn ?? chat.queueBinding(this.status(term)) : undefined
     const queue = term.queue.change(params, this.now(), turn)
     this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
+    // 未订阅该终端的客户端也要知道有消息待发，才能在聊天隐藏或卸载后接手代发。
+    if (!term.hidden) this.emitActivity(term)
     return queue
   }
 
@@ -995,6 +997,7 @@ export class TerminalManager {
       busy: status?.state === 'working',
       ...(status ? { status } : {}),
       ...(withAgent && term.agent ? { agent: { ...term.agent } } : {}),
+      ...this.chatQueueInfo(term),
     }
     this.emitToListeners('term.activity', evt)
   }
@@ -1118,7 +1121,13 @@ export class TerminalManager {
       ...(urls.length > 0 ? { urls } : {}),
       ...(term.prewarmed ? { prewarmed: true as const } : {}),
       ...(term.agentCwd ? { agentCwd: term.agentCwd } : {}),
+      ...this.chatQueueInfo(term),
     }
+  }
+
+  private chatQueueInfo(term: Terminal): { chatQueue?: TermChatQueueSummary } {
+    const chatQueue = term.chat && term.agent?.kind === 'claude' ? term.queue?.summary(term.agent.sessionId, this.now()) : undefined
+    return chatQueue ? { chatQueue } : {}
   }
 
   /** 声明式预热：对该 cwd 算差集，立即结束不再需要的条目，异步补齐缺少的条目。 */

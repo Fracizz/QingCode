@@ -35,6 +35,31 @@
 }
 
 .qn-terminal-panel > * { flex-shrink: 0; }
+
+/* 新建终端对话的唯一等待：盖住整页，各阶段位置一致；返回键留在左上角，与标题栏同位。 */
+.qn-launch-wait {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--color-qn-bg);
+}
+
+.qn-launch-wait-back {
+  position: absolute;
+  top: var(--qn-top);
+  left: max(8px, env(safe-area-inset-left));
+}
+
+.qn-launch-wait-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--color-qn-muted);
+}
 .qn-terminal-panel > .qn-note { margin-bottom: 0; }
 
 .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel:has(> .qn-terminal-panel[data-chat]) {

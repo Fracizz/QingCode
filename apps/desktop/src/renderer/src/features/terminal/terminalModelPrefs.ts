@@ -1,20 +1,11 @@
 // 终端聊天与主聊天共用 Claude 的新会话模型偏好：新建终端按偏好传官方启动参数，终端里切换后写回偏好。
-import { isTerminalModelId, TERMINAL_EFFORT_LEVELS } from '@qn/protocol'
-import { modelOverridesFor } from '@qn/codex-client'
+import { createTerminalModelTracker, terminalLaunchModel, type TerminalLaunchModel } from '@qn/codex-client'
+import { useEffect, useRef } from 'react'
 import { sessionKey } from '../../lib/agents'
-import { EMPTY_PREFS, type ModelOption, type ModelPrefs } from '../../lib/models'
+import type { ModelPrefs } from '../../lib/models'
 import { prefsFor, useModels } from '../../store/models'
 
-export type TerminalLaunchModel = { model?: string; effort?: string }
-
-/** 与主聊天新会话相同的覆盖规则：未选择的项不传，交给 CLI 自身配置；列表未加载时按偏好原样传。 */
-export function terminalLaunchModel(prefs: ModelPrefs, models: readonly ModelOption[]): TerminalLaunchModel {
-  const overrides = models.length ? modelOverridesFor('claude', models, prefs) : { model: prefs.model, effort: prefs.effort }
-  // default 是“交给 Claude 选择”的别名，等同于不指定。
-  const model = overrides.model && overrides.model !== 'default' && isTerminalModelId(overrides.model) ? overrides.model : undefined
-  const effort = overrides.effort && TERMINAL_EFFORT_LEVELS.includes(overrides.effort) ? overrides.effort : undefined
-  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
-}
+export { terminalLaunchModel, type TerminalLaunchModel } from '@qn/codex-client'
 
 /** 当前目标上新建 Claude 终端会话应使用的模型与强度。 */
 export function terminalNewSessionModel(targetId: string): TerminalLaunchModel {
@@ -35,4 +26,17 @@ export function rememberTerminalModel(targetId: string, sessionId: string, patch
   const base = prefsFor(state, targetId, 'claude', null)
   state.markThreadSent(targetId, 'claude', sessionId, { model: base.model, effort: base.effort, serviceTier: null, ...patch })
   if (state.draftPrefs.claude) useModels.getState().setPrefs('claude', patch)
+}
+
+/** 会话内 CLI 回报的模型或强度变了（模型选择器、/model、/effort 或终端原生面板），记为新会话默认。打开旧会话读到的初始配置不改偏好。 */
+export function useRememberTerminalModel(enabled: boolean, targetId: string, sessionId: string, model: string | undefined, effort: string | undefined): void {
+  const models = useModels((state) => state.lists[sessionKey(targetId, 'claude')]?.models)
+  const tracker = useRef<ReturnType<typeof createTerminalModelTracker> | null>(null)
+  useEffect(() => { tracker.current = null }, [targetId, sessionId])
+  useEffect(() => {
+    if (!enabled) return
+    tracker.current ??= createTerminalModelTracker()
+    const patch = tracker.current({ model, effort }, models ?? [])
+    if (patch) rememberTerminalModel(targetId, sessionId, patch)
+  }, [enabled, targetId, sessionId, model, effort, models])
 }

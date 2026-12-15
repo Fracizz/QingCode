@@ -372,13 +372,13 @@ describe('移动工作台', () => {
 })
 
 describe('会话排序', () => {
-  it('按创建时间从新到旧排列，不随运行状态、未读或最近活动重排', () => {
+  it('与电脑侧栏一致按更新时间从新到旧排列，不随运行状态或未读重排', () => {
     const rows = [
       thread(laptop, { id: 'old-active', createdAt: 1, updatedAt: 99, activity: 'running', unread: true }),
       thread(laptop, { id: 'new-idle', createdAt: 9, updatedAt: 9 }),
       thread(laptop, { id: 'mid-done', createdAt: 5, updatedAt: 50, activity: 'completed', unread: true }),
     ]
-    expect(groupWorkspaceThreads(rows, [laptop], '')[0]?.threads.map((item) => item.id)).toEqual(['new-idle', 'mid-done', 'old-active'])
+    expect(groupWorkspaceThreads(rows, [laptop], '')[0]?.threads.map((item) => item.id)).toEqual(['old-active', 'mid-done', 'new-idle'])
   })
 
   it('置顶项目排在最前，其余保持原顺序', () => {
@@ -503,6 +503,64 @@ describe('最近会话的新结果标记', () => {
       expect(rpc).toHaveBeenCalledWith(conn, 'server.req', { targetId: 'local', method: 'thread.unread.list', params: {} })
     } finally {
       stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('目标晚于首次查找才就绪时补查该目标的会话，各 Agent 分开返回', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    vi.spyOn(gateway, 'rpc').mockResolvedValue({ threads: [] } as never)
+    const discovered = { ...thread(laptop, { id: 'from-desktop', agent: 'claude', updatedAt: 7 }), preview: '' }
+    const discover = vi.fn(async (_projects: readonly Project[], _manual?: boolean, agent?: string) => agent === 'claude' ? [discovered] : [])
+    setGateway(gateway)
+    useApp.setState({
+      connections: [conn], activeId: conn.id, page: 'workspace', eventsConnected: true, sessions: session({}),
+      targetStates: { local: { state: 'connecting' } }, discoverWorkspaceSessions: discover,
+    } as never)
+    useWorkspace.setState({ tab: 'sessions', threads: { [conn.id]: [] },
+      projects: { [conn.id]: { items: [laptop, remote], loading: false, error: false, loaded: true } } })
+    const stop = startWorkspaceObserver()
+    try {
+      useApp.setState({ targetStates: { local: { state: 'ready' } } } as never)
+      await vi.waitFor(() => expect(useWorkspace.getState().threads[conn.id]?.map((item) => item.id)).toEqual(['from-desktop']))
+      expect(discover.mock.calls.map(([projects, manual, agent]) => [projects.map((item) => item.id), manual, agent]))
+        .toEqual([[['laptop'], false, 'codex'], [['laptop'], false, 'claude'], [['laptop'], false, 'pi']])
+      // 已就绪的目标再次更新状态不重复查找。
+      useApp.setState({ targetStates: { local: { state: 'ready' } } } as never)
+      expect(discover).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('下拉刷新时 Agent 设置与项目列表并行读取', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    let releaseProjects!: () => void
+    const projectsGate = new Promise<void>((resolve) => { releaseProjects = resolve })
+    vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method) => {
+      if (method === 'projects.list') await projectsGate
+      return [] as never
+    })
+    const loadAgentSettings = vi.fn(async () => undefined)
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', loadAgentSettings } as never)
+    useWorkspace.setState({ tab: 'projects', projects: {} })
+    try {
+      const loading = useWorkspace.getState().loadProjects(conn.id, { refreshSettings: true })
+      expect(loadAgentSettings).toHaveBeenCalledExactlyOnceWith('refresh')
+      releaseProjects()
+      await loading
+    } finally {
+      releaseProjects()
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

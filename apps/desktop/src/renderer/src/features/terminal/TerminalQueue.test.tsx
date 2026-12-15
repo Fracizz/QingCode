@@ -3,7 +3,7 @@ import type { TerminalChatController, TerminalChatState } from '@qn/codex-client
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { TerminalQueue, useTerminalQueueEdit } from './TerminalQueue'
+import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
 
 let host: HTMLDivElement
 let root: Root
@@ -26,15 +26,16 @@ const working = (patch: Partial<TerminalChatState>) => ({
   queueItems: [{ text: '看这张图', images: ['/tmp/shot.png'] }], ...patch,
 }) as TerminalChatState
 
-function Harness({ state, controller, sideContinue }: {
+function Harness({ state, controller, sideContinue, newChat }: {
   state: TerminalChatState
   controller: TerminalChatController
   sideContinue?: (text: string) => void
+  newChat?: TerminalQueueNewChat
 }) {
   const ref = { current: controller }
   const editor = useTerminalQueueEdit(state, ref, false)
   return <TerminalQueue state={state} controller={ref} draft="" hasAttachments={false} setDraft={() => {}}
-    sideContinue={sideContinue} disabled={false} editor={editor} />
+    sideContinue={sideContinue} newChat={newChat} disabled={false} editor={editor} />
 }
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)!
@@ -91,4 +92,18 @@ it('没有侧聊能力或排队消息带图时不提供「侧边栏继续」', a
   await act(() => root.render(
     <Harness state={working({ working: false })} controller={controller} sideContinue={() => {}} />))
   expect((await menuItems()).some((item) => item.textContent?.trim() === '侧边栏继续')).toBe(false)
+})
+
+it('「新对话开始 / 新对话继续」出队后把正文和图片交给新对话；不能分支时禁用「新对话继续」', async () => {
+  const replaceQueue = vi.fn(async () => true)
+  const start = vi.fn()
+  const item = { text: '看这张图', images: ['/tmp/shot.png'] }
+  await act(() => root.render(<Harness state={working({ working: false, queueItems: [item] })}
+    controller={{ replaceQueue } as unknown as TerminalChatController} newChat={{ start }} />))
+  const items = await menuItems()
+  const fork = items.find((entry) => entry.textContent?.trim() === '新对话继续')!
+  expect(fork.getAttribute('aria-disabled')).toBe('true')
+  await act(() => items.find((entry) => entry.textContent?.trim() === '新对话开始')!.click())
+  expect(replaceQueue).toHaveBeenCalledExactlyOnceWith([], 'v1')
+  expect(start).toHaveBeenCalledExactlyOnceWith(item)
 })

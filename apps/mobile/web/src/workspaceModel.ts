@@ -1,6 +1,9 @@
 import { t, threadDisplayStatus, type ThreadView } from '@qn/codex-client'
 import { archivedThreadKey } from './agents'
-import { byCreatedAt, type ThreadSummary } from './state'
+import { byUpdatedAt, type ThreadSummary } from './state'
+
+/** 项目分组首次出现的位置沿用会话创建时间，不随会话更新时间变化，手动排序与「最近更新」保持区别。 */
+const byCreatedAt = (a: ThreadSummary, b: ThreadSummary) => (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt)
 import type { AgentKind, Project, Target } from './types'
 
 export type WorkspaceTab = 'sessions' | 'projects' | 'usage' | 'connections'
@@ -62,7 +65,7 @@ export function filterProjects(projects: Project[], targets: Target[], query: st
   })
 }
 
-/** 会话固定按创建时间从新到旧排列（置顶除外），不随运行状态或新结果自动重排。 */
+/** 会话按更新时间从新到旧排列，与电脑侧栏一致；置顶和手动拖动的顺序优先。 */
 export function groupWorkspaceThreads(
   threads: WorkspaceThread[], projects: Project[], query: string, preferences?: WorkspacePreferences,
 ): WorkspaceGroup[] {
@@ -82,7 +85,7 @@ export function groupWorkspaceThreads(
   }
   return [...groups.values()].map((group) => ({
     ...group,
-    threads: orderWorkspaceThreads(group.threads, preferences?.threadOrders?.[workspaceProjectKey(group.project)])
+    threads: orderWorkspaceThreads(group.threads.sort(byUpdatedAt), preferences?.threadOrders?.[workspaceProjectKey(group.project)])
       .sort((a, b) => Number(Boolean(preferences?.threads[preferenceKey(b)]?.pinned)) - Number(Boolean(preferences?.threads[preferenceKey(a)]?.pinned))),
   }))
 }

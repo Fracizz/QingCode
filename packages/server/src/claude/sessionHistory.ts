@@ -67,14 +67,13 @@ export async function listClaudeThreads(
     ? [...new Set(params.cwd.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
       .map((dir) => nativeAgentCwd(dir)))]
     : [cwd || undefined]
-  const metas = new Map<string, SessionMeta>()
   // 与 Codex 的 thread/list 一致：archived=true 只列归档，否则排除归档。
   const archived = params.archived === true
-  const emptySessionIds = new Set<string>()
-  for (const dir of dirs) {
+  const listDir = async (dir: string | undefined) => {
+    const listed: ListedMeta[] = []
+    const empty = new Set<string>()
     const seen = new Set<string>()
     let offset = 0
-    let visible = 0
     for (;;) {
       const infos = await reader.listSessions({
         dir, limit, ...(offset ? { offset } : {}), ...(Array.isArray(params.cwd) ? { includeWorktrees: false } : {}),
@@ -84,27 +83,34 @@ export async function listClaudeThreads(
         const meta: ListedMeta = sessionInfoToMeta(info, dir ?? process.cwd())
         if (!meta.id || seen.has(meta.id)) continue
         seen.add(meta.id)
-        if (metas.has(meta.id)) continue
         const previous = known.get(meta.id)
         known.set(meta.id, meta)
         if (archives.has(meta.id) !== archived) continue
         if (!archived && !meta.name?.trim() && !meta.preview && statusOf(meta.id).type !== 'active') {
           const preview = await readListPreview(reader, info, meta, previous)
           if (preview === null && statusOf(meta.id).type !== 'active') {
-            emptySessionIds.add(meta.id)
+            empty.add(meta.id)
             continue
           }
           meta.preview = preview ?? ''
         }
-        emptySessionIds.delete(meta.id)
-        metas.set(meta.id, meta)
-        visible++
+        listed.push(meta)
       }
       // 工作台只取最近一批，不能让过滤掉的空记录挤走更早的对话。
-      if (!limit || archived || visible >= limit || infos.length < limit || seen.size === before) break
+      if (!limit || archived || listed.length >= limit || infos.length < limit || seen.size === before) break
       offset += infos.length
     }
+    return { listed, empty }
   }
+  // 手机工作台一次查多个项目目录，各目录互不依赖，并行读取。
+  const results = await Promise.all(dirs.map(listDir))
+  const metas = new Map<string, SessionMeta>()
+  const emptySessionIds = new Set<string>()
+  for (const { listed, empty } of results) {
+    for (const meta of listed) if (!metas.has(meta.id)) metas.set(meta.id, meta)
+    for (const id of empty) emptySessionIds.add(id)
+  }
+  for (const id of metas.keys()) emptySessionIds.delete(id)
   const response = threadListResponse([...metas.values()], limit, statusOf)
   // 手机工作台合并增量结果，只能清理明确核对过的旧占位。
   if (emptySessionIds.size) response.emptySessionIds = [...emptySessionIds]

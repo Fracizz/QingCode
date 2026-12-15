@@ -78,13 +78,13 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 项目附加目录 | ◐ | ◐ | ✓ | Codex 每轮并入 `workspaceWrite` 可写目录。pi 用 `--skill` 和 `--append-system-prompt`。见 [T54](tasks/T54-project-extra-dirs.md)。 |
 | 原生斜杠命令列表 | ◐ | ◐ | ✓ | Claude 终端聊天内置常用命令，SDK 从活动会话读取命令，pi 从运行中会话读取，Codex 使用本地命令表。 |
 | 下一条提示词建议 | ◐ | ◐ | ◐ | Codex CLI 0.172.0 起有实验接口 `thread/sample`，默认关闭。pi 接收已启用扩展的公开 RPC 建议。 |
-| 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。此视图不启动 SDK。 |
+| 终端聊天（`terminalChat`） | ✓ | — | — | 在同一官方 CLI 终端中切换聊天和终端。按 `TermInfo.terminalChat` 与会话 ID 显示入口，通过 `term.chatRead` 增量读取 JSONL，`term.chatInput` 向原 PTY 提交。首次打开或游标失效时客户端带 `quick` 只取最近一小页，随后在后台向前补读，旧目标忽略该参数。此视图不启动 SDK。 |
 | 终端聊天审批与回答（`terminalChatDecisions`） | ◐ | — | — | 本项目对 CLI 2.1.331 及以上启用。需有 `term.chatRead.decision` 且主会话 Hook 和当前可见菜单匹配。支持用户点选工具审批、Auto 模式提示、AskUserQuestion 单选、多选、切题、提交和自定义回答。MCP elicitation、子任务和未识别的界面由用户在 CLI 操作。 |
 | 终端聊天更新（`terminalChatEvents`） | ◐ | — | — | `term.chatRead.chatEvents` 有效时，文件变化通知触发按游标补读，定时轮询兜底。客户端可从同一 PTY 展示短暂回复预览和用户主动打开的命令面板，历史始终取自会话文件。 |
 | 终端草稿暂存（`terminalPromptStash`） | ◐ | — | — | Claude CLI 2.1.331 及以上、`term.chatRead.stashPrompt` 有效时，用户发送普通消息可通过 [Ctrl+S](https://code.claude.com/docs/en/interactive-mode) 暂存原终端草稿。提交后由 CLI 自动恢复。只在主会话空闲、画面和输入版本一致且没有其他暂存时使用。 |
 | 终端发送核对（`terminalDeliveryCheck`） | ◐ | — | — | `term.chatRead.deliveryCheck` 有效且发送前有完整游标时，按本次提交事件和唯一新增的用户记录核对正文与图片数量。发送前先追读到文件末尾。旧目标、首条消息前尚无记录或 CLI 正在写半行时只确认提交。 |
 | 终端聊天技能（`terminalChatSkills`） | ◐ | — | — | 由目标按需扫描当前目录及用户配置下的技能和自定义命令。仅在空闲时向 CLI 提交已发现的可调用项，排除内置保留命令。插件、附加目录和运行时覆盖以原 CLI 为准。 |
-| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件。目标按终端会话保存队列及主轮标识，电脑和手机按版本领取，主轮正常结束后逐条自动发送。声明 `skillDelivery` 的队列也可保存已发现的单行技能调用，提交前重新核对。轮次无法核对时，终端就绪后可从队首手动发送。回车未确认或领取超时后须核对内容，删除或修改后方可再发。 |
+| 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件。新版目标按终端会话保存队列及主轮标识，电脑和手机按版本领取，主轮正常结束后逐条自动发送，聊天隐藏或退到后台时由仍连着终端的一端代发，`term.activity` 与 `term.list` 的 `chatQueue` 摘要让未打开该聊天的电脑接手。声明 `skillDelivery` 的队列也可保存已发现的单行技能调用，提交前重新核对。轮次无法核对时，终端就绪后可从队首手动发送。回车未确认或领取超时后须核对内容，删除或修改后方可再发。 |
 | 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。引导接受纯文本并核对 CLI 入队。目标声明 `steerImages` 时，队列行也可引导带图片的消息：同一发送 ID 先逐张粘贴图片再写正文，按入队正文开头的 `[Image #N]` 占位个数和其后的正文核对。插入等待中断后再发。目标声明 `clearRestoredPrompt` 时，可核对并清除本次中断造成的纯文本回填。队列行可插入带图片的消息。新版共享队列支持单条领取，旧共享队列须只有一条消息。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
 | 终端临时提问（`terminalSideQuestion`） | ◐ | — | — | 本项目对 Claude CLI 2.1.331 及以上、`term.chatRead.sideQuestion` 且主会话 Hook 空闲的目标提供 [`/btw 问题`](https://code.claude.com/docs/en/commands)。仅发起端临时显示本次面板，关闭操作只发 Esc。对话历史不加入该问题，不提供 SDK 多轮侧聊。 |
 | 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |

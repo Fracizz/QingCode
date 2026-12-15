@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { isQueueMessage } from '@qn/protocol'
-import type { TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot } from '@qn/protocol'
+import type { TermChatQueueSummary, TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot } from '@qn/protocol'
 import { MAX_WRITE_BYTES, termError } from './logic'
 import { parseChatRead } from './terminalChat'
 
@@ -59,9 +59,17 @@ export class TerminalChatQueue {
     // 领取方可能已提交后断线。到期只解锁编辑，保留待核对标记，不能让任何一端直接重发。
     if (this.snapshot.busy && now >= this.deadline) {
       this.lapsed = this.snapshot.version
-      this.snapshot = { ...this.snapshot, version: randomUUID(), busy: undefined, turn: undefined, unverified: true }
+      this.snapshot = { ...this.snapshot, version: randomUUID(), busy: undefined, claimed: undefined, turn: undefined, unverified: true }
     }
     return this.snapshot
+  }
+
+  /** 只读摘要，不切换会话、不处理到期：供活动通知告诉各端有消息待发，任一端可接手代发。 */
+  summary(sessionId: string | undefined, now: number): TermChatQueueSummary | undefined {
+    const { items, turn, unverified, busy } = this.snapshot
+    if (!sessionId || sessionId !== this.session || !items.length) return undefined
+    const lapsed = !!busy && now >= this.deadline
+    return { sessionId, items: items.length, scheduled: !!turn && !unverified && !lapsed }
   }
 
   change(params: TerminalQueueParams, now: number, currentTurn?: string) {
@@ -94,6 +102,7 @@ export class TerminalChatQueue {
     if (claiming) this.deadline = now + 120_000
     this.snapshot = { ...capabilities, version: randomUUID(), items,
       turn: items.length && !keep ? (claiming ? current.turn : turn) : undefined, ...(claiming ? { busy: true } : {}),
+      ...(params.action === 'claimItem' ? { claimed: params.index } : {}),
       ...(keep ? { unverified: true as const } : {}) }
     return this.snapshot
   }

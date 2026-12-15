@@ -30,7 +30,7 @@ export function parseChatRead(p: Record<string, unknown>): TerminalChatReadParam
   const queueVersion = p.queueVersion
   if (queueVersion !== undefined && (typeof queueVersion !== 'string' || queueVersion.length > 64)) invalid()
   return { termId, sessionId, projectRoot, before, after, subagentCursor,
-    ...(queueVersion ? { queueVersion } : {}),
+    ...(queueVersion ? { queueVersion } : {}), ...(p.quick === true && before === undefined ? { quick: true } : {}),
     ...(includeImages ? { includeImages: true } : {}), ...(includeSkills ? { includeSkills: true } : {}) }
 }
 

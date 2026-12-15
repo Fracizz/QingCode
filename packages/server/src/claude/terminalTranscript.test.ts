@@ -138,6 +138,34 @@ describe('Claude 终端历史', () => {
     expect(await readTerminalTranscript(SESSION, config, { after: next.after })).toEqual({ entries: [], after: next.after })
   })
 
+  it('快速打开只回最近一小页，向前常规翻页可无缝补齐，有效游标的增量不受影响', async () => {
+    const rows = Array.from({ length: 300 }, (_, i) => user(`u${i}`, `正文 ${i}`))
+    await writeFile(file, jsonl(...rows))
+    const quick = await readTerminalTranscript(SESSION, config, { quick: true })
+    expect(quick.entries).toHaveLength(80)
+    expect(quick.entries[0]).toMatchObject({ id: 'u220' })
+    const earlier = await readTerminalTranscript(SESSION, config, { before: quick.before })
+    expect(earlier.entries).toHaveLength(220)
+    expect(earlier.before).toBeUndefined()
+    expect([...earlier.entries, ...quick.entries].map(({ id }) => id)).toEqual(rows.map(({ uuid }) => uuid))
+
+    await appendFile(file, jsonl(...Array.from({ length: 90 }, (_, i) => user(`n${i}`, `追加 ${i}`))))
+    const next = await readTerminalTranscript(SESSION, config, { after: quick.after, quick: true })
+    expect(next.entries).toHaveLength(90)
+    // 游标失效时按快速页重新给出最近记录。
+    const reset = await readTerminalTranscript(SESSION, config, { after: 'bad.cursor', quick: true })
+    expect(reset).toMatchObject({ reset: true })
+    expect(reset.entries).toHaveLength(80)
+  })
+
+  it('快速页的单条图片超过页内图片限额时仍返回这一条', async () => {
+    const image = 'A'.repeat(1536 * 1024)
+    await writeFile(file, jsonl(user('old', '更早'), user('shot', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } }])))
+    const quick = await readTerminalTranscript(SESSION, config, { quick: true, includeImages: true })
+    expect(quick.entries).toEqual([expect.objectContaining({ id: 'shot', imageCount: 1, images: [expect.any(String)] })])
+    expect((await readTerminalTranscript(SESSION, config, { before: quick.before })).entries).toEqual([expect.objectContaining({ id: 'old' })])
+  })
+
   it('最近一轮包含大量工具记录时，初次读取也能显示前几轮的对话', async () => {
     const turns = Array.from({ length: 6 }, (_, i) => [user(`u${i}`, `问题 ${i}`), assistant(`a${i}`, `回复 ${i}`)]).flat()
     const calls = Array.from({ length: 115 }, (_, i) => [
