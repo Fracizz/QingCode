@@ -173,7 +173,7 @@ export async function readClaudeThread(
     return config.model ? config : { ...config, model: session.historyModel ?? null }
   }
   if (view === 'metadata') {
-    if (!session.settings.model && session.historyModel === undefined && !session.meta.ephemeral) {
+    if (!session.settings.model && session.historyModel == null && !session.meta.ephemeral) {
       await pages.read(threadId, false, load, true).catch(() => undefined)
     }
     return { thread: { ...buildClaudeThread(session.meta, [], configOf()), status: status(), historyMode: 'paginated' } }

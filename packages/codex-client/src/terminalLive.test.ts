@@ -225,3 +225,45 @@ it('窄屏 Auto 模式标题、原因和底栏跨行时停止发送，残缺底�
   expect(readTerminalPanel(approval.slice(0, -1), f.page.status)).toBeUndefined()
   f.chat.dispose()
 })
+
+// 取自 CLI 2.1.347 实机画面：运行中引导后弹出的危险删除审批。
+const dangerous = [rule, ' Bash command', ' Delete two probe files', '╌'.repeat(40), ' echo hi; rm -f "$TEMP"/{a,b}.txt', '╌'.repeat(40),
+  ' │ Dangerous rm operation on possibly-empty variable path',
+  ' ⚠ Claude Code will automatically block this request in 1:39, to avoid holding up an unattended session',
+  ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel']
+
+it('审批 Hook 缺失或被其他事件盖过时，以屏幕上的完整审批为准，残片、历史和其他菜单不触发', () => {
+  for (const state of ['working', 'idle', 'done'] as const) {
+    const status = { state, source: 'hook' } as const
+    expect(readTerminalPanel(['❯ 引导消息', ...dangerous], status)).toMatchObject({ kind: 'permission', text: expect.stringContaining('rm -f') })
+    expect(readTerminalPanel(dangerous.slice(0, -1), status)).toBeUndefined()
+    expect(readTerminalPanel(dangerous.filter((row) => !row.includes('2. No')), status)).toBeUndefined()
+    expect(readTerminalPanel(dangerous.filter((row) => !row.includes('Do you want')), status)).toBeUndefined()
+    expect(readTerminalPanel([...dangerous, '⏺ 后续输出'], status)).toBeUndefined()
+    expect(readTerminalPanel([...dangerous, ...prompt], status)).toBeUndefined()
+    expect(readTerminalPanel([rule, ' Switch model?', ' ❯ 1. Yes', '   2. No', ' enter to confirm · esc to cancel'], status)).toBeUndefined()
+  }
+  expect(readTerminalPanel(dangerous, { state: 'working', source: 'output' })).toBeUndefined()
+})
+
+it('状态仍为运行中时弹出审批，聊天立即提示并暂停发送，审批消失后恢复运行', async () => {
+  const f = fixture(true)
+  f.page.queueTurn = 'turn'
+  await vi.advanceTimersByTimeAsync(0)
+  expect(f.state()).toMatchObject({ working: true, blocked: false })
+  f.show(dangerous)
+  f.parsed()
+  await vi.advanceTimersByTimeAsync(60)
+  expect(f.state()).toMatchObject({ working: false, blocked: true, writable: false, canQueue: false, canSteer: false, panel: { kind: 'permission' } })
+  expect(f.state().decision).toBeUndefined()
+  // 目标持续上报运行中，回读不能把提示撤掉。
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(f.read.mock.calls.length).toBeGreaterThan(1)
+  expect(f.state()).toMatchObject({ blocked: true, panel: { kind: 'permission' } })
+  f.show(lines)
+  f.parsed()
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(f.state()).toMatchObject({ working: true, blocked: false })
+  expect(f.state().panel).toBeUndefined()
+  f.chat.dispose()
+})

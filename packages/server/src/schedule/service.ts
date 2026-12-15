@@ -3,23 +3,25 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
   defaultScheduleAccess, formatScheduleSkillTokens, isAgentKind, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
-  SCHEDULE_WARMUP_PROMPT, scheduleSkillsInPrompt, supportsAutoResetCredit,
+  SCHEDULE_WARMUP_PROMPT, scheduleSkillsInPrompt, supportsExpiringResetCredit,
   type AgentKind, type ScheduleAccessMode, type ScheduleInput, type ScheduleKind, type ScheduleRun, type ScheduleRuntime,
   type ScheduleSummary,
 } from '@qn/protocol'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { WorkspaceError } from '../workspace/index'
 import { nextScheduleAt, parseCadence } from './cadence'
+import { REDEEM_LEAD, RedeemUnconfirmedError, type CreditCheck, type ExpiringCreditChecker } from './expiringCredits'
 import { runtimeConfig, runtimePath, type ScheduleRunner } from './runner'
 
 const MAX_TASKS = 100
 const KEEP_RUNS = 50
 const MAX_SLEEP = 60_000
 const LATE_GRACE = 90_000
-/** 自动兑换重置卡的最小间隔，等于一个五小时窗口：同一窗口最多用掉一张卡。 */
-const AUTO_REDEEM_INTERVAL = 5 * 60 * 60_000
-/** 兑换成功后重跑本次触发，留出额度刷新的时间。 */
-const REDEEM_RETRY_DELAY = 30_000
+/** 没有临近过期的卡时，多久核对一次新发放或已用掉的重置卡。 */
+const CREDIT_CHECK_INTERVAL = 24 * 60 * 60_000
+/** 读不到重置卡时的重试间隔；卡即将过期时改用短间隔。 */
+const CREDIT_RETRY = 60 * 60_000
+const CREDIT_URGENT_RETRY = 5_000
 
 type Json = Record<string, unknown>
 type Task = Omit<ScheduleInput,
@@ -32,13 +34,15 @@ type Task = Omit<ScheduleInput,
   runtime: ScheduleRuntime
   nextRunAt: number | null
   runs: ScheduleRun[]
+  /** 下次核对重置卡的时间，仅开启了过期前自动使用的任务有。 */
+  creditCheckAt?: number
+  /** 最近一张会过期的卡的过期时间；null 表示没有，省略表示还没读到。 */
+  creditExpiresAt?: number | null
 }
 type Store = {
   version: 1 | 2
   tasks: Task[]
   blockedUntil: Partial<Record<AgentKind, number | null>>
-  /** 上次自动用掉重置卡的时间，按 Agent 记，用于限制同一窗口只兑换一次。 */
-  autoRedeemedAt?: Partial<Record<AgentKind, number>>
 }
 
 const asRecord = (value: unknown): Json =>
@@ -55,16 +59,18 @@ const validThreadId = (id: unknown): id is string =>
 
 export class ScheduleService {
   private readonly file: string
-  private data: Store = { version: 1, tasks: [], blockedUntil: {}, autoRedeemedAt: {} }
+  private data: Store = { version: 1, tasks: [], blockedUntil: {} }
   private timer?: ReturnType<typeof setTimeout>
   private stopped = false
   private storageFailed = false
+  private checkingCredits = false
 
   constructor(
     stateDir: string,
     private readonly runner: Pick<ScheduleRunner, 'busy' | 'start' | 'stop'>,
     private readonly changed: (cwd: string) => void,
     private readonly log: (message: string) => void,
+    private readonly credits?: Pick<ExpiringCreditChecker, 'check'>,
     private readonly now: () => number = Date.now,
   ) {
     this.file = path.join(stateDir, 'schedules.json')
@@ -85,7 +91,7 @@ export class ScheduleService {
 
   request(method: string, params: Json): unknown {
     if (method === 'schedule.capabilities') {
-      return { continueThread: true, listAll: true, skills: true, warmup: true, autoResetCredit: true }
+      return { continueThread: true, listAll: true, skills: true, warmup: true, expiringResetCredit: true }
     }
     if (method === 'schedule.preview') {
       const cadence = parseCadence(params.cadence)
@@ -126,7 +132,7 @@ export class ScheduleService {
       case 'schedule.setEnabled': {
         if (typeof params.enabled !== 'boolean') throw new WorkspaceError('params', '缺少任务启用状态')
         if (params.enabled) this.checkProject(task)
-        const updated = { ...task, enabled: params.enabled, nextRunAt: params.enabled ? this.next(task) : null }
+        const updated = { ...task, enabled: params.enabled, nextRunAt: params.enabled ? this.next(task) : null, ...this.creditCheckNow(task) }
         this.put(updated, params.enabled)
         return this.summary(updated)
       }
@@ -168,10 +174,10 @@ export class ScheduleService {
     if (access === 'fullAccess' && params.fullAccessAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认定时任务使用完全访问')
     }
-    const autoRedeemResetCredit = supportsAutoResetCredit(agent, kind) && params.autoRedeemResetCredit === true
+    const redeemExpiringResetCredit = supportsExpiringResetCredit(agent, kind) && params.redeemExpiringResetCredit === true
     // 兑换会用掉账户里的重置卡，每次保存都要重新确认。
-    if (autoRedeemResetCredit && params.resetCreditAcknowledged !== true) {
-      throw new WorkspaceError('params', '请确认额度耗尽时自动使用重置卡')
+    if (redeemExpiringResetCredit && params.resetCreditAcknowledged !== true) {
+      throw new WorkspaceError('params', '请确认在重置卡过期前自动使用')
     }
     // 预热每次都用临时对话，不占用项目里的会话。
     const selection = warmup ? null : params.threadId === undefined ? previous?.threadId : params.threadId
@@ -191,7 +197,7 @@ export class ScheduleService {
       prompt: formatScheduleSkillTokens(prompt, skills, '/'),
       model, effort,
       ...(skills.length ? { skills } : {}),
-      ...(autoRedeemResetCredit ? { autoRedeemResetCredit } : {}),
+      ...(redeemExpiringResetCredit ? { redeemExpiringResetCredit, creditCheckAt: this.now() } : {}),
       threadId: selection ?? undefined, runtime, nextRunAt: null, runs: previous?.runs ?? [],
     }
     task.nextRunAt = enabled ? this.next(task) : null
@@ -204,7 +210,10 @@ export class ScheduleService {
     return {
       id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, access: parseScheduleAccess(agent, task.access),
       kind: parseScheduleKind(agent, task.kind),
-      ...(task.autoRedeemResetCredit && supportsAutoResetCredit(agent, parseScheduleKind(agent, task.kind)) ? { autoRedeemResetCredit: true } : {}),
+      ...(task.redeemExpiringResetCredit ? {
+        redeemExpiringResetCredit: true,
+        ...(enabled && task.creditExpiresAt !== undefined ? { resetCreditExpiresAt: task.creditExpiresAt } : {}),
+      } : {}),
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       ...(task.skills?.length ? { skills: task.skills } : {}),
       rateLimitedUntil: this.blockedUntil(agent), requiresManualResume: this.data.blockedUntil[agent] === null,
@@ -249,26 +258,26 @@ export class ScheduleService {
     for (const [agent, until] of Object.entries(asRecord(parsed.blockedUntil))) {
       if (isAgentKind(agent) && (until === null || (typeof until === 'number' && Number.isFinite(until)))) blockedUntil[agent] = until
     }
-    const autoRedeemedAt: NonNullable<Store['autoRedeemedAt']> = {}
-    for (const [agent, at] of Object.entries(asRecord(parsed.autoRedeemedAt))) {
-      if (isAgentKind(agent) && typeof at === 'number' && Number.isFinite(at)) autoRedeemedAt[agent] = at
-    }
-    this.data = { version: parsed.version, tasks: parsed.tasks, blockedUntil, autoRedeemedAt }
+    this.data = { version: parsed.version, tasks: parsed.tasks, blockedUntil }
     const now = this.now()
     const recovered = this.data.tasks.map((task): Task => {
       const runs = task.runs.map((run): ScheduleRun => unfinished(run)
         ? { ...run, status: 'interrupted', reason: 'daemonRestarted', finishedAt: now }
         : run)
       const nextRunAt = task.enabled && task.nextRunAt !== null && task.nextRunAt <= now ? this.next(task) : task.nextRunAt
-      // 旧存储没有任务类型与兑换标记，按提示词任务和不自动兑换补齐。
+      // 旧存储没有任务类型，按提示词任务补齐。
       const kind = parseScheduleKind(task.agent, task.kind)
       const missed = nextRunAt !== task.nextRunAt && task.nextRunAt !== null
         ? [this.makeRun(task.agent, kind, task.nextRunAt, 'missed')]
         : []
+      const redeem = task.redeemExpiringResetCredit === true && supportsExpiringResetCredit(task.agent, kind)
       return {
         ...task, kind,
-        ...(task.autoRedeemResetCredit === true && supportsAutoResetCredit(task.agent, kind)
-          ? { autoRedeemResetCredit: true as const } : { autoRedeemResetCredit: undefined }),
+        // 旧版「额度耗尽时自动使用」的授权不适用于过期前自动使用，恢复时清除。
+        ...{ autoRedeemResetCredit: undefined },
+        redeemExpiringResetCredit: redeem || undefined,
+        creditCheckAt: !redeem ? undefined : Number.isFinite(task.creditCheckAt) ? task.creditCheckAt : now,
+        creditExpiresAt: redeem ? task.creditExpiresAt : undefined,
         runs: [...missed, ...runs].slice(0, KEEP_RUNS), nextRunAt,
       }
     })
@@ -278,7 +287,8 @@ export class ScheduleService {
   private arm(): void {
     clearTimeout(this.timer)
     if (this.stopped || this.storageFailed) return
-    const next = Math.min(...this.data.tasks.map(({ nextRunAt }) => nextRunAt ?? Infinity))
+    const next = Math.min(...this.data.tasks.map((task) =>
+      Math.min(task.nextRunAt ?? Infinity, this.checkingCredits ? Infinity : this.creditCheckAt(task))))
     if (!Number.isFinite(next)) return
     this.timer = setTimeout(() => {
       try {
@@ -292,6 +302,7 @@ export class ScheduleService {
 
   private tick(): void {
     const now = this.now()
+    this.checkCredits(now)
     for (const task of this.data.tasks) {
       const at = task.nextRunAt
       if (!task.enabled || at === null || at > now) continue
@@ -323,8 +334,6 @@ export class ScheduleService {
       taskId: task.id, agent: task.agent, kind: task.kind, cwd: task.realCwd, continueThreadId: task.threadId,
       prompt: task.prompt, skills: task.skills, runtime: task.runtime, access,
       model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
-      redeemResetCredit: task.autoRedeemResetCredit && supportsAutoResetCredit(task.agent, parseScheduleKind(task.agent, task.kind))
-        ? () => this.allowAutoRedeem(task.agent) : undefined,
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false
         try {
@@ -333,15 +342,9 @@ export class ScheduleService {
           if (!current || !latest || !unfinished(latest)) return false
           const result = { ...latest, ...update, finishedAt: unfinished({ ...latest, ...update }) ? null : this.now() }
           const updated = { ...current, runs: current.runs.map((item) => item.id === run.id ? result : item) }
-          if (result.status === 'rateLimited' && result.redeemedResetCredit) {
-            // 卡已用掉、额度随即重置：不停掉该 Agent 的定时活动，稍后重跑这次触发。
-            const retryAt = this.now() + REDEEM_RETRY_DELAY
-            this.put({
-              ...updated,
-              nextRunAt: updated.enabled ? Math.min(updated.nextRunAt ?? Infinity, retryAt) : updated.nextRunAt,
-            })
-          } else if (result.status === 'rateLimited') this.rateLimit(updated, resetAt)
-          else this.put(updated)
+          if (result.status === 'rateLimited') this.rateLimit(updated, resetAt)
+          // 预热刚结束时 Codex 已在运行，顺便核对一次重置卡。
+          else this.put(result.status === 'succeeded' ? { ...updated, ...this.creditCheckNow(updated) } : updated)
           return true
         } catch {
           this.failStorage()
@@ -352,17 +355,79 @@ export class ScheduleService {
     return run.id
   }
 
-  /** 自动兑换按 Agent 节流：同一个五小时窗口最多用掉一张卡。调用即登记，避免反复兑换。 */
-  private allowAutoRedeem(agent: AgentKind): boolean {
+  private creditCheckAt(task: Task): number {
+    return this.credits && task.enabled && task.redeemExpiringResetCredit ? task.creditCheckAt ?? Infinity : Infinity
+  }
+
+  private creditCheckNow(task: Task): Pick<Task, 'creditCheckAt'> {
+    return task.redeemExpiringResetCredit ? { creditCheckAt: this.now() } : {}
+  }
+
+  /** 逐个核对到期的任务。与定时运行互不占用，任务正在运行也不耽误在过期前用卡。 */
+  private checkCredits(now: number): void {
+    if (this.checkingCredits || !this.credits) return
+    const task = this.data.tasks.filter((item) => this.creditCheckAt(item) <= now)
+      .sort((a, b) => this.creditCheckAt(a) - this.creditCheckAt(b))[0]
+    if (!task) return
+    this.checkingCredits = true
+    void this.credits.check(task.runtime).then(
+      (check) => this.settleCredits(task, now, check),
+      (error: unknown) => this.settleCredits(task, now, undefined, error),
+    ).catch(() => this.failStorage()).finally(() => {
+      this.checkingCredits = false
+      this.arm()
+    })
+  }
+
+  private settleCredits(checked: Task, startedAt: number, check?: CreditCheck, error?: unknown): void {
+    if (this.stopped || this.storageFailed) return
+    const current = this.data.tasks.find(({ id }) => id === checked.id)
+    if (!current) return
     const now = this.now()
-    const last = this.data.autoRedeemedAt?.[agent]
-    if (last !== undefined && now - last < AUTO_REDEEM_INTERVAL) return false
-    try {
-      this.write({ ...this.data, autoRedeemedAt: { ...this.data.autoRedeemedAt, [agent]: now } })
-    } catch {
-      return false
+    let expiresAt: number | null | undefined
+    let checkAt: number
+    let run: ScheduleRun | undefined
+    if (check) {
+      expiresAt = check.nextExpiresAt
+      checkAt = Math.min(now + CREDIT_CHECK_INTERVAL, (expiresAt ?? Infinity) - REDEEM_LEAD)
+      if (check.outcome) {
+        run = this.makeRun(current.agent, current.kind, null, check.outcome === 'reset' ? 'succeeded' : 'skipped',
+          check.outcome === 'reset' ? 'resetCreditRedeemed'
+            : check.outcome === 'notNeeded' ? 'resetCreditNotNeeded' : 'resetCreditUnavailable')
+      } else if (checked.creditExpiresAt && checked.creditExpiresAt <= startedAt) {
+        run = this.makeRun(current.agent, current.kind, null, 'missed', 'resetCreditMissed')
+      }
+    } else {
+      expiresAt = error instanceof RedeemUnconfirmedError ? error.expiresAt : checked.creditExpiresAt
+      if (expiresAt && expiresAt - now > REDEEM_LEAD) checkAt = Math.min(now + CREDIT_RETRY, expiresAt - REDEEM_LEAD)
+      else if (expiresAt && expiresAt - now > 2 * CREDIT_URGENT_RETRY) checkAt = now + CREDIT_URGENT_RETRY
+      else {
+        if (expiresAt) run = this.makeRun(current.agent, current.kind, null, 'failed', 'resetCreditUnconfirmed')
+        expiresAt = undefined
+        checkAt = now + CREDIT_RETRY
+      }
     }
-    return true
+    // 核对期间任务被重新保存或启用时，保留它新排的核对时间。
+    const rescheduled = current.creditCheckAt !== checked.creditCheckAt
+    const updated: Task = {
+      ...(run ? this.withRun(current, run) : current),
+      ...(rescheduled || !current.redeemExpiringResetCredit ? {} : { creditCheckAt: checkAt, creditExpiresAt: expiresAt }),
+    }
+    if (check?.outcome === 'reset' && this.blockedUntil(current.agent)) this.resumeAfterReset(updated)
+    else this.put(updated)
+  }
+
+  /** 用卡后额度已经重置，因限额推迟的任务回到原计划。 */
+  private resumeAfterReset(updated: Task): void {
+    const blockedUntil = { ...this.data.blockedUntil }
+    delete blockedUntil[updated.agent]
+    const tasks = this.data.tasks.map((existing) => {
+      const task = existing.id === updated.id ? updated : existing
+      return task.agent === updated.agent && task.enabled
+        ? { ...task, nextRunAt: nextScheduleAt(task.cadence, this.now()) } : task
+    })
+    this.commit({ ...this.data, blockedUntil, tasks },
+      ...new Set(tasks.filter(({ agent }) => agent === updated.agent).map(({ cwd }) => cwd)))
   }
 
   private rateLimit(updated: Task, resetAt: number | null | undefined): void {

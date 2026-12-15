@@ -57,6 +57,7 @@ import { terminalManager } from './terminal/index'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
+import { ExpiringCreditChecker } from './schedule/expiringCredits'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
@@ -275,7 +276,18 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters())
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
-    (message) => logger.warn(message))
+    (message) => logger.warn(message),
+    new ExpiringCreditChecker({
+      async open(runtime) {
+        if (restarting.has('codex')) throw new AgentHostError('agent_restarting', 'Agent 正在重启，请稍后重试')
+        await hosts.codex.open({ ...runtime, requireSameConfiguration: true })
+      },
+      async request(method, params) {
+        const host = hosts.codex
+        if (!(host instanceof CodexHost)) throw new AgentHostError('agent_unavailable', 'Codex 尚未运行')
+        return host.requestManaged(method, params)
+      },
+    }))
   const direct = new DirectListener({
     stateDir: paths.stateDir,
     log: (message) => logger.info(message),

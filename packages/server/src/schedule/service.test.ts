@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SCHEDULE_WARMUP_PROMPT, type ScheduleInput, type ScheduleRun, type ScheduleSummary } from '@qn/protocol'
+import { SCHEDULE_WARMUP_PROMPT, type ScheduleInput, type ScheduleRun, type ScheduleRuntime, type ScheduleSummary } from '@qn/protocol'
+import { RedeemUnconfirmedError, type CreditCheck } from './expiringCredits'
 import type { ScheduledExecution } from './runner'
 import { ScheduleService } from './service'
 
@@ -153,7 +154,7 @@ describe('目标机定时任务', () => {
     expect(list().map(({ id }) => id)).toEqual([own.id])
     expect((service.request('schedule.list', {}) as ScheduleSummary[]).map(({ id }) => id)).toEqual([own.id, foreign.id])
     expect(service.request('schedule.capabilities', {}))
-      .toEqual({ continueThread: true, listAll: true, skills: true, warmup: true, autoResetCredit: true })
+      .toEqual({ continueThread: true, listAll: true, skills: true, warmup: true, expiringResetCredit: true })
   })
 
   it('重启后保留提示词引用的技能，编辑删除标记后清除引用', () => {
@@ -204,39 +205,122 @@ describe('目标机定时任务', () => {
       .toMatchObject({ kind: 'prompt', prompt: 'hi' })
   })
 
-  it('自动使用重置卡需要确认，同一窗口只兑换一次，兑换后重跑本次触发', async () => {
-    expect(() => create({ autoRedeemResetCredit: true })).toThrow()
-    // Claude 没有重置卡，忽略该选项。
-    expect(create({ name: 'Claude', agent: 'claude', enabled: false, autoRedeemResetCredit: true, resetCreditAcknowledged: true })
-      .autoRedeemResetCredit).toBeUndefined()
-    // 预热只为启动额度窗口，同样忽略。
-    expect(create({ name: '预热', kind: 'warmup', enabled: false, autoRedeemResetCredit: true, resetCreditAcknowledged: true })
-      .autoRedeemResetCredit).toBeUndefined()
-    const task = create({ autoRedeemResetCredit: true, resetCreditAcknowledged: true })
-    expect(task.autoRedeemResetCredit).toBe(true)
+  describe('重置卡过期前自动使用', () => {
+    const HOUR = 3600_000
+    const check = vi.fn<(runtime: ScheduleRuntime) => Promise<CreditCheck>>()
+    const warmup = (patch?: Partial<ScheduleInput>) => create({
+      kind: 'warmup', cadence: { frequency: 'weekly', weekday: 1, time: '09:00', timeZone: 'UTC' },
+      redeemExpiringResetCredit: true, resetCreditAcknowledged: true, ...patch,
+    })
+    const restart = () => {
+      service.stop()
+      service = new ScheduleService(cwd, runner, vi.fn(), vi.fn(), { check })
+    }
 
-    await vi.advanceTimersByTimeAsync(15_000)
-    expect(running!.taskId).toBe(task.id)
-    expect(running!.redeemResetCredit!()).toBe(true)
-    expect(running!.redeemResetCredit!()).toBe(false)
-    running!.update({ status: 'rateLimited', redeemedResetCredit: true })
-    const updated = list().find(({ id }) => id === task.id)!
-    expect(updated).toMatchObject({ rateLimitedUntil: null, requiresManualResume: false })
-    expect(updated.nextRunAt).toBe(Date.now() + 30_000)
-    expect(history(task.id)[0]).toMatchObject({ status: 'rateLimited', redeemedResetCredit: true })
-  })
+    beforeEach(() => {
+      check.mockReset()
+      restart()
+    })
 
-  it('旧存储里带自动用卡的预热任务恢复后不再用卡', () => {
-    const task = create({ kind: 'warmup' })
-    service.stop()
-    const file = path.join(cwd, 'schedules.json')
-    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
-    stored.tasks[0].autoRedeemResetCredit = true
-    fs.writeFileSync(file, JSON.stringify(stored))
-    service = new ScheduleService(cwd, runner, vi.fn(), vi.fn())
-    expect(list().find(({ id }) => id === task.id)).toMatchObject({ kind: 'warmup' })
-    expect(list()[0]!.autoRedeemResetCredit).toBeUndefined()
-    expect(JSON.parse(fs.readFileSync(file, 'utf8')).tasks[0].autoRedeemResetCredit).toBeUndefined()
+    it('只对 Codex 预热任务提供，每次保存都要确认', () => {
+      expect(() => warmup({ resetCreditAcknowledged: undefined })).toThrow('请确认在重置卡过期前自动使用')
+      expect(warmup({ enabled: false }).redeemExpiringResetCredit).toBe(true)
+      expect(warmup({ agent: 'claude', enabled: false }).redeemExpiringResetCredit).toBeUndefined()
+      expect(warmup({ kind: 'prompt', enabled: false }).redeemExpiringResetCredit).toBeUndefined()
+    })
+
+    it('启用后读取过期时间，过期前一分钟处理，有任务在运行也不耽误', async () => {
+      const expiresAt = Date.now() + 3 * HOUR
+      check.mockResolvedValueOnce({ nextExpiresAt: expiresAt })
+      const task = warmup()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(check).toHaveBeenCalledTimes(1)
+      expect(list()[0]!.resetCreditExpiresAt).toBe(expiresAt)
+      const other = create({ name: 'Other', cadence: { ...input.cadence, time: '23:00' } })
+      service.request('schedule.runNow', { cwd, id: other.id })
+
+      await vi.advanceTimersByTimeAsync(expiresAt - 60_000 - Date.now() - 1)
+      expect(check).toHaveBeenCalledTimes(1)
+      check.mockResolvedValueOnce({ outcome: 'reset', nextExpiresAt: null })
+      await vi.advanceTimersByTimeAsync(2)
+      expect(check).toHaveBeenCalledTimes(2)
+      expect(history(task.id)).toMatchObject([{ status: 'succeeded', reason: 'resetCreditRedeemed', kind: 'warmup' }])
+      expect(list().find(({ id }) => id === task.id)!.resetCreditExpiresAt).toBeNull()
+    })
+
+    it('没有临近过期的卡时每天核对一次，暂停后不再核对', async () => {
+      check.mockResolvedValue({ nextExpiresAt: null })
+      const task = warmup()
+      await vi.advanceTimersByTimeAsync(10)
+      await vi.advanceTimersByTimeAsync(DAY)
+      expect(check).toHaveBeenCalledTimes(2)
+      expect(history(task.id)).toEqual([])
+      service.request('schedule.setEnabled', { cwd, id: task.id, enabled: false })
+      await vi.advanceTimersByTimeAsync(2 * DAY)
+      expect(check).toHaveBeenCalledTimes(2)
+    })
+
+    it('预热成功后顺便核对', async () => {
+      check.mockResolvedValue({ nextExpiresAt: null })
+      const task = warmup()
+      await vi.advanceTimersByTimeAsync(10)
+      service.request('schedule.runNow', { cwd, id: task.id })
+      running!.update({ status: 'succeeded', kind: 'warmup' })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(check).toHaveBeenCalledTimes(2)
+    })
+
+    it('临近过期时短间隔重试，到期仍未确认则记为失败', async () => {
+      const expiresAt = Date.now() + 40_000
+      check.mockRejectedValue(new RedeemUnconfirmedError(expiresAt))
+      const task = warmup()
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(check.mock.calls.length).toBeGreaterThan(3)
+      expect(history(task.id)).toMatchObject([{ status: 'failed', reason: 'resetCreditUnconfirmed' }])
+      const calls = check.mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(check).toHaveBeenCalledTimes(calls)
+    })
+
+    it('用卡后解除限额暂停，任务回到原计划', async () => {
+      check.mockResolvedValueOnce({ nextExpiresAt: Date.now() + HOUR })
+      const card = warmup()
+      const task = create()
+      await vi.advanceTimersByTimeAsync(10)
+      service.request('schedule.runNow', { cwd, id: task.id })
+      running!.update({ status: 'rateLimited' }, Date.now() + 3 * DAY)
+      running = undefined
+      check.mockResolvedValueOnce({ outcome: 'reset', nextExpiresAt: null })
+      await vi.advanceTimersByTimeAsync(HOUR)
+      expect(history(card.id)[0]).toMatchObject({ reason: 'resetCreditRedeemed' })
+      expect(list().find(({ id }) => id === task.id)).toMatchObject({
+        rateLimitedUntil: null, nextRunAt: Date.parse('2026-11-28T09:00:00Z'),
+      })
+    })
+
+    it('停机期间过期的卡记为错过', async () => {
+      check.mockResolvedValue({ nextExpiresAt: Date.now() + HOUR })
+      const task = warmup()
+      await vi.advanceTimersByTimeAsync(10)
+      service.stop()
+      vi.setSystemTime(Date.now() + 2 * HOUR)
+      check.mockResolvedValue({ nextExpiresAt: null })
+      restart()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(history(task.id)).toMatchObject([{ status: 'missed', reason: 'resetCreditMissed' }])
+    })
+
+    it('旧版「额度耗尽时自动使用」的授权恢复时清除', () => {
+      create({ kind: 'warmup' })
+      service.stop()
+      const file = path.join(cwd, 'schedules.json')
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+      stored.tasks[0].autoRedeemResetCredit = true
+      fs.writeFileSync(file, JSON.stringify(stored))
+      restart()
+      expect(list()[0]!.redeemExpiringResetCredit).toBeUndefined()
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('autoRedeemResetCredit')
+    })
   })
 
   it('旧存储没有任务类型时按提示词任务恢复', () => {

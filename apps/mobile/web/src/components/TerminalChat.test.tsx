@@ -510,11 +510,15 @@ it('终端聊天只补全当前会话技能，点选后允许带入参数并提�
   await act(() => button('/qn-package').click())
   expect(chatInput().value).toBe('/qn-package ')
   await act(() => editMessage('/qn-package all'))
-  // 与电脑端一致：开头的已知技能名在输入框里显示为技能标签，正文中段的同名文字不算技能调用。
+  // 与电脑端一致：开头和正文中段的已知技能名在输入框里都显示为技能标签，路径片段和 Shell 命令除外。
   const skillTag = () => host.querySelector('.qn-terminal-chat .qn-composer-mirror [data-inline-code="/qn-package"]')
   expect(skillTag()?.classList.contains('qn-composer-skill-reference')).toBe(true)
-  await act(() => editMessage('先看 /qn-package'))
-  expect(skillTag()).toBeNull()
+  await act(() => editMessage('先看 /qn-package 再发布'))
+  expect(skillTag()?.classList.contains('qn-composer-skill-reference')).toBe(true)
+  for (const text of ['先看 docs/qn-package', '先看 /qn-package/a.md', '!ls /qn-package']) {
+    await act(() => editMessage(text))
+    expect(skillTag()).toBeNull()
+  }
   // 正文中段同样能补全技能名，只替换光标前的片段，不列出内置命令。
   await act(() => editMessage('先看 /mod'))
   expect(host.querySelector('.qn-terminal-chat [role="option"]')).toBeNull()

@@ -23,6 +23,9 @@ export const reasons: Record<ScheduleRunReason, string> = {
   threadBusy: t('所选对话正在运行'), threadUnavailable: t('所选对话不可用'),
   resetCreditRedeemed: t('已自动使用一张重置卡，额度已重置'),
   resetCreditUnavailable: t('没有可用的重置卡'),
+  resetCreditNotNeeded: t('重置卡即将过期，但当前没有需要重置的额度'),
+  resetCreditUnconfirmed: t('重置卡过期前未能确认使用结果，请在额度详情核对'),
+  resetCreditMissed: t('重置卡过期前目标服务未运行，未能处理'),
   quotaUnavailable: t('暂时读不到额度窗口'),
 }
 

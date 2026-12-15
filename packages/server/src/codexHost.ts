@@ -40,7 +40,8 @@ type StartingTurn = {
 type PendingInterrupt = { threadId: string; turnId: string; ids: string[]; timer: NodeJS.Timeout }
 const INTERRUPT_TIMEOUT_MS = 10_000
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
-type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
+type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read'
+  | 'account/rateLimits/read' | 'account/rateLimitResetCredit/consume' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
 
 export interface CodexCommand {
   command: string

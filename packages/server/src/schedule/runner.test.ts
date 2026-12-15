@@ -32,8 +32,6 @@ function setup(agent: AgentKind, sandbox = 'readOnly', existing = { cwd: project
         primary: { usedPercent: 3, resetsAt: 1_800_018_000, windowDurationMins: 300 },
         secondary: { usedPercent: 41, resetsAt: 1_800_500_000, windowDurationMins: 10_080 },
       } } })
-    } else if (msg.method === 'account/rateLimitResetCredit/consume') {
-      runner.receiveResponse(agent, { id: msg.id, result: { outcome: 'reset' } })
     }
   })
   const host = { open, handleClientMessage: send, detach: vi.fn() } as unknown as AgentHost
@@ -242,40 +240,17 @@ describe('定时会话执行器', () => {
     }), undefined)
   })
 
-  it('额度耗尽且已授权时用掉一张重置卡，不上报重置时间', async () => {
-    const redeemResetCredit = vi.fn(() => true)
+  it('额度耗尽时只按限额收尾，不使用重置卡', async () => {
     const { runner, update, send, start, threadId } = setup('codex')
-    start(undefined, { redeemResetCredit })
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
-    runner.receive('codex', { method: 'account/rateLimits/updated', params: { rateLimits: {
-      rateLimitReachedType: 'rate_limit_reached',
-      primary: { usedPercent: 100, resetsAt: Math.floor(Date.now() / 1000) + 3600, windowDurationMins: 300 },
-    } } })
-    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'rateLimited' }), undefined))
-    expect(redeemResetCredit).toHaveBeenCalledTimes(1)
-    expect(send.mock.calls.map(([, msg]) => msg.method)).toContain('account/rateLimitResetCredit/consume')
-    expect(update).toHaveBeenLastCalledWith(
-      { status: 'rateLimited', threadId, reason: 'resetCreditRedeemed', redeemedResetCredit: true }, undefined)
-  })
-
-  it('没有可用重置卡时按普通限额收尾', async () => {
-    const { runner, update, send, start, threadId } = setup('codex')
-    const respond = send.getMockImplementation()!
-    send.mockImplementation((client, msg) => {
-      if (msg.method === 'account/rateLimitResetCredit/consume') {
-        runner.receiveResponse('codex', { id: msg.id, result: { outcome: 'noCredit' } })
-      } else respond(client, msg)
-    })
     const resetsAt = Math.floor(Date.now() / 1000) + 3600
-    start(undefined, { redeemResetCredit: () => true })
+    start()
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     runner.receive('codex', { method: 'account/rateLimits/updated', params: { rateLimits: {
       rateLimitReachedType: 'rate_limit_reached',
       primary: { usedPercent: 100, resetsAt, windowDurationMins: 300 },
     } } })
-    await vi.waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'rateLimited' }), resetsAt * 1000))
-    expect(update).toHaveBeenLastCalledWith(
-      { status: 'rateLimited', threadId, reason: 'resetCreditUnavailable' }, resetsAt * 1000)
+    expect(update).toHaveBeenLastCalledWith({ status: 'rateLimited', threadId, reason: undefined }, resetsAt * 1000)
+    expect(send.mock.calls.map(([, msg]) => msg.method)).not.toContain('account/rateLimitResetCredit/consume')
   })
 
   it('额度窗口解析兼容读取响应与推送快照', () => {

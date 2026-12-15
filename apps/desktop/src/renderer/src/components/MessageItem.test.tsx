@@ -764,7 +764,7 @@ it('折叠工作过程和工具组不会挂载历史详情，展开工具组按�
     kind: 'command', id: `cmd-${index}`, command: `测试命令 ${index}`, status: 'completed',
     get output() { return readOutput() },
   }))
-  const button = (text: string) => [...host.querySelectorAll('button')].find((entry) => entry.textContent === text)!
+  const button = (text: string) => [...host.querySelectorAll('button')].find((entry) => entry.getAttribute('aria-label') === text)!
   try {
     await act(() => root.render(<WorkGroup durationMs={1000} entries={[
       { kind: 'tools', key: 'tools', items },

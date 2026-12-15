@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 import { t } from '@qn/codex-client'
 import {
   defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleKind, scheduleAccessModes, scheduleKinds,
-  scheduleSkillsInPrompt, supportsAutoResetCredit, SCHEDULE_WARMUP_PROMPT,
+  scheduleSkillsInPrompt, supportsExpiringResetCredit, SCHEDULE_WARMUP_PROMPT,
   type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleKind,
   type ScheduleSkill, type ScheduleSummary,
 } from '@qn/protocol'
@@ -68,9 +68,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     .map((item) => ({ value: item, label: AGENTS[item], disabled: settings?.[item]?.enabled === false }))
   const agents = agentsFor(kind)
   const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
-  const [autoRedeem, setAutoRedeem] = useState(task?.autoRedeemResetCredit === true)
+  const [redeemExpiring, setRedeemExpiring] = useState(task?.redeemExpiringResetCredit === true)
   const [resetCreditAcknowledged, setResetCreditAcknowledged] = useState(false)
-  const redeemable = supportsAutoResetCredit(agent, kind)
+  const redeemable = supportsExpiringResetCredit(agent, kind)
   const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
   const [threadId, setThreadId] = useState(task?.threadId ?? '')
   const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
@@ -107,7 +107,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   function changeAgent(value: AgentKind): void {
     setAgent(value); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
     setPiAcknowledged(false); setFullAccessAcknowledged(false)
-    setAutoRedeem(false); setResetCreditAcknowledged(false)
+    setRedeemExpiring(false); setResetCreditAcknowledged(false)
   }
 
   function changeKind(value: ScheduleKind): void {
@@ -124,7 +124,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
     if (agent === 'pi' && !piAcknowledged) return t('请确认 Pi 的工具执行权限')
     if (!warmup && access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
-    if (redeemable && autoRedeem && !resetCreditAcknowledged) return t('请确认额度耗尽时自动使用重置卡')
+    if (redeemable && redeemExpiring && !resetCreditAcknowledged) return t('请确认在重置卡过期前自动使用')
     if (!warmup && continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
     if (!warmup && !prompt.trim()) return t('请填写每次运行时要发送的提示词。')
     if (!cadence.time) return t('请填写运行时间。')
@@ -180,7 +180,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         cadence, enabled, access,
         model: warmup ? null : model || null, effort: warmup ? null : model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
-        ...(redeemable ? { autoRedeemResetCredit: autoRedeem, resetCreditAcknowledged } : {}),
+        ...(redeemable ? { redeemExpiringResetCredit: redeemExpiring, resetCreditAcknowledged } : {}),
       })
     } catch (err) {
       setError(scheduleError(err))
@@ -334,23 +334,18 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
         </p>}
       </Section>
-      {/* 预热只为启动额度窗口，不值得为它用掉一张重置卡，因此不提供这一组。 */}
-      {redeemable && <Section title={t('额度耗尽时')}>
+      {redeemable && <Section title={t('重置卡')}>
         <div className="space-y-1">
-          <Select aria-label={t('额度耗尽时')} value={autoRedeem ? 'redeem' : 'pause'} className="w-full"
-            options={[
-              { value: 'pause', label: t('暂停，等额度重置') },
-              { value: 'redeem', label: t('自动使用一张 Codex 重置卡并重跑') },
-            ]}
-            onValueChange={(value) => { setAutoRedeem(value === 'redeem'); setResetCreditAcknowledged(false) }} />
-          <p className={autoRedeem ? 'text-qn-warn' : 'text-qn-muted'}>
-            {autoRedeem
-              ? t('同一个五小时窗口最多用掉一张卡；卡用完后任务按原来的限额规则暂停。')
-              : t('额度重置后，从下一次计划时间继续运行。')}
+          <Checkbox checked={redeemExpiring}
+            onChange={(checked) => { setRedeemExpiring(checked); setResetCreditAcknowledged(false) }}>
+            {t('重置卡过期前自动使用')}
+          </Checkbox>
+          <p className="text-qn-muted">
+            {t('每张 Codex 重置卡过期前 1 分钟，目标机会自动用掉它来重置额度；当时没有需要重置的额度则不使用。仅在任务启用且目标机运行时生效。')}
           </p>
         </div>
-        {autoRedeem && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
-          {t('我确认该任务无人值守时可以动用我账号里的重置卡')}
+        {redeemExpiring && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
+          {t('我确认目标机可以在无人值守时动用我账号里的重置卡')}
         </Checkbox>}
       </Section>}
       <div className="border-t border-qn-border pt-4">

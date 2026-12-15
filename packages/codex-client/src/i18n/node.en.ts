@@ -868,7 +868,7 @@ export default {
   '无法在安全的系统凭据存储中保存 Hub 登录信息。': 'Could not save the Hub login in secure system storage.',
   'Hub 拒绝了访问请求。请检查 Hub 账号，再重新启用共享。': 'The Hub denied access. Enable sharing again after checking your Hub account.',
   '无法启动 Hub 中继。': 'Could not start the Hub relay.',
-  '请确认额度耗尽时自动使用重置卡': 'Confirm that a reset credit may be used when the usage limit is reached.',
+  '请确认在重置卡过期前自动使用': 'Confirm that reset credits may be used automatically before they expire.',
   'Claude 历史读取 worker 已退出': 'The Claude history reader worker exited',
   '项目路径必须是绝对路径': 'The project path must be absolute',
   'Claude 历史读取已关闭': 'The Claude history reader is closed',

@@ -38,13 +38,13 @@ it('手机模型按钮和候选列表隐藏模型名，取消隐藏后恢复显�
   try {
     await act(() => root.render(<ModelPicker targetId="local" agent="claude" />))
     const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!
-    expect(trigger.firstElementChild?.textContent).toBe('模型')
+    // 隐藏只影响候选列表，正在使用的模型照常显示名称。
+    expect(trigger.firstElementChild?.textContent).toBe('Opus 5')
     expect(trigger.querySelector('.qn-composer-effort')?.textContent).toBe('中')
-    expect(trigger.title).toBe('模型 · 推理强度 · 中')
+    expect(trigger.title).toBe('Opus 5 · 推理强度 · 中')
     await act(() => trigger.click())
 
     const sheet = host.querySelector('dialog')!
-    expect(sheet.textContent).not.toMatch(/Opus 5(?!\.)/)
     expect([...sheet.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['Opus 5.5'])
 
     await act(() => useApp.setState({ agentSettings: { defaultAgent: 'claude', agents: {} } }))

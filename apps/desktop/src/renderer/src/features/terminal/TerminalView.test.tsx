@@ -1624,6 +1624,14 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(skillOptions[0]!.textContent).toContain('commit-push')
     await act(() => input().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
     expect(input().value).toContain('212  /commit-push')
+    // 中段的已知技能名同样显示为标签，路径片段和 Shell 命令除外。
+    const skillTag = () => host.querySelector('.qn-composer-mirror [data-inline-code="/commit-push"]')
+    expect(skillTag()?.classList.contains('qn-composer-skill-reference')).toBe(true)
+    for (const text of ['212 docs/commit-push', '212 /commit-push/a.md', '!ls /commit-push']) {
+      await type(text)
+      expect(skillTag()).toBeNull()
+    }
+    await type('212  /commit-push ')
     expect(host.querySelector<HTMLButtonElement>('.qn-composer-surface button[aria-label="插入"]')?.disabled).toBe(false)
     await type('/permissions')
     expect(queueButton().disabled).toBe(true)

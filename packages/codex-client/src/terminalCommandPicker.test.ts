@@ -190,51 +190,47 @@ describe('终端模型菜单', () => {
     supportedReasoningEfforts: ['low', 'high', 'persistent'].map((reasoningEffort) => ({ reasoningEffort })) }
   const models = toModelOptions([{ model: 'default', resolvedModel: opus.resolvedModel }, opus], 'claude')
   it.each(['opus', 'Opus 5.5', 'Claude Opus 5.5', opus.resolvedModel])('会话回报 %s 时匹配同一项，按目标能力展示分段', (model) => {
-    const choices = terminalModelChoices(models, model, true, undefined, capabilities)
+    const choices = terminalModelChoices(models, model, true, capabilities)
     expect(choices.selected).toBe('opus')
     expect(choices.efforts.map((item) => item.value)).toEqual(['low', 'high'])
     expect(choices.speeds.map((item) => item.label)).toEqual(['标准', '快速'])
     expect(choices.speedId).toBeNull()
-    expect(terminalModelChoices(models, model, true, undefined, { ...capabilities, fastMode: true }).speedId).toBe('fast')
+    expect(terminalModelChoices(models, model, true, { ...capabilities, fastMode: true }).speedId).toBe('fast')
   })
   it('旧缓存没有快速模式字段时仍提供速度，目录明确不支持时隐藏', () => {
     const speeds = (entries: object[], model: string) =>
-      terminalModelChoices(toModelOptions(entries, 'claude'), model, true, undefined, capabilities).speeds.length
+      terminalModelChoices(toModelOptions(entries, 'claude'), model, true, capabilities).speeds.length
     const { supportsFastMode: _, ...old } = opus
     expect(speeds([old, { model: 'haiku' }], 'opus')).toBe(2)
     expect(speeds([opus, { model: 'haiku' }], 'haiku')).toBe(0)
     expect(speeds([{ ...opus, supportsFastMode: false }], 'opus')).toBe(0)
   })
-  it('不猜测默认值、重名、旧版、隐藏或不支持的模型', () => {
+  it('不猜测默认值、重名、旧版或不支持的模型', () => {
     const duplicate = toModelOptions([opus, { ...opus, model: 'another' }], 'claude')
     for (const choice of [
-      terminalModelChoices(duplicate, 'Opus 5.5', true, undefined, capabilities),
-      terminalModelChoices(models, 'Opus 5', true, undefined, capabilities),
-      terminalModelChoices(models, undefined, true, undefined, capabilities),
-      terminalModelChoices(models, 'Opus 5.5', true, ['opus'], capabilities),
+      terminalModelChoices(duplicate, 'Opus 5.5', true, capabilities),
+      terminalModelChoices(models, 'Opus 5', true, capabilities),
+      terminalModelChoices(models, undefined, true, capabilities),
     ]) expect(choice).toMatchObject({ selected: undefined, efforts: [], speeds: [] })
-    expect(terminalModelChoices(models, 'opus', true, undefined)).toMatchObject({ efforts: [], speeds: [] })
-    expect(terminalModelChoices(models, 'default', true, undefined, capabilities)).toMatchObject({ efforts: [], speeds: [] })
+    expect(terminalModelChoices(models, 'opus', true)).toMatchObject({ efforts: [], speeds: [] })
+    expect(terminalModelChoices(models, 'default', true, capabilities)).toMatchObject({ efforts: [], speeds: [] })
   })
   it('会话还没上报模型时按启动参数显示，但不提供档位与速度', () => {
     // 新建会话显式传了 --model：直接显示该模型。
-    expect(terminalModelChoices(models, undefined, true, undefined, { ...capabilities, launchModel: 'opus' }))
+    expect(terminalModelChoices(models, undefined, true, { ...capabilities, launchModel: 'opus' }))
       .toMatchObject({ selected: 'opus', label: 'Opus 5.5', efforts: [], speeds: [] })
     // 没传 --model：等同列表里的默认项。
-    expect(terminalModelChoices(models, undefined, true, undefined, { ...capabilities, launchModel: 'default' }))
+    expect(terminalModelChoices(models, undefined, true, { ...capabilities, launchModel: 'default' }))
       .toMatchObject({ selected: 'default', efforts: [], speeds: [] })
     // 上报到来后以上报为准。
-    expect(terminalModelChoices(models, 'opus', true, undefined, { ...capabilities, launchModel: 'default' }))
+    expect(terminalModelChoices(models, 'opus', true, { ...capabilities, launchModel: 'default' }))
       .toMatchObject({ selected: 'opus', efforts: [{ value: 'low' }, { value: 'high' }] })
-    // 隐藏的模型仍不显示。
-    expect(terminalModelChoices(models, undefined, true, ['opus'], { ...capabilities, launchModel: 'opus' }))
-      .toMatchObject({ selected: undefined, label: '模型' })
     // 列表还没加载时无法解析默认项，保持占位。
-    expect(terminalModelChoices([], undefined, true, undefined, { ...capabilities, launchModel: 'default' }))
+    expect(terminalModelChoices([], undefined, true, { ...capabilities, launchModel: 'default' }))
       .toMatchObject({ selected: undefined, label: '模型' })
   })
   it('模型列表未加载时按钮显示简短名称，提示保留完整 ID', () => {
-    expect(terminalModelChoices([], 'claude-opus-5-5', true, undefined, capabilities))
+    expect(terminalModelChoices([], 'claude-opus-5-5', true, capabilities))
       .toMatchObject({ label: 'Opus 5.5', tooltip: 'claude-opus-5-5' })
   })
 

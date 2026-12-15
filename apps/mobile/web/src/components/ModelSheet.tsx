@@ -111,7 +111,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   const models = list?.models ?? []
   const locked = !!(terminal?.disabled || terminal?.lockedReason)
-  const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, hidden, terminal)
+  const choices = terminal && terminalModelChoices(models, terminal.model, terminal.modelIds, terminal)
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const selectedModel = choices ? choices.selected : selection.model?.model
   const offered = choices?.options ?? models
@@ -133,7 +133,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }
   const { name, effort } = choices
     ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(currentEffort) }
-    : modelPickerLabels(selection.model, hidden, effortLabel(selection.effort))
+    : modelPickerLabels(selection.model, effortLabel(selection.effort))
   const modelDescription = [choices?.tooltip ?? name, effort && `${t('推理强度')} · ${effort}`, selectedSpeed?.label]
     .filter(Boolean).join(' · ')
   const close = () => {

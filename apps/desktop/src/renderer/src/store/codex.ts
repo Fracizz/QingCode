@@ -15,7 +15,7 @@ import {
 } from '../features/access/accessModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { useDock } from './dock'
-import { prefsFor, useModels } from './models'
+import { useModels } from './models'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
@@ -529,17 +529,13 @@ export const useCodex = create<CodexState>((set, get) => {
       })
       if (!result || !targetId) return false
       useThreadPrefs.getState().setForkedFrom(targetId, threadKey(agent, result.thread.id), threadId)
-      const prefs = prefsFor(useModels.getState(), targetId, agent, threadId)
       set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,
         useSettings.getState().settings.general.globalAccessModes) }))
       patchSession(sessionKey(targetId, agent), (value) => ({
         ...value,
         state: loadThread(value.state, result.thread),
       }))
-      const view = get().sessions[sessionKey(targetId, agent)]?.state.threads[result.thread.id]
-      const saved = view?.lastTurnConfig ?? view?.savedConfig
-      useModels.getState().rememberThreadPrefs(targetId, agent, result.thread.id,
-        { ...prefs, seen: saved && { model: saved.model, effort: saved.effort } })
+      sending.inheritThreadPrefs({ targetId, agent, threadId }, result.thread.id)
       // 分支会复制原标题，自动加 (n) 后缀区分；改名失败只保留原标题。
       const title = forkedThreadTitle(get(), targetId, agent, threadId)
       const session = get().sessions[sessionKey(targetId, agent)]

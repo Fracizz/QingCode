@@ -98,7 +98,12 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                 ? <span data-qn-tip={project.path}>{project.name}</span>
                 : <><span className="text-qn-warn">{t('项目已移除')}</span> · {task.cwd}</>}
             </p>}
-            {task.autoRedeemResetCredit && <p className="text-ui-sm text-qn-muted">{t('额度耗尽时自动使用重置卡')}</p>}
+            {task.redeemExpiringResetCredit && <p className="text-ui-sm text-qn-muted">
+              {t('重置卡过期前自动使用')}
+              {task.resetCreditExpiresAt !== undefined && <> · {task.resetCreditExpiresAt === null
+                ? t('暂无会过期的重置卡')
+                : t('最近一张将于 {time} 过期', { time: formatTime(task.resetCreditExpiresAt, task.cadence.timeZone) })}</>}
+            </p>}
             {task.model && <p className="wrap-anywhere text-ui-sm text-qn-muted">
               {task.effort ? t('{model} · 推理强度 {effort}', { model: task.model, effort: effortLabel(task.effort) }) : task.model}
             </p>}
@@ -167,9 +172,6 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
           : confirmation.task.threadId
             ? t('本次会向所选对话发送提示词，并消耗你的 Agent 额度。')
             : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
-      {confirmation.action === 'runNow' && confirmation.task.autoRedeemResetCredit && <p className="mt-2 text-qn-warn">
-        {t('额度耗尽时，这次运行会自动用掉一张重置卡。')}
-      </p>}
       {confirmation.action === 'runNow' && confirmation.task.kind !== 'warmup'
         && accessOf(confirmation.task) === 'fullAccess' && <p className="mt-2 text-qn-warn">
         {t('该任务使用完全访问，跳过审批直接改文件、运行命令并访问网络。')}

@@ -160,7 +160,7 @@ export function terminalCommandOptions(state: CommandCapabilities | null) {
 
 /** 终端只标记当前会话上报过的模型，或本次会话确实的启动参数，不能拿结构化对话的偏好补选。 */
 export function terminalModelChoices(models: ModelOption[], model: string | undefined,
-  modelIds: boolean, hidden: readonly string[] | undefined,
+  modelIds: boolean,
   capabilities?: Pick<TerminalChatState, 'effortPicker' | 'commandPicker' | 'fastModeCommand' | 'fastMode' | 'launchModel'>) {
   // CLI 还没上报模型时按本次启动参数显示：传了 --model 就是它，default 表示没传、等同列表里的默认模型。
   // 档位与速度仍要等 CLI 自己回报，切换也以上报的模型为准，这里只补上名称。
@@ -174,7 +174,8 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
   const selected = models.find((item) => item.model === current) ??
     models.find((item) => item.model !== 'default' && current && item.resolvedModel === current) ??
     (named.length === 1 ? named[0] : undefined)
-  const show = current && !selected?.hidden && !hidden?.includes(current) && !(selected && hidden?.includes(selected.model))
+  // 隐藏名单由调用方过滤候选列表，会话正在使用的模型照常显示。
+  const show = !!current
   const effortPicker = !!(show && !launched && capabilities?.commandPicker && capabilities.effortPicker)
   // 整份目录都没有快速模式字段（旧缓存、别名表）时无从判断，照常提供，由 CLI 在 /fast 时决定。
   const fastMode = selected && (selected.supportsFastMode ?? !models.some((item) => item.supportsFastMode !== undefined))

@@ -403,8 +403,10 @@ export function TerminalChatPane({
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, targetId, termId, sessionId, cwd, screen])
-  const knownSkills = useMemo(() => slashDraft
-    ? state?.skills?.map(({ name }) => ({ name, path: '' })) ?? [] : [], [slashDraft, state?.skills])
+  // 开头和正文中段的已知 /技能名 都显示为标签，Shell 命令和无法提交的命令除外。
+  const styleSkills = !directive || slashDraft
+  const knownSkills = useMemo(() => styleSkills
+    ? state?.skills?.map(({ name }) => ({ name, path: '' })) ?? [] : [], [styleSkills, state?.skills])
   const supportsCommand = (text: string) => !!localCommand(text) || isTerminalComposerCommand(text.trim(), state) ||
     (!annotations.length && isTerminalChatSkill(text, state?.skills))
   const unsupported = directive && (attachments.length > 0 || !supportsCommand(text))
@@ -876,10 +878,9 @@ function TerminalModelMenu({ targetId, disabled, unavailable, state, sendCommand
   const { model, effort, fastMode, effortPicker, commandPicker } = state ?? {}
   const key = sessionKey(targetId, 'claude')
   const list = useModels((s) => s.lists[key])
-  const hidden = useSetting((settings) => settings.general.hiddenModels?.claude)
   const models = list?.models ?? []
   const [open, setOpen] = useState(false)
-  const choices = terminalModelChoices(models, model, !!state?.modelIds, hidden, state ?? undefined)
+  const choices = terminalModelChoices(models, model, !!state?.modelIds, state ?? undefined)
   const effortPending = choices.canReadEffort && !effort
   // 运行中可以查看和搜索。变更仍需 CLI 空闲，不能将选择作为下一轮偏好写入。
   const locked = disabled || !!state?.working

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, FileDiff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, FileDiff } from 'lucide-react'
 import { countDiffLines, t, type ItemView } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
 import { FileChangeActions } from '../features/files'
@@ -8,7 +8,7 @@ import { diffRows, lineCount, tailLines } from '../lib/diff'
 import { motionEnabled } from '../lib/motion'
 import { useMessageFileContext } from './useMessageFileContext'
 import { TerminalIcon } from './TerminalIcon'
-import { Badge } from './ui'
+import { Badge, IconButton } from './ui'
 
 export const statusTone = (status: string): 'muted' | 'accent' | 'danger' | 'ok' => {
   if (/fail|error|denied|declined/i.test(status)) return 'danger'
@@ -66,10 +66,14 @@ export function ToolPages<T>({ items, renderItem, className }: {
   const { currentPage, lastPage, start, end, visible } = toolPage(items, page)
   return (
     <>
-      {lastPage > 0 && <div className="my-1 flex max-w-72 items-center justify-between gap-2 text-qn-muted">
-        <button type="button" className="qn-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t('上一批')}</button>
-        <span aria-live="polite">{start + 1}–{end} / {items.length}</span>
-        <button type="button" className="qn-button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t('下一批')}</button>
+      {lastPage > 0 && <div className="my-1 flex items-center gap-1 text-ui-sm text-qn-muted">
+        <IconButton label={t('上一批')} size="sm" className="disabled:pointer-events-none" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+          <ChevronLeft size={14} aria-hidden />
+        </IconButton>
+        <span aria-live="polite" className="min-w-16 text-center tabular-nums">{start + 1}–{end} / {items.length}</span>
+        <IconButton label={t('下一批')} size="sm" className="disabled:pointer-events-none" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>
+          <ChevronRight size={14} aria-hidden />
+        </IconButton>
       </div>}
       <div key={currentPage} className={className}>
         {visible.map((item, index) => renderItem(item, start + index))}

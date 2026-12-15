@@ -225,6 +225,18 @@ it('审批倒计时逐秒重绘时保持同一张卡片，说明显示当前剩�
   chat.dispose()
 })
 
+it.each([
+  [' tab to amend · ctrl+x r to report', ' unwanted prompt · esc to cancel'],
+  [' tab to amend · ctrl+x r to', ' report unwanted prompt · esc', ' to cancel'],
+  [' tab to amend ·', ' ctrl+x r to report unwanted prompt ·', ' esc to cancel'],
+])('审批底栏在窄屏任意位置折行时仍可在聊天里点选', (...footer) => {
+  const rows = [divider, ' Bash command', ' rm -f "$S"/*.py', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ...footer]
+  expect(view(rows, page('permission'))?.options).toEqual([
+    { value: '1', label: '允许本次操作', selected: true }, { value: '2', label: '拒绝', selected: false },
+  ])
+  expect(view(rows.slice(0, -1), page('permission'))).toBeUndefined()
+})
+
 it('倒计时以外的内容变化仍视为新面板', () => {
   const text = (command: string, time: string) => `${command}\nwill automatically block this request\nin ${time}, to avoid`
   expect(panelIdentity(text('rm a', '1:00'))).toBe(panelIdentity(text('rm a', '0:59')))

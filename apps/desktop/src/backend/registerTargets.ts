@@ -419,13 +419,13 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
         const continuing = typeof value.threadId === 'string'
         const hasSkills = Array.isArray(value.skills) && value.skills.length > 0
         const warmup = value.kind === 'warmup'
-        const autoRedeem = value.autoRedeemResetCredit === true
-        if (continuing || hasSkills || warmup || autoRedeem) {
-          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、预热或自动兑换。
+        const redeemExpiring = value.redeemExpiringResetCredit === true
+        if (continuing || hasSkills || warmup || redeemExpiring) {
+          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、预热或过期前自动用卡。
           const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
           if (!isRecord(capabilities) || (continuing && capabilities.continueThread !== true) ||
             (hasSkills && capabilities.skills !== true) || (warmup && capabilities.warmup !== true) ||
-            (autoRedeem && capabilities.autoResetCredit !== true)) {
+            (redeemExpiring && capabilities.expiringResetCredit !== true)) {
             throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
           }
         }

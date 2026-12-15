@@ -76,6 +76,9 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   if (footer < 1) return
   let end = footer
   while (!editor && end > 0 && /(?: ·| · esc| · esc to)$/iu.test(rows[end - 1]!)) end--
+  // 审批底栏的提示较多，窄屏可能在任意一项中间折行，从它的第一项算起。
+  const amend = ask ? -1 : rows.findLastIndex((row) => /^\s?tab to amend ·/iu.test(row))
+  if (amend > 0 && amend < end && !rows.slice(amend).some((row) => /^\s*(?:❯|[1-9]\.\s)/u.test(row))) end = amend
   const hints = rows.slice(end).join(' ').replace(/\s+/gu, ' ')
   if (!/esc to cancel$/iu.test(hints)) return
   const menu = rows.slice(0, end)

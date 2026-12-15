@@ -58,6 +58,23 @@ describe('会话模型配置', () => {
       .toMatchObject({ model: 'opus', effort: 'max' })
   })
 
+  it('记录里没有可用模型时从历史补上，保留本机的强度', () => {
+    const seen = { model: 'claude-opus-5-5', effort: null }
+    const own = { model: null, effort: 'high', serviceTier: null, seen }
+    const fixed = reconcileThreadPrefs('claude', claude, own, seen)
+    expect(fixed).toEqual({ model: 'opus', effort: 'high', serviceTier: null, seen })
+    expect(reconcileThreadPrefs('claude', claude, fixed!, seen)).toBeNull()
+    // 历史只有 default，说明还不知道实际模型。Codex 的空模型本就表示跟随默认。
+    const unset = { model: 'default', effort: null }
+    expect(reconcileThreadPrefs('claude', claude, { ...own, seen: unset }, unset)).toBeNull()
+    const big = { model: 'gpt-small', effort: null }
+    expect(reconcileThreadPrefs('codex', codex, { ...own, seen: big }, big)).toBeNull()
+    // 先按别名表记下的模型不在真实列表里时重新对应，列表还是别名表时不动。
+    const stale = { ...own, model: 'opusplan' }
+    expect(reconcileThreadPrefs('claude', claude, stale, seen)?.model).toBe('opus')
+    expect(reconcileThreadPrefs('claude', claude.map((item) => ({ ...item, aliasFallback: true })), stale, seen)).toBeNull()
+  })
+
   it('开新会话时沿用原会话选择，首轮覆盖项优先且不带 seen', () => {
     const source = { model: 'gpt-big', effort: 'high', serviceTier: 'priority', seen: { model: 'gpt-big', effort: 'high' } }
     expect(inheritedModelPrefs(source)).toEqual({ model: 'gpt-big', effort: 'high', serviceTier: 'priority' })

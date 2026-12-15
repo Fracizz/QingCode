@@ -172,22 +172,14 @@ export function Composer({
   }, [images])
   // 手动输入和菜单选中的技能使用同一套标记，选过的技能在列表加载前仍可识别。
   const knownSkills = useMemo(() => [...pickedSkills, ...(skills ?? [])], [pickedSkills, skills])
-  // 终端聊天的技能来自当前 PTY，只有开头的 /技能名 才是调用，与电脑端一致只在这种草稿里上色。
+  // 终端聊天的技能来自当前 PTY，开头和正文中段的 /技能名 与电脑端一样上色，`!` 开头的 Shell 命令除外。
   // 仅用于显示：技能随正文原样写入终端，不拆成 skill 输入。
   const terminalSkills = terminal?.state?.skills
-  const terminalSkillDraft = !!terminalSkills?.length && /^\s*\//u.test(text)
-  const styledSkills = useMemo(() => terminalSkillDraft && terminalSkills
+  const styleTerminalSkills = !!terminalSkills?.length && !/^[\s\p{Cf}]*!/u.test(text)
+  const styledSkills = useMemo(() => styleTerminalSkills && terminalSkills
     ? [...knownSkills, ...terminalSkills.map(({ name, description, scope }) => ({ name, description, scope, path: '' }))]
-    : knownSkills, [knownSkills, terminalSkillDraft, terminalSkills])
-  const tokenParts = useMemo(() => {
-    const parts = splitComposerTokens(text, imagePattern, styledSkills)
-    if (styledSkills === knownSkills) return parts
-    // 终端技能只认首个标记，正文中段的同名文字按普通文本显示。
-    const terminalNames = new Set(terminalSkills?.map(({ name }) => name))
-    const first = parts.findIndex((part) => part.text.trim())
-    return parts.map((part, index) => part.kind === 'skill' && index !== first && terminalNames.has(part.text.slice(1)) &&
-      !knownSkills.some(({ name }) => name === part.text.slice(1)) ? { ...part, kind: 'text' as const } : part)
-  }, [text, imagePattern, styledSkills, knownSkills, terminalSkills])
+    : knownSkills, [knownSkills, styleTerminalSkills, terminalSkills])
+  const tokenParts = useMemo(() => splitComposerTokens(text, imagePattern, styledSkills), [text, imagePattern, styledSkills])
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   useLayoutEffect(() => {
     if (textarea.current && imagePattern) return bindImageSelection(textarea.current, imagePattern)
