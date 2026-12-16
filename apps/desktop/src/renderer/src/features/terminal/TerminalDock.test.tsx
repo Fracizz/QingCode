@@ -676,3 +676,66 @@ it('终端标签从当前运行的会话创建分支，使用切换后的 ID 并
     vi.unstubAllGlobals()
   }
 })
+
+it('排队消息「新对话继续」在分支终端就绪后自动发送一次，未就绪时先显示在输入框', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const agents = useAgentTerminals.getState()
+  const targetId = 'host'
+  const cwd = '/work'
+  const scope = terminalScope(targetId, cwd)
+  const info: TermInfo = {
+    termId: 'forked-chat', cwd, shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: true,
+    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, terminalChat: true,
+    agent: { kind: 'claude', sessionId: 'forked-session', from: 'source', fork: true },
+  }
+  request.mockImplementation(async (_target, method) => method === 'term.list' ? { terminals: [] } : method === 'term.open' ? info : {})
+  const read = Promise.withResolvers<{ entries: []; writable: true; revision: '0'; status: { state: 'idle'; source: 'hook' } }>()
+  const inputs: { action: string; text?: string }[] = []
+  const rpc = vi.spyOn(backend, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'server.req' || !params || !('method' in params)) return {} as never
+    if (params.method === 'term.chatRead') return read.promise
+    if (params.method === 'term.chatInput') {
+      inputs.push(params.params as typeof inputs[number])
+      throw new Error('到此为止')
+    }
+    return {} as never
+  })
+  const rule = '─'.repeat(80)
+  screen.mockReturnValue([rule, '❯ ', rule])
+  useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentThreadId: null, openingThread: null })
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useTerminalDock.setState({ openScopes: new Set([scope]) })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')
+  try {
+    await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
+    await act(() => openAgentTerminal(targetId, cwd, { kind: 'claude', from: 'source', fork: true }, undefined,
+      { draft: '接着做下一步', draftFiles: [], initialView: 'chat' }))
+    await act(() => vi.dynamicImportSettled())
+    expect(input()?.value).toBe('接着做下一步')
+    expect(inputs).toEqual([])
+    await act(() => read.resolve({ entries: [], writable: true, revision: '0', status: { state: 'idle', source: 'hook' } }))
+    await vi.waitFor(() => expect(inputs.some((item) => item.text === '接着做下一步')).toBe(true))
+    // 未送达时正文放回输入框，不再自动重发。
+    await vi.waitFor(() => expect(input()?.value).toBe('接着做下一步'))
+    const attempts = inputs.length
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(inputs).toHaveLength(attempts)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agents, true)
+    request.mockReset()
+    rpc.mockRestore()
+    screen.mockReset().mockReturnValue(null)
+    vi.unstubAllGlobals()
+  }
+})

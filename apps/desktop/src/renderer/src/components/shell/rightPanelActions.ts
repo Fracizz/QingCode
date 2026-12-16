@@ -9,7 +9,7 @@ export function showChat() {
   showWorkspaceDock()
 }
 
-// 工具列与文件编辑区在终端面板旁边，终端最大化时也能并排显示；
+// 工具列、文件编辑区和浏览器在终端面板旁边，终端最大化时也能并排显示；
 // 只切回 chat 视图，不还原终端，避免终端对话时露出主聊的新对话页。
 export function showWorkspaceDock() {
   closeBrowserPreview()
@@ -17,6 +17,6 @@ export function showWorkspaceDock() {
 }
 
 export function showBrowser(targetId: string | null, cwd: string | null) {
-  showChat()
+  showWorkspaceDock()
   openBrowserPreview(targetId, cwd)
 }

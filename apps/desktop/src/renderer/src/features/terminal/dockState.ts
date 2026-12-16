@@ -16,7 +16,7 @@ const PREFS_KEY = 'qn-terminal-layout'
 const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
-/** draft、draftFiles：新终端对话打开后预填的输入框草稿与已上传的附件路径，如从其他终端对话队列移来的消息。 */
+/** draft、draftFiles：从其他终端对话队列移来的消息正文与已上传的附件路径，填入新终端对话的输入框，CLI 就绪后自动发送。 */
 type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string; draftFiles?: string[]; initialView?: 'chat' }
 /**
  * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
@@ -247,6 +247,12 @@ export function useExpandedTerminalId(targetId: string, cwd: string): string | n
     if (preferences?.expanded !== true) return null
     return state.activeUsage?.scope === scope ? state.activeUsage.termId : preferences.activeId ?? null
   })
+}
+
+/** 最大化面板当前显示的 Agent 标签；普通 shell 或未最大化时为 null。 */
+export function useActiveAgentTerminalId(): string | null {
+  const scope = useCodex(currentTerminalScope)
+  return useTerminalDock((state) => state.activeUsage?.scope === scope ? state.activeUsage.termId : null)
 }
 
 export function useTerminalDockExpanded(): boolean {

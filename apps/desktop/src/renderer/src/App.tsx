@@ -12,6 +12,7 @@ import { ImportProjectSourcesDialog } from './components/ImportProjectSourcesDia
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
+import { EditMenu } from './components/EditMenu'
 import { SharedTooltip } from './components/SharedTooltip'
 import { CreateProjectDialog, type CreateProjectMode } from './components/shell/CreateProjectDialog'
 import { FirstRunAgentsPane } from './components/shell/FirstRunAgentsPane'
@@ -191,6 +192,8 @@ export default function App() {
   const previewRequest = useBrowserPreview((s) => s.request)
   const preview = view === 'preview' ? previewRequest : null
   const chatVisible = (view === 'chat' || view === 'preview') && !terminalExpanded
+  // 终端对话占满主区时，浏览器停在终端右侧。两种布局共用同一棵组件树，切换时网页不会重新加载。
+  const previewBesideTerminal = terminalExpanded && !!preview
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
   const selectedTargetDuringStartup = useRef(false)
@@ -549,6 +552,7 @@ export default function App() {
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
     <SharedTooltip />
+    <EditMenu />
     {/* 外壳用 overflow-clip 而非 hidden：hidden 仍是滚动容器，聚焦或 scrollIntoView 会把整个界面横向卷走且无法滚回。 */}
     <div
       className="qn-shell flex h-screen w-screen flex-col overflow-clip bg-qn-bg text-qn-text"
@@ -571,11 +575,14 @@ export default function App() {
             onSettings={() => openSettings()}
           />
         )}
-        <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
-          <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
+        <div className={`qn-vt-main flex min-h-0 min-w-0 flex-1 ${previewBesideTerminal ? '' : 'flex-col justify-end'}`}>
+          <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1'
+            : previewBesideTerminal ? 'qn-vt-content order-last flex min-h-0 shrink-0' : 'hidden'}>
             <ChatPanel
               visible={chatVisible && !settingsOpen}
               preview={preview}
+              previewBesideTerminal={previewBesideTerminal}
+              previewVisible={!settingsOpen}
               onConnect={requestConnect}
               onAddTarget={openWelcomeTarget}
               firstRun={wizard?.step === 'agents' ? (

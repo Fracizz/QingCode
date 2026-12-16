@@ -26,7 +26,7 @@ import { ChatSurface } from './ChatSurface'
 import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
 import { useApp } from '../store'
-import type { TerminalChatDraft } from '../terminalChatDraft'
+import { takeTerminalAutoSend, type TerminalChatDraft } from '../terminalChatDraft'
 import { TerminalLaunchSending } from '../terminalLaunch'
 import { useRememberTerminalModel } from '../terminalModelPrefs'
 import { toast } from '../toast'
@@ -343,6 +343,20 @@ export function TerminalChat({
       actionPending.current = false
     }
   }
+
+  // 排队消息「新对话开始 / 新对话继续」与主聊一致直接发送。新 CLI 启动要几秒，正文先显示在输入框，可写后再发出。
+  const autoSendReady = canSend || canQueue
+  const autoSend = useEffectEvent(() => {
+    if (!autoSendReady || document.hidden || actionPending.current || !takeTerminalAutoSend(draft)) return
+    void submit()
+  })
+  useEffect(() => { autoSend() }, [autoSendReady, draft])
+  useEffect(() => {
+    // 就绪时页面可能在后台，回到前台后补发。
+    const resume = () => autoSend()
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [])
 
   async function stop() {
     const current = controller.current

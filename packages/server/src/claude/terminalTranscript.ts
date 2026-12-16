@@ -29,6 +29,8 @@ const PAGE_IMAGE_BYTES = 4 * 1024 * 1024
 const QUICK_PAGE = { entries: 80, bytes: 256 * 1024, scanBytes: 2 * 1024 * 1024, imageBytes: 1024 * 1024 }
 /** 单独查找会话模型时最多向前读多少。 */
 const MODEL_SCAN_BYTES = 16 * 1024 * 1024
+/** 首次查找后台任务结束通知时回看的范围 */
+const TASK_END_SCAN_BYTES = 2 * 1024 * 1024
 const ANCHOR_BYTES = 4096
 const DIFF_CHARS = 32_768
 const MAX_COMMAND_FILES = 200
@@ -66,6 +68,16 @@ async function transcriptStat(config: string, file: string, sessionId: string): 
       !fileInfo.isFile() || fileInfo.nlink !== 1 ||
       path.relative(configReal, fileReal) !== path.relative(config, file)) return
   return fileInfo
+}
+
+/**
+ * 大小写不敏感的文件系统上，CLI 按当前目录拼出的项目目录名可能与磁盘已有目录大小写不同（如 `D--code` 与 `d--code`）。
+ * 统一成磁盘上的写法，后续的真实路径核对、游标和子任务目录才能对上。其余差异原样保留，由核对拒绝。
+ */
+async function diskCase(config: string, file: string): Promise<string> {
+  const [configReal, fileReal] = await Promise.all([realpath(config), realpath(file)])
+  const actual = path.relative(configReal, fileReal)
+  return actual.toLowerCase() === path.relative(config, file).toLowerCase() ? path.join(config, actual) : file
 }
 
 function fileIdentity(file: string, stats: Stats): string {
@@ -740,9 +752,10 @@ async function withTranscript<T>(
   // `/cd` 后同一会话可能在两个项目目录里都有文件，此时只有上报路径能确定当前写的是哪一个。
   const hinted = observed && path.basename(observed).toLowerCase() === `${sessionId.toLowerCase()}.jsonl`
     ? path.join(config, 'projects', path.basename(path.dirname(observed)), `${sessionId}.jsonl`) : undefined
-  const file = await transcripts.resolve(sessionId, config, hinted)
-  if (!file) return
+  const resolved = await transcripts.resolve(sessionId, config, hinted)
+  if (!resolved) return
   try {
+    const file = await diskCase(config, resolved)
     const expected = await transcriptStat(config, file, sessionId)
     if (!expected) return
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
@@ -786,6 +799,37 @@ export function readTerminalModel(sessionId: string, configDir?: string, observe
       if (stats.size - line.start >= MODEL_SCAN_BYTES) break
     }
     return null
+  }, observed)
+}
+
+/** 已读到的位置，绑定文件身份；文件被替换或会话换了项目目录后从末尾重新找。 */
+export type TerminalTaskEndCursor = { identity: string; end: number }
+
+/**
+ * 读取会话文件末尾新增的后台任务结束通知，供终端在没有 Hook 时更新状态。
+ * 首次只回看末尾一段：任务 id 不重复，多读到旧通知也没有影响。文件暂时读不到返回 undefined。
+ */
+export function readTerminalTaskEnds(sessionId: string, configDir?: string, observed?: string, cursor?: TerminalTaskEndCursor):
+Promise<{ ended: Set<string>; cursor: TerminalTaskEndCursor } | undefined> {
+  return withTranscript(sessionId, configDir, async (handle, stats, identity) => {
+    const known = cursor?.identity === identity && cursor.end <= stats.size ? cursor.end : undefined
+    const ended = new Set<string>()
+    let end = known
+    if (known === stats.size) return { ended, cursor: { identity, end: known } }
+    for await (const line of transcriptLines(handle, stats.size, stats.size, true)) {
+      if (known !== undefined && line.end <= known) break
+      end = Math.max(end ?? 0, line.end)
+      if (line.text.includes('<task-id>') || line.text.includes('Successfully stopped task')) {
+        try {
+          const row = record(JSON.parse(line.text))
+          if (row) for (const { id } of taskEnds(row)) ended.add(id)
+        } catch {
+          // 残缺的记录不影响其他行
+        }
+      }
+      if (known === undefined && stats.size - line.start >= TASK_END_SCAN_BYTES) break
+    }
+    return { ended, cursor: { identity, end: end ?? 0 } }
   }, observed)
 }
 

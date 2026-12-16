@@ -139,7 +139,10 @@ export function SelectionLayer({
   }, [snapshot, commenting, dismiss])
 
   const onMouseUp = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || inToolbar(event.target)) return
+    if (event.button === 0 && !inToolbar(event.target)) showToolbar()
+  }
+
+  const showToolbar = () => {
     const root = rootRef.current
     const snapshot = root && captureSelection(root)
     const position = root && snapshot && selectionPosition(root, snapshot, false)
@@ -186,6 +189,10 @@ export function SelectionLayer({
       tabIndex={label ? 0 : undefined}
       className={`qn-chat-selection relative ${className}`}
       onMouseUp={onMouseUp}
+      onContextMenu={(event) => {
+        // 触屏长按选字不产生 mouseup，改在长按菜单出现时显示工具条。
+        if ((event.nativeEvent as PointerEvent).pointerType === 'touch' && !inToolbar(event.target)) showToolbar()
+      }}
       onScroll={onScroll}
     >
       {active && (

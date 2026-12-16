@@ -38,7 +38,8 @@ function isTermAgent(value: unknown): value is TermAgentInfo {
 /** 切换列表里的状态说明：等待审批、等待回答、出错与未看过的完成带上 CLI 自报的说明，其余只标运行中。 */
 function termStatusText(item: TermInfo, finished = false): string | null {
   if (finished || item.status?.state === 'blocked' || item.status?.state === 'error') return terminalStatusLabel(item.status)
-  return isTerminalRunning(item.status, item.busy) ? t('运行中') : null
+  if (!isTerminalRunning(item.status, item.busy)) return null
+  return item.status?.backgroundTasks ? terminalStatusLabel(item.status) : t('运行中')
 }
 
 function TerminalOption({ item, title, shell, managing, checked, selected, seen, busy, canClose, onSelect, onClose }: {
@@ -56,7 +57,7 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
 }) {
   const swipe = useSwipeAction(item.termId, onSelect, onClose)
   const running = item.alive && isTerminalRunning(item.status, item.busy)
-  const finished = item.alive && !seen && item.status?.state === 'done'
+  const finished = item.alive && !running && !seen && item.status?.state === 'done'
   const status = item.alive ? termStatusText(item, finished) : null
   return (
     <div className="qn-thread-swipe qn-surface qn-terminal-option" {...swipe.rowProps}>
@@ -100,7 +101,7 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
   // 手动选择与草稿跟随终端里的会话，/clear 或 /resume 后不能沿用上个会话的输入。
   const [chatViews, setChatViews] = useState<Record<string, TerminalView | 'unsupported'>>({})
   const [chatDrafts, setChatDrafts] = useState<Record<string, TerminalChatDraft>>({})
-  // 排队消息移到新对话时预填的草稿，按新终端保存；会话 ID 上报前也能显示。
+  // 排队消息移到新对话时填入并自动发送的草稿，按新终端保存；会话 ID 上报前也能显示。
   const [seedDrafts, setSeedDrafts] = useState<Record<string, TerminalChatDraft>>({})
   const [loadingList, setLoadingList] = useState(false)
   const [busy, setBusy] = useState(false)

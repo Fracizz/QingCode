@@ -1,4 +1,4 @@
-import { isActiveThread, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
+import { isActiveThread, isTargetDisabled, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
 import { AGENTS, mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
@@ -28,6 +28,12 @@ export function filterWorkspaceTargets<T extends { targetId: string }>(rows: T[]
   const ids = new Set(targets.map((target) => target.id))
   const present = rows.filter((row) => ids.has(row.targetId))
   return present.length === rows.length ? rows : present
+}
+
+/** 工作区隐藏已禁用主机的内容。只在展示时过滤，缓存保留，重新启用后立即恢复。 */
+export function excludeDisabledTargets<T extends { targetId: string }>(rows: T[], targets: Target[]): T[] {
+  const disabled = new Set(targets.filter(isTargetDisabled).map((target) => target.id))
+  return disabled.size ? rows.filter((row) => !disabled.has(row.targetId)) : rows
 }
 
 type ProjectList = { items: Project[]; loading: boolean; error: boolean; loaded: boolean }

@@ -6,7 +6,7 @@ import { draftKey } from '../state'
 import { useApp, type AppState } from '../store'
 import type { Project, Target } from '../types'
 import {
-  applyGroupOrder, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
+  applyGroupOrder, excludeDisabledTargets, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
   useWorkspace, useWorkspacePreferences, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
   type WorkspaceThread,
 } from '../workspace'
@@ -43,9 +43,9 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const pendingOpen = useRef<{ task: Promise<boolean>; address: AppState['openingThread'] } | null>(null)
   const desktopDrafts = useMemo(() => Object.values(localDrafts)
     .filter((draft) => draft.desktopId === activeId && draft.fp === fingerprint), [localDrafts, activeId, fingerprint])
-  const projectsByKey = useMemo(() => new Map(filterWorkspaceTargets([...(allProjects ?? []), ...currentProjects], targets)
+  const projectsByKey = useMemo(() => new Map(excludeDisabledTargets(filterWorkspaceTargets([...(allProjects ?? []), ...currentProjects], targets), targets)
     .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects, targets])
-  const currentProject = filterWorkspaceTargets(currentProjects, targets)
+  const currentProject = excludeDisabledTargets(filterWorkspaceTargets(currentProjects, targets), targets)
     .find((project) => project.id === projectId && project.targetId === targetId)
   const { threads, projects } = useMemo(() => {
     const cached = new Map(recentThreads.map((thread) => [workspaceThreadKey(thread), thread]))
@@ -84,7 +84,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
       const projectKey = workspaceProjectKey(project)
       if (!groupProjects.has(projectKey)) groupProjects.set(projectKey, project)
     }
-    return { threads: [...cached.values()], projects: filterWorkspaceTargets([...groupProjects.values()], targets) }
+    return { threads: [...cached.values()], projects: excludeDisabledTargets(filterWorkspaceTargets([...groupProjects.values()], targets), targets) }
   }, [recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, draftKeys, fingerprint, desktopDrafts, targets])
   const visible = useVisibleWorkspaceThreads(threads, projects, true)
   const groups = useMemo(() => {

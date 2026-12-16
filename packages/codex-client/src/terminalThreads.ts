@@ -18,9 +18,15 @@ export function terminalForkTitle(source: string | undefined): string | undefine
   return t('{title}（分支）', { title: Array.from(title).slice(0, TERMINAL_FORK_NAME_LIMIT - suffixLength).join('').trimEnd() })
 }
 
+/** 本轮已停下，但后台任务还在运行。此时仍可发送消息，出错和等待用户的状态优先显示。 */
+function hasBackgroundWork(status: TermAgentStatus | undefined): boolean {
+  return !!status?.backgroundTasks && (status.state === 'done' || status.state === 'idle')
+}
+
 /** 状态的说明文字；CLI 自报的一行说明放在后面。 */
 export function terminalStatusLabel(status: TermAgentStatus | undefined): string | null {
   if (!status) return null
+  if (hasBackgroundWork(status)) return t('后台任务仍在运行…')
   const base = status.state === 'working' ? t('运行中')
     : status.state === 'blocked'
       ? status.kind === 'permission' ? t('等待审批') : status.kind === 'auth' ? t('需要登录') : t('等待回答')
@@ -34,9 +40,10 @@ export function terminalStatusLabel(status: TermAgentStatus | undefined): string
 
 /**
  * 对话行首状态：审批与提问沿用对话里的待处理图标，登录提示按需要回答处理；
- * 一轮完成后、终端被看到之前与对话一样显示「有新结果」。
+ * 一轮完成后、终端被看到之前与对话一样显示「有新结果」。后台任务仍在运行时与普通对话一样算运行中。
  */
 export function terminalThreadStatus(status: TermAgentStatus | undefined, seen = false): 'running' | 'pending' | 'input' | 'failed' | 'unread' | null {
+  if (hasBackgroundWork(status)) return 'running'
   switch (status?.state) {
     case 'working': return 'running'
     case 'blocked': return status.kind === 'permission' ? 'pending' : 'input'

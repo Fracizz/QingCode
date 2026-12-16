@@ -412,6 +412,47 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('本轮结束后后台任务仍在运行：状态带数量，不升级也不休眠，会话记录里结束后恢复', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-tasks-'))
+    const sessionId = '5b6c29b4-5a8e-4c0c-9d86-0c8bb3ad7e11'
+    const project = path.join(dir, 'projects', 'demo')
+    const file = path.join(project, `${sessionId}.jsonl`)
+    const end = (id: string) => `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', sessionId,
+      content: `<task-notification>\n<task-id>${id}</task-id>\n<status>killed</status>\n<summary>x</summary>\n</task-notification>` })}\n`
+    await mkdir(project, { recursive: true })
+    await writeFile(file, end('old'))
+    const { manager, handlers } = hookManager({ hibernateMs: 10 * 60_000, sessionId })
+    try {
+      const c = makeCtx(1)
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), c.ctx)
+      const status = () => manager.list().terminals.find((term) => term.termId === termId)?.status
+      const hook = handlers[0]!
+      hook({ name: 'UserPromptSubmit', sessionId, transcriptPath: file })
+      hook({ name: 'Stop', sessionId, transcriptPath: file, backgroundTasks: ['b1', 'b2'] })
+      expect(status()).toEqual({ state: 'done', backgroundTasks: 2, source: 'hook' })
+      clock += 60 * 60_000
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(ptys[0]!.killed).toBe(false)
+      expect(manager.blocksUpgrade).toBe(true)
+
+      await appendFile(file, end('b1'))
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(status()?.backgroundTasks).toBe(1)
+      })
+      await appendFile(file, end('b2'))
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(status()).toEqual({ state: 'done', source: 'hook' })
+      })
+      clock += 2 * 60_000
+      expect(manager.blocksUpgrade).toBe(false)
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('排队、审批或重新开始工作会阻止升级', async () => {
     const { manager, handlers } = hookManager()
     const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
@@ -1177,6 +1218,43 @@ describe('Claude 状态 Hook', () => {
     } else {
       expect(() => manager.chatInput(parseChatInput(stash))).toThrow()
       expect(pty.written).not.toContain('\x13')
+    }
+    manager.shutdown()
+  })
+
+  it.each(['正常', '旧版本', '接管', '待刷出'])('输入框里的旧消息只允许在最新空闲画面清除一次：%s', async (reason) => {
+    const { manager, handlers } = hookManager({ version: reason === '旧版本' ? '2.1.330' : '2.1.341' })
+    const c = makeCtx(1)
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const binding = { termId, sessionId, sendId: 'sender' }
+    const pty = ptys[0]!
+    const emit = (name: 'SessionStart' | 'UserPromptSubmit' | 'Stop') => handlers[0]!({ name, sessionId })
+    emit('SessionStart')
+    // 用户打过的字按草稿保留，提交后才重新允许清除。方向键和粘贴标记不算打字。
+    manager.write(termId, Buffer.from('旧消息'))
+    expect((await manager.chatRead(binding)).clearSentPrompt).toBeUndefined()
+    emit('UserPromptSubmit')
+    emit('Stop')
+    manager.write(termId, Buffer.from('\x1b[D'))
+    pty.emitData('❯ 旧消息')
+    await vi.advanceTimersByTimeAsync(100)
+    const page = await manager.chatRead(binding)
+    expect(page.clearSentPrompt).toBe(reason === '旧版本' ? undefined : true)
+    const screenSeq = manager.attach(termId, 0, c.ctx).lastSeq
+    const clear = { ...binding, revision: page.revision, action: 'clearSentPrompt', screenSeq }
+    expect(() => parseChatInput({ ...clear, screenSeq: undefined })).toThrow()
+    if (reason === '接管') manager.write(termId, Buffer.from('修改'))
+    if (reason === '待刷出') pty.emitData('新画面')
+    if (reason === '正常') {
+      manager.chatInput(parseChatInput(clear))
+      // 连按两次 Ctrl+C 会退出 CLI，同一请求不能再次写入。
+      expect(() => manager.chatInput(parseChatInput(clear))).toThrow()
+      expect((await manager.chatRead(binding)).writable).toBe(true)
+      expect(pty.written.filter((data) => data === '\x03')).toHaveLength(1)
+    } else {
+      expect(() => manager.chatInput(parseChatInput(clear))).toThrow()
+      expect(pty.written).not.toContain('\x03')
     }
     manager.shutdown()
   })

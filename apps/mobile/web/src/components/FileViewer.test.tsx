@@ -157,6 +157,24 @@ it('预览顶栏复制完整文件路径，切换文件后复制当前路径', a
   }
 })
 
+it('文本文件可复制全文，截断时说明，二进制不提供', async () => {
+  const copyText = vi.spyOn(client, 'copyText').mockResolvedValue(true)
+  const state = viewer('/repo/README.md')
+  const { host, root } = await mount(state)
+  const button = () => [...host.querySelectorAll('button')].find((item) => item.textContent === '复制全文')
+  try {
+    await act(() => button()!.click())
+    expect(copyText).toHaveBeenLastCalledWith(content, button())
+    await act(() => useApp.setState({ viewer: { ...state, file: { ...state.file!, truncated: true } } }))
+    await act(() => button()!.click())
+    expect(useToasts.getState().items.map((item) => item.message)).toContain('文件未完整加载，仅复制了已加载的内容')
+    await act(() => useApp.setState({ viewer: { ...viewer('/repo/a.bin'), file: { ...state.file!, path: '/repo/a.bin', binary: true } } }))
+    expect(button()).toBeUndefined()
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
 it('截断的二进制文件从预览启动完整下载，关闭预览后仍提示保存结果', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('QnNative', { postMessage: vi.fn() })

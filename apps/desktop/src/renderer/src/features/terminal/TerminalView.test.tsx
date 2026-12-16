@@ -1103,6 +1103,7 @@ it('单窗终端新聊天复用项目欢迎页，跳过本会话，历史和工�
     await act(() => scroll.dispatchEvent(new Event('scroll')))
     expect(host.querySelector('[aria-label="回到底部"]')).toBeNull()
     expect(host.textContent).toContain('开始构建')
+    expect(host.querySelector('.qn-welcome-backdrop')).not.toBeNull()
     expect(host.querySelector('[data-qn-tip="/work"]')?.textContent).toBe('项目甲')
     const recent = host.querySelectorAll<HTMLButtonElement>('nav[aria-label="最近对话"] button')
     expect([...recent].map((button) => button.textContent?.slice(0, 3))).toEqual(['会话1', '会话2', '会话3'])
@@ -1123,6 +1124,7 @@ it('单窗终端新聊天复用项目欢迎页，跳过本会话，历史和工�
     expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight)
     expect(host.textContent).toContain('第一条消息')
     expect(host.textContent).not.toContain('开始构建')
+    expect(host.querySelector('.qn-welcome-backdrop')).toBeNull()
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex)

@@ -14,7 +14,7 @@ import { useUi } from '../../store/ui'
 import { AgentIcon } from '../AgentIcon'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
-import { Logo } from './Logo'
+import { Logo, LOGO_BAR, LOGO_RING_PATH } from './Logo'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
 
 /**
@@ -52,14 +52,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
   return (
     // flex-1 而不是 h-full：父级是 min-h-full 的弹性列，百分比高度解析不出来，内容会贴顶。
     <div className="qn-welcome flex flex-1 flex-col items-center justify-center px-4 pb-6 text-center">
-      <div className="relative isolate">
-        <div
-          aria-hidden="true"
-          className="qn-draft-glow pointer-events-none absolute -inset-20 -z-10"
-          data-connection={!active || undefined}
-        />
-        <Logo size={56} className="qn-welcome-logo" />
-      </div>
+      <Logo size={56} className="qn-welcome-logo" />
       <h1 className="mt-6 text-4xl font-semibold tracking-tight text-qn-text">{t('开始构建')}</h1>
 
       {active && projects.length > 0 && (
@@ -99,7 +92,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
 
       {project && active && recent.length > 0 && (
         <nav aria-label={t('最近对话')} className="mt-8 w-full max-w-md text-left">
-          <h2 className="px-3 pb-1 text-ui-sm text-qn-dim">{t('最近对话')}</h2>
+          <h2 className="px-3 pb-1 text-ui-sm text-qn-muted">{t('最近对话')}</h2>
           <ul className="flex flex-col gap-0.5">
             {recent.map((thread) => (
               <RecentThread key={threadKey(thread.agent, thread.id)} targetId={selectedId} thread={thread} showAgent={mixedAgents} />
@@ -141,11 +134,27 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
 
       <button
         type="button"
-        className="mt-8 flex items-center gap-2 text-ui-lg text-qn-dim hover:text-qn-text"
+        className="mt-8 flex items-center gap-2 text-ui-lg text-qn-muted hover:text-qn-text"
         onClick={onAddTarget}
       >
         <ServerCog size={16} className="shrink-0" /> {t('项目在另一台电脑或服务器上？连接它')}
       </button>
+    </div>
+  )
+}
+
+/**
+ * 欢迎页的静态背景：标志放大到出血。放在对话面板根部而不是滚动区内，圆环才能延伸到输入框后面。
+ * 所在面板需要 isolate，负层级才会停在面板底色之上。
+ */
+export function WelcomeBackdrop() {
+  const active = useTargets((s) => isTargetActive(s.states[s.selectedId]?.state ?? 'idle'))
+  return (
+    <div aria-hidden="true" className="qn-welcome-backdrop" data-connection={!active || undefined}>
+      <svg viewBox="0 0 512 512">
+        <path d={LOGO_RING_PATH} />
+        <rect {...LOGO_BAR} />
+      </svg>
     </div>
   )
 }
@@ -164,7 +173,7 @@ function RecentThread({ targetId, thread, showAgent }: { targetId: string; threa
       >
         {showAgent && <AgentIcon agent={thread.agent} size={13} />}
         <span className="min-w-0 flex-1 truncate">{thread.title || t('未命名对话')}</span>
-        <span className={cn('shrink-0 text-ui-sm', !changeLabel && 'text-qn-dim')}>{changeLabel ?? formatRelative(thread.updatedAt)}</span>
+        <span className={cn('shrink-0 text-ui-sm', !changeLabel && 'text-qn-muted')}>{changeLabel ?? formatRelative(thread.updatedAt)}</span>
       </button>
     </li>
   )

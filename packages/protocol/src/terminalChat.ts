@@ -119,6 +119,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   clearRestoredPrompt?: true
   /** 允许在空闲时使用 CLI 原生暂存保留未提交的终端草稿。 */
   stashPrompt?: true
+  /** 输入框里的文字不是用户刚在终端输入的。客户端核对它与已发送的消息一致后，可用 Ctrl+C 清除一次。 */
+  clearSentPrompt?: true
   /** 刚在原终端提交的引导，仍需按增量转录确认是否被 CLI 收到。 */
   steerId?: string
   /** 插入所发的中断请求，接管、审批或换轮即失效。 */
@@ -144,7 +146,7 @@ export type TerminalChatInputParams = Binding & {
   /** 清除回填或暂存草稿前客户端已解析的终端输出序号。 */
   screenSeq?: number
   /** steerImage：引导时先逐张粘贴的图片路径，同一发送 ID 再接 steer 正文或直接回车。 */
-  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'cyclePermission' | TerminalCommandPickerAction
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'clearSentPrompt' | 'cyclePermission' | TerminalCommandPickerAction
   text?: string
   sendId: string
 }

@@ -34,6 +34,42 @@ describe('Hook 设置', () => {
   })
 })
 
+describe('后台任务', () => {
+  it('只取 Stop 的任务 id 和 PostToolUse 转入后台的命令 id，旧版没有字段时与空列表区分', () => {
+    const stop = (background_tasks?: unknown) => parseClaudeHookBody('Stop', JSON.stringify({ session_id: 's', background_tasks }), true)
+    expect(stop([{ id: 'b1', type: 'shell', status: 'running', description: 'secret', command: 'secret' }, { type: 'shell' }, null]))
+      .toEqual({ name: 'Stop', sessionId: 's', backgroundTasks: ['b1'] })
+    expect(stop([]).backgroundTasks).toEqual([])
+    expect(stop()).not.toHaveProperty('backgroundTasks')
+    const tool = (tool_response: unknown) => parseClaudeHookBody('PostToolUse', JSON.stringify({ tool_name: 'Bash', tool_response }), true)
+    expect(tool({ stdout: '', backgroundTaskId: 'b2' }).backgroundTask).toBe('b2')
+    expect(tool('backgroundTaskId')).not.toHaveProperty('backgroundTask')
+  })
+
+  it('以 Stop 的列表为准，中断时保留已记下的命令，换会话或退出后清空', () => {
+    const t = new ClaudeHookTracker()
+    t.event(ev('UserPromptSubmit'))
+    t.event(ev('PostToolUse', { toolName: 'Bash', backgroundTask: 'b1' }))
+    expect(t.resolve('working')).toEqual({ state: 'working' })
+    t.input('\x1b')
+    expect(t.resolve('idle')).toEqual({ state: 'idle', backgroundTasks: 1 })
+    t.event(ev('UserPromptSubmit'))
+    expect(t.awaitingTasks).toBe(false)
+    t.event(ev('Stop', { backgroundTasks: ['b2', 'b3'] }))
+    expect(t.resolve('idle')).toEqual({ state: 'done', backgroundTasks: 2 })
+    // 被后台任务唤醒时仍显示运行中
+    expect(t.resolve('working')).toEqual({ state: 'working' })
+    expect(t.endTasks(new Set(['b1']))).toBe(false)
+    expect(t.endTasks(new Set(['b2']))).toBe(true)
+    expect(t.resolve('idle')).toEqual({ state: 'done', backgroundTasks: 1 })
+    expect(t.event(ev('Stop', { backgroundTasks: [] }))).toBe(true)
+    expect(t.resolve('idle')).toEqual({ state: 'done' })
+    t.event(ev('Stop', { backgroundTasks: ['b4'] }))
+    t.event(ev('SessionEnd', { reason: 'clear' }))
+    expect(t.resolve('idle')).toEqual({ state: 'idle' })
+  })
+})
+
 describe('按 CLI 版本登记', () => {
   it('版本比较按数字逐段，未知返回 null', () => {
     expect(claudeVersionReaches('2.1.139', '2.1.139')).toBe(true)

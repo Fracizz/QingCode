@@ -1,4 +1,4 @@
-import { projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
+import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
@@ -9,6 +9,7 @@ import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
   filterProjects,
+  excludeDisabledTargets,
   filterWorkspaceTargets,
   applyGroupOrder,
   groupWorkspaceThreads,
@@ -264,11 +265,13 @@ export function WorkspaceHome() {
     : 0)
   const preferences = useWorkspacePreferences()
   const allowCached = !repairReason && (!connected || !targets.length)
-  const displayTargets = targets.length ? targets : cachedTargets
+  const knownTargets = targets.length ? targets : cachedTargets
+  const displayTargets = useMemo(() => knownTargets.filter((target) => !isTargetDisabled(target)), [knownTargets])
   const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
   const projects = useMemo(() => repairReason ? emptyProjects
-    : filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), [projectList?.items, repairReason, targets])
+    : excludeDisabledTargets(filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), knownTargets),
+  [projectList?.items, repairReason, targets, knownTargets])
   const projectGroups = useMemo(() => {
     const matched = filterProjects(projects, displayTargets, query, activeProjectTarget)
     const byTarget = new Map<string, Target | undefined>(displayTargets.map((target) => [target.id, target]))

@@ -1,14 +1,15 @@
 // 终端里 Agent 的运行状态（CLI 经 OSC 7501 自报，或按输出节奏推断）与输出中发现的本地服务地址：
 // 标签栏、侧栏与预览入口共用的纯逻辑。
 import type { TermAgentStatus } from '@qn/protocol'
-import { t } from '@qn/codex-client'
+import { t, terminalThreadStatus } from '@qn/codex-client'
 
 /** 标签栏状态标记：working 转圈，blocked 提醒，done 在看过之前提示结果，error 一直提示。 */
 export type TerminalStatusMark = 'working' | 'blocked' | 'done' | 'error' | null
 
 export function terminalStatusMark(status: TermAgentStatus | undefined, active: boolean, seen = false): TerminalStatusMark {
+  // 后台任务仍在运行时同样转圈，判定与侧栏共用。
+  if (terminalThreadStatus(status) === 'running') return 'working'
   switch (status?.state) {
-    case 'working': return 'working'
     case 'blocked': return 'blocked'
     case 'done': return active || seen ? null : 'done'
     case 'error': return 'error'

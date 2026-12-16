@@ -14,7 +14,7 @@ import { TITLEBAR_HEIGHT } from '../lib/layout'
 export const floatSurface = 'qn-no-drag qn-float qn-surface-float z-50 text-ui'
 
 export const menuItemClass =
-  'flex min-h-8 cursor-default select-none items-center gap-2.5 rounded-lg px-2.5 py-1 outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-qn-hover data-[state=open]:bg-qn-hover'
+  'flex min-h-8 pointer-coarse:min-h-10 cursor-default select-none items-center gap-2.5 rounded-lg px-2.5 py-1 outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-qn-hover data-[state=open]:bg-qn-hover'
 
 const menuSeparatorClass = 'mx-1 my-1 h-px bg-qn-border'
 

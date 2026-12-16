@@ -56,7 +56,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   const binding = parseChatRead(p)
   const { action, revision, sendId, text, decisionSeq, screenSeq } = p
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
-      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'steerImage' && action !== 'insert' && action !== 'clearRestoredPrompt' && action !== 'stashPrompt' &&
+      (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'steerImage' && action !== 'insert' && action !== 'clearRestoredPrompt' && action !== 'stashPrompt' && action !== 'clearSentPrompt' &&
         action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' &&
         action !== 'cyclePermission' && !isPickerAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
@@ -64,7 +64,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
     if (typeof decisionSeq !== 'number' || !Number.isSafeInteger(decisionSeq) || decisionSeq <= 0) invalid()
     return { ...binding, action, revision, sendId, text, decisionSeq }
   }
-  if (action === 'clearRestoredPrompt' || action === 'stashPrompt') {
+  if (action === 'clearRestoredPrompt' || action === 'stashPrompt' || action === 'clearSentPrompt') {
     if (typeof screenSeq !== 'number' || !Number.isSafeInteger(screenSeq) || screenSeq <= 0 || text !== undefined) invalid()
     return { ...binding, action, revision, sendId, screenSeq }
   }
@@ -77,11 +77,15 @@ export function parseChatRestart(p: Record<string, unknown>): TerminalChatRestar
   return { termId, sessionId, projectRoot, revision: p.revision, access: 'fullAccess' }
 }
 
+/** 方向键、粘贴标记等控制序列，不算打字。 */
+const KEY_SEQUENCES = /\x1b(?:\[[\d;?<>=]*[ -/]*[@-~]|O.)/gu
+const TYPED_TEXT = /[^\x00-\x1f\x7f]/u
+
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
   if (action === 'stop' || action === 'insert') return Buffer.from('\x1b')
   if (action === 'stashPrompt') return Buffer.from('\x13')
-  if (action === 'clearRestoredPrompt') return Buffer.from('\x03')
+  if (action === 'clearRestoredPrompt' || action === 'clearSentPrompt') return Buffer.from('\x03')
   if (action === 'submit') return Buffer.from('\r')
   const body = text?.replace(/\r\n?/g, '\n')
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
@@ -143,6 +147,8 @@ export class ClaudeTerminalChat {
   private readonly decoder = new StringDecoder('utf8')
   private owner?: string
   private lastStashSeq?: number
+  /** 上次提交后用户在终端里打过字，输入框内容按手写草稿保留，不能清除。 */
+  private typed = false
   private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
@@ -156,6 +162,11 @@ export class ClaudeTerminalChat {
     launchModel?: string) {
     if (decisions) this.decision = new ClaudeDecision()
     this.launchModel = launchModel
+  }
+
+  /** 与暂存用同一 CLI 版本门槛：清除后的画面核对方式相同。 */
+  get canClearSentPrompt(): boolean {
+    return this.stashPrompt && !this.typed
   }
 
   /** 尚无上报模型时给客户端的启动参数占位。 */
@@ -248,6 +259,7 @@ export class ClaudeTerminalChat {
    * 才让模型强度和速度读数失效，在终端里打一段普通文字不清空已知的档位。不传按键时按最保守处理。
    */
   takeOver(data?: string): void {
+    if (data && TYPED_TEXT.test(data.replace(KEY_SEQUENCES, ''))) this.typed = true
     this.startup = undefined
     this.decision?.reset()
     this.reopenTurn = undefined
@@ -441,6 +453,7 @@ export class ClaudeTerminalChat {
     if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
     if (event.name === 'UserPromptSubmit') {
       this.submitted = this.pending ?? this.steerId
+      if (!injected) this.typed = false
       if (!event.agentId && !injected) this.unconfirmedInput = false
     }
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
@@ -474,10 +487,11 @@ export class ClaudeTerminalChat {
     this.startup = undefined
     const insert = p.action === 'insert'
     const clearRestored = p.action === 'clearRestoredPrompt'
+    const clearSent = p.action === 'clearSentPrompt'
     const stash = p.action === 'stashPrompt'
     // Ctrl+S 在空输入框中会恢复上一份草稿。同一帧只能用一次，不能碰其他客户端的粘贴。
-    if (stash && (!this.stashPrompt || !this.acceptsNewInput || p.text !== undefined || !seq ||
-      p.screenSeq !== seq || this.lastStashSeq === seq || status?.source !== 'hook' ||
+    if ((stash || clearSent) && (!(stash ? this.stashPrompt : this.canClearSentPrompt) || !this.acceptsNewInput || p.text !== undefined || !seq ||
+      p.screenSeq !== seq || (stash && this.lastStashSeq === seq) || status?.source !== 'hook' ||
       (status.state !== 'idle' && status.state !== 'done'))) invalid()
     const stop = p.action === 'stop' || insert
     // 带图引导由同一发送 ID 依次写入图片和正文，最后回车；中途不接受其他输入。
@@ -553,7 +567,7 @@ export class ClaudeTerminalChat {
     this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()
     if (stash) this.lastStashSeq = seq
-    this.owner = stop || clearRestored || stash || cycle || picking || p.action === 'submit' ? undefined : p.sendId
+    this.owner = stop || clearRestored || clearSent || stash || cycle || picking || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) {
       this.pending = p.sendId

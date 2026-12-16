@@ -88,6 +88,13 @@ export function addProjectTerminalQuote(targetId: string, root: string, quote: s
   return true
 }
 
+/** 网页批注只交给当前 Agent 终端；没有可用终端时返回 false，不写进被盖住的主对话草稿。 */
+export function addTerminalAnnotation(targetId: string, root: string, quote: string, comment: string): boolean {
+  if (!terminal || !sameProject(terminal, targetId, root)) return false
+  // 多处批注会连续填入，末尾空行避免下一处引用接在这条意见后面。
+  return terminal.quote?.(quote, comment) || terminal.fill(`${terminalQuoteText(quote, comment)}\n\n`)
+}
+
 /** 批注确认前可切换会话，提交时重新查找输入框并校验原草稿。 */
 export function prepareProjectDiffAnnotation(targetId: string, root: string, draftKey: string, quote: string) {
   const receiver = () => {

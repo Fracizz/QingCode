@@ -312,6 +312,14 @@ function registerIpc(): void {
     }
     return await clipboard.readText()
   })
+  // 编辑菜单的「粘贴」：在当前焦点处派发真实的 paste 事件，图片和文件也走输入框原有处理。
+  ipcMain.handle('edit:paste', (event) => {
+    const frame = event.senderFrame
+    if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {
+      throw new Error('Invalid paste request')
+    }
+    win.webContents.paste()
+  })
   ipcMain.handle('link:openExternal', async (event, href: unknown) => {
     const frame = event.senderFrame
     if (!win || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame ||

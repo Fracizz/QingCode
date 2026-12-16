@@ -33,8 +33,18 @@ export function addTerminalUploads(
   }
 }
 
-/** 排队消息转入新对话时恢复为可编辑的草稿。 */
+/** 等待新对话就绪后自动发送的草稿。编辑会产生新的草稿对象，自然改由用户确认。 */
+const autoSendDrafts = new WeakSet<TerminalChatDraft>()
+
+/** 排队消息转入新对话时恢复为可编辑的草稿，就绪后自动发送。 */
 export function queuedTerminalDraft({ text, images }: TerminalQueueItem): TerminalChatDraft {
   const named = images.map((path) => ({ path, name: basename(path) }))
-  return { text: attachmentDraftText(text, named), images: named }
+  const draft = { text: attachmentDraftText(text, named), images: named }
+  autoSendDrafts.add(draft)
+  return draft
+}
+
+/** 领取一次自动发送。未送达时同一份草稿会放回输入框，不能再次代发。 */
+export function takeTerminalAutoSend(draft: TerminalChatDraft): boolean {
+  return autoSendDrafts.delete(draft)
 }

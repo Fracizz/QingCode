@@ -7,6 +7,10 @@
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
 
+/* 触屏没有稳定的悬停状态，触摸期间由 lib/touch.ts 给点按过的行或消息加属性，显出行内操作。
+   鼠标输入沿用 :hover；触摸时忽略 :hover，避免按钮在点按途中出现或点完后残留悬停底色。 */
+@custom-variant hover (&:is(:hover:where(:root:not([data-qn-touch-input]) *), [data-qn-touched]));
+
 /* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {
@@ -524,14 +528,39 @@ button:disabled {
     }
   }
 
-  .qn-draft-glow {
-    background: radial-gradient(closest-side, color-mix(in srgb, var(--color-qn-brand) 14%, transparent), transparent);
+  /* 新对话页背景：标志按面板高度放大，环心略偏右上。颜色只比底色高一点，文字压在上面仍清楚。 */
+  .qn-welcome-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
   }
 
-  .qn-draft-glow[data-connection] {
-    background:
-      radial-gradient(closest-side at 60% 42%, color-mix(in srgb, var(--color-qn-connection-glow) 21%, transparent), transparent),
-      radial-gradient(closest-side at 40% 54%, color-mix(in srgb, var(--color-qn-brand) 12%, transparent), transparent);
+  .qn-welcome-backdrop > svg {
+    position: absolute;
+    top: -66.8cqh;
+    left: calc(50% - 85.5cqh);
+    width: 199cqh;
+    height: 199cqh;
+    max-width: none;
+  }
+
+  .qn-welcome-backdrop path {
+    fill: color-mix(in oklab, var(--color-qn-brand) 6%, var(--color-qn-bg));
+  }
+
+  .qn-welcome-backdrop rect {
+    fill: color-mix(in oklab, var(--color-qn-brand) 11%, var(--color-qn-bg));
+    transition: fill var(--qn-motion-long) var(--qn-ease-out);
+  }
+
+  .qn-welcome-backdrop[data-connection] rect {
+    fill: color-mix(in oklab, var(--color-qn-connection-glow) 15%, var(--color-qn-bg));
+  }
+
+  @media (forced-colors: active) {
+    .qn-welcome-backdrop { display: none; }
   }
 
   .qn-input {
@@ -945,6 +974,15 @@ button:disabled {
 .qn-chat-selection ::highlight(qn-chat-annotation) {
   background-color: var(--qn-selection);
   color: var(--color-qn-text);
+}
+
+/* 拖选文字期间只有起选的面板可选，见 lib/selectionScope.ts。 */
+body.qn-selecting {
+  user-select: none;
+}
+
+body.qn-selecting [data-qn-select-scope] {
+  user-select: text;
 }
 
 /* ---------- 外壳 ---------- */
