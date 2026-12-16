@@ -3,7 +3,7 @@ import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
-import { Code, Copy, Download, Eye } from 'lucide-react'
+import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { copyWithFeedback } from '../clipboard'
@@ -102,7 +102,7 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
 
   return (
     <>
-      <Button variant="ghost" className="ml-auto shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
+      <Button variant="ghost" className="shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
         {starting ? <LoadingIcon size={16} /> : <Download size={16} strokeWidth={1.75} aria-hidden />}
         {t('下载')}
       </Button>
@@ -158,7 +158,7 @@ export function FileViewer() {
           <>
             <Button variant="ghost" className="qn-header-icon size-11 shrink-0" aria-label={t('复制路径')}
               title={t('复制路径')} onClick={() => void copyWithFeedback(viewer.path, { success: t('已复制路径') })}>
-              <Copy size={19} aria-hidden />
+              <Link2 size={19} aria-hidden />
             </Button>
             {(markdown || html || mermaid) && (
               <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
@@ -205,10 +205,24 @@ export function FileViewer() {
               <span>{formatBytes(file.size)}</span>
               {viewer.line && <span>{t('· 第 {line} 行', { line: viewer.line })}</span>}
               {file.truncated && <Badge tone="warn">{t('已截断')}</Badge>}
-              {desktopId && download && (
-                <FileDownloadButton key={JSON.stringify([desktopId, viewer.targetId, download.project.id, download.path])}
-                  desktopId={desktopId} project={download.project} path={download.path} name={title} size={file.size} />
-              )}
+              <div className="ml-auto flex shrink-0 items-center">
+                {kind === 'text' && (
+                  <Button variant="ghost" className="shrink-0 px-3 text-xs" disabled={!file.content}
+                    onClick={(event) => void copyWithFeedback(file.content, {
+                      from: event.currentTarget,
+                      success: file.truncated ? t('文件未完整加载，仅复制了已加载的内容') : t('已复制全文'),
+                      // 系统提示不会说明只复制了一部分，截断时保留应用内提示。
+                      showSuccessInApp: file.truncated,
+                    })}>
+                    <Copy size={16} strokeWidth={1.75} aria-hidden />
+                    {t('复制全文')}
+                  </Button>
+                )}
+                {desktopId && download && (
+                  <FileDownloadButton key={JSON.stringify([desktopId, viewer.targetId, download.project.id, download.path])}
+                    desktopId={desktopId} project={download.project} path={download.path} name={title} size={file.size} />
+                )}
+              </div>
             </div>
             {kind === 'image' && (
               <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}

@@ -8,6 +8,7 @@ import {
   Download,
   FileText,
   Globe,
+  Link2,
   LockKeyhole,
   MessageSquarePlus,
   PanelRightClose,
@@ -230,8 +231,17 @@ export function FilePane({ className, scope, primary = false }: {
   const mermaid = active !== null && canPreviewMermaid(active)
   const hasPreview = markdown || html || mermaid
   const reason = active ? readOnlyReason(active) : null
-  const sourceVisible = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
-    !isPdfPath(active.path) && fileKind(active.path) !== 'image' && !(hasPreview && active.view === 'preview')
+  const textReady = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
+    !isPdfPath(active.path) && fileKind(active.path) !== 'image'
+  const sourceVisible = textReady && !(hasPreview && active.view === 'preview')
+  // 预览和源码都复制文件原文，包含未保存的编辑；未读完的大文件要说明只复制了一部分。
+  const copyContent = (tab: Tab): void => {
+    void copyText(tab.content).then((copied) => {
+      useTargets.setState({
+        notice: !copied ? t('复制失败') : tab.truncated ? t('文件未完整加载，仅复制了已加载的内容') : t('已复制全文'),
+      })
+    })
+  }
   const copyPath = (path: string): void => {
     void copyText(path).then((copied) => {
       useTargets.setState({ notice: copied ? t('已复制路径') : t('复制失败') })
@@ -281,8 +291,13 @@ export function FilePane({ className, scope, primary = false }: {
                   <Search size={13} />
                 </IconButton>
               )}
+              {textReady && (
+                <IconButton label={t('复制全文')} size="sm" disabled={!active.content} onClick={() => copyContent(active)}>
+                  <Copy size={13} />
+                </IconButton>
+              )}
               <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
-                <Copy size={13} />
+                <Link2 size={13} />
               </IconButton>
               <IconButton label={t('刷新（有未保存改动时会先确认）')} size="sm" onClick={() => refresh(active.id)}>
                 <RotateCw size={13} />
