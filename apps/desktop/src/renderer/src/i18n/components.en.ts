@@ -769,7 +769,7 @@ export default {
   'Agent 默认权限': 'Agent default access',
   '侧边栏继续': 'Continue in side chat',
   '移到侧边对话并直接发送': 'Moves it to the side chat and sends it',
-  '移到新对话的输入框，由你确认发送': 'Moves it to the composer of a new chat; you confirm the send',
+  '移到新对话并直接发送': 'Moves it to a new chat and sends it',
   '当前无法新建对话': 'Cannot start a new chat right now',
   '终端分支': 'Terminal branch',
   '暂无可复制的回复': 'No reply to copy yet',

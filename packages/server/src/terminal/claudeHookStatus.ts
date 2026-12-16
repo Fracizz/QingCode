@@ -135,8 +135,21 @@ export type ClaudeHookEvent = {
   transcriptPath?: string
   /** StopFailure 的官方错误类型，如 rate_limit、authentication_failed */
   error?: string
+  /** Stop 时仍在后台运行的任务 id；旧版 CLI 不带此字段，空数组表示确实没有 */
+  backgroundTasks?: string[]
+  /** PostToolUse 刚转入后台的命令 id */
+  backgroundTask?: string
   /** MessageDisplay 的一批回复正文，只在内存中用于聊天提前显示 */
   delta?: ClaudeMessageDelta
+}
+
+/** 任务 id 只用来计数，并与会话记录里的结束通知对应。命令、说明等内容不读取。 */
+function backgroundTaskIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.flatMap((task: unknown) => {
+    const id = typeof task === 'object' && task !== null && 'id' in task ? stringField(task.id) : undefined
+    return id ? [id] : []
+  })
 }
 
 const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
@@ -180,6 +193,13 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         // 只取错误类型。工具失败事件的同名字段是工具输出，不读取。
         const error = name === 'StopFailure' ? stringField(record.error, 64) : undefined
         if (error && /^[a-z_]+$/.test(error)) event.error = error
+        const tasks = name === 'Stop' ? backgroundTaskIds(record.background_tasks) : undefined
+        if (tasks) event.backgroundTasks = tasks
+        const response = name === 'PostToolUse' ? record.tool_response : undefined
+        if (response && typeof response === 'object' && 'backgroundTaskId' in response) {
+          const task = stringField(response.backgroundTaskId)
+          if (task) event.backgroundTask = task
+        }
         if (name === 'MessageDisplay') {
           const messageId = stringField(record.message_id)
           const { index, delta } = record
@@ -245,15 +265,33 @@ export class ClaudeHookTracker {
   private kind: TermAgentBlockKind | undefined
   /** 用户在运行或等待途中按了键：Esc/Ctrl+C 可能中断这一轮，回车或数字键可能回答了对话框 */
   private pending: 'answer' | 'interrupt' | null = null
+  /** 仍在后台运行的任务。Stop 带来完整列表；中断没有 Stop，靠 PostToolUse 补记；结束由会话记录告知（见 endTasks）。 */
+  private tasks: ReadonlySet<string> = new Set()
 
   get active(): boolean {
     return this.state !== null
+  }
+
+  /** 本轮已停下，但还有后台任务没结束：此时没有 Hook，需要读会话记录得知结束。 */
+  get awaitingTasks(): boolean {
+    return this.tasks.size > 0 && this.state !== 'working' && this.state !== 'blocked'
+  }
+
+  /** 会话记录里已结束的任务；有变化时返回 true。 */
+  endTasks(ended: ReadonlySet<string>): boolean {
+    const left = [...this.tasks].filter((id) => !ended.has(id))
+    if (left.length === this.tasks.size) return false
+    this.tasks = new Set(left)
+    return true
   }
 
   /** 读入一个 Hook 事件；状态可能变化时返回 true。 */
   event(event: ClaudeHookEvent): boolean {
     const before = this.key()
     const sub = Boolean(event.agentId)
+    if (event.name === 'SessionEnd') this.tasks = new Set()
+    else if (event.backgroundTasks && !sub) this.tasks = new Set(event.backgroundTasks)
+    else if (event.backgroundTask) this.tasks = new Set([...this.tasks, event.backgroundTask])
     switch (event.name) {
       case 'SessionStart':
         // 压缩在同一会话里继续，状态由后续事件决定；启动、/clear、/resume 后都在等输入。
@@ -317,7 +355,7 @@ export class ClaudeHookTracker {
    * - 审批通过后工具运行期间没有 Hook，另一路转为工作即视为已回答；
    * - Hook 认为空闲或完成、另一路却在工作（如手动 /compact、后台任务唤醒），显示运行中。
    */
-  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind } | null {
+  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind; backgroundTasks?: number } | null {
     if (this.state === null) return null
     if (this.pending === 'interrupt' && (this.state === 'working' || this.state === 'blocked') && secondary === 'idle') {
       this.set('idle')
@@ -327,6 +365,7 @@ export class ClaudeHookTracker {
       this.pending = null
     }
     if ((this.state === 'idle' || this.state === 'done') && secondary === 'working') return { state: 'working' }
+    if (this.awaitingTasks) return { state: this.state, backgroundTasks: this.tasks.size }
     return this.state === 'blocked' && this.kind ? { state: 'blocked', kind: this.kind } : { state: this.state }
   }
 
@@ -335,6 +374,7 @@ export class ClaudeHookTracker {
     this.state = null
     this.kind = undefined
     this.pending = null
+    this.tasks = new Set()
   }
 
   private set(state: TermAgentState, kind?: TermAgentBlockKind): void {
@@ -343,6 +383,6 @@ export class ClaudeHookTracker {
   }
 
   private key(): string {
-    return `${this.state ?? ''}:${this.kind ?? ''}`
+    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}`
   }
 }

@@ -718,7 +718,7 @@ export default {
   '插入': 'Insert',
   '新对话开始': 'Start in new session',
   '新对话继续': 'Continue in new chat',
-  '移到新对话的输入框，由你确认发送': 'Moves it to the composer of a new chat; you confirm the send',
+  '移到新对话并直接发送': 'Moves it to a new chat and sends it',
   '当前无法新建对话': 'Cannot start a new chat right now',
   '暂时无法在新对话发送，请重试。': 'Can’t send in a new session right now. Try again.',
   '分支继承至最近结束的一轮。首轮仍在运行时使用已保存的内容。': 'The branch includes context up to the last finished turn. If the first turn is still running, it uses the saved history.',

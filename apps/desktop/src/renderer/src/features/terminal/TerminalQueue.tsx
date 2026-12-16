@@ -62,7 +62,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
   setDraft: (text: string) => void
   /** 与主聊一致的「侧边栏继续」：出队后把正文交给侧边对话，没有侧聊能力时不提供。 */
   sideContinue?: (text: string) => void
-  /** 出队后在新的终端对话里打开，正文和图片填入新对话的输入框，由用户确认发送。 */
+  /** 出队后在新的终端对话里打开，正文和图片填入新对话的输入框，就绪后自动发送。 */
   newChat?: TerminalQueueNewChat
   disabled: boolean
   editor: ReturnType<typeof useTerminalQueueEdit>
@@ -175,7 +175,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             if (!newChat || compact) break
             actions.push({
               label, Icon, disabled: !open,
-              hint: open ? t('移到新对话的输入框，由你确认发送') : mode === 'continue' ? t('当前对话不支持创建分支') : t('当前无法新建对话'),
+              hint: open ? t('移到新对话并直接发送') : mode === 'continue' ? t('当前对话不支持创建分支') : t('当前无法新建对话'),
               onSelect: async () => {
                 if (open && await change(items.filter((_, i) => i !== index))) open(item)
               },

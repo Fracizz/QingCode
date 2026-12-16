@@ -37,6 +37,16 @@ describe('terminalStatus', () => {
     expect(isTerminalRunning({ state: 'error', source: 'program' }, false)).toBe(false)
   })
 
+  it('本轮已停下但后台任务仍在运行时算运行中，出错和等待处理优先', () => {
+    const status = { state: 'done', backgroundTasks: 1, source: 'hook' } as const
+    expect(terminalThreadStatus(status, true)).toBe('running')
+    expect(terminalThreadStatus({ ...status, state: 'idle' })).toBe('running')
+    expect(terminalStatusMark(status, true)).toBe('working')
+    expect(isTerminalRunning(status, false)).toBe(true)
+    expect(terminalStatusLabel(status)).toBe('后台任务仍在运行…')
+    expect(terminalThreadStatus({ ...status, state: 'error' })).toBe('failed')
+  })
+
   it('侧栏状态映射', () => {
     expect(terminalThreadStatus({ state: 'blocked', kind: 'permission', source: 'program' })).toBe('pending')
     expect(terminalThreadStatus({ state: 'blocked', source: 'program' })).toBe('input')

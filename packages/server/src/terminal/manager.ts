@@ -33,7 +33,7 @@ import { ClaudeLiveReply } from './claudeLiveReply'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
-import { captureTerminalForkTranscript, readTerminalModel, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
+import { captureTerminalForkTranscript, readTerminalModel, readTerminalTaskEnds, readTerminalTranscript, type TerminalForkTranscript, type TerminalTaskEndCursor } from '../claude/terminalTranscript'
 import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import type { StatusLineContext } from '../claude/statusLine'
@@ -109,6 +109,8 @@ const EXITED_RETENTION_MS = 10 * 60 * 1000
 const MAX_TERMINALS = 32
 /** 有 Agent 终端运行中时，按此间隔检查是否转为空闲。 */
 const ACTIVITY_TICK_MS = 1000
+/** 只有后台任务在跑时，多久读一次会话记录里新增的结束通知 */
+const TASK_TICK_MS = 5000
 
 /** 声明里的一个规格：普通 Shell 或某 Agent 的常驻启动计划。 */
 interface PrewarmTarget {
@@ -242,6 +244,8 @@ interface Terminal {
   program: ProgramStatusTracker
   /** Claude 经 HTTP Hook 上报的状态；收到过 Hook 时优先于其他来源 */
   hooks: ClaudeHookTracker
+  /** 读会话记录里后台任务结束通知的位置 */
+  taskEnds?: TerminalTaskEndCursor
   /** CLI 上报的正在生成的回复，写入会话文件前供聊天提前显示 */
   liveReply: ClaudeLiveReply
   /** 本终端登记的 Hook 令牌，CLI 退出或终端释放时注销 */
@@ -301,11 +305,12 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
 
 /** 状态的比较键；无状态为空串。 */
 function statusKey(status: TermAgentStatus | undefined): string {
-  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source]) : ''
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0]) : ''
 }
 
 function confirmedIdle(status: TermAgentStatus | undefined): boolean {
-  return !!status && status.source !== 'output' && (status.state === 'done' || status.state === 'idle')
+  // 后台任务随 CLI 进程结束，还在运行时不能当成空闲。
+  return !!status && status.source !== 'output' && !status.backgroundTasks && (status.state === 'done' || status.state === 'idle')
 }
 
 export class TerminalManager {
@@ -321,6 +326,7 @@ export class TerminalManager {
   /** 关心终端列表的连接：运行状态变化要让侧栏等未接回终端的界面也能看到。 */
   private readonly listeners = new Set<WorkspaceContext>()
   private activityTimer: ReturnType<typeof setInterval> | null = null
+  private taskTimer: ReturnType<typeof setInterval> | null = null
   private hibernateTimer: ReturnType<typeof setInterval> | null = null
   private hibernateMs: number
   private resolveBackend: PtyBackendResolver
@@ -572,6 +578,7 @@ export class TerminalManager {
       status, writable: current.writable && chat.acceptsNewInput,
       revision: chat.revision, submitted: chat.submitted,
       ...(chat.stashPrompt ? { stashPrompt: true as const } : {}),
+      ...(chat.canClearSentPrompt ? { clearSentPrompt: true as const } : {}),
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatSteer ? { steer: true, steerImages: true, steerId: chat.steerId } : {}),
       ...(chat.liveInput && AGENT_CAPABILITIES.claude.terminalChatInsert ? { insert: true, insertId: chat.insertId, clearRestoredPrompt: true } : {}),
       queue: queue?.version === params.queueVersion ? undefined : queue,
@@ -677,7 +684,7 @@ export class TerminalManager {
     if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
-    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt') this.flush(term)
+    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt') this.flush(term)
     const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
@@ -808,6 +815,7 @@ export class TerminalManager {
     this.stopped = true
     if (this.activityTimer) clearInterval(this.activityTimer)
     this.activityTimer = null
+    this.stopTaskTimer()
     this.stopHibernateTimer()
     for (const term of this.terminals.values()) {
       if (term.flushTimer) clearTimeout(term.flushTimer)
@@ -1130,6 +1138,7 @@ export class TerminalManager {
   /** 状态或会话信息变化时才发 term.activity，隐藏终端只同步键。 */
   private refreshStatus(term: Terminal, withAgent = false): void {
     const status = this.status(term)
+    if (status?.backgroundTasks) this.ensureTaskTimer()
     if (confirmedIdle(status)) {
       term.upgradeIdleSince ??= this.now()
     } else {
@@ -1284,6 +1293,36 @@ export class TerminalManager {
     }
   }
 
+  /** 本轮结束后没有 Hook 上报后台任务结束（如在 /tasks 里停止，或用户中断了被唤醒的一轮），按会话记录补齐。 */
+  private ensureTaskTimer(): void {
+    if (this.taskTimer || this.stopped) return
+    let reading = false
+    this.taskTimer = setInterval(() => {
+      if (reading) return
+      reading = true
+      void this.tickTasks().finally(() => { reading = false })
+    }, TASK_TICK_MS)
+    this.taskTimer.unref?.()
+  }
+
+  private stopTaskTimer(): void {
+    if (this.taskTimer) clearInterval(this.taskTimer)
+    this.taskTimer = null
+  }
+
+  private async tickTasks(): Promise<void> {
+    const waiting = [...this.terminals.values()].filter((term) => term.proc && term.hooks.awaitingTasks)
+    if (!waiting.length) this.stopTaskTimer()
+    await Promise.all(waiting.map(async (term) => {
+      const sessionId = term.agent?.sessionId
+      if (!term.chat || !sessionId) return
+      const found = await readTerminalTaskEnds(sessionId, term.chat.configDir, term.chat.transcriptPath(sessionId), term.taskEnds)
+      if (!found || !term.proc || term.agent?.sessionId !== sessionId) return
+      term.taskEnds = found.cursor
+      if (term.hooks.endTasks(found.ended)) this.refreshStatus(term)
+    }))
+  }
+
   /** 终端对外可见：进入列表，空闲计时从此刻开始。 */
   private register(term: Terminal, launch: OpenRequest['agent']): void {
     // 预热时还不知道用户从哪里打开，领取后与冷启动统一标记。切换会话时随 agent 一起清掉。
@@ -1312,7 +1351,9 @@ export class TerminalManager {
     let live = false
     for (const term of this.terminals.values()) {
       if (!term.agent || !term.proc) continue
-      if (term.sessionStale) {
+      const status = this.status(term)
+      // 结束 CLI 会连同后台任务一起终止。
+      if (term.sessionStale || status?.backgroundTasks) {
         live = true
         continue
       }
@@ -1321,7 +1362,7 @@ export class TerminalManager {
         hidden: term.hidden,
         alive: true,
         closing: term.closing,
-        state: this.status(term)?.state,
+        state: status?.state,
         lastActiveAt: term.lastActiveAt,
       }
       if (shouldHibernate(candidate, now, this.hibernateMs)) {

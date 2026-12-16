@@ -66,7 +66,7 @@ export type TerminalChatState = {
   canRetry?: boolean
   /** 只有这份纯文本草稿可由发送按钮补按回车。其他操作仍受 writable 限制。 */
   resumeText?: string
-  /** 仅普通消息可在发送前暂存 CLI 草稿，不开放命令、切档和自动队列。 */
+  /** 普通消息、技能和压缩可在发送前暂存 CLI 草稿，自动排队在草稿稳定后同样使用。不开放其他命令和切档。 */
   canStashPrompt?: boolean
   model?: string
   /** 会话还没上报模型时，本次新会话的启动参数；只用于显示，不参与档位与速度判断。 */
@@ -1281,21 +1281,23 @@ export function createTerminalChat(
       }
       const { mode: permissionMode, busy: permissionBusy } = terminalPermissionFooter(lines)
       const canCyclePermission = !!permissionMode && !permissionBusy && !!page.permissionCycle && ready && idle
-      // 排队只保存待发消息。自动发送仍须由 Hook 确认原轮，并在结束时核对空提示符。
+      // 排队只保存待发消息。自动发送仍须由 Hook 确认原轮，并在结束时核对空提示符，或先暂存留下的草稿。
       const hooked = page.status?.source === 'hook'
       const hookTurn = hooked ? page.queueTurn : undefined
       const ended = queueTurnEnded(page)
-      const keepQueue = inputReady && !blocked && !page.reset &&
-        (working || (ended && (!lines || prompt === '')))
-      // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
+      // 换轮、中断、推断状态、重置或终端里留有无法暂存的草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
-      // 重绘途中读不出输入框（null）同样只挂起：终端里的按键会让目标换掉标识，标识未变且输入框重新为空才会发送。
+      // 重绘途中读不出输入框（null）同样只挂起：终端里的按键会让目标换掉标识，标识未变且输入框重新为空，或留下的草稿可以暂存时才会发送。
       const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
       // 刚写出 /compact 时原轮仍为已结束，命令可能还没从输入框重绘掉，不能当成用户留下的草稿。
       const compacting = pendingTurn && idle
       draftSince = !working && !blocked && !compacting && prompt ? draftSince ?? Date.now() : undefined
+      const draftSettled = draftSince !== undefined && Date.now() - draftSince >= LIVE_PROMPT_GRACE_MS
+      // 停止后退回或暂存后恢复的旧消息会一直留在输入框。标识未变说明没有人正在终端里输入，清除旧消息或由 CLI 暂存草稿后照常代发。
+      const keepQueue = inputReady && !blocked && !page.reset &&
+        (working || (ended && (!lines || prompt === '' || (draftSettled && canStashPrompt))))
       const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
-        (draftSince !== undefined && Date.now() - draftSince >= LIVE_PROMPT_GRACE_MS)
+        (draftSettled && !canStashPrompt)
       const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
       else if (queue.turn && (!keepQueue || waiting)) suspendQueue()
@@ -1466,10 +1468,12 @@ export function createTerminalChat(
     pollGeneration = current
     dirty = false
     if (!state.sending) await refresh()
-    // 原轮正常结束且提示符为空时领取发送，聊天隐藏但仍连着终端时同样代发，与主聊一致。写入前遇到重绘可再次核对原轮。
-    if ((visible || background) && !disposed && generation === current && queue.turn && state.writable && !state.sending &&
+    // 原轮正常结束且提示符为空（或草稿已稳定、可暂存）时领取发送，聊天隐藏但仍连着终端时同样代发，与主聊一致。写入前遇到重绘可再次核对原轮。
+    if ((visible || background) && !disposed && generation === current && queue.turn && (state.writable || state.canStashPrompt) && !state.sending &&
         latest?.queueTurn === queue.turn && queueTurnEnded(latest)) {
-      await queue.sendNext(submit, queue.turn)
+      // 读取时输入框还为空的，不暂存随后才出现的文字，留给下一次核对。
+      const allowStash = !state.writable
+      await queue.sendNext((text, options) => submit(text, { ...options, allowStash }), queue.turn)
     }
     if (pollGeneration === current) pollGeneration = undefined
     if (!polling() || generation !== current) return
@@ -1773,8 +1777,8 @@ export function createTerminalChat(
         // 请求一旦发出，目标可能已写入终端。此后失败须让用户核对输入框，只能用同一版本和发送 ID 重发原请求。
         wrote = true
         const params = { ...binding, revision, sendId, action, text: body, ...(screenSeq === undefined ? {} : { screenSeq }) }
-        // 暂存草稿只认当时那一帧画面，不重发。
-        const result = await (patient && action !== 'stashPrompt' ? sendInput(params, cancelled) : rpc.input(params))
+        // 暂存和清除草稿只认当时那一帧画面，不重发。
+        const result = await (patient && action !== 'stashPrompt' && action !== 'clearSentPrompt' ? sendInput(params, cancelled) : rpc.input(params))
         if (action === 'paste' || action === 'steer' || action === 'skill') bodyDigest = result.bodyDigest
         revision = result.revision
       }
@@ -1866,19 +1870,23 @@ export function createTerminalChat(
         const frame = await settledScreen(cancelled)
         const seq = rpc.screenSeq?.()
         if (cancelled() || state.blocked || !seq || claudePrompt(frame) !== draft || promptStashed(frame) !== false) throw new Error()
-        await writeInput('stashPrompt', undefined, seq)
+        // 停止后退回或反复恢复的旧消息已在会话记录里，直接清除。其余内容可能是没写完的草稿，交给 CLI 暂存。
+        const sent = !!latest.clearSentPrompt && entries.some((entry) => entry.kind === 'user' && !entry.imageCount &&
+          !entry.bodyDigest && matchesPromptBody(draft, entry.text))
+        await writeInput(sent ? 'clearSentPrompt' : 'stashPrompt', undefined, seq)
+        const emptied = (lines: string[] | null) => claudePrompt(lines) === '' && (sent || !!promptStashed(lines))
         // CLI 负责保存并在提交后恢复原文和光标。不自行清空、重建草稿或重复按 Ctrl+S。
         const deadline = Date.now() + 3000
         while (!cancelled() && !state.blocked && Date.now() < deadline) {
           const next = screen()
-          if ((rpc.screenSeq?.() ?? 0) > seq && claudePrompt(next) === '' && promptStashed(next)) break
+          if ((rpc.screenSeq?.() ?? 0) > seq && emptied(next)) break
           await waitForScreen()
         }
-        // 暂存换了输入版本，技能须按新版本重新核对。
+        // 暂存或清除换了输入版本，技能须按新版本重新核对。
         await refresh(false, skill)
         if (cancelled() || latest?.revision !== revision || !state.writable || (skill && !isTerminalChatSkill(text, latest.skills)) || latest.status?.source !== 'hook' ||
           (latest.status.state !== 'idle' && latest.status.state !== 'done') ||
-          (rpc.screenSeq?.() ?? 0) <= seq || !promptStashed(screen())) throw new Error()
+          (rpc.screenSeq?.() ?? 0) <= seq || !emptied(screen())) throw new Error()
         start = latest
       }
       const initial = screen() ?? []

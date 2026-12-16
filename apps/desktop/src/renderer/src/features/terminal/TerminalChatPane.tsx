@@ -9,7 +9,7 @@ import {
   basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
-  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, translateMessage,
+  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -65,7 +65,7 @@ import { prepareTerminalAttachments } from './terminalAttachmentUpload'
 import { appendComposerSeed } from './terminalComposerModel'
 import { useRememberTerminalModel } from './terminalModelPrefs'
 import { useTerminalHistoryFill } from './useTerminalHistoryFill'
-import { terminalDraftKey } from './terminalChatDraft'
+import { awaitsTerminalAutoSend, finishTerminalAutoSend, requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { terminalQuoteText } from '../composer/projectMention'
 import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
 import { copyText } from '../../lib/clipboard'
@@ -115,8 +115,6 @@ type Props = {
 
 /** 已填入输入框的预填内容。侧聊收起再展开、切走再回来都会重新挂载，不能据组件内状态判断，否则已发送的内容会再次出现。 */
 const appliedSeeds = new WeakSet<TerminalSideSeed>()
-/** 等待侧聊就绪后自动发送的预填内容，值为填入后的正文。重新挂载后接着等，用户改动过就不再代发。 */
-const unsentSeeds = new WeakMap<TerminalSideSeed, string>()
 
 export function TerminalChatPane({
   agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, subscribeScreen, onShowTerminal,
@@ -173,7 +171,7 @@ export function TerminalChatPane({
     const { text, attachments, annotations } = draftRef.current
     setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, seed.text) + gap }))
     // 侧聊里已有未发送的内容时只追加，不替用户一并发出。
-    if (seed.send && !text.trim() && !attachments.length && !annotations?.length) unsentSeeds.set(seed, draftRef.current.text)
+    if (seed.send && !text.trim() && !attachments.length && !annotations?.length) requestTerminalAutoSend(draftKey, storedTerminalDraft(draftRef.current))
     textarea.current?.focus()
     // setDraft 每次渲染重建，只按新的 id 触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -372,7 +370,7 @@ export function TerminalChatPane({
       initialView || draft ? { ...seed, ...(initialView ? { initialView } : {}) } : undefined)
   }, [targetId, projectCwd, cwd, agent, sessionId, forkTitle])
   const fork = ready && AGENT_CAPABILITIES[agent].fork && isAgentSessionId(sessionId) ? () => openFork() : undefined
-  // 与主聊排队消息一致：「新对话开始」开空白终端对话，「新对话继续」从当前会话分支，正文和图片预填到新对话输入框。
+  // 与主聊排队消息一致：「新对话开始」开空白终端对话，「新对话继续」从当前会话分支，正文和图片先填入新对话输入框，就绪后自动发送。
   const queueNewChat: TerminalQueueNewChat | undefined = ready ? {
     start: (item) => openAgentTerminal(targetId, projectCwd || cwd, newTerminalConversation(agent, 'chat'), undefined,
       { draft: item.text, draftFiles: item.images, initialView: 'chat' }),
@@ -659,22 +657,22 @@ export function TerminalChatPane({
     }
   }
 
-  // 「侧边栏继续」与主聊一致直接发送。分支的 CLI 启动要几秒，正文先显示在输入框，可写后再发出；侧聊正在运行时加入它的队列。
-  const seedReady = connected && !pending && !unsupported && (state?.working ? canQueue : writable || !!canStash)
-  const sendSeed = useEffectEvent(() => {
-    const expected = seed && unsentSeeds.get(seed)
-    if (!seed || expected === undefined) return
-    const current = draftRef.current
-    if (current.text !== expected || current.attachments.length || current.annotations?.length) {
-      unsentSeeds.delete(seed)
-      return
-    }
+  // 「侧边栏继续」「新对话开始」「新对话继续」与主聊一致直接发送。新 CLI 启动要几秒，正文先显示在输入框，可写后再发出；侧聊正在运行时加入它的队列。
+  const autoSendReady = connected && !pending && !unsupported && (state?.working ? canQueue : writable || !!canStash)
+  const autoSend = useEffectEvent(() => {
+    if (!awaitsTerminalAutoSend(draftKey, draftRef.current)) return
     // 刚填入时本次渲染仍是旧草稿，等下一次渲染。
-    if (!seedReady || text !== expected || submitting.current || document.hidden) return
-    unsentSeeds.delete(seed)
-    void send(expected, 'queue')
+    if (!autoSendReady || draft !== draftRef.current || submitting.current || document.hidden) return
+    finishTerminalAutoSend(draftKey)
+    void send(text, 'queue')
   })
-  useEffect(() => { sendSeed() }, [seed, seedReady, text])
+  useEffect(() => { autoSend() }, [draftKey, autoSendReady, draft])
+  useEffect(() => {
+    // 就绪时窗口可能正最小化，恢复显示后补发。
+    const resume = () => autoSend()
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [])
 
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
   const delivery = useMemo(() => deliveryFits ? terminalDelivery(state) : null, [deliveryFits, state])
@@ -704,7 +702,7 @@ export function TerminalChatPane({
     side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
-    : state?.working || submittingId ? 'running'
+    : state?.working || submittingId || terminalThreadStatus(terminalStatus, true) === 'running' ? 'running'
       : terminalStatus?.state === 'done' ? 'completed' : terminalStatus?.state === 'error' ? 'failed' : null
   // 能在聊天里作答时定位到对应卡片，其余情况与输入框上方的提示一样交给终端处理。
   const attention = decision ? [{ key: decision.revision, title: decision.title, question: decision.kind === 'question' }]

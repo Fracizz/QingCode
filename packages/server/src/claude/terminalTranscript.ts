@@ -29,6 +29,8 @@ const PAGE_IMAGE_BYTES = 4 * 1024 * 1024
 const QUICK_PAGE = { entries: 80, bytes: 256 * 1024, scanBytes: 2 * 1024 * 1024, imageBytes: 1024 * 1024 }
 /** 单独查找会话模型时最多向前读多少。 */
 const MODEL_SCAN_BYTES = 16 * 1024 * 1024
+/** 首次查找后台任务结束通知时回看的范围 */
+const TASK_END_SCAN_BYTES = 2 * 1024 * 1024
 const ANCHOR_BYTES = 4096
 const DIFF_CHARS = 32_768
 const MAX_COMMAND_FILES = 200
@@ -786,6 +788,37 @@ export function readTerminalModel(sessionId: string, configDir?: string, observe
       if (stats.size - line.start >= MODEL_SCAN_BYTES) break
     }
     return null
+  }, observed)
+}
+
+/** 已读到的位置，绑定文件身份；文件被替换或会话换了项目目录后从末尾重新找。 */
+export type TerminalTaskEndCursor = { identity: string; end: number }
+
+/**
+ * 读取会话文件末尾新增的后台任务结束通知，供终端在没有 Hook 时更新状态。
+ * 首次只回看末尾一段：任务 id 不重复，多读到旧通知也没有影响。文件暂时读不到返回 undefined。
+ */
+export function readTerminalTaskEnds(sessionId: string, configDir?: string, observed?: string, cursor?: TerminalTaskEndCursor):
+Promise<{ ended: Set<string>; cursor: TerminalTaskEndCursor } | undefined> {
+  return withTranscript(sessionId, configDir, async (handle, stats, identity) => {
+    const known = cursor?.identity === identity && cursor.end <= stats.size ? cursor.end : undefined
+    const ended = new Set<string>()
+    let end = known
+    if (known === stats.size) return { ended, cursor: { identity, end: known } }
+    for await (const line of transcriptLines(handle, stats.size, stats.size, true)) {
+      if (known !== undefined && line.end <= known) break
+      end = Math.max(end ?? 0, line.end)
+      if (line.text.includes('<task-id>') || line.text.includes('Successfully stopped task')) {
+        try {
+          const row = record(JSON.parse(line.text))
+          if (row) for (const { id } of taskEnds(row)) ended.add(id)
+        } catch {
+          // 残缺的记录不影响其他行
+        }
+      }
+      if (known === undefined && stats.size - line.start >= TASK_END_SCAN_BYTES) break
+    }
+    return { ended, cursor: { identity, end: end ?? 0 } }
   }, observed)
 }
 

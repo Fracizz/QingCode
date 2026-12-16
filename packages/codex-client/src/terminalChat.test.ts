@@ -2612,6 +2612,8 @@ describe('Claude 终端聊天下一轮排队', () => {
     expect(chat.enqueue?.('排队的消息')).toBe(true)
     frame = lines('终端草稿')
     page.status = { state: 'done', source: 'hook' }
+    // 用户在终端里输入过，目标已收回原轮标识，不能自动代发。
+    page.queueTurn = undefined
     await vi.advanceTimersByTimeAsync(3000)
     expect(state).toMatchObject({ queuePaused: true, writable: false, canStashPrompt: true })
     expect(input).not.toHaveBeenCalled()
@@ -2619,6 +2621,90 @@ describe('Claude 终端聊天下一轮排队', () => {
     await vi.advanceTimersByTimeAsync(3000)
     expect(await sent).toBe(true)
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['stashPrompt', 'paste', 'submit'])
+    expect(state.queueItems).toEqual([])
+    chat.dispose()
+  })
+
+  it.each(['已发送', '未发送过', '用户刚输入', '带图片'])('自动排队只清除与已发消息一致的旧文字：%s', async (scenario) => {
+    vi.useFakeTimers()
+    const old = '之前发过的消息'
+    const page: TerminalChatReadResult = { revision: '0', after: 'end', writable: true, stashPrompt: true,
+      ...(scenario === '用户刚输入' ? {} : { clearSentPrompt: true as const }),
+      entries: [{ kind: 'user', id: 'u1', text: scenario === '未发送过' ? old + '，但不同' : old,
+        ...(scenario === '带图片' ? { imageCount: 1 } : {}) }, { kind: 'assistant', id: 'a1', text: '好' }],
+      status: { state: 'working', source: 'hook' }, queueTurn: 'turn' }
+    const stashed = (value = '') => ['● high · /effort · draft stashed', ...lines(value).slice(1)]
+    let frame = lines(old)
+    let seq = 8
+    const cleared = scenario === '已发送'
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      page.revision += '1'
+      page.queueTurn = undefined
+      if (p.action === 'stashPrompt') { frame = stashed(); seq++ }
+      if (p.action === 'clearSentPrompt') { expect(p.screenSeq).toBe(seq); frame = lines(); seq++ }
+      if (p.action === 'paste') frame = cleared ? lines(p.text) : stashed(p.text)
+      if (p.action === 'submit') {
+        page.submitted = p.sendId
+        page.status = { state: 'working', source: 'hook' }
+        frame = lines(cleared ? '' : old)
+      }
+      return { revision: page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, () => frame,
+      () => {}, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chat.enqueue?.('排队的消息')).toBe(true)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual([cleared ? 'clearSentPrompt' : 'stashPrompt', 'paste', 'submit'])
+    expect(claudePrompt(frame)).toBe(cleared ? '' : old)
+    chat.dispose()
+  })
+
+  it('终端输入框留有旧消息时，排队消息自动暂存草稿并逐条发送', async () => {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true, stashPrompt: true,
+      status: { state: 'working', source: 'hook' }, queueTurn: 'turn' }
+    const stashed = (value = '') => ['● high · /effort · draft stashed', ...lines(value).slice(1)]
+    let frame = lines('之前发过的消息')
+    let seq = 8
+    let state!: TerminalChatState
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      page.revision += '1'
+      page.queueTurn = undefined
+      if (p.action === 'stashPrompt') { frame = stashed(); seq++ }
+      if (p.action === 'paste') frame = stashed(p.text)
+      if (p.action === 'submit') {
+        page.submitted = p.sendId
+        page.queueTurn = 'turn-' + p.sendId
+        page.status = { state: 'working', source: 'hook' }
+        frame = lines('之前发过的消息')
+        seq++
+      }
+      return { revision: page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, () => frame,
+      next => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chat.enqueue?.('排队的消息')).toBe(true)
+    page.status = { state: 'done', source: 'hook' }
+    // 刚结束时可能只是重绘残留，先等画面稳定。
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(input).not.toHaveBeenCalled()
+    expect(state.queuePaused).toBeFalsy()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['stashPrompt', 'paste', 'submit'])
+    expect(input.mock.calls[1]![0].text).toBe('排队的消息')
+    expect(state).toMatchObject({ queueItems: [], queuePaused: false })
+    // 草稿由 CLI 恢复，下一轮的排队消息照样发送。
+    expect(claudePrompt(frame)).toBe('之前发过的消息')
+    expect(chat.enqueue?.('第二条')).toBe(true)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(input.mock.calls.slice(3).map(([p]) => p.action)).toEqual(['stashPrompt', 'paste', 'submit'])
     expect(state.queueItems).toEqual([])
     chat.dispose()
   })
@@ -2775,7 +2861,7 @@ describe('Claude 终端聊天下一轮排队', () => {
       page.status = { state: 'done', source: 'hook' }
       show(lines('draft'))
     }
-    // 草稿持续留在输入框里才暂停，短暂的重绘残留不算。
+    // 目标不支持暂存时，草稿持续留在输入框里才暂停，短暂的重绘残留不算。
     await vi.advanceTimersByTimeAsync(reason === '提示符非空' ? 4000 : 800)
     expect(state().queuePaused).toBe(true)
     page.status = { state: 'done', source: 'hook' }

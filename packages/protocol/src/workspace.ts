@@ -342,6 +342,8 @@ export type TermAgentStatus = {
   kind?: TermAgentBlockKind
   /** CLI 自报的一行说明，已去控制字符，最长 200 字 */
   msg?: string
+  /** 本轮已停下、仍在后台运行的任务数（命令、监视、子代理等）。state 不变，仍可发送消息；缺省表示没有或目标版本较旧。 */
+  backgroundTasks?: number
   source: 'hook' | 'program' | 'output'
 }
 

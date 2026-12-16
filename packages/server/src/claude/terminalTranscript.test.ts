@@ -2,7 +2,7 @@ import { appendFile, link, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readTerminalTranscript } from './terminalTranscript'
+import { readTerminalTaskEnds, readTerminalTranscript } from './terminalTranscript'
 import { promptDigest } from './terminalPromptDigest'
 import { ClaudeTerminalChat } from '../terminal/terminalChat'
 
@@ -675,6 +675,25 @@ describe('Claude 终端历史', () => {
       ['b2', { id: 'b2', status: 'failed', exitCode: 2 }],
       ['b1', { id: 'b1', status: 'completed', exitCode: 0 }],
     ]))
+  })
+
+  it('后台任务结束通知按位置增量读取，未写完的行留到下次，文件变短后重新查找', async () => {
+    const end = (id: string) => ({ type: 'queue-operation', operation: 'enqueue', sessionId: SESSION,
+      content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n<summary>x</summary>\n</task-notification>` })
+    await writeFile(file, jsonl(user('u', 'hi'), end('b1')))
+    const first = await readTerminalTaskEnds(SESSION, config)
+    expect([...first!.ended]).toEqual(['b1'])
+    expect([...(await readTerminalTaskEnds(SESSION, config, undefined, first!.cursor))!.ended]).toEqual([])
+    const tail = JSON.stringify(end('b3'))
+    await appendFile(file, jsonl(end('b2')) + tail.slice(0, 40))
+    const second = await readTerminalTaskEnds(SESSION, config, undefined, first!.cursor)
+    expect([...second!.ended]).toEqual(['b2'])
+    await appendFile(file, `${tail.slice(40)}\n`)
+    const third = await readTerminalTaskEnds(SESSION, config, undefined, second!.cursor)
+    expect([...third!.ended]).toEqual(['b3'])
+    await writeFile(file, jsonl(end('b4')))
+    expect([...(await readTerminalTaskEnds(SESSION, config, undefined, third!.cursor))!.ended]).toEqual(['b4'])
+    expect(await readTerminalTaskEnds('00000000-0000-4000-8000-000000000000', config)).toBeUndefined()
   })
 
   it('返回命令改动的文件，没有补丁的只给路径', async () => {

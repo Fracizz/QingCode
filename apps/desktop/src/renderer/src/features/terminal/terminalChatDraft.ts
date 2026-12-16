@@ -38,6 +38,32 @@ export function restoredTerminalDraft(saved: StoredTerminalDraft | undefined): T
 const sameDraft = (a: StoredTerminalDraft, b: StoredTerminalDraft) => a.text === b.text && a.files.length === b.files.length &&
   a.files.every(({ name, path }, i) => name === b.files[i]!.name && path === b.files[i]!.path)
 
+const matchesStored = (current: TerminalChatDraft, expected: StoredTerminalDraft) =>
+  // 还在上传的附件不在存储格式里，数量不同即已改动。
+  current.attachments.length === expected.files.length && sameDraft(storedTerminalDraft(current), expected)
+
+/** 等待对话就绪后自动发送的草稿，值为填入时的内容。按草稿键保存，切走再回来仍接着等。 */
+const autoSends = new Map<string, StoredTerminalDraft>()
+
+/** 用户已选择直接发送（排队消息移到侧聊或新对话），草稿填入后由聊天面板在就绪时发出。 */
+export function requestTerminalAutoSend(scope: string, draft: StoredTerminalDraft): void {
+  autoSends.set(scope, draft)
+}
+
+/** 当前草稿是否仍在等待自动发送。内容已改动时改由用户确认，不再代发。 */
+export function awaitsTerminalAutoSend(scope: string, current: TerminalChatDraft): boolean {
+  const expected = autoSends.get(scope)
+  if (!expected) return false
+  if (matchesStored(current, expected)) return true
+  autoSends.delete(scope)
+  return false
+}
+
+/** 自动发送只尝试一次，未送达时草稿放回输入框由用户处理。 */
+export function finishTerminalAutoSend(scope: string): void {
+  autoSends.delete(scope)
+}
+
 type OpenDraft = { read: () => TerminalChatDraft; write: (draft: TerminalChatDraft) => void }
 const openDrafts = new Map<string, OpenDraft>()
 
@@ -57,11 +83,7 @@ export function replaceTerminalDraft(scope: string, from: TerminalChatDraft, to:
   const expected = storedTerminalDraft(from)
   const open = openDrafts.get(scope)
   if (open) {
-    const current = open.read()
-    // 还在上传的附件不在存储格式里，数量不同即已改动。
-    if (current.attachments.length === expected.files.length && sameDraft(storedTerminalDraft(current), expected)) {
-      open.write(restoredTerminalDraft(storedTerminalDraft(to)))
-    }
+    if (matchesStored(open.read(), expected)) open.write(restoredTerminalDraft(storedTerminalDraft(to)))
   } else if (sameDraft(loadTerminalDraft(scope) ?? { text: '', files: [] }, expected)) {
     saveTerminalDraft(scope, storedTerminalDraft(to))
   }

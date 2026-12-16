@@ -26,9 +26,9 @@ import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type Termi
 import { agentTerminalEntries, agentThreadKey, knownSessionId, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
-import { terminalDraftKey } from './terminalChatDraft'
+import { requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
-import { terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
+import { isTerminalRunning, terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
 import {
   addSplitPane,
   equalizeSplitPair,
@@ -185,11 +185,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
       const launch = agent ? terminalAgentLaunch(useSettings.getState().settings, targetId, agent) : undefined
       const info = await serverCall(targetId, 'term.open', { cwd, ...(termId ? { termId } : {}), ...(launch ? { agent: launch } : {}) })
       changes.current++
-      // 聊天视图挂载前写入草稿，打开即显示在输入框中，由用户确认后发送。
+      // 聊天视图挂载前写入草稿，打开即显示在输入框中，CLI 就绪后自动发送。
       if ((draft || draftFiles.length) && info.agent?.sessionId) {
-        saveTerminalDraft(terminalDraftKey(targetId, info.termId, info.agent.sessionId, info.startedAt), {
-          text: draft ?? '', files: draftFiles.map((path) => ({ name: basename(path), path })),
-        })
+        const key = terminalDraftKey(targetId, info.termId, info.agent.sessionId, info.startedAt)
+        const message = { text: draft ?? '', files: draftFiles.map((path) => ({ name: basename(path), path })) }
+        saveTerminalDraft(key, message)
+        requestTerminalAutoSend(key, message)
       }
       if (launchId) dock.bindLaunch(launchId, info.termId)
       dock.remember(scope, { activeId: info.termId })
@@ -357,7 +358,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   // 当前块最近发现的本地服务地址，一键在内置浏览器预览（SSH 目标由预览面板自动转发端口）。
   const activeUrl = activeId ? termUrls?.[activeId]?.at(-1) : undefined
   // Agent 正在工作或在等用户回应时，关闭前先确认。
-  const agentEngaged = (termId: string) => agentBusy?.[termId] === true || termStatus?.[termId]?.state === 'blocked'
+  const agentEngaged = (termId: string) => isTerminalRunning(termStatus?.[termId], agentBusy?.[termId]) || termStatus?.[termId]?.state === 'blocked'
   const numbers = terminalTabNumbers(tabs)
   const tabLabel = (info: TermInfo) => {
     // Agent 终端显示关联会话的标题，随 CLI 里的重命名更新；会话尚未进入列表时与侧栏占位行同名（续接、分支沿用原标题，新建叫「新对话」）。

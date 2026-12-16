@@ -1858,3 +1858,65 @@ it('回退没做完就点空白处或离开后返回，都用 Esc 退出原生�
     terminalScreen.lines = undefined
   }
 })
+
+it.each(['新对话开始', '新对话继续'])('排队消息「%s」在新终端就绪后自动发送一次，改动过时由用户确认', async (label) => {
+  const forked = { ...terminal, termId: 'next-pty', startedAt: 2, agent: { kind: 'claude', sessionId: 'session-b' } } as const
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (target, method, params, ...rest) =>
+    method === 'mobile.term.open' ? forked : base(target, method, params, ...rest))
+  const item = { text: '看这张图', images: ['/tmp/shot.png'] }
+  const replaceQueue = vi.fn().mockResolvedValue(true)
+  const booting = { ...state, items: [], hasEarlier: false, writable: false, starting: true as const }
+  const ready = { ...state, items: [], hasEarlier: false }
+  const send = vi.fn().mockResolvedValue(false)
+  let publish!: (value: TerminalChatState) => void
+  createChat.mockImplementation((_rpc, _screen, push, binding) => binding.sessionId === 'session-a'
+    ? { start: () => push({ ...state, working: true, queueItems: [item], queueVersion: 'v1' }), replaceQueue, dispose() {} }
+    : (publish = push, { start: () => push(booting), send, dispose() {} }))
+  const move = async () => {
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送队列"] [aria-label="更多操作"]')!.click())
+    await act(() => button(label).click())
+    flushXterm()
+    await act(async () => {})
+  }
+  await mount('chat')
+  flushXterm()
+  await act(async () => {})
+  await move()
+  expect(replaceQueue).toHaveBeenCalledExactlyOnceWith([], 'v1')
+  expect(chatInput().value).toContain('看这张图')
+  expect(send).not.toHaveBeenCalled()
+  await act(() => publish(ready))
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]!.slice(0, 2)).toEqual([expect.stringContaining('看这张图'), ['/tmp/shot.png']])
+  // 未送达时放回输入框，再次就绪也不自动重发。
+  expect(chatInput().value).toContain('看这张图')
+  await act(() => publish(booting))
+  await act(() => publish(ready))
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('移到新对话的排队消息在就绪前改动过时不自动发送', async () => {
+  const forked = { ...terminal, termId: 'next-pty', startedAt: 2, agent: { kind: 'claude', sessionId: 'session-b' } } as const
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (target, method, params, ...rest) =>
+    method === 'mobile.term.open' ? forked : base(target, method, params, ...rest))
+  const booting = { ...state, items: [], hasEarlier: false, writable: false, starting: true as const }
+  const send = vi.fn().mockResolvedValue(true)
+  let publish!: (value: TerminalChatState) => void
+  createChat.mockImplementation((_rpc, _screen, push, binding) => binding.sessionId === 'session-a'
+    ? { start: () => push({ ...state, working: true, queueItems: [{ text: '原文', images: [] }], queueVersion: 'v1' }),
+        replaceQueue: vi.fn().mockResolvedValue(true), dispose() {} }
+    : (publish = push, { start: () => push(booting), send, dispose() {} }))
+  await mount('chat')
+  flushXterm()
+  await act(async () => {})
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送队列"] [aria-label="更多操作"]')!.click())
+  await act(() => button('新对话继续').click())
+  flushXterm()
+  await act(async () => {})
+  await act(() => editMessage('原文，再补充'))
+  await act(() => publish({ ...booting, writable: true, starting: undefined }))
+  expect(chatInput().value).toBe('原文，再补充')
+  expect(send).not.toHaveBeenCalled()
+})
