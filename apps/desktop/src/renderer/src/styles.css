@@ -52,7 +52,6 @@
   --color-qn-dim: #8a8a8a;
   --color-qn-brand: #68dfc6;
   --color-qn-accent: #4f8cff;
-  --color-qn-connection-glow: #dfa25f;
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;
@@ -295,7 +294,6 @@ html[data-theme="light"] {
   --color-qn-dim: #666666;
   --color-qn-brand: #00584b;
   --color-qn-accent: #2563eb;
-  --color-qn-connection-glow: #b37b3f;
   --color-qn-ok: #18864b;
   --color-qn-warn: #9a5b00;
   --color-qn-danger: #d1242f;
@@ -526,41 +524,6 @@ button:disabled {
     .qn-settings-switch:enabled:hover {
       background-color: color-mix(in srgb, var(--qn-switch-track), var(--color-qn-fg) 6%);
     }
-  }
-
-  /* 新对话页背景：标志按面板高度放大，环心略偏右上。颜色只比底色高一点，文字压在上面仍清楚。 */
-  .qn-welcome-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  .qn-welcome-backdrop > svg {
-    position: absolute;
-    top: -66.8cqh;
-    left: calc(50% - 85.5cqh);
-    width: 199cqh;
-    height: 199cqh;
-    max-width: none;
-  }
-
-  .qn-welcome-backdrop path {
-    fill: color-mix(in oklab, var(--color-qn-brand) 6%, var(--color-qn-bg));
-  }
-
-  .qn-welcome-backdrop rect {
-    fill: color-mix(in oklab, var(--color-qn-brand) 11%, var(--color-qn-bg));
-    transition: fill var(--qn-motion-long) var(--qn-ease-out);
-  }
-
-  .qn-welcome-backdrop[data-connection] rect {
-    fill: color-mix(in oklab, var(--color-qn-connection-glow) 15%, var(--color-qn-bg));
-  }
-
-  @media (forced-colors: active) {
-    .qn-welcome-backdrop { display: none; }
   }
 
   .qn-input {

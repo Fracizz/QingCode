@@ -29,7 +29,7 @@ import { SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, menuItemClass } from '../../components/primitives'
-import { WelcomeBackdrop, WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
+import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
 import { SessionStatusBadge } from '../../components/shell/SessionStatusBadge'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
@@ -737,8 +737,7 @@ export function TerminalChatPane({
 
   return (
     <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
-    <div ref={pane} data-chat-find-scope="" className={cn(CHAT_SURFACE_CLASS, showWelcome && 'isolate')}>
-      {showWelcome && <WelcomeBackdrop />}
+    <div ref={pane} data-chat-find-scope="" className={CHAT_SURFACE_CLASS}>
       <ChatFind chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
